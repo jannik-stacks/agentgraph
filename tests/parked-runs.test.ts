@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 
-import { instruct, tick } from '../src/run/trigger.ts';
+import { instruct, syncIssue } from '../src/run/trigger.ts';
 import { Tracker } from '../src/tracker.ts';
 import { isOnIssue } from '../src/graph.ts';
 import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
@@ -90,7 +90,7 @@ describe('resume', () => {
       if (via === 'cli') await next.run(instruct(combined, { kind: 'resume', parked: true }));
       else {
         where.human('/agent retry', new Date(Date.now() + 1).toISOString());
-        await next.run(tick(combined, 7));
+        await next.run(syncIssue(combined, 7));
       }
       const after = await next.run(Effect.flatMap(Tracker, f => f.issue(7)));
       expect(bodies(after)).toEqual(['/agent', ...(via === 'reply' ? ['/agent retry'] : [])]);

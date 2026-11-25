@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
-import { tick } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/trigger.ts';
 import type { Event } from '../src/event.ts';
 import { loadGraph } from '../src/folder.ts';
 import { folderTracker } from '../src/tracker.ts';
@@ -69,7 +69,7 @@ const ticks = async (where: ReturnType<typeof world>, turns: SessionEvent[][][],
       hostSandbox(where.origin),
       replaySession(sessions)
     );
-  for (const sessions of turns) await Effect.runPromise(tick(g).pipe(Effect.provide(layer(sessions))));
+  for (const sessions of turns) await Effect.runPromise(syncIssue(g).pipe(Effect.provide(layer(sessions))));
   return Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
 };
 
@@ -138,7 +138,7 @@ describe('a run step', () => {
       hostSandbox(where.origin),
       replaySession([implement(1)])
     );
-    await Effect.runPromise(tick(gated(seen, reads)).pipe(Effect.provide(layer)));
+    await Effect.runPromise(syncIssue(gated(seen, reads)).pipe(Effect.provide(layer)));
     return { seen: readFileSync(seen, 'utf8').split('\n').filter(Boolean), checksRead: checksRead.length };
   };
 

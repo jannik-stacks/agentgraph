@@ -17,7 +17,7 @@ Each service has a test stand-in. Sandbox tests use `hostSandbox`; session tests
 
 ## Engine code and model judgment
 
-The engine validates graphs, proposals and results, runs checks and controls transitions. Agents edit files, request actions and supply judged results. Invalid replies fail the try. `transition` computes the next run without I/O; `runWorkflow` performs the surrounding work. <!-- code: src/workflow.ts#transition src/run/settle.ts#writeProposals src/run/trigger.ts#tick src/run/drive.ts#runWorkflow -->
+The engine validates graphs, proposals and results, runs checks and controls transitions. Agents edit files, request actions and supply judged results. Invalid replies fail the try. `transition` computes the next run without I/O; `runWorkflow` performs the surrounding work. <!-- code: src/workflow.ts#transition src/run/settle.ts#writeProposals src/run/trigger.ts#syncIssue src/run/drive.ts#runWorkflow -->
 
 [Graph validation](reference.md) rejects unknown keys and invalid references before runs. <!-- code: src/folder.ts#loadGraph -->
 

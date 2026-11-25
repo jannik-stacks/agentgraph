@@ -11,7 +11,7 @@ import {
   scanIssuesAndRunningRuns,
   scanTrackerEvents,
   type makeDrivePool,
-  tick,
+  syncIssue,
   type Instruction,
 } from './run/trigger.ts';
 import { Tracker, isBotLogin } from './tracker.ts';
@@ -217,7 +217,7 @@ export const start = (
     }).pipe(ConfigProvider.orElse(scope.config));
     yield* warnTemporary(one.data);
     const labels = parseLabels(one.labels ?? {});
-    const look = (fork?: Parameters<typeof tick>[5]) => {
+    const look = (fork?: Parameters<typeof syncIssue>[5]) => {
       const { drives } = one;
       const driven = one.instruction
         ? instruct(graph, one.instruction, one.meta)
@@ -233,7 +233,7 @@ export const start = (
                 fork,
                 drives?.gates
               )
-            : tick(graph, one.issue, one.marked, 0, one.meta, fork);
+            : syncIssue(graph, one.issue, one.marked, 0, one.meta, fork);
       return provided(
         !Object.keys(labels).length
           ? driven

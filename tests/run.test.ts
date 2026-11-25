@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { Effect, Exit, Fiber, Layer, Redacted, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { tick } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/trigger.ts';
 import { harnessSession } from '../src/harnesses.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
@@ -751,7 +751,7 @@ describe('drive', () => {
     const stopped = await run(runWorkflow(w, fresh(), graph));
     expect(findStatus(where.tracker, 7)).toBe('working');
     expect((await run(Effect.flatMap(Store, s => s.get(stopped.id))))?.unshown).toBe(true);
-    await run(tick(graph));
+    await run(syncIssue(graph));
     expect(findStatus(where.tracker, 7)).toBe('stopped');
     expect((await run(Effect.flatMap(Store, s => s.get(stopped.id))))?.unshown).toBeUndefined();
   });

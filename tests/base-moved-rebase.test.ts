@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { tick } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/trigger.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
@@ -35,7 +35,7 @@ describe('a base that moved', () => {
     git(mover, 'commit', '-qm', 'Upstream');
     git(mover, 'push', '-q', 'origin', 'HEAD:main');
     const { run } = services(where, []);
-    await run(tick(graph, 7));
+    await run(syncIssue(graph, 7));
     expect(git(where.origin, 'rev-parse', 'agentgraph/7')).toBe(tip);
     expect(git(where.origin, 'show', 'agentgraph/7:resolution.txt')).toBe('merge-only');
     expect(rebases(where)).toContain(false);
@@ -62,7 +62,7 @@ describe('a base that moved', () => {
     git(mover, 'commit', '-qm', 'Upstream');
     git(mover, 'push', '-q', 'origin', 'HEAD:main');
     const { run } = services(where, []);
-    await run(tick(graph, 7));
+    await run(syncIssue(graph, 7));
     expect(git(where.origin, 'rev-parse', 'agentgraph/7')).toBe(tip);
     expect(rebases(where)).toContain(false);
   });
@@ -71,7 +71,7 @@ describe('a base that moved', () => {
     const where = await moved('other.txt');
     expect(behind(where)).toBe('1');
     const { specs, commands, run } = services(where, []);
-    await run(tick(graph));
+    await run(syncIssue(graph));
     expect(behind(where)).toBe('0');
     expect(git(where.origin, 'show', 'agentgraph/7:other.txt')).toBe('upstream');
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
@@ -86,9 +86,9 @@ describe('a base that moved', () => {
     const where = await moved('other.txt');
     const broken = { ...graph, setup: 'exit 1' };
     const first = services(where, []);
-    await first.run(tick(broken));
+    await first.run(syncIssue(broken));
     const second = services(where, []);
-    await second.run(tick(broken));
+    await second.run(syncIssue(broken));
     expect(second.commands).toHaveLength(0);
     expect(readTrace(where.data, 'run-7').filter(t => 'outcome' in t && t.outcome.kind === 'ask')).toHaveLength(1);
 
@@ -105,7 +105,7 @@ describe('a base that moved', () => {
       const pull = JSON.parse(readFileSync(file, 'utf8'));
       writeFileSync(file, JSON.stringify({ ...pull, head: git(where.origin, 'rev-parse', branch) }));
     }
-    await second.run(tick(changed === 'graph' ? { ...broken, sha: 'next' } : broken));
+    await second.run(syncIssue(changed === 'graph' ? { ...broken, sha: 'next' } : broken));
     expect(second.commands.filter(c => c.args.includes('exit 1'))).toHaveLength(1);
     expect(readTrace(where.data, 'run-7').filter(t => 'outcome' in t && t.outcome.kind === 'ask')).toHaveLength(2);
   });
@@ -127,8 +127,8 @@ describe('a base that moved', () => {
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const { run } = services(where, []);
-    await run(Effect.provide(tick({ ...graph, sha: 'next' }), failed));
-    await run(Effect.provide(tick({ ...graph, sha: 'next' }), failed));
+    await run(Effect.provide(syncIssue({ ...graph, sha: 'next' }), failed));
+    await run(Effect.provide(syncIssue({ ...graph, sha: 'next' }), failed));
     expect(starts).toBe(1);
     expect(readTrace(where.data, 'run-7')).toContainEqual(
       expect.objectContaining({
@@ -147,7 +147,7 @@ describe('a base that moved', () => {
         checkout: (...a: Parameters<typeof s.checkout>) => Effect.map(s.checkout(...a), c => ({ ...c, ready: true })),
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
-    await run(Effect.provide(tick({ ...graph, setup: 'true' }), ready));
+    await run(Effect.provide(syncIssue({ ...graph, setup: 'true' }), ready));
     expect(readTrace(where.data, 'run-7').some(t => 'setup' in t)).toBe(true);
   });
 
@@ -155,7 +155,7 @@ describe('a base that moved', () => {
     const where = await moved('other.txt');
     const before = git(where.origin, 'rev-parse', 'agentgraph/7');
     const { specs, run } = services(where, []);
-    await run(tick(merging({ follow: 'merge' })));
+    await run(syncIssue(merging({ follow: 'merge' })));
     expect(git(where.origin, 'rev-parse', 'agentgraph/7^1')).toBe(before);
     expect(git(where.origin, 'rev-parse', 'agentgraph/7^2')).toBe(git(where.origin, 'rev-parse', 'main'));
     expect(specs).toHaveLength(0);
@@ -168,7 +168,7 @@ describe('a base that moved', () => {
     const where = await moved('other.txt');
     const before = git(where.origin, 'rev-parse', 'agentgraph/7');
     const { specs, run } = services(where, []);
-    await run(tick(merging({ follow: 'none' })));
+    await run(syncIssue(merging({ follow: 'none' })));
     expect(git(where.origin, 'rev-parse', 'agentgraph/7')).toBe(before);
     expect(behind(where)).toBe('1');
     expect(specs).toHaveLength(0);

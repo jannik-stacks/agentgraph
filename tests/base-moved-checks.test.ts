@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { Effect, Exit, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { tick } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/trigger.ts';
 import { findIssueNumbers, Tracker } from '../src/tracker.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -38,7 +38,7 @@ describe('a base that moved', () => {
   it('judges after the script checks pass when the step names a judged check, and only then', async () => {
     const where = await moved('other.txt');
     const { specs, run } = services(where, [judged]);
-    await run(tick(merging({ checks: ['types', 'claims'] })));
+    await run(syncIssue(merging({ checks: ['types', 'claims'] })));
     expect(specs).toHaveLength(1);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored).toMatchObject({ step: 'merge', status: 'waiting' });
@@ -46,7 +46,7 @@ describe('a base that moved', () => {
     const red = await moved('other.txt');
     const failing = services(red, [[start('i2'), reply({ kind: 'ask', question: 'Why red?' })]]);
     const strict = { ...graph, checks: { ...graph.checks, types: { ...graph.checks.types!, run: 'exit 1' } } };
-    await failing.run(tick(merging({ checks: ['types', 'claims'] }, strict)));
+    await failing.run(syncIssue(merging({ checks: ['types', 'claims'] }, strict)));
     expect(failing.specs.map(s => s.prompt)[0]).toMatch(/^the merge step sent this back: types/);
   });
 
@@ -61,7 +61,7 @@ describe('a base that moved', () => {
       ...(setup && { setup }),
       checks: { ...graph.checks, types: { ...graph.checks.types!, run: script } },
     };
-    await run(tick(merging({ checks: ['types'] }, checked)));
+    await run(syncIssue(merging({ checks: ['types'] }, checked)));
     expect(behind(where)).toBe('0');
     expect(specs).toHaveLength(0);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
@@ -71,7 +71,7 @@ describe('a base that moved', () => {
   it('follows the base and checks nothing when the step lists no checks', async () => {
     const where = await moved('other.txt');
     const { commands, run } = services(where, []);
-    await run(tick(merging({ checks: [] })));
+    await run(syncIssue(merging({ checks: [] })));
     expect(behind(where)).toBe('0');
     expect(commands).toHaveLength(0);
   });
@@ -89,7 +89,7 @@ describe('a base that moved', () => {
       undefined,
       spec => existsSync(join(spec.dir, 'hello.txt')) && seen.push(readFileSync(join(spec.dir, 'hello.txt'), 'utf8'))
     );
-    await run(tick(graph));
+    await run(syncIssue(graph));
     expect(specs[0]!.prompt).toMatch(
       /^the merge step sent this back: agentgraph\/7 no longer rebases onto main at \w+: conflicts in hello.txt/
     );
@@ -113,7 +113,7 @@ describe('a base that moved', () => {
     const where = await moved('other.txt');
     const { specs, run } = services(where, []);
     await run(Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, ...at }))));
-    await run(tick(graph));
+    await run(syncIssue(graph));
     expect(behind(where)).toBe('0');
     expect(specs).toHaveLength(0);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
@@ -128,7 +128,7 @@ describe('a base that moved', () => {
       [start('r2'), reply({ kind: 'comment', body: 'Fine.' })],
     ]);
     await run(Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, status: 'done' }))));
-    await run(tick({ ...graph, setup: '! grep -q "<<<<<<<" hello.txt' }));
+    await run(syncIssue({ ...graph, setup: '! grep -q "<<<<<<<" hello.txt' }));
     expect(specs[0]!.prompt).toMatch(/^the merge step sent this back: agentgraph\/7 no longer rebases onto main/);
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello upstream');
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
@@ -146,8 +146,8 @@ describe('a base that moved', () => {
     };
     const resolving = { ...graph, workflows: { ...graph.workflows, conflict } };
     const { specs, run } = services(where, [[start('c1'), wrote('hello.txt', 'hello upstream\n'), reply(push)]]);
-    await run(tick(resolving));
-    await run(tick(resolving));
+    await run(syncIssue(resolving));
+    await run(syncIssue(resolving));
     expect(specs.map(s => /no longer rebases onto main at \w+: conflicts in hello.txt/.test(s.prompt))).toEqual([true]);
     expect(git(where.origin, 'rev-parse', 'agentgraph/7~1')).toBe(git(where.origin, 'rev-parse', 'main'));
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello upstream');
@@ -167,7 +167,7 @@ describe('a base that moved', () => {
       judged,
       [start('i1'), reply({ kind: 'ask', question: 'Which side?' })],
     ]);
-    await run(tick(graph));
+    await run(syncIssue(graph));
     expect(specs[2]!.prompt).toContain('conflict markers left in hello.txt');
     expect(git(where.origin, 'rev-parse', 'agentgraph/7')).toBe(before);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
@@ -179,12 +179,12 @@ describe('a base that moved', () => {
     const where = await moved('hello.txt');
     const before = git(where.origin, 'rev-parse', 'agentgraph/7');
     const { run } = services(where, [[start('i1'), reply({ kind: 'ask', question: 'Stuck.' })]]);
-    await run(tick(graph));
+    await run(syncIssue(graph));
     const [asked] = await run(Effect.flatMap(Store, s => s.list()));
     const { onto: _onto, ...back } = asked!;
     await run(Effect.flatMap(Store, s => s.put({ ...back, step: 'merge', status: 'waiting' })));
-    await run(tick(graph));
-    await run(tick(graph));
+    await run(syncIssue(graph));
+    await run(syncIssue(graph));
     expect(git(where.origin, 'rev-parse', 'agentgraph/7')).toBe(before);
     expect(rebases(where)).toEqual([false, false]);
     expect(
@@ -198,7 +198,7 @@ describe('a base that moved', () => {
     const line = { id: 'r1', author: 'morgan', body: '/agent why hello?', at, path: 'hello.txt', line: 1 };
     say(where, { ...comment(8, 'morgan', true, '/agent why hello?', at), comment: line });
     const { run } = services(where, [[start('f'), reply({ kind: 'comment', body: 'Asked for.' })]]);
-    await run(tick(graph));
+    await run(syncIssue(graph));
     const mover = join(where.root, 'mover');
     git(where.root, 'clone', '-q', where.origin, mover);
     writeFileSync(join(mover, 'hello.txt'), 'upstream\n');
@@ -209,7 +209,7 @@ describe('a base that moved', () => {
       const { back: _back, ...kept } = s;
       return s.name === 'merge' ? kept : s;
     });
-    await run(tick({ ...graph, workflows: { issue: { ...w, steps } } }));
+    await run(syncIssue({ ...graph, workflows: { issue: { ...w, steps } } }));
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body.split(':')[0], c.under])).toEqual([
       ['Looks right.', undefined],
@@ -235,7 +235,7 @@ describe('a base that moved', () => {
       ...graph,
       checks: { ...graph.checks, claims: { ...graph.checks.claims!, mode: 'block' as const } },
     };
-    await run(tick(merging({ checks: ['types', 'claims'] }, strict)));
+    await run(syncIssue(merging({ checks: ['types', 'claims'] }, strict)));
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored).toMatchObject({ step: 'implement', status: 'waiting', reason: 'Which claim?' });
     const judging = readChecks(where.data, stored!.id).filter(e => e.check.check === 'claims');
@@ -247,7 +247,7 @@ describe('a base that moved', () => {
     git(where.origin, 'update-ref', 'refs/heads/main', git(where.origin, 'rev-parse', 'main~1'));
     const before = git(where.origin, 'rev-parse', 'agentgraph/7');
     const { specs, run } = services(where, []);
-    await run(tick(graph));
+    await run(syncIssue(graph));
     expect(git(where.origin, 'rev-parse', 'agentgraph/7')).toBe(before);
     expect(specs).toHaveLength(0);
     expect(rebases(where)).toEqual([]);
@@ -256,7 +256,7 @@ describe('a base that moved', () => {
   it('checks a waiting run again under a new graph and keeps it waiting when the checks pass', async () => {
     const where = await parked();
     const { specs, run } = services(where, [judged]);
-    await run(tick({ ...graph, sha: 'next' }));
+    await run(syncIssue({ ...graph, sha: 'next' }));
     expect(specs).toHaveLength(1);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored).toMatchObject({ step: 'merge', status: 'waiting', graph: 'next' });
@@ -274,7 +274,7 @@ describe('a base that moved', () => {
       judged,
       [start('i2'), reply({ kind: 'ask', question: 'Drop hello.txt?' })],
     ]);
-    await run(tick(stricter));
+    await run(syncIssue(stricter));
     expect(specs[1]!.prompt).toMatch(/^the merge step sent this back: types: /);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored).toMatchObject({

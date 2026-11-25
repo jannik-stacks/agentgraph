@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { instruct, tick } from '../src/run/trigger.ts';
+import { instruct, syncIssue } from '../src/run/trigger.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
@@ -67,7 +67,7 @@ describe('tick', () => {
                 return Effect.gen(function* () {
                   if (source === 'event') where.human('/agent:stop', '2026-10-16T00:00:05.000Z');
                   const incoming =
-                    source === 'cli' ? instruct(kit, { kind: 'say', issue: 7, text: ':stop' }) : tick(kit, 7);
+                    source === 'cli' ? instruct(kit, { kind: 'say', issue: 7, text: ':stop' }) : syncIssue(kit, 7);
                   yield* incoming.pipe(
                     Effect.provideService(Tracker, f),
                     Effect.provideService(Store, store),
@@ -100,7 +100,7 @@ describe('tick', () => {
     expect(readTrace(where.data, begun!.id)[0]).toMatchObject({ saved: { meta } });
     const other = world();
     const direct = services(other, [[start('b'), reply({ kind: 'ask', question: 'Continue?' })]]);
-    const [ticked] = await direct.run(tick(small, 7, false, 0, meta));
+    const [ticked] = await direct.run(syncIssue(small, 7, false, 0, meta));
     expect(readTrace(other.data, ticked!.id)[0]).toMatchObject({ saved: { meta } });
   });
 
@@ -142,10 +142,10 @@ describe('tick', () => {
     );
     const before = await run(Effect.flatMap(Store, store => store.get('run-7')));
     expect(before!.meta).toEqual({ engine: { origin } });
-    await run(tick(small, 7));
+    await run(syncIssue(small, 7));
     const after = await run(Effect.flatMap(Store, store => store.get('run-7')));
     expect(after!.meta).toEqual({ engine: { origin, continued: { ...caller, at } }, tune: { candidate: 'next' } });
-    expect(await run(tick(small, 7))).toEqual([]);
+    expect(await run(syncIssue(small, 7))).toEqual([]);
   });
 
   it('rejects invalid metadata before dispatch records anything', async () => {
@@ -160,11 +160,11 @@ describe('tick', () => {
   it('refreshes the status header and keeps one 👀 per comment when a new run picks the issue up before it is driven', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
-    expect((await run(tick(small))).map(r => r.status)).toEqual(['done']);
+    expect((await run(syncIssue(small))).map(r => r.status)).toEqual(['done']);
     const header = () => readFileSync(issuePath(where.tracker, 8), 'utf8').match(/\n> ※ .*/)?.[0];
     expect(header()).toBe('\n> ※ Done');
     where.human('/agent once more', '2026-10-17T00:00:00.000Z');
-    const [picked] = await run(tick(small, undefined, false, 0, undefined, () => Effect.void));
+    const [picked] = await run(syncIssue(small, undefined, false, 0, undefined, () => Effect.void));
     expect(picked).toMatchObject({ status: 'running', step: 'implement' });
     expect(header()).toBe('\n> ※ Working on implement');
     await run(Effect.flatMap(Tracker, f => f.apply(7, { kind: 'react', comment: '2026-10-17T00:00:00.000Z' })));
@@ -188,12 +188,12 @@ describe('tick', () => {
       [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
       [start('b'), reply({ kind: 'comment', body: 'Nothing left to do.' })],
     ]);
-    const first = await run(tick(small));
+    const first = await run(syncIssue(small));
     expect(first.map(r => [r.id, r.status])).toEqual([['issue-7-20261016000000000', 'done']]);
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
-    expect(await run(tick(small))).toEqual([]);
+    expect(await run(syncIssue(small))).toEqual([]);
     where.human('/agent once more', '2026-10-17T00:00:00.000Z');
-    const second = await run(tick(small));
+    const second = await run(syncIssue(small));
     expect(second.map(r => [r.id, r.status])).toEqual([['issue-7-20261017000000000', 'done']]);
     expect(specs).toHaveLength(2);
     expect(specs[1]!.prompt).toContain('@morgan: /agent once more');
@@ -215,7 +215,7 @@ describe('tick', () => {
         [start('a'), ...(edits ? [wrote('hello.txt', 'hello\n')] : []), reply({ kind: 'comment', body: 'Looked.' })],
         [start('a'), reply({ kind: 'ask', question: 'Push it?' })],
       ]);
-      const [asked] = await run(tick(small));
+      const [asked] = await run(syncIssue(small));
       expect(asked).toMatchObject({ status: 'waiting', reason: 'Push it?' });
       expect(specs[0]!.prompt).not.toContain('answer it with comment proposals only');
       expect(specs[1]!.prompt).toContain(why);
@@ -228,7 +228,7 @@ describe('tick', () => {
       [start('a'), wrote('hello.txt', 'TODO\n'), reply(push, pull)],
       [start('a'), wrote('hello.txt', 'hello\n'), reply(push, { kind: 'comment', body: 'Dropped the TODO.' })],
     ]);
-    const [parked] = await run(tick(small));
+    const [parked] = await run(syncIssue(small));
     expect(parked).toMatchObject({ status: 'waiting', reason: 'a pass needs a pull request or an ask' });
     expect(specs[1]!.prompt).toContain('answer them by changing the code, not with a comment');
     expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).not.toContain('Dropped the TODO.');
@@ -254,7 +254,7 @@ describe('tick', () => {
       [start('a'), reply({ kind: 'comment', body: 'Looks like a parser bug.' })],
       [start('b'), reply({ kind: 'ask', question: 'Which parser?' })],
     ]);
-    const [asked] = await run(tick(triaged));
+    const [asked] = await run(syncIssue(triaged));
     expect(asked).toMatchObject({ step: 'implement', status: 'waiting', reason: 'Which parser?' });
     expect(specs[0]!.prompt).not.toContain('answer it with comment proposals only');
   });
@@ -265,7 +265,7 @@ describe('tick', () => {
       [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull, { kind: 'reply', body: 'Done.' } as never)],
       [start('a'), reply({ kind: 'ask', question: 'Again?' })],
     ]);
-    await run(tick(small));
+    await run(syncIssue(small));
     expect(specs[1]!.prompt).toContain('use comment, it is posted under the thread you are answering');
     expect(specs[1]!.prompt).toContain('Nothing from this reply was applied');
     expect(git(where.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
@@ -329,7 +329,7 @@ describe('tick', () => {
     ]);
     expect(readTrace(where.data, id).filter(t => 'told' in t)).toEqual([]);
     const resumed = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which page?' })]]);
-    await resumed.run(tick(kit, 7));
+    await resumed.run(syncIssue(kit, 7));
     expect(await run(Effect.flatMap(Store, s => s.get(id)))).toEqual({ ...before, unshown: undefined });
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
       step: 'implement',
@@ -465,9 +465,9 @@ describe('tick', () => {
           issuePath(where.tracker, 8, 'pull.json'),
           JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: git(where.origin, 'rev-parse', 'agentgraph/7') })
         );
-        yield* tick(kit, 7);
+        yield* syncIssue(kit, 7);
         expect((yield* Effect.flatMap(Store, store => store.get('run-7')))?.status).toBe('waiting');
-        yield* tick(kit, 7);
+        yield* syncIssue(kit, 7);
         return yield* Effect.flatMap(Store, store => store.get('run-7'));
       }).pipe(Effect.provide(Layer.mergeAll(base, session)))
     );

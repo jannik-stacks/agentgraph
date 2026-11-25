@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
-import { scanIssuesAndRunningRuns, tick } from '../src/run/trigger.ts';
+import { scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import type { Event } from '../src/event.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -264,15 +264,15 @@ describe('coworker', () => {
     const where = world();
     say(where, labelled('mallory', false, 'label', '2026-10-16T00:00:01.000Z'));
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect(await run(tick(assigned))).toEqual([]);
+    expect(await run(syncIssue(assigned))).toEqual([]);
     say(where, labelled('morgan', true, 'label', '2026-10-16T00:00:02.000Z'));
-    const [asked] = await run(tick(assigned));
+    const [asked] = await run(syncIssue(assigned));
     expect(asked).toMatchObject({ issue: 7, status: 'waiting' });
     expect(specs).toHaveLength(1);
     say(where, labelled('mallory', false, 'unlabel', later(1)));
-    expect(await run(tick(assigned))).toEqual([]);
+    expect(await run(syncIssue(assigned))).toEqual([]);
     say(where, labelled('morgan', true, 'unlabel', later(2)));
-    const [stopped] = await run(tick(assigned));
+    const [stopped] = await run(syncIssue(assigned));
     expect(stopped).toMatchObject({ id: asked!.id, status: 'stopped', reason: 'the agentgraph label was removed' });
     expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe('eyes #7\n');
     expect(reactions(where.data, asked!.id)).toEqual([true]);
@@ -285,9 +285,9 @@ describe('coworker', () => {
     say(where, labelled('mallory', false, 'unlabel', '2026-10-16T00:00:02.000Z'));
     say(where, labelled('mallory', false, 'label', '2026-10-16T00:00:03.000Z'));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect(await run(tick(assigned, 7, true))).toEqual([]);
+    expect(await run(syncIssue(assigned, 7, true))).toEqual([]);
     say(where, labelled('morgan', true, 'label', '2026-10-16T00:00:04.000Z'));
-    expect((await run(tick(assigned, 7, true))).map(r => r.status)).toEqual(['waiting']);
+    expect((await run(syncIssue(assigned, 7, true))).map(r => r.status)).toEqual(['waiting']);
   });
 
   const ready = {
@@ -450,7 +450,7 @@ describe('coworker', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     await run(runWorkflow(flow, begun(), small));
     where.human('/agent hi', new Date().toISOString());
-    await services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]).run(tick(small, 7));
+    await services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]).run(syncIssue(small, 7));
     expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual([
       '/agent',
       `@morgan Hello or hi?\n\n${replyHint}`,
@@ -531,11 +531,11 @@ describe('coworker', () => {
       Effect.gen(function* () {
         yield* runWorkflow(flow, begun(), small);
         say(where, comment(8, 'morgan', true, '/agent hello', at()));
-        const [again] = yield* tick(small, 7);
+        const [again] = yield* syncIssue(small, 7);
         const now = at();
         review = { ...review, at: now, comment: { ...review.comment!, at: now, id: now } };
         say(where, { ...review, comment: { ...review.comment!, path: 'hello.txt', line: 1 } });
-        const [done] = yield* tick(small, 7);
+        const [done] = yield* syncIssue(small, 7);
         return [again, done];
       })
     );

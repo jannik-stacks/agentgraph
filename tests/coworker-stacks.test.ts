@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { scanIssuesAndRunningRuns, tick } from '../src/run/trigger.ts';
+import { scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import type { Event } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
@@ -131,7 +131,7 @@ describe('stacks', () => {
     const next = services(where, [
       [start('a'), reply({ kind: 'push', branch: 'agentgraph/9', message: 'Pending work' })],
     ]);
-    await next.run(tick(merging, 9));
+    await next.run(syncIssue(merging, 9));
     expect(git(where.origin, 'show', 'refs/agentgraph/runs/run-9:pending.txt')).toBe('pending');
     await next.run(driveStored(flow, { ...parked, status: 'running' }, merging));
     expect(git(where.origin, 'show', 'agentgraph/9:pending.txt')).toBe('pending');
@@ -144,7 +144,7 @@ describe('stacks', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     await run(runWorkflow(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, 9));
     expect(readTrace(where.data, 'run-9').some(t => 'applied' in t && t.applied.proposal.kind === 'rebase')).toBe(
       false
     );
@@ -161,7 +161,7 @@ describe('stacks', () => {
     const { run } = services(where, [child()]);
     await run(runWorkflow(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, 9));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
     expect(git(where.origin, 'log', '--format=%s', 'agentgraph/7..agentgraph/9')).toBe('Add bye');
     expect(saved(where)).toMatchObject({ status: 'waiting', base: { sha: moved } });
@@ -169,7 +169,7 @@ describe('stacks', () => {
     expect(pr.pull.head).toBe(git(where.origin, 'rev-parse', 'agentgraph/9'));
     expect(pr.diff).not.toContain('more.txt');
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, 9));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
   });
 
@@ -191,7 +191,7 @@ describe('stacks', () => {
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, replaySession([]));
-    await Effect.runPromise(tick(merging, 9).pipe(Effect.provide(layer)));
+    await Effect.runPromise(syncIssue(merging, 9).pipe(Effect.provide(layer)));
     expect(readTrace(where.data, 'run-9')).toContainEqual(
       expect.objectContaining({ outcome: { kind: 'ask', question: 'SandboxError: sandbox image is missing' } })
     );
@@ -221,10 +221,10 @@ describe('stacks', () => {
     await run(Effect.flatMap(Store, s => s.put({ ...saved(where), reason: 'Which one?' })));
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
     const moved = move('more.txt', 'more\n');
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, 9));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
     expect(saved(where).reason).toMatch(/^Which one\?\n\n#8 moved and agentgraph\/9 could not follow/);
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, 9));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9^')).toBe(moved);
     expect(saved(where).reason).toBe('Which one?');
     expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(9)))).join('\n')).not.toContain('could not follow');
@@ -248,7 +248,7 @@ describe('stacks', () => {
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runWorkflow(flow, run9(), merging));
     move('more.txt', 'more\n');
-    for (let i = 0; i < 6; i++) await run(tick(merging, 9));
+    for (let i = 0; i < 6; i++) await run(syncIssue(merging, 9));
     expect(
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
     ).toHaveLength(3);
@@ -261,12 +261,12 @@ describe('stacks', () => {
     await run(runWorkflow(flow, run9(), merging));
     const moved = move('hello.txt', 'hi\n');
     const pull = pr10(where).pull;
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, 9));
     expect(saved(where).base?.tip).toBe(pull.head);
     const tip = git(where.origin, 'commit-tree', `${pull.head}^{tree}`, '-p', pull.head, '-m', 'Move branch tip');
     git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', tip, pull.head);
     writeIssueAt(issuePath(where.tracker, 10, 'pull.json'), JSON.stringify({ ...pull, head: tip }));
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, 9));
     expect(
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
     ).toHaveLength(2);
@@ -280,7 +280,7 @@ describe('stacks', () => {
     await run(runWorkflow(flow, run9(), merging));
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
     const moved = move('hello.txt', 'hi\n');
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, 9));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
     expect(readFileSync(issuePath(where.tracker, 10, 'events.jsonl'), 'utf8')).toContain(
       '@morgan #8 moved and agentgraph/9 could not follow'
@@ -296,13 +296,13 @@ describe('stacks', () => {
     const conflicted = move('hello.txt', 'hi\n');
     const rebases = () =>
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase');
-    await run(tick(merging, 9));
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, 9));
     expect(rebases()).toHaveLength(1);
     expect(saved(where).base).toMatchObject({ sha: conflicted, tip: git(where.origin, 'rev-parse', 'agentgraph/9') });
     const moved = move('more.txt', 'more\n');
-    await run(tick(merging, 9));
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, 9));
     expect(rebases()).toHaveLength(2);
     expect(saved(where).base?.sha).toBe(moved);
   });
@@ -400,7 +400,7 @@ describe('compound engineering', () => {
     });
     const { specs, commands, run } = services(where, [[start('r'), reply()]]);
     await run(done());
-    const touched = await run(tick(looking));
+    const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, r.status, r.started])).toEqual([
       ['retro', 'done', '2026-10-16T00:00:07.000Z'],
     ]);
@@ -415,9 +415,9 @@ describe('compound engineering', () => {
     );
     expect(posted).toEqual([]);
     expect(readFileSync(issuePath(where.tracker, 7), 'utf8')).toContain('labels: []');
-    expect(await run(tick(looking))).toEqual([]);
+    expect(await run(syncIssue(looking))).toEqual([]);
     say(where, pushed(7, '2026-10-16T00:00:08.000Z'));
-    const again = await run(tick(looking));
+    const again = await run(syncIssue(looking));
     expect(again.map(r => [r.workflow, r.started])).toEqual([['retro', '2026-10-16T00:00:08.000Z']]);
     expect(specs.at(-1)!.prompt).toMatch(
       /## What a person said or pushed\n\n@morgan pushed abcdef0 Document the field\n\n(?!@morgan approved)/
@@ -443,15 +443,15 @@ describe('compound engineering', () => {
     ]);
     await run(settle('run-7', 7, 'done'));
     await run(settle('run-8', 8, 'stopped', '2026-10-16T00:00:02.000Z'));
-    const touched = await run(tick(looking));
+    const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, r.issue, r.status])).toEqual([['retro', 7, 'done']]);
     expect(specs[0]!.prompt).toContain('## How the runs ended\n\nrun-7: issue on #7 is done');
-    expect(await run(tick(looking))).toEqual([]);
+    expect(await run(syncIssue(looking))).toEqual([]);
     await run(settle('run-7b', 7, 'stopped'));
-    await run(tick(looking));
+    await run(syncIssue(looking));
     expect(specs.at(-1)!.prompt).toContain('run-7b: issue on #7 stopped: a human stopped it');
     expect((await run(retros)).map(r => r.status)).toEqual(['done', 'done']);
-    expect(await run(tick(looking))).toEqual([]);
+    expect(await run(syncIssue(looking))).toEqual([]);
   });
 
   it('starts no retro for a restarted run, unless the retro asks for restarts', async () => {
@@ -465,11 +465,11 @@ describe('compound engineering', () => {
     );
     const skipping = services(world(), []);
     await skipping.run(restarted);
-    expect(await skipping.run(tick(looking))).toEqual([]);
+    expect(await skipping.run(syncIssue(looking))).toEqual([]);
     const retro = { ...looking.workflows.retro, on: { feedback: { restarts: true } } };
     const asking = services(world(), [[start('r'), reply()]]);
     await asking.run(restarted);
-    const touched = await asking.run(tick({ ...looking, workflows: { ...looking.workflows, retro } }));
+    const touched = await asking.run(syncIssue({ ...looking, workflows: { ...looking.workflows, retro } }));
     expect(touched.map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
     expect(asking.specs[0]!.prompt).toContain('run-7: issue on #7 stopped: a human restarted it');
   });
@@ -503,7 +503,7 @@ describe('compound engineering', () => {
     );
     await run(settle('run-7b', 7, 'done'));
     say(where, pushed(7, '2026-10-16T00:00:05.000Z'));
-    expect((await run(tick(routed))).map(r => r.workflow)).toEqual(['retro']);
+    expect((await run(syncIssue(routed))).map(r => r.workflow)).toEqual(['retro']);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toMatch(
       /said or pushed\n\n@morgan pushed abcdef0 Document the field\n\n## How the runs ended\n\nrun-7b: issue on #7 is done\n/
@@ -518,7 +518,7 @@ describe('compound engineering', () => {
     const live = begin(looking.workflows.retro, { id: 'retro-7', issue: 7, started: '2026-10-16T00:00:02.000Z' });
     await run(Effect.flatMap(Store, s => s.put({ ...live, status: 'waiting', reason: 'parked' })));
     where.human('/agent once more', '2026-10-16T00:00:05.000Z');
-    const touched = await run(tick(looking));
+    const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, r.started])).toContainEqual(['issue', '2026-10-16T00:00:05.000Z']);
     expect(specs[0]!.agent).toBe('implementor');
     expect((await run(retros)).find(r => r.id === 'retro-7')?.status).toBe('waiting');
@@ -531,7 +531,7 @@ describe('compound engineering', () => {
     const live = begin(looking.workflows.retro, { id: 'retro-7', issue: 7, started: '2026-10-16T00:00:02.000Z' });
     await run(Effect.flatMap(Store, s => s.put({ ...live, status: 'waiting', reason: 'parked' })));
     say(where, pushed(7, '2026-10-16T00:00:04.000Z'));
-    const touched = await run(tick(looking));
+    const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, r.started])).toEqual([['retro', '2026-10-16T00:00:04.000Z']]);
     expect(specs[0]!.prompt).toContain('said or pushed\n\n@morgan pushed abcdef0 Document the field');
   });
@@ -542,7 +542,7 @@ describe('compound engineering', () => {
     say(where, comment(7, 'morgan', true, '/agent:stop you rewrote the whole module', '2026-10-16T00:00:05.000Z'));
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(done());
-    expect((await run(tick(looking))).map(r => r.workflow)).toEqual(['retro']);
+    expect((await run(syncIssue(looking))).map(r => r.workflow)).toEqual(['retro']);
     expect(specs[0]!.prompt).toContain('said or pushed\n\n@morgan: /agent:stop you rewrote the whole module\n');
   });
 
@@ -553,7 +553,7 @@ describe('compound engineering', () => {
     say(where, comment(7, 'morgan', true, '/agent:bogus try again', '2026-10-16T00:00:06.000Z'));
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(done());
-    const touched = await run(tick({ ...looking, commands: { stop: false, restart: ['ana'] } }));
+    const touched = await run(syncIssue({ ...looking, commands: { stop: false, restart: ['ana'] } }));
     expect([touched.map(r => r.workflow), specs]).toEqual([[], []]);
   });
 
@@ -570,7 +570,7 @@ describe('compound engineering', () => {
     const go = <A, E>(e: Effect.Effect<A, E, Tracker | Store | Session | Sandbox>) =>
       Effect.runPromise(e.pipe(Effect.provide(layer)));
     await go(done());
-    expect(await go(tick(looking))).toEqual([]);
+    expect(await go(syncIssue(looking))).toEqual([]);
     expect(asked).not.toContain(12);
   });
 
@@ -587,7 +587,7 @@ describe('compound engineering', () => {
     say(where, comment(8, 'morgan', true, 'Next time reuse the helper.', '2026-10-16T00:00:05.000Z'));
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(done());
-    const touched = await run(tick(looking));
+    const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
     expect(specs[0]!.prompt).toContain('@morgan: Next time reuse the helper.');
   });
@@ -621,7 +621,7 @@ describe('compound engineering', () => {
       )
     );
     await run(done());
-    expect((await run(tick(looking))).map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
+    expect((await run(syncIssue(looking))).map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
     const prompt = specs[0]!.prompt;
     expect(prompt).toContain('## Pull request #10 Add hello 10');
     expect(prompt).not.toMatch(/## Pull request #(8|11) /);

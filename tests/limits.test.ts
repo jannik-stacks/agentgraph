@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { formatLimitRaise, makeRunGraph, parseIssueLimits, type Graph } from '../src/folder.ts';
 import type { Event } from '../src/event.ts';
 import { runWorkflow } from '../src/run/drive.ts';
-import { tick } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/trigger.ts';
 import { Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
@@ -163,7 +163,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const { run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
     await run(runWorkflow(w, fresh(), capped));
     await label(where, 'agent:usd-per-run:3', trusted ? 'morgan' : 'agentgraph[bot]');
-    await run(tick(capped));
+    await run(syncIssue(capped));
     const after = await run(Effect.flatMap(Store, s => s.get('run-7')));
     expect([after?.status, after?.reason, after?.waiting?.on]).toEqual([status, reason, reason ? undefined : 'limits']);
   });

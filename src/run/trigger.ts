@@ -223,7 +223,7 @@ export const instruct = (
       yield* Effect.flatMap(Store, store =>
         store.trace(target.id, { at, step: target.step, spoken: event, ...supplied })
       );
-    return yield* tick(graph, owner?.issue ?? issue.number, true, 0, supplied.meta).pipe(
+    return yield* syncIssue(graph, owner?.issue ?? issue.number, true, 0, supplied.meta).pipe(
       Effect.provideService(Tracker, {
         ...tracker,
         since: () => Stream.make(event),
@@ -257,7 +257,7 @@ const isEngineRetryDue = (id: string) =>
     }
   );
 
-export const tick = (
+export const syncIssue = (
   graph: Graph,
   only?: number,
   marked = false,
@@ -771,7 +771,7 @@ const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) => {
 const readIssueScan = (
   graph: Graph,
   debounce: number,
-  fork?: Parameters<typeof tick>[5],
+  fork?: Parameters<typeof syncIssue>[5],
   poll: { cursor: string; latest: Effect.Effect<Event[], TrackerError> } | undefined = undefined
 ) =>
   Effect.gen(function* () {
@@ -803,7 +803,7 @@ const readIssueScan = (
     const history = cursor && !poll ? yield* Effect.cached(Stream.runCollect(tracker.since('', boards))) : latest;
     const deferred = new Set<number>();
     const look = (n: number, meta?: Run['meta']) =>
-      tick(
+      syncIssue(
         graph,
         n,
         true,
@@ -844,7 +844,7 @@ export const scanIssuesAndRunningRuns = (
   graph: Graph,
   debounce = 0,
   meta?: Run['meta'],
-  fork?: Parameters<typeof tick>[5],
+  fork?: Parameters<typeof syncIssue>[5],
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
@@ -911,7 +911,7 @@ export const scanIssuesAndRunningRuns = (
 export const scanTrackerEvents = (
   graph: Graph,
   cursor: string,
-  fork: Parameters<typeof tick>[5],
+  fork: Parameters<typeof syncIssue>[5],
   gates: NonNullable<Parameters<typeof scanIssuesAndRunningRuns>[4]>,
   due: Map<number, string>
 ) =>
@@ -980,7 +980,7 @@ export const makeDrivePool = (host?: Semaphore.Semaphore) => {
 
 export const syncTracker = <A, E, R>(
   drives: ReturnType<typeof makeDrivePool>,
-  pass: (fork: NonNullable<Parameters<typeof tick>[5]>) => Effect.Effect<A, E, R | Scope.Scope>
+  pass: (fork: NonNullable<Parameters<typeof syncIssue>[5]>) => Effect.Effect<A, E, R | Scope.Scope>
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope>> =>
   Effect.gen(function* () {
     const decided = yield* Deferred.make<A, E>();

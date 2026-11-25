@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Result } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { instruct, scanIssuesAndRunningRuns, tick } from '../src/run/trigger.ts';
+import { instruct, scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
 import type { Graph } from '../src/folder.ts';
 import { Store } from '../src/store.ts';
 import { transition } from '../src/workflow.ts';
@@ -377,8 +377,8 @@ describe('end checks', () => {
     await run(
       Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'done', step: 'merge', owed: ['lines'], startCommit }))
     );
-    await run(tick(h, 7, true));
-    await run(tick(h, 7, true));
+    await run(syncIssue(h, 7, true));
+    await run(syncIssue(h, 7, true));
     expect(commands.filter(c => c.args.some(a => a.startsWith('echo'))).map(c => c.args.at(-1))).toEqual([
       measure('echo 3').run,
     ]);
@@ -395,7 +395,7 @@ describe('end checks', () => {
     await run(
       Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'stopped', step: 'merge', owed: ['gone', 'lines'] }))
     );
-    await run(tick(h, 7, true));
+    await run(syncIssue(h, 7, true));
     expect(results(where.data)).toEqual([
       expect.objectContaining({
         check: 'gone',

@@ -2,7 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
-import { scanIssuesAndRunningRuns, tick } from '../src/run/trigger.ts';
+import { scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
 import { isDeliveredTo } from '../src/run/events.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 
@@ -100,7 +100,7 @@ const countFiledIssues = async (body: string) => {
   const where = world();
   where.label(1);
   const proposed = turn({ kind: 'label', add: ['size/S'] }, { ...follow('Tidy the README'), body });
-  await run(where, Array(3).fill(proposed), tick(unbounded));
+  await run(where, Array(3).fill(proposed), syncIssue(unbounded));
   return (await issues(where)).length;
 };
 
@@ -108,7 +108,7 @@ describe('triage', () => {
   it('labels an issue of size L or smaller and files nothing', async () => {
     const where = world();
     where.label(1);
-    const { value } = await run(where, [turn({ kind: 'label', add: ['size/S'] })], tick(graph));
+    const { value } = await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(graph));
     expect(value.map(r => [r.workflow, r.issue, r.status])).toEqual([['triage', 1, 'done']]);
     expect((await issues(where)).map(t => [t.number, t.labels])).toEqual([[1, ['size/S']]]);
     expect(findStatus(where.tracker, 1)).toBe('done');
@@ -117,7 +117,7 @@ describe('triage', () => {
   it('does not end done on a comment alone', async () => {
     const where = world();
     where.label(1);
-    const { value } = await run(where, Array(3).fill(turn({ kind: 'comment', body: 'small' })), tick(graph));
+    const { value } = await run(where, Array(3).fill(turn({ kind: 'comment', body: 'small' })), syncIssue(graph));
     expect(value[0]).toMatchObject({ issue: 1, status: 'waiting' });
     expect(value[0]!.reason).toContain('triage may not propose comment');
   });
@@ -144,11 +144,11 @@ describe('triage', () => {
     where.label(1);
     where.label(2);
     const scoped = { ...graph, milestone: 'v1' };
-    const first = await run(where, [turn({ kind: 'label', add: ['size/S'] })], tick(scoped));
+    const first = await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(scoped));
     expect(first.value.map(r => r.issue)).toEqual([1]);
     const swept = await run(where, [], scanIssuesAndRunningRuns(scoped));
     expect(swept.value.map(r => r.issue)).toEqual([]);
-    const rest = await run(where, [turn({ kind: 'label', add: ['size/S'] })], tick(graph));
+    const rest = await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(graph));
     expect(rest.value.map(r => r.issue)).toEqual([2]);
   });
 
@@ -186,12 +186,12 @@ describe('triage', () => {
             hostSandbox(where.origin),
             replaySession(splitIntoPartsAndDocsFollowUp())
           );
-          return yield* Effect.raceFirst(Effect.provide(tick(unbounded), layer), Deferred.await(posted));
+          return yield* Effect.raceFirst(Effect.provide(syncIssue(unbounded), layer), Deferred.await(posted));
         })
       );
     expect(await crash(p => p.kind === 'issue' && p.title === 'the printer')).toBe('posted');
     expect(await crash(p => p.kind === 'comment' && p.body.startsWith('Change the docs'))).toBe('posted');
-    await run(where, splitIntoPartsAndDocsFollowUp(), tick(unbounded));
+    await run(where, splitIntoPartsAndDocsFollowUp(), syncIssue(unbounded));
     const children = (await issues(where)).filter(t => t.parent === 1);
     expect(children.map(t => t.title)).toEqual(['the parser', 'the printer']);
     const docs = (await issue(where, 2)).events.flatMap(m => (m.comment ? [m.comment.body] : []));
@@ -209,7 +209,7 @@ describe('triage', () => {
         part('the docs', 'XL', { stacks_on: 2, depends_on: [1] })
       ),
     ];
-    await run(where, turns, tick(unbounded));
+    await run(where, turns, syncIssue(unbounded));
     const all = await issues(where);
     const children = all.filter(t => t.parent === 1);
     expect(children.map(t => [t.number, t.title, t.labels])).toEqual([
@@ -232,7 +232,7 @@ describe('triage', () => {
   it('files a follow-up as a plain issue, and starts no run on it or on the bot own label or comment', async () => {
     const where = world();
     where.label(1);
-    await run(where, [turn({ kind: 'label', add: ['size/S'] }, follow('Tidy the README'))], tick(unbounded));
+    await run(where, [turn({ kind: 'label', add: ['size/S'] }, follow('Tidy the README'))], syncIssue(unbounded));
     const filed = await issue(where, 2);
     expect([filed.title, filed.parent, filed.labels]).toEqual(['Tidy the README', undefined, ['follow-up']]);
     expect(filed.body).toMatch(/## Done when[\s\S]*\n\nFound while working on #1$/);
@@ -244,7 +244,7 @@ describe('triage', () => {
         Effect.all([f.apply(2, { kind: 'label', add: ['triage'] }), f.apply(2, { kind: 'comment', body: '/agent' })])
       ).pipe(Effect.provide(bot))
     );
-    expect((await run(where, [], tick(graph))).value).toEqual([]);
+    expect((await run(where, [], syncIssue(graph))).value).toEqual([]);
     expect((await run(where, [], scanIssuesAndRunningRuns(graph))).value).toEqual([]);
     expect((await runs(where)).map(r => [r.workflow, r.issue, r.status])).toEqual([['triage', 1, 'done']]);
   });
@@ -262,7 +262,7 @@ describe('triage', () => {
     const where = world();
     where.label(1);
     const graphIssue = { ...follow('Check that new fields are documented'), relation: 'graph' };
-    await run(where, [turn({ kind: 'label', add: ['size/S'] }, graphIssue)], tick(unbounded));
+    await run(where, [turn({ kind: 'label', add: ['size/S'] }, graphIssue)], syncIssue(unbounded));
     const filed = await issue(where, 2);
     expect([filed.title, filed.parent, filed.labels]).toEqual([
       'Check that new fields are documented',
@@ -282,7 +282,7 @@ describe('triage', () => {
     const two = issuePath(where.tracker, 2);
     writeFileSync(two, readFileSync(two, 'utf8').replace('labels: []', 'labels: [graph]'));
     const again = { ...follow('Issue 2'), relation: 'graph' };
-    await run(where, [turn({ kind: 'label', add: ['size/S'] }, again)], tick(unbounded));
+    await run(where, [turn({ kind: 'label', add: ['size/S'] }, again)], syncIssue(unbounded));
     expect((await issues(where)).map(t => t.number)).toEqual([1, 2]);
     const said = (await issue(where, 2)).events.flatMap(m => (m.comment ? [m.comment.body] : []));
     expect(said).toEqual(['Change Issue 2.\n\n## Done when\n\n- it is changed\n\nFound while working on #1']);
@@ -296,7 +296,7 @@ describe('triage', () => {
   it('refuses a label that starts a workflow', async () => {
     const where = world();
     where.label(1);
-    const marked = await run(where, Array(3).fill(turn({ kind: 'label', add: ['size/S', 'triage'] })), tick(graph));
+    const marked = await run(where, Array(3).fill(turn({ kind: 'label', add: ['size/S', 'triage'] })), syncIssue(graph));
     expect(marked.value[0]!.reason).toContain('label failed: only a human adds or removes triage');
     expect((await issues(where)).map(t => t.number)).toEqual([1]);
   });
@@ -310,7 +310,7 @@ describe('triage', () => {
       proposals.map(p => {
         const where = world();
         where.label(1);
-        return run(where, Array(3).fill(turn(p)), tick(graph));
+        return run(where, Array(3).fill(turn(p)), syncIssue(graph));
       })
     );
     expect(marked.map(m => m.value[0]?.reason?.match(/only a human adds or removes [^\n.]*/)?.[0])).toEqual([
@@ -327,13 +327,13 @@ describe('triage', () => {
       [4, 'morgan', 3],
     ]);
     where.label(4);
-    const { value } = await run(where, Array(3).fill(turn(part('a part', 'S'))), tick(unbounded, 4));
+    const { value } = await run(where, Array(3).fill(turn(part('a part', 'S'))), syncIssue(unbounded, 4));
     expect(value[0]).toMatchObject({ issue: 4, status: 'waiting' });
     expect(value[0]!.reason).toContain('#4 sits 3 issues deep');
     expect((await issues(where)).map(t => t.number)).toEqual([1, 2, 3, 4]);
 
     where.label(3);
-    await run(where, [turn(part('a big part', 'XL'))], tick(unbounded, 3));
+    await run(where, [turn(part('a big part', 'XL'))], syncIssue(unbounded, 3));
     expect((await issues(where)).filter(t => t.parent === 3).map(t => [t.number, t.labels])).toEqual([
       [4, []],
       [5, ['size/XL']],
@@ -347,7 +347,7 @@ describe('triage', () => {
       [2, 'morgan'],
     ]);
     where.label(1);
-    const { value } = await run(where, Array(3).fill(turn(part('spam', 'S'))), tick(graph, 1));
+    const { value } = await run(where, Array(3).fill(turn(part('spam', 'S'))), syncIssue(graph, 1));
     expect(value[0]!.reason).toContain('#1 is withheld text from an outsider');
     expect(await issue(where, 1)).toMatchObject({
       body: '(issue text by @mallory[bot] withheld: not a collaborator)',
@@ -355,7 +355,7 @@ describe('triage', () => {
     });
 
     where.label(2);
-    const late = await run(where, Array(3).fill(turn(part('one', 'S', { stacks_on: 1 }))), tick(graph, 2));
+    const late = await run(where, Array(3).fill(turn(part('one', 'S', { stacks_on: 1 }))), syncIssue(graph, 2));
     expect(late.value[0]!.reason).toContain('one: stacks_on and depends_on name an earlier issue here by position');
     expect((await issues(where)).map(t => t.number)).toEqual([1, 2]);
   });
@@ -371,7 +371,7 @@ describe('ordering', () => {
     const implement = graph.workflows.issue!;
     const waiting = begin(implement, { id: 'issue-2', issue: 2, started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
-    const { value } = await run(where, [], tick(graph, 2, true));
+    const { value } = await run(where, [], syncIssue(graph, 2, true));
     expect(value).toEqual([]);
     expect((await runs(where)).map(r => [r.id, r.step, r.status, r.reason, r.tries])).toEqual([
       ['issue-2', 'implement', 'running', 'until #1 has a pull request', 0],
@@ -379,7 +379,7 @@ describe('ordering', () => {
     expect((await issue(where, 2)).events.filter(m => m.actor.endsWith('[bot]'))).toEqual([]);
 
     writeIssueAt(issuePath(where.tracker, 1), '---\ntitle: Issue 1\nstate: closed\nauthor: morgan\n---\n\nDone.\n');
-    const after = await run(where, [], tick(graph, 2, true));
+    const after = await run(where, [], syncIssue(graph, 2, true));
     expect(after.value).toEqual([]);
     expect((await runs(where)).map(r => [r.status, r.reason, r.checkout])).toEqual([
       ['running', '#1, which it stacks on, closed without a merged pull request', undefined],
@@ -404,7 +404,7 @@ describe('ordering', () => {
     const waiting = begin(graph.workflows.issue!, { id: 'issue-2', issue: 2, started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const question = 'Which implementation should I use?';
-    const { value } = await run(where, [turn({ kind: 'ask', question })], tick(graph, 2, true));
+    const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue(graph, 2, true));
     expect(value.map(r => [r.status, r.reason, r.checkout?.base])).toEqual([['waiting', question, 'main']]);
   });
 
@@ -417,7 +417,7 @@ describe('ordering', () => {
     const waiting = begin(graph.workflows.issue!, { id: 'issue-2', issue: 2, started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const question = 'Which implementation should I use?';
-    const { value } = await run(where, [turn({ kind: 'ask', question })], tick({ ...graph, stacks: false }, 2, true));
+    const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue({ ...graph, stacks: false }, 2, true));
     expect(value.map(r => [r.id, r.status, r.reason, r.checkout?.base])).toEqual([
       ['issue-2', 'waiting', question, 'main'],
     ]);
@@ -433,7 +433,7 @@ describe('ordering', () => {
     const waiting = begin(graph.workflows.issue!, { id: 'issue-1', issue: 1, started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const question = 'Which implementation should I use?';
-    const { value } = await run(where, [turn({ kind: 'ask', question })], tick(graph, 1, true));
+    const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue(graph, 1, true));
     expect(value.map(r => [r.status, r.base, r.checkout?.base])).toEqual([['waiting', undefined, 'main']]);
   });
 
@@ -454,7 +454,7 @@ describe('ordering', () => {
     const implement = graph.workflows.issue!;
     const waiting = begin(implement, { id: 'issue-2', issue: 2, started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
-    const { value } = await run(where, [], tick(graph, 2, true));
+    const { value } = await run(where, [], syncIssue(graph, 2, true));
     expect(value).toEqual([]);
     expect((await runs(where)).map(r => r.reason)).toEqual(['until #1 closes']);
   });
@@ -518,15 +518,15 @@ describe('dispatch', () => {
   it('starts triage from the router, which waits on it quietly and decides once it is done', async () => {
     const where = world();
     mention(where, '/agent size this');
-    const first = await run(where, [turn({ kind: 'run', workflow: 'triage', issue: 1 })], tick(graph));
+    const first = await run(where, [turn({ kind: 'run', workflow: 'triage', issue: 1 })], syncIssue(graph));
     const router = first.value[0]!;
     const [child] = (await runs(where)).filter(r => r.workflow === 'triage');
     expect(child).toMatchObject({ issue: 1, status: 'running', by: router.id });
     expect(router).toMatchObject({ workflow: 'router', status: 'waiting', waiting: { on: 'run', id: child!.id } });
 
-    await run(where, [turn({ kind: 'label', add: ['size/S'] })], tick(graph));
+    await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(graph));
     expect((await runs(where)).find(r => r.id === child!.id)!.status).toBe('done');
-    const last = await run(where, [turn({ kind: 'comment', body: 'Sized S; agent:ready builds it.' })], tick(graph));
+    const last = await run(where, [turn({ kind: 'comment', body: 'Sized S; agent:ready builds it.' })], syncIssue(graph));
     expect(last.value.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
 
     const said = (await issue(where, 1)).events.flatMap(m => (m.comment && !m.trusted ? [m.comment.body] : []));
@@ -544,13 +544,13 @@ describe('dispatch', () => {
   it('tells the router a run it started waits for review when that run waits without a question', async () => {
     const where = world();
     mention(where, '/agent size this');
-    const first = await run(where, [turn({ kind: 'run', workflow: 'triage', issue: 1 })], tick(graph));
+    const first = await run(where, [turn({ kind: 'run', workflow: 'triage', issue: 1 })], syncIssue(graph));
     const router = first.value[0]!;
     const child = (await runs(where)).find(r => r.workflow === 'triage')!;
     await Effect.runPromise(
       Effect.flatMap(Store, s => s.put({ ...child, status: 'waiting' })).pipe(Effect.provide(fileStore(where.data)))
     );
-    await run(where, [turn({ kind: 'comment', body: 'Sized; over to you.' })], tick(graph));
+    await run(where, [turn({ kind: 'comment', body: 'Sized; over to you.' })], syncIssue(graph));
     const trace = await Effect.runPromise(
       Effect.flatMap(Store, s => Stream.runCollect(s.read(router.id))).pipe(Effect.provide(fileStore(where.data)))
     );
@@ -569,7 +569,7 @@ describe('dispatch', () => {
     };
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(triage)).pipe(Effect.provide(fileStore(where.data))));
     mention(where, '/agent stop the triage, it is not needed');
-    const first = await run(where, [turn({ kind: 'tell', issue: 1, text: ':stop not needed' })], tick(graph));
+    const first = await run(where, [turn({ kind: 'tell', issue: 1, text: ':stop not needed' })], syncIssue(graph));
     expect(first.value.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     const trace = await Effect.runPromise(
       Effect.flatMap(Store, s => Stream.runCollect(s.read('triage-1'))).pipe(Effect.provide(fileStore(where.data)))
@@ -577,14 +577,14 @@ describe('dispatch', () => {
     expect(trace.flatMap(t => ('told' in t ? [t.told] : []))).toEqual([
       { text: ':stop not needed', by: first.value[0]!.id },
     ]);
-    await run(where, [], tick(graph));
+    await run(where, [], syncIssue(graph));
     expect((await runs(where)).find(r => r.id === 'triage-1')).toMatchObject({ status: 'stopped' });
   });
 
   it('refuses a tell where no run is live', async () => {
     const where = world();
     mention(where, '/agent tell the triage to stop');
-    const { value } = await run(where, Array(3).fill(turn({ kind: 'tell', issue: 1, text: ':stop' })), tick(graph));
+    const { value } = await run(where, Array(3).fill(turn({ kind: 'tell', issue: 1, text: ':stop' })), syncIssue(graph));
     expect(value[0]!.reason).toContain('no live run on #1 to tell');
   });
 
@@ -603,8 +603,8 @@ describe('dispatch', () => {
       reason: 'Which size?',
     });
     sayOn(where, command(1, '/agent:restart', 2));
-    await run(where, [turn({ kind: 'label', add: ['size/S'] })], tick(graph));
-    await run(where, [turn({ kind: 'label', add: ['size/S'] })], tick(graph));
+    await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(graph));
+    await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(graph));
     const after = (await runs(where)).toSorted((a, b) => a.started.localeCompare(b.started));
     expect(after.map(r => [r.id === 'router-1' || r.id === 'triage-1' ? r.id : r.workflow, r.status])).toEqual([
       ['router-1', 'waiting'],
@@ -628,7 +628,7 @@ describe('dispatch', () => {
       reason: 'Which size?',
     });
     sayOn(where, command(1, '/agent:restart', 2));
-    await run(where, [turn({ kind: 'label', add: ['size/S'] })], tick(graph));
+    await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(graph));
     const after = (await runs(where)).toSorted((a, b) => a.started.localeCompare(b.started));
     expect(after.map(r => [r.id === 'router-1' || r.id === 'triage-1' ? r.id : r.workflow, r.status])).toEqual([
       ['triage-1', 'stopped'],
@@ -653,7 +653,7 @@ describe('dispatch', () => {
     mention(where, '/agent stop the triage');
     const driven = status === 'running' ? [turn({ kind: 'ask', question: 'Which size?' })] : [];
     const told = Array(3).fill(turn({ kind: 'tell', issue: 1, text }));
-    await run(where, [...driven, ...told], tick({ ...g, commands }));
+    await run(where, [...driven, ...told], syncIssue({ ...g, commands }));
     const after = await runs(where);
     return [after.find(r => r.workflow === 'router')!.reason, after.find(r => r.id === 'triage-1')!.status];
   };
@@ -686,12 +686,12 @@ describe('dispatch', () => {
   it('refuses a run of a workflow without on: dispatch, and a run from an agent that does not return run', async () => {
     const where = world();
     mention(where, '/agent build this');
-    const { value } = await run(where, [turn({ kind: 'run', workflow: 'issue', issue: 1 })], tick(graph));
+    const { value } = await run(where, [turn({ kind: 'run', workflow: 'issue', issue: 1 })], syncIssue(graph));
     expect(value[0]!.reason).toContain('run failed: issue is not a workflow with on: dispatch');
 
     const other = world();
     other.label(1);
-    const tried = await run(other, Array(3).fill(turn({ kind: 'run', workflow: 'triage', issue: 1 })), tick(unbounded));
+    const tried = await run(other, Array(3).fill(turn({ kind: 'run', workflow: 'triage', issue: 1 })), syncIssue(unbounded));
     expect(tried.value[0]!.reason).toContain('triage may not propose run');
     expect((await runs(other)).map(r => r.workflow)).toEqual(['triage']);
   });

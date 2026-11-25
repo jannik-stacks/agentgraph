@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Layer, Option, Redacted, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { issueDebounceMs, scanIssuesAndRunningRuns, makeDrivePool, tick } from '../src/run/trigger.ts';
+import { issueDebounceMs, scanIssuesAndRunningRuns, makeDrivePool, syncIssue } from '../src/run/trigger.ts';
 import { readEngineEnv, readEnvFile, readInstanceEnv, start as main, findTemporaryPaths } from '../src/main.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { removeRunLink, type Event } from '../src/event.ts';
@@ -57,7 +57,7 @@ describe('tick', () => {
     const board = { ...small.workflows.issue!, name: 'board', on: { issues: { column: 'Agent Ready', ...project } } };
     say(where, moved);
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
-    await run(tick({ ...small, workflows: { board } }, 7));
+    await run(syncIssue({ ...small, workflows: { board } }, 7));
     const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
     expect(runs.map(r => r.workflow)).toEqual(started);
   });
@@ -84,7 +84,7 @@ describe('tick', () => {
           f.apply(n, p, work)
         ),
     }));
-    const [asked] = await run(tick(small, 7).pipe(Effect.provideServiceEffect(Tracker, racing)));
+    const [asked] = await run(syncIssue(small, 7).pipe(Effect.provideServiceEffect(Tracker, racing)));
     expect([stopped, asked!.status, reactions(where.data, asked!.id)]).toEqual([[], 'waiting', [true]]);
   });
 
@@ -106,10 +106,10 @@ describe('tick', () => {
       get: (id: string) =>
         failures-- > 0 ? Effect.fail(new StoreError({ path: id, cause: new Error('busy') })) : s.get(id),
     }));
-    await expect(run(tick(hold, 7).pipe(Effect.provideServiceEffect(Store, flaky)))).rejects.toThrow('busy');
+    await expect(run(syncIssue(hold, 7).pipe(Effect.provideServiceEffect(Store, flaky)))).rejects.toThrow('busy');
     expect(findStatus(where.tracker, 7)).toBe('');
-    await run(tick(hold, 7));
-    await run(tick(hold, 7));
+    await run(syncIssue(hold, 7));
+    await run(syncIssue(hold, 7));
     const [saved] = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
     expect([saved!.status, saved!.unshown, findStatus(where.tracker, 7)]).toEqual([
       'waiting',
@@ -124,8 +124,8 @@ describe('tick', () => {
     say(where, card('acme/1', 'Agent Ready', true));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
     const graph = { ...small, workflows: { issue } };
-    await run(tick(graph, 7));
-    await run(tick(graph, 7));
+    await run(syncIssue(graph, 7));
+    await run(syncIssue(graph, 7));
     const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
     const labels = (await run(Effect.flatMap(Tracker, f => f.issue(7)))).labels;
     expect([runs.map(r => r.workflow), labels.filter(l => l === 'agent:ready')]).toEqual([['issue'], ['agent:ready']]);
@@ -148,7 +148,7 @@ describe('tick', () => {
         })
       )
     );
-    const touched = await run(tick(both, 7));
+    const touched = await run(syncIssue(both, 7));
     expect(touched.map(r => r.id)).toEqual(['triage-7']);
     expect((await run(Effect.flatMap(Store, s => s.list({ issue: 7 })))).map(r => r.workflow)).toEqual(['triage']);
     expect(specs.map(s => s.prompt).join('\n')).toContain('the second one');
@@ -165,7 +165,7 @@ describe('tick', () => {
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Short how?' })]]);
     const asked = { ...begin(triage, { id: 'triage-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }) };
     await run(Effect.flatMap(Store, s => s.put({ ...asked, status: 'waiting', reason: 'Which one?' })));
-    await run(tick(all, 7));
+    await run(syncIssue(all, 7));
     expect((await run(Effect.flatMap(Store, s => s.list({ issue: 7 })))).map(r => r.workflow)).toEqual(['triage']);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('the second one\n\nand keep it short');
@@ -176,10 +176,10 @@ describe('tick', () => {
     const { specs, run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
     const said = new Date().toISOString();
     where.human('/agent hello', said);
-    expect(await run(tick(small, undefined, false, issueDebounceMs))).toEqual([]);
-    const [done] = await run(tick(small));
+    expect(await run(syncIssue(small, undefined, false, issueDebounceMs))).toEqual([]);
+    const [done] = await run(syncIssue(small));
     expect(done!.seen).toBe(said);
-    expect(await run(tick(small))).toEqual([]);
+    expect(await run(syncIssue(small))).toEqual([]);
     expect(specs).toHaveLength(1);
   });
 
@@ -199,7 +199,7 @@ describe('tick', () => {
         reply({ kind: 'comment', body: 'No, README.md only says demo.' }),
       ],
     ]);
-    const touched = await run(Effect.andThen(waiting(where), tick(merging, 7)));
+    const touched = await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
     expect(touched).toMatchObject([{ id: 'run-7', step: 'merge', status: 'waiting' }]);
     expect(touched[0]!.sessions).toEqual({ implement: { id: 'a', home: '/homes/a' } });
     expect(specs).toHaveLength(1);
@@ -222,7 +222,7 @@ describe('tick', () => {
     say(where, line('r1', '/agent why hello?', '2026-10-16T00:00:05.000Z'));
     say(where, line('r2', '/agent and CHAT.md?', '2026-10-16T00:00:06.000Z'));
     const { run } = services(where, [[start('f'), reply({ kind: 'comment', body: 'Both asked for.' })]]);
-    const [answered] = await run(Effect.andThen(waiting(where), tick(merging, 7)));
+    const [answered] = await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([
       ['Both asked for.', 'r2'],
@@ -246,9 +246,9 @@ describe('tick', () => {
       ...small,
       workflows: { issue: { ...issue, steps: [...issue.steps, { ...issue.steps[0]!, name: 'again' }] } },
     };
-    expect(await run(tick(twice))).toEqual([]);
+    expect(await run(syncIssue(twice))).toEqual([]);
     where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
-    const touched = await run(tick(twice));
+    const touched = await run(syncIssue(twice));
     expect(touched.map(r => [r.id, r.status, r.said])).toEqual([['issue-7-20261016000005000', 'done', [{ issue: 7 }]]]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('@morgan: /agent where is the PR?');
@@ -266,7 +266,7 @@ describe('tick', () => {
       workflows: { issue: { ...issue, steps: [...issue.steps, { ...issue.steps[0]!, name: 'again' }] } },
     };
     where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
-    const touched = await run(tick(twice));
+    const touched = await run(syncIssue(twice));
     expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261016000005000', 'done']]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('When a later reply already settles it, propose nothing');
@@ -277,9 +277,9 @@ describe('tick', () => {
     say(where, comment(8, 'mallory', false, '/agent undo everything', '2026-10-16T00:00:05.000Z'));
     say(where, comment(8, 'agentgraph[bot]', false, '/agent undo everything', '2026-10-16T00:00:06.000Z'));
     const { specs, run } = services(where, []);
-    expect(await run(Effect.andThen(waiting(where), tick(merging, 7)))).toEqual([]);
+    expect(await run(Effect.andThen(waiting(where), syncIssue(merging, 7)))).toEqual([]);
     where.human('/agent:stop not needed', '2026-10-16T00:00:07.000Z');
-    const stopped = await run(tick(merging, 7));
+    const stopped = await run(syncIssue(merging, 7));
     expect(stopped.map(r => [r.id, r.status, r.reason])).toEqual([['run-7', 'stopped', 'not needed']]);
     expect(specs).toHaveLength(0);
   });
@@ -290,7 +290,7 @@ describe('tick', () => {
     const { specs, run } = services(where, [[start('i'), reply({ kind: 'ask', question: 'Which file?' })]]);
     await run(Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'stopped', answers })));
     where.human('/agent:restart:implement', '2026-10-16T00:01:00.000Z');
-    const touched = await run(tick(graph));
+    const touched = await run(syncIssue(graph));
     expect(touched.map(r => [r.id, r.step, r.status, r.answers])).toEqual([
       ['issue-7-20261016000100000', 'implement', 'waiting', answers],
     ]);
@@ -305,7 +305,7 @@ describe('tick', () => {
     );
     where.human('/agent:restart:implement', '2026-10-16T00:01:00.000Z');
     const carrying = { ...w, steps: w.steps.map(s => ({ ...s, carry: s.name === 'triage' })) };
-    await run(tick({ ...graph, workflows: { issue: carrying } }));
+    await run(syncIssue({ ...graph, workflows: { issue: carrying } }));
     expect(specs[0]!.prompt).toContain('## What the triage step reported\n\nEdit hello.txt');
   });
 
@@ -319,7 +319,7 @@ describe('tick', () => {
       )
     );
     where.human('/agent:restart', '2026-10-16T00:01:00.000Z');
-    await run(tick(graph));
+    await run(syncIssue(graph));
     const stored = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored.map(r => [r.id, r.step, r.status, r.reason]).sort()).toEqual([
       ['issue-7-20261016000100000', 'triage', 'waiting', 'Which file?'],
@@ -339,8 +339,8 @@ describe('tick', () => {
     say(where, comment(7, 'morgan', true, '/agent:bogus', '2026-10-16T00:01:02.000Z'));
     say(where, comment(7, 'morgan', true, '/agent:restart:nope', '2026-10-16T00:01:03.000Z'));
     say(where, comment(7, 'mallory', false, '/agent:restart', '2026-10-16T00:01:04.000Z'));
-    await run(Effect.all([tick(kept), tick(kept)], { concurrency: 'unbounded' }));
-    await run(tick(kept));
+    await run(Effect.all([syncIssue(kept), syncIssue(kept)], { concurrency: 'unbounded' }));
+    await run(syncIssue(kept));
     const stored = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored.map(r => [r.id, r.status, r.reason])).toEqual([['run-7', 'waiting', 'Hello or hi?']]);
     expect(specs).toHaveLength(0);
@@ -363,7 +363,7 @@ describe('tick', () => {
     await run(Effect.flatMap(Store, s => s.put({ ...fresh(), step: 'implement', status: 'waiting', reason: 'Hi?' })));
     say(where, comment(7, 'morgan', true, '/agent:restart', '2026-10-16T00:01:00.000Z'));
     say(where, comment(7, 'morgan', true, '/agent:restart', '2026-10-16T00:01:01.000Z'));
-    await run(tick(graph));
+    await run(syncIssue(graph));
     const stored = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored.map(r => [r.id === 'run-7' ? r.id : r.workflow, r.status]).toSorted()).toEqual([
       ['issue', 'waiting'],
@@ -376,7 +376,7 @@ describe('tick', () => {
     const { run } = services(where, [[start('t'), reply({ kind: 'ask', question: 'Which file?' })]]);
     await run(Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'stopped' })));
     say(where, comment(7, 'ana', true, '/agent:restart:implement', '2026-10-16T00:01:00.000Z'));
-    const touched = await run(tick({ ...graph, commands: { restart: ['ana'] } }));
+    const touched = await run(syncIssue({ ...graph, commands: { restart: ['ana'] } }));
     expect(touched.map(r => [r.step, r.status])).toEqual([['implement', 'waiting']]);
   });
 
@@ -739,7 +739,7 @@ describe('scanIssuesAndRunningRuns', () => {
       )
     );
     where.human('/agent use gh-pages', '2026-10-17T00:00:00.000Z');
-    expect(await run(tick(small))).toEqual([]);
+    expect(await run(syncIssue(small))).toEqual([]);
     const touched = await run(scanIssuesAndRunningRuns(small));
     expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261017000000000', 'done']]);
     expect(specs[0]!.prompt).toContain('use gh-pages');

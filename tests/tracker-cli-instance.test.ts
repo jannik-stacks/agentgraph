@@ -20,7 +20,7 @@ import {
   whyGraphUncommitted,
   writeInstanceProvider,
 } from '../src/instance.ts';
-import { scanIssuesAndRunningRuns, tick } from '../src/run/trigger.ts';
+import { scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
 
 import { begin } from '../src/workflow.ts';
 import { loadGraph } from '../src/folder.ts';
@@ -508,7 +508,7 @@ await runLocked(dir, async () => {
         )
       )
     );
-    expect(await run(tick(graph, undefined, false, 30_000))).toEqual([]);
+    expect(await run(syncIssue(graph, undefined, false, 30_000))).toEqual([]);
     const recovered = await run(scanIssuesAndRunningRuns(graph));
     expect(recovered.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     expect(await w.tracker('show', '2')).toContain('Here is why.');
