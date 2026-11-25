@@ -156,7 +156,7 @@ const section = (out: string, name: string) => {
   return text.split(/^@@/m)[0]!.split('\n').filter(Boolean);
 };
 
-export const used = () => join(readStateDir(), 'envs');
+export const getEnvUseDir = () => join(readStateDir(), 'envs');
 const holds = () => join(readStateDir(), 'holds');
 const writeTimestampFile = (file: string) => {
   mkdirSync(dirname(file), { recursive: true });
@@ -164,7 +164,7 @@ const writeTimestampFile = (file: string) => {
   utimesSync(file, new Date(), new Date());
 };
 const touch = (key: string) => {
-  writeTimestampFile(join(used(), key));
+  writeTimestampFile(join(getEnvUseDir(), key));
   startHeartbeat();
   writeTimestampFile(join(holds(), key, ownerId));
 };
