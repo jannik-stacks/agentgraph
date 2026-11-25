@@ -29,7 +29,7 @@ import {
   findRecipient,
   findUndispatchable,
   writeTold,
-  type Child,
+  type IssueProposal,
   createIssues,
   startProposedRun,
 } from './start.ts';
@@ -583,7 +583,7 @@ export const runAttempt = (
         Effect.map(writeTold(to!, p.text, run.id), told => ({ proposal: p, ok: true, id: told.id }))
       )
     );
-    const children = world.filter((p): p is Child => p.kind === 'issue');
+    const children = world.filter((p): p is IssueProposal => p.kind === 'issue');
     const rest = world.filter(p => p.kind !== 'issue' && p.kind !== 'run' && p.kind !== 'tell');
     const landed = yield* Effect.gen(function* () {
       const applied = yield* writeProposals(tried, rest, to, { work, tree });

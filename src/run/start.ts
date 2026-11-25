@@ -13,7 +13,7 @@ import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 export const makeRunId = (w: Pick<Workflow, 'name'>, issue: number, at: string) =>
   `${w.name}-${issue}-${at.replace(/\D/g, '')}`;
 
-export type Child = Extract<AgentProposal, { kind: 'issue' }>;
+export type IssueProposal = Extract<AgentProposal, { kind: 'issue' }>;
 
 export const startRun = <A extends RunRecord, E = never, R = never>(
   run: A,
@@ -36,7 +36,7 @@ export const startRun = <A extends RunRecord, E = never, R = never>(
     return first;
   }).pipe(Effect.scoped);
 
-export const isPart = (p: Child): p is Extract<Child, { relation: 'part' }> => p.relation === 'part';
+export const isPart = (p: IssueProposal): p is Extract<IssueProposal, { relation: 'part' }> => p.relation === 'part';
 
 const deepest = 3;
 
@@ -47,7 +47,7 @@ const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerErro
     )
   );
 
-export const createIssues = (w: Workflow, run: Run, children: Child[]) =>
+export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =>
   Effect.gen(function* () {
     if (children.length === 0) return [];
     const tracker = yield* Tracker;
@@ -62,7 +62,7 @@ export const createIssues = (w: Workflow, run: Run, children: Child[]) =>
         isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined
       )
     );
-    const refusal = (p: Child, i: number) => {
+    const refusal = (p: IssueProposal, i: number) => {
       if (issue.withheld) return `#${run.issue} is withheld text from an outsider`;
       if (isPart(p) && open.has(p.title.trim().toLowerCase()) && !cached[i])
         return `${p.title}: an open issue has this title`;
