@@ -1,7 +1,7 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
 import { Applied, Count, Event, type Issue } from './event.ts';
 import { PluginMetadata } from './meta.ts';
-import { Kind, Proposal } from './proposal.ts';
+import { ProposalKind, Proposal } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
 
 const Tally = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -10,7 +10,7 @@ export const Agent = Schema.Struct({
   harness: Schema.String.pipe(Schema.withDecodingDefaultType(Effect.succeed(''))),
   model: Schema.optionalKey(Schema.String),
   tools: Schema.mutable(Schema.Array(Schema.String)).pipe(Schema.withDecodingDefaultType(Effect.succeed([]))),
-  returns: Schema.mutable(Schema.Array(Kind)).pipe(Schema.withDecodingDefaultType(Effect.succeed(['comment']))),
+  returns: Schema.mutable(Schema.Array(ProposalKind)).pipe(Schema.withDecodingDefaultType(Effect.succeed(['comment']))),
   reads: Schema.optionalKey(Schema.Literal('traces')),
   session: Schema.optionalKey(Schema.Literals(['fresh', 'same'])),
 });

@@ -5,7 +5,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { Data, Effect, Result, Schema } from 'effect';
 import { parse } from 'yaml';
 import { Count, issueStatuses, labelPrefix, limitLabels, type Event, type Issue, type IssueStatus } from './event.ts';
-import { Kind } from './proposal.ts';
+import { ProposalKind } from './proposal.ts';
 import { readPlugins } from './plugin.ts';
 import { formatRetiredAdvice, retiredWords } from './retired.ts';
 import { defaultPass, defaultReturns, whyPassUndecided } from './result.ts';
@@ -117,7 +117,7 @@ const reads = (texts: string[], name: string) =>
 const unknownKinds = (body: string, say: (message: string) => void) => {
   const seen = new Set<string>();
   for (const [, name] of body.matchAll(/"kind":\s*"([\w-]+)"/g)) {
-    if (seen.has(name!) || Schema.is(Kind)(name)) continue;
+    if (seen.has(name!) || Schema.is(ProposalKind)(name)) continue;
     seen.add(name!);
     say(`names the proposal kind ${name}, which the engine does not have`);
   }

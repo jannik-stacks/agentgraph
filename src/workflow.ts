@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import { Schema, SchemaIssue } from 'effect';
 import { parse } from 'yaml';
 import { Count, labelPrefix, limitLabels, type Event, type Issue } from './event.ts';
-import { Kind } from './proposal.ts';
+import { ProposalKind } from './proposal.ts';
 import { CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
 
 export type Doc<T> = T & { name: string; path: string; body: string };
@@ -55,7 +55,7 @@ const EventName = Schema.Literals(['issues', 'issue_comment', 'pull_request', 'd
 const StepFile = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   run: Schema.optionalKey(Schema.String),
-  returns: Schema.optionalKey(Schema.mutable(Schema.Array(Kind))),
+  returns: Schema.optionalKey(Schema.mutable(Schema.Array(ProposalKind))),
   reads: Schema.optionalKey(Schema.Literal('traces')),
   wait: Schema.optionalKey(Schema.Literal('human')),
   follow: Schema.optionalKey(Schema.Literals(['merge', 'rebase', 'none'])),
