@@ -80,7 +80,7 @@ export type Outcome = typeof Outcome.Type;
 
 export const NewsCursor = Schema.Struct({ at: Schema.String, base: Text });
 export type NewsCursor = Types.Mutable<typeof NewsCursor.Type>;
-const Kept = Schema.Struct({
+const SavedSession = Schema.Struct({
   id: Schema.String,
   home: Schema.String,
   harness: Schema.optionalKey(Schema.String),
@@ -98,8 +98,8 @@ const RunFields = {
   status: Schema.Literals(['running', 'waiting', 'done', 'stopped']),
   tries: Tally,
   rounds: Schema.Record(Schema.String, Tally),
-  sessions: Schema.Record(Schema.String, Kept),
-  judges: Schema.optionalKey(Schema.Record(Schema.String, Kept)),
+  sessions: Schema.Record(Schema.String, SavedSession),
+  judges: Schema.optionalKey(Schema.Record(Schema.String, SavedSession)),
   feedback: Text,
   reported: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   answers: Schema.optionalKey(
@@ -228,7 +228,7 @@ export const SessionSpec = Schema.Struct({
   check: Text,
   returns: Check.fields.returns,
   minutes: Schema.Number,
-  resume: Schema.optionalKey(Kept),
+  resume: Schema.optionalKey(SavedSession),
   fork: Flag,
   limits: Schema.optionalKey(CommandLimits),
 });
