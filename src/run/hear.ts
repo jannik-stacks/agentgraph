@@ -123,7 +123,7 @@ export const pickNewest = (...times: (string | undefined)[]) =>
     .toSorted()
     .at(-1);
 
-export const makeToldEvent = (issue: number, told: { text: string; by: string }, at: string): Event => ({
+export const makeTellEvent = (issue: number, told: { text: string; by: string }, at: string): Event => ({
   id: `told-${at}`,
   issue,
   kind: 'comment',
@@ -136,7 +136,7 @@ export const makeToldEvent = (issue: number, told: { text: string; by: string },
 
 export const readRunEvents = (run: Run) =>
   Effect.flatMap(Store, store => Stream.runCollect(store.read(run.id))).pipe(
-    Effect.map(lines => lines.flatMap((t): Event[] => ('told' in t ? [makeToldEvent(run.issue, t.told, t.at)] : [])))
+    Effect.map(lines => lines.flatMap((t): Event[] => ('told' in t ? [makeTellEvent(run.issue, t.told, t.at)] : [])))
   );
 
 export const readContinuedRun = (run: Run, events: Event[]) =>
