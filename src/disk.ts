@@ -477,7 +477,7 @@ const remove = async (i: DiskCacheEntry) => {
   return true;
 };
 
-export const collect = async (
+export const removeStaleCaches = async (
   o: { limit?: number; dry?: boolean; free?: number; floor?: number } & NonNullable<
     Parameters<typeof readDiskCacheEntries>[0]
   > = {}
@@ -574,7 +574,7 @@ let warned = false;
 export const ensureFreeDisk = async (disk: Disk, floor = readFloor(), block = readBlocks()) => {
   if (floor === 0 || (await getFreeBytes(disk)) >= floor * 1e9) return;
   inDocker.clear();
-  const { items, removed } = await collect({
+  const { items, removed } = await removeStaleCaches({
     roots: [disk.dir],
     eligible: disk.eligible ?? readEnvRefs(disk.dir),
     ...(disk.image !== undefined && { image: disk.image }),

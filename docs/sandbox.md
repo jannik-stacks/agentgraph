@@ -63,7 +63,7 @@ Runs with only read-only agents skip environments, caches and setup. Their scrip
 
 ### Disk
 
-`bin/env.ts` manages cached environments. Collection preserves live-process holds (`AGENTGRAPH_ENV_HOLD_HOURS`, default 2 hours), pins and layers needed by retained environments. It removes least recently used data to meet `AGENTGRAPH_ENV_CAP` (60g). <!-- code: src/disk.ts#collect -->
+`bin/env.ts` manages cached environments. Collection preserves live-process holds (`AGENTGRAPH_ENV_HOLD_HOURS`, default 2 hours), pins and layers needed by retained environments. It removes least recently used data to meet `AGENTGRAPH_ENV_CAP` (60g). <!-- code: src/disk.ts#removeStaleCaches -->
 
 ```sh
 node bin/env.ts list [--root <dir>]...

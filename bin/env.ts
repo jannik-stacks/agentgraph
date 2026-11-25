@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { parseByteSize, collect, readDiskCacheEntries, type DiskCacheEntry, pin, unpin } from '../src/disk.ts';
+import { parseByteSize, removeStaleCaches, readDiskCacheEntries, type DiskCacheEntry, pin, unpin } from '../src/disk.ts';
 import { removeOrphanedVolumes } from '../src/env.ts';
 
 const { positionals, values } = parseArgs({
@@ -23,7 +23,7 @@ if (command === 'list') {
   console.log(`${items.length} items, ${sum(items)}`);
 } else if (command === 'collect') {
   const dry = values['dry-run'];
-  const { removed, items } = await collect({
+  const { removed, items } = await removeStaleCaches({
     dry,
     roots: values.root,
     measure: true,

@@ -9,7 +9,7 @@ import { parseArgs, parseEnv, stripVTControlCharacters } from 'node:util';
 import { dockerArgs, readImage, type CheckoutContainerSpec } from '../src/docker.ts';
 import { isModelPriced, readPrices, type TokenCounts } from '../src/prices.ts';
 import { dependencyDirs, discard, readSandboxSetup, createSharedMounts, manifest, readCacheWriteCount } from '../src/env.ts';
-import { collect, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '../src/disk.ts';
+import { removeStaleCaches, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '../src/disk.ts';
 import { getMean, getRounded } from '../src/stats.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import type * as MainModule from '../src/main.ts';
@@ -1283,7 +1283,7 @@ const score = async (arm: string, caseDir: string, set: string, repo: string, dr
     const found = readSlotRun(set, input);
     if (found && isArmScorable(found)) await scoreRuns(c, set, repo, [input]);
   }
-  if (cache) await collect({ eligible: readEnvRefs(findCaseWorkDir(set, c)), ...(drop && { limit: 0 }) });
+  if (cache) await removeStaleCaches({ eligible: readEnvRefs(findCaseWorkDir(set, c)), ...(drop && { limit: 0 }) });
 };
 
 const flips: [RegExp, string][] = [
