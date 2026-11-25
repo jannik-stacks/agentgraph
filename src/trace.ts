@@ -1,6 +1,6 @@
 import type { Types } from 'effect';
 import { sumSpend } from './stats.ts';
-import type { CheckEntry, CommandExit, Outcome, Run, RunRecord, SessionStop, Trace, Verdict } from './types.ts';
+import type { CheckEntry, CommandExit, Outcome, Run, RunRecord, SessionStop, TimelineLine, Trace, Verdict } from './types.ts';
 
 export const makeOutcomeLine = (step: string, outcome: Outcome, next: Run, failure?: SessionStop['reason']): Trace => ({
   at: new Date().toISOString(),
@@ -28,7 +28,7 @@ export const findLatestChecks = (entries: CheckEntry[], versions: Record<string,
   return [...latest.values()].map(e => (current(e) ? e : { ...e, older: true as const }));
 };
 
-export const getRunSpend = (lines: (Trace | CheckEntry)[]) =>
+export const getRunSpend = (lines: TimelineLine[]) =>
   sumSpend(lines.map(line => ('session' in line ? line.session : 'check' in line ? line : {})));
 
 export const formatSpend = ({ usd, unpriced }: ReturnType<typeof sumSpend>) =>

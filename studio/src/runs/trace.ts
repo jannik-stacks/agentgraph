@@ -4,7 +4,7 @@ import type { Located } from '../../../src/store.ts';
 import { isOnIssue } from '../../../src/graph.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
-import { type CheckEntry, type CheckResult, type Outcome, type RunRecord, type Trace } from '../../../src/types.ts';
+import { type CheckResult, type Outcome, type RunRecord, type TimelineLine, type Trace } from '../../../src/types.ts';
 
 export const formatNumber = (n: number) =>
   Math.abs(n) >= 1e6
@@ -13,11 +13,10 @@ export const formatNumber = (n: number) =>
       ? `${(n / 1e3).toFixed(1)}k`
       : String(Number.isInteger(n) ? n : Number(n.toPrecision(3)));
 
-export type Line = Trace | CheckEntry;
+export const mergeLines = (...lists: TimelineLine[][]): TimelineLine[] =>
+  lists.flat().toSorted((a, b) => a.at.localeCompare(b.at));
 
-export const mergeLines = (...lists: Line[][]): Line[] => lists.flat().toSorted((a, b) => a.at.localeCompare(b.at));
-
-export const getRunLineCount = (lines: Line[]): typeof RunLineCount.Type => {
+export const getRunLineCount = (lines: TimelineLine[]): typeof RunLineCount.Type => {
   const checks = lines.filter(line => 'check' in line).length;
   return { trace: lines.length - checks, checks };
 };
@@ -58,7 +57,7 @@ export const findTraceLinks = (trace: Trace[]): { pull?: string; branch?: string
   return { ...(pull && { pull }), ...(branch && { branch }) };
 };
 
-export const makeRunSummary = (run: RunRecord, lines: Line[]) => ({
+export const makeRunSummary = (run: RunRecord, lines: TimelineLine[]) => ({
   ...getRunSpend(lines),
   ...(lines.length > 0 && { lastAt: lines.at(-1)!.at }),
   trail: isOnIssue(run) ? makeRunTrail(lines) : [],
@@ -77,7 +76,7 @@ export const pickListedRun = (run: RunRecord, body: boolean) =>
 
 export type { OpenedRun, ServedRun };
 
-export type TraceLineWithKey<K extends string> = Extract<Line, Record<K, unknown>>;
+export type TraceLineWithKey<K extends string> = Extract<TimelineLine, Record<K, unknown>>;
 
 export type SessionTraceLines = {
   prompt?: TraceLineWithKey<'prompt'>;
@@ -85,8 +84,8 @@ export type SessionTraceLines = {
   end?: TraceLineWithKey<'session'>;
 };
 
-export const splitTraceIntoVisitedSteps = (trace: Line[]) => {
-  const visits: { step: string; parts: (SessionTraceLines | Line)[]; lines: Line[] }[] = [];
+export const splitTraceIntoVisitedSteps = (trace: TimelineLine[]) => {
+  const visits: { step: string; parts: (SessionTraceLines | TimelineLine)[]; lines: TimelineLine[] }[] = [];
   const keyed = new Map<string, SessionTraceLines>();
   let open: SessionTraceLines | undefined;
   for (const line of trace) {
@@ -131,7 +130,7 @@ export const splitTraceIntoVisitedSteps = (trace: Line[]) => {
   return visits;
 };
 
-export const lineAt = (trace: Line[], at: string | null) =>
+export const lineAt = (trace: TimelineLine[], at: string | null) =>
   at === null
     ? undefined
     : (trace.find(l => 'applied' in l && l.applied.at === at) ??

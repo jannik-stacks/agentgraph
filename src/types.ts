@@ -356,6 +356,9 @@ export const CheckEntry = Schema.Struct({
 });
 export type CheckEntry = typeof CheckEntry.Type;
 
+export const TimelineLine = Schema.Union([Trace, CheckEntry]);
+export type TimelineLine = typeof TimelineLine.Type;
+
 export class TrackerError extends Data.TaggedError('TrackerError')<{
   status?: number;
   message: string;

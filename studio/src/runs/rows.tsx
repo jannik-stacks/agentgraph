@@ -15,13 +15,12 @@ import {
   formatCheckValue,
   graphLink,
   makeRunKey,
-  type Line,
   type TraceLineWithKey,
   type SessionTraceLines,
   splitTraceIntoVisitedSteps,
 } from './trace.ts';
 import type { sumSpend } from '../../../src/stats.ts';
-import { formatReason, type CommandExit, type RunRecord, Trace } from '../../../src/types.ts';
+import { formatReason, type CommandExit, type RunRecord, type TimelineLine, Trace } from '../../../src/types.ts';
 
 export type Row = {
   key?: string;
@@ -385,10 +384,10 @@ const lines: {
   }),
 };
 
-const lineRow = (line: Line, by = 'agentgraph'): Row => {
+const lineRow = (line: TimelineLine, by = 'agentgraph'): Row => {
   const kind = (Object.keys(lines) as (keyof typeof lines)[]).find(k => k in line);
   if (!kind) return { at: line.at, raw: line, summary: muted(short(JSON.stringify(line), 120)) };
-  return { at: line.at, raw: line, ...(lines[kind] as (l: Line, by: string) => Row)(line, by) };
+  return { at: line.at, raw: line, ...(lines[kind] as (l: TimelineLine, by: string) => Row)(line, by) };
 };
 
 const sessionRow = (
@@ -396,7 +395,7 @@ const sessionRow = (
   running: boolean,
   expand: boolean,
   repo?: string,
-  target?: Line
+  target?: TimelineLine
 ): Row => {
   const spec = prompt?.prompt;
   const aside = prompt?.aside;
@@ -523,13 +522,13 @@ export const RunLine = ({ r }: { r: ServedRun }) => (
   </Link>
 );
 
-const visitRows = new WeakMap<Line, { key: unknown[]; row: Row; by: string | undefined }>();
+const visitRows = new WeakMap<TimelineLine, { key: unknown[]; row: Row; by: string | undefined }>();
 
-const makeVisitRows = (r: ServedRun, trace: Line[], expand: boolean, target?: Line): Row[] => {
+const makeVisitRows = (r: ServedRun, trace: TimelineLine[], expand: boolean, target?: TimelineLine): Row[] => {
   const { run } = r;
   const visits = splitTraceIntoVisitedSteps(trace);
   let by: string | undefined;
-  const partRow = (part: SessionTraceLines | Line): Row => {
+  const partRow = (part: SessionTraceLines | TimelineLine): Row => {
     if ('events' in part) {
       by ??= part.prompt?.prompt.agent ?? 'the agent';
       return sessionRow(part, r.run.status === 'running', expand, r.repo, target);
@@ -594,7 +593,7 @@ const Visits = ({ r }: { r: ServedRun }) => (
   </Live>
 );
 
-export const runRow = (r: ServedRun, open = false, expand = false, target?: Line): Row => {
+export const runRow = (r: ServedRun, open = false, expand = false, target?: TimelineLine): Row => {
   const { run } = r;
   return {
     key: makeRunKey(r.instance, run.id),

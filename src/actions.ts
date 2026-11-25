@@ -4,7 +4,7 @@ import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcMiddleware, RpcSerial
 import { PositiveInt, Event, Issue } from './event.ts';
 import { Proposal } from './proposal.ts';
 import { ResultSheet } from './results.ts';
-import { CheckEntry, Run, RunRecord, Trace, Verdict } from './types.ts';
+import { Run, RunRecord, TimelineLine, Verdict } from './types.ts';
 
 export const ActionError = Schema.TaggedStruct('ActionError', { message: Schema.String });
 
@@ -27,14 +27,13 @@ export const listedRunFields = [
   'ended',
 ] as const;
 
-const Line = Schema.Union([Trace, CheckEntry]);
 
 export const ServedRun = Schema.Struct({
   fixture: Schema.String,
   repo: Schema.String,
   run: RunRecord.mapFields(Struct.pick(listedRunFields)),
   labels: Schema.Record(Schema.String, Schema.String),
-  trace: Schema.optionalKey(Schema.mutable(Schema.Array(Line))),
+  trace: Schema.optionalKey(Schema.mutable(Schema.Array(TimelineLine))),
   data: Schema.optionalKey(Schema.String),
   instance: Schema.optionalKey(Schema.String),
   pull: Schema.optionalKey(Schema.String),
@@ -48,7 +47,7 @@ export type ServedRun = typeof ServedRun.Type;
 export const OpenedRun = Schema.Struct({
   ...ServedRun.fields,
   run: RunRecord,
-  trace: Schema.mutable(Schema.Array(Line)),
+  trace: Schema.mutable(Schema.Array(TimelineLine)),
 });
 export type OpenedRun = typeof OpenedRun.Type;
 
