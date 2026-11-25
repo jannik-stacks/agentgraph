@@ -95,7 +95,7 @@ const formatAnswers = (answers: Run['answers'] = []) =>
         ),
       ].join('\n\n');
 
-export type Item = Pick<Exit, 'used'> &
+export type CheckItemResult = Pick<Exit, 'used'> &
   Pick<CheckEntry, 'usd' | 'unpriced'> & {
     item: string | undefined;
     pass: boolean;
@@ -147,7 +147,7 @@ export const runOneCheck = (step: string, check: Graph['checks'][string], work: 
       exit?: number,
       output?: string,
       spend = sumSpend([])
-    ): Item => {
+    ): CheckItemResult => {
       const exited = exit === undefined ? {} : { exit };
       const unread = value === undefined ? 'its last line is no JSON object' : findMismatch(returns, value);
       if (unread || !value)
@@ -268,7 +268,7 @@ export const runOneCheck = (step: string, check: Graph['checks'][string], work: 
       });
     const max = check.max ?? most;
     const over = items.length > max;
-    const results: Item[] =
+    const results: CheckItemResult[] =
       listed instanceof EachFailed
         ? [{ item: undefined, pass: info, findings: `each failed: ${listed.detail}`, unread: true, usd: 0 }]
         : over
