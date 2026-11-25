@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { Store, fileStore } from '../src/store.ts';
 import { folderTracker } from '../src/tracker.ts';
 import { startRun } from '../src/run/start.ts';
-import { readHeardOutcome, readIssueWithPull, writeHeardEvents } from '../src/run/hear.ts';
+import { readHeardOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/hear.ts';
 
 import type { Event } from '../src/event.ts';
 import { sumHumanInteractions } from '../src/results.ts';
@@ -29,8 +29,8 @@ it('records each revision of what a run hears once, after the line that says sin
   const lines = await Effect.runPromise(
     Effect.gen(function* () {
       yield* startRun(run);
-      yield* writeHeardEvents(run, [first, first, said('cli-1', 'go', first.at, 'cli')], run.started);
-      yield* writeHeardEvents(run, [first, { ...first, comment: { ...first.comment!, body: 'hi again' } }]);
+      yield* writeReceivedEvents(run, [first, first, said('cli-1', 'go', first.at, 'cli')], run.started);
+      yield* writeReceivedEvents(run, [first, { ...first, comment: { ...first.comment!, body: 'hi again' } }]);
       return yield* Stream.runCollect((yield* Store).read(run.id));
     }).pipe(Effect.provide(fileStore(tmp('heard'))))
   );
@@ -50,7 +50,7 @@ it('marks a run it starts recording late as covered from then on', async () => {
     Effect.gen(function* () {
       const store = yield* Store;
       yield* store.put(run);
-      yield* writeHeardEvents(run, []);
+      yield* writeReceivedEvents(run, []);
       return yield* Stream.runCollect(store.read(run.id));
     }).pipe(Effect.provide(fileStore(tmp('heard-late'))))
   );
@@ -66,7 +66,7 @@ it('adds back only CLI lines to the timeline a run reads, so recorded tracker ev
     Effect.gen(function* () {
       yield* startRun(run);
       const before = yield* readIssueWithPull(w, run, graph);
-      yield* writeHeardEvents(run, before.issue.events);
+      yield* writeReceivedEvents(run, before.issue.events);
       yield* (yield* Store).trace(run.id, {
         at: run.started,
         step: run.step,

@@ -13,7 +13,7 @@ import {
   readIssueWithPull,
   readHeardOutcome,
   readContinuedRun,
-  writeHeardEvents,
+  writeReceivedEvents,
   readEarlierBranch,
 } from './hear.ts';
 import { type Services, formatFailure } from './execute.ts';
@@ -82,7 +82,7 @@ export const runWorkflow = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
     const hear = (all: boolean) =>
       Effect.gen(function* () {
         const t = yield* Effect.option(readIssueWithPull(w, current, graph));
-        if (Option.isSome(t)) yield* writeHeardEvents(current, getEvents(t.value));
+        if (Option.isSome(t)) yield* writeReceivedEvents(current, getEvents(t.value));
         const queued = Option.isSome(t) ? yield* readHeardOutcome(graph, w, current, t.value) : undefined;
         if (queued && (all || queued.outcome.kind !== 'answer' || w.concurrency === 'cancel')) {
           yield* Effect.forEach(queued.events, m => writeEyes(current, m.issue, m));

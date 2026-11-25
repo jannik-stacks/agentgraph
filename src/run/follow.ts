@@ -9,7 +9,7 @@ import type { Issue, Applied } from '../event.ts';
 import type { Proposal } from '../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../context.ts';
 import { getStepReturns } from '../graph.ts';
-import { formatRunBranch, readIssueWithPull, writeHeardEvents } from './hear.ts';
+import { formatRunBranch, readIssueWithPull, writeReceivedEvents } from './hear.ts';
 import { writeAppliedTrace, writeStatus, removeThreads, writeProposals, useRunLink } from './settle.ts';
 import { startProposedRun } from './start.ts';
 import { runSetup } from './checkout.ts';
@@ -201,7 +201,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
     if (!to) return { run: current };
     yield* runSetup(graph, work, run);
     const t = yield* readIssueWithPull(w, run, graph);
-    yield* writeHeardEvents(run, getEvents(t));
+    yield* writeReceivedEvents(run, getEvents(t));
     const moved =
       since === undefined ? undefined : { from: since, text: yield* readBaseGain(work.git, pull.base, since, onto) };
     const left = {
@@ -262,7 +262,7 @@ export const runAside = (
     const kept = run.sessions[to.name];
     const work = yield* Effect.flatMap(Sandbox, s => s.checkout(pull.branch, undefined, undefined, graph));
     const t = yield* readIssueWithPull(w, run, graph);
-    if (!kept) yield* writeHeardEvents(run, getEvents(t));
+    if (!kept) yield* writeReceivedEvents(run, getEvents(t));
     const ask = (whole: boolean) =>
       [
         whole && [w.body, context(t)].join('\n\n'),

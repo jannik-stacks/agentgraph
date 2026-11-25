@@ -17,7 +17,7 @@ import {
   readHeardOutcome,
   makeToldEvent,
   readContinuedRun,
-  writeHeardEvents,
+  writeReceivedEvents,
   readEarlierBranch,
   findRouter,
   isHeardBy,
@@ -264,7 +264,7 @@ export const runAttempt = (
     const asked = returns.includes('comment') && run.said !== undefined && Object.keys(run.sessions).length === 0;
     const before = asked ? yield* writeCheckoutTree(work) : undefined;
     const t = yield* readIssueWithPull(w, run, graph);
-    yield* writeHeardEvents(run, getEvents(t));
+    yield* writeReceivedEvents(run, getEvents(t));
     if ('wait' in step.does) {
       const open = w.branch === undefined || t.issue.pull !== undefined || t.pull !== undefined;
       return done({
@@ -288,7 +288,7 @@ export const runAttempt = (
             continue;
           }
           yield* writeNews(run, work, seen, now.success);
-          yield* writeHeardEvents(run, getEvents(now.success)).pipe(
+          yield* writeReceivedEvents(run, getEvents(now.success)).pipe(
             Effect.catch(e => Effect.logWarning(`heard events for run ${run.id}`, e))
           );
           const cut = yield* readHeardOutcome(graph, w, by, now.success).pipe(
@@ -453,7 +453,7 @@ export const runAttempt = (
       }
       const session = step.each === undefined ? tried.sessions[step.name] : undefined;
       const now = session && Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run, graph)));
-      if (now) yield* writeHeardEvents(run, getEvents(now));
+      if (now) yield* writeReceivedEvents(run, getEvents(now));
       const late = now ? yield* readHeardOutcome(graph, w, tried, now) : undefined;
       if (late && late.outcome.kind !== 'answer')
         return done(late.outcome, yield* readContinuedRun({ ...tried, seen: late.at }, late.events));

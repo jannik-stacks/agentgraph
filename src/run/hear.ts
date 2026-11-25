@@ -103,7 +103,7 @@ const getEventKey = (m: Event) =>
     ])
   );
 
-export const writeHeardEvents = (run: Pick<Run, 'id' | 'step'>, events: readonly Event[], since?: string) =>
+export const writeReceivedEvents = (run: Pick<Run, 'id' | 'step'>, events: readonly Event[], since?: string) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const lines = yield* Stream.runCollect(store.read(run.id));

@@ -46,7 +46,7 @@ import {
   readContinuedRun,
   readRunEvents,
   getHeardEvent,
-  writeHeardEvents,
+  writeReceivedEvents,
 } from './hear.ts';
 import { runLaterChecks } from './evaluate.ts';
 import { isParked, writeEyes, writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
@@ -368,7 +368,7 @@ export const tick = (
             origin.set(moved, m.issue);
             return moved;
           });
-        yield* writeHeardEvents(
+        yield* writeReceivedEvents(
           run,
           events.filter(m => m.issue === run.issue).map(m => ({ ...m, issue: origin.get(m) ?? m.issue }))
         );
@@ -517,7 +517,7 @@ export const tick = (
         };
         const run = yield* startRun(begun, run =>
           Effect.andThen(
-            writeHeardEvents(run, m ? [{ ...m, issue: origin.get(m) ?? m.issue }] : [], run.started),
+            writeReceivedEvents(run, m ? [{ ...m, issue: origin.get(m) ?? m.issue }] : [], run.started),
             Effect.flatMap(writeStatus(w, run, graph), r => (m ? eyes(r, m) : Effect.succeed(r)))
           )
         );
@@ -645,7 +645,7 @@ export const tick = (
             .join('\n\n'),
         };
         const heard = fresh.map(m => ({ ...m, issue: origin.get(m) ?? m.issue }));
-        if (yield* startRun(begun, r => Effect.as(writeHeardEvents(r, heard, r.started), r))) touched.push(begun);
+        if (yield* startRun(begun, r => Effect.as(writeReceivedEvents(r, heard, r.started), r))) touched.push(begun);
       }
     }
 
