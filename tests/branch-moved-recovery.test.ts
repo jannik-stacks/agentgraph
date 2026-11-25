@@ -12,7 +12,7 @@ import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 import { world, push, pull, services, readTrace, driveStored, fresh, pullRequest } from './world.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { type SessionEvent } from '../src/types.ts';
 
 describe('a run branch that moved', () => {

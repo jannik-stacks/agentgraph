@@ -27,7 +27,7 @@ import {
   pullRequest,
   settleLongAgo,
 } from './world.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
 import { type Run, type SessionSpec } from '../src/types.ts';

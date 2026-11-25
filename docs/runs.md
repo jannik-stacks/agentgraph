@@ -160,9 +160,9 @@ Full check output is gzipped by content in `logs/`. `AGENTGRAPH_CHECK_LOGS` sele
 
 ## Checkouts
 
-Worktrees in `cache/work/` use the local tracker's `origin.git` or hosted tracker's `mirror.git`. Refs retain run files at `refs/agentgraph/runs/<id>`, every attempt including failures, and the starting `graphTree`. <!-- code: src/types.ts#Checkout --> <!-- code: src/git.ts#ensureGraphRef --> <!-- code: src/mirror.ts#makeSandbox src/run/drive.ts#runSteps src/git.ts#commitCheckout src/git.ts#commitCheckoutOnce src/env.ts#findDeadCheckouts src/env.ts#removeCheckout -->
+Worktrees in `cache/work/` use the local tracker's `origin.git` or hosted tracker's `mirror.git`. Refs retain run files at `refs/agentgraph/runs/<id>`, every attempt including failures, and the starting `graphTree`. <!-- code: src/types.ts#Checkout --> <!-- code: src/git.ts#ensureGraphRef --> <!-- code: src/mirror.ts#makeSandbox src/run/steps.ts#runSteps src/git.ts#commitCheckout src/git.ts#commitCheckoutOnce src/env.ts#findDeadCheckouts src/env.ts#removeCheckout -->
 
-Startup saves dead owners' checkouts at `refs/agentgraph/reaped/<id>` before removal. Failed saves warn and retain checkouts. Cleanup uses recorded branches and bases. Live runs, pending checks, dirty files, unmerged commits and worktrees outside the engine root retain branches. Run data and attempt refs remain. <!-- code: src/types.ts#Run src/run/drive.ts#runSteps src/git.ts#readBranches src/mirror.ts#makeSandbox src/run/trigger.ts#scanIssuesAndRunningRuns src/tracker.ts#makeIssueFilter src/github.ts#githubTracker -->
+Startup saves dead owners' checkouts at `refs/agentgraph/reaped/<id>` before removal. Failed saves warn and retain checkouts. Cleanup uses recorded branches and bases. Live runs, pending checks, dirty files, unmerged commits and worktrees outside the engine root retain branches. Run data and attempt refs remain. <!-- code: src/types.ts#Run src/run/steps.ts#runSteps src/git.ts#readBranches src/mirror.ts#makeSandbox src/run/trigger.ts#scanIssuesAndRunningRuns src/tracker.ts#makeIssueFilter src/github.ts#githubTracker -->
 
 Cleanup skips unsafe or redirected worktree metadata with reasons. It never removes symlink targets. <!-- code: src/disk.ts#removeBranch src/git.ts#hostGit src/git.ts#readWorktreeAdmin -->
 

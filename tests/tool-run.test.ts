@@ -3,7 +3,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { loadGraph } from '../src/folder.ts';
 import { folderTracker } from '../src/tracker.ts';
 import { Session } from '../src/session.ts';

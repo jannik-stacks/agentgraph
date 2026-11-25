@@ -9,7 +9,7 @@ import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
 import { Tracker } from '../src/tracker.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/trigger.ts';
 import { commit, git, issuePath, write, writeIssueAt } from './kit.ts';
 import { fresh, graph, say, services, world } from './world.ts';

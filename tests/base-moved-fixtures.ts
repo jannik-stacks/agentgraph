@@ -5,7 +5,7 @@ import type { Step } from '../src/workflow.ts';
 import { reply, start, wrote } from './fixtures.ts';
 import { git } from './kit.ts';
 import { graph, w, world, push, pull, judged, services, readTrace, fresh } from './world.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 
 export const parked = async () => {
   const where = world();

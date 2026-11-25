@@ -14,7 +14,7 @@ import { replaySession } from './doubles/session.ts';
 import { reply, start, wrote } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 import { world, push, pull, services, readTrace, reactions, bodies, fresh, say, comment } from './world.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
 import { type Agent, type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';

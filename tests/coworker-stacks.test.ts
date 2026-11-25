@@ -16,7 +16,7 @@ import { makeTestGraph, reply, result, start, stop, wrote } from './fixtures.ts'
 import { git, issuePath, writeIssueAt } from './kit.ts';
 import { world, services, readTrace, bodies, driveStored, fresh, say, comment } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { type Run, type SessionEvent, type SessionSpec, type Trace } from '../src/types.ts';
 
 describe('stacks', () => {

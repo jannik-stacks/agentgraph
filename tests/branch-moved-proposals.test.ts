@@ -25,7 +25,7 @@ import {
   say,
   comment,
 } from './world.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { type SandboxCommand, type Run, type SessionEvent, TrackerError } from '../src/types.ts';
 
 const refuse = (p: Proposal) => Effect.succeed({ proposal: p, ok: false, reason: 'branch moved' });

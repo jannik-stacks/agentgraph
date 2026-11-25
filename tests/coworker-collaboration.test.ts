@@ -30,7 +30,7 @@ import {
   check,
   pullRequest,
 } from './world.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
 
 describe('coworker', () => {

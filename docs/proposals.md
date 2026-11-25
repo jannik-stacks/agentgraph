@@ -61,8 +61,8 @@ The engine rejects the batch for withheld text, parts duplicating open titles, i
 
 `stacks_on` selects one earlier part; `depends_on` lists earlier parts, numbered from 1. Existing issues can use `Stacks on #n` and `Depends on #n` lines directly. Trackers read these once into `stacksOn` and `dependsOn`. GitHub includes recorded blockers; folder trackers also read frontmatter. <!-- code: src/run/start.ts#createIssues src/tracker.ts#parseIssueLinks src/github.ts#githubTracker -->
 
-`stacks: true` builds on a parent's open pull request, targets its branch and registers GitHub stacks where supported. <!-- code: src/run/drive.ts#findStackBase src/github.ts#githubTracker -->
+`stacks: true` builds on a parent's open pull request, targets its branch and registers GitHub stacks where supported. <!-- code: src/run/steps.ts#findStackBase src/github.ts#githubTracker -->
 
-For workflows with `branch`, dependencies hold runs until those issues close. With `stacks: true`, unstarted children await open parents' pull requests; otherwise stacking imposes no hold. Held runs stay `running` with reasons. After a parent merges, its child starts on the configured base. Unmerged closure keeps children held. <!-- code: src/run/trigger.ts#findHold src/run/trigger.ts#isWorkLanded src/run/drive.ts#runSteps -->
+For workflows with `branch`, dependencies hold runs until those issues close. With `stacks: true`, unstarted children await open parents' pull requests; otherwise stacking imposes no hold. Held runs stay `running` with reasons. After a parent merges, its child starts on the configured base. Unmerged closure keeps children held. <!-- code: src/run/trigger.ts#findHold src/run/trigger.ts#isWorkLanded src/run/steps.ts#runSteps -->
 
 When a stacked parent's head changes, children rebase onto it. Conflicts require manual rebases. <!-- code: src/run/follow.ts#runFollow -->

@@ -11,7 +11,7 @@ import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { makeTestGraph, reply, start } from './fixtures.ts';
 import { bodies, services, settleLongAgo, world } from './world.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { findStatus, issuePath } from './kit.ts';
 import { type Run } from '../src/types.ts';
 

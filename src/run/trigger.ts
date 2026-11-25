@@ -52,7 +52,7 @@ import { runLaterChecks } from './evaluate.ts';
 import { isParked, writeEyes, writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
 import { findUndispatchable, startProposedRun, formatSettled, makeRunId, startRun } from './start.ts';
 import { runAside, runFollow, runCatchUp } from './follow.ts';
-import { runSteps } from './drive.ts';
+import { runSteps } from './steps.ts';
 import {
   type Outcome,
   type Run,

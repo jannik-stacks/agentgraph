@@ -57,7 +57,7 @@ Environments cache ignored dependency folders using the base commit's manifests,
 
 Checkouts write private overlays. Setup reading `AGENTGRAPH_DIR` runs per checkout. <!-- code: src/env.ts#createSharedMounts src/docker.ts#dockerRunner -->
 
-Runs with only read-only agents skip environments, caches and setup. Their scripts and checks have no installed dependencies. <!-- code: src/folder.ts#loadGraph src/run/drive.ts#runSteps src/docker.ts#dockerRunner -->
+Runs with only read-only agents skip environments, caches and setup. Their scripts and checks have no installed dependencies. <!-- code: src/folder.ts#loadGraph src/run/steps.ts#runSteps src/docker.ts#dockerRunner -->
 
 `AGENTGRAPH_STATE` (`~/.cache/agentgraph`) holds heartbeats and build locks. Hosts sharing Docker must share it. <!-- code: src/owner.ts#readStateDir src/owner.ts#waitForLock src/owner.ts#isOwnerRunning -->
 

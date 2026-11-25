@@ -30,7 +30,7 @@ import {
   driveStored,
   fresh,
 } from './world.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { readEngineVersion } from '../src/git.ts';
 import { writeStatus } from '../src/run/settle.ts';
 import { type Checkout, type SandboxCommand, type Run, type SessionEvent } from '../src/types.ts';

@@ -10,7 +10,7 @@ import { makeTestGraph, reply, result, start, stop } from './fixtures.ts';
 import { git, tmp } from './kit.ts';
 import { fresh, readChecks, removeAfter, services, world } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 
 const measureChecks = async (sessions: number, judged = false) => {
   const root = tmp('check-gate');

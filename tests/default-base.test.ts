@@ -5,7 +5,7 @@ import { githubTracker } from '../src/github.ts';
 import { reply, start } from './fixtures.ts';
 import { git } from './kit.ts';
 import { fresh, graph, services, w, world } from './world.ts';
-import { runSteps } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 
 describe('workflow base', () => {
   it('starts from the repository default branch even when a tag shares its name', async () => {
