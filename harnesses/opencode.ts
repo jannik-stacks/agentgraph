@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import type { Harness, Piece } from '../src/harnesses.ts';
+import type { Harness, HarnessStreamPart } from '../src/harnesses.ts';
 import { makeResultServer } from '../src/result.ts';
 import {
   makeCacheCounts,
@@ -148,7 +148,7 @@ export const opencode = (): Harness => ({
   },
   parse: () =>
     makeLineParser(OpencodeLine, line => {
-      const session: Piece[] = line.sessionID ? [{ type: 'session', id: line.sessionID }] : [];
+      const session: HarnessStreamPart[] = line.sessionID ? [{ type: 'session', id: line.sessionID }] : [];
       const part = line.part ?? {};
       if (line.type === 'error')
         return [
@@ -175,7 +175,7 @@ export const opencode = (): Harness => ({
       }
       if (part.type === 'step-finish') {
         const t = part.tokens;
-        const usage: Piece[] = t
+        const usage: HarnessStreamPart[] = t
           ? [
               {
                 type: 'usage',

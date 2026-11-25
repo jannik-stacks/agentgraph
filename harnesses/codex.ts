@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import type { Harness, Piece } from '../src/harnesses.ts';
+import type { Harness, HarnessStreamPart } from '../src/harnesses.ts';
 import { makeResultServer } from '../src/result.ts';
 import { getBlockText, makeCacheCounts, makeLineParser, some, splitToolPattern } from './helpers.ts';
 
@@ -92,7 +92,7 @@ export const makeCodexHarness = (): Harness => ({
   },
   parse: () => {
     let failed: string | undefined;
-    return makeLineParser(CodexLine, (line): Piece[] => {
+    return makeLineParser(CodexLine, (line): HarnessStreamPart[] => {
       if (line.type === 'thread.started' && line.thread_id) return [{ type: 'session', id: line.thread_id }];
       const item = line.item;
       if (line.type === 'item.completed' && item) {

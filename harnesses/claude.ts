@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import type { Harness, Piece } from '../src/harnesses.ts';
+import type { Harness, HarnessStreamPart } from '../src/harnesses.ts';
 import { makeResultServer, resultTool } from '../src/result.ts';
 import {
   getBlockText,
@@ -119,7 +119,7 @@ export const claude = (): Harness => ({
         return [{ type: 'session', id: line.session_id, ...(line.model && { model: line.model }) }];
       const content = line.message?.content;
       if ((line.type === 'assistant' || line.type === 'user') && Array.isArray(content))
-        return content.flatMap((b): Piece[] => {
+        return content.flatMap((b): HarnessStreamPart[] => {
           if (b.type === 'text' && b.text) return [{ type: 'text', text: b.text }];
           if (b.type === 'thinking' && b.thinking) return [{ type: 'thinking', text: b.thinking }];
           if (b.type === 'tool_use' && b.id) calls.set(b.id, { name: b.name ?? '', input: b.input });
@@ -137,7 +137,7 @@ export const claude = (): Harness => ({
           ];
         });
       if (line.type !== 'result') return [];
-      const denied = (line.permission_denials ?? []).map((d): Piece => ({
+      const denied = (line.permission_denials ?? []).map((d): HarnessStreamPart => ({
         type: 'tool',
         id: d.tool_use_id ?? '',
         name: d.tool_name ?? '',
@@ -149,7 +149,7 @@ export const claude = (): Harness => ({
         ([
           model,
           { inputTokens = 0, outputTokens = 0, cacheReadInputTokens = 0, cacheCreationInputTokens = 0 },
-        ]): Piece => ({
+        ]): HarnessStreamPart => ({
           type: 'usage',
           input: inputTokens + cacheReadInputTokens + cacheCreationInputTokens,
           output: outputTokens,

@@ -1,7 +1,7 @@
 import { Option, Schema } from 'effect';
-import type { Piece } from '../src/harnesses.ts';
+import type { HarnessStreamPart } from '../src/harnesses.ts';
 
-export const makeLineParser = <A, I>(schema: Schema.Codec<A, I>, parse: (line: A) => Piece[]) => {
+export const makeLineParser = <A, I>(schema: Schema.Codec<A, I>, parse: (line: A) => HarnessStreamPart[]) => {
   const decode = Schema.decodeUnknownOption(schema);
   return (line: unknown) => Option.match(decode(line), { onNone: () => [], onSome: parse });
 };

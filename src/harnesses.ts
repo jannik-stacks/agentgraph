@@ -12,7 +12,7 @@ import { Session } from './session.ts';
 import { formatRedactedText } from './context.ts';
 import { type Command, type Exit, type SessionEvent, type SessionSpec, SessionStop } from './types.ts';
 
-export type Piece =
+export type HarnessStreamPart =
   | { type: 'session'; id: string; model?: string }
   | Extract<SessionEvent, { type: 'text' | 'thinking' | 'tool' | 'usage' }>
   | { type: 'done'; ended: Extract<SessionEvent, { type: 'end' }>['ended']; error?: string };
@@ -29,7 +29,7 @@ export type Harness = HarnessCheck & {
     spec: Omit<SessionSpec, 'model'>,
     route: ModelRoute
   ) => Pick<Command, 'cmd' | 'args'> & Partial<Pick<Command, 'env' | 'readonly'>> & { input: string };
-  parse: () => (line: unknown) => Piece[];
+  parse: () => (line: unknown) => HarnessStreamPart[];
   cumulative?: true;
 };
 
@@ -158,7 +158,7 @@ export const splitNames = (text: string) => text.split(/[\s,]+/).filter(Boolean)
 export const parseModelUrls = (url: string): Record<string, string> =>
   /^[\w*-]+=/.test(url) ? parseNamePairs(url) : { '*': url };
 
-const priced = (prices: Prices, models: string[], u: Extract<Piece, { type: 'usage' }>) => {
+const priced = (prices: Prices, models: string[], u: Extract<HarnessStreamPart, { type: 'usage' }>) => {
   const [cacheRead, cacheWrite] = [u.cacheRead ?? 0, u.cacheWrite ?? 0];
   const usd = getListPriceUsd(prices, models, {
     input: u.input - cacheRead - cacheWrite,
@@ -169,7 +169,7 @@ const priced = (prices: Prices, models: string[], u: Extract<Piece, { type: 'usa
   return usd === undefined ? { ...u, unpriced: models[0] ?? 'unknown' } : { ...u, usd };
 };
 
-type Usage = Extract<Piece, { type: 'usage' }>;
+type Usage = Extract<HarnessStreamPart, { type: 'usage' }>;
 const counts = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
 type Counts = Partial<Pick<Usage, (typeof counts)[number]>>;
 
@@ -293,7 +293,7 @@ export const harnessSession = (
             let session: string | undefined;
             let model = route.model;
             let reply = '';
-            let done: Extract<Piece, { type: 'done' }> | undefined;
+            let done: Extract<HarnessStreamPart, { type: 'done' }> | undefined;
             let tail = '';
 
             const step = (raw: string | Pick<Exit, 'code' | 'used'>): SessionEvent[] => {
