@@ -35,7 +35,7 @@ import {
 } from './start.ts';
 import { type Services, makeAgentSessionSpec, runShell, runSession } from './execute.ts';
 import { writeTraces, makeScriptEnv, getTraceFiles, tracesPrompt, runStepChecks } from './check.ts';
-import { readCheckoutDiff, findFanOutItems, most } from './checkout.ts';
+import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';
 import {
   getOperationKey,
   findAppliedBefore,
@@ -392,7 +392,7 @@ export const runAttempt = (
             )
           )
         : [undefined];
-      const items = listed.length > most ? [listed.join('\n\n')] : listed;
+      const items = listed.length > defaultEachMax ? [listed.join('\n\n')] : listed;
       const caught = formatNews(t, kept ? (kept.seen ?? { at: run.started }) : { at: '' });
       tried = { ...tried, seen: pickNewest(run.seen, run.started, pickLastHeard(t))! };
       const talk = (prompt: string, fresh: string, seen: NewsCursor, resume?: Run['sessions'][string], item?: string) =>

@@ -15,7 +15,7 @@ import type { Session } from '../session.ts';
 import { getStepReturns } from '../graph.ts';
 import { type Applied, labelPrefix } from '../event.ts';
 import { isRetro } from './hear.ts';
-import { EachFailed, findFanOutItems, readCheckoutDiff, most } from './checkout.ts';
+import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax } from './checkout.ts';
 import { makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
 import {
   type Check,
@@ -266,7 +266,7 @@ export const runOneCheck = (step: string, check: Graph['checks'][string], work: 
         if (settled.pass && !check.returns) passed.add(key);
         return settled;
       });
-    const max = check.max ?? most;
+    const max = check.max ?? defaultEachMax;
     const over = items.length > max;
     const results: CheckItemResult[] =
       listed instanceof EachFailed

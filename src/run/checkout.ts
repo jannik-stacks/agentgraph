@@ -39,7 +39,7 @@ export const readCheckoutDiff = (work: Checkout, ...args: string[]) =>
     readGit(work.git, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--text', ...args, work.base, to])
   );
 
-export const most = 20;
+export const defaultEachMax = 20;
 
 export class EachFailed extends Data.TaggedError('EachFailed')<{ detail: string }> {}
 
