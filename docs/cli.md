@@ -32,7 +32,7 @@ Issue and pull request numbers both work as handles. <!-- code: src/instance.ts#
 | `label <run id> [k=v\|k-]...` | Set or remove [labels](runs.md#run-labels), then print them. <!-- code: src/labels.ts#parseLabelPatch --> |
 | `import <commit>\|<patch> [<issue file>]` | [Import change](runs.md#imported-runs); print ID. |
 
-A loop must drive resumed runs; `loop --once` makes one pass. See [recovery](workflows.md#order-and-limits). <!-- code: src/run/trigger.ts#runInstruction -->
+A loop must drive resumed runs; `loop --once` runs one sync. See [recovery](workflows.md#order-and-limits). <!-- code: src/run/trigger.ts#runInstruction -->
 
 Hosted trackers refuse `start`, `say`, `review`, `merge`, `close` and `export`. Use the tracker's UI. See [local driving](local.md#who-drives). <!-- code: bin/run.ts#runOnInstance -->
 
@@ -63,7 +63,7 @@ Hosted trackers refuse `start`, `say`, `review`, `merge`, `close` and `export`. 
 | `--as <branch>` | `export` | Another `agentgraph/` branch |
 | `--patch <file>` | `export` | Patch; file must not exist |
 | `--read-only` | all | Persistently prevent repository writes |
-| `--once` | `loop` | One pass |
+| `--once` | `loop` | One sync |
 | `--detach` | `loop` | Background; print PID after locking checkouts; logs under `<data root>/logs/` |
 | `--force` | `stop`, `restart` | SIGTERM immediately |
 | `--parallel <n>` | `loop`, `restart` | Cap drives across instances alongside `limits.parallel`; incompatible with `--once` |

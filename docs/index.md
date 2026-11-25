@@ -32,6 +32,7 @@ Contributors: [Engine and code](patterns.md). Workflow comparisons: [Bench](benc
 | **try** | One step attempt |
 | **proposal** | Write or action requested from the engine |
 | **run** | One workflow execution |
+| **sync** | One read of the tracker up to now: start, wake and drive runs, write status back |
 | **retro** | Workflow started by `feedback` |
 | **trace** | Run event log |
 

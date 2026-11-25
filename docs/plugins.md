@@ -34,7 +34,7 @@ tools: [read, grep, glob, issues]
 `execute` receives input, an abort signal, settings and tracker search. `settingsSchema` decodes `plugins.<name>`. Unknown tools or settings, duplicate names and symlinks fail validation.
 <!-- code: src/plugin.ts#ToolContext src/folder.ts#loadGraph src/plugin.ts#makePlugin src/folder.ts#GraphSettings src/plugin.ts#readPlugins -->
 
-Review plugins before use. They can access host files, environment and network during validation and execution. The engine supplies Effect, AI SDK and public plugin, tracker and runner entries. Other dependencies resolve from the graph. Helpers in subfolders affect the graph hash. Declarations reload each loop pass; runner or imported-helper changes need a restart.
+Review plugins before use. They can access host files, environment and network during validation and execution. The engine supplies Effect, AI SDK and public plugin, tracker and runner entries. Other dependencies resolve from the graph. Helpers in subfolders affect the graph hash. Declarations reload on each sync; runner or imported-helper changes need a restart.
 <!-- code: src/plugin.ts#readPlugins bin/run.ts#serve studio/plugins.ts#makeStudioPagesPlugin -->
 
 Each session gets an authenticated MCP endpoint for its selected tools. Calls and redacted results enter traces. See [transport and credentials](sandbox.md#secrets-on-the-host).

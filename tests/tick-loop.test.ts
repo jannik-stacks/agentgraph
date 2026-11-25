@@ -489,7 +489,7 @@ describe('the loop', () => {
       const drives = makeDrivePool();
       const setup = { ...(await readInstanceEnv(undefined, {}, env)), tracker: { origin: { local } } };
       try {
-        await main({ graph: sandbox, issue: 'all', data: where.data, drives, setup: setup as never }, doubles, env);
+        await main({ graph: sandbox, issue: 'all', data: where.data, pool: drives, setup: setup as never }, doubles, env);
         return Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
       } finally {
         await drives.stop();
@@ -510,7 +510,7 @@ describe('the loop', () => {
     say(where, { issue: 7, kind: 'label', label: 'triage', actor: 'morgan', trusted: true, at });
     const drives = makeDrivePool();
     try {
-      const polled = await main({ graph: sandbox, issue: 'all', data: where.data, drives, poll: true }, doubles, env);
+      const polled = await main({ graph: sandbox, issue: 'all', data: where.data, pool: drives, poll: true }, doubles, env);
       expect([polled, drives.cursor]).toEqual([[], at]);
       await vi.waitFor(async () => {
         const runs = await Effect.runPromise(

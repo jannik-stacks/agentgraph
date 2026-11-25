@@ -66,7 +66,7 @@ Issues have `<n>/issue.md`, `events.jsonl` and reactions; pull requests have `pu
 
 Manual `labels` edits act as the issue author; trusted authors can trigger work or set `agent:` limits. `labels.json` tracks prior labels. Issues filed by the engine emit no label events; its label edits are attributed to it. <!-- code: src/tracker.ts#folderTracker -->
 
-Create `issue.md` under an unused number or use `agi start`. A trusted author and trigger label start work next pass.
+Create `issue.md` under an unused number or use `agi start`. A trusted author and trigger label start work on the next sync.
 
 <!-- code: src/tracker.ts#folderTracker --> <!-- code: src/tracker.ts#findIssueDir src/tracker.ts#runLocked --> <!-- code: src/tracker.ts#writeIssueFile -->
 

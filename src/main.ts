@@ -179,7 +179,7 @@ export const start = (
       tracker: Awaited<ReturnType<typeof makeTrackerSetup>>;
     };
     choice?: Parameters<typeof makeHarnessConfigProvider>[0];
-    drives?: ReturnType<typeof makeDrivePool>;
+    pool?: ReturnType<typeof makeDrivePool>;
     sessions?: Semaphore.Semaphore;
     poll?: true;
   },
@@ -218,20 +218,20 @@ export const start = (
     yield* warnTemporary(one.data);
     const labels = parseLabels(one.labels ?? {});
     const look = (fork?: Parameters<typeof syncIssue>[5]) => {
-      const { drives } = one;
+      const { pool } = one;
       const driven = one.instruction
         ? runInstruction(graph, one.instruction, one.meta)
-        : one.poll && drives
-          ? scanTrackerEvents(graph, drives.cursor, fork, drives.gates, drives.due).pipe(
-              Effect.map(next => ((drives.cursor = next), []))
+        : one.poll && pool
+          ? scanTrackerEvents(graph, pool.cursor, fork, pool.gates, pool.due).pipe(
+              Effect.map(next => ((pool.cursor = next), []))
             )
           : one.issue === 'all'
             ? scanIssuesAndRunningRuns(
                 graph,
-                drives && one.setup?.tracker.origin.local === false ? issueDebounceMs : 0,
+                pool && one.setup?.tracker.origin.local === false ? issueDebounceMs : 0,
                 one.meta,
                 fork,
-                drives?.gates
+                pool?.gates
               )
             : syncIssue(graph, one.issue, one.marked, 0, one.meta, fork);
       return provided(
@@ -250,7 +250,7 @@ export const start = (
         graph
       ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config));
     };
-    return yield* one.drives ? syncTracker(one.drives, look) : look();
+    return yield* one.pool ? syncTracker(one.pool, look) : look();
   });
   return Effect.runPromise(
     program.pipe(

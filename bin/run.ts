@@ -286,7 +286,7 @@ const trapInterrupt = (release?: () => Promise<void>) => {
       await release?.();
       process.exit(signal === 'SIGTERM' ? 143 : 130);
     }
-    console.error('stopping; runs resume where they were on the next drive (Ctrl-C again quits now)');
+    console.error('stopping; runs resume where they were on the next sync (Ctrl-C again quits now)');
     stopping.abort();
   };
   process.on('SIGINT', stop);
@@ -500,7 +500,7 @@ async function runOnInstance(
         values.label
       ).catch((e: Error) => fail(e.message));
       console.log(`#${issue} ${text.split('\n')[0]}`);
-      return drive(i, issue, graph, provider);
+      return runIssueInForeground(i, issue, graph, provider);
     }
     case 'say': {
       if (!setup.origin.local) fail("comment on the tracker; the App's own comments do not reach runs");
@@ -512,7 +512,7 @@ async function runOnInstance(
       else await act(client => client.say({ issue: n, text: said() }));
       if (values.label)
         await Effect.runPromise((await getTracker()).apply(issue, { kind: 'label', add: values.label, remove: [] }));
-      return drive(i, issue, graph, provider);
+      return runIssueInForeground(i, issue, graph, provider);
     }
     case 'review': {
       if (!setup.origin.local) fail('review this pull request on the tracker');
@@ -525,7 +525,7 @@ async function runOnInstance(
       const graph = await synced();
       const prepared = verdict === 'changes_requested' && (await prepare(i, graph, 'Nothing was posted.'));
       await act(client => client.review({ issue: n, verdict, text }));
-      if (prepared) return drive(i, issue, graph, prepared.provider);
+      if (prepared) return runIssueInForeground(i, issue, graph, prepared.provider);
       console.log(`approved #${n}`);
       return;
     }
@@ -639,10 +639,10 @@ function watchRuns(i: Instance, issue: number) {
   };
 }
 
-async function drive(i: Instance, issue: number, graph: string, provider: string) {
+async function runIssueInForeground(i: Instance, issue: number, graph: string, provider: string) {
   trapInterrupt();
   if (readLoopHolder(i.checkout)) {
-    console.log(`a loop drives this repo and takes #${issue} on its next pass; agi show ${issue}${selected}`);
+    console.log(`a loop drives this repo and takes #${issue} on its next sync; agi show ${issue}${selected}`);
     return;
   }
   const stop = watchRuns(i, issue);
@@ -882,13 +882,13 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
     tag
   );
   scope = connection.scope;
-  const drives = values.once ? undefined : makeDrivePool(shared);
+  const pool = values.once ? undefined : makeDrivePool(shared);
   const sessions = Semaphore.makeUnsafe(1);
   const done = new AbortController();
   const halted = AbortSignal.any([stopping.signal, done.signal]);
   const selected = formatInstanceFlags(i.checkout, root, basename(i.dir));
   let why = '';
-  const drive = (poll?: true) =>
+  const sync = (poll?: true) =>
     start(
       {
         graph: scope.env.AGENTGRAPH_DIR!,
@@ -899,7 +899,7 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
         setup: { ...scope, tracker: setup },
         choice: makeHarnessChoice(connection.provider.name),
         sessions,
-        ...(drives && { drives }),
+        ...(pool && { pool: pool }),
         ...(poll && { poll }),
       },
       undefined,
@@ -907,12 +907,12 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
       halted
     ).catch((e: unknown) => (halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])));
   const polling =
-    drives &&
+    pool &&
     !setup.origin.local &&
     (async () => {
       while (!halted.aborted) {
         await sleep(current.every * 60_000, undefined, { signal: halted }).catch(() => {});
-        if (!why && !halted.aborted) await drive(true);
+        if (!why && !halted.aborted) await sync(true);
       }
     })();
   try {
@@ -930,8 +930,8 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
       );
       if (why) console.error(tag + why);
       else {
-        const decided: RunRecord[] = await drive();
-        const runs = [...new Map([...decided, ...(drives?.settled.splice(0) ?? [])].map(r => [r.id, r])).values()];
+        const decided: RunRecord[] = await sync();
+        const runs = [...new Map([...decided, ...(pool?.settled.splice(0) ?? [])].map(r => [r.id, r])).values()];
         printRuns(runs, tag);
         for (const issue of new Set((setup.origin.local ? runs : []).filter(isOnIssue).map(r => r.issue))) {
           const result = await writePullToRepo(i, issue, { auto: true }).catch((e: Error) => ({ why: e.message }));
@@ -962,7 +962,7 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
         );
       } catch (e) {
         scope = last;
-        console.error(`${tag}the settings did not refresh, the next pass keeps the last: ${(e as Error).message}`);
+        console.error(`${tag}the settings did not refresh, the next sync keeps the last: ${(e as Error).message}`);
       }
       try {
         const moved = setup.origin.local && (await ensureBase(i));
@@ -977,7 +977,7 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
   } finally {
     done.abort();
     await polling;
-    await drives?.stop();
+    await pool?.stop();
   }
 }
 
