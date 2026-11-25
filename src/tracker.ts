@@ -150,7 +150,7 @@ export const writeProposal = (issue: number, proposal: Proposal) =>
 export const writeAgentComment = (issue: number, text: string) =>
   writeProposal(issue, { kind: 'comment', body: formatAgentComment(text) });
 
-export const matches =
+export const makeIssueFilter =
   (filter: NonNullable<Parameters<Tracker['Service']['issues']>[0]> = {}) =>
   (t: Issue) =>
     (filter.state === undefined || t.state === filter.state) &&
@@ -659,7 +659,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
             const all = await Promise.all(findIssueNumbers(dir).map(read));
             return all
               .filter((t): t is Issue => t !== undefined)
-              .filter(matches(filter))
+              .filter(makeIssueFilter(filter))
               .map(shown);
           }),
         issue: n =>

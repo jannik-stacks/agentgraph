@@ -12,7 +12,7 @@ import {
   whyUnpushable,
   Tracker,
   makePostableProposal,
-  matches,
+  makeIssueFilter,
   parseIssueSearch,
   formatWithheldNote,
   makePushResult,
@@ -533,7 +533,7 @@ export const githubTracker = (
           });
           return (yield* gh<(RestIssue & RestPull)[]>('GET', `${repo}/pulls?${query}`))
             .map(p => toIssue(p, self, p))
-            .filter(matches(filter));
+            .filter(makeIssueFilter(filter));
         }
         const query = new URLSearchParams({
           state: listState(state),
@@ -551,7 +551,7 @@ export const githubTracker = (
         const self = yield* me;
         return (yield* Effect.forEach(issues, i => addBlockedBy(i, toIssue(i, self, byNumber.get(i.number), parent)), {
           concurrency: 'unbounded',
-        })).filter(matches(filter));
+        })).filter(makeIssueFilter(filter));
       });
 
     const searchIssues: Tracker['Service']['searchIssues'] = (query, options) =>
