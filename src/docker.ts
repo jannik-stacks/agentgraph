@@ -29,7 +29,7 @@ import { waitForLock } from './owner.ts';
 import { inside, Runner, SandboxError } from './sandbox.ts';
 import { makeHostEnv, readGit, readWorktreeAdmin } from './git.ts';
 import type { RunnerHost } from './plugin.ts';
-import { type Checkout, type Command, type CommandExit } from './types.ts';
+import { type Checkout, type SandboxCommand, type CommandExit } from './types.ts';
 
 const networks = { egress: 'agentgraph-sandbox', models: 'agentgraph-models' } as const;
 const Names = Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String)));
@@ -78,7 +78,7 @@ const scratch = Object.fromEntries(
   Object.entries(packageManagerCacheEnv).map(([k, v]) => [k, v.replace(/^\/cache/, '/tmp')])
 );
 
-const getMounts = (c: Command, mounts: Mount[]): Mount[] => [
+const getMounts = (c: SandboxCommand, mounts: Mount[]): Mount[] => [
   { src: c.dir, dst: inside.work, readonly: !!c.readonly },
   ...(c.home ? [{ src: c.home, dst: inside.home }] : []),
   ...(c.graph ? [{ src: c.graph, dst: inside.graph, readonly: true }] : []),
@@ -86,7 +86,7 @@ const getMounts = (c: Command, mounts: Mount[]): Mount[] => [
 ];
 
 export const dockerArgs = (
-  c: Command,
+  c: SandboxCommand,
   image: string,
   name: string,
   { mounts, sharedMounts = [], cache = '', network = 'egress', direct = [] }: CheckoutContainerSpec,
@@ -411,7 +411,7 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
     return version;
   });
 
-const start = (args: string[], secrets: Command['secrets'], name: string, on: (chunk: string) => void) => {
+const start = (args: string[], secrets: SandboxCommand['secrets'], name: string, on: (chunk: string) => void) => {
   const env = makeHostEnv(
     Object.fromEntries(Object.entries(secrets ?? {}).map(([key, value]) => [key, Redacted.value(value)]))
   );
@@ -433,7 +433,7 @@ const start = (args: string[], secrets: Command['secrets'], name: string, on: (c
   return { closed, stop };
 };
 
-const timeout = (c: Command) => () =>
+const timeout = (c: SandboxCommand) => () =>
   new SandboxError({ reason: 'timeout', detail: `no exit after ${c.minutes} minutes` });
 
 const readTrustedCommits = (mirror: string, local: boolean, workflows: Graph['workflows'] = {}) => {
@@ -493,7 +493,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
           : Effect.succeed({ host: '127.0.0.1', subnet: '127.0.0.0/8' })
       );
 
-      const prepare = (c: Command) =>
+      const prepare = (c: SandboxCommand) =>
         Effect.gen(function* () {
           const box = made.get(c.dir) ?? { mounts: [] };
           yield* roomy(box.image ?? image);
@@ -573,7 +573,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
           return { name, args };
         });
 
-      const lines = (c: Command) =>
+      const lines = (c: SandboxCommand) =>
         Stream.unwrap(
           Effect.map(prepare(c), ({ name, args }) => {
             let code = 0;

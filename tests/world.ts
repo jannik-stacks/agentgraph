@@ -17,7 +17,7 @@ import { runWorkflow } from '../src/run/drive.ts';
 import { appendIssueAt, issuePath, writeIssueAt } from './kit.ts';
 import {
   type CheckEntry,
-  type Command,
+  type SandboxCommand,
   type Run,
   type SessionEvent,
   type SessionSpec,
@@ -81,8 +81,8 @@ export const services = (
   refuse: (status: IssueStatus) => boolean = () => false
 ) => {
   const specs: SessionSpec[] = [];
-  const commands: Command[] = [];
-  const order: (SessionSpec | Command)[] = [];
+  const commands: SandboxCommand[] = [];
+  const order: (SessionSpec | SandboxCommand)[] = [];
   const marks: [Proposal['kind'], RunLink | undefined][] = [];
   const recording = Layer.effect(
     Session,
@@ -94,7 +94,7 @@ export const services = (
     Sandbox,
     Effect.map(Sandbox, s => ({
       ...s,
-      exec: (c: Command) => (commands.push(c), order.push(c), s.exec(c)),
+      exec: (c: SandboxCommand) => (commands.push(c), order.push(c), s.exec(c)),
     }))
   ).pipe(Layer.provide(hostSandbox(where.origin, where.data)));
   const named = Layer.effect(

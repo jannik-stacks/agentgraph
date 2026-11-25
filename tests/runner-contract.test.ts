@@ -12,7 +12,7 @@ import { dockerSandbox } from './docker-fixtures.ts';
 import { startBoxServer } from './doubles/box.ts';
 import { makeFakeModal } from './doubles/modal.ts';
 import { git, tmp } from './kit.ts';
-import { type Command } from '../src/types.ts';
+import { type SandboxCommand } from '../src/types.ts';
 
 const origin = () => {
   const dir = tmp('origin');
@@ -27,7 +27,7 @@ const docker = () =>
   process.env.AGENTGRAPH_E2E === '1' &&
   spawnSync('docker', ['image', 'inspect', sandboxImage], { encoding: 'utf8' }).status === 0;
 
-const sh = (dir: string, script: string, more: Partial<Command> = {}): Command => ({
+const sh = (dir: string, script: string, more: Partial<SandboxCommand> = {}): SandboxCommand => ({
   cmd: 'sh',
   args: ['-c', script],
   dir,

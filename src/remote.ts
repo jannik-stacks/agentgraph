@@ -9,7 +9,7 @@ import { getCachePath, makeToolchainSetupCommands } from './env.ts';
 import { hostGit, indexLock, makeHostEnv } from './git.ts';
 import type { Graph } from './folder.ts';
 import { inside, Runner, SandboxError } from './sandbox.ts';
-import { type Command, type CommandExit as CommandExit } from './types.ts';
+import { type SandboxCommand, type CommandExit as CommandExit } from './types.ts';
 
 const exitFrame = '\u0000agentgraph-exit ';
 const freshHeader = 'agentgraph-box-fresh';
@@ -40,7 +40,7 @@ export const makeBoxRunner = (
       run: (
         argv: string[],
         secrets: Record<string, string>,
-        network: Command['network'],
+        network: SandboxCommand['network'],
         id: string
       ) => Stream.Stream<string | Pick<CommandExit, 'code'>, SandboxError>;
     },
@@ -78,7 +78,7 @@ export const makeBoxRunner = (
             let graphDir: string | undefined;
             let roots: string | undefined;
             let ready = false;
-            let toolchain: Command | undefined;
+            let toolchain: SandboxCommand | undefined;
             const syncIndex = getCachePath(data, 'sync', `${basename(work.dir)}.index`);
             const workDir: SyncedDir = {
               box: inside.work,
@@ -161,7 +161,7 @@ export const makeBoxRunner = (
               }
             });
 
-            const before = (c: Command, home?: SyncedDir) =>
+            const before = (c: SandboxCommand, home?: SyncedDir) =>
               sync.withPermits(1)(
                 Effect.gen(function* () {
                   if ((yield* box.op('init', [])).length > 0) {
@@ -191,7 +191,7 @@ export const makeBoxRunner = (
 
             const news = put(dirname(work.news), inside.news);
 
-            const lines = (c: Command): Stream.Stream<string | Pick<CommandExit, 'code'>, SandboxError> =>
+            const lines = (c: SandboxCommand): Stream.Stream<string | Pick<CommandExit, 'code'>, SandboxError> =>
               Stream.unwrap(
                 Effect.gen(function* () {
                   const home = c.home ? yield* homeDir(c.home) : undefined;

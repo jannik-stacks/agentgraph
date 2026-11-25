@@ -1,6 +1,6 @@
 import { Context, Data, type Effect, type Stream, type Scope } from 'effect';
 import type { Graph } from './folder.ts';
-import { type Checkout, type Command, type CommandExit } from './types.ts';
+import { type Checkout, type SandboxCommand, type CommandExit } from './types.ts';
 
 export class SandboxError extends Data.TaggedError('SandboxError')<{
   reason: 'timeout' | 'stalled' | 'infra' | 'host';
@@ -26,7 +26,7 @@ export class Sandbox extends Context.Service<
   {
     tools?: (
       dir: string
-    ) => Effect.Effect<{ subnet: string } & Pick<NonNullable<Command['tools']>, 'host'>, SandboxError>;
+    ) => Effect.Effect<{ subnet: string } & Pick<NonNullable<SandboxCommand['tools']>, 'host'>, SandboxError>;
     readBranches: () => Effect.Effect<string[], SandboxError>;
     readHead: (ref: string) => Effect.Effect<string, SandboxError>;
     removeBranch: (branch: string, base: string | undefined, head?: string) => Effect.Effect<void, SandboxError>;
@@ -37,8 +37,8 @@ export class Sandbox extends Context.Service<
       graph?: Pick<Graph, 'image' | 'network' | 'toolchain' | 'setup'> &
         Partial<Pick<Graph, 'repo' | 'workflows'>> & { readonly?: boolean }
     ) => Effect.Effect<Checkout, SandboxError, Scope.Scope>;
-    exec: (command: Command) => Effect.Effect<CommandExit, SandboxError, Scope.Scope>;
-    lines: (command: Command) => Stream.Stream<string | Pick<CommandExit, 'code' | 'used'>, SandboxError, Scope.Scope>;
+    exec: (command: SandboxCommand) => Effect.Effect<CommandExit, SandboxError, Scope.Scope>;
+    lines: (command: SandboxCommand) => Stream.Stream<string | Pick<CommandExit, 'code' | 'used'>, SandboxError, Scope.Scope>;
   }
 >()('agentgraph/Sandbox') {}
 

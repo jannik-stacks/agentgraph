@@ -23,7 +23,7 @@ import { getListPriceUsd, isModelPriced, readPrices } from '../src/prices.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { harnesses } from './fixtures.ts';
-import { type Command, type SessionEvent, type SessionSpec } from '../src/types.ts';
+import { type SandboxCommand, type SessionEvent, type SessionSpec } from '../src/types.ts';
 
 const sample = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8').split('\n');
 
@@ -62,7 +62,7 @@ const session = (
     passed?: Record<string, Redacted.Redacted>;
   } = {}
 ) => {
-  const commands: Command[] = [];
+  const commands: SandboxCommand[] = [];
   const sandbox = Layer.succeed(Sandbox, {
     readBranches: () => Effect.die('unexpected branch listing'),
     readHead: () => Effect.die('readHead'),
@@ -121,8 +121,8 @@ const READ_ONLY_SESSIONS = [
   ['codex', ['read', 'edit'], true] as const,
 ];
 
-const harnessArgs = (c: Command) => c.args.slice(c.args.indexOf('sh', 1) + 2);
-const input = (c: Command) => readFileSync(join(c.home!, '.agentgraph', 'input'), 'utf8');
+const harnessArgs = (c: SandboxCommand) => c.args.slice(c.args.indexOf('sh', 1) + 2);
+const input = (c: SandboxCommand) => readFileSync(join(c.home!, '.agentgraph', 'input'), 'utf8');
 
 it.each(harnesses.map(h => [h.name, h.package]))('installs the %s package %s in the sandbox image', (_, name) => {
   const dockerfile = readFileSync(join(import.meta.dirname, '../infra/local/sandbox/Dockerfile'), 'utf8');

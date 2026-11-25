@@ -26,7 +26,7 @@ import {
   comment,
 } from './world.ts';
 import { runWorkflow } from '../src/run/drive.ts';
-import { type Command, type Run, type SessionEvent, TrackerError } from '../src/types.ts';
+import { type SandboxCommand, type Run, type SessionEvent, TrackerError } from '../src/types.ts';
 
 const refuse = (p: Proposal) => Effect.succeed({ proposal: p, ok: false, reason: 'branch moved' });
 
@@ -194,7 +194,7 @@ describe('a run branch that moved', () => {
         let completed = 0;
         return {
           ...s,
-          exec: (command: Command) =>
+          exec: (command: SandboxCommand) =>
             s.exec(command).pipe(
               Effect.tap(() =>
                 Effect.gen(function* () {

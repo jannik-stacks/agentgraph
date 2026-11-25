@@ -168,7 +168,7 @@ export const CommandLimits = Schema.Struct({
   cpus: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0.01, maximum: 64 }))),
 });
 
-export type Command = {
+export type SandboxCommand = {
   limits?: typeof CommandLimits.Type;
   tools?: { url: string; host: string };
   cmd: string;

@@ -10,7 +10,7 @@ import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';
 import { startBoxServer } from './doubles/box.ts';
 import { git, tmp } from './kit.ts';
-import { type Command } from '../src/types.ts';
+import { type SandboxCommand } from '../src/types.ts';
 
 const origin = () => {
   const dir = tmp('origin');
@@ -34,7 +34,7 @@ const remote = (url: string) => {
 const use = <A, E>(layer: Layer.Layer<Sandbox>, f: (s: Sandbox['Service']) => Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromiseExit(Sandbox.pipe(Effect.flatMap(f), Effect.scoped, Effect.provide(layer)));
 
-const sh = (dir: string, script: string, more: Partial<Command> = {}): Command => ({
+const sh = (dir: string, script: string, more: Partial<SandboxCommand> = {}): SandboxCommand => ({
   cmd: 'sh',
   args: ['-c', script],
   dir,

@@ -8,16 +8,16 @@ import { Cause, Duration, Effect, Layer, Queue, Redacted, Stream } from 'effect'
 import { gitIdentity, readBranches } from '../../src/git.ts';
 import { removeBranch } from '../../src/disk.ts';
 import { Sandbox, SandboxError } from '../../src/sandbox.ts';
-import { type Checkout, type Command, type CommandExit } from '../../src/types.ts';
+import { type Checkout, type SandboxCommand, type CommandExit } from '../../src/types.ts';
 
 const git = promisify(execFile);
 
 const newsDirs = new Map<string, string>();
 
-const placeNews = (command: Command, text: string) =>
+const placeNews = (command: SandboxCommand, text: string) =>
   text.replace(/(?<![\w./-])\/news(?=\/)/g, newsDirs.get(command.dir) ?? join(dirname(command.dir), 'news'));
 
-const spawned = (command: Command) =>
+const spawned = (command: SandboxCommand) =>
   spawn(
     command.cmd,
     command.args.map(arg => placeNews(command, arg)),
@@ -34,7 +34,7 @@ const spawned = (command: Command) =>
     }
   );
 
-const late = (command: Command) => () =>
+const late = (command: SandboxCommand) => () =>
   new SandboxError({ reason: 'timeout', detail: `${command.cmd} ran past ${command.minutes} minutes` });
 
 const resolveCommits = async (cwd: string, revisions: string[]) => {

@@ -10,7 +10,7 @@ import { Sandbox, type SandboxError } from './sandbox.ts';
 import { getListPriceUsd, type Prices, readPrices } from './prices.ts';
 import { Session } from './session.ts';
 import { formatRedactedText } from './context.ts';
-import { type Command, type CommandExit, type SessionEvent, type SessionSpec, SessionStop } from './types.ts';
+import { type SandboxCommand, type CommandExit, type SessionEvent, type SessionSpec, SessionStop } from './types.ts';
 
 export type HarnessStreamPart =
   | { type: 'session'; id: string; model?: string }
@@ -28,7 +28,7 @@ export type Harness = HarnessCheck & {
   command: (
     spec: Omit<SessionSpec, 'model'>,
     route: ModelRoute
-  ) => Pick<Command, 'cmd' | 'args'> & Partial<Pick<Command, 'env' | 'readonly'>> & { input: string };
+  ) => Pick<SandboxCommand, 'cmd' | 'args'> & Partial<Pick<SandboxCommand, 'env' | 'readonly'>> & { input: string };
   parse: () => (line: unknown) => HarnessStreamPart[];
   cumulative?: true;
 };

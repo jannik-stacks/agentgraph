@@ -33,7 +33,7 @@ import {
 import { runWorkflow } from '../src/run/drive.ts';
 import { readEngineVersion } from '../src/git.ts';
 import { writeStatus } from '../src/run/settle.ts';
-import { type Checkout, type Command, type Run, type SessionEvent } from '../src/types.ts';
+import { type Checkout, type SandboxCommand, type Run, type SessionEvent } from '../src/types.ts';
 
 describe('drive', () => {
   beforeAll(() => fakeDocker().restore);
@@ -996,13 +996,13 @@ describe('setup', () => {
   it('starts a workflow of read-only agents without the sandbox setup', async () => {
     const where = world();
     const graphs: unknown[] = [];
-    const commands: Command[] = [];
+    const commands: SandboxCommand[] = [];
     const sandbox = Layer.effect(
       Sandbox,
       Effect.map(Sandbox, s => ({
         ...s,
         checkout: (...args: Parameters<typeof s.checkout>) => (graphs.push(args[3]), s.checkout(...args)),
-        exec: (c: Command) => (commands.push(c), s.exec(c)),
+        exec: (c: SandboxCommand) => (commands.push(c), s.exec(c)),
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(
@@ -1027,7 +1027,7 @@ describe('setup', () => {
       Sandbox,
       Effect.map(Sandbox, s => ({
         ...s,
-        exec: (c: Command) => Effect.map(s.exec(c), e => ({ ...e, used })),
+        exec: (c: SandboxCommand) => Effect.map(s.exec(c), e => ({ ...e, used })),
         lines: () => Stream.fromIterable([{ code: 0, used }]),
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));

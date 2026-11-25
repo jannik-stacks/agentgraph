@@ -180,7 +180,7 @@ The studio dev server serves only `studio/`, `src/` and `node_modules/`. It refu
 
 `node bin/leak-probe.ts` reports secret locations without printing values. It exits 1 for copies to remove or 3 for incomplete scans. `PROBE_PATHS`, `PROBE_STUDIO` and `PROBE_CANARY` control the scan. <!-- code: bin/leak-probe.ts#secret -->
 
-Selected tools use authenticated Streamable HTTP; `AGENTGRAPH_TOOL_SECRET` holds the reserved session bearer. <!-- code: src/types.ts#SessionSpec src/types.ts#Command harnesses/claude.ts#claude harnesses/codex.ts#makeCodexHarness harnesses/opencode.ts#opencode harnesses/pi.ts#pi -->
+Selected tools use authenticated Streamable HTTP; `AGENTGRAPH_TOOL_SECRET` holds the reserved session bearer. <!-- code: src/types.ts#SessionSpec src/types.ts#SandboxCommand harnesses/claude.ts#claude harnesses/codex.ts#makeCodexHarness harnesses/opencode.ts#opencode harnesses/pi.ts#pi -->
 
 Session output and transcripts redact known credentials and common credential patterns before storage. This cannot detect every secret. <!-- code: src/context.ts#formatRedactedText src/harnesses.ts#harnessSession src/services.ts#settings -->
 
