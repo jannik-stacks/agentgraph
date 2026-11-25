@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { parseByteSize, collect, inventory, type DiskCacheEntry, pin, unpin } from '../src/disk.ts';
+import { parseByteSize, collect, readDiskCacheEntries, type DiskCacheEntry, pin, unpin } from '../src/disk.ts';
 import { removeOrphanedVolumes } from '../src/env.ts';
 
 const { positionals, values } = parseArgs({
@@ -18,7 +18,7 @@ const row = (i: DiskCacheEntry) =>
 const sum = (items: DiskCacheEntry[]) => gb(items.reduce((n, i) => n + i.bytes, 0));
 
 if (command === 'list') {
-  const items = await inventory({ roots: values.root, measure: true });
+  const items = await readDiskCacheEntries({ roots: values.root, measure: true });
   for (const i of items.sort((a, b) => b.bytes - a.bytes)) console.log(row(i));
   console.log(`${items.length} items, ${sum(items)}`);
 } else if (command === 'collect') {

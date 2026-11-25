@@ -290,7 +290,7 @@ const usage = async () => {
 
 const isData = (labels: Record<string, string>) => Object.keys(labels).some(k => k.startsWith('com.docker.compose.'));
 
-export const inventory = async (
+export const readDiskCacheEntries = async (
   o: { roots?: string[]; measure?: boolean } & Pick<Disk, 'eligible' | 'image'> = {}
 ): Promise<DiskCacheEntry[]> => {
   const df = await usage();
@@ -479,10 +479,10 @@ const remove = async (i: DiskCacheEntry) => {
 
 export const collect = async (
   o: { limit?: number; dry?: boolean; free?: number; floor?: number } & NonNullable<
-    Parameters<typeof inventory>[0]
+    Parameters<typeof readDiskCacheEntries>[0]
   > = {}
 ) => {
-  const items = await inventory(o);
+  const items = await readDiskCacheEntries(o);
   const removed: DiskCacheEntry[] = [];
   const held = items.filter(i => i.held);
   if (o.eligible !== undefined && held.length)
