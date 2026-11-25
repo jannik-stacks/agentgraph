@@ -398,7 +398,7 @@ const createSandboxSetup = async (
     return made;
   } finally {
     await runDockerCli(['rm', '-f', name]).catch(() => '');
-    if (layer) await discard([{ name: layer, dst: '' }]);
+    if (layer) await removeSharedMounts([{ name: layer, dst: '' }]);
     if (failed) await clear();
     release?.();
   }
@@ -639,7 +639,7 @@ export const createSharedMounts = async (
       sharedMounts.push({ name: `${shared}-o`, dst: '/cache', upper: shared });
     }
   } catch (e) {
-    await discard([...sharedMounts, ...(shared ? [{ name: shared, dst: '' }] : [])]);
+    await removeSharedMounts([...sharedMounts, ...(shared ? [{ name: shared, dst: '' }] : [])]);
     throw e;
   }
   return sharedMounts;
@@ -674,7 +674,7 @@ export const readCacheWriteCount = async (sharedMounts: SharedMount[], image: st
   return out.trim() ? Number(out.trim()) : undefined;
 };
 
-export const discard = (sharedMounts: SharedMount[], timeout?: number) =>
+export const removeSharedMounts = (sharedMounts: SharedMount[], timeout?: number) =>
   sharedMounts.length
     ? runDockerCli(
         [

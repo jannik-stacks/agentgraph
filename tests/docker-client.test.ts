@@ -8,7 +8,7 @@ import { ensureInstance } from '../src/instance.ts';
 import { commitCheckoutOnce } from '../src/git.ts';
 import {
   dependencyDirs,
-  discard,
+  removeSharedMounts,
   createSharedMounts,
   writeCheckoutOwner,
   findDeadCheckouts,
@@ -953,7 +953,7 @@ describe('disk lifecycle', () => {
       expect(log()).toContain('type=volume,src=agentgraph-lower-k,dst=/lower,readonly');
       expect(log()).not.toContain('/u/1/upper');
       expect(log()).toContain(`cp -a '/lower/.agentgraph-env/rest/dist' '/dst/'/`);
-      await discard(sharedMounts);
+      await removeSharedMounts(sharedMounts);
       expect(log()).toContain('volume rm -f agentgraph-layer-own-0-o agentgraph-layer-own-1 agentgraph-layer-own-0');
     });
   });

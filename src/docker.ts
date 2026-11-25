@@ -13,7 +13,7 @@ import { isTemplateBranch } from './workflow.ts';
 import type { Graph } from './folder.ts';
 import {
   dependencyDirs,
-  discard,
+  removeSharedMounts,
   isVolumeName,
   readSandboxSetup,
   readSetupInputKey,
@@ -697,7 +697,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
                     ),
                   catch: e => infra((e as Error).message),
                 }),
-                mounts => Effect.promise(() => discard(mounts))
+                mounts => Effect.promise(() => removeSharedMounts(mounts))
               )
             : [];
           const admin = yield* Effect.try({
