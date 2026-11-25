@@ -4,7 +4,7 @@ import { PluginMetadata } from './meta.ts';
 import { OptionalText, ProposalKind, Proposal } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
 
-const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const Agent = Schema.Struct({
   harness: Schema.String.pipe(Schema.withDecodingDefaultType(Effect.succeed(''))),

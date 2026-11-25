@@ -4,7 +4,7 @@ import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcMiddleware, RpcSerial
 import { PositiveInt, Event, Issue } from './event.ts';
 import { Proposal } from './proposal.ts';
 import { ResultSheet } from './results.ts';
-import { Run, RunRecord, TimelineLine, Verdict } from './types.ts';
+import { NonNegativeInt, Run, RunRecord, TimelineLine, Verdict } from './types.ts';
 
 export const ActionError = Schema.TaggedStruct('ActionError', { message: Schema.String });
 
@@ -52,8 +52,8 @@ export const OpenedRun = Schema.Struct({
 export type OpenedRun = typeof OpenedRun.Type;
 
 export const RunLineCount = Schema.Struct({
-  trace: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  checks: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  trace: NonNegativeInt,
+  checks: NonNegativeInt,
 });
 
 export const Trail = Schema.mutable(
