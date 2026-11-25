@@ -4,7 +4,7 @@ import { PluginMetadata } from './meta.ts';
 import { ProposalKind, Proposal } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
 
-const Tally = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const Agent = Schema.Struct({
   harness: Schema.String.pipe(Schema.withDecodingDefaultType(Effect.succeed(''))),
@@ -96,8 +96,8 @@ const RunFields = {
   body: Text,
   step: Schema.String,
   status: Schema.Literals(['running', 'waiting', 'done', 'stopped']),
-  tries: Tally,
-  rounds: Schema.Record(Schema.String, Tally),
+  tries: NonNegativeInt,
+  rounds: Schema.Record(Schema.String, NonNegativeInt),
   sessions: Schema.Record(Schema.String, SavedSession),
   judges: Schema.optionalKey(Schema.Record(Schema.String, SavedSession)),
   feedback: Text,
@@ -148,8 +148,8 @@ export const Verdict = Schema.Struct({
   pass: Schema.Boolean,
   empty: Schema.Boolean,
   findings: Schema.optional(Schema.String),
-  items: Tally,
-  failed: Tally,
+  items: NonNegativeInt,
+  failed: NonNegativeInt,
 });
 
 export const RunRecord = Schema.Struct({ ...RunFields, issue: Schema.optionalKey(PositiveInt) });
