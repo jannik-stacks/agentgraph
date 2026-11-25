@@ -963,7 +963,7 @@ export const scanTrackerEvents = (
     return pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
   });
 
-export const startLoopDrives = (host?: Semaphore.Semaphore) => {
+export const makeDrivePool = (host?: Semaphore.Semaphore) => {
   const scope = Scope.makeUnsafe();
   return {
     host,
@@ -979,7 +979,7 @@ export const startLoopDrives = (host?: Semaphore.Semaphore) => {
 };
 
 export const syncTracker = <A, E, R>(
-  drives: ReturnType<typeof startLoopDrives>,
+  drives: ReturnType<typeof makeDrivePool>,
   pass: (fork: NonNullable<Parameters<typeof tick>[5]>) => Effect.Effect<A, E, R | Scope.Scope>
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope>> =>
   Effect.gen(function* () {

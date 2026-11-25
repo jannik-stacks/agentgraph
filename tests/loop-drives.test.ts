@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Semaphore, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { syncTracker, scanIssuesAndRunningRuns, scanTrackerEvents, startLoopDrives } from '../src/run/trigger.ts';
+import { syncTracker, scanIssuesAndRunningRuns, scanTrackerEvents, makeDrivePool } from '../src/run/trigger.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -90,7 +90,7 @@ const setup = (parallel: number, holdSweep = false) => {
     }))
   ).pipe(Layer.provide(fileStore(where.data)));
   const layer = Layer.mergeAll(tracker, store, hostSandbox(where.origin), session);
-  const drives = startLoopDrives();
+  const drives = makeDrivePool();
   const pass = (g: Graph = graph) =>
     Effect.runPromise(
       syncTracker(drives, fork => scanIssuesAndRunningRuns(g, 0, undefined, fork, drives.gates)).pipe(Effect.provide(layer))
@@ -545,7 +545,7 @@ describe('loop drives', () => {
             ended.push(id);
           })
       ).pipe(Effect.as(undefined));
-    const instances = [startLoopDrives(host), startLoopDrives(host)];
+    const instances = [makeDrivePool(host), makeDrivePool(host)];
     try {
       await Promise.all(
         instances.map((drives, k) =>

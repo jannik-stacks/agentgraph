@@ -18,7 +18,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Config, ConfigProvider, Effect, Fiber, Redacted, Schedule, Schema, Semaphore, Stream } from 'effect';
 import { readArgs } from '../src/cli.ts';
 import { makeInstanceHost, readEngineErrors, runLocalActions } from '../src/engine.ts';
-import { startLoopDrives, type Instruction } from '../src/run/trigger.ts';
+import { makeDrivePool, type Instruction } from '../src/run/trigger.ts';
 import type { Graph } from '../src/folder.ts';
 import { formatAgentComment, Tracker, waitForTrackerEdit } from '../src/tracker.ts';
 import { readConfiguredGraph, readHarnessSettings, splitNames, type Provider } from '../src/harnesses.ts';
@@ -882,7 +882,7 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
     tag
   );
   scope = connection.scope;
-  const drives = values.once ? undefined : startLoopDrives(shared);
+  const drives = values.once ? undefined : makeDrivePool(shared);
   const sessions = Semaphore.makeUnsafe(1);
   const done = new AbortController();
   const halted = AbortSignal.any([stopping.signal, done.signal]);

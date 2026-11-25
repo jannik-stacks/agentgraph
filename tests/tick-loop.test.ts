@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Layer, Option, Redacted, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { issueDebounceMs, scanIssuesAndRunningRuns, startLoopDrives, tick } from '../src/run/trigger.ts';
+import { issueDebounceMs, scanIssuesAndRunningRuns, makeDrivePool, tick } from '../src/run/trigger.ts';
 import { readEngineEnv, readEnvFile, readInstanceEnv, start as main, findTemporaryPaths } from '../src/main.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { removeRunLink, type Event } from '../src/event.ts';
@@ -486,7 +486,7 @@ describe('the loop', () => {
         trusted: true,
         at: new Date().toISOString(),
       });
-      const drives = startLoopDrives();
+      const drives = makeDrivePool();
       const setup = { ...(await readInstanceEnv(undefined, {}, env)), tracker: { origin: { local } } };
       try {
         await main({ graph: sandbox, issue: 'all', data: where.data, drives, setup: setup as never }, doubles, env);
@@ -508,7 +508,7 @@ describe('the loop', () => {
     const at = new Date(Date.now() - issueDebounceMs - 1000).toISOString();
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
     say(where, { issue: 7, kind: 'label', label: 'triage', actor: 'morgan', trusted: true, at });
-    const drives = startLoopDrives();
+    const drives = makeDrivePool();
     try {
       const polled = await main({ graph: sandbox, issue: 'all', data: where.data, drives, poll: true }, doubles, env);
       expect([polled, drives.cursor]).toEqual([[], at]);

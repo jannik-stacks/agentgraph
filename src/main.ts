@@ -10,7 +10,7 @@ import {
   syncTracker,
   scanIssuesAndRunningRuns,
   scanTrackerEvents,
-  type startLoopDrives,
+  type makeDrivePool,
   tick,
   type Instruction,
 } from './run/trigger.ts';
@@ -179,7 +179,7 @@ export const start = (
       tracker: Awaited<ReturnType<typeof makeTrackerSetup>>;
     };
     choice?: Parameters<typeof makeHarnessConfigProvider>[0];
-    drives?: ReturnType<typeof startLoopDrives>;
+    drives?: ReturnType<typeof makeDrivePool>;
     sessions?: Semaphore.Semaphore;
     poll?: true;
   },
