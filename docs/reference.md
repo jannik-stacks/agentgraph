@@ -65,7 +65,7 @@ Step `limits` override the specified `memory` and `cpus` fields. See [shared per
 
 ## Workflows
 
-`workflows/<name>.md` defines a workflow named after the file. Its body describes the workflow or prompts its single step. <!-- code: src/workflow.ts#Front src/workflow.ts#compileWorkflow -->
+`workflows/<name>.md` defines a workflow named after the file. Its body describes the workflow or prompts its single step. <!-- code: src/workflow.ts#WorkflowFrontmatter src/workflow.ts#compileWorkflow -->
 
 | Field | Type; default |
 | --- | --- |
@@ -90,7 +90,7 @@ See [Project boards](workflows.md#project-boards).
 
 `dispatch` has no fields and permits [agent dispatch](workflows.md#dispatch). Humans can dispatch any workflow.
 
-`feedback` starts [retros](workflows.md#retros). Optional `restarts: true` includes runs stopped by restart; it defaults to `false`. <!-- code: src/run/trigger.ts#feedback src/run/hear.ts#findSettledRuns src/workflow.ts#Front -->
+`feedback` starts [retros](workflows.md#retros). Optional `restarts: true` includes runs stopped by restart; it defaults to `false`. <!-- code: src/run/trigger.ts#feedback src/run/hear.ts#findSettledRuns src/workflow.ts#WorkflowFrontmatter -->
 
 ## Steps
 

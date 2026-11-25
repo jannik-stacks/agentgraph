@@ -71,7 +71,7 @@ const StepFile = Schema.Struct({
   limits: Schema.optionalKey(CommandLimits),
 });
 
-const Front = Schema.Struct({
+const WorkflowFrontmatter = Schema.Struct({
   on: Schema.Union([
     EventName,
     Schema.Struct({
@@ -91,7 +91,7 @@ const Front = Schema.Struct({
   checks: Schema.optionalKey(Names),
 });
 
-const decode = Schema.decodeUnknownResult(Front, { onExcessProperty: 'error', errors: 'all' });
+const decode = Schema.decodeUnknownResult(WorkflowFrontmatter, { onExcessProperty: 'error', errors: 'all' });
 
 export const splitFrontmatter = (text: string): { data: unknown; body: string } => {
   const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(text);
