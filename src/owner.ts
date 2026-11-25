@@ -149,14 +149,14 @@ export const createLoopLock = async (checkout: string, onWait = (_pid: number) =
   const path = findLoopLock(checkout);
   const marker = `${path}.stopping`;
   await mkdir(dirname(path), { recursive: true });
-  let told = false;
+  let warned = false;
   for (;;) {
     const release = await createLock(path).catch((e: unknown) => {
       if (!(e instanceof LockHeldError)) throw e;
       const holder = readLoopHolder(checkout);
       if (holder && !holder.stopping) throw e;
-      if (holder && !told) {
-        told = true;
+      if (holder && !warned) {
+        warned = true;
         onWait(holder.pid);
       }
     });

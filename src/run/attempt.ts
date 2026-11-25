@@ -136,7 +136,7 @@ export const parseProposals = (reply: string, required: boolean): { proposals: A
   return { proposals, problems };
 };
 
-const pickLastHeard = (t: IssueWithPull) =>
+const pickLastReceived = (t: IssueWithPull) =>
   pickNewest(...[t.issue, t.pull].flatMap(x => x?.events ?? []).flatMap(m => (m.trusted ? m.at : [])));
 
 const findMarkedFiles = (diff: string) => {
@@ -394,7 +394,7 @@ export const runAttempt = (
         : [undefined];
       const items = listed.length > defaultEachMax ? [listed.join('\n\n')] : listed;
       const caught = formatNews(t, kept ? (kept.seen ?? { at: run.started }) : { at: '' });
-      tried = { ...tried, seen: pickNewest(run.seen, run.started, pickLastHeard(t))! };
+      tried = { ...tried, seen: pickNewest(run.seen, run.started, pickLastReceived(t))! };
       const talk = (prompt: string, fresh: string, seen: NewsCursor, resume?: Run['sessions'][string], item?: string) =>
         Effect.gen(function* () {
           const r = yield* runSession(
@@ -464,7 +464,7 @@ export const runAttempt = (
         if (r.cut) return done(r.cut.outcome, yield* readContinuedRun({ ...tried, seen: r.cut.at }, r.cut.events));
         replies.splice(0, replies.length, r.final);
         tried = yield* readContinuedRun(
-          { ...tried, seen: pickNewest(tried.seen, late.at, pickLastHeard(now))! },
+          { ...tried, seen: pickNewest(tried.seen, late.at, pickLastReceived(now))! },
           late.events
         );
       }
@@ -562,8 +562,8 @@ export const runAttempt = (
           const prior = yield* findAppliedBefore(tried, p.issue, key);
           const stored = prior?.id ? yield* store.get(prior.id) : undefined;
           const others = (yield* store.list({ issue: p.issue })).filter(r => r.id !== run.id);
-          const told = makeTellEvent(p.issue, { text: p.text, by: run.id }, new Date().toISOString());
-          const target = pickCommandTarget(graph, others, told, findRouter(graph)?.name, stored);
+          const tellEvent = makeTellEvent(p.issue, { text: p.text, by: run.id }, new Date().toISOString());
+          const target = pickCommandTarget(graph, others, tellEvent, findRouter(graph)?.name, stored);
           if (target && 'why' in target) return { p, key, to: undefined, why: target.why };
           return { p, key, to: target ? target.run : (stored ?? (yield* findRecipient(graph, p.issue, run.id))) };
         })

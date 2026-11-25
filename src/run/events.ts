@@ -108,11 +108,11 @@ export const writeReceivedEvents = (run: Pick<Run, 'id' | 'step'>, events: reado
     const store = yield* Store;
     const lines = yield* Stream.runCollect(store.read(run.id));
     const known = new Set(lines.flatMap(t => ('spoken' in t ? [getEventKey(t.spoken)] : [])));
-    const heard = new Map(events.filter(m => m.source !== 'cli').map(m => [getEventKey(m), m]));
+    const received = new Map(events.filter(m => m.source !== 'cli').map(m => [getEventKey(m), m]));
     const at = new Date().toISOString();
     const added: Trace[] = [
       ...(lines.some(t => 'inputs' in t) ? [] : [{ at, step: run.step, inputs: { since: since ?? at } }]),
-      ...[...heard].flatMap(([key, spoken]) => (known.has(key) ? [] : [{ at, step: run.step, spoken }])),
+      ...[...received].flatMap(([key, spoken]) => (known.has(key) ? [] : [{ at, step: run.step, spoken }])),
     ];
     if (added.length) yield* store.trace(run.id, ...added);
   });
@@ -180,13 +180,13 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
     const since = run.seen ?? run.started;
     const fresh = [...getEvents(t).map(m => removeRoutedRequest(router, w, m)), ...tells].filter(m => m.at > since);
     const said = fresh.flatMap(m => {
-      const heard = { ...m, issue: run.issue };
+      const delivered = { ...m, issue: run.issue };
       const o = getEventOutcome(
         w,
         run,
-        heard,
+        delivered,
         fresh,
-        pickCommandTarget(graph, runs, heard, router, tells.includes(m) ? run : undefined)
+        pickCommandTarget(graph, runs, delivered, router, tells.includes(m) ? run : undefined)
       );
       return o ? [{ o, at: m.at, event: m }] : [];
     });

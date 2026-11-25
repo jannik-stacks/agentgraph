@@ -477,7 +477,7 @@ export const githubTracker = (
       return shown ? makeCommentWithAgentRequest(comment) : comment;
     };
 
-    const heard = (issue: number, c: RestComment, self: string, kind: Event['kind'] = 'comment'): Event => {
+    const makeCommentEvent = (issue: number, c: RestComment, self: string, kind: Event['kind'] = 'comment'): Event => {
       const comment = toComment(c, self);
       const bot = isBot(c.user);
       const trusted = listed(c.user, c.author_association) && !bot;
@@ -489,7 +489,7 @@ export const githubTracker = (
       const kind =
         r.state === 'APPROVED' ? 'approved' : r.state === 'CHANGES_REQUESTED' ? 'changes_requested' : 'comment';
       if (!r.submitted_at || (kind === 'comment' && !visible(r.body).trim())) return undefined;
-      const m = heard(issue, { ...r, created_at: r.submitted_at, html_url: '' }, self, kind);
+      const m = makeCommentEvent(issue, { ...r, created_at: r.submitted_at, html_url: '' }, self, kind);
       return { ...m, id: `review-${r.id}`, ...(kind === 'comment' && { review: true }) };
     };
 
@@ -631,7 +631,7 @@ export const githubTracker = (
         // UNEXPECTED: a fork's commits name their author by email alone, which anyone can claim.
         const own = pull?.head.repo?.full_name === app.repo;
         const timeline: Event[] = [
-          ...[...said, ...lined.map(submitted(reviews))].map(c => heard(number, c, self)),
+          ...[...said, ...lined.map(submitted(reviews))].map(c => makeCommentEvent(number, c, self)),
           ...reviews.flatMap(r => reviewed(number, r, self) ?? []),
           ...(yield* Effect.forEach(commits, c =>
             Effect.map(
@@ -783,9 +783,9 @@ export const githubTracker = (
                 commit: { sha: c.sha, title: visible(c.commit.message.split('\n')[0]) },
               });
           }
-          for (const c of said) if (after(c.created_at)) found.push(heard(numberIn(c.issue_url), c, self));
+          for (const c of said) if (after(c.created_at)) found.push(makeCommentEvent(numberIn(c.issue_url), c, self));
           for (const c of lined.map(submitted(reviews.flat())))
-            if (after(c.created_at)) found.push(heard(numberIn(c.pull_request_url), c, self));
+            if (after(c.created_at)) found.push(makeCommentEvent(numberIn(c.pull_request_url), c, self));
           for (const r of reviews.flat()) {
             const m = after(r.submitted_at) ? reviewed(r.issue, r, self) : undefined;
             if (m) found.push(m);
