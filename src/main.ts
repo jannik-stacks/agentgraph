@@ -149,7 +149,7 @@ export const writeTriggeringIssue = async (
   return Number(applied.id);
 };
 
-export const temporary = (data: string): string[] => {
+export const findTemporaryPaths = (data: string): string[] => {
   const temps = [...new Set(['/tmp', tmpdir()].flatMap(d => [resolve(d), readRealPath(d)]))];
   return [data, join(data, 'mirror.git')].filter(p =>
     [resolve(p), readRealPath(p)].some(at => temps.some(t => at === t || at.startsWith(t + sep)))
@@ -157,7 +157,7 @@ export const temporary = (data: string): string[] => {
 };
 
 const warnTemporary = (data: string) =>
-  Effect.forEach(temporary(data), p => Effect.logWarning(`${p} is under a temp dir, which the OS may empty`));
+  Effect.forEach(findTemporaryPaths(data), p => Effect.logWarning(`${p} is under a temp dir, which the OS may empty`));
 
 const failLoopLock = (error: unknown): never => {
   const cause = error instanceof StoreError ? error.cause : undefined;

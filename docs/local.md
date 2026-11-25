@@ -40,7 +40,7 @@ agi merge 1
 git merge agentgraph/1
 ```
 
-See [graph selection](reference.md#which-graph-runs) and [CLI](cli.md). Keep durable data outside temporary folders. <!-- code: src/main.ts#temporary -->
+See [graph selection](reference.md#which-graph-runs) and [CLI](cli.md). Keep durable data outside temporary folders. <!-- code: src/main.ts#findTemporaryPaths -->
 
 ## Who drives
 

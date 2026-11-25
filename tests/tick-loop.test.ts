@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Layer, Option, Redacted, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { issueDebounceMs, scanIssuesAndRunningRuns, startLoopDrives, tick } from '../src/run/trigger.ts';
-import { readEngineEnv, readEnvFile, readInstanceEnv, start as main, temporary } from '../src/main.ts';
+import { readEngineEnv, readEnvFile, readInstanceEnv, start as main, findTemporaryPaths } from '../src/main.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { removeRunLink, type Event } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
@@ -530,9 +530,9 @@ describe('temporary', () => {
     removeAfter(home);
     const linked = join(home, 'data');
     symlinkSync('/tmp', linked);
-    expect(temporary('/tmp/agentgraph-data')).toEqual(['/tmp/agentgraph-data', '/tmp/agentgraph-data/mirror.git']);
-    expect(temporary(linked)).toEqual([linked, join(linked, 'mirror.git')]);
-    expect(temporary('/srv/agentgraph')).toEqual([]);
+    expect(findTemporaryPaths('/tmp/agentgraph-data')).toEqual(['/tmp/agentgraph-data', '/tmp/agentgraph-data/mirror.git']);
+    expect(findTemporaryPaths(linked)).toEqual([linked, join(linked, 'mirror.git')]);
+    expect(findTemporaryPaths('/srv/agentgraph')).toEqual([]);
   });
 });
 
