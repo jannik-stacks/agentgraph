@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns, tick } from '../src/run/trigger.ts';
-import { isHeardBy } from '../src/run/hear.ts';
+import { isDeliveredTo } from '../src/run/hear.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 
 import type { Event } from '../src/event.ts';
@@ -914,6 +914,6 @@ describe('who hears a comment directly', () => {
     ['with a router, every workflow hears a label', graph, 'issue', 'label', true],
     ['without a router, every workflow hears a comment', plain, 'issue', 'comment', true],
   ] as const)('%s', (_, g, name, kind, heard) => {
-    expect(isHeardBy(g, name, { kind })).toBe(heard);
+    expect(isDeliveredTo(g, name, { kind })).toBe(heard);
   });
 });

@@ -42,7 +42,7 @@ import {
   findSettledRuns,
   findRouter,
   pickNewest,
-  isHeardBy,
+  isDeliveredTo,
   readContinuedRun,
   readRunEvents,
   removeRoutedRequest,
@@ -570,12 +570,12 @@ export const tick = (
         runs.some(
           r =>
             r.issue === m.issue &&
-            isHeardBy(graph, r.workflow, m) &&
+            isDeliveredTo(graph, r.workflow, m) &&
             (m.at <= (r.seen ?? r.started) || (sourced && r.workflow === w.name && r.status === 'done'))
         );
       const held =
         restart === undefined
-          ? [...busy].some(k => k.endsWith(`#${m.issue}`) && isHeardBy(graph, k.slice(0, k.lastIndexOf('#')), m))
+          ? [...busy].some(k => k.endsWith(`#${m.issue}`) && isDeliveredTo(graph, k.slice(0, k.lastIndexOf('#')), m))
           : busy.has(`${w.name}#${m.issue}`);
       if (!held && !old) yield* start(w, m.issue, m.at, m, restart);
     }

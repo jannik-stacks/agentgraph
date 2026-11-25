@@ -168,7 +168,7 @@ export const removeRoutedRequest = (router: string | undefined, w: Workflow, m: 
   return { ...m, comment };
 };
 
-export const isHeardBy = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>
+export const isDeliveredTo = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>
   m.kind !== 'comment' || !findRouter(graph) || !!graph.workflows[name]?.on.issue_comment;
 
 export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWithPull) =>

@@ -20,7 +20,7 @@ import {
   writeReceivedEvents,
   readEarlierBranch,
   findRouter,
-  isHeardBy,
+  isDeliveredTo,
   isRetro,
 } from './hear.ts';
 import {
@@ -353,7 +353,7 @@ export const runAttempt = (
         agent.reads && tracesPrompt,
       ];
       const looked = (yield* store.list({ issue: run.issue })).filter(
-        r => r.started < run.started && !isRetro(graph, r) && isHeardBy(graph, r.workflow, { kind: 'comment' })
+        r => r.started < run.started && !isRetro(graph, r) && isDeliveredTo(graph, r.workflow, { kind: 'comment' })
       );
       const change = diff && `## The change on the branch\n\n\`\`\`\`diff\n${formatSqueezed(diff, 20_000)}\n\`\`\`\``;
       const asked = formatRequest(t, run, pickNewest(...looked.map(r => r.seen ?? r.started)) ?? '');
