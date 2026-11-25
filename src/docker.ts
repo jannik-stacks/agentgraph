@@ -22,7 +22,7 @@ import {
   getCheckoutPaths,
   packageManagerCacheEnv,
   unlogged,
-  written,
+  readCacheWriteCount,
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
 import { waitForLock } from './owner.ts';
@@ -727,7 +727,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
             image: found,
             ...(env?.complete && setup && !work.saved && match && { ready: true }),
             ...(env && { env: { key: env.key, mode: env.mode, match } }),
-            written: () => written(sharedMounts, env?.image ?? box),
+            written: () => readCacheWriteCount(sharedMounts, env?.image ?? box),
           };
         });
 

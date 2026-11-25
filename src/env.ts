@@ -645,7 +645,7 @@ export const createSharedMounts = async (
   return sharedMounts;
 };
 
-export const written = async (sharedMounts: SharedMount[], image: string) => {
+export const readCacheWriteCount = async (sharedMounts: SharedMount[], image: string) => {
   const upper = sharedMounts.find(l => l.dst === '/cache')?.upper;
   if (!upper) return undefined;
   const out = await runDockerCli(

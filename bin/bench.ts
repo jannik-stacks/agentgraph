@@ -8,7 +8,7 @@ import { getSha } from '../src/hash.ts';
 import { parseArgs, parseEnv, stripVTControlCharacters } from 'node:util';
 import { dockerArgs, readImage, type CheckoutContainerSpec } from '../src/docker.ts';
 import { isModelPriced, readPrices, type TokenCounts } from '../src/prices.ts';
-import { dependencyDirs, discard, readSandboxSetup, createSharedMounts, manifest, written } from '../src/env.ts';
+import { dependencyDirs, discard, readSandboxSetup, createSharedMounts, manifest, readCacheWriteCount } from '../src/env.ts';
 import { collect, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '../src/disk.ts';
 import { getMean, getRounded } from '../src/stats.ts';
 import { getRunOrigin } from '../src/meta.ts';
@@ -939,7 +939,7 @@ const check = async (c: Case & Commands, tree: string, diff: string, hidden: str
   };
   try {
     const result = scored();
-    const writes = await written(sharedMounts, from);
+    const writes = await readCacheWriteCount(sharedMounts, from);
     return { ...result, ...(writes !== undefined && { cache: writes }) };
   } finally {
     await discard(sharedMounts);

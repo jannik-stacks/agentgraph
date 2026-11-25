@@ -77,7 +77,7 @@ Before setup builds, free space below `AGENTGRAPH_MIN_FREE_GB` (40 GB) triggers 
 
 ### Toolchains
 
-`/cache` reuses downloads by repository, image ID and `toolchain` commands. Trusted builds write under a lock. Untrusted builds and builds overlapping active checkouts use private overlays. Failed installation is an engine error. `AGENTGRAPH_CACHE_VOLUME` sets the prefix; an empty value disables caches and environments. Image or toolchain changes create another cache; [collection](#disk) removes old ones. <!-- code: src/env.ts#makeToolchainSetupCommands src/env.ts#readSandboxSetup src/env.ts#makeLayerVolumeName src/env.ts#written src/services.ts#settings -->
+`/cache` reuses downloads by repository, image ID and `toolchain` commands. Trusted builds write under a lock. Untrusted builds and builds overlapping active checkouts use private overlays. Failed installation is an engine error. `AGENTGRAPH_CACHE_VOLUME` sets the prefix; an empty value disables caches and environments. Image or toolchain changes create another cache; [collection](#disk) removes old ones. <!-- code: src/env.ts#makeToolchainSetupCommands src/env.ts#readSandboxSetup src/env.ts#makeLayerVolumeName src/env.ts#readCacheWriteCount src/services.ts#settings -->
 
 ## A graph's own image
 

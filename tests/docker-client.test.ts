@@ -14,7 +14,7 @@ import {
   findDeadCheckouts,
   readDependencySkeleton,
   removeOrphanedVolumes,
-  written,
+  readCacheWriteCount,
 } from '../src/env.ts';
 import { isOwnerRunning, startHeartbeat } from '../src/owner.ts';
 import { harnessSession } from '../src/harnesses.ts';
@@ -1002,9 +1002,9 @@ describe('disk lifecycle', () => {
 
   it('counts the files a checkout wrote over the shared cache', async () => {
     await faked({ run: '3\\n' }, async log => {
-      expect(await written([{ name: 'x-o', dst: '/cache', upper: 'x' }], 'img')).toBe(3);
+      expect(await readCacheWriteCount([{ name: 'x-o', dst: '/cache', upper: 'x' }], 'img')).toBe(3);
       expect(log()).toContain('type=volume,src=x,dst=/u,readonly');
-      expect(await written([{ name: 'y', dst: '/work/node_modules' }], 'img')).toBeUndefined();
+      expect(await readCacheWriteCount([{ name: 'y', dst: '/work/node_modules' }], 'img')).toBeUndefined();
     });
   });
 
