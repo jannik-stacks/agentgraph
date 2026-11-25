@@ -29,7 +29,7 @@ import {
   parseSetupVolumeKey,
   DockerLabels,
   parseDockerLabels,
-  unlogged,
+  noLogDriverArgs,
   getEnvUseDir,
 } from './env.ts';
 import { isLockedByOtherProcess, readStateDir } from './owner.ts';
@@ -502,7 +502,7 @@ const dockerFree = (image: string) => {
   const free = runDockerCli(
     [
       'run',
-      ...unlogged,
+      ...noLogDriverArgs,
       '--rm',
       '--name',
       `agentgraph-disk-${randomBytes(6).toString('hex')}`,

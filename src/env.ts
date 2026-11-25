@@ -90,7 +90,7 @@ export const packageManagerCacheEnv = {
   YARN_CACHE_FOLDER: '/cache/yarn',
 };
 
-export const unlogged = ['--log-driver', 'none'];
+export const noLogDriverArgs = ['--log-driver', 'none'];
 
 export const runDockerCli = (args: string[], timeout = 600_000) =>
   new Promise<string>((done, fail) =>
@@ -323,7 +323,7 @@ const createSandboxSetup = async (
     const out = await runDockerCli(
       [
         'run',
-        ...unlogged,
+        ...noLogDriverArgs,
         '--init',
         '--pull',
         'never',
@@ -445,7 +445,7 @@ const runAsRoot = (image: string, mounts: string[], script: string, timeout?: nu
   runDockerCli(
     [
       'run',
-      ...unlogged,
+      ...noLogDriverArgs,
       '--rm',
       '--pull',
       'never',
@@ -651,7 +651,7 @@ export const readCacheWriteCount = async (sharedMounts: SharedMount[], image: st
   const out = await runDockerCli(
     [
       'run',
-      ...unlogged,
+      ...noLogDriverArgs,
       '--rm',
       '--pull',
       'never',

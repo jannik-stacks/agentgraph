@@ -21,7 +21,7 @@ import {
   type SharedMount,
   getCheckoutPaths,
   packageManagerCacheEnv,
-  unlogged,
+  noLogDriverArgs,
   readCacheWriteCount,
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
@@ -93,7 +93,7 @@ export const dockerArgs = (
   size = limits
 ) => [
   'run',
-  ...unlogged,
+  ...noLogDriverArgs,
   '--rm',
   '--init',
   '--pull',
@@ -509,7 +509,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
             );
             yield* run('docker', [
               'run',
-              ...unlogged,
+              ...noLogDriverArgs,
               '-d',
               '--rm',
               '--pull',
