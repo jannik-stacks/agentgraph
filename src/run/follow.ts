@@ -14,7 +14,7 @@ import { writeAppliedTrace, writeStatus, removeThreads, writeProposals, useRunLi
 import { startProposedRun } from './start.ts';
 import { runSetup } from './checkout.ts';
 import { runStepChecks } from './check.ts';
-import { shapes, parseProposals, findUngranted } from './attempt.ts';
+import { proposalExamples, parseProposals, findUngranted } from './attempt.ts';
 import { makeAgentSessionSpec, runSession } from './execute.ts';
 import { type Checkout, type Run, SessionStop } from '../types.ts';
 
@@ -271,7 +271,7 @@ export const runAside = (
         comments
           ? 'Answer with a comment. When it asks for a change, or you find one is needed, also propose back with why.'
           : 'When it asks for a change, or you find one is needed, propose back with why.',
-        `End your reply with a fenced agentgraph block holding a JSON array of proposals:\n${[...(comments ? [shapes.comment] : []), shapes.back].join('\n')}`,
+        `End your reply with a fenced agentgraph block holding a JSON array of proposals:\n${[...(comments ? [proposalExamples.comment] : []), proposalExamples.back].join('\n')}`,
       ]
         .filter(Boolean)
         .join('\n\n');
