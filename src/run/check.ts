@@ -22,7 +22,7 @@ import {
   type CheckEntry,
   type CheckResult,
   type Checkout,
-  type Exit,
+  type CommandExit,
   type Outcome,
   type Run,
   SessionStop,
@@ -95,7 +95,7 @@ const formatAnswers = (answers: Run['answers'] = []) =>
         ),
       ].join('\n\n');
 
-export type CheckItemResult = Pick<Exit, 'used'> &
+export type CheckItemResult = Pick<CommandExit, 'used'> &
   Pick<CheckEntry, 'usd' | 'unpriced'> & {
     item: string | undefined;
     pass: boolean;

@@ -7,7 +7,7 @@ import { findDeadCheckouts, getCachePath, getCheckoutPaths, removeCheckout, writ
 import { removeBranch } from './disk.ts';
 import { commitCheckout, commitCheckoutOnce, hostGit, readGit, readBranches, readWorktreeAdmin } from './git.ts';
 import { type Box, Runner, Sandbox, SandboxError } from './sandbox.ts';
-import { type Checkout, type Command, type Exit, type TrackerError } from './types.ts';
+import { type Checkout, type Command, type CommandExit, type TrackerError } from './types.ts';
 
 const fetched = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*', '+HEAD:refs/remotes/origin/HEAD'];
 const outputLimit = 64 << 10;
@@ -231,7 +231,7 @@ export const makeSandbox = (o: {
           Effect.scoped(
             Stream.runFold(
               lines(c),
-              (): Exit => ({ code: 0, output: '' }),
+              (): CommandExit => ({ code: 0, output: '' }),
               (exit, piece) =>
                 typeof piece === 'string'
                   ? { ...exit, output: (exit.output + piece + '\n').slice(-outputLimit) }

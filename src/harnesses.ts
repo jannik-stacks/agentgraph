@@ -10,7 +10,7 @@ import { Sandbox, type SandboxError } from './sandbox.ts';
 import { getListPriceUsd, type Prices, readPrices } from './prices.ts';
 import { Session } from './session.ts';
 import { formatRedactedText } from './context.ts';
-import { type Command, type Exit, type SessionEvent, type SessionSpec, SessionStop } from './types.ts';
+import { type Command, type CommandExit, type SessionEvent, type SessionSpec, SessionStop } from './types.ts';
 
 export type HarnessStreamPart =
   | { type: 'session'; id: string; model?: string }
@@ -296,7 +296,7 @@ export const harnessSession = (
             let done: Extract<HarnessStreamPart, { type: 'done' }> | undefined;
             let tail = '';
 
-            const step = (raw: string | Pick<Exit, 'code' | 'used'>): SessionEvent[] => {
+            const step = (raw: string | Pick<CommandExit, 'code' | 'used'>): SessionEvent[] => {
               if (typeof raw !== 'string') {
                 const ended = done?.ended ?? 'error';
                 const final = reply || (ended === 'error' ? (done?.error ?? tail.trim()) : '');

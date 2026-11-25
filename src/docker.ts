@@ -29,7 +29,7 @@ import { waitForLock } from './owner.ts';
 import { inside, Runner, SandboxError } from './sandbox.ts';
 import { makeHostEnv, readGit, readWorktreeAdmin } from './git.ts';
 import type { RunnerHost } from './plugin.ts';
-import { type Checkout, type Command, type Exit } from './types.ts';
+import { type Checkout, type Command, type CommandExit } from './types.ts';
 
 const networks = { egress: 'agentgraph-sandbox', models: 'agentgraph-models' } as const;
 const Names = Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String)));
@@ -154,7 +154,7 @@ export const dockerArgs = (
 
 const usedMark = 'agentgraph-used ';
 
-const readUsed = (output: string): Pick<Exit, 'output' | 'used'> => {
+const readUsed = (output: string): Pick<CommandExit, 'output' | 'used'> => {
   const m = [...output.matchAll(/(?:^|\n)agentgraph-used (\d+) usage_usec (\d+) oom_kill (\d+)(?:\n|$)/g)].at(-1);
   if (!m) return { output };
   const [peak = 0, cpu = 0, oom = 0] = m.slice(1).map(Number);
@@ -578,7 +578,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
           Effect.map(prepare(c), ({ name, args }) => {
             let code = 0;
             let tail = '';
-            let measured: Exit['used'];
+            let measured: CommandExit['used'];
             return Stream.callback<string, SandboxError>(queue =>
               Effect.acquireRelease(
                 Effect.sync(() => {

@@ -21,7 +21,7 @@ import {
   splitTraceIntoVisitedSteps,
 } from './trace.ts';
 import type { sumSpend } from '../../../src/stats.ts';
-import { formatReason, type Exit, type RunRecord, Trace } from '../../../src/types.ts';
+import { formatReason, type CommandExit, type RunRecord, Trace } from '../../../src/types.ts';
 
 export type Row = {
   key?: string;
@@ -39,7 +39,7 @@ const usd = ({ usd: n = 0, unpriced }: Parameters<typeof sumSpend>[0][number]) =
   `${n === 0 ? '$0' : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`}${unpriced === undefined ? '' : '+'}`;
 const formatLimitTip = ({ label }: NonNullable<ServedRun['run']['limits']>['usdPerRun']) =>
   label ? `usd-per-run from ${label.name}, added by ${label.actor}` : 'usd-per-run from settings.yaml';
-const used = (u: Exit['used']) =>
+const used = (u: CommandExit['used']) =>
   u
     ? `, ${Math.round(u.peak / 2 ** 20)} MB peak, ${(u.cpu / 1000).toFixed(1)} s cpu${u.oom ? ', out of memory' : ''}`
     : '';

@@ -8,7 +8,7 @@ import { Cause, Duration, Effect, Layer, Queue, Redacted, Stream } from 'effect'
 import { gitIdentity, readBranches } from '../../src/git.ts';
 import { removeBranch } from '../../src/disk.ts';
 import { Sandbox, SandboxError } from '../../src/sandbox.ts';
-import { type Checkout, type Command, type Exit } from '../../src/types.ts';
+import { type Checkout, type Command, type CommandExit } from '../../src/types.ts';
 
 const git = promisify(execFile);
 
@@ -159,7 +159,7 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
       );
     },
     exec: command =>
-      Effect.callback<Exit, SandboxError>(resume => {
+      Effect.callback<CommandExit, SandboxError>(resume => {
         const child = spawned(command);
         let output = '';
         const collect = (chunk: Buffer) => void (output += chunk.toString());
@@ -175,7 +175,7 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
         })
       ),
     lines: command =>
-      Stream.callback<string | Pick<Exit, 'code'>, SandboxError>(queue => {
+      Stream.callback<string | Pick<CommandExit, 'code'>, SandboxError>(queue => {
         const child = spawned(command);
         createInterface({ input: child.stdout }).on('line', line => void Queue.offerUnsafe(queue, line));
         child.on('error', e =>

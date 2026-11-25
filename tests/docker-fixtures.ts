@@ -6,7 +6,7 @@ import { makeSandbox } from '../src/mirror.ts';
 import { delimiter, join } from 'node:path';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import { git, tmp } from './kit.ts';
-import { type Command, type Exit } from '../src/types.ts';
+import { type Command, type CommandExit } from '../src/types.ts';
 
 export const dockerSandbox = (o: Parameters<typeof makeSandbox>[0] & Parameters<typeof dockerRunner>[0]) =>
   Layer.effect(
@@ -32,7 +32,7 @@ export const dockerSandbox = (o: Parameters<typeof makeSandbox>[0] & Parameters<
             : Effect.scoped(
                 Stream.runFold(
                   lines(c),
-                  (): Exit => ({ code: 0, output: '' }),
+                  (): CommandExit => ({ code: 0, output: '' }),
                   (exit, piece) =>
                     typeof piece === 'string' ? { ...exit, output: exit.output + piece + '\n' } : { ...exit, ...piece }
                 )

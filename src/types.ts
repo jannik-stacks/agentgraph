@@ -185,7 +185,7 @@ export type Command = {
 
 const Used = Schema.optionalKey(Schema.Struct({ peak: Schema.Number, cpu: Schema.Number, oom: Flag }));
 
-export type Exit = { code: number; output: string; used?: typeof Used.Type };
+export type CommandExit = { code: number; output: string; used?: typeof Used.Type };
 
 export type Checkout = {
   dir: string;
