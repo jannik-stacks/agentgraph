@@ -34,10 +34,10 @@ import {
 } from './env.ts';
 import { isLockedByOtherProcess, readStateDir } from './owner.ts';
 
-type Kind = 'env' | 'lower' | 'cache' | 'tree';
+type CacheKind = 'env' | 'lower' | 'cache' | 'tree';
 
 export type DiskCacheEntry = {
-  kind: Kind;
+  kind: CacheKind;
   refs: string[];
   bytes: number;
   used: number;
