@@ -20,7 +20,7 @@ import { runSteps } from '../src/run/steps.ts';
 import { small, merging, waiting } from './tick-fixtures.ts';
 import { type Agent, type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
 
-describe('tick', () => {
+describe('syncIssue', () => {
   it('takes an approval that came before a later trace line of the waiting run, such as a rebase', async () => {
     const where = world();
     const at = (s: number) => `2026-10-16T00:00:0${s}.000Z`;

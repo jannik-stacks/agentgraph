@@ -83,7 +83,7 @@ it('adds back only CLI lines to the timeline a run reads, so recorded tracker ev
 
 const line = (at: string, more: object): Trace => ({ at, step: 'implement', ...more }) as Trace;
 const at = (minute: number) => `2026-10-16T01:${String(minute).padStart(2, '0')}:00.000Z`;
-const heard = (minute: number, more: Partial<Event> = {}) =>
+const received = (minute: number, more: Partial<Event> = {}) =>
   line(at(minute), { spoken: { ...said(`c${minute}`, 'hi', at(minute)), ...more } });
 const saved = (minute: number, state: Partial<Run>, cleared?: (keyof Run)[]) =>
   line(at(minute), { saved: state, ...(cleared && { cleared }) });
@@ -101,13 +101,13 @@ it('counts each human action once across runs, inside each run, and only waits f
     run: { started: at(0), ended: at(30) },
     trace: [
       line(at(0), { inputs: { since: at(0) } }),
-      heard(0),
-      heard(1, { kind: 'approved' }),
-      heard(2, { review: true }),
-      heard(3, { kind: 'label', label: 'ready' }),
-      heard(4, { kind: 'review_requested', reviewer: 'bob' }),
-      heard(5, { bot: true }),
-      heard(31),
+      received(0),
+      received(1, { kind: 'approved' }),
+      received(2, { review: true }),
+      received(3, { kind: 'label', label: 'ready' }),
+      received(4, { kind: 'review_requested', reviewer: 'bob' }),
+      received(5, { bot: true }),
+      received(31),
       saved(6, { status: 'waiting', reason: 'Done?' }),
       saved(10, { status: 'running' }, ['reason']),
       saved(11, { status: 'waiting', waiting: { on: 'engine', error: 'SessionStop' } }),
@@ -117,7 +117,7 @@ it('counts each human action once across runs, inside each run, and only waits f
   };
   const second = {
     run: { started: at(0) },
-    trace: [line(at(0), { inputs: { since: at(0) } }), heard(0), saved(20, { status: 'waiting', reason: 'Ship?' })],
+    trace: [line(at(0), { inputs: { since: at(0) } }), received(0), saved(20, { status: 'waiting', reason: 'Ship?' })],
   };
   expect(sumHumanInteractions([first, second], at(40))).toEqual({
     coverage: 'complete',

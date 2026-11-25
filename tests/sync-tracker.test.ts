@@ -283,7 +283,7 @@ describe('loop drives', () => {
     }
   });
 
-  it('ticks the waiting run issue when its merged PR is missing from the open listing', async () => {
+  it('syncs the waiting run issue when its merged PR is missing from the open listing', async () => {
     const loop = setup(2);
     loop.graph.workflows.issue = {
       ...loop.graph.workflows.issue!,

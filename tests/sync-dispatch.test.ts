@@ -33,7 +33,7 @@ import { runSteps } from '../src/run/steps.ts';
 import { small, merging, waiting } from './tick-fixtures.ts';
 import { type Run, type SessionSpec } from '../src/types.ts';
 
-describe('tick', () => {
+describe('syncIssue', () => {
   it.each(['event', 'cli'])('leaves a locked run to its driver when another tick sees stop: %s', async source => {
     const where = world();
     const flow = { ...small.workflows.issue!, steps: small.workflows.issue!.steps.map(s => ({ ...s, checks: [] })) };

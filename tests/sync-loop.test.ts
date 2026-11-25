@@ -47,7 +47,7 @@ const card = (project: string, name: string, trusted: boolean): Event =>
     column: { project, name },
   });
 
-describe('tick', () => {
+describe('syncIssue', () => {
   it.each([
     ['a card moved on a trusted board', {}, card('acme/1', 'Agent Ready', true), ['board']],
     ['a card on an outside board', {}, card('mallory/2', 'Agent Ready', false), []],
