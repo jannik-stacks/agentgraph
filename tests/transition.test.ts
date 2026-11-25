@@ -4,7 +4,7 @@ import type { Event } from '../src/event.ts';
 import type { Graph } from '../src/folder.ts';
 import {
   begin,
-  cancelled,
+  cancelledMessage,
   mergeOutcomes,
   pickCommandTarget,
   getEventOutcome,
@@ -360,7 +360,7 @@ describe('getEventOutcome', () => {
   it('running: a comment is an answer, cancel parks the run, stop, restart and closing end it', () => {
     const running = at('implement');
     expect(getEventOutcome(w, running, comment('/agent use v2'))).toEqual({ kind: 'answer', text: 'use v2' });
-    expect(heard(running, comment('/agent:cancel'))).toEqual({ kind: 'ask', question: cancelled });
+    expect(heard(running, comment('/agent:cancel'))).toEqual({ kind: 'ask', question: cancelledMessage });
     expect(heard(running, comment('/agent:stop'))).toEqual({ kind: 'stop', why: 'a human said stop' });
     expect(getEventOutcome(w, running, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
     expect(heard(running, comment('/agent:restart'))).toEqual({
@@ -387,7 +387,7 @@ describe('getEventOutcome', () => {
     ['/agent:stop', 'implement', { kind: 'stop', why: 'a human said stop' }],
     ['/agent:stop wrong issue', 'implement', { kind: 'stop', why: 'wrong issue' }],
     ['Thanks. /agent:stop', 'implement', { kind: 'stop', why: 'Thanks.' }],
-    ['/agent:cancel', 'implement', { kind: 'ask', question: cancelled }],
+    ['/agent:cancel', 'implement', { kind: 'ask', question: cancelledMessage }],
     ['/agent:restart', 'implement', { kind: 'stop', why: 'a human restarted it', restarted: true }],
     ['/agent:restart:review', 'implement', { kind: 'stop', why: 'a human restarted it', restarted: true }],
     ['/agent:issue:restart:triage', 'implement', { kind: 'stop', why: 'a human restarted it', restarted: true }],

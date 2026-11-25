@@ -9,7 +9,7 @@ import type { Event } from '../src/event.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { begin, cancelled, transition } from '../src/workflow.ts';
+import { begin, cancelledMessage, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
@@ -242,7 +242,7 @@ describe('coworker', () => {
 
   it('cancel parks a working run with its session, and stop ends it, whatever the concurrency', async () => {
     const parked = await during(world(), comment(7, 'ana', true, '/agent:cancel', later(1)), [], true).go(flow);
-    expect(parked).toMatchObject({ status: 'waiting', reason: cancelled, sessions: { implement: { id: 'a' } } });
+    expect(parked).toMatchObject({ status: 'waiting', reason: cancelledMessage, sessions: { implement: { id: 'a' } } });
     const stop = comment(7, 'ana', true, '/agent:stop wrong issue', later(1));
     const stopped = await during(world(), stop, [], true).go({ ...flow, concurrency: 'queue' });
     expect(stopped).toMatchObject({ status: 'stopped', reason: 'wrong issue' });

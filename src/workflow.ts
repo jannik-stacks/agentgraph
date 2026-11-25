@@ -515,7 +515,7 @@ export function pickCommandTarget(
 }
 
 /** @internal */
-export const cancelled = 'Cancelled. Say /agent and how to go on from here, or /agent:stop to end the run.';
+export const cancelledMessage = 'Cancelled. Say /agent and how to go on from here, or /agent:stop to end the run.';
 
 export function getEventOutcome(
   w: Workflow,
@@ -545,7 +545,7 @@ export function getEventOutcome(
   if (command?.verb === 'stop' && !isRunDone(run)) return { kind: 'stop', why: command.text || 'a human said stop' };
   if (command?.verb === 'restart' && !isRunDone(run))
     return { kind: 'stop', why: 'a human restarted it', restarted: true };
-  if (command?.verb === 'cancel') return run.status === 'running' ? { kind: 'ask', question: cancelled } : undefined;
+  if (command?.verb === 'cancel') return run.status === 'running' ? { kind: 'ask', question: cancelledMessage } : undefined;
   const step = w.steps.find(s => s.name === run.step);
   if (waiting && step && isHumanWaitStep(step)) {
     if (m.kind === 'merged' || m.kind === 'approved' || (m.kind === 'label' && m.label === 'approved'))
