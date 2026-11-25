@@ -23,7 +23,7 @@ End replies with a fenced `agentgraph` block containing a JSON array, one object
 | `run` | `workflow`, `issue`, optional `step` | [Dispatch and wait](workflows.md#dispatch) |
 | `tell` | `issue`, `text` | [Forward](workflows.md#routing) |
 
-Agents may use their `returns`, plus `ask` and configured `back`. Script `returns` defaults to `run` and must grant `ask` and `back` explicitly. Only the engine uses `react` and `rebase`. <!-- code: src/proposal.ts#Kind src/proposal.ts#Proposal src/proposal.ts#React src/proposal.ts#Rebase src/proposal.ts#Said -->
+Agents may use their `returns`, plus `ask` and configured `back`. Script `returns` defaults to `run` and must grant `ask` and `back` explicitly. Only the engine uses `react` and `rebase`. <!-- code: src/proposal.ts#Kind src/proposal.ts#Proposal src/proposal.ts#React src/proposal.ts#Rebase src/proposal.ts#AgentProposal -->
 
 ## Applying
 

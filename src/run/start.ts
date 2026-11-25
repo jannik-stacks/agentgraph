@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import type { Said, Proposal } from '../proposal.ts';
+import type { AgentProposal, Proposal } from '../proposal.ts';
 import { Tracker, formatIssueLinks } from '../tracker.ts';
 import { type Workflow, begin, isRunDone } from '../workflow.ts';
 import type { Applied } from '../event.ts';
@@ -13,7 +13,7 @@ import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 export const makeRunId = (w: Pick<Workflow, 'name'>, issue: number, at: string) =>
   `${w.name}-${issue}-${at.replace(/\D/g, '')}`;
 
-export type Child = Extract<Said, { kind: 'issue' }>;
+export type Child = Extract<AgentProposal, { kind: 'issue' }>;
 
 export const startRun = <A extends RunRecord, E = never, R = never>(
   run: A,

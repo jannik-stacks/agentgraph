@@ -69,7 +69,7 @@ export type Proposal = typeof Proposal.Type;
 
 const { kind, title, body } = Filed.fields;
 
-export const Said = Schema.Union([
+export const AgentProposal = Schema.Union([
   Comment,
   Label,
   Push.mapFields(Struct.omit(['onto', 'merge'])),
@@ -91,6 +91,6 @@ export const Said = Schema.Union([
   Run,
   Tell,
 ]);
-export type Said = typeof Said.Type;
+export type AgentProposal = typeof AgentProposal.Type;
 
-export const Kind = Schema.Literals([...new Set(Said.members.map(m => m.fields.kind.literal))]);
+export const Kind = Schema.Literals([...new Set(AgentProposal.members.map(m => m.fields.kind.literal))]);

@@ -35,4 +35,4 @@ Contributors: [Engine and code](patterns.md). Workflow comparisons: [Bench](benc
 | **retro** | Workflow started by `feedback` |
 | **trace** | Run event log |
 
-<!-- code: src/types.ts#Agent src/folder.ts#SkillFile src/types.ts#Check src/types.ts#Run src/proposal.ts#Said src/run/hear.ts#isRetro src/types.ts#Trace -->
+<!-- code: src/types.ts#Agent src/folder.ts#SkillFile src/types.ts#Check src/types.ts#Run src/proposal.ts#AgentProposal src/run/hear.ts#isRetro src/types.ts#Trace -->

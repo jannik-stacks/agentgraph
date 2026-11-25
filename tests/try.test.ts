@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Graph } from '../src/folder.ts';
-import type { Said } from '../src/proposal.ts';
+import type { AgentProposal } from '../src/proposal.ts';
 import type { Step } from '../src/workflow.ts';
 import { pickTryOutcome } from '../src/run/attempt.ts';
 
@@ -8,8 +8,8 @@ const step: Step = { name: 'code', does: { agent: 'coder' }, checks: [], tries: 
 const graph = {
   agents: { coder: { returns: ['comment', 'push', 'pull_request', 'merge', 'issue'] } },
 } as unknown as Graph;
-const push: Said = { kind: 'push', branch: 'agent/1', message: 'fix' };
-const comment: Said = { kind: 'comment', body: 'done' };
+const push: AgentProposal = { kind: 'push', branch: 'agent/1', message: 'fix' };
+const comment: AgentProposal = { kind: 'comment', body: 'done' };
 const facts = {
   step,
   graph,
@@ -30,7 +30,7 @@ describe('pickTryOutcome', () => {
   it.each([
     [
       'refuses a kind the step may not propose',
-      { proposals: [{ kind: 'label' }] as Said[] },
+      { proposals: [{ kind: 'label' }] as AgentProposal[] },
       ['code may not propose label'],
     ],
     [
@@ -67,7 +67,7 @@ describe('pickTryOutcome', () => {
     ],
     [
       'refuses a merge of a pull request from another branch',
-      { proposals: [{ kind: 'merge', number: 4, head: 'x' }] as Said[], merges: { 4: 'other' } },
+      { proposals: [{ kind: 'merge', number: 4, head: 'x' }] as AgentProposal[], merges: { 4: 'other' } },
       ["merge #4 is not from this run's branch agent/1"],
     ],
     [
@@ -83,7 +83,7 @@ describe('pickTryOutcome', () => {
   it.each([
     [
       'ends on an ask',
-      { proposals: [push, { kind: 'ask', question: 'which?' }] as Said[] },
+      { proposals: [push, { kind: 'ask', question: 'which?' }] as AgentProposal[] },
       { kind: 'ask', question: 'which?' },
     ],
   ])('%s', (_, given, outcome) => {
@@ -127,7 +127,7 @@ describe('pickTryOutcome', () => {
   });
 
   it('turns an ask about the runner into a runner problem, not a question', () => {
-    const proposals = [push, { kind: 'ask', runner: 'no network' }] as Said[];
+    const proposals = [push, { kind: 'ask', runner: 'no network' }] as AgentProposal[];
     expect(pickTryOutcome({ ...facts, proposals })).toEqual({ runner: 'no network' });
   });
 });
