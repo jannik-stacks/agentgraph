@@ -28,7 +28,7 @@ import {
   readFiledIssues,
   findRecipient,
   findUndispatchable,
-  writeTold,
+  writeTellMessage,
   type IssueProposal,
   createIssues,
   startProposedRun,
@@ -580,7 +580,7 @@ export const runAttempt = (
         tried,
         p.issue,
         key,
-        Effect.map(writeTold(to!, p.text, run.id), told => ({ proposal: p, ok: true, id: told.id }))
+        Effect.map(writeTellMessage(to!, p.text, run.id), told => ({ proposal: p, ok: true, id: told.id }))
       )
     );
     const children = world.filter((p): p is IssueProposal => p.kind === 'issue');

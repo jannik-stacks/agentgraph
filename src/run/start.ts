@@ -224,7 +224,7 @@ export const findRecipient = (graph: Graph, issue: number, by: string) =>
     )
   );
 
-export const writeTold = (to: Run, text: string, by: string) =>
+export const writeTellMessage = (to: Run, text: string, by: string) =>
   Effect.as(
     Effect.flatMap(Store, s => s.trace(to.id, { at: new Date().toISOString(), step: to.step, told: { text, by } })),
     to
