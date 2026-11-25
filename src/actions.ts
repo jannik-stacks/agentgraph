@@ -27,7 +27,6 @@ export const listedRunFields = [
   'ended',
 ] as const;
 
-
 export const ServedRun = Schema.Struct({
   fixture: Schema.String,
   repo: Schema.String,

@@ -9,7 +9,6 @@ export type IssueStatus = (typeof issueStatuses)[number];
 export const labelPrefix = 'agent:';
 export const limitLabels = { 'usd-per-run': 'usdPerRun', minutes: 'minutes' } as const;
 
-
 export const Issue = Schema.Struct({
   number: PositiveInt,
   title: Schema.String,

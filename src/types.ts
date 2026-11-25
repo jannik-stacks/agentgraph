@@ -113,7 +113,13 @@ const RunFields = {
   said: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, under: OptionalText })))),
   eyes: Schema.optionalKey(Schema.Struct({ issue: PositiveInt, undo: Proposal.members[1] })),
   base: Schema.optionalKey(
-    Schema.Struct({ pull: PositiveInt, branch: Schema.String, sha: Schema.String, from: OptionalText, tip: OptionalText })
+    Schema.Struct({
+      pull: PositiveInt,
+      branch: Schema.String,
+      sha: Schema.String,
+      from: OptionalText,
+      tip: OptionalText,
+    })
   ),
   onto: Schema.optionalKey(Schema.Struct({ sha: Schema.String, merge: Flag })),
   moved: Schema.optionalKey(Schema.Struct({ from: Schema.String, onto: Schema.String })),
@@ -294,7 +300,9 @@ export const Trace = Schema.Union([
     prompt: SessionSpec,
     key: OptionalText,
     item: OptionalText,
-    aside: Schema.optionalKey(Schema.Struct({ issue: Schema.optionalKey(PositiveInt), comment: OptionalText, review: Flag })),
+    aside: Schema.optionalKey(
+      Schema.Struct({ issue: Schema.optionalKey(PositiveInt), comment: OptionalText, review: Flag })
+    ),
   }),
   Schema.Struct({ ...LineFields, event: SessionEvent, key: OptionalText }),
   Schema.Struct({
