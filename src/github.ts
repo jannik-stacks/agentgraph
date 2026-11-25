@@ -14,7 +14,7 @@ import {
   makePostableProposal,
   matches,
   parseIssueSearch,
-  withheld,
+  formatWithheldNote,
   makePushResult,
   makeStatusLabel,
   type TrackerSetup,
@@ -435,8 +435,8 @@ export const githubTracker = (
       const shown = listed(i.user, i.author_association) || author === `${self}[bot]`;
       return parseIssueLinks({
         number: i.number,
-        title: shown ? visible(i.title) : withheld(author, 'title'),
-        body: shown ? visible(removeRunLink(i.body ?? '')) : withheld(author, 'issue text'),
+        title: shown ? visible(i.title) : formatWithheldNote(author, 'title'),
+        body: shown ? visible(removeRunLink(i.body ?? '')) : formatWithheldNote(author, 'issue text'),
         ...(!shown && { withheld: true as const }),
         state: i.pull_request?.merged_at || pull?.merged_at ? 'merged' : i.state,
         labels: i.labels.map(l => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
@@ -468,7 +468,7 @@ export const githubTracker = (
       const comment: Comment = {
         id: String(c.id),
         author,
-        body: shown ? visible(c.body) : withheld(author),
+        body: shown ? visible(c.body) : formatWithheldNote(author),
         at: c.created_at,
         ...(c.path !== undefined && { path: c.path }),
         ...(typeof c.line === 'number' && { line: c.line }),
@@ -648,7 +648,7 @@ export const githubTracker = (
                   sha: c.sha,
                   title: shown
                     ? visible(c.commit.message.split('\n')[0])
-                    : withheld(login(c.author), 'commit title', own ? undefined : 'from a fork'),
+                    : formatWithheldNote(login(c.author), 'commit title', own ? undefined : 'from a fork'),
                 },
               })
             )

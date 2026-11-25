@@ -183,7 +183,7 @@ export const findBranchPull = (issues: Issue[], branch: string | undefined) =>
 
 export const isBotLogin = (login: string) => login.endsWith('[bot]');
 
-export const withheld = (author: string, what = 'comment', why = 'not a collaborator') =>
+export const formatWithheldNote = (author: string, what = 'comment', why = 'not a collaborator') =>
   `(${what} by @${author} withheld: ${why})`;
 
 export const branchPrefix = 'agentgraph/';
@@ -369,7 +369,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
       const shown = (t: Issue): Issue =>
         t.author === me || (trust ? trust.includes(t.author) : !isBotLogin(t.author))
           ? parseIssueLinks({ ...t, body: removeRunLink(t.body) })
-          : { ...t, title: withheld(t.author, 'title'), body: withheld(t.author, 'issue text'), withheld: true };
+          : { ...t, title: formatWithheldNote(t.author, 'title'), body: formatWithheldNote(t.author, 'issue text'), withheld: true };
       const writePull = async (number: number, pull?: Issue['pull']) => {
         if (pull) writeFileAtomic(join(findIssueDir(dir, number), 'pull.json'), pull);
       };
@@ -419,7 +419,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
           .map(m => {
             if (!m.comment || m.trusted || m.actor === me) return m;
             const { agentRequest: _agentRequest, ...comment } = m.comment;
-            return { ...m, comment: { ...comment, body: withheld(m.actor) } };
+            return { ...m, comment: { ...comment, body: formatWithheldNote(m.actor) } };
           });
       const say = (m: Omit<Parameters<typeof writeTimelineEvent>[1], 'actor' | 'trusted'>) =>
         writeTimelineEvent(dir, { ...m, actor: who, trusted: who !== me });
@@ -667,7 +667,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
             ...shown(await must(n)),
             events: (await readIssueEvents(n)).map(m =>
               m.comment && !m.trusted && m.actor !== me
-                ? { ...m, comment: { ...m.comment, body: withheld(m.actor) } }
+                ? { ...m, comment: { ...m.comment, body: formatWithheldNote(m.actor) } }
                 : m
             ),
           })),
