@@ -978,7 +978,7 @@ export const startLoopDrives = (host?: Semaphore.Semaphore) => {
   };
 };
 
-export const runPass = <A, E, R>(
+export const syncTracker = <A, E, R>(
   drives: ReturnType<typeof startLoopDrives>,
   pass: (fork: NonNullable<Parameters<typeof tick>[5]>) => Effect.Effect<A, E, R | Scope.Scope>
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope>> =>

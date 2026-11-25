@@ -7,7 +7,7 @@ import { ConfigProvider, Effect, identity, Layer, type Semaphore } from 'effect'
 import {
   instruct,
   issueDebounceMs,
-  runPass,
+  syncTracker,
   scanIssuesAndRunningRuns,
   scanTrackerEvents,
   type startLoopDrives,
@@ -250,7 +250,7 @@ export const start = (
         graph
       ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config));
     };
-    return yield* one.drives ? runPass(one.drives, look) : look();
+    return yield* one.drives ? syncTracker(one.drives, look) : look();
   });
   return Effect.runPromise(
     program.pipe(

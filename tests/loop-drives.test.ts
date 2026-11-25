@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Semaphore, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { runPass, scanIssuesAndRunningRuns, scanTrackerEvents, startLoopDrives } from '../src/run/trigger.ts';
+import { syncTracker, scanIssuesAndRunningRuns, scanTrackerEvents, startLoopDrives } from '../src/run/trigger.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -93,12 +93,12 @@ const setup = (parallel: number, holdSweep = false) => {
   const drives = startLoopDrives();
   const pass = (g: Graph = graph) =>
     Effect.runPromise(
-      runPass(drives, fork => scanIssuesAndRunningRuns(g, 0, undefined, fork, drives.gates)).pipe(Effect.provide(layer))
+      syncTracker(drives, fork => scanIssuesAndRunningRuns(g, 0, undefined, fork, drives.gates)).pipe(Effect.provide(layer))
     );
   let cursor = '2026-10-16T00:00:00.000Z';
   const poll = async () => {
     cursor = await Effect.runPromise(
-      runPass(drives, fork => scanTrackerEvents(graph, cursor, fork, drives.gates, drives.due)).pipe(
+      syncTracker(drives, fork => scanTrackerEvents(graph, cursor, fork, drives.gates, drives.due)).pipe(
         Effect.provide(layer)
       )
     );
@@ -550,7 +550,7 @@ describe('loop drives', () => {
       await Promise.all(
         instances.map((drives, k) =>
           Effect.runPromise(
-            runPass(drives, fork =>
+            syncTracker(drives, fork =>
               Effect.forEach(['a', 'b', 'c'], id => fork(`${k}${id}`, k === 0 ? 1 : 3, work(`${k}${id}`)))
             ) as Effect.Effect<unknown>
           )
