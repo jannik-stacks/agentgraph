@@ -1,12 +1,12 @@
 import { Schema, Struct } from 'effect';
 
-const Text = Schema.optionalKey(Schema.String);
+export const OptionalText = Schema.optionalKey(Schema.String);
 const Names = Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String)));
 
-const Comment = Schema.Struct({ kind: Schema.Literal('comment'), body: Schema.String, under: Text });
+const Comment = Schema.Struct({ kind: Schema.Literal('comment'), body: Schema.String, under: OptionalText });
 const React = Schema.Struct({
   kind: Schema.Literal('react'),
-  comment: Text,
+  comment: OptionalText,
   review: Schema.optionalKey(Schema.Boolean),
 });
 const Label = Schema.Struct({ kind: Schema.Literal('label'), add: Names, remove: Names });
@@ -14,7 +14,7 @@ const Push = Schema.Struct({
   kind: Schema.Literal('push'),
   branch: Schema.String,
   message: Schema.String,
-  onto: Text,
+  onto: OptionalText,
   merge: Schema.optionalKey(Schema.Literal(true)),
 });
 const Rebase = Schema.Struct({
@@ -22,7 +22,7 @@ const Rebase = Schema.Struct({
   branch: Schema.String,
   from: Schema.String,
   onto: Schema.String,
-  head: Text,
+  head: OptionalText,
 });
 const PullRequest = Schema.Struct({
   kind: Schema.Literal('pull_request'),
@@ -34,7 +34,7 @@ const PullRequest = Schema.Struct({
 const Merge = Schema.Struct({ kind: Schema.Literal('merge'), number: Schema.Int, head: Schema.String });
 const Filed = Schema.Struct({
   kind: Schema.Literal('issue'),
-  milestone: Text,
+  milestone: OptionalText,
   title: Schema.String,
   body: Schema.String,
   parent: Schema.optionalKey(Schema.Int),
@@ -47,7 +47,7 @@ const Run = Schema.Struct({
   kind: Schema.Literal('run'),
   workflow: Schema.String,
   issue: Schema.Int,
-  step: Text,
+  step: OptionalText,
 });
 const Tell = Schema.Struct({ kind: Schema.Literal('tell'), issue: Schema.Int, text: Schema.String });
 

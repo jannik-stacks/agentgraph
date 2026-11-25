@@ -1,7 +1,7 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
 import { Applied, PositiveInt, Event, type Issue } from './event.ts';
 import { PluginMetadata } from './meta.ts';
-import { ProposalKind, Proposal } from './proposal.ts';
+import { OptionalText, ProposalKind, Proposal } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -33,7 +33,6 @@ export const Check = Schema.Struct({
 });
 export type Check = typeof Check.Type;
 
-const Text = Schema.optionalKey(Schema.String);
 const Flag = Schema.optionalKey(Schema.Literal(true));
 const Strings = Schema.mutable(Schema.Array(Schema.String));
 const Waiting = Schema.optionalKey(
@@ -58,13 +57,13 @@ export const CheckResult = Schema.Struct({
   share: Schema.optionalKey(Schema.Number),
   empty: Flag,
   na: Flag,
-  findings: Text,
+  findings: OptionalText,
   ms: Schema.Number,
 });
 export type CheckResult = Types.Mutable<typeof CheckResult.Type>;
 
 export const Outcome = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal('pass'), answered: Flag, text: Text }),
+  Schema.Struct({ kind: Schema.Literal('pass'), answered: Flag, text: OptionalText }),
   Schema.Struct({
     kind: Schema.Literal('failed'),
     checks: Schema.mutable(Schema.Array(CheckResult)),
@@ -78,7 +77,7 @@ export const Outcome = Schema.Union([
 ]);
 export type Outcome = typeof Outcome.Type;
 
-export const NewsCursor = Schema.Struct({ at: Schema.String, base: Text });
+export const NewsCursor = Schema.Struct({ at: Schema.String, base: OptionalText });
 export type NewsCursor = Types.Mutable<typeof NewsCursor.Type>;
 const SavedSession = Schema.Struct({
   id: Schema.String,
@@ -92,50 +91,50 @@ const RunFields = {
   meta: Schema.optionalKey(PluginMetadata),
   id: Schema.String,
   workflow: Schema.String,
-  title: Text,
-  body: Text,
+  title: OptionalText,
+  body: OptionalText,
   step: Schema.String,
   status: Schema.Literals(['running', 'waiting', 'done', 'stopped']),
   tries: NonNegativeInt,
   rounds: Schema.Record(Schema.String, NonNegativeInt),
   sessions: Schema.Record(Schema.String, SavedSession),
   judges: Schema.optionalKey(Schema.Record(Schema.String, SavedSession)),
-  feedback: Text,
+  feedback: OptionalText,
   reported: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   answers: Schema.optionalKey(
     Schema.mutable(Schema.Array(Schema.Struct({ asked: Schema.String, said: Schema.String })))
   ),
-  reason: Text,
+  reason: OptionalText,
   waiting: Waiting,
   limits: Schema.optionalKey(Schema.Struct({ usdPerRun: Limit, minutes: Limit, timeout: Flag })),
   restarted: Flag,
   retried: Flag,
-  seen: Text,
-  said: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, under: Text })))),
+  seen: OptionalText,
+  said: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, under: OptionalText })))),
   eyes: Schema.optionalKey(Schema.Struct({ issue: PositiveInt, undo: Proposal.members[1] })),
   base: Schema.optionalKey(
-    Schema.Struct({ pull: PositiveInt, branch: Schema.String, sha: Schema.String, from: Text, tip: Text })
+    Schema.Struct({ pull: PositiveInt, branch: Schema.String, sha: Schema.String, from: OptionalText, tip: OptionalText })
   ),
   onto: Schema.optionalKey(Schema.Struct({ sha: Schema.String, merge: Flag })),
   moved: Schema.optionalKey(Schema.Struct({ from: Schema.String, onto: Schema.String })),
-  graph: Text,
-  graphTree: Text,
+  graph: OptionalText,
+  graphTree: OptionalText,
   versions: Schema.optionalKey(
     Schema.Struct({
       engine: Schema.String,
-      config: Text,
-      image: Text,
+      config: OptionalText,
+      image: OptionalText,
       harnesses: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     })
   ),
   blocked: Schema.optionalKey(Schema.Struct({ base: Schema.String, head: Schema.String, graph: Schema.String })),
-  by: Text,
-  checkout: Schema.optionalKey(Schema.Struct({ branch: Text, base: Schema.String })),
-  startCommit: Text,
+  by: OptionalText,
+  checkout: Schema.optionalKey(Schema.Struct({ branch: OptionalText, base: Schema.String })),
+  startCommit: OptionalText,
   owed: Schema.optionalKey(Strings),
   unshown: Flag,
   started: Schema.String,
-  ended: Text,
+  ended: OptionalText,
 };
 
 export const Run = Schema.Struct({ ...RunFields, issue: PositiveInt });
@@ -217,15 +216,15 @@ export const SessionSpec = Schema.Struct({
     Schema.Struct({ url: Schema.String, host: Schema.String, secret: Schema.String, tools: Strings })
   ),
   harness: Schema.String,
-  model: Text,
+  model: OptionalText,
   system: Schema.String,
   prompt: Schema.String,
   dir: Schema.String,
-  base: Text,
+  base: OptionalText,
   tools: Strings,
   read: Schema.optionalKey(Strings),
   agent: Schema.String,
-  check: Text,
+  check: OptionalText,
   returns: Check.fields.returns,
   minutes: Schema.Number,
   resume: Schema.optionalKey(SavedSession),
@@ -239,7 +238,7 @@ const End = Schema.Struct({
   final: Schema.String,
   ended: Schema.Literals(['stop', 'cap', 'error']),
   exit: Schema.Number,
-  provider: Text,
+  provider: OptionalText,
   used: ResourceUsage,
 });
 
@@ -247,8 +246,8 @@ export const SessionEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal('start'),
     session: Schema.String,
-    harness: Text,
-    provider: Text,
+    harness: OptionalText,
+    provider: OptionalText,
     model: Schema.String,
     home: Schema.String,
   }),
@@ -259,7 +258,7 @@ export const SessionEvent = Schema.Union([
     id: Schema.String,
     name: Schema.String,
     input: Schema.Unknown,
-    output: Text,
+    output: OptionalText,
     ok: Schema.optionalKey(Schema.Boolean),
     exit: Schema.optionalKey(Schema.Number),
     denied: Flag,
@@ -273,8 +272,8 @@ export const SessionEvent = Schema.Union([
     cacheRead: Schema.optionalKey(Schema.Number),
     cacheWrite: Schema.optionalKey(Schema.Number),
     usd: Schema.optionalKey(Schema.Number),
-    unpriced: Text,
-    model: Text,
+    unpriced: OptionalText,
+    model: OptionalText,
   }),
   End,
 ]);
@@ -293,23 +292,23 @@ export const Trace = Schema.Union([
   Schema.Struct({
     ...LineFields,
     prompt: SessionSpec,
-    key: Text,
-    item: Text,
-    aside: Schema.optionalKey(Schema.Struct({ issue: Schema.optionalKey(PositiveInt), comment: Text, review: Flag })),
+    key: OptionalText,
+    item: OptionalText,
+    aside: Schema.optionalKey(Schema.Struct({ issue: Schema.optionalKey(PositiveInt), comment: OptionalText, review: Flag })),
   }),
-  Schema.Struct({ ...LineFields, event: SessionEvent, key: Text }),
+  Schema.Struct({ ...LineFields, event: SessionEvent, key: OptionalText }),
   Schema.Struct({
     ...LineFields,
-    key: Text,
+    key: OptionalText,
     session: Schema.Struct({
-      id: Text,
+      id: OptionalText,
       resumed: Schema.Boolean,
-      dropped: Text,
+      dropped: OptionalText,
       aside: Flag,
       ended: Schema.Union([End.fields.ended, StopReason]),
       exit: Schema.optionalKey(Schema.Number),
       usd: Schema.Number,
-      unpriced: Text,
+      unpriced: OptionalText,
       used: ResourceUsage,
     }),
   }),
@@ -348,8 +347,8 @@ export const CheckEntry = Schema.Struct({
   check: CheckResult,
   version: Schema.String,
   usd: Schema.Number,
-  unpriced: Text,
-  item: Text,
+  unpriced: OptionalText,
+  item: OptionalText,
   exit: Schema.optionalKey(Schema.Number),
   log: Schema.optionalKey(StoredLog),
   later: Flag,
