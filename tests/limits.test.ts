@@ -158,7 +158,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
   it.each([
     [true, 'waiting', 'Done?'],
     [false, 'waiting', undefined],
-  ])('resumes on the next pass when a label changes, trusted %s', async (trusted, status, reason) => {
+  ])('resumes on the next sync when a label changes, trusted %s', async (trusted, status, reason) => {
     const where = world();
     const { run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
     await run(runSteps(w, fresh(), capped));

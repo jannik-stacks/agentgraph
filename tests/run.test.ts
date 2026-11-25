@@ -734,7 +734,7 @@ describe('drive', () => {
     expect(findStatus(where.tracker, 7)).toBe('done');
   });
 
-  it('shows a status the tracker refused on the next pass, with no new transition', async () => {
+  it('shows a status the tracker refused on the next sync, with no new transition', async () => {
     const where = world();
     let refusals = 1;
     const { run } = services(

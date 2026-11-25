@@ -708,7 +708,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
   }
 });
 
-it('keeps the last settings when the instance env vanishes between passes, then still releases its lock', async () => {
+it('keeps the last settings when the instance env vanishes between syncs, then still releases its lock', async () => {
   const w = await makeInstance('rotate');
   const env = join(w.root, 'model.env');
   writeFileSync(env, 'ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_EVERY=0.002\n');
@@ -744,7 +744,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
   try {
     await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 20_000 });
     rmSync(env);
-    await vi.waitFor(() => expect(output).toContain('the settings did not refresh, the next pass keeps the last'), {
+    await vi.waitFor(() => expect(output).toContain('the settings did not refresh, the next sync keeps the last'), {
       timeout: 20_000,
     });
     expect(exited).toBeUndefined();
