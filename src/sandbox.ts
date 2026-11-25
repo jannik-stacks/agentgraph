@@ -11,7 +11,7 @@ export class SandboxError extends Data.TaggedError('SandboxError')<{
   }
 }
 
-export const inside = {
+export const sandboxPaths = {
   work: '/work',
   home: '/home/agent',
   tmp: '/tmp',

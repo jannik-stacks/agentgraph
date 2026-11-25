@@ -19,9 +19,9 @@ Step `limits` cover sessions, scripts and checks. Asides use their `back` target
 | `/news` | Read-only news, inputs, traces |
 | mirror | Read-only git objects |
 
-<!-- code: src/sandbox.ts#inside src/docker.ts#dockerArgs src/env.ts#getCheckoutPaths src/env.ts#removeCheckout -->
+<!-- code: src/sandbox.ts#sandboxPaths src/docker.ts#dockerArgs src/env.ts#getCheckoutPaths src/env.ts#removeCheckout -->
 
-Prompts and file variables use sandbox paths. <!-- code: src/sandbox.ts#inside src/run/attempt.ts#runAttempt -->
+Prompts and file variables use sandbox paths. <!-- code: src/sandbox.ts#sandboxPaths src/run/attempt.ts#runAttempt -->
 
 Read-only sessions protect git and dependencies. `box` uses a separate user and clears writable processes. <!-- code: src/harnesses.ts#harnessSession src/remote.ts#makeBoxRunner -->
 

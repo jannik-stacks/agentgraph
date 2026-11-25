@@ -3,7 +3,7 @@ import { Schema, Result, Effect, Option } from 'effect';
 import { AgentProposal, type Proposal } from '../proposal.ts';
 import { type IssueWithPull, formatNews, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
 import { type Step, whyNoChange, type Workflow, formatTemplate, pickCommandTarget } from '../workflow.ts';
-import { inside, SandboxError } from '../sandbox.ts';
+import { sandboxPaths, SandboxError } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { getStepReturns } from '../graph.ts';
 import { pickUsed } from '../trace.ts';
@@ -307,7 +307,7 @@ export const runAttempt = (
       const started = Date.now();
       const reads = step.does.reads === 'traces';
       if (reads) yield* writeTraces(graph, run.issue, run.id, work);
-      const env = { ...makeScriptEnv(work, run.issue), ...(reads && getTraceFiles(inside.news)) };
+      const env = { ...makeScriptEnv(work, run.issue), ...(reads && getTraceFiles(sandboxPaths.news)) };
       const out = yield* runShell(step.does.run, graph, work.dir, env, minutes);
       const result: CheckResult = {
         check: step.name,
@@ -349,7 +349,7 @@ export const runAttempt = (
         ...kinds.map(k => shapes[k as keyof typeof shapes]),
       ].join('\n');
       const outside = [
-        `People may comment while you work: ${inside.news}/news.md holds what is new, refreshed every minute. Read it before you finish.`,
+        `People may comment while you work: ${sandboxPaths.news}/news.md holds what is new, refreshed every minute. Read it before you finish.`,
         agent.reads && tracesPrompt,
       ];
       const looked = (yield* store.list({ issue: run.issue })).filter(
@@ -372,7 +372,7 @@ export const runAttempt = (
             .join(', ')}.`,
         answering &&
           'A comment started this run. When it does not ask for work, answer it with comment proposals only; that ends the run. When a later reply already settles it, propose nothing.',
-        `Use ${inside.scratch} for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.`,
+        `Use ${sandboxPaths.scratch} for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.`,
         ...outside,
         agent.returns.includes('issue') && (yield* readFiledIssues()),
         run.feedback,
@@ -404,7 +404,7 @@ export const runAttempt = (
             {
               ...makeAgentSessionSpec(graph, name, work),
               prompt,
-              read: [inside.news],
+              read: [sandboxPaths.news],
               ...(resume && { resume }),
             },
             { item, until: watch(tried, seen), fresh }

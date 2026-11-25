@@ -26,7 +26,7 @@ import {
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
 import { waitForLock } from './owner.ts';
-import { inside, Runner, SandboxError } from './sandbox.ts';
+import { sandboxPaths, Runner, SandboxError } from './sandbox.ts';
 import { makeHostEnv, readGit, readWorktreeAdmin } from './git.ts';
 import type { RunnerHost } from './plugin.ts';
 import { type Checkout, type SandboxCommand, type CommandExit } from './types.ts';
@@ -79,10 +79,10 @@ const scratch = Object.fromEntries(
 );
 
 const getMounts = (c: SandboxCommand, mounts: Mount[]): Mount[] => [
-  { src: c.dir, dst: inside.work, readonly: !!c.readonly },
-  ...(c.home ? [{ src: c.home, dst: inside.home }] : []),
-  ...(c.graph ? [{ src: c.graph, dst: inside.graph, readonly: true }] : []),
-  ...mounts.map(m => ({ ...m, readonly: !!(m.readonly || (c.readonly && m.dst !== inside.scratch)) })),
+  { src: c.dir, dst: sandboxPaths.work, readonly: !!c.readonly },
+  ...(c.home ? [{ src: c.home, dst: sandboxPaths.home }] : []),
+  ...(c.graph ? [{ src: c.graph, dst: sandboxPaths.graph, readonly: true }] : []),
+  ...mounts.map(m => ({ ...m, readonly: !!(m.readonly || (c.readonly && m.dst !== sandboxPaths.scratch)) })),
 ];
 
 export const dockerArgs = (
@@ -104,7 +104,7 @@ export const dockerArgs = (
   c.network === 'proxy' ? networks[network] : c.network === 'open' ? 'bridge' : 'none',
   '--read-only',
   '--tmpfs',
-  `${inside.tmp}:rw,exec,nosuid,nodev,size=1g`,
+  `${sandboxPaths.tmp}:rw,exec,nosuid,nodev,size=1g`,
   '--user',
   user(),
   '--cap-drop=ALL',
@@ -119,17 +119,17 @@ export const dockerArgs = (
   '--pids-limit',
   size.pids,
   ...getMounts(c, mounts).flatMap(bind),
-  ...(cache && !sharedMounts.some(l => l.dst === inside.cache) ? volume(cache, inside.cache, false, true) : []),
+  ...(cache && !sharedMounts.some(l => l.dst === sandboxPaths.cache) ? volume(cache, sandboxPaths.cache, false, true) : []),
   ...sharedMounts.flatMap(l => volume(l.name, l.dst, true, c.readonly)),
   '--workdir',
-  inside.work,
+  sandboxPaths.work,
   ...Object.entries({
-    TMPDIR: inside.tmp,
-    HOME: c.home ? inside.home : inside.tmp,
+    TMPDIR: sandboxPaths.tmp,
+    HOME: c.home ? sandboxPaths.home : sandboxPaths.tmp,
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'safe.directory',
     GIT_CONFIG_VALUE_0: '*',
-    ...(cache && (!c.readonly && sharedMounts.some(l => l.dst === inside.cache) ? packageManagerCacheEnv : scratch)),
+    ...(cache && (!c.readonly && sharedMounts.some(l => l.dst === sandboxPaths.cache) ? packageManagerCacheEnv : scratch)),
     ...(c.network === 'proxy' &&
       network === 'egress' && {
         HTTPS_PROXY: egress,
@@ -140,7 +140,7 @@ export const dockerArgs = (
         no_proxy: bypass([...direct, ...(c.tools ? [new URL(c.tools.url).hostname] : [])]),
       }),
     ...c.env,
-    ...(c.graph && { AGENTGRAPH_DIR: inside.graph }),
+    ...(c.graph && { AGENTGRAPH_DIR: sandboxPaths.graph }),
   }).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
   ...Object.keys(c.secrets ?? {}).flatMap(key => ['-e', key]),
   image,
@@ -635,8 +635,8 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
                   ...(graph?.network !== undefined && { network: graph.network }),
                   sharedMounts: [],
                   mounts: [
-                    { src: news, dst: inside.news, readonly: true },
-                    { src: scratch, dst: inside.scratch },
+                    { src: news, dst: sandboxPaths.news, readonly: true },
+                    { src: scratch, dst: sandboxPaths.scratch },
                   ],
                 })
               ),
@@ -714,8 +714,8 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
                 mounts: [
                   { src: dirname(dirname(admin)), dst: dirname(dirname(admin)), readonly: true },
                   { src: admin, dst: admin },
-                  { src: news, dst: inside.news, readonly: true },
-                  { src: scratch, dst: inside.scratch },
+                  { src: news, dst: sandboxPaths.news, readonly: true },
+                  { src: scratch, dst: sandboxPaths.scratch },
                 ],
               })
             ),

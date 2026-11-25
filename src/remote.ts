@@ -8,7 +8,7 @@ import { Duration, Effect, Exit, Layer, Redacted, Schedule, Scope, Semaphore, St
 import { getCachePath, makeToolchainSetupCommands } from './env.ts';
 import { hostGit, indexLock, makeHostEnv } from './git.ts';
 import type { Graph } from './folder.ts';
-import { inside, Runner, SandboxError } from './sandbox.ts';
+import { sandboxPaths, Runner, SandboxError } from './sandbox.ts';
 import { type SandboxCommand, type CommandExit as CommandExit } from './types.ts';
 
 const exitFrame = '\u0000agentgraph-exit ';
@@ -81,7 +81,7 @@ export const makeBoxRunner = (
             let toolchain: SandboxCommand | undefined;
             const syncIndex = getCachePath(data, 'sync', `${basename(work.dir)}.index`);
             const workDir: SyncedDir = {
-              box: inside.work,
+              box: sandboxPaths.work,
               git: { ...work.git, GIT_INDEX_FILE: syncIndex },
               tracked: work.git,
             };
@@ -178,18 +178,18 @@ export const makeBoxRunner = (
                   yield* recover;
                   const { base, head = base } = work;
                   const from = [...new Set([head, base])];
-                  if (roots !== from.join(' ')) trees.delete(inside.work);
+                  if (roots !== from.join(' ')) trees.delete(sandboxPaths.work);
                   yield* push(workDir, from);
                   roots = from.join(' ');
                   if (home) yield* push(home);
                   if (c.graph && graphDir !== c.graph) {
-                    yield* put(c.graph, inside.graph);
+                    yield* put(c.graph, sandboxPaths.graph);
                     graphDir = c.graph;
                   }
                 })
               );
 
-            const news = put(dirname(work.news), inside.news);
+            const news = put(dirname(work.news), sandboxPaths.news);
 
             const lines = (c: SandboxCommand): Stream.Stream<string | Pick<CommandExit, 'code'>, SandboxError> =>
               Stream.unwrap(
@@ -208,13 +208,13 @@ export const makeBoxRunner = (
                     )
                   );
                   const env: Record<string, string> = {
-                    TMPDIR: inside.tmp,
-                    HOME: home?.box ?? inside.tmp,
+                    TMPDIR: sandboxPaths.tmp,
+                    HOME: home?.box ?? sandboxPaths.tmp,
                     GIT_CONFIG_COUNT: '1',
                     GIT_CONFIG_KEY_0: 'safe.directory',
                     GIT_CONFIG_VALUE_0: '*',
                     ...c.env,
-                    ...(c.graph && { AGENTGRAPH_DIR: inside.graph }),
+                    ...(c.graph && { AGENTGRAPH_DIR: sandboxPaths.graph }),
                   };
                   const secrets = Object.fromEntries(
                     Object.entries(c.secrets ?? {}).map(([k, v]) => [k, Redacted.value(v)])

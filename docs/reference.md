@@ -27,7 +27,7 @@ The banner identifies the selected graph. <!-- code: src/instance.ts#whyGraphUnc
 
 Without a graph, the engine stops with copy instructions; see [First run](local.md#first-run). `agi show graph` prints the selected graph and its files.
 
-Committed graphs containing symlinks or submodules are refused. Each loop pass reloads the graph from the instance base branch. Inside the sandbox, `AGENTGRAPH_DIR` names the read-only graph copy. <!-- code: src/instance.ts#ensureGraph src/instance.ts#formatGraphName bin/run.ts#serve src/sandbox.ts#inside -->
+Committed graphs containing symlinks or submodules are refused. Each loop pass reloads the graph from the instance base branch. Inside the sandbox, `AGENTGRAPH_DIR` names the read-only graph copy. <!-- code: src/instance.ts#ensureGraph src/instance.ts#formatGraphName bin/run.ts#serve src/sandbox.ts#sandboxPaths -->
 
 ## settings.yaml
 

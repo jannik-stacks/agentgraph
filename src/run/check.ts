@@ -2,7 +2,7 @@ import { join, dirname } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { Effect, Stream, Result } from 'effect';
 import { type Result as ResultValue, defaultReturns, findMismatch, defaultPass, readScriptResult } from '../result.ts';
-import { inside, type Sandbox, SandboxError } from '../sandbox.ts';
+import { sandboxPaths, type Sandbox, SandboxError } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { transcript, formatSqueezed } from '../context.ts';
@@ -71,7 +71,7 @@ export const writeTraces = (graph: Graph, issue: number, run: string, work: Chec
     );
   });
 
-export const tracesPrompt = `The traces of the runs on this issue are in \`${getTraceFiles(inside.news).AGENTGRAPH_TRACES}\`, an absolute path outside the checkout: open it exactly as written. Per session they hold the prompt, thinking, tool calls and replies, then checks, proposals and moves. Read it in pages and grep it; cite entries by run and line.`;
+export const tracesPrompt = `The traces of the runs on this issue are in \`${getTraceFiles(sandboxPaths.news).AGENTGRAPH_TRACES}\`, an absolute path outside the checkout: open it exactly as written. Per session they hold the prompt, thinking, tool calls and replies, then checks, proposals and moves. Read it in pages and grep it; cite entries by run and line.`;
 
 export type AttemptOutput = Checkout & {
   run: string;
@@ -131,7 +131,7 @@ export const runOneCheck = (step: string, check: Graph['checks'][string], work: 
     const info = check.mode === 'info';
     const started = Date.now();
     const minutes = graph.limits.minutes;
-    const base = { ...makeScriptEnv(work, work.issue), ...getCheckFiles(inside.news) };
+    const base = { ...makeScriptEnv(work, work.issue), ...getCheckFiles(sandboxPaths.news) };
     const all: Effect.Effect<(string | undefined)[], EachFailed | SandboxError, Sandbox> = check.each
       ? findFanOutItems(check.each, graph, work, minutes, base)
       : Effect.succeed([undefined]);
@@ -223,7 +223,7 @@ export const runOneCheck = (step: string, check: Graph['checks'][string], work: 
             returns,
             prompt: judge && judge === earlier ? `${again}\n\n${prompt}` : prompt,
             ...(judge && { resume: judge }),
-            ...(reads && { read: [inside.news] }),
+            ...(reads && { read: [sandboxPaths.news] }),
           },
           item,
           prompt
