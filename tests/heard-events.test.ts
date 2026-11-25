@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { Store, fileStore } from '../src/store.ts';
 import { folderTracker } from '../src/tracker.ts';
 import { startRun } from '../src/run/start.ts';
-import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/hear.ts';
+import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/events.ts';
 
 import type { Event } from '../src/event.ts';
 import { sumHumanInteractions } from '../src/results.ts';

@@ -9,7 +9,7 @@ import type { Issue, Applied } from '../event.ts';
 import type { Proposal } from '../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../context.ts';
 import { getStepReturns } from '../graph.ts';
-import { formatRunBranch, readIssueWithPull, writeReceivedEvents } from './hear.ts';
+import { formatRunBranch, readIssueWithPull, writeReceivedEvents } from './events.ts';
 import { writeAppliedTrace, writeStatus, removeThreads, writeProposals, useRunLink } from './settle.ts';
 import { startProposedRun } from './start.ts';
 import { runSetup } from './checkout.ts';

@@ -47,7 +47,7 @@ import {
   readRunEvents,
   removeRoutedRequest,
   writeReceivedEvents,
-} from './hear.ts';
+} from './events.ts';
 import { runLaterChecks } from './evaluate.ts';
 import { isParked, writeEyes, writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
 import { findUndispatchable, startProposedRun, formatSettled, makeRunId, startRun } from './start.ts';
@@ -312,7 +312,7 @@ export const tick = (
       origin.set(moved, m.issue);
       return moved;
     };
-    const heard = (ms: Event[]): NonNullable<Run['said']> => {
+    const findReplyThreads = (ms: Event[]): NonNullable<Run['said']> => {
       const places = ms.map(m => {
         const c = m.kind === 'comment' ? m.comment : undefined;
         return { issue: origin.get(m) ?? m.issue, ...(c?.path !== undefined && { under: c.under ?? c.id }) };
@@ -409,7 +409,7 @@ export const tick = (
         );
         const seen = makeRunWithFreshRound(w, {
           ...(m.kind === 'comment' && (m.comment?.id || m.source === 'cli') ? yield* eyes(run, m) : run),
-          said: heard([m, ...took.filter(a => a !== m)]),
+          said: findReplyThreads([m, ...took.filter(a => a !== m)]),
         });
         const step = w.steps.find(s => s.name === run.step);
         const pr = findBranchPull(issues, formatRunBranch(w, run, issues));
@@ -512,7 +512,7 @@ export const tick = (
           ),
           ...supplied,
           ...(seen && seen > at && { seen }),
-          ...(m?.kind === 'comment' && { said: heard([m]) }),
+          ...(m?.kind === 'comment' && { said: findReplyThreads([m]) }),
           ...(restart !== undefined && last?.answers && { answers: last.answers }),
         };
         const run = yield* startRun(begun, run =>
@@ -612,15 +612,15 @@ export const tick = (
         return pulls.get(m.issue);
       });
     for (const w of Object.values(graph.workflows).filter(w => w.on.feedback)) {
-      const heardOn = new Map<number, Event[]>();
+      const eventsByIssue = new Map<number, Event[]>();
       for (const m of latest
         .map(onRun)
         .filter(m => feedback(m) && !('why' in (pickCommandTarget(graph, runs, m, router) ?? {})))) {
         const issue = yield* workedOn(m);
-        if (issue !== undefined && mine({ issue })) heardOn.set(issue, [...(heardOn.get(issue) ?? []), m]);
+        if (issue !== undefined && mine({ issue })) eventsByIssue.set(issue, [...(eventsByIssue.get(issue) ?? []), m]);
       }
       const ends = findSettledRuns(graph, w, all).filter(mine);
-      for (const issue of new Set([...heardOn.keys(), ...ends.map(r => r.issue)])) {
+      for (const issue of new Set([...eventsByIssue.keys(), ...ends.map(r => r.issue)])) {
         const before = all.filter(r => r.issue === issue && r.workflow === w.name);
         if (young(issue)) continue;
         const first = all
@@ -628,7 +628,7 @@ export const tick = (
           .map(r => r.started)
           .sort()[0];
         const since = pickNewest(first, ...before.map(r => r.started))!;
-        const fresh = (heardOn.get(issue) ?? []).filter(
+        const fresh = (eventsByIssue.get(issue) ?? []).filter(
           m => m.at > since && !touched.some(r => r.issue === issue && r.workflow === w.name && r.seen === m.at)
         );
         const ended = ends.filter(r => r.issue === issue);
@@ -644,8 +644,8 @@ export const tick = (
             .filter(Boolean)
             .join('\n\n'),
         };
-        const heard = fresh.map(m => ({ ...m, issue: origin.get(m) ?? m.issue }));
-        if (yield* startRun(begun, r => Effect.as(writeReceivedEvents(r, heard, r.started), r))) touched.push(begun);
+        const received = fresh.map(m => ({ ...m, issue: origin.get(m) ?? m.issue }));
+        if (yield* startRun(begun, r => Effect.as(writeReceivedEvents(r, received, r.started), r))) touched.push(begun);
       }
     }
 

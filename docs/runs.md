@@ -140,7 +140,7 @@ Readers derive `engine`, `image`, `config` and `harnesses` labels from `versions
 | `inputs` | When input recording began |
 | `told` | Forwarded text; `by` names the sending run or `cli` |
 
-After `inputs`, `spoken` records each tracker event once per revision, with its `id` and `bot` flag. <!-- code: src/run/hear.ts#writeReceivedEvents src/run/hear.ts#getEventKey src/run/trigger.ts#tick -->
+After `inputs`, `spoken` records each tracker event once per revision, with its `id` and `bot` flag. <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#getEventKey src/run/trigger.ts#tick -->
 
 Resumed sessions count only new usage and cost. The engine saves cumulative harness totals and subtracts the previous total. See [pricing](sandbox.md#settings). `used` reports peak memory, CPU time and OOM status when available. <!-- code: src/types.ts#Trace src/store.ts#fileStore --> <!-- code: src/types.ts#SessionEvent src/harnesses.ts#priced src/harnesses.ts#subtractUsage harnesses/codex.ts#makeCodexHarness harnesses/claude.ts#claude harnesses/pi.ts#pi --> <!-- code: src/docker.ts#dockerArgs src/types.ts#CommandExit src/remote.ts#makeBoxRunner studio/src/runs/rows.tsx -->
 

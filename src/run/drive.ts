@@ -15,7 +15,7 @@ import {
   readContinuedRun,
   writeReceivedEvents,
   readEarlierBranch,
-} from './hear.ts';
+} from './events.ts';
 import { type Services, formatFailure } from './execute.ts';
 import { formatSettled } from './start.ts';
 import { removeThreads, writeEyes, writeStatus, readRunSpend, runEndChecks } from './settle.ts';
@@ -79,7 +79,7 @@ export const runWorkflow = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
         current = yield* writeStatus(w, next, graph);
         yield* store.put(current);
       });
-    const hear = (all: boolean) =>
+    const deliverEvents = (all: boolean) =>
       Effect.gen(function* () {
         const t = yield* Effect.option(readIssueWithPull(w, current, graph));
         if (Option.isSome(t)) yield* writeReceivedEvents(current, getEvents(t.value));
@@ -225,7 +225,7 @@ export const runWorkflow = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
         }
 
         yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
-        if (!isRunDone(current)) yield* hear(true);
+        if (!isRunDone(current)) yield* deliverEvents(true);
       }
       const files = made.written && (yield* Effect.promise(made.written));
       if (files !== undefined)
@@ -251,7 +251,7 @@ export const runWorkflow = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
     yield* store.lock(run.id);
     current = (yield* store.get(run.id)) ?? run;
     if (current.status !== 'running') return { run: current, drove: false };
-    yield* hear(false);
+    yield* deliverEvents(false);
     while (current.status === 'running')
       yield* walk.pipe(
         Effect.catchDefect(defect =>

@@ -90,7 +90,7 @@ See [Project boards](workflows.md#project-boards).
 
 `dispatch` has no fields and permits [agent dispatch](workflows.md#dispatch). Humans can dispatch any workflow.
 
-`feedback` starts [retros](workflows.md#retros). Optional `restarts: true` includes runs stopped by restart; it defaults to `false`. <!-- code: src/run/trigger.ts#feedback src/run/hear.ts#findSettledRuns src/workflow.ts#WorkflowFrontmatter -->
+`feedback` starts [retros](workflows.md#retros). Optional `restarts: true` includes runs stopped by restart; it defaults to `false`. <!-- code: src/run/trigger.ts#feedback src/run/events.ts#findSettledRuns src/workflow.ts#WorkflowFrontmatter -->
 
 ## Steps
 

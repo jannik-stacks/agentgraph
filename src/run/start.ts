@@ -7,7 +7,7 @@ import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
-import { isInScope, isRetro } from './hear.ts';
+import { isInScope, isRetro } from './events.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 
 export const makeRunId = (w: Pick<Workflow, 'name'>, issue: number, at: string) =>

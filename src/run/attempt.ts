@@ -22,7 +22,7 @@ import {
   findRouter,
   isDeliveredTo,
   isRetro,
-} from './hear.ts';
+} from './events.ts';
 import {
   isPart,
   readFiledIssues,

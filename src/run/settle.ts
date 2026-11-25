@@ -13,7 +13,7 @@ import { getRunSpend } from '../trace.ts';
 import type { Applied, Event } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runEndedChecks } from './evaluate.ts';
-import { readIssueWithPull } from './hear.ts';
+import { readIssueWithPull } from './events.ts';
 import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
 
 export const useRunLink =

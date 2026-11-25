@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns, tick } from '../src/run/trigger.ts';
-import { isDeliveredTo } from '../src/run/hear.ts';
+import { isDeliveredTo } from '../src/run/events.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 
 import type { Event } from '../src/event.ts';

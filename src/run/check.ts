@@ -14,7 +14,7 @@ import { getSha } from '../hash.ts';
 import type { Session } from '../session.ts';
 import { getStepReturns } from '../graph.ts';
 import { type Applied, labelPrefix } from '../event.ts';
-import { isRetro } from './hear.ts';
+import { isRetro } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax } from './checkout.ts';
 import { makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
 import {
