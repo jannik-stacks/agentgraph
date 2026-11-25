@@ -1,7 +1,7 @@
 import { formatSpend, getRunSpend } from './trace.ts';
 import { makeStudioRunUrl, type Event, type Issue, type IssueStatus } from './event.ts';
 import { formatFailedTryFeedback } from './workflow.ts';
-import { formatReason, type CheckEntry, type Run, type Seen, type Trace } from './types.ts';
+import { formatReason, type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
 
 export type IssueWithPull = { issue: Issue & { events: Event[] }; pull?: Issue & { events: Event[] } };
 
@@ -103,7 +103,7 @@ export function formatRequest(t: IssueWithPull, run: Pick<Run, 'started' | 'sess
   };
 }
 
-export function news(t: IssueWithPull, seen: Seen): { text: string; seen: Seen } {
+export function news(t: IssueWithPull, seen: NewsCursor): { text: string; seen: NewsCursor } {
   const pull = (t.pull ?? t.issue).pull;
   const moved = pull?.baseSha !== undefined && seen.base !== undefined && pull.baseSha !== seen.base;
   const events = getEvents(t);

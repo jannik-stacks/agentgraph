@@ -78,14 +78,14 @@ export const Outcome = Schema.Union([
 ]);
 export type Outcome = typeof Outcome.Type;
 
-export const Seen = Schema.Struct({ at: Schema.String, base: Text });
-export type Seen = Types.Mutable<typeof Seen.Type>;
+export const NewsCursor = Schema.Struct({ at: Schema.String, base: Text });
+export type NewsCursor = Types.Mutable<typeof NewsCursor.Type>;
 const Kept = Schema.Struct({
   id: Schema.String,
   home: Schema.String,
   harness: Schema.optionalKey(Schema.String),
   same: Schema.optionalKey(Schema.Literal(true)),
-  seen: Schema.optionalKey(Seen),
+  seen: Schema.optionalKey(NewsCursor),
 });
 
 const RunFields = {

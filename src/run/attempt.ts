@@ -51,7 +51,7 @@ import {
   type Checkout,
   type Outcome,
   type Run,
-  type Seen,
+  type NewsCursor,
   SessionStop,
   type StoreError,
   type TrackerError,
@@ -149,7 +149,7 @@ const findMarkedFiles = (diff: string) => {
   return [...files];
 };
 
-const writeNews = (run: Run, work: Checkout, seen: Seen, t: IssueWithPull) =>
+const writeNews = (run: Run, work: Checkout, seen: NewsCursor, t: IssueWithPull) =>
   Effect.tryPromise(() => writeFile(work.news, `${news(t, seen).text || 'Nothing new yet.'}\n`)).pipe(
     Effect.catch(e => Effect.logWarning(`news for run ${run.id}`, e))
   );
@@ -278,7 +278,7 @@ export const runAttempt = (
     const replies: string[] = [];
     let tried = run;
     let spoke: string | undefined;
-    const watch = (by: Run, seen: Seen) =>
+    const watch = (by: Run, seen: NewsCursor) =>
       Effect.gen(function* () {
         for (;;) {
           yield* Effect.sleep('1 minute');
@@ -395,7 +395,7 @@ export const runAttempt = (
       const items = listed.length > most ? [listed.join('\n\n')] : listed;
       const caught = news(t, kept ? (kept.seen ?? { at: run.started }) : { at: '' });
       tried = { ...tried, seen: pickNewest(run.seen, run.started, pickLastHeard(t))! };
-      const talk = (prompt: string, fresh: string, seen: Seen, resume?: Run['sessions'][string], item?: string) =>
+      const talk = (prompt: string, fresh: string, seen: NewsCursor, resume?: Run['sessions'][string], item?: string) =>
         Effect.gen(function* () {
           const r = yield* runSession(
             graph,
