@@ -4,16 +4,10 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { ConfigProvider, Effect, identity, Layer, type Semaphore } from 'effect';
-import {
-  runInstruction,
-  issueDebounceMs,
-  syncTracker,
-  scanIssuesAndRunningRuns,
-  scanTrackerEvents,
-  type makeDrivePool,
-  syncIssue,
-  type Instruction,
-} from './run/trigger.ts';
+import { runInstruction, type Instruction } from './run/instruction.ts';
+import { issueDebounceMs, syncIssue } from './run/sync.ts';
+import { syncTracker, type makeDrivePool } from './run/pool.ts';
+import { scanIssuesAndRunningRuns, scanTrackerEvents } from './run/scan.ts';
 import { Tracker, isBotLogin } from './tracker.ts';
 import { makeEnvProvider, makeHarnessConfigProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { type Instance, readRealPath } from './instance.ts';

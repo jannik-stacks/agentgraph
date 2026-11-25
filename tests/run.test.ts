@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { Effect, Exit, Fiber, Layer, Redacted, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { syncIssue } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { harnessSession } from '../src/harnesses.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
@@ -1037,9 +1037,7 @@ describe('setup', () => {
       harnesses,
     }).pipe(Layer.provide(sandbox));
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, session);
-    await Effect.runPromise(
-      runSteps(w, fresh(), { ...graph, setup: 'test -e README.md' }).pipe(Effect.provide(layer))
-    );
+    await Effect.runPromise(runSteps(w, fresh(), { ...graph, setup: 'test -e README.md' }).pipe(Effect.provide(layer)));
     const trace = readTrace(where.data, 'run-7');
     expect(trace.flatMap(t => ('setup' in t ? [t.setup.used] : []))).toContainEqual(used);
     expect(trace.flatMap(t => ('session' in t ? [t.session.used] : []))).toContainEqual(used);

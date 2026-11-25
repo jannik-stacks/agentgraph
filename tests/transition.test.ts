@@ -541,7 +541,10 @@ describe('getEventOutcome', () => {
   it('folds a burst into one outcome: the first that is not an answer, else every answer', () => {
     const answer = (text: string) => ({ kind: 'answer', text }) as const;
     expect(mergeOutcomes([answer('a'), answer('b')])).toEqual(answer('a\n\nb'));
-    expect(mergeOutcomes([answer('a'), { kind: 'stop', why: 'x' }, { kind: 'pass' }])).toEqual({ kind: 'stop', why: 'x' });
+    expect(mergeOutcomes([answer('a'), { kind: 'stop', why: 'x' }, { kind: 'pass' }])).toEqual({
+      kind: 'stop',
+      why: 'x',
+    });
     expect(mergeOutcomes([])).toBeUndefined();
   });
 });

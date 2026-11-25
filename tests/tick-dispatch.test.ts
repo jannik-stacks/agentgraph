@@ -2,7 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { runInstruction, syncIssue } from '../src/run/trigger.ts';
+import { runInstruction } from '../src/run/instruction.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
@@ -67,7 +68,9 @@ describe('tick', () => {
                 return Effect.gen(function* () {
                   if (source === 'event') where.human('/agent:stop', '2026-10-16T00:00:05.000Z');
                   const incoming =
-                    source === 'cli' ? runInstruction(kit, { kind: 'say', issue: 7, text: ':stop' }) : syncIssue(kit, 7);
+                    source === 'cli'
+                      ? runInstruction(kit, { kind: 'say', issue: 7, text: ':stop' })
+                      : syncIssue(kit, 7);
                   yield* incoming.pipe(
                     Effect.provideService(Tracker, f),
                     Effect.provideService(Store, store),

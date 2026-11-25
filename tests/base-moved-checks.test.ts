@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { Effect, Exit, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { syncIssue } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { findIssueNumbers, Tracker } from '../src/tracker.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';

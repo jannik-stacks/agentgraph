@@ -240,7 +240,8 @@ export const waitForTrackerEdit = async (dir: string, signal: AbortSignal) => {
     if (filename !== basename(dir) && !filename?.startsWith('.tracker.lock')) return;
 };
 
-type IssueFrontmatter = Pick<Issue, 'title' | 'author' | 'labels'> & Partial<Omit<Issue, 'number' | 'body' | 'url' | 'pull'>>;
+type IssueFrontmatter = Pick<Issue, 'title' | 'author' | 'labels'> &
+  Partial<Omit<Issue, 'number' | 'body' | 'url' | 'pull'>>;
 
 const isIssueFolder = (name: string) => /^\d+$/.test(name);
 
@@ -369,7 +370,12 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
       const shown = (t: Issue): Issue =>
         t.author === me || (trust ? trust.includes(t.author) : !isBotLogin(t.author))
           ? parseIssueLinks({ ...t, body: removeRunLink(t.body) })
-          : { ...t, title: formatWithheldNote(t.author, 'title'), body: formatWithheldNote(t.author, 'issue text'), withheld: true };
+          : {
+              ...t,
+              title: formatWithheldNote(t.author, 'title'),
+              body: formatWithheldNote(t.author, 'issue text'),
+              withheld: true,
+            };
       const writePull = async (number: number, pull?: Issue['pull']) => {
         if (pull) writeFileAtomic(join(findIssueDir(dir, number), 'pull.json'), pull);
       };

@@ -258,7 +258,9 @@ const removals = (log: () => string) =>
 describe('toolchain cache volumes', () => {
   it('lists labelled cache volumes with their size, and holds what a container or an environment uses', async () => {
     await faked(caches(), async () => {
-      const by = Object.fromEntries((await readDiskCacheEntries()).filter(i => i.kind === 'cache').map(i => [i.refs[0], i]));
+      const by = Object.fromEntries(
+        (await readDiskCacheEntries()).filter(i => i.kind === 'cache').map(i => [i.refs[0], i])
+      );
       expect(Object.keys(by).toSorted()).toEqual([
         'agentgraph-cache-r-env',
         'agentgraph-cache-r-new',
@@ -290,7 +292,9 @@ describe('toolchain cache volumes', () => {
       await removeStaleCaches({ limit: 0, ...(eligible && { eligible }) });
       expect(log()).not.toContain('rmi agentgraph-env/r:k1');
       expect(removals(log)).not.toContain('volume rm agentgraph-cache-r-env');
-      expect((await readDiskCacheEntries()).find(i => i.refs[0] === 'agentgraph-cache-r-env')?.held).toBe('environment');
+      expect((await readDiskCacheEntries()).find(i => i.refs[0] === 'agentgraph-cache-r-env')?.held).toBe(
+        'environment'
+      );
     });
   });
 

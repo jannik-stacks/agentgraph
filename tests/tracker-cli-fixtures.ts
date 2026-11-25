@@ -5,7 +5,7 @@ import { afterEach } from 'vitest';
 import { folderTracker, Tracker, writeIssueFile } from '../src/tracker.ts';
 import { mergePull, writeClosed, writeComment, writeLineComment, writeReview } from '../src/instance.ts';
 import { formatIssueList, formatIssueTimeline } from '../src/status.ts';
-import { type Instruction } from '../src/run/trigger.ts';
+import { type Instruction } from '../src/run/instruction.ts';
 import { fileStore } from '../src/store.ts';
 import { start as main } from '../src/main.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';

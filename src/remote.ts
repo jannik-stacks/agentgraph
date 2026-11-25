@@ -9,7 +9,7 @@ import { getCachePath, makeToolchainSetupCommands } from './env.ts';
 import { hostGit, indexLock, makeHostEnv } from './git.ts';
 import type { Graph } from './folder.ts';
 import { sandboxPaths, Runner, SandboxError } from './sandbox.ts';
-import { type SandboxCommand, type CommandExit as CommandExit } from './types.ts';
+import { type SandboxCommand, type CommandExit } from './types.ts';
 
 const exitFrame = '\u0000agentgraph-exit ';
 const freshHeader = 'agentgraph-box-fresh';

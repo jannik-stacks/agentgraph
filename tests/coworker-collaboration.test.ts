@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
-import { scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import type { Event } from '../src/event.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -380,9 +381,7 @@ describe('coworker', () => {
       [start('a'), reply(push, pull)],
       [start('a'), ...(fixed ? [wrote('hello.txt', 'hello\n')] : []), reply(push, pull)],
     ]);
-    const done = await run(
-      runSteps(typed, begin(typed, { id: 'run-7', issue: 7, started: fresh().started }), checked)
-    );
+    const done = await run(runSteps(typed, begin(typed, { id: 'run-7', issue: 7, started: fresh().started }), checked));
     expect(specs).toHaveLength(3);
     expect(specs[2]!.prompt).toContain(findings);
     expect(done).toMatchObject({ status: fixed ? 'done' : 'waiting', tries: fixed ? 2 : 3 });
@@ -490,9 +489,7 @@ describe('coworker', () => {
     const { branch: _branch, ...unbranched } = flow;
     const { run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
     const said = [{ issue: 8, under: 'r1' }];
-    const done = await run(
-      runSteps(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } })
-    );
+    const done = await run(runSteps(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } }));
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([['Asked for.', 'r1']]);
@@ -509,9 +506,7 @@ describe('coworker', () => {
     const { branch: _branch, ...unbranched } = flow;
     const { run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
     const said = [{ issue: 8, under: 'r2' }];
-    const done = await run(
-      runSteps(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } })
-    );
+    const done = await run(runSteps(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } }));
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([['Asked for.', 'r1']]);

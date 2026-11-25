@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Result } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { runInstruction, scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
+import { runInstruction } from '../src/run/instruction.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import type { Graph } from '../src/folder.ts';
 import { Store } from '../src/store.ts';
 import { transition } from '../src/workflow.ts';
@@ -488,7 +490,10 @@ describe('end checks', () => {
     const session = { resumed: false, ended: 'stop' as const, usd: 0 };
     await run(Effect.flatMap(Store, s => s.trace('run-7', { at: '2026-10-16T00:00:02.000Z', step: 'merge', session })));
     await run(
-      runInstruction({ ...h, checks: { lines: { ...h.checks.lines!, version: 'v2' } } }, { kind: 'check', checks: ['lines'] })
+      runInstruction(
+        { ...h, checks: { lines: { ...h.checks.lines!, version: 'v2' } } },
+        { kind: 'check', checks: ['lines'] }
+      )
     );
     expect(results(where.data).at(-1)).toMatchObject({ check: 'lines', pass: true, value: { n: expect.any(Number) } });
   });

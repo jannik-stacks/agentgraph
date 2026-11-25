@@ -114,7 +114,7 @@ Run and result `meta` holds public JSON keyed by owner. Owners decode schemas. I
 
 Limits are 8 KiB per owner, 32 KiB total and 32 containers deep. Invalid or oversized JSON fails. Studio and traces expose metadata. Validation does not detect secrets; owner names grant no permissions. <!-- code: src/meta.ts#PluginMetadata src/meta.ts#getRunOrigin src/store.ts#fileStore -->
 
-`start({ graph, issue, data, meta })` and `instruct(graph, instruction, meta)` attach metadata before saving. Only accepted inputs update continuation. <!-- code: src/main.ts#start src/run/trigger.ts#runInstruction src/run/trigger.ts#syncIssue src/meta.ts#makeContinuedMeta -->
+`start({ graph, issue, data, meta })` and `instruct(graph, instruction, meta)` attach metadata before saving. Only accepted inputs update continuation. <!-- code: src/main.ts#start src/run/instruction.ts#runInstruction src/run/sync.ts#syncIssue src/meta.ts#makeContinuedMeta -->
 
 ## Run labels
 
@@ -140,7 +140,7 @@ Readers derive `engine`, `image`, `config` and `harnesses` labels from `versions
 | `inputs` | When input recording began |
 | `told` | Forwarded text; `by` names the sending run or `cli` |
 
-After `inputs`, `spoken` records each tracker event once per revision, with its `id` and `bot` flag. <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#getEventKey src/run/trigger.ts#syncIssue -->
+After `inputs`, `spoken` records each tracker event once per revision, with its `id` and `bot` flag. <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#getEventKey src/run/sync.ts#syncIssue -->
 
 Resumed sessions count only new usage and cost. The engine saves cumulative harness totals and subtracts the previous total. See [pricing](sandbox.md#settings). `used` reports peak memory, CPU time and OOM status when available. <!-- code: src/types.ts#Trace src/store.ts#fileStore --> <!-- code: src/types.ts#SessionEvent src/harnesses.ts#priced src/harnesses.ts#subtractUsage harnesses/codex.ts#makeCodexHarness harnesses/claude.ts#claude harnesses/pi.ts#pi --> <!-- code: src/docker.ts#dockerArgs src/types.ts#CommandExit src/remote.ts#makeBoxRunner studio/src/runs/rows.tsx -->
 
@@ -162,7 +162,7 @@ Full check output is gzipped by content in `logs/`. `AGENTGRAPH_CHECK_LOGS` sele
 
 Worktrees in `cache/work/` use the local tracker's `origin.git` or hosted tracker's `mirror.git`. Refs retain run files at `refs/agentgraph/runs/<id>`, every attempt including failures, and the starting `graphTree`. <!-- code: src/types.ts#Checkout --> <!-- code: src/git.ts#ensureGraphRef --> <!-- code: src/mirror.ts#makeSandbox src/run/steps.ts#runSteps src/git.ts#commitCheckout src/git.ts#commitCheckoutOnce src/env.ts#findDeadCheckouts src/env.ts#removeCheckout -->
 
-Startup saves dead owners' checkouts at `refs/agentgraph/reaped/<id>` before removal. Failed saves warn and retain checkouts. Cleanup uses recorded branches and bases. Live runs, pending checks, dirty files, unmerged commits and worktrees outside the engine root retain branches. Run data and attempt refs remain. <!-- code: src/types.ts#Run src/run/steps.ts#runSteps src/git.ts#readBranches src/mirror.ts#makeSandbox src/run/trigger.ts#scanIssuesAndRunningRuns src/tracker.ts#makeIssueFilter src/github.ts#githubTracker -->
+Startup saves dead owners' checkouts at `refs/agentgraph/reaped/<id>` before removal. Failed saves warn and retain checkouts. Cleanup uses recorded branches and bases. Live runs, pending checks, dirty files, unmerged commits and worktrees outside the engine root retain branches. Run data and attempt refs remain. <!-- code: src/types.ts#Run src/run/steps.ts#runSteps src/git.ts#readBranches src/mirror.ts#makeSandbox src/run/scan.ts#scanIssuesAndRunningRuns src/tracker.ts#makeIssueFilter src/github.ts#githubTracker -->
 
 Cleanup skips unsafe or redirected worktree metadata with reasons. It never removes symlink targets. <!-- code: src/disk.ts#removeBranch src/git.ts#hostGit src/git.ts#readWorktreeAdmin -->
 

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
-import { syncIssue } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import type { Event } from '../src/event.ts';
 import { loadGraph } from '../src/folder.ts';
 import { folderTracker } from '../src/tracker.ts';

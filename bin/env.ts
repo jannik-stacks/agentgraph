@@ -1,5 +1,12 @@
 import { parseArgs } from 'node:util';
-import { parseByteSize, removeStaleCaches, readDiskCacheEntries, type DiskCacheEntry, pin, unpin } from '../src/disk.ts';
+import {
+  parseByteSize,
+  removeStaleCaches,
+  readDiskCacheEntries,
+  type DiskCacheEntry,
+  pin,
+  unpin,
+} from '../src/disk.ts';
 import { removeOrphanedVolumes } from '../src/env.ts';
 
 const { positionals, values } = parseArgs({

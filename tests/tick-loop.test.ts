@@ -4,7 +4,9 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Layer, Option, Redacted, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { issueDebounceMs, scanIssuesAndRunningRuns, makeDrivePool, syncIssue } from '../src/run/trigger.ts';
+import { issueDebounceMs, syncIssue } from '../src/run/sync.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { makeDrivePool } from '../src/run/pool.ts';
 import { readEngineEnv, readEnvFile, readInstanceEnv, start as main, findTemporaryPaths } from '../src/main.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { removeRunLink, type Event } from '../src/event.ts';
@@ -489,7 +491,11 @@ describe('the loop', () => {
       const drives = makeDrivePool();
       const setup = { ...(await readInstanceEnv(undefined, {}, env)), tracker: { origin: { local } } };
       try {
-        await main({ graph: sandbox, issue: 'all', data: where.data, pool: drives, setup: setup as never }, doubles, env);
+        await main(
+          { graph: sandbox, issue: 'all', data: where.data, pool: drives, setup: setup as never },
+          doubles,
+          env
+        );
         return Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
       } finally {
         await drives.stop();
@@ -510,7 +516,11 @@ describe('the loop', () => {
     say(where, { issue: 7, kind: 'label', label: 'triage', actor: 'morgan', trusted: true, at });
     const drives = makeDrivePool();
     try {
-      const polled = await main({ graph: sandbox, issue: 'all', data: where.data, pool: drives, poll: true }, doubles, env);
+      const polled = await main(
+        { graph: sandbox, issue: 'all', data: where.data, pool: drives, poll: true },
+        doubles,
+        env
+      );
       expect([polled, drives.cursor]).toEqual([[], at]);
       await vi.waitFor(async () => {
         const runs = await Effect.runPromise(
@@ -530,7 +540,10 @@ describe('temporary', () => {
     removeAfter(home);
     const linked = join(home, 'data');
     symlinkSync('/tmp', linked);
-    expect(findTemporaryPaths('/tmp/agentgraph-data')).toEqual(['/tmp/agentgraph-data', '/tmp/agentgraph-data/mirror.git']);
+    expect(findTemporaryPaths('/tmp/agentgraph-data')).toEqual([
+      '/tmp/agentgraph-data',
+      '/tmp/agentgraph-data/mirror.git',
+    ]);
     expect(findTemporaryPaths(linked)).toEqual([linked, join(linked, 'mirror.git')]);
     expect(findTemporaryPaths('/srv/agentgraph')).toEqual([]);
   });

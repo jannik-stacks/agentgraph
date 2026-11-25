@@ -2,7 +2,8 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Semaphore, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { syncTracker, scanIssuesAndRunningRuns, scanTrackerEvents, makeDrivePool } from '../src/run/trigger.ts';
+import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
+import { scanIssuesAndRunningRuns, scanTrackerEvents } from '../src/run/scan.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -93,7 +94,9 @@ const setup = (parallel: number, holdSweep = false) => {
   const drives = makeDrivePool();
   const pass = (g: Graph = graph) =>
     Effect.runPromise(
-      syncTracker(drives, fork => scanIssuesAndRunningRuns(g, 0, undefined, fork, drives.gates)).pipe(Effect.provide(layer))
+      syncTracker(drives, fork => scanIssuesAndRunningRuns(g, 0, undefined, fork, drives.gates)).pipe(
+        Effect.provide(layer)
+      )
     );
   let cursor = '2026-10-16T00:00:00.000Z';
   const poll = async () => {

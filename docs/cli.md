@@ -32,7 +32,7 @@ Issue and pull request numbers both work as handles. <!-- code: src/instance.ts#
 | `label <run id> [k=v\|k-]...` | Set or remove [labels](runs.md#run-labels), then print them. <!-- code: src/labels.ts#parseLabelPatch --> |
 | `import <commit>\|<patch> [<issue file>]` | [Import change](runs.md#imported-runs); print ID. |
 
-A loop must drive resumed runs; `loop --once` runs one sync. See [recovery](workflows.md#order-and-limits). <!-- code: src/run/trigger.ts#runInstruction -->
+A loop must drive resumed runs; `loop --once` runs one sync. See [recovery](workflows.md#order-and-limits). <!-- code: src/run/instruction.ts#runInstruction -->
 
 Hosted trackers refuse `start`, `say`, `review`, `merge`, `close` and `export`. Use the tracker's UI. See [local driving](local.md#who-drives). <!-- code: bin/run.ts#runOnInstance -->
 

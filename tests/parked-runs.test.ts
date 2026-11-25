@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 
-import { runInstruction, syncIssue } from '../src/run/trigger.ts';
+import { runInstruction } from '../src/run/instruction.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { Tracker } from '../src/tracker.ts';
 import { isOnIssue } from '../src/graph.ts';
 import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';

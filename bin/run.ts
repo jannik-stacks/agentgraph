@@ -18,7 +18,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Config, ConfigProvider, Effect, Fiber, Redacted, Schedule, Schema, Semaphore, Stream } from 'effect';
 import { readArgs } from '../src/cli.ts';
 import { makeInstanceHost, readEngineErrors, runLocalActions } from '../src/engine.ts';
-import { makeDrivePool, type Instruction } from '../src/run/trigger.ts';
+import { makeDrivePool } from '../src/run/pool.ts';
+import { type Instruction } from '../src/run/instruction.ts';
 import type { Graph } from '../src/folder.ts';
 import { formatAgentComment, Tracker, waitForTrackerEdit } from '../src/tracker.ts';
 import { readConfiguredGraph, readHarnessSettings, splitNames, type Provider } from '../src/harnesses.ts';
@@ -899,7 +900,7 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
         setup: { ...scope, tracker: setup },
         choice: makeHarnessChoice(connection.provider.name),
         sessions,
-        ...(pool && { pool: pool }),
+        ...(pool && { pool }),
         ...(poll && { poll }),
       },
       undefined,

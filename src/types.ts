@@ -313,7 +313,10 @@ export const Trace = Schema.Union([
       used: ResourceUsage,
     }),
   }),
-  Schema.Struct({ ...LineFields, setup: Schema.Struct({ ms: Schema.Number, exit: Schema.Number, used: ResourceUsage }) }),
+  Schema.Struct({
+    ...LineFields,
+    setup: Schema.Struct({ ms: Schema.Number, exit: Schema.Number, used: ResourceUsage }),
+  }),
   Schema.Struct({ ...LineFields, cache: Schema.Struct({ files: Schema.Number }) }),
   Schema.Struct({
     ...LineFields,

@@ -38,7 +38,9 @@ export class Sandbox extends Context.Service<
         Partial<Pick<Graph, 'repo' | 'workflows'>> & { readonly?: boolean }
     ) => Effect.Effect<Checkout, SandboxError, Scope.Scope>;
     exec: (command: SandboxCommand) => Effect.Effect<CommandExit, SandboxError, Scope.Scope>;
-    lines: (command: SandboxCommand) => Stream.Stream<string | Pick<CommandExit, 'code' | 'used'>, SandboxError, Scope.Scope>;
+    lines: (
+      command: SandboxCommand
+    ) => Stream.Stream<string | Pick<CommandExit, 'code' | 'used'>, SandboxError, Scope.Scope>;
   }
 >()('agentgraph/Sandbox') {}
 

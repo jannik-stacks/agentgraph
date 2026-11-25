@@ -1,16 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { Deferred, Duration, Effect, Exit, FiberSet, identity, Option, Schema, Scope, Semaphore, Stream } from 'effect';
+import { Effect, Option, Schema, Stream } from 'effect';
 import { formatEventLine } from '../context.ts';
-import {
-  Tracker,
-  currentRunLinkRef,
-  findBranchPull,
-  formatAgentComment,
-  isAgentBranch,
-  parseAgentRequest,
-} from '../tracker.ts';
-import type { Comment, Event, Issue } from '../event.ts';
-import type { Proposal } from '../proposal.ts';
+import { Tracker, currentRunLinkRef, findBranchPull } from '../tracker.ts';
+import type { Event, Issue } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
@@ -31,7 +22,6 @@ import {
   isRunDone,
   getAgentRequest,
   pickCommandTarget,
-  isTemplateBranch,
 } from '../workflow.ts';
 import { type Services, formatFailure } from './execute.ts';
 import {
@@ -48,20 +38,11 @@ import {
   removeRoutedRequest,
   writeReceivedEvents,
 } from './events.ts';
-import { runLaterChecks } from './evaluate.ts';
 import { isParked, writeEyes, writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
-import { findUndispatchable, startProposedRun, formatSettled, makeRunId, startRun } from './start.ts';
+import { formatSettled, makeRunId, startRun } from './start.ts';
 import { runAside, runFollow, runCatchUp } from './follow.ts';
 import { runSteps } from './steps.ts';
-import {
-  type Outcome,
-  type Run,
-  type RunRecord,
-  SessionStop,
-  type StoreError,
-  type Trace,
-  TrackerError,
-} from '../types.ts';
+import { type Outcome, type Run, SessionStop, type StoreError, type Trace, TrackerError } from '../types.ts';
 
 const findHold = (graph: Graph, r: Run, open: Issue[]) =>
   Effect.gen(function* () {
@@ -97,139 +78,11 @@ const isWorkLanded = (w: Workflow, n: number) =>
     return branch === undefined || (yield* tracker.issues({ branch })).some(p => p.state === 'merged');
   }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`stack parent #${n}`, e), true)));
 
-const spokenByCli = (issue: number, text: string, at: string, parent?: Comment): Event => ({
-  id: randomUUID(),
-  issue,
-  kind: 'comment',
-  actor: 'cli',
-  bot: false,
-  trusted: true,
-  at,
-  source: 'cli',
-  comment: {
-    id: '',
-    author: 'cli',
-    body: formatAgentComment(text),
-    agentRequest: parseAgentRequest(text),
-    at,
-    ...(parent && { path: parent.path!, line: parent.line, under: parent.under ?? parent.id }),
-  },
-});
-
-const decodeRunMeta = (meta: Run['meta']) =>
+export const parseRunMeta = (meta: Run['meta']) =>
   Schema.decodeUnknownEffect(Schema.UndefinedOr(PluginMetadata))(meta).pipe(
     Effect.map(decoded => (decoded ? { meta: decoded } : {})),
     Effect.mapError(() => new TrackerError({ message: 'invalid run metadata' }))
   );
-
-export type Instruction =
-  | { kind: 'say'; issue: number; text: string; comment?: string }
-  | ({ kind: 'dispatch'; text?: string } & Omit<Extract<Proposal, { kind: 'run' }>, 'kind'>)
-  | { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number }
-  | ({ kind: 'resume' } & (Pick<Run, 'id'> | { parked: true }));
-
-export const runInstruction = (
-  graph: Graph,
-  instruction: Instruction,
-  meta?: Run['meta']
-): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
-  Effect.gen(function* () {
-    const supplied = yield* decodeRunMeta(meta);
-    if (instruction.kind === 'resume') {
-      const store = yield* Store;
-      const runs = yield* store.list();
-      const selected = 'id' in instruction ? runs.filter(r => r.id === instruction.id) : runs.filter(isParked);
-      if ('id' in instruction && !selected.length)
-        return yield* new TrackerError({ message: `no run ${instruction.id}` });
-      return yield* Effect.forEach(selected, before =>
-        Effect.gen(function* () {
-          yield* store.lock(before.id);
-          const run = yield* store.get(before.id);
-          if (!run || !isParked(run))
-            return yield* new TrackerError({ message: `run ${before.id} is not parked by an engine error` });
-          const workflow = graph.workflows[run.workflow];
-          if (!workflow?.steps.some(s => s.name === run.step))
-            return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
-          const outcome = { kind: 'answer', text: '' } as const;
-          const next = yield* writeMovedStatus(workflow, run, transition(workflow, run, outcome), graph);
-          yield* store.trace(run.id, {
-            at: new Date().toISOString(),
-            step: run.step,
-            outcome,
-            run: { step: next.step, status: next.status, tries: next.tries, rounds: next.rounds },
-          });
-          yield* store.put(next);
-          return next;
-        }).pipe(Effect.scoped)
-      );
-    }
-    if (instruction.kind === 'check') {
-      const { checks, kind: _kind, ...where } = instruction;
-      const unknown = checks.filter(name => !(name in graph.checks));
-      if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
-      const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(isRunDone);
-      const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
-        concurrency: graph.limits.parallel,
-      });
-      return runs.filter(r => r !== undefined);
-    }
-    if (instruction.kind === 'dispatch') {
-      const { text, ...p } = { ...instruction, kind: 'run' as const };
-      const refused = yield* findUndispatchable(graph, { id: 'cli' }, [p], true);
-      if (refused.length) return yield* new TrackerError({ message: refused[0]!.reason! });
-      const child = yield* startProposedRun(graph, { id: 'cli' }, p, {
-        ...(text && { said: [{ issue: p.issue }] }),
-        ...supplied,
-      });
-      if (!child)
-        return yield* new TrackerError({
-          message: `could not start ${p.workflow} on #${p.issue}: its run id was taken`,
-        });
-      if (text)
-        yield* Effect.flatMap(Store, s =>
-          s.trace(child.id, {
-            at: child.started,
-            step: child.step,
-            spoken: spokenByCli(p.issue, text, child.started),
-            ...supplied,
-          })
-        );
-      return [child];
-    }
-    if (!findRouter(graph)) return yield* new TrackerError({ message: 'graph has no router workflow' });
-    const tracker = yield* Tracker;
-    const issue = yield* tracker.issue(instruction.issue);
-    const parent =
-      instruction.comment === undefined
-        ? undefined
-        : issue.events.find(m => m.comment?.id === instruction.comment)?.comment;
-    if (instruction.comment !== undefined && (!issue.pull || parent?.path === undefined))
-      return yield* new TrackerError({ message: `no review comment ${instruction.comment} on #${issue.number}` });
-    const at = new Date().toISOString();
-    const event = spokenByCli(issue.number, instruction.text, at, parent);
-    const runs = yield* Effect.flatMap(Store, s => s.list());
-    const open = yield* tracker.issues({ state: 'open' });
-    const owner = runs.find(
-      r => findBranchPull(open, formatRunBranch(graph.workflows[r.workflow], r, open))?.number === issue.number
-    );
-    const target = runs
-      .filter(
-        r =>
-          !isRunDone(r) && r.issue === (owner?.issue ?? issue.number) && graph.workflows[r.workflow]?.on.issue_comment
-      )
-      .sort((a, b) => a.started.localeCompare(b.started))
-      .at(-1);
-    if (target)
-      yield* Effect.flatMap(Store, store =>
-        store.trace(target.id, { at, step: target.step, spoken: event, ...supplied })
-      );
-    return yield* syncIssue(graph, owner?.issue ?? issue.number, true, 0, supplied.meta).pipe(
-      Effect.provideService(Tracker, {
-        ...tracker,
-        since: () => Stream.make(event),
-      })
-    );
-  });
 
 const feedback = (m: Event) =>
   m.trusted &&
@@ -271,7 +124,7 @@ export const syncIssue = (
   defer: ((issue: number) => void) | undefined = undefined
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const supplied = yield* decodeRunMeta(meta);
+    const supplied = yield* parseRunMeta(meta);
     const store = yield* Store;
     const traceAsk = (r: Run, question: string) =>
       store.trace(r.id, {
@@ -792,256 +645,4 @@ export const syncIssue = (
     const ended = yield* runOwedEndChecks;
     const moved = [...touched.filter(r => !driven.some(d => d.id === r.id)), ...driven];
     return [...moved.filter(r => !ended.some(e => e.id === r.id)), ...ended];
-  });
-
-const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) => {
-  const gate = gates.get(n) ?? Semaphore.makeUnsafe(1);
-  gates.set(n, gate);
-  return gate;
-};
-
-const readIssueScan = (
-  graph: Graph,
-  debounce: number,
-  fork?: Parameters<typeof syncIssue>[5],
-  poll: { cursor: string; latest: Effect.Effect<Event[], TrackerError> } | undefined = undefined
-) =>
-  Effect.gen(function* () {
-    const tracker = yield* Tracker;
-    const [listing, invalidate] = yield* Effect.cachedInvalidateWithTTL(
-      tracker.issues({ state: 'open' }),
-      Duration.infinity
-    );
-    const listed = yield* listing;
-    const fetched = [...listed];
-    const readFresh = (n: number) => tracker.issue(n).pipe(Effect.tap(t => Effect.sync(() => fetched.push(t))));
-    const closed = new Map<number, ReturnType<typeof readFresh>>();
-    const read = (n: number) => {
-      if (listed.some(t => t.number === n)) return readFresh(n);
-      const once = closed.get(n) ?? Effect.runSync(Effect.cached(readFresh(n)));
-      closed.set(n, once);
-      return once;
-    };
-    const all = yield* Effect.flatMap(Store, s => s.list());
-    const cursor =
-      poll?.cursor ??
-      (all.length
-        ? new Date(
-            Date.parse(all.flatMap(r => [r.started, r.seen ?? r.started]).toSorted()[0]!) - debounce
-          ).toISOString()
-        : '');
-    const boards = isBoardGraph(graph);
-    const latest = yield* Effect.cached(poll?.latest ?? Stream.runCollect(tracker.since(cursor, boards)));
-    const history = cursor && !poll ? yield* Effect.cached(Stream.runCollect(tracker.since('', boards))) : latest;
-    const deferred = new Set<number>();
-    const look = (n: number, meta?: Run['meta']) =>
-      syncIssue(
-        graph,
-        n,
-        true,
-        debounce,
-        meta,
-        fork && ((id, parallel, effect) => fork(id, parallel, Effect.provideService(effect, Tracker, tracker))),
-        n => deferred.add(n)
-      ).pipe(
-        Effect.provideService(Tracker, {
-          ...tracker,
-          issue: read,
-          issues: filter =>
-            filter?.state === 'open' &&
-            !filter.labels?.length &&
-            filter.parent === undefined &&
-            filter.branch === undefined
-              ? listing
-              : tracker.issues(filter),
-          since: at => Stream.fromIterableEffect(at < cursor ? history : latest).pipe(Stream.filter(m => m.at > at)),
-          apply: (...args) =>
-            tracker.apply(...args).pipe(
-              Effect.tap(a =>
-                a.ok && ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
-                  ? Effect.andThen(
-                      invalidate,
-                      Effect.sync(() => closed.clear())
-                    )
-                  : Effect.void
-              )
-            ),
-        }),
-        Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
-      );
-    return { all, listed, latest, fetched, look, deferred, read };
-  });
-
-export const scanIssuesAndRunningRuns = (
-  graph: Graph,
-  debounce = 0,
-  meta?: Run['meta'],
-  fork?: Parameters<typeof syncIssue>[5],
-  gates = new Map<number, Semaphore.Semaphore>()
-): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
-  Effect.gen(function* () {
-    const tracker = yield* Tracker;
-    const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, debounce, fork);
-    const runs = all.filter(r => !isRunDone(r) || r.owed);
-    const from = pickNewest(...all.map(r => r.started));
-    const open = listed.filter(t => !t.pull && isInScope(graph, t));
-    const said = from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from) - debounce);
-    const asked = said.filter(m => m.trusted && getAgentRequest(m) !== undefined).map(m => m.issue);
-    const ended = Object.values(graph.workflows)
-      .filter(w => w.on.feedback)
-      .flatMap(w => findSettledRuns(graph, w, all));
-    const issues = [
-      ...new Set([...runs.map(r => r.issue), ...ended.map(r => r.issue), ...asked, ...open.map(t => t.number)]),
-    ];
-    const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n, meta)), {
-      concurrency: graph.limits.parallel,
-    })).flat();
-    const kept = yield* Effect.flatMap(Store, s => s.list());
-    const sandbox = yield* Sandbox;
-    const branches = yield* sandbox
-      .readBranches()
-      .pipe(Effect.catch(e => Effect.as(Effect.logWarning('local branches', e), [])));
-    const uses = (branch: string) => (r: Run) => {
-      if (r.checkout) return r.checkout.branch === branch;
-      const template = graph.workflows[r.workflow]?.branch;
-      return !!template && isTemplateBranch(template, branch, r.issue);
-    };
-    const cleanBranch = (branch: string, using: Run[]) =>
-      Effect.gen(function* () {
-        const current = yield* Effect.flatMap(Store, s => s.list());
-        if (current.filter(uses(branch)).some(r => !isRunDone(r) || r.owed)) return;
-        const isLanded = (t: Issue) => t.state === 'merged' && t.pull?.branch === branch;
-        const pull = (
-          fetched.find(isLanded) ??
-          (yield* tracker
-            .issues({ branch })
-            .pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped PR lookup ${branch}`, e), [])))).find(
-            isLanded
-          )
-        )?.pull;
-        yield* sandbox
-          .removeBranch(
-            branch,
-            using.some(r => !r.checkout)
-              ? undefined
-              : (pull?.base ?? using.reduce((a, b) => (a.started > b.started ? a : b)).checkout!.base),
-            pull?.head
-          )
-          .pipe(Effect.catch(e => Effect.logWarning(`checkout cleanup ${branch}`, e)));
-      });
-    for (const branch of branches.filter(isAgentBranch)) {
-      const using = kept.filter(uses(branch));
-      if (!using.length) continue;
-      yield* [...new Set(using.map(r => r.issue))].reduce(
-        (effect, n) => getGate(gates, n).withPermits(1)(effect),
-        cleanBranch(branch, using)
-      );
-    }
-    return changed;
-  });
-
-export const scanTrackerEvents = (
-  graph: Graph,
-  cursor: string,
-  fork: Parameters<typeof syncIssue>[5],
-  gates: NonNullable<Parameters<typeof scanIssuesAndRunningRuns>[4]>,
-  due: Map<number, string>
-) =>
-  Effect.gen(function* () {
-    const tracker = yield* Tracker;
-    const events = yield* Stream.runCollect(tracker.since(cursor, isBoardGraph(graph)));
-    const trusted = events.filter(m => m.trusted);
-    yield* Effect.gen(function* () {
-      const lower = [cursor, ...due.values()].toSorted()[0]!;
-      const latest =
-        lower === cursor ? Effect.succeed(events) : Stream.runCollect(tracker.since(lower, isBoardGraph(graph)));
-      const scan = yield* Effect.cached(readIssueScan(graph, issueDebounceMs, fork, { cursor: lower, latest }));
-      const issues = new Set([...trusted.map(m => m.issue), ...due.keys()]);
-      if (trusted.length) {
-        const { all, listed, fetched, read } = yield* scan;
-        yield* Effect.forEach(
-          [...issues].filter(n => !listed.some(t => t.number === n)),
-          read,
-          { concurrency: graph.limits.parallel }
-        );
-        for (const r of all) {
-          const w = graph.workflows[r.workflow];
-          const pull = findBranchPull(fetched, formatRunBranch(w, r, fetched))?.number;
-          if (pull !== undefined && issues.has(pull)) issues.add(r.issue);
-        }
-      }
-      yield* Effect.forEach(
-        issues,
-        n =>
-          getGate(gates, n)
-            .withPermitsIfAvailable(1)(
-              Effect.gen(function* () {
-                const { look, deferred } = yield* scan;
-                yield* look(n);
-                return deferred.has(n);
-              })
-            )
-            .pipe(
-              Effect.tap(result =>
-                Effect.sync(() => {
-                  if (Option.isSome(result) && !result.value) due.delete(n);
-                  else due.set(n, due.get(n) ?? cursor);
-                })
-              )
-            ),
-        { concurrency: graph.limits.parallel }
-      );
-    }).pipe(Effect.catchTag('TrackerError', e => Effect.logError(e)));
-    return pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
-  });
-
-export const makeDrivePool = (host?: Semaphore.Semaphore) => {
-  const scope = Scope.makeUnsafe();
-  return {
-    host,
-    syncs: Effect.runSync(Scope.provide(FiberSet.make(), scope)),
-    driving: new Set<string>(),
-    gates: new Map<number, Semaphore.Semaphore>(),
-    due: new Map<number, string>(),
-    cursor: new Date(Date.now() - 300_000).toISOString(),
-    permits: Semaphore.makeUnsafe(1),
-    settled: [] as Run[],
-    stop: () => Effect.runPromise(Scope.close(scope, Exit.void)),
-  };
-};
-
-export const syncTracker = <A, E, R>(
-  pool: ReturnType<typeof makeDrivePool>,
-  sync: (fork: NonNullable<Parameters<typeof syncIssue>[5]>) => Effect.Effect<A, E, R | Scope.Scope>
-): Effect.Effect<A, E, Exclude<R, Scope.Scope>> =>
-  Effect.gen(function* () {
-    const decided = yield* Deferred.make<A, E>();
-    yield* FiberSet.run(
-      pool.syncs,
-      Effect.gen(function* () {
-        const own = yield* FiberSet.make<Run | undefined>();
-        const fork: Parameters<typeof sync>[0] = (id, parallel, effect) =>
-          Effect.andThen(
-            parallel === undefined ? Effect.void : pool.permits.resize(parallel),
-            Effect.suspend(() => {
-              if (pool.driving.has(id)) return Effect.void;
-              pool.driving.add(id);
-              return FiberSet.run(
-                own,
-                effect.pipe(
-                  pool.host && parallel !== undefined ? pool.host.withPermits(1) : identity,
-                  parallel === undefined ? identity : pool.permits.withPermits(1),
-                  Effect.tap(r => Effect.sync(() => r && pool.settled.push(r))),
-                  Effect.ensuring(Effect.sync(() => pool.driving.delete(id)))
-                )
-              );
-            })
-          );
-        yield* Effect.andThen(
-          Effect.flatMap(Effect.exit(sync(fork)), exit => Deferred.done(decided, exit)),
-          FiberSet.awaitEmpty(own)
-        ).pipe(Effect.ensuring(FiberSet.clear(own)));
-      }).pipe(Effect.scoped, Effect.ensuring(Deferred.interrupt(decided)))
-    );
-    return yield* Deferred.await(decided);
   });

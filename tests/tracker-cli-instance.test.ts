@@ -20,7 +20,8 @@ import {
   whyGraphUncommitted,
   writeInstanceProvider,
 } from '../src/instance.ts';
-import { scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { syncIssue } from '../src/run/sync.ts';
 
 import { begin } from '../src/workflow.ts';
 import { loadGraph } from '../src/folder.ts';

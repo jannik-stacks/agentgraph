@@ -111,7 +111,10 @@ export const Actions = RpcGroup.make(
     success: Schema.Array(Verdict),
     error: ActionError,
   }),
-  Rpc.make('say', { payload: { issue: PositiveInt, text: Schema.Trimmed.check(Schema.isNonEmpty()) }, error: ActionError }),
+  Rpc.make('say', {
+    payload: { issue: PositiveInt, text: Schema.Trimmed.check(Schema.isNonEmpty()) },
+    error: ActionError,
+  }),
   Rpc.make('label', {
     payload: { id: Schema.String, patch: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
     success: Schema.Record(Schema.String, Schema.String),

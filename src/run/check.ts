@@ -121,7 +121,13 @@ export const writeCheckFiles = (graph: Graph, left: AttemptOutput, traces: boole
     if (traces && left.issue !== undefined) yield* writeTraces(graph, left.issue, left.run, left);
   });
 
-export const runOneCheck = (step: string, check: Graph['checks'][string], work: AttemptOutput, graph: Graph, later?: true) =>
+export const runOneCheck = (
+  step: string,
+  check: Graph['checks'][string],
+  work: AttemptOutput,
+  graph: Graph,
+  later?: true
+) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const passed = passes.get(store) ?? new Set<string>();

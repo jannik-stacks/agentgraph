@@ -2,7 +2,7 @@ import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { Deferred, Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { syncIssue } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -165,11 +165,7 @@ describe('a run branch that moved', () => {
     );
     const [done, issues] = await Effect.runPromise(
       Effect.gen(function* () {
-        const parked = yield* runSteps(
-          flow,
-          begin(flow, { id: 'run-7', issue: 7, started: fresh().started }),
-          small
-        );
+        const parked = yield* runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small);
         const done = yield* driveStored(flow, transition(flow, parked, { kind: 'answer', text: 'Retry' }), small);
         return [done, yield* Effect.flatMap(Tracker, f => f.issues())] as const;
       }).pipe(Effect.provide(layer))
@@ -305,9 +301,7 @@ describe('a run branch that moved', () => {
         ],
         [start('a'), reply({ kind: 'ask', question: 'Please have a maintainer push the workflow.' })],
       ]);
-      const done = await run(
-        runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small)
-      );
+      const done = await run(runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small));
       expect(done.status).toBe('waiting');
       expect(specs[1]!.prompt).toContain('.github/workflows/socket.yml');
       expect(specs[1]!.prompt).toContain(only ? 'Nothing pushed' : 'Not pushed');

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { syncIssue } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
 import { Tracker } from '../src/tracker.ts';
 import { begin } from '../src/workflow.ts';

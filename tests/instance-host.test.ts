@@ -7,7 +7,7 @@ import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
 import { folderTracker, writeIssueFile } from '../src/tracker.ts';
 
-import { runInstruction } from '../src/run/trigger.ts';
+import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import type { Instance } from '../src/instance.ts';

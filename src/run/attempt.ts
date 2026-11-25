@@ -96,7 +96,10 @@ const formatProposalShapeHint = (item: unknown) => {
 
 const block = /^(`{3,}|~{3,})[ \t]*agentgraph[ \t]*\r?\n([\s\S]*?)^\1[ \t]*$/gm;
 
-export const parseProposals = (reply: string, required: boolean): { proposals: AgentProposal[]; problems: string[] } => {
+export const parseProposals = (
+  reply: string,
+  required: boolean
+): { proposals: AgentProposal[]; problems: string[] } => {
   const source = [...reply.matchAll(block)].at(-1)?.[2]?.trim();
   if (source === undefined)
     return {
@@ -154,7 +157,12 @@ const writeNews = (run: Run, work: Checkout, seen: NewsCursor, t: IssueWithPull)
     Effect.catch(e => Effect.logWarning(`news for run ${run.id}`, e))
   );
 
-export const findUngranted = (step: Step, graph: Graph, proposals: readonly AgentProposal[], back = step.back !== undefined) => {
+export const findUngranted = (
+  step: Step,
+  graph: Graph,
+  proposals: readonly AgentProposal[],
+  back = step.back !== undefined
+) => {
   const granted = new Set<string>([
     ...getStepReturns(step, graph.agents),
     ...('agent' in step.does ? ['ask', ...(back ? ['back'] : [])] : []),

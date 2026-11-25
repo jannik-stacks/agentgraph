@@ -545,7 +545,8 @@ export function getEventOutcome(
   if (command?.verb === 'stop' && !isRunDone(run)) return { kind: 'stop', why: command.text || 'a human said stop' };
   if (command?.verb === 'restart' && !isRunDone(run))
     return { kind: 'stop', why: 'a human restarted it', restarted: true };
-  if (command?.verb === 'cancel') return run.status === 'running' ? { kind: 'ask', question: cancelledMessage } : undefined;
+  if (command?.verb === 'cancel')
+    return run.status === 'running' ? { kind: 'ask', question: cancelledMessage } : undefined;
   const step = w.steps.find(s => s.name === run.step);
   if (waiting && step && isHumanWaitStep(step)) {
     if (m.kind === 'merged' || m.kind === 'approved' || (m.kind === 'label' && m.label === 'approved'))

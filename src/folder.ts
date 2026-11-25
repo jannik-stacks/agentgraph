@@ -4,7 +4,15 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import { Data, Effect, Result, Schema } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt, issueStatuses, labelPrefix, limitLabels, type Event, type Issue, type IssueStatus } from './event.ts';
+import {
+  PositiveInt,
+  issueStatuses,
+  labelPrefix,
+  limitLabels,
+  type Event,
+  type Issue,
+  type IssueStatus,
+} from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { readPlugins } from './plugin.ts';
 import { formatRetiredAdvice, retiredWords } from './retired.ts';

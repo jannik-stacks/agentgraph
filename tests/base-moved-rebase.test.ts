@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { syncIssue } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';

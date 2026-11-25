@@ -2,7 +2,8 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
-import { scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { isDeliveredTo } from '../src/run/events.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 
@@ -296,7 +297,11 @@ describe('triage', () => {
   it('refuses a label that starts a workflow', async () => {
     const where = world();
     where.label(1);
-    const marked = await run(where, Array(3).fill(turn({ kind: 'label', add: ['size/S', 'triage'] })), syncIssue(graph));
+    const marked = await run(
+      where,
+      Array(3).fill(turn({ kind: 'label', add: ['size/S', 'triage'] })),
+      syncIssue(graph)
+    );
     expect(marked.value[0]!.reason).toContain('label failed: only a human adds or removes triage');
     expect((await issues(where)).map(t => t.number)).toEqual([1]);
   });
@@ -417,7 +422,11 @@ describe('ordering', () => {
     const waiting = begin(graph.workflows.issue!, { id: 'issue-2', issue: 2, started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const question = 'Which implementation should I use?';
-    const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue({ ...graph, stacks: false }, 2, true));
+    const { value } = await run(
+      where,
+      [turn({ kind: 'ask', question })],
+      syncIssue({ ...graph, stacks: false }, 2, true)
+    );
     expect(value.map(r => [r.id, r.status, r.reason, r.checkout?.base])).toEqual([
       ['issue-2', 'waiting', question, 'main'],
     ]);
@@ -526,7 +535,11 @@ describe('dispatch', () => {
 
     await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(graph));
     expect((await runs(where)).find(r => r.id === child!.id)!.status).toBe('done');
-    const last = await run(where, [turn({ kind: 'comment', body: 'Sized S; agent:ready builds it.' })], syncIssue(graph));
+    const last = await run(
+      where,
+      [turn({ kind: 'comment', body: 'Sized S; agent:ready builds it.' })],
+      syncIssue(graph)
+    );
     expect(last.value.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
 
     const said = (await issue(where, 1)).events.flatMap(m => (m.comment && !m.trusted ? [m.comment.body] : []));
@@ -584,7 +597,11 @@ describe('dispatch', () => {
   it('refuses a tell where no run is live', async () => {
     const where = world();
     mention(where, '/agent tell the triage to stop');
-    const { value } = await run(where, Array(3).fill(turn({ kind: 'tell', issue: 1, text: ':stop' })), syncIssue(graph));
+    const { value } = await run(
+      where,
+      Array(3).fill(turn({ kind: 'tell', issue: 1, text: ':stop' })),
+      syncIssue(graph)
+    );
     expect(value[0]!.reason).toContain('no live run on #1 to tell');
   });
 
@@ -691,7 +708,11 @@ describe('dispatch', () => {
 
     const other = world();
     other.label(1);
-    const tried = await run(other, Array(3).fill(turn({ kind: 'run', workflow: 'triage', issue: 1 })), syncIssue(unbounded));
+    const tried = await run(
+      other,
+      Array(3).fill(turn({ kind: 'run', workflow: 'triage', issue: 1 })),
+      syncIssue(unbounded)
+    );
     expect(tried.value[0]!.reason).toContain('triage may not propose run');
     expect((await runs(other)).map(r => r.workflow)).toEqual(['triage']);
   });

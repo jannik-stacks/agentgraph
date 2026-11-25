@@ -119,7 +119,9 @@ export const dockerArgs = (
   '--pids-limit',
   size.pids,
   ...getMounts(c, mounts).flatMap(bind),
-  ...(cache && !sharedMounts.some(l => l.dst === sandboxPaths.cache) ? volume(cache, sandboxPaths.cache, false, true) : []),
+  ...(cache && !sharedMounts.some(l => l.dst === sandboxPaths.cache)
+    ? volume(cache, sandboxPaths.cache, false, true)
+    : []),
   ...sharedMounts.flatMap(l => volume(l.name, l.dst, true, c.readonly)),
   '--workdir',
   sandboxPaths.work,
@@ -129,7 +131,8 @@ export const dockerArgs = (
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'safe.directory',
     GIT_CONFIG_VALUE_0: '*',
-    ...(cache && (!c.readonly && sharedMounts.some(l => l.dst === sandboxPaths.cache) ? packageManagerCacheEnv : scratch)),
+    ...(cache &&
+      (!c.readonly && sharedMounts.some(l => l.dst === sandboxPaths.cache) ? packageManagerCacheEnv : scratch)),
     ...(c.network === 'proxy' &&
       network === 'egress' && {
         HTTPS_PROXY: egress,
