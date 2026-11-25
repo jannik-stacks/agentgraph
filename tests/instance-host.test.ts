@@ -7,7 +7,7 @@ import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
 import { folderTracker, writeIssueFile } from '../src/tracker.ts';
 
-import { instruct } from '../src/run/trigger.ts';
+import { runInstruction } from '../src/run/trigger.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import type { Instance } from '../src/instance.ts';
@@ -132,7 +132,7 @@ it('resumes a parked run through the engine services the host was given', async 
   );
   const host = makeInstanceHost({ data: where.data }, undefined, {
     instance: { tracker: where.tracker, owner: 'local' } as Instance,
-    drive: instruction => run(instruct(graph, instruction)),
+    drive: instruction => run(runInstruction(graph, instruction)),
   });
   const resumed = await callLocal(host, client => client.instruct({ kind: 'resume', parked: true }));
   expect(resumed.map(r => [r.id, r.status, r.retried])).toEqual([['retro-7', 'running', undefined]]);

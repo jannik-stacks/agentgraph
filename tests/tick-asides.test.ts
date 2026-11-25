@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { instruct, syncIssue } from '../src/run/trigger.ts';
+import { runInstruction, syncIssue } from '../src/run/trigger.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
@@ -505,7 +505,7 @@ describe('tick', () => {
     expect(specs).toHaveLength(4);
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
     const resumed = services(where, [[start('f'), reply({ kind: 'comment', body: 'For the example.' })]]);
-    await resumed.run(instruct(merging, { kind: 'resume', parked: true }));
+    await resumed.run(runInstruction(merging, { kind: 'resume', parked: true }));
     await resumed.run(syncIssue(merging, 7));
     expect(resumed.specs).toHaveLength(1);
     expect((await stored()).reason).toBeUndefined();

@@ -38,7 +38,7 @@ Runs also start through human or [agent dispatch](#dispatch), [retros](#retros) 
 
 `/agent` selects the first comment workflow. Unmarked comments supply context; pull request comments belong to their issue. Taken comments retain eyes reactions.
 
-A label starts its workflow once per issue; restart starts it again. One work run holds the issue. Removing its trigger label stops it. <!-- code: src/workflow.ts#isIssueTriggered --> <!-- code: src/run/trigger.ts#instruct --> <!-- code: src/workflow.ts#WorkflowFrontmatter --> <!-- code: src/run/trigger.ts#syncIssue -->
+A label starts its workflow once per issue; restart starts it again. One work run holds the issue. Removing its trigger label stops it. <!-- code: src/workflow.ts#isIssueTriggered --> <!-- code: src/run/trigger.ts#runInstruction --> <!-- code: src/workflow.ts#WorkflowFrontmatter --> <!-- code: src/run/trigger.ts#syncIssue -->
 
 ### Commands
 
@@ -75,7 +75,7 @@ Bots start nothing except engine-filed `XL` parts restarting triage. `milestone`
 
 ## Dispatch
 
-Human [`dispatch`](cli.md#verbs) needs an open, in-scope issue without live runs. Text becomes the request, recorded as [`spoken`](runs.md#the-trace). Agents granted `run` need `on: dispatch`. <!-- code: src/run/trigger.ts#instruct src/context.ts#formatRequest -->
+Human [`dispatch`](cli.md#verbs) needs an open, in-scope issue without live runs. Text becomes the request, recorded as [`spoken`](runs.md#the-trace). Agents granted `run` need `on: dispatch`. <!-- code: src/run/trigger.ts#runInstruction src/context.ts#formatRequest -->
 
 Optional `step` selects the starting step. Each try allows one `run` proposal. The parent waits until the child asks, awaits review, finishes or stops, then receives its outcome as an answer. <!-- code: src/run/start.ts#findUndispatchable src/run/start.ts#startProposedRun src/run/start.ts#formatSettled -->
 

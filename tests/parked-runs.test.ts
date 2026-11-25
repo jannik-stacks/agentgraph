@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 
-import { instruct, syncIssue } from '../src/run/trigger.ts';
+import { runInstruction, syncIssue } from '../src/run/trigger.ts';
 import { Tracker } from '../src/tracker.ts';
 import { isOnIssue } from '../src/graph.ts';
 import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
@@ -49,7 +49,7 @@ describe('resume', () => {
       };
       await run(Effect.flatMap(Store, store => store.put(original)));
       const resumed = await run(
-        instruct(graph, selection === 'id' ? { kind: 'resume', id: 'retro-7' } : { kind: 'resume', parked: true })
+        runInstruction(graph, selection === 'id' ? { kind: 'resume', id: 'retro-7' } : { kind: 'resume', parked: true })
       );
       expect(resumed).toHaveLength(1);
       expect(resumed[0]).toMatchObject({ id: 'retro-7', status: 'running', feedback: 'Keep the original feedback.' });
@@ -87,7 +87,7 @@ describe('resume', () => {
       expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual(['/agent']);
       expect(findStatus(where.tracker, 7)).toBe('done');
       const next = services(where, [[start('r'), reply()]]);
-      if (via === 'cli') await next.run(instruct(combined, { kind: 'resume', parked: true }));
+      if (via === 'cli') await next.run(runInstruction(combined, { kind: 'resume', parked: true }));
       else {
         where.human('/agent retry', new Date(Date.now() + 1).toISOString());
         await next.run(syncIssue(combined, 7));
@@ -117,11 +117,11 @@ describe('resume', () => {
       notRetried,
     ];
     await run(Effect.flatMap(Store, store => Effect.forEach(runs, r => store.put(r))));
-    expect((await run(instruct(graph, { kind: 'resume', parked: true }))).map(r => r.id)).toEqual([
+    expect((await run(runInstruction(graph, { kind: 'resume', parked: true }))).map(r => r.id)).toEqual([
       'retro-1',
       'retro-2',
     ]);
-    expect(await run(instruct(graph, { kind: 'resume', parked: true }))).toEqual([]);
+    expect(await run(runInstruction(graph, { kind: 'resume', parked: true }))).toEqual([]);
   });
 
   it('leaves a locked run to its current driver', async () => {
@@ -132,7 +132,7 @@ describe('resume', () => {
       Effect.gen(function* () {
         const store = yield* Store;
         yield* store.lock(before.id);
-        return yield* Effect.result(instruct(graph, { kind: 'resume', id: before.id }));
+        return yield* Effect.result(runInstruction(graph, { kind: 'resume', id: before.id }));
       }).pipe(Effect.scoped)
     );
     expect(result).toMatchObject({ _tag: 'Failure', failure: { _tag: 'StoreError' } });
@@ -147,7 +147,7 @@ describe('resume', () => {
     const { run } = services(world(), []);
     const before = id === 'question' ? asking(id, 'Which version?') : { ...parked(id), step: 'gone' };
     await run(Effect.flatMap(Store, store => store.put(before)));
-    await expect(run(instruct(graph, { kind: 'resume', id: id === 'missing' ? 'absent' : id }))).rejects.toThrow(
+    await expect(run(runInstruction(graph, { kind: 'resume', id: id === 'missing' ? 'absent' : id }))).rejects.toThrow(
       message
     );
     expect(await run(Effect.flatMap(Store, store => store.get(id)))).toEqual(before);

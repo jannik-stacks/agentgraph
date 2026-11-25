@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Result } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { instruct, scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
+import { runInstruction, scanIssuesAndRunningRuns, syncIssue } from '../src/run/trigger.ts';
 import type { Graph } from '../src/folder.ts';
 import { Store } from '../src/store.ts';
 import { transition } from '../src/workflow.ts';
@@ -414,19 +414,19 @@ describe('end checks', () => {
     const { run } = services(where, []);
     const startCommit = keep(where);
     await run(Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'done', step: 'merge', startCommit })));
-    const [after] = await run(instruct(h, { kind: 'check', checks: ['wipe', 'lines'], issue: 7 }));
+    const [after] = await run(runInstruction(h, { kind: 'check', checks: ['wipe', 'lines'], issue: 7 }));
     expect(after).toMatchObject({ status: 'done' });
     expect(after).not.toHaveProperty('owed');
     expect(results(where.data)).toEqual([
       expect.objectContaining({ check: 'wipe', pass: true, end: true, later: true }),
       expect.objectContaining({ check: 'lines', value: { n: 1 }, end: true, later: true }),
     ]);
-    await run(instruct(h, { kind: 'check', checks: ['wipe', 'lines'], issue: 7 }));
+    await run(runInstruction(h, { kind: 'check', checks: ['wipe', 'lines'], issue: 7 }));
     expect(results(where.data)).toHaveLength(2);
     const changed = { ...h, checks: { ...h.checks, lines: { ...h.checks.lines!, version: 'v2' } } };
-    await run(instruct(changed, { kind: 'check', checks: ['wipe', 'lines'], issue: 7 }));
+    await run(runInstruction(changed, { kind: 'check', checks: ['wipe', 'lines'], issue: 7 }));
     expect(results(where.data).map(r => r.check)).toEqual(['wipe', 'lines', 'lines']);
-    const refused = await run(Effect.result(instruct(h, { kind: 'check', checks: ['nope'] })));
+    const refused = await run(Effect.result(runInstruction(h, { kind: 'check', checks: ['nope'] })));
     expect(Result.isFailure(refused) && refused.failure.message).toBe('the graph has no check nope');
   });
 
@@ -444,7 +444,7 @@ describe('end checks', () => {
     const [hidden, live] = await run(Effect.flatMap(Store, s => Effect.all([s.get('run-7'), s.list()])));
     expect(hidden).toBeUndefined();
     expect(live.map(r => r.id)).not.toContain('run-7');
-    await run(instruct(h, { kind: 'check', checks: ['hello'] }));
+    await run(runInstruction(h, { kind: 'check', checks: ['hello'] }));
     expect(results(where.data)).toEqual([expect.objectContaining({ check: 'hello', value: { n: 1 }, later: true })]);
     expect((await run(Effect.flatMap(Store, s => s.getRecord('run-7'))))?.status).toBe('done');
   });
@@ -469,7 +469,7 @@ describe('end checks', () => {
         )
       )
     );
-    await run(instruct(h, { kind: 'check', checks: ['lines', 'files'] }));
+    await run(runInstruction(h, { kind: 'check', checks: ['lines', 'files'] }));
     expect(results(where.data)).toEqual([
       expect.objectContaining({ check: 'lines', pass: true, value: { n: expect.any(Number) } }),
       expect.objectContaining({ check: 'files', ...file }),
@@ -481,14 +481,14 @@ describe('end checks', () => {
     const h = ending({ lines: { ...measure('wc -l < $AGENTGRAPH_RUN_TRACE'), reads: 'traces' } });
     const { run } = services(where, []);
     await run(Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'done', step: 'merge' })));
-    await run(instruct(h, { kind: 'check', checks: ['lines'] }));
+    await run(runInstruction(h, { kind: 'check', checks: ['lines'] }));
     expect(results(where.data)).toEqual([
       expect.objectContaining({ check: 'lines', na: true, findings: 'the run has no trace' }),
     ]);
     const session = { resumed: false, ended: 'stop' as const, usd: 0 };
     await run(Effect.flatMap(Store, s => s.trace('run-7', { at: '2026-10-16T00:00:02.000Z', step: 'merge', session })));
     await run(
-      instruct({ ...h, checks: { lines: { ...h.checks.lines!, version: 'v2' } } }, { kind: 'check', checks: ['lines'] })
+      runInstruction({ ...h, checks: { lines: { ...h.checks.lines!, version: 'v2' } } }, { kind: 'check', checks: ['lines'] })
     );
     expect(results(where.data).at(-1)).toMatchObject({ check: 'lines', pass: true, value: { n: expect.any(Number) } });
   });

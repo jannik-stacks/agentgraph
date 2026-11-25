@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { ConfigProvider, Effect, identity, Layer, type Semaphore } from 'effect';
 import {
-  instruct,
+  runInstruction,
   issueDebounceMs,
   syncTracker,
   scanIssuesAndRunningRuns,
@@ -220,7 +220,7 @@ export const start = (
     const look = (fork?: Parameters<typeof syncIssue>[5]) => {
       const { drives } = one;
       const driven = one.instruction
-        ? instruct(graph, one.instruction, one.meta)
+        ? runInstruction(graph, one.instruction, one.meta)
         : one.poll && drives
           ? scanTrackerEvents(graph, drives.cursor, fork, drives.gates, drives.due).pipe(
               Effect.map(next => ((drives.cursor = next), []))

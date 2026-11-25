@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { instruct, syncIssue } from '../src/run/trigger.ts';
+import { runInstruction, syncIssue } from '../src/run/trigger.ts';
 import { folderTracker, Tracker } from '../src/tracker.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
@@ -67,7 +67,7 @@ describe('tick', () => {
                 return Effect.gen(function* () {
                   if (source === 'event') where.human('/agent:stop', '2026-10-16T00:00:05.000Z');
                   const incoming =
-                    source === 'cli' ? instruct(kit, { kind: 'say', issue: 7, text: ':stop' }) : syncIssue(kit, 7);
+                    source === 'cli' ? runInstruction(kit, { kind: 'say', issue: 7, text: ':stop' }) : syncIssue(kit, 7);
                   yield* incoming.pipe(
                     Effect.provideService(Tracker, f),
                     Effect.provideService(Store, store),
@@ -96,7 +96,7 @@ describe('tick', () => {
     const where = world();
     const meta = { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: null } } };
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
-    const [begun] = await run(instruct(small, { kind: 'dispatch', workflow: 'issue', issue: 7 }, meta));
+    const [begun] = await run(runInstruction(small, { kind: 'dispatch', workflow: 'issue', issue: 7 }, meta));
     expect(readTrace(where.data, begun!.id)[0]).toMatchObject({ saved: { meta } });
     const other = world();
     const direct = services(other, [[start('b'), reply({ kind: 'ask', question: 'Continue?' })]]);
@@ -152,7 +152,7 @@ describe('tick', () => {
     const where = world();
     const { run } = services(where, []);
     await expect(
-      run(instruct(small, { kind: 'dispatch', workflow: 'issue', issue: 7 }, { bench: undefined } as never))
+      run(runInstruction(small, { kind: 'dispatch', workflow: 'issue', issue: 7 }, { bench: undefined } as never))
     ).rejects.toThrow();
     expect(await run(Effect.flatMap(Store, store => store.list()))).toEqual([]);
   });
@@ -444,7 +444,7 @@ describe('tick', () => {
               Stream.tap(event => {
                 if (event.type !== 'start' || sent) return Effect.void;
                 sent = true;
-                return instruct(kit, { kind: 'say', issue: 8, text: ':stop' }).pipe(
+                return runInstruction(kit, { kind: 'say', issue: 8, text: ':stop' }).pipe(
                   Effect.provideService(Tracker, f),
                   Effect.provideService(Store, store),
                   Effect.provideService(Sandbox, sandbox),

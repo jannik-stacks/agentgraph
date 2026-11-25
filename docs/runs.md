@@ -114,7 +114,7 @@ Run and result `meta` holds public JSON keyed by owner. Owners decode schemas. I
 
 Limits are 8 KiB per owner, 32 KiB total and 32 containers deep. Invalid or oversized JSON fails. Studio and traces expose metadata. Validation does not detect secrets; owner names grant no permissions. <!-- code: src/meta.ts#PluginMetadata src/meta.ts#getRunOrigin src/store.ts#fileStore -->
 
-`start({ graph, issue, data, meta })` and `instruct(graph, instruction, meta)` attach metadata before saving. Only accepted inputs update continuation. <!-- code: src/main.ts#start src/run/trigger.ts#instruct src/run/trigger.ts#syncIssue src/meta.ts#makeContinuedMeta -->
+`start({ graph, issue, data, meta })` and `instruct(graph, instruction, meta)` attach metadata before saving. Only accepted inputs update continuation. <!-- code: src/main.ts#start src/run/trigger.ts#runInstruction src/run/trigger.ts#syncIssue src/meta.ts#makeContinuedMeta -->
 
 ## Run labels
 

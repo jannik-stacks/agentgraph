@@ -128,7 +128,7 @@ export type Instruction =
   | { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number }
   | ({ kind: 'resume' } & (Pick<Run, 'id'> | { parked: true }));
 
-export const instruct = (
+export const runInstruction = (
   graph: Graph,
   instruction: Instruction,
   meta?: Run['meta']
