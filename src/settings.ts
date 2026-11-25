@@ -1,7 +1,7 @@
 import { Effect, Schema } from 'effect';
 import { GraphSettings, type Graph } from './folder.ts';
 import type { Workflow } from './workflow.ts';
-import { Count } from './event.ts';
+import { PositiveInt } from './event.ts';
 
 export const InstanceFile = Schema.Struct({
   checkout: Schema.String,
@@ -18,7 +18,7 @@ export const InstanceFile = Schema.Struct({
   readonly: Schema.optionalKey(Schema.Boolean),
   exported: Schema.mutableKey(Schema.Record(Schema.String, Schema.String)),
   image: GraphSettings.fields.image,
-  limits: Schema.optionalKey(Schema.Struct({ parallel: Count })),
+  limits: Schema.optionalKey(Schema.Struct({ parallel: PositiveInt })),
 });
 
 export const getSettings = (

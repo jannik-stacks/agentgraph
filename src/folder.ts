@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import { Data, Effect, Result, Schema } from 'effect';
 import { parse } from 'yaml';
-import { Count, issueStatuses, labelPrefix, limitLabels, type Event, type Issue, type IssueStatus } from './event.ts';
+import { PositiveInt, issueStatuses, labelPrefix, limitLabels, type Event, type Issue, type IssueStatus } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { readPlugins } from './plugin.ts';
 import { formatRetiredAdvice, retiredWords } from './retired.ts';
@@ -28,8 +28,8 @@ const Limits = Schema.Struct({
   ...CommandLimits.fields,
   minutes: Positive.pipe(Schema.withDecodingDefaultType(Effect.succeed(30))),
   usdPerRun: Positive.pipe(Schema.withDecodingDefaultType(Effect.succeed(10))),
-  parallel: Count.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
-  sessions: Count.pipe(Schema.withDecodingDefaultType(Effect.succeed(4))),
+  parallel: PositiveInt.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
+  sessions: PositiveInt.pipe(Schema.withDecodingDefaultType(Effect.succeed(4))),
   max: Schema.optionalKey(
     Schema.Struct({ minutes: Schema.optionalKey(Positive), usdPerRun: Schema.optionalKey(Positive) }).pipe(
       Schema.encodeKeys({ usdPerRun: 'usd-per-run' })

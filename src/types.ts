@@ -1,5 +1,5 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
-import { Applied, Count, Event, type Issue } from './event.ts';
+import { Applied, PositiveInt, Event, type Issue } from './event.ts';
 import { PluginMetadata } from './meta.ts';
 import { ProposalKind, Proposal } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
@@ -29,7 +29,7 @@ export const Check = Schema.Struct({
   each: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())),
   run: Schema.optionalKey(Schema.String),
   agent: Schema.optionalKey(Schema.String),
-  max: Schema.optionalKey(Count),
+  max: Schema.optionalKey(PositiveInt),
 });
 export type Check = typeof Check.Type;
 
@@ -111,10 +111,10 @@ const RunFields = {
   restarted: Flag,
   retried: Flag,
   seen: Text,
-  said: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ issue: Count, under: Text })))),
-  eyes: Schema.optionalKey(Schema.Struct({ issue: Count, undo: Proposal.members[1] })),
+  said: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, under: Text })))),
+  eyes: Schema.optionalKey(Schema.Struct({ issue: PositiveInt, undo: Proposal.members[1] })),
   base: Schema.optionalKey(
-    Schema.Struct({ pull: Count, branch: Schema.String, sha: Schema.String, from: Text, tip: Text })
+    Schema.Struct({ pull: PositiveInt, branch: Schema.String, sha: Schema.String, from: Text, tip: Text })
   ),
   onto: Schema.optionalKey(Schema.Struct({ sha: Schema.String, merge: Flag })),
   moved: Schema.optionalKey(Schema.Struct({ from: Schema.String, onto: Schema.String })),
@@ -138,12 +138,12 @@ const RunFields = {
   ended: Text,
 };
 
-export const Run = Schema.Struct({ ...RunFields, issue: Count });
+export const Run = Schema.Struct({ ...RunFields, issue: PositiveInt });
 export type Run = Types.Mutable<typeof Run.Type>;
 
 export const Verdict = Schema.Struct({
   run: Schema.String,
-  issue: Schema.optional(Count),
+  issue: Schema.optional(PositiveInt),
   at: Schema.String,
   pass: Schema.Boolean,
   empty: Schema.Boolean,
@@ -152,7 +152,7 @@ export const Verdict = Schema.Struct({
   failed: Tally,
 });
 
-export const RunRecord = Schema.Struct({ ...RunFields, issue: Schema.optionalKey(Count) });
+export const RunRecord = Schema.Struct({ ...RunFields, issue: Schema.optionalKey(PositiveInt) });
 export type RunRecord = Types.Mutable<typeof RunRecord.Type>;
 
 export const CommandLimits = Schema.Struct({
@@ -295,7 +295,7 @@ export const Trace = Schema.Union([
     prompt: SessionSpec,
     key: Text,
     item: Text,
-    aside: Schema.optionalKey(Schema.Struct({ issue: Schema.optionalKey(Count), comment: Text, review: Flag })),
+    aside: Schema.optionalKey(Schema.Struct({ issue: Schema.optionalKey(PositiveInt), comment: Text, review: Flag })),
   }),
   Schema.Struct({ ...Line, event: SessionEvent, key: Text }),
   Schema.Struct({

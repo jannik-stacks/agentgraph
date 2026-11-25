@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { Schema, SchemaIssue } from 'effect';
 import { parse } from 'yaml';
-import { Count, labelPrefix, limitLabels, type Event, type Issue } from './event.ts';
+import { PositiveInt, labelPrefix, limitLabels, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
 
@@ -62,11 +62,11 @@ const StepFile = Schema.Struct({
   conflict: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())),
   skill: Schema.optionalKey(Schema.String),
   checks: Schema.optionalKey(Names),
-  tries: Schema.optionalKey(Count),
+  tries: Schema.optionalKey(PositiveInt),
   carry: Schema.optionalKey(Schema.Boolean),
   back: Schema.optionalKey(Schema.String),
   until: Schema.optionalKey(Schema.String),
-  rounds: Schema.optionalKey(Count),
+  rounds: Schema.optionalKey(PositiveInt),
   each: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())),
   limits: Schema.optionalKey(CommandLimits),
 });

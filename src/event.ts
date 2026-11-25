@@ -1,7 +1,7 @@
 import { Schema, type Types } from 'effect';
 import { Proposal } from './proposal.ts';
 
-export const Count = Schema.Int.check(Schema.isGreaterThan(0));
+export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
 export const issueStatuses = ['working', 'needs-review', 'needs-answer', 'done', 'stopped'] as const;
 export type IssueStatus = (typeof issueStatuses)[number];
@@ -12,17 +12,17 @@ export const limitLabels = { 'usd-per-run': 'usdPerRun', minutes: 'minutes' } as
 const Text = Schema.optionalKey(Schema.String);
 
 export const Issue = Schema.Struct({
-  number: Count,
+  number: PositiveInt,
   title: Schema.String,
   body: Schema.String,
   state: Schema.Literals(['open', 'closed', 'merged']),
   labels: Schema.mutable(Schema.Array(Schema.String)),
   milestone: Text,
   author: Schema.String,
-  parent: Schema.optionalKey(Count),
+  parent: Schema.optionalKey(PositiveInt),
   withheld: Schema.optionalKey(Schema.Literal(true)),
-  stacksOn: Schema.optionalKey(Count),
-  dependsOn: Schema.optionalKey(Schema.mutable(Schema.Array(Count))),
+  stacksOn: Schema.optionalKey(PositiveInt),
+  dependsOn: Schema.optionalKey(Schema.mutable(Schema.Array(PositiveInt))),
   pull: Schema.optionalKey(
     Schema.Struct({ branch: Schema.String, base: Schema.String, head: Schema.String, baseSha: Text })
   ),
@@ -38,7 +38,7 @@ export const Comment = Schema.Struct({
   edited: Text,
   agentRequest: Schema.optionalKey(Schema.Struct({ command: Text, text: Schema.String })),
   path: Text,
-  line: Schema.optionalKey(Count),
+  line: Schema.optionalKey(PositiveInt),
   under: Text,
 });
 export type Comment = Types.Mutable<typeof Comment.Type>;
@@ -46,7 +46,7 @@ export type Comment = Types.Mutable<typeof Comment.Type>;
 export const Event = Schema.Struct({
   source: Schema.optionalKey(Schema.Literal('cli')),
   id: Schema.String,
-  issue: Count,
+  issue: PositiveInt,
   kind: Schema.Literals([
     'comment',
     'approved',
