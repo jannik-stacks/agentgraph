@@ -10,7 +10,7 @@ import { makeTestGraph, reply, result, start, stop } from './fixtures.ts';
 import { git, tmp } from './kit.ts';
 import { fresh, readChecks, removeAfter, services, world } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/drive.ts';
 
 const measureChecks = async (sessions: number, judged = false) => {
   const root = tmp('check-gate');
@@ -160,7 +160,7 @@ it('caps checks across runs and repositories without changing results or deadloc
     [start('implementor'), reply({ kind: 'comment', body: 'Checked.' })],
     [result({ pass: true }), stop],
   ]);
-  const ended = await run(runWorkflow(graph.workflows.issue!, { ...fresh(), step: 'implement' }, graph));
+  const ended = await run(runSteps(graph.workflows.issue!, { ...fresh(), step: 'implement' }, graph));
   expect(ended).toMatchObject({ status: 'done' });
   expect(specs.map(spec => spec.agent)).toEqual(['implementor', 'reviewer']);
   expect(

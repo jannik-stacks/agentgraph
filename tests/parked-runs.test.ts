@@ -11,7 +11,7 @@ import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { makeTestGraph, reply, start } from './fixtures.ts';
 import { bodies, services, settleLongAgo, world } from './world.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/drive.ts';
 import { findStatus, issuePath } from './kit.ts';
 import { type Run } from '../src/types.ts';
 
@@ -56,7 +56,7 @@ describe('resume', () => {
       expect(resumed[0]!.reason).toBeUndefined();
       expect(resumed[0]!.retried).toBeUndefined();
       const back = resumed.filter(isOnIssue)[0]!;
-      expect((await run(runWorkflow(flow, back, graph))).status).toBe('done');
+      expect((await run(runSteps(flow, back, graph))).status).toBe('done');
       expect(specs).toHaveLength(1);
       expect(specs[0]!.resume).toEqual(original.sessions.implement);
       expect(marks).toEqual([]);
@@ -74,7 +74,7 @@ describe('resume', () => {
       const parentFlow = { ...flow, name: 'issue', on: { issue_comment: {} } };
       const combined = { ...graph, workflows: { ...graph.workflows, issue: parentFlow } };
       await services(where, [[start('i'), reply()]]).run(
-        runWorkflow(
+        runSteps(
           parentFlow,
           begin(parentFlow, { id: 'issue-7', issue: 7, started: '2026-10-16T00:00:00.000Z' }),
           combined
@@ -82,7 +82,7 @@ describe('resume', () => {
       );
       await run(settleLongAgo('issue-7'));
       const { waiting: _waiting, ...working } = parked('retro-7');
-      const paused = await run(runWorkflow(flow, { ...working, status: 'running' }, combined));
+      const paused = await run(runSteps(flow, { ...working, status: 'running' }, combined));
       expect(paused.waiting).toMatchObject({ on: 'engine' });
       expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual(['/agent']);
       expect(findStatus(where.tracker, 7)).toBe('done');

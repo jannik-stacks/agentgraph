@@ -68,7 +68,7 @@ const formatClosedAttempt = (
 
 const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 
-export const runWorkflow = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run, StoreError, Services> =>
+export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run, StoreError, Services> =>
   Effect.gen(function* () {
     const store = yield* Store;
     const tracker = yield* Tracker;

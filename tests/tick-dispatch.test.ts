@@ -27,7 +27,7 @@ import {
   pullRequest,
   settleLongAgo,
 } from './world.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/drive.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
 import { type Run, type SessionSpec } from '../src/types.ts';
@@ -82,7 +82,7 @@ describe('tick', () => {
       })
     ).pipe(Layer.provide(Layer.mergeAll(base, turns)));
     const done = await Effect.runPromise(
-      runWorkflow(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), kit).pipe(
+      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), kit).pipe(
         Effect.provide(Layer.mergeAll(base, session))
       )
     );
@@ -281,7 +281,7 @@ describe('tick', () => {
     const kept = 'refs/agentgraph/runs/run-7';
     const [asked, , saved] = await run(
       Effect.gen(function* () {
-        const asked = yield* runWorkflow(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small);
+        const asked = yield* runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small);
         const saved = git(where.origin, 'show', `${kept}:hello.txt`);
         return [
           asked,
@@ -322,7 +322,7 @@ describe('tick', () => {
       reason: 'Search issues?',
     };
     await run(Effect.flatMap(Store, s => s.put(before)));
-    await run(runWorkflow(router, begin(router, { id: 'router-7', issue: 7, started: fresh().started }), kit));
+    await run(runSteps(router, begin(router, { id: 'router-7', issue: 7, started: fresh().started }), kit));
     await run(settleLongAgo('router-7'));
     expect(readTrace(where.data, 'run-7').flatMap(t => ('told' in t ? [t.told] : []))).toEqual([
       { text, by: 'router-7' },
@@ -363,7 +363,7 @@ describe('tick', () => {
         : []),
     ]);
     const parked = await first.run(
-      runWorkflow(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), kit)
+      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), kit)
     );
     const seed = join(where.root, 'seed');
     git(seed, 'fetch', '-q', where.origin, 'agentgraph/7');
@@ -398,7 +398,7 @@ describe('tick', () => {
     ]);
     const [done, issue] = await run(
       Effect.gen(function* () {
-        const asked = yield* runWorkflow(
+        const asked = yield* runSteps(
           flow,
           { ...begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), said: [{ issue: 7 }] },
           small

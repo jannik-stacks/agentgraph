@@ -52,7 +52,7 @@ import { runLaterChecks } from './evaluate.ts';
 import { isParked, writeEyes, writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
 import { findUndispatchable, startProposedRun, formatSettled, makeRunId, startRun } from './start.ts';
 import { runAside, runFollow, runCatchUp } from './follow.ts';
-import { runWorkflow } from './drive.ts';
+import { runSteps } from './drive.ts';
 import {
   type Outcome,
   type Run,
@@ -734,7 +734,7 @@ export const syncIssue = (
         ),
         []
       );
-    const drive = (r: Run) => runWorkflow(graph.workflows[r.workflow]!, r, graph);
+    const drive = (r: Run) => runSteps(graph.workflows[r.workflow]!, r, graph);
     const driven = fork
       ? yield* forkAll(running, drive)
       : yield* Effect.forEach(running, r => drive(r).pipe(Effect.catch(logged(r))), {

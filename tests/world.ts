@@ -13,7 +13,7 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, result, seeded, start } from './fixtures.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/drive.ts';
 import { appendIssueAt, issuePath, writeIssueAt } from './kit.ts';
 import {
   type CheckEntry,
@@ -145,7 +145,7 @@ export const bodies = (t: { events: Event[] }) => t.events.flatMap(m => (m.comme
 export const driveStored = (flow: typeof w, r: Run, h: Graph) =>
   Effect.andThen(
     Effect.flatMap(Store, s => s.put(r)),
-    runWorkflow(flow, r, h)
+    runSteps(flow, r, h)
   );
 
 export const settleLongAgo = (id: string) =>

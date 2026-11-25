@@ -57,7 +57,7 @@ A label starts its workflow once per issue; restart starts it again. One work ru
 
 [`commands`](reference.md#settingsyaml) gates trusted users, including CLI comments and router `tell`. Unknown, disabled or unauthorized commands do nothing, with reasons. <!-- code: src/workflow.ts#pickCommandTarget src/workflow.ts#CommandSettings -->
 
-Commands prefer work over routers. Restart retains answers and branch, except closed unmerged pull requests get suffixed branches. `stop`, `cancel`, `restart` are reserved names. <!-- code: src/workflow.ts#pickCommandTarget src/workflow.ts#commandVerbs src/tracker.ts#makeCommentWithAgentRequest --> <!-- code: src/run/drive.ts#runWorkflow src/run/events.ts#readEarlierBranch src/run/attempt.ts#pickTryOutcome --> <!-- code: src/run/trigger.ts#syncIssue src/workflow.ts#compileWorkflow src/workflow.ts#commandVerbs src/folder.ts#compile -->
+Commands prefer work over routers. Restart retains answers and branch, except closed unmerged pull requests get suffixed branches. `stop`, `cancel`, `restart` are reserved names. <!-- code: src/workflow.ts#pickCommandTarget src/workflow.ts#commandVerbs src/tracker.ts#makeCommentWithAgentRequest --> <!-- code: src/run/drive.ts#runSteps src/run/events.ts#readEarlierBranch src/run/attempt.ts#pickTryOutcome --> <!-- code: src/run/trigger.ts#syncIssue src/workflow.ts#compileWorkflow src/workflow.ts#commandVerbs src/folder.ts#compile -->
 
 An answer-only request needs no code change. Otherwise, a first session granted `push` fails if it changes nothing. <!-- code: src/context.ts#formatRequest src/run/attempt.ts#pickTryOutcome --> <!-- code: src/workflow.ts#getEventOutcome -->
 
@@ -107,9 +107,9 @@ Runs wait at human steps, on `ask` or after exhausting `tries` or `rounds`. Ques
 
 `agent:usd-per-run:<n>` and `agent:minutes:<n>` apply when their last label event came from a trusted person. Duplicate limits, values that are not numbers above 0, or values above `limits.max` make the run wait with a reason. Values are never clamped. <!-- code: src/folder.ts#parseIssueLimits src/workflow.ts#findTrustedLabel src/run/check.ts#runStepChecks -->
 
-The engine reads labels before setup and every try. End checks, asides, follows and catch-ups use recorded `limits`. `minutes` limits each command. <!-- code: src/run/drive.ts#runWorkflow src/folder.ts#makeRunGraph -->
+The engine reads labels before setup and every try. End checks, asides, follows and catch-ups use recorded `limits`. `minutes` limits each command. <!-- code: src/run/drive.ts#runSteps src/folder.ts#makeRunGraph -->
 
-Session and check costs count toward `usd-per-run`. Reaching it or timing out makes the run wait with instructions. <!-- code: src/run/settle.ts#readRunSpend src/trace.ts#getRunSpend src/run/drive.ts#runWorkflow --> <!-- code: src/folder.ts#formatLimitRaise src/context.ts#proposeQuestion -->
+Session and check costs count toward `usd-per-run`. Reaching it or timing out makes the run wait with instructions. <!-- code: src/run/settle.ts#readRunSpend src/trace.ts#getRunSpend src/run/drive.ts#runSteps --> <!-- code: src/folder.ts#formatLimitRaise src/context.ts#proposeQuestion -->
 
 Trusted limit-label changes or `/agent` resume the run with spend, sessions and feedback retained. Limits are checked before sessions; timeouts require higher `minutes`. Retros and conflict follows stop instead. Add a label to change a limit; repository label renames produce no issue events. <!-- code: src/workflow.ts#getEventOutcome src/workflow.ts#transition -->
 
@@ -135,7 +135,7 @@ Runs at human waits and done runs with open pull requests follow and check. Scri
 
 The base's gains include commits, the diff, issues and pull requests named as `#N` in merged commits, and issues those pull requests close. Judges receive these with the change's diff; scripts get the old base as `AGENTGRAPH_FROM`. Return feedback includes the gains. The followed range stays until checks decide, so each base head is checked once. <!-- code: src/run/follow.ts#readBaseGain src/run/checkout.ts#findFanOutItems -->
 
-On conflict, `back` supplies a checkout with conflict markers; leftover markers fail the try. A named `on: conflict` workflow handles them quietly. `ask` or a second conflict at the same base requests a manual update. <!-- code: src/run/follow.ts#moveCheckoutOnto src/run/drive.ts#runWorkflow -->
+On conflict, `back` supplies a checkout with conflict markers; leftover markers fail the try. A named `on: conflict` workflow handles them quietly. `ask` or a second conflict at the same base requests a manual update. <!-- code: src/run/follow.ts#moveCheckoutOnto src/run/drive.ts#runSteps -->
 
 Catch-up errors retry after the base, branch or graph changes. Refused stacked follows retry three times, then await a branch tip change. Parked runs and older restarts never catch up. <!-- code: src/run/follow.ts#runCatchUp src/workflow.ts#isQuiet -->
 
@@ -163,7 +163,7 @@ Status headers move from the issue to its pull request and track status changes,
 
 Loops poll; folder edits trigger scans. Background drives run oldest first under run locks. Interrupted runs resume on the next drive. `agi start` and `loop --once` run in the foreground. See [loop controls](local.md#starting-and-stopping-a-loop). <!-- code: bin/run.ts#serve src/main.ts#start src/run/trigger.ts#scanTrackerEvents --> <!-- code: src/run/trigger.ts#scanTrackerEvents src/run/trigger.ts#scanIssuesAndRunningRuns --> <!-- code: src/run/trigger.ts#syncTracker src/run/trigger.ts#makeDrivePool src/main.ts#start --> <!-- code: src/run/trigger.ts#syncTracker -->
 
-Engine errors retry once, then park visibly; missing images park immediately. Rejected credentials stop. Replies or `resume --parked` retry, including quiet runs. <!-- code: src/run/drive.ts#runWorkflow src/run/attempt.ts#runAttempt src/main.ts#start --> <!-- code: src/run/drive.ts#runWorkflow src/context.ts#proposeQuestion -->
+Engine errors retry once, then park visibly; missing images park immediately. Rejected credentials stop. Replies or `resume --parked` retry, including quiet runs. <!-- code: src/run/drive.ts#runSteps src/run/attempt.ts#runAttempt src/main.ts#start --> <!-- code: src/run/drive.ts#runSteps src/context.ts#proposeQuestion -->
 
 ## Retros
 

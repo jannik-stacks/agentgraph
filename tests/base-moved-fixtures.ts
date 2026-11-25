@@ -5,7 +5,7 @@ import type { Step } from '../src/workflow.ts';
 import { reply, start, wrote } from './fixtures.ts';
 import { git } from './kit.ts';
 import { graph, w, world, push, pull, judged, services, readTrace, fresh } from './world.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/drive.ts';
 
 export const parked = async () => {
   const where = world();
@@ -15,7 +15,7 @@ export const parked = async () => {
     judged,
     [start('r1'), reply({ kind: 'comment', body: 'Looks right.' })],
   ]);
-  expect(await first.run(runWorkflow(w, fresh(), graph))).toMatchObject({
+  expect(await first.run(runSteps(w, fresh(), graph))).toMatchObject({
     step: 'merge',
     status: 'waiting',
     graph: 'fixture',

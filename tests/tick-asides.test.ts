@@ -14,7 +14,7 @@ import { replaySession } from './doubles/session.ts';
 import { reply, start, wrote } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 import { world, push, pull, services, readTrace, reactions, bodies, fresh, say, comment } from './world.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/drive.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
 import { type Agent, type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
@@ -61,7 +61,7 @@ describe('tick', () => {
     const flow = merging.workflows.issue;
     const { specs, run } = services(where, []);
     const start = { ...begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), step: 'merge' };
-    const parked = await run(runWorkflow(flow, start, merging));
+    const parked = await run(runSteps(flow, start, merging));
     expect(parked).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(parked.reason).toMatch(/^No pull request is open for branch /);
     expect(specs).toHaveLength(0);
@@ -94,7 +94,7 @@ describe('tick', () => {
     );
     const layer = Layer.mergeAll(failing, fileStore(where.data), hostSandbox(where.origin), recording);
     const begun = begin(flow, { id: 'run-7', issue: 7, started: fresh().started });
-    const parked = await Effect.runPromise(runWorkflow(flow, begun, small).pipe(Effect.provide(layer)));
+    const parked = await Effect.runPromise(runSteps(flow, begun, small).pipe(Effect.provide(layer)));
     const issue = await Effect.runPromise(Effect.flatMap(Tracker, f => f.issue(7)).pipe(Effect.provide(layer)));
     expect(specs.map(s => s.resume?.id)).toEqual([undefined, 'a']);
     expect(parked).toMatchObject({ step: 'implement', status: 'waiting', retried: true });

@@ -30,7 +30,7 @@ import {
   driveStored,
   fresh,
 } from './world.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/drive.ts';
 import { readEngineVersion } from '../src/git.ts';
 import { writeStatus } from '../src/run/settle.ts';
 import { type Checkout, type SandboxCommand, type Run, type SessionEvent } from '../src/types.ts';
@@ -73,7 +73,7 @@ describe('drive', () => {
       replaySession([[start('a'), wrote('pending.txt', 'keep me\n'), reply({ kind: 'ask', question: 'Continue?' })]])
     );
     const exit = await Effect.runPromiseExit(
-      runWorkflow(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small).pipe(
+      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small).pipe(
         Effect.provide(layer)
       )
     );
@@ -90,7 +90,7 @@ describe('drive', () => {
         replaySession([[start('b'), reply({ kind: 'ask', question: 'Other run' })]])
       );
       await Effect.runPromise(
-        runWorkflow(flow, begin(flow, { id: 'other', issue: 7, started: fresh().started }), small).pipe(
+        runSteps(flow, begin(flow, { id: 'other', issue: 7, started: fresh().started }), small).pipe(
           Effect.provide(restarted)
         )
       );
@@ -130,7 +130,7 @@ describe('drive', () => {
     ).pipe(Layer.provide(dockerSandbox({ data: where.data, origin: where.origin, cache: '' })));
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, replaySession([]));
     const done = await Effect.runPromise(
-      runWorkflow(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small).pipe(
+      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small).pipe(
         Effect.provide(layer)
       )
     );
@@ -170,7 +170,7 @@ describe('drive', () => {
       await Effect.runPromise(
         Effect.gen(function* () {
           const fiber = yield* Effect.forkChild(
-            runWorkflow(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small)
+            runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small)
           );
           yield* Effect.gen(function* () {
             while (!existsSync(childFile)) yield* Effect.sleep('10 millis');
@@ -208,7 +208,7 @@ describe('drive', () => {
     writeFileSync(join(where.data, '.locks', 'run-7.lock'), kind === 'empty' ? '' : `${process.pid}:other`);
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     try {
-      await expect(run(runWorkflow(w, fresh(), graph))).rejects.toThrow();
+      await expect(run(runSteps(w, fresh(), graph))).rejects.toThrow();
       expect(specs).toEqual([]);
     } finally {
       if (previous === undefined) delete process.env.AGENTGRAPH_STATE;
@@ -222,7 +222,7 @@ describe('drive', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]], undefined, () => {
       writeFileSync(lock, 'replacement');
     });
-    await run(runWorkflow(w, fresh(), graph));
+    await run(runSteps(w, fresh(), graph));
     expect(readFileSync(lock, 'utf8')).toBe('replacement');
   });
 
@@ -245,7 +245,7 @@ describe('drive', () => {
     const fields: unknown[] = [];
     const asked = await run(
       Effect.flatMap(Tracker, f =>
-        runWorkflow(w, fresh(), { ...graph, dir }).pipe(
+        runSteps(w, fresh(), { ...graph, dir }).pipe(
           Effect.provideService(Tracker, { ...f, writeField: (...args) => Effect.sync(() => void fields.push(args)) })
         )
       )
@@ -276,7 +276,7 @@ describe('drive', () => {
       replaySession([[start('a'), reply({ kind: 'ask', question: 'Continue?' })]])
     );
     const asked = await Effect.runPromise(
-      runWorkflow(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), { ...small, agents }).pipe(
+      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), { ...small, agents }).pipe(
         Effect.provide(layer)
       )
     ).finally(docker.restore);
@@ -298,7 +298,7 @@ describe('drive', () => {
     const where = world();
     const ask = [start('a'), reply({ kind: 'ask', question: 'Continue?' })];
     const { run } = services(where, [ask, ask]);
-    const asked = await run(runWorkflow(w, fresh(), graph));
+    const asked = await run(runSteps(w, fresh(), graph));
     const resumed = await run(driveStored(w, { ...asked, status: 'running', versions: { engine: 'earlier' } }, graph));
     expect([asked.versions, resumed.versions]).toEqual([
       { engine: expect.stringMatching(/\S/), ...(process.env.AGENTGRAPH_CONFIG && { config: expect.any(String) }) },
@@ -311,7 +311,7 @@ describe('drive', () => {
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const advanced: Run = { ...fresh(), step: 'review', status: 'waiting', reason: 'Ready?' };
     await run(Effect.flatMap(Store, s => s.put(advanced)));
-    const driven = await run(runWorkflow(w, fresh(), graph));
+    const driven = await run(runSteps(w, fresh(), graph));
     expect(driven).toMatchObject({ step: 'review', status: 'waiting', reason: 'Ready?' });
     expect(specs).toEqual([]);
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'review', reason: 'Ready?' });
@@ -343,7 +343,7 @@ describe('drive', () => {
       judged,
     ]);
     const { specs, run } = services(where, turns);
-    const ended = await run(runWorkflow(flow, { ...fresh(), step: 'implement' }, small));
+    const ended = await run(runSteps(flow, { ...fresh(), step: 'implement' }, small));
     expect(ended).toMatchObject({ status: 'done' });
     expect(specs.filter(s => s.check === 'claims').map(s => s.prompt)).toEqual(
       Array.from({ length: attempts }, () => expect.stringContaining('generated.txt'))
@@ -370,7 +370,7 @@ describe('drive', () => {
       [start('r4'), reply({ kind: 'comment', body: 'Ready to merge.' })],
     ]);
 
-    const asked = await run(runWorkflow(w, fresh(), graph));
+    const asked = await run(runSteps(w, fresh(), graph));
     expect(asked).toMatchObject({ step: 'review', status: 'waiting', reason: 'still not right' });
     expect(asked.rounds).toEqual({ review: 2 });
     expect(asked.sessions.implement).toMatchObject({ id: 'i1', home: '/homes/i1', seen: { at: expect.any(String) } });
@@ -492,7 +492,7 @@ describe('drive', () => {
       judged,
       [start('r1'), reply({ kind: 'comment', body: 'Ready to merge.' })],
     ]);
-    const waiting = await run(runWorkflow(w, fresh(), kinds));
+    const waiting = await run(runSteps(w, fresh(), kinds));
     expect(waiting).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(specs.map(s => s.resume?.id)).toEqual([
       undefined,
@@ -531,7 +531,7 @@ describe('drive', () => {
       agents: { ...graph.agents, reviewer: { ...graph.agents.reviewer!, session: 'same' as const } },
     };
     const done = await run(
-      runWorkflow(fan, begin(fan, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), same)
+      runSteps(fan, begin(fan, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), same)
     );
     expect(done.status).toBe('done');
     expect(specs.map(s => s.resume?.id)).toEqual([undefined, 'r']);
@@ -548,7 +548,7 @@ describe('drive', () => {
       judged,
       [start('r1'), reply({ kind: 'back', why: 'say hello world' })],
     ]);
-    await run(runWorkflow(w, fresh(), graph));
+    await run(runSteps(w, fresh(), graph));
     const at = (step: string, session?: string) => ({ run: 'run-7', step, ...(session && { session }) });
     const landed = (step: string, session: string) => ({ ...at(step, session), operation: expect.any(String) });
     expect(marks).toEqual([
@@ -581,7 +581,7 @@ describe('drive', () => {
       [start('s1'), reply()],
       [start('d1'), reply()],
     ]);
-    const done = await run(runWorkflow(flow, begin(flow, fresh()), configured));
+    const done = await run(runSteps(flow, begin(flow, fresh()), configured));
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(specs.map(s => s.limits)).toEqual([
       expect.objectContaining({ memory: '8g', cpus: 2 }),
@@ -605,7 +605,7 @@ describe('drive', () => {
       [start('s1'), { type: 'end', final: table + '\n\n```agentgraph\n[]\n```', ended: 'stop', exit: 0 }],
       [start('d1'), reply()],
     ]);
-    const done = await run(runWorkflow(flow, begin(flow, fresh()), graph));
+    const done = await run(runSteps(flow, begin(flow, fresh()), graph));
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(specs[1]!.prompt.includes(table)).toBe(carry === true);
     expect(specs[1]!.prompt.includes(`## What the screenshots step reported\n\n${table}`)).toBe(carry === true);
@@ -624,7 +624,7 @@ describe('drive', () => {
       [start('r1'), reply({ kind: 'comment', body: 'Looks right.' })],
       [start('d1'), reply({ ...pull, title: 'feat: greet', body: 'Adds `hello.txt`.' })],
     ]);
-    expect(await run(runWorkflow(describing, fresh(), graph))).toMatchObject({ step: 'merge', status: 'waiting' });
+    expect(await run(runSteps(describing, fresh(), graph))).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(await run(Effect.flatMap(Tracker, f => f.issue(8)))).toMatchObject({
       title: 'feat: greet',
       body: 'Adds `hello.txt`.',
@@ -638,7 +638,7 @@ describe('drive', () => {
   it('shows how to reply under a review comment', async () => {
     const where = world();
     const { specs, run } = services(where, [[start('r'), reply({ kind: 'comment', body: 'Looked.' })]]);
-    await run(runWorkflow(w, begin(w, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), graph));
+    await run(runSteps(w, begin(w, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), graph));
     expect(specs[0]!.prompt).toContain(
       '"under":"<id of the review comment you answer; a reply to a review comment goes under it, a top-level comment that answers one links it>"'
     );
@@ -647,7 +647,7 @@ describe('drive', () => {
   it('forbids committing and pushing in the prompt but leaves reading with git to the agent', async () => {
     const where = world();
     const { specs, run } = services(where, [[start('r'), reply({ kind: 'comment', body: 'Looked.' })]]);
-    await run(runWorkflow(w, begin(w, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), graph));
+    await run(runSteps(w, begin(w, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), graph));
     expect(specs[0]!.prompt).toContain('so do not commit, push or run gh yourself');
     expect(specs[0]!.prompt).not.toContain('do not run git');
   });
@@ -656,7 +656,7 @@ describe('drive', () => {
     const where = world();
     const stuck = [start('t'), reply({ kind: 'ask', runner: 'the npm registry is blocked' })];
     const { specs, run } = services(where, [stuck, stuck]);
-    const parked = await run(runWorkflow(w, fresh(), graph));
+    const parked = await run(runSteps(w, fresh(), graph));
     expect(specs).toHaveLength(2);
     expect(parked).toMatchObject({ step: 'triage', status: 'waiting', retried: true });
     expect(parked.waiting).toMatchObject({ on: 'engine' });
@@ -672,7 +672,7 @@ describe('drive', () => {
       steps: [{ name: 'review', does: { agent: 'reviewer' }, checks: [], tries: 1, each: 'seq 21' }],
     };
     const done = await run(
-      runWorkflow(fan, begin(fan, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), graph)
+      runSteps(fan, begin(fan, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), graph)
     );
     expect(done.status).toBe('done');
     expect(specs).toHaveLength(1);
@@ -688,7 +688,7 @@ describe('drive', () => {
       judged,
       [start('r1'), reply({ kind: 'ask', question: 'Done?' })],
     ]);
-    await run(runWorkflow(w, fresh(), graph));
+    await run(runSteps(w, fresh(), graph));
     expect(specs[2]!.agent).toBe('claim-checker');
     expect(specs[2]!.prompt).toContain('+hello');
     expect(specs[2]!.prompt).not.toContain('Binary files');
@@ -701,7 +701,7 @@ describe('drive', () => {
       [start('i1'), wrote('hello.txt', 'hello\n'), wrote('secret.txt', 'key\n'), reply(push, pull)],
       judged,
     ]);
-    const stopped = await run(runWorkflow(w, fresh(), graph));
+    const stopped = await run(runSteps(w, fresh(), graph));
     expect(stopped).toMatchObject({ step: 'implement', status: 'stopped', tries: 0 });
     expect(stopped.reason).toMatch(/^safety: /);
     expect(specs).toHaveLength(3);
@@ -748,7 +748,7 @@ describe('drive', () => {
       undefined,
       to => to === 'stopped' && refusals-- > 0
     );
-    const stopped = await run(runWorkflow(w, fresh(), graph));
+    const stopped = await run(runSteps(w, fresh(), graph));
     expect(findStatus(where.tracker, 7)).toBe('working');
     expect((await run(Effect.flatMap(Store, s => s.get(stopped.id))))?.unshown).toBe(true);
     await run(syncIssue(graph));
@@ -766,7 +766,7 @@ describe('drive', () => {
       [start('i1'), wrote('secret.txt', 'key\n'), reply(push, pull)],
       judged,
     ]);
-    await run(runWorkflow(w, fresh(), { ...graph, status }));
+    await run(runSteps(w, fresh(), { ...graph, status }));
     expect(findStatus(where.tracker, 7)).toBe(folder);
   });
 
@@ -782,7 +782,7 @@ describe('drive', () => {
       safety: { run: 'echo secret.txt found; exit 1' },
       claims: { agent: 'claim-checker' },
     });
-    await run(runWorkflow(w, fresh(), loud));
+    await run(runSteps(w, fresh(), loud));
     const logged = readChecks(where.data, 'run-7').filter(t => t.log);
     const texts = await run(Effect.forEach(logged, t => Effect.flatMap(Store, s => s.readLog(t.log!.hash))));
     const byName = logged.map((t, i) => [t.check.check, t.check.pass, texts[i]] as const);
@@ -818,7 +818,7 @@ describe('drive', () => {
     const scoped = makeTestGraph('kit', {
       safety: { run: '! git diff --name-only $AGENTGRAPH_BASE | grep -qx CHAT.md' },
     });
-    const stopped = await run(runWorkflow(w, begin(w, { id: 'run-8', issue: 8, started: fresh().started }), scoped));
+    const stopped = await run(runSteps(w, begin(w, { id: 'run-8', issue: 8, started: fresh().started }), scoped));
     expect(stopped).toMatchObject({ step: 'implement', status: 'stopped' });
     expect(stopped.reason).toMatch(/^safety: /);
   });
@@ -832,7 +832,7 @@ describe('drive', () => {
     const reads = makeTestGraph('kit', {
       safety: { run: 'cat "$AGENTGRAPH_CONTEXT"; echo "issue $AGENTGRAPH_ISSUE"; cat "$AGENTGRAPH_REPLY"; exit 1' },
     });
-    const stopped = await run(runWorkflow(w, fresh(), reads));
+    const stopped = await run(runSteps(w, fresh(), reads));
     expect(stopped.reason).toContain('## #7 Add a greeting\n\nAdd hello.txt.');
     expect(stopped.reason).toContain(': Brief: add hello.txt');
     expect(stopped.reason).toContain('issue 7\nDone.');
@@ -852,7 +852,7 @@ describe('drive', () => {
     const uses = { ...graph.skills.triage!, uses: ['rules', 'implement'] };
     const triage = { ...graph.agents.triager!, tools: ['inspect'] };
     await run(
-      runWorkflow(w, fresh(), {
+      runSteps(w, fresh(), {
         ...graph,
         agents: { ...graph.agents, triager: triage },
         skills: { ...graph.skills, rules, triage: uses },
@@ -871,7 +871,7 @@ describe('drive', () => {
       [start('i1'), reply({ kind: 'comment', body: 'This already appears to be implemented.' })],
       [start('i1'), reply({ kind: 'ask', question: 'Is it done already?' })],
     ]);
-    const asked = await run(runWorkflow(w, fresh(), graph));
+    const asked = await run(runSteps(w, fresh(), graph));
     expect(asked).toMatchObject({ step: 'implement', status: 'waiting', reason: 'Is it done already?' });
     expect(specs[2]!.prompt).toContain('no change was made');
     const outcomes = readTrace(where.data, 'run-7').flatMap(t => ('outcome' in t ? [t.outcome] : []));
@@ -892,7 +892,7 @@ describe('drive', () => {
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), missing, replaySession([]));
-    const parked = await Effect.runPromise(runWorkflow(w, fresh(), graph).pipe(Effect.provide(layer)));
+    const parked = await Effect.runPromise(runSteps(w, fresh(), graph).pipe(Effect.provide(layer)));
     expect(parked).toMatchObject({
       status: 'waiting',
       waiting: { on: 'engine', error: 'SandboxError' },
@@ -903,7 +903,7 @@ describe('drive', () => {
   it('parks the run at its step when a session cannot run, and an answer tries that step again', async () => {
     const where = world();
     const { run } = services(where, []);
-    const parked = await run(runWorkflow(w, { ...fresh(), feedback: 'fix the typo' }, graph));
+    const parked = await run(runSteps(w, { ...fresh(), feedback: 'fix the typo' }, graph));
     expect(parked).toMatchObject({ step: 'triage', status: 'waiting', feedback: 'fix the typo' });
     expect(parked.waiting).toEqual({ on: 'engine', error: 'SessionStop' });
     const stops = readTrace(where.data, 'run-7').flatMap(t => ('outcome' in t ? [t.outcome] : []));
@@ -924,7 +924,7 @@ describe('drive', () => {
   ])('stops at once when the provider rejects the login: %s', async final => {
     const where = world();
     const { run } = services(where, [[start('t1'), { type: 'end', final, ended: 'error', exit: 1 }]]);
-    const stopped = await run(runWorkflow(w, fresh(), graph));
+    const stopped = await run(runSteps(w, fresh(), graph));
     expect(stopped).toMatchObject({ status: 'stopped', reason: expect.stringContaining('rejected the key or login') });
     expect(readTrace(where.data, 'run-7').flatMap(t => ('session' in t ? [t.session.ended] : []))).toContain('login');
     expect(
@@ -965,7 +965,7 @@ describe('drive', () => {
       Layer.provide(sandbox)
     );
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, session);
-    await Effect.runPromise(runWorkflow(w, fresh(), graph).pipe(Effect.provide(layer)));
+    await Effect.runPromise(runSteps(w, fresh(), graph).pipe(Effect.provide(layer)));
     const text = readFileSync(join(where.data, 'run-7', 'trace.jsonl'), 'utf8');
     expect(text).toContain('"prompt"');
     expect(text).toContain('AGENTGRAPH_LLM_API_KEY=[redacted]');
@@ -982,7 +982,7 @@ describe('setup', () => {
   it('runs once per checkout with network before the first step', async () => {
     const where = world();
     const { order, commands, run } = services(where, stopping());
-    await run(runWorkflow(w, fresh(), { ...graph, setup: 'test -e README.md' }));
+    await run(runSteps(w, fresh(), { ...graph, setup: 'test -e README.md' }));
     const setups = commands.filter(c => c.args.includes('test -e README.md'));
     expect(setups).toHaveLength(1);
     expect(order[0]).toBe(setups[0]);
@@ -1014,7 +1014,7 @@ describe('setup', () => {
     const triager = { ...graph.agents.triager!, readonly: true as const };
     const readonly = { ...graph, setup: 'test -e README.md', agents: { ...graph.agents, triager } };
     await Effect.runPromise(
-      runWorkflow({ ...w, steps: w.steps.slice(0, 1) }, fresh(), readonly).pipe(Effect.provide(layer))
+      runSteps({ ...w, steps: w.steps.slice(0, 1) }, fresh(), readonly).pipe(Effect.provide(layer))
     );
     expect(graphs).toEqual([expect.objectContaining({ readonly: true })]);
     expect(commands.some(c => c.args.includes('test -e README.md'))).toBe(false);
@@ -1038,7 +1038,7 @@ describe('setup', () => {
     }).pipe(Layer.provide(sandbox));
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, session);
     await Effect.runPromise(
-      runWorkflow(w, fresh(), { ...graph, setup: 'test -e README.md' }).pipe(Effect.provide(layer))
+      runSteps(w, fresh(), { ...graph, setup: 'test -e README.md' }).pipe(Effect.provide(layer))
     );
     const trace = readTrace(where.data, 'run-7');
     expect(trace.flatMap(t => ('setup' in t ? [t.setup.used] : []))).toContainEqual(used);
@@ -1061,7 +1061,7 @@ describe('setup', () => {
       sandbox,
       replaySession(stopping())
     );
-    await Effect.runPromise(runWorkflow(w, fresh(), graph).pipe(Effect.provide(layer)));
+    await Effect.runPromise(runSteps(w, fresh(), graph).pipe(Effect.provide(layer)));
     const cache = readTrace(where.data, 'run-7').flatMap(t => ('cache' in t ? [t.cache] : []));
     expect(cache).toEqual([{ files: 2 }]);
   });
@@ -1070,7 +1070,7 @@ describe('setup', () => {
     const where = world();
     const { specs, run } = services(where, []);
     const failing = { ...graph, setup: 'echo registry unreachable; exit 3' };
-    const parked = await run(Effect.flatMap(runWorkflow(w, fresh(), failing), r => runWorkflow(w, r, failing)));
+    const parked = await run(Effect.flatMap(runSteps(w, fresh(), failing), r => runSteps(w, r, failing)));
     expect(parked).toMatchObject({ step: 'triage', status: 'waiting', tries: 0 });
     expect(specs).toHaveLength(0);
     const stops = readTrace(where.data, 'run-7').flatMap(t => ('outcome' in t ? [t.outcome] : []));
@@ -1081,7 +1081,7 @@ describe('setup', () => {
   it('runs nothing with network when the graph has no setup', async () => {
     const where = world();
     const { commands, run } = services(where, stopping());
-    await run(runWorkflow(w, fresh(), graph));
+    await run(runSteps(w, fresh(), graph));
     expect(commands.length).toBeGreaterThan(0);
     expect(commands.some(c => c.network === 'proxy')).toBe(false);
   });

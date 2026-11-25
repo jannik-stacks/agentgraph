@@ -30,7 +30,7 @@ import {
   check,
   pullRequest,
 } from './world.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/drive.ts';
 import { type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
 
 describe('coworker', () => {
@@ -44,7 +44,7 @@ describe('coworker', () => {
     say(where, comment(8, 'ana', true, 'mind the edge case', '2026-10-16T00:00:02.000Z'));
     say(where, check(8, 'test', 'failure', '2026-10-16T00:00:03.000Z'));
     const { specs, run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
-    await run(runWorkflow(flow, begun(), small));
+    await run(runSteps(flow, begun(), small));
     expect(specs[0]!.prompt).toContain('## Pull request #8 Add hello');
     expect(specs[0]!.prompt).toContain('#7 @morgan: /agent');
     expect(specs[0]!.prompt).toContain('#8 @ana: mind the edge case');
@@ -57,7 +57,7 @@ describe('coworker', () => {
   const parked = async (where: ReturnType<typeof world>, turns: SessionEvent[][]) => {
     pullRequest(where);
     const s = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })], ...turns]);
-    const asked = await s.run(runWorkflow(flow, begun(), small));
+    const asked = await s.run(runSteps(flow, begun(), small));
     expect(asked).toMatchObject({ status: 'waiting', sessions: { implement: { id: 'a' } } });
     return { ...s, asked };
   };
@@ -160,7 +160,7 @@ describe('coworker', () => {
     );
     const agents = Object.fromEntries(Object.entries(small.agents).map(([k, a]) => [k, { ...a, tools: ['read'] }]));
     const done = await Effect.runPromise(
-      runWorkflow({ ...flow, concurrency: 'queue' }, begun(), { ...small, agents }).pipe(
+      runSteps({ ...flow, concurrency: 'queue' }, begun(), { ...small, agents }).pipe(
         Effect.provide(layer),
         Effect.provide(TestClock.layer())
       )
@@ -201,7 +201,7 @@ describe('coworker', () => {
       session
     );
     const go = (w: typeof flow) =>
-      Effect.runPromise(runWorkflow(w, begun(), small).pipe(Effect.provide(layer), Effect.provide(TestClock.layer())));
+      Effect.runPromise(runSteps(w, begun(), small).pipe(Effect.provide(layer), Effect.provide(TestClock.layer())));
     return { specs, go };
   };
   const bye = comment(7, 'ana', true, '/agent say bye too', later(1));
@@ -354,7 +354,7 @@ describe('coworker', () => {
       [start('a'), wrote('hello.txt', 'TODO\n'), reply(push, pull)],
       [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })],
     ]);
-    const asked = await run(runWorkflow(flow, begun(), small));
+    const asked = await run(runSteps(flow, begun(), small));
     const issue = await run(Effect.flatMap(Tracker, f => f.issue(7)));
     expect(asked).toMatchObject({ status: 'waiting', tries: 1 });
     expect(findStatus(where.tracker, 7)).toBe('needs-answer');
@@ -381,7 +381,7 @@ describe('coworker', () => {
       [start('a'), ...(fixed ? [wrote('hello.txt', 'hello\n')] : []), reply(push, pull)],
     ]);
     const done = await run(
-      runWorkflow(typed, begin(typed, { id: 'run-7', issue: 7, started: fresh().started }), checked)
+      runSteps(typed, begin(typed, { id: 'run-7', issue: 7, started: fresh().started }), checked)
     );
     expect(specs).toHaveLength(3);
     expect(specs[2]!.prompt).toContain(findings);
@@ -412,7 +412,7 @@ describe('coworker', () => {
       [start('r'), reply({ kind: 'comment', body: 'Fine.' })],
     ]);
     await run(
-      runWorkflow(reviewed, begin(reviewed, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), small)
+      runSteps(reviewed, begin(reviewed, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), small)
     );
     expect(specs[0]!.prompt).not.toContain('## The change on the branch');
     expect(specs[1]!.prompt).toMatch(/## The change on the branch\n\n````diff\n[\s\S]*\+hello\n````/);
@@ -432,7 +432,7 @@ describe('coworker', () => {
       [start('a'), reply()],
       [start('r'), reply()],
     ]);
-    await run(runWorkflow(unbranched, begun(), { ...small, workflows: { issue: unbranched } }));
+    await run(runSteps(unbranched, begun(), { ...small, workflows: { issue: unbranched } }));
     expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual(['/agent']);
     expect(findStatus(where.tracker, 7)).toBe('done');
   });
@@ -440,7 +440,7 @@ describe('coworker', () => {
   it('tells a waiting run how to be answered under its question', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    await run(runWorkflow(flow, begun(), small));
+    await run(runSteps(flow, begun(), small));
     const issue = bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))));
     expect(issue.filter(b => b.includes(replyHint))).toEqual([`@morgan Hello or hi?\n\n${replyHint}`]);
   });
@@ -448,7 +448,7 @@ describe('coworker', () => {
   it('asks the next question in a new comment after an answer', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    await run(runWorkflow(flow, begun(), small));
+    await run(runSteps(flow, begun(), small));
     where.human('/agent hi', new Date().toISOString());
     await services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]).run(syncIssue(small, 7));
     expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual([
@@ -466,7 +466,7 @@ describe('coworker', () => {
     const line = { id: 'r1', author: 'morgan', body: 'why hello?', at, path: 'hello.txt', line: 1 };
     say(where, { ...comment(8, 'morgan', true, 'why hello?', at), comment: line });
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
-    await run(runWorkflow(flow, { ...begun(), said: [{ issue: 7 }] }, small));
+    await run(runSteps(flow, { ...begun(), said: [{ issue: 7 }] }, small));
     expect(specs[0]!.prompt).toContain('@morgan on hello.txt:1, id r1: why hello?');
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under, c.path])).toEqual([
@@ -491,7 +491,7 @@ describe('coworker', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
     const said = [{ issue: 8, under: 'r1' }];
     const done = await run(
-      runWorkflow(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } })
+      runSteps(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } })
     );
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
@@ -510,7 +510,7 @@ describe('coworker', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
     const said = [{ issue: 8, under: 'r2' }];
     const done = await run(
-      runWorkflow(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } })
+      runSteps(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } })
     );
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
@@ -529,7 +529,7 @@ describe('coworker', () => {
     let review = comment(8, 'morgan', true, '/agent yes, bye too', '');
     const [again, done] = await run(
       Effect.gen(function* () {
-        yield* runWorkflow(flow, begun(), small);
+        yield* runSteps(flow, begun(), small);
         say(where, comment(8, 'morgan', true, '/agent hello', at()));
         const [again] = yield* syncIssue(small, 7);
         const now = at();
