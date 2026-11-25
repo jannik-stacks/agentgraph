@@ -183,9 +183,9 @@ export type SandboxCommand = {
   minutes: number;
 };
 
-const Used = Schema.optionalKey(Schema.Struct({ peak: Schema.Number, cpu: Schema.Number, oom: Flag }));
+const ResourceUsage = Schema.optionalKey(Schema.Struct({ peak: Schema.Number, cpu: Schema.Number, oom: Flag }));
 
-export type CommandExit = { code: number; output: string; used?: typeof Used.Type };
+export type CommandExit = { code: number; output: string; used?: typeof ResourceUsage.Type };
 
 export type Checkout = {
   dir: string;
@@ -240,7 +240,7 @@ const End = Schema.Struct({
   ended: Schema.Literals(['stop', 'cap', 'error']),
   exit: Schema.Number,
   provider: Text,
-  used: Used,
+  used: ResourceUsage,
 });
 
 export const SessionEvent = Schema.Union([
@@ -310,10 +310,10 @@ export const Trace = Schema.Union([
       exit: Schema.optionalKey(Schema.Number),
       usd: Schema.Number,
       unpriced: Text,
-      used: Used,
+      used: ResourceUsage,
     }),
   }),
-  Schema.Struct({ ...LineFields, setup: Schema.Struct({ ms: Schema.Number, exit: Schema.Number, used: Used }) }),
+  Schema.Struct({ ...LineFields, setup: Schema.Struct({ ms: Schema.Number, exit: Schema.Number, used: ResourceUsage }) }),
   Schema.Struct({ ...LineFields, cache: Schema.Struct({ files: Schema.Number }) }),
   Schema.Struct({
     ...LineFields,
@@ -350,7 +350,7 @@ export const CheckEntry = Schema.Struct({
   exit: Schema.optionalKey(Schema.Number),
   log: Schema.optionalKey(StoredLog),
   later: Flag,
-  used: Used,
+  used: ResourceUsage,
 });
 export type CheckEntry = typeof CheckEntry.Type;
 
