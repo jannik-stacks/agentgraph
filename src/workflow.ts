@@ -464,11 +464,11 @@ export function pickCommandTarget(
   router: string | undefined,
   to?: Run
 ) {
-  const said = getAgentRequest(m);
-  if (said?.command === undefined) return undefined;
-  const token = `:${said.command}`;
+  const request = getAgentRequest(m);
+  if (request?.command === undefined) return undefined;
+  const token = `:${request.command}`;
   const picks = Object.values(graph.workflows).filter(w => w.on.issue_comment);
-  const words = said.command.split(':');
+  const words = request.command.split(':');
   const picked = picks.find(w => w.name === words[0]);
   const [verb, step, ...extra] = picked ? words.slice(1) : words;
   if (
@@ -511,7 +511,7 @@ export function pickCommandTarget(
     return undefined;
   };
   const why = [picked?.name, verb].map(name => name && whyNot(name)).find(Boolean);
-  return why ? { why } : { verb, step, text: said.text, run, workflow };
+  return why ? { why } : { verb, step, text: request.text, run, workflow };
 }
 
 /** @internal */
@@ -538,10 +538,10 @@ export function getEventOutcome(
   )
     return { kind: 'answer', text: '' };
   if (m.kind === 'closed' && !isRunDone(run)) return { kind: 'stop', why: 'closed' };
-  const said = getAgentRequest(m);
+  const request = getAgentRequest(m);
   const body = m.comment?.body.trim() ?? '';
   const command = target && !('why' in target) && target.run?.id === run.id ? target : undefined;
-  if (said?.command !== undefined && !command) return undefined;
+  if (request?.command !== undefined && !command) return undefined;
   if (command?.verb === 'stop' && !isRunDone(run)) return { kind: 'stop', why: command.text || 'a human said stop' };
   if (command?.verb === 'restart' && !isRunDone(run))
     return { kind: 'stop', why: 'a human restarted it', restarted: true };
@@ -560,7 +560,7 @@ export function getEventOutcome(
       return { kind: 'back', why: [body || 'changes requested', ...notes].join('\n') };
     }
   }
-  if (said !== undefined && !isRunDone(run)) return { kind: 'answer', text: command?.text ?? said.text };
+  if (request !== undefined && !isRunDone(run)) return { kind: 'answer', text: command?.text ?? request.text };
   return undefined;
 }
 

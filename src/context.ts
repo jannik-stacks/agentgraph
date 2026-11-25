@@ -71,16 +71,16 @@ const isEngineStatus = (m: Event) => m.bot && (m.kind === 'label' || m.kind === 
 export function formatRequest(t: IssueWithPull, run: Pick<Run, 'started' | 'sessions'>, since: string) {
   const { started } = run;
   const events = getEvents(t).toSorted((a, b) => a.at.localeCompare(b.at));
-  const said = events.filter(m => m.trusted && m.comment?.agentRequest !== undefined && m.at === started);
-  if (said.length === 0) return { text: '', shown: [] };
+  const requests = events.filter(m => m.trusted && m.comment?.agentRequest !== undefined && m.at === started);
+  if (requests.length === 0) return { text: '', shown: [] };
   const looked = Object.values(run.sessions)
     .flatMap(s => s.seen?.at ?? [])
     .toSorted()[0];
-  const threads = new Set(said.map(thread).filter(Boolean));
-  const around = events.filter(m => !said.includes(m) && threads.has(thread(m)));
+  const threads = new Set(requests.map(thread).filter(Boolean));
+  const around = events.filter(m => !requests.includes(m) && threads.has(thread(m)));
   const asked = events.filter(
     m =>
-      said.includes(m) ||
+      requests.includes(m) ||
       (m.trusted &&
         !m.bot &&
         m.comment &&
