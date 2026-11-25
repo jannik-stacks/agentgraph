@@ -171,7 +171,7 @@ export const getHeardEvent = (router: string | undefined, w: Workflow, m: Event)
 export const isHeardBy = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>
   m.kind !== 'comment' || !findRouter(graph) || !!graph.workflows[name]?.on.issue_comment;
 
-export const readHeardOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWithPull) =>
+export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWithPull) =>
   Effect.gen(function* () {
     if (isQuiet(w)) return undefined;
     const router = findRouter(graph)?.name;

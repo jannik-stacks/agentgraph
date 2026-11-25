@@ -14,7 +14,7 @@ import type { Applied } from '../event.ts';
 import {
   pickNewest,
   readIssueWithPull,
-  readHeardOutcome,
+  readEventOutcome,
   makeToldEvent,
   readContinuedRun,
   writeReceivedEvents,
@@ -291,7 +291,7 @@ export const runAttempt = (
           yield* writeReceivedEvents(run, getEvents(now.success)).pipe(
             Effect.catch(e => Effect.logWarning(`heard events for run ${run.id}`, e))
           );
-          const cut = yield* readHeardOutcome(graph, w, by, now.success).pipe(
+          const cut = yield* readEventOutcome(graph, w, by, now.success).pipe(
             Effect.catch(e => Effect.as(Effect.logWarning(`interrupt for run ${run.id}`, e), undefined))
           );
           if (cut && (cut.outcome.kind !== 'answer' || w.concurrency === 'cancel')) return cut;
@@ -454,7 +454,7 @@ export const runAttempt = (
       const session = step.each === undefined ? tried.sessions[step.name] : undefined;
       const now = session && Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run, graph)));
       if (now) yield* writeReceivedEvents(run, getEvents(now));
-      const late = now ? yield* readHeardOutcome(graph, w, tried, now) : undefined;
+      const late = now ? yield* readEventOutcome(graph, w, tried, now) : undefined;
       if (late && late.outcome.kind !== 'answer')
         return done(late.outcome, yield* readContinuedRun({ ...tried, seen: late.at }, late.events));
       if (now && late && w.concurrency === 'steer') {

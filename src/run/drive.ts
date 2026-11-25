@@ -11,7 +11,7 @@ import { ensureGraphRef, readGit, writeCheckoutTree, gitIdentity, commitCheckout
 import {
   formatRunBranch,
   readIssueWithPull,
-  readHeardOutcome,
+  readEventOutcome,
   readContinuedRun,
   writeReceivedEvents,
   readEarlierBranch,
@@ -83,7 +83,7 @@ export const runWorkflow = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
       Effect.gen(function* () {
         const t = yield* Effect.option(readIssueWithPull(w, current, graph));
         if (Option.isSome(t)) yield* writeReceivedEvents(current, getEvents(t.value));
-        const queued = Option.isSome(t) ? yield* readHeardOutcome(graph, w, current, t.value) : undefined;
+        const queued = Option.isSome(t) ? yield* readEventOutcome(graph, w, current, t.value) : undefined;
         if (queued && (all || queued.outcome.kind !== 'answer' || w.concurrency === 'cancel')) {
           yield* Effect.forEach(queued.events, m => writeEyes(current, m.issue, m));
           yield* settle(

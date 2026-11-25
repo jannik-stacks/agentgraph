@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { Store, fileStore } from '../src/store.ts';
 import { folderTracker } from '../src/tracker.ts';
 import { startRun } from '../src/run/start.ts';
-import { readHeardOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/hear.ts';
+import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/hear.ts';
 
 import type { Event } from '../src/event.ts';
 import { sumHumanInteractions } from '../src/results.ts';
@@ -160,7 +160,7 @@ it('sends a changes-requested review back with its line comments when the review
   const heard = await Effect.runPromise(
     Effect.gen(function* () {
       yield* startRun(run);
-      return yield* readHeardOutcome(graph, w, run, {
+      return yield* readEventOutcome(graph, w, run, {
         issue: { ...pull, number: 7, events: [] },
         pull: { ...pull, events },
       });
