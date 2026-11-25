@@ -287,19 +287,19 @@ export class SessionStop extends Data.TaggedError('SessionStop')<{
   detail?: string;
 }> {}
 
-const Line = { at: Schema.String, step: Schema.String };
+const LineFields = { at: Schema.String, step: Schema.String };
 
 export const Trace = Schema.Union([
   Schema.Struct({
-    ...Line,
+    ...LineFields,
     prompt: SessionSpec,
     key: Text,
     item: Text,
     aside: Schema.optionalKey(Schema.Struct({ issue: Schema.optionalKey(PositiveInt), comment: Text, review: Flag })),
   }),
-  Schema.Struct({ ...Line, event: SessionEvent, key: Text }),
+  Schema.Struct({ ...LineFields, event: SessionEvent, key: Text }),
   Schema.Struct({
-    ...Line,
+    ...LineFields,
     key: Text,
     session: Schema.Struct({
       id: Text,
@@ -313,27 +313,27 @@ export const Trace = Schema.Union([
       used: Used,
     }),
   }),
-  Schema.Struct({ ...Line, setup: Schema.Struct({ ms: Schema.Number, exit: Schema.Number, used: Used }) }),
-  Schema.Struct({ ...Line, cache: Schema.Struct({ files: Schema.Number }) }),
+  Schema.Struct({ ...LineFields, setup: Schema.Struct({ ms: Schema.Number, exit: Schema.Number, used: Used }) }),
+  Schema.Struct({ ...LineFields, cache: Schema.Struct({ files: Schema.Number }) }),
   Schema.Struct({
-    ...Line,
+    ...LineFields,
     env: Schema.Struct({ key: Schema.String, mode: Schema.Literals(['deps', 'tree']), match: Schema.Boolean }),
   }),
-  Schema.Struct({ ...Line, applied: Applied }),
+  Schema.Struct({ ...LineFields, applied: Applied }),
   Schema.Struct({
-    ...Line,
+    ...LineFields,
     outcome: Outcome,
     run: Run.mapFields(Struct.pick(['step', 'status', 'tries', 'rounds', 'reason', 'waiting'])),
     failure: Schema.optionalKey(StopReason),
   }),
   Schema.Struct({
-    ...Line,
+    ...LineFields,
     saved: Run.mapFields(Struct.map(Schema.optionalKey)),
     cleared: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Literals(Struct.keys(Run.fields))))),
   }),
-  Schema.Struct({ ...Line, spoken: Event, meta: RunFields.meta }),
-  Schema.Struct({ ...Line, inputs: Schema.Struct({ since: Schema.String }) }),
-  Schema.Struct({ ...Line, told: Schema.Struct({ text: Schema.String, by: Schema.String }) }),
+  Schema.Struct({ ...LineFields, spoken: Event, meta: RunFields.meta }),
+  Schema.Struct({ ...LineFields, inputs: Schema.Struct({ since: Schema.String }) }),
+  Schema.Struct({ ...LineFields, told: Schema.Struct({ text: Schema.String, by: Schema.String }) }),
 ]);
 export type Trace = typeof Trace.Type;
 
@@ -341,7 +341,7 @@ export const Log = Schema.Struct({ hash: Schema.String, bytes: Schema.Number });
 export type Log = typeof Log.Type;
 
 export const CheckEntry = Schema.Struct({
-  ...Line,
+  ...LineFields,
   check: CheckResult,
   version: Schema.String,
   usd: Schema.Number,
