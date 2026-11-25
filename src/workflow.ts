@@ -228,7 +228,7 @@ const entered = (step: Step): Run['status'] => (isHumanWaitStep(step) ? 'waiting
 
 const fresh = ({ feedback: _feedback, reason: _reason, waiting: _waiting, retried: _retried, ...run }: Run): Run => run;
 
-export const unchanged = (returns: readonly string[], held: boolean) =>
+export const whyNoChange = (returns: readonly string[], held: boolean) =>
   !held && returns.includes('push')
     ? 'no change was made: change the files the issue needs and push them, or ask'
     : undefined;

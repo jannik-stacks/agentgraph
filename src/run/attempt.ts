@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { Schema, Result, Effect, Option } from 'effect';
 import { AgentProposal, type Proposal } from '../proposal.ts';
 import { type IssueWithPull, formatNews, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
-import { type Step, unchanged, type Workflow, formatTemplate, pickCommandTarget } from '../workflow.ts';
+import { type Step, whyNoChange, type Workflow, formatTemplate, pickCommandTarget } from '../workflow.ts';
 import { inside, SandboxError } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { getStepReturns } from '../graph.ts';
@@ -237,7 +237,7 @@ export const pickTryOutcome = (o: {
     !proposals.some(p => p.kind === 'pull_request' || (p.kind === 'issue' && isPart(p)))
   )
     problems.push('a pass needs a pull request or an ask');
-  const idle = back || world.some(p => p.kind === 'issue') ? undefined : unchanged(returns, o.held);
+  const idle = back || world.some(p => p.kind === 'issue') ? undefined : whyNoChange(returns, o.held);
   if (idle && !o.diff.trim()) return fail([idle]);
   return { world, back, problems, answered };
 };
