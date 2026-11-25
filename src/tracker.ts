@@ -240,7 +240,7 @@ export const waitForTrackerEdit = async (dir: string, signal: AbortSignal) => {
     if (filename !== basename(dir) && !filename?.startsWith('.tracker.lock')) return;
 };
 
-type IssueFront = Pick<Issue, 'title' | 'author' | 'labels'> & Partial<Omit<Issue, 'number' | 'body' | 'url' | 'pull'>>;
+type IssueFrontmatter = Pick<Issue, 'title' | 'author' | 'labels'> & Partial<Omit<Issue, 'number' | 'body' | 'url' | 'pull'>>;
 
 const isIssueFolder = (name: string) => /^\d+$/.test(name);
 
@@ -278,7 +278,7 @@ export const findIssueDir = (dir: string, n: number) => {
   );
 };
 
-const fileIssue = async (dir: string, front: IssueFront, body: string, first = 1): Promise<number> => {
+const fileIssue = async (dir: string, front: IssueFrontmatter, body: string, first = 1): Promise<number> => {
   const draft = join(dir, `.new-${randomUUID()}`);
   await mkdir(draft, { recursive: true });
   await writeFile(join(draft, 'issue.md'), formatIssueFile({ state: 'open', ...front }, body));
@@ -292,7 +292,7 @@ const fileIssue = async (dir: string, front: IssueFront, body: string, first = 1
   }
 };
 
-export const writeIssueFile = (dir: string, front: IssueFront, body: string, first?: number) =>
+export const writeIssueFile = (dir: string, front: IssueFrontmatter, body: string, first?: number) =>
   runLocked(dir, () => fileIssue(dir, front, body, first));
 
 const me = 'agentgraph[bot]';
