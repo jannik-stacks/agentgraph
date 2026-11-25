@@ -156,7 +156,7 @@ Operation keys prevent duplicate posts after interruption. <!-- code: src/run/se
 
 ## Check logs
 
-Full check output is gzipped by content in `logs/`. `AGENTGRAPH_CHECK_LOGS` selects `all` (default), `failed` or `off`. Stop drives before `agi prune-logs --data <dir>`; it reports unreferenced logs. `--apply` deletes them. <!-- code: src/store.ts#checkLogs src/types.ts#Log src/store.ts#pruneLogs -->
+Full check output is gzipped by content in `logs/`. `AGENTGRAPH_CHECK_LOGS` selects `all` (default), `failed` or `off`. Stop drives before `agi prune-logs --data <dir>`; it reports unreferenced logs. `--apply` deletes them. <!-- code: src/store.ts#checkLogs src/types.ts#StoredLog src/store.ts#pruneLogs -->
 
 ## Checkouts
 

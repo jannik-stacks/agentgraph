@@ -337,8 +337,8 @@ export const Trace = Schema.Union([
 ]);
 export type Trace = typeof Trace.Type;
 
-export const Log = Schema.Struct({ hash: Schema.String, bytes: Schema.Number });
-export type Log = typeof Log.Type;
+export const StoredLog = Schema.Struct({ hash: Schema.String, bytes: Schema.Number });
+export type StoredLog = typeof StoredLog.Type;
 
 export const CheckEntry = Schema.Struct({
   ...LineFields,
@@ -348,7 +348,7 @@ export const CheckEntry = Schema.Struct({
   unpriced: Text,
   item: Text,
   exit: Schema.optionalKey(Schema.Number),
-  log: Schema.optionalKey(Log),
+  log: Schema.optionalKey(StoredLog),
   later: Flag,
   used: Used,
 });

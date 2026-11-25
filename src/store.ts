@@ -20,7 +20,7 @@ import { createLock, LockHeldError, waitForLock } from './owner.ts';
 import { isRunDone } from './workflow.ts';
 import { isOnIssue } from './graph.ts';
 import { PluginMetadata, getRunOrigin } from './meta.ts';
-import { CheckEntry, type Log, type Run, RunRecord, StoreError, Trace, type InstanceHost } from './types.ts';
+import { CheckEntry, type StoredLog, type Run, RunRecord, StoreError, Trace, type InstanceHost } from './types.ts';
 
 const changes = (before: RunRecord | undefined, next: RunRecord): Trace | undefined => {
   const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(next)])] as (keyof RunRecord)[];
@@ -67,7 +67,7 @@ export class Store extends Context.Service<
     trace: (id: string, ...lines: Trace[]) => Effect.Effect<void, StoreError>;
     addChecks: (id: string, ...entries: CheckEntry[]) => Effect.Effect<void, StoreError>;
     lock: (name: string) => Effect.Effect<void, StoreError, Scope.Scope>;
-    log: (output: string, pass: boolean) => Effect.Effect<Log | undefined, StoreError>;
+    log: (output: string, pass: boolean) => Effect.Effect<StoredLog | undefined, StoreError>;
     putFile: (bytes: Uint8Array, signal: AbortSignal) => Effect.Effect<string, StoreError>;
     readFile: (hash: string) => Effect.Effect<Uint8Array, StoreError>;
   }
