@@ -20,7 +20,7 @@ import { makeOutcomeLine } from '../trace.ts';
 import {
   begin,
   findTrustedLabel,
-  fold,
+  mergeOutcomes,
   getEventOutcome,
   makeRunWithFreshRound,
   transition,
@@ -402,7 +402,7 @@ export const tick = (
         const took = taken(m)!.kind === 'answer' ? answers : [m];
         for (const a of took) used.add(a);
         const lined = events.filter(l => l.issue === run.issue && l.at > at);
-        const outcome = fold([m, ...took.filter(a => a !== m)].map(a => taken(a, a === m ? lined : [])!))!;
+        const outcome = mergeOutcomes([m, ...took.filter(a => a !== m)].map(a => taken(a, a === m ? lined : [])!))!;
         yield* Effect.forEach(
           took.filter(a => a !== m),
           a => writeEyes(run, origin.get(a) ?? a.issue, a)

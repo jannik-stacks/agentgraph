@@ -5,7 +5,7 @@ import type { Graph } from '../src/folder.ts';
 import {
   begin,
   cancelled,
-  fold,
+  mergeOutcomes,
   pickCommandTarget,
   getEventOutcome,
   makeRunWithFreshRound,
@@ -540,8 +540,8 @@ describe('getEventOutcome', () => {
 
   it('folds a burst into one outcome: the first that is not an answer, else every answer', () => {
     const answer = (text: string) => ({ kind: 'answer', text }) as const;
-    expect(fold([answer('a'), answer('b')])).toEqual(answer('a\n\nb'));
-    expect(fold([answer('a'), { kind: 'stop', why: 'x' }, { kind: 'pass' }])).toEqual({ kind: 'stop', why: 'x' });
-    expect(fold([])).toBeUndefined();
+    expect(mergeOutcomes([answer('a'), answer('b')])).toEqual(answer('a\n\nb'));
+    expect(mergeOutcomes([answer('a'), { kind: 'stop', why: 'x' }, { kind: 'pass' }])).toEqual({ kind: 'stop', why: 'x' });
+    expect(mergeOutcomes([])).toBeUndefined();
   });
 });

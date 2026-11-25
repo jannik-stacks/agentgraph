@@ -8,7 +8,7 @@ import {
   isRunDone,
   isQuiet,
   getEventOutcome,
-  fold,
+  mergeOutcomes,
   pickCommandTarget,
 } from '../workflow.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
@@ -190,7 +190,7 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
       );
       return o ? [{ o, at: m.at, event: m }] : [];
     });
-    const outcome = fold(said.map(s => s.o));
+    const outcome = mergeOutcomes(said.map(s => s.o));
     return outcome && { outcome, at: pickNewest(...said.map(s => s.at))!, events: said.map(s => s.event) };
   });
 

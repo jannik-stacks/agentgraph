@@ -125,7 +125,7 @@ At human waits, asides use throwaway checkouts of the pull request head. They fo
 - `queue`: apply the answer after the try and checks.
 - `cancel`: interrupt and resume with feedback; interrupted tries do not count. <!-- code: src/run/attempt.ts#runAttempt -->
 
-`/agent:cancel` parks the step; `/agent:stop` ends the run. Consecutive comments combine; the first command wins. Starts and wakeups need 30 quiet seconds. <!-- code: src/workflow.ts#getEventOutcome src/workflow.ts#fold src/run/trigger.ts#issueDebounceMs src/run/hear.ts#readEventOutcome -->
+`/agent:cancel` parks the step; `/agent:stop` ends the run. Consecutive comments combine; the first command wins. Starts and wakeups need 30 quiet seconds. <!-- code: src/workflow.ts#getEventOutcome src/workflow.ts#mergeOutcomes src/run/trigger.ts#issueDebounceMs src/run/hear.ts#readEventOutcome -->
 
 ## When the base or the graph moves
 

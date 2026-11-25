@@ -563,7 +563,7 @@ export function getEventOutcome(
   return undefined;
 }
 
-export const fold = (outcomes: Outcome[]): Outcome | undefined => {
+export const mergeOutcomes = (outcomes: Outcome[]): Outcome | undefined => {
   const answers = outcomes.flatMap(o => (o.kind === 'answer' ? [o.text] : []));
   return (
     outcomes.find(o => o.kind !== 'answer') ??
