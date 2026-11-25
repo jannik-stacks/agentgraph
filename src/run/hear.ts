@@ -162,7 +162,7 @@ export const findRouter = (graph: Graph) =>
     w => w.on.issue_comment && w.steps.some(s => getStepReturns(s, graph.agents).includes('tell'))
   );
 
-export const getHeardEvent = (router: string | undefined, w: Workflow, m: Event): Event => {
+export const removeRoutedRequest = (router: string | undefined, w: Workflow, m: Event): Event => {
   if (!router || w.on.issue_comment || !m.comment?.agentRequest || m.comment.agentRequest.command) return m;
   const { agentRequest: _agentRequest, ...comment } = m.comment;
   return { ...m, comment };
@@ -178,7 +178,7 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
     const tells = yield* readRunEvents(run);
     const runs = yield* Effect.flatMap(Store, s => s.list({ issue: run.issue }));
     const since = run.seen ?? run.started;
-    const fresh = [...getEvents(t).map(m => getHeardEvent(router, w, m)), ...tells].filter(m => m.at > since);
+    const fresh = [...getEvents(t).map(m => removeRoutedRequest(router, w, m)), ...tells].filter(m => m.at > since);
     const said = fresh.flatMap(m => {
       const heard = { ...m, issue: run.issue };
       const o = getEventOutcome(

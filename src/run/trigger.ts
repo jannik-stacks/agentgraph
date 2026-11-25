@@ -45,7 +45,7 @@ import {
   isHeardBy,
   readContinuedRun,
   readRunEvents,
-  getHeardEvent,
+  removeRoutedRequest,
   writeReceivedEvents,
 } from './hear.ts';
 import { runLaterChecks } from './evaluate.ts';
@@ -379,7 +379,7 @@ export const tick = (
             getEventOutcome(
               w,
               run,
-              tells.includes(m) || (isParked(run) && isQuiet(w)) ? m : getHeardEvent(router, w, m),
+              tells.includes(m) || (isParked(run) && isQuiet(w)) ? m : removeRoutedRequest(router, w, m),
               lined,
               pickCommandTarget(graph, runs, m, router, tells.includes(m) ? run : undefined)
             );
