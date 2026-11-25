@@ -42,7 +42,7 @@ const getCheckFiles = (dir: string) => ({
   ...getTraceFiles(dir),
 });
 
-export const makeScriptEnv = (work: Pick<Left, 'base' | 'moved'>, issue: number | undefined) => ({
+export const makeScriptEnv = (work: Pick<AttemptOutput, 'base' | 'moved'>, issue: number | undefined) => ({
   AGENTGRAPH_BASE: work.base,
   ...(work.moved && { AGENTGRAPH_FROM: work.moved.from }),
   ...(issue !== undefined && { AGENTGRAPH_ISSUE: String(issue) }),
@@ -73,7 +73,7 @@ export const writeTraces = (graph: Graph, issue: number, run: string, work: Chec
 
 export const tracesPrompt = `The traces of the runs on this issue are in \`${getTraceFiles(inside.news).AGENTGRAPH_TRACES}\`, an absolute path outside the checkout: open it exactly as written. Per session they hold the prompt, thinking, tool calls and replies, then checks, proposals and moves. Read it in pages and grep it; cite entries by run and line.`;
 
-export type Left = Checkout & {
+export type AttemptOutput = Checkout & {
   run: string;
   issue?: number;
   context: string;
@@ -108,7 +108,7 @@ export type Item = Pick<Exit, 'used'> &
 
 const passes = new WeakMap<object, Set<string>>();
 
-export const writeCheckFiles = (graph: Graph, left: Left, traces: boolean) =>
+export const writeCheckFiles = (graph: Graph, left: AttemptOutput, traces: boolean) =>
   Effect.gen(function* () {
     const files = getCheckFiles(dirname(left.news));
     yield* Effect.promise(() =>
@@ -121,7 +121,7 @@ export const writeCheckFiles = (graph: Graph, left: Left, traces: boolean) =>
     if (traces && left.issue !== undefined) yield* writeTraces(graph, left.issue, left.run, left);
   });
 
-export const runOneCheck = (step: string, check: Graph['checks'][string], work: Left, graph: Graph, later?: true) =>
+export const runOneCheck = (step: string, check: Graph['checks'][string], work: AttemptOutput, graph: Graph, later?: true) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const passed = passes.get(store) ?? new Set<string>();
@@ -351,7 +351,7 @@ const again = 'The change may have moved since you last judged it. Judge it as i
 
 export const runStepChecks = (
   step: Step,
-  left: Left,
+  left: AttemptOutput,
   given: Graph
 ): Effect.Effect<
   { outcome: Outcome; judges?: NonNullable<Run['judges']> },

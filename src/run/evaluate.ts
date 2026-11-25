@@ -4,7 +4,7 @@ import { type SandboxError, Sandbox } from '../sandbox.ts';
 import { writeCheckoutTree, readGit } from '../git.ts';
 import { Store } from '../store.ts';
 import { runSetup } from './checkout.ts';
-import { type Left, writeCheckFiles, runOneCheck } from './check.ts';
+import { type AttemptOutput, writeCheckFiles, runOneCheck } from './check.ts';
 import { formatFailure } from './execute.ts';
 import { type Check, type RunRecord, type SessionStop, type StoreError, type TrackerError } from '../types.ts';
 
@@ -28,7 +28,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
     const work = { ...made, base: run.startCommit ?? made.base };
     if (!traces) yield* runSetup(graph, work, run);
     const ready = traces ? '' : yield* writeCheckoutTree(work);
-    const left: Left = {
+    const left: AttemptOutput = {
       ...work,
       run: run.id,
       ...(run.issue !== undefined && { issue: run.issue }),
