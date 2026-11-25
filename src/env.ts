@@ -170,7 +170,7 @@ const touch = (key: string) => {
 };
 const holdHours = () => Number(process.env.AGENTGRAPH_ENV_HOLD_HOURS || 2);
 
-export const held = (key: string) => {
+export const isEnvHeld = (key: string) => {
   const dir = join(holds(), key);
   return readDirOrEmpty(dir).some(
     o =>

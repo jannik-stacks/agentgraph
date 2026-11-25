@@ -21,7 +21,7 @@ import {
   getCheckoutPaths,
   runDockerCli,
   envVersion,
-  held,
+  isEnvHeld,
   isLiveOverlay,
   isVolumeName,
   makeLayerVolumeName,
@@ -332,7 +332,7 @@ export const inventory = async (
     return existsSync(stamp) ? statSync(stamp).mtimeMs : undefined;
   };
   const whyHeld = (name: string, key: string) =>
-    held(key) ? 'recent use' : mounted.has(name) ? 'container' : overlaid(key) ? 'live checkout' : undefined;
+    isEnvHeld(key) ? 'recent use' : mounted.has(name) ? 'container' : overlaid(key) ? 'live checkout' : undefined;
   const names = new Set(
     vols.filter(v => listEnvVolumes(v.labels['agentgraph.lower'] ?? '').includes(v.name)).map(v => v.name)
   );
@@ -378,7 +378,7 @@ export const inventory = async (
       ...((tags.some(t => runImages.has(t)) || runImages.has(id)) && { held: 'container' }),
       ...(mounted.has(makeSetupVolumeName(key)) && { held: 'container' }),
       ...(overlaid(key) && { held: 'live checkout' }),
-      ...(held(key) && { held: 'recent use' }),
+      ...(isEnvHeld(key) && { held: 'recent use' }),
       ...(o.image !== undefined && (id === o.image || allTags.includes(o.image)) && { held: 'current run' }),
     });
   }
