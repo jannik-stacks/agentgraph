@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { Schema, Result, Effect, Option } from 'effect';
 import { AgentProposal, type Proposal } from '../proposal.ts';
-import { type IssueWithPull, news, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
+import { type IssueWithPull, formatNews, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
 import { type Step, unchanged, type Workflow, formatTemplate, pickCommandTarget } from '../workflow.ts';
 import { inside, SandboxError } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
@@ -150,7 +150,7 @@ const findMarkedFiles = (diff: string) => {
 };
 
 const writeNews = (run: Run, work: Checkout, seen: NewsCursor, t: IssueWithPull) =>
-  Effect.tryPromise(() => writeFile(work.news, `${news(t, seen).text || 'Nothing new yet.'}\n`)).pipe(
+  Effect.tryPromise(() => writeFile(work.news, `${formatNews(t, seen).text || 'Nothing new yet.'}\n`)).pipe(
     Effect.catch(e => Effect.logWarning(`news for run ${run.id}`, e))
   );
 
@@ -393,7 +393,7 @@ export const runAttempt = (
           )
         : [undefined];
       const items = listed.length > most ? [listed.join('\n\n')] : listed;
-      const caught = news(t, kept ? (kept.seen ?? { at: run.started }) : { at: '' });
+      const caught = formatNews(t, kept ? (kept.seen ?? { at: run.started }) : { at: '' });
       tried = { ...tried, seen: pickNewest(run.seen, run.started, pickLastHeard(t))! };
       const talk = (prompt: string, fresh: string, seen: NewsCursor, resume?: Run['sessions'][string], item?: string) =>
         Effect.gen(function* () {
@@ -458,7 +458,7 @@ export const runAttempt = (
       if (late && late.outcome.kind !== 'answer')
         return done(late.outcome, yield* readContinuedRun({ ...tried, seen: late.at }, late.events));
       if (now && late && w.concurrency === 'steer') {
-        const since = news(now, caught.seen);
+        const since = formatNews(now, caught.seen);
         const steer = `${since.text}\n\nTake this into account, then end your reply with the whole agentgraph block again.`;
         const r = yield* talk(steer, `${prompt}\n\n${steer}`, since.seen, session);
         if (r.cut) return done(r.cut.outcome, yield* readContinuedRun({ ...tried, seen: r.cut.at }, r.cut.events));

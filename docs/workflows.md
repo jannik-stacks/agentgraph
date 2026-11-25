@@ -89,7 +89,7 @@ An `issue_comment` workflow whose agent has `tell` acts as a router beside work 
 
 Prompts combine agent instructions, skills, workflow text, issue and pull request context, feedback, checks and grants. Fresh steps with `back` also receive the branch diff. <!-- code: src/context.ts#context -->
 
-Issue news updates `/news/news.md` every minute. Resumes receive feedback, changed context and its path. <!-- code: src/context.ts#news src/sandbox.ts#inside -->
+Issue news updates `/news/news.md` every minute. Resumes receive feedback, changed context and its path. <!-- code: src/context.ts#formatNews src/sandbox.ts#inside -->
 
 ## Tries and going back
 

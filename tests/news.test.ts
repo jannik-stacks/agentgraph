@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRequest, news, type IssueWithPull } from '../src/context.ts';
+import { formatRequest, formatNews, type IssueWithPull } from '../src/context.ts';
 import type { Comment, Event, Issue } from '../src/event.ts';
 
 const said = (actor: string, at: string, comment: Omit<Comment, 'author' | 'at'>): Event => ({
@@ -41,7 +41,7 @@ describe('news', () => {
       under: '1',
     });
     const other = said('morgan', '2026-10-19T17:20:00Z', { id: '3', body: 'and this?', path: 'kit/src/a.ts' });
-    const { text } = news(pull([asked, reply, other]), { at: '2026-10-16T00:00:00Z' });
+    const { text } = formatNews(pull([asked, reply, other]), { at: '2026-10-16T00:00:00Z' });
     expect(text).not.toContain('convention');
     expect(text).toContain('and this?');
   });
@@ -59,8 +59,8 @@ describe('news', () => {
       path: 'kit/src/client.ts',
       under: '1',
     });
-    expect(news(pull([asked]), { at: '2026-10-16T00:00:00Z' }).text).toContain('convention');
-    expect(news(pull([asked, reply, again]), { at: '2026-10-16T00:00:00Z' }).text).toContain('why though?');
+    expect(formatNews(pull([asked]), { at: '2026-10-16T00:00:00Z' }).text).toContain('convention');
+    expect(formatNews(pull([asked, reply, again]), { at: '2026-10-16T00:00:00Z' }).text).toContain('why though?');
   });
 });
 
@@ -105,7 +105,7 @@ describe('formatRequest', () => {
   it('includes a comment posted after /agent before the run first looked, and news does not repeat it', () => {
     const t = pull([agent(1), said('morgan', at(2), { id: 'c2', body: 'and the tests too' })]);
     expect(ask(t, 1)).toBe('## What you were asked\n\n@morgan: /agent\n\n@morgan: and the tests too');
-    expect(news(t, news(t, { at: '' }).seen).text).toBe('');
+    expect(formatNews(t, formatNews(t, { at: '' }).seen).text).toBe('');
   });
 
   it('stops where the run first looked, so an answer it heard while waiting is not taken as the request', () => {

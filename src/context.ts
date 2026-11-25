@@ -103,7 +103,7 @@ export function formatRequest(t: IssueWithPull, run: Pick<Run, 'started' | 'sess
   };
 }
 
-export function news(t: IssueWithPull, seen: NewsCursor): { text: string; seen: NewsCursor } {
+export function formatNews(t: IssueWithPull, seen: NewsCursor): { text: string; seen: NewsCursor } {
   const pull = (t.pull ?? t.issue).pull;
   const moved = pull?.baseSha !== undefined && seen.base !== undefined && pull.baseSha !== seen.base;
   const events = getEvents(t);
