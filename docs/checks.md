@@ -49,7 +49,7 @@ Scripts use the checkout; see [network](sandbox.md#the-network). <!-- code: src/
 
 ## End checks
 
-Workflow `checks` inspect kept changes in throwaway checkouts without tracker access. Only `info` and `warn` are allowed; neither changes run status. Inapplicable checks record n/a; checks that cannot run record `empty`. See [records](runs.md#the-check-record). <!-- code: src/workflow.ts#transition src/run/evaluate.ts#runEndedChecks -->
+Workflow `checks` inspect kept changes in throwaway checkouts without tracker access. Only `info` and `warn` are allowed; neither changes run status. Inapplicable checks record n/a; checks that cannot run record `empty`. See [records](runs.md#the-check-record). <!-- code: src/workflow.ts#transition src/run/evaluate.ts#runChecksOnEndedRun -->
 
 See [run limits](workflows.md#limits-on-an-issue).
 

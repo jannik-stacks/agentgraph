@@ -44,7 +44,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
     return { left, restore };
   });
 
-export const runEndedChecks = (
+export const runChecksOnEndedRun = (
   graph: Graph,
   run: RunRecord,
   names: string[],
@@ -105,6 +105,6 @@ export const runLaterChecks = (graph: Graph, id: string, names: string[]) =>
       name => !after.some(e => e.check.check === name && e.version === graph.checks[name]?.version)
     );
     if (due.length === 0) return;
-    yield* runEndedChecks(graph, run, due, { later: true });
+    yield* runChecksOnEndedRun(graph, run, due, { later: true });
     return run;
   }).pipe(Effect.scoped);

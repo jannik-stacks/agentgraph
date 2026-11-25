@@ -12,7 +12,7 @@ import { getSha } from '../hash.ts';
 import { getRunSpend } from '../trace.ts';
 import type { Applied, Event } from '../event.ts';
 import type { Services } from './execute.ts';
-import { runEndedChecks } from './evaluate.ts';
+import { runChecksOnEndedRun } from './evaluate.ts';
 import { readIssueWithPull } from './events.ts';
 import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
 
@@ -44,7 +44,7 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     const ended = yield* store.get(id);
     if (!ended?.owed?.length) return ended;
     let run = ended;
-    yield* runEndedChecks(makeRunGraph(graph, ended), ended, ended.owed, {
+    yield* runChecksOnEndedRun(makeRunGraph(graph, ended), ended, ended.owed, {
       settled: name => {
         const { owed: before = [], ...rest } = run;
         const left = before.filter(n => n !== name);
