@@ -189,7 +189,7 @@ export const formatWithheldNote = (author: string, what = 'comment', why = 'not 
 export const branchPrefix = 'agentgraph/';
 export const isAgentBranch = (branch: string) => branch.startsWith(branchPrefix);
 
-export const unpushable = (path: string, modes: string[]) =>
+export const whyUnpushable = (path: string, modes: string[]) =>
   modes.some(mode => !['100644', '100755', '000000'].includes(mode))
     ? `${path} has mode ${modes.join(' to ')}; only regular files can be pushed`
     : /^\.github\//i.test(path) || /(^|\/)\.git(\/|$)/i.test(path)
@@ -338,7 +338,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
         const fields = (await git(work, 'diff-tree', '-r', '-z', '--no-renames', from, to)).split('\0');
         for (let i = 0; i + 1 < fields.length; i += 2) {
           const [oldMode, newMode] = fields[i]!.slice(1).split(' ');
-          const problem = unpushable(fields[i + 1]!, [oldMode!, newMode!]);
+          const problem = whyUnpushable(fields[i + 1]!, [oldMode!, newMode!]);
           if (problem) return problem;
         }
         return undefined;

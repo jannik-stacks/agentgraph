@@ -9,7 +9,7 @@ import {
   isAgentBranch,
   isPostedBy,
   branchPrefix,
-  unpushable,
+  whyUnpushable,
   Tracker,
   makePostableProposal,
   matches,
@@ -965,7 +965,7 @@ export const githubTracker = (
         for (let i = 0; i + 1 < fields.length; i += 2) {
           const [oldMode, newMode, oldSha, newSha] = fields[i]!.slice(1).split(' ') as [string, string, string, string];
           const path = fields[i + 1]!;
-          const problem = unpushable(path, [oldMode, newMode]);
+          const problem = whyUnpushable(path, [oldMode, newMode]);
           if (problem) problems.push(problem);
           else if (newMode === '000000') changes.push({ path, mode: oldMode, sha: null });
           else if (oldSha === newSha) changes.push({ path, mode: newMode, sha: newSha });

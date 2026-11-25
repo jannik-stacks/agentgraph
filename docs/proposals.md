@@ -41,7 +41,7 @@ Comments reply where a person woke the run, otherwise on its open pull request, 
 
 A step granted `pull_request` must propose one if none is open, unless it asks, goes back, splits the issue or only answers comments on a finished run. <!-- code: src/run/attempt.ts#runAttempt -->
 
-Pushes carry regular files without a size cap. Use a [size check](../examples/agentgraph/checks/size.md). GitHub refusals name paths. `.github/` paths await maintainers and appear in `held`. The first push holding a path is incomplete even if other files landed. Later pushes can succeed. <!-- code: src/tracker.ts#unpushable src/github.ts#githubTracker src/event.ts#Applied src/tracker.ts#makePushResult src/run/settle.ts#writeProposals examples/agentgraph/scripts/size.mjs -->
+Pushes carry regular files without a size cap. Use a [size check](../examples/agentgraph/checks/size.md). GitHub refusals name paths. `.github/` paths await maintainers and appear in `held`. The first push holding a path is incomplete even if other files landed. Later pushes can succeed. <!-- code: src/tracker.ts#whyUnpushable src/github.ts#githubTracker src/event.ts#Applied src/tracker.ts#makePushResult src/run/settle.ts#writeProposals examples/agentgraph/scripts/size.mjs -->
 
 ## Filing issues
 
