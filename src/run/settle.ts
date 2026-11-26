@@ -6,7 +6,7 @@ import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context
 import { Store } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { LockHeldError } from '../owner.ts';
-import { type StatusChange, readPlugins } from '../plugin.ts';
+import type { StatusChange } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
 import { getSha } from '../hash.ts';
 import { getRunSpend } from '../trace.ts';
@@ -135,8 +135,7 @@ const announce = (graph: Graph, change: StatusChange) =>
   Effect.gen(function* () {
     const tracker = yield* Tracker;
     const { writeField } = tracker;
-    const { hooks } = yield* Effect.tryPromise(() => readPlugins(graph.dir, graph.plugins));
-    for (const hook of hooks)
+    for (const hook of graph.registry.hooks)
       yield* Effect.tryPromise(async () =>
         hook.status(change, {
           repo: graph.repo,

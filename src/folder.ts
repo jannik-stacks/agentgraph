@@ -57,8 +57,7 @@ type RunLimits = NonNullable<Run['limits']>;
 export type Graph = {
   dir: string;
   repo: string;
-  plugins?: Record<string, unknown>;
-  tools?: string[];
+  registry: Awaited<ReturnType<typeof readPlugins>>;
   sha: string;
   agents: Record<string, Doc<Agent> & { readonly?: true; package?: string }>;
   skills: Record<string, Doc<SkillFile>>;
@@ -392,7 +391,6 @@ export const loadGraph = (
         problems.push({ path: agent.path, message: `harness: ${harness.name} ${message}` });
     }
     if (problems.length > 0 || !settings || !registry) return yield* new GraphError({ problems });
-    const tools = Object.keys(registry.tools);
     const scripts = read.scripts.map(f => `${f.path}\0${f.text}`).join('\0');
     const checks = Object.fromEntries(
       Object.entries(parts.checks).map(([name, check]) => [
@@ -425,8 +423,7 @@ export const loadGraph = (
           .join('')
       ),
       limits: settings.limits,
-      ...(tools.length && { tools }),
-      ...(settings.plugins !== undefined && { plugins: settings.plugins }),
+      registry,
       ...(settings.setup !== undefined && { setup: settings.setup }),
       ...(settings.toolchain !== undefined && { toolchain: settings.toolchain }),
       ...(settings.image !== undefined && { image: settings.image }),

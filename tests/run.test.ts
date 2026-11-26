@@ -32,6 +32,7 @@ import {
 } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { readEngineVersion } from '../src/git.ts';
+import { readPlugins } from '../src/plugin.ts';
 import { writeStatus } from '../src/run/settle.ts';
 import { type Checkout, type SandboxCommand, type Run, type SessionEvent } from '../src/types.ts';
 
@@ -243,9 +244,10 @@ describe('drive', () => {
     );
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
+    const registry = await readPlugins(dir);
     const asked = await run(
       Effect.flatMap(Tracker, f =>
-        runSteps(w, fresh(), { ...graph, dir }).pipe(
+        runSteps(w, fresh(), { ...graph, dir, registry }).pipe(
           Effect.provideService(Tracker, { ...f, writeField: (...args) => Effect.sync(() => void fields.push(args)) })
         )
       )
