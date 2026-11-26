@@ -433,6 +433,7 @@ export const githubTracker = (
       ),
       Effect.map(({ data }) => data.data!)
     );
+  const [owner, name] = app.repo.split('/');
   const roles = Effect.runSync(
     Cache.makeWith(
       (name: string) =>
@@ -480,6 +481,7 @@ export const githubTracker = (
 
   return Layer.sync(Tracker, () => {
     const repo = `/repos/${app.repo}`;
+    const commitUrl = (sha: string) => `https://github.com/${app.repo}/commit/${sha}`;
     let slug: string | undefined;
 
     const me = Effect.suspend(() =>
@@ -499,6 +501,9 @@ export const githubTracker = (
         e => e.status === 404,
         () => Effect.succeed(undefined)
       );
+
+    const readTip = (ref: string) =>
+      Effect.map(missing(gh<{ object: { sha: string } }>('GET', `${repo}/git/ref/${ref}`)), r => r?.object.sha);
 
     const all = <T>(path: string, more: (page: T[]) => boolean = () => true) =>
       Effect.gen(function* () {
@@ -580,7 +585,7 @@ export const githubTracker = (
           const self = yield* me;
           const query = new URLSearchParams({
             state: listState(state),
-            head: `${app.repo.split('/')[0]}:${branch}`,
+            head: `${owner}:${branch}`,
             per_page: '100',
           });
           const pulls = yield* gh<(RestIssue & RestPull)[]>('GET', `${repo}/pulls?${query}`);
@@ -716,7 +721,6 @@ export const githubTracker = (
       Effect.cached(
         Effect.gen(function* () {
           const auth = yield* projectToken;
-          const [owner, name] = app.repo.split('/');
           const found: Event[] = [];
           let after: string | null = null;
           do {
@@ -843,7 +847,7 @@ export const githubTracker = (
         );
         if (result.errors?.length || !result.data?.updateRefs) {
           const ref = yield* refPath(branch);
-          const tip = (yield* missing(gh<{ object: { sha: string } }>('GET', `${repo}/git/ref/${ref}`)))?.object.sha;
+          const tip = yield* readTip(ref);
           if (tip !== before) return yield* refuse(`${branch} moved while its ref was updated`, true);
           return yield* new TrackerError({
             message: `GitHub updateRefs ${branch}: ${result.errors?.map(e => e.message).join('; ') ?? 'no update returned'}`,
@@ -859,7 +863,7 @@ export const githubTracker = (
         held.set(branch, reported);
         const last = pushed.get(work.dir);
         const parent = last?.sha ?? work.head ?? work.base;
-        const tip = (yield* missing(gh<{ object: { sha: string } }>('GET', `${repo}/git/ref/${ref}`)))?.object.sha;
+        const tip = yield* readTip(ref);
         if (tip && tip !== parent)
           return yield* refuse(`${branch} is at ${tip}, the checkout builds on ${parent}`, true);
         const follow = last ? undefined : onto;
@@ -873,12 +877,9 @@ export const githubTracker = (
           const commit = { message, tree, parents };
           head = (yield* gh<{ sha: string }>('POST', `${repo}/git/commits`, commit, 'push')).sha;
         }
-        if (head === tip) return makePushResult(`https://github.com/${app.repo}/commit/${head}`, left, reported);
+        if (head === tip) return makePushResult(commitUrl(head), left, reported);
         const force = !!follow && !merge;
-        if (
-          force &&
-          (yield* missing(gh<{ object: { sha: string } }>('GET', `${repo}/git/ref/${ref}`)))?.object.sha !== tip
-        )
+        if (force && (yield* readTip(ref)) !== tip)
           return yield* refuse(`${branch} moved while the commit was built`, true);
         if (tip) {
           if (force) yield* rewrite(branch, tip, head);
@@ -886,7 +887,7 @@ export const githubTracker = (
         } else yield* gh('POST', `${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: head }, 'push');
         yield* commitPublishedTree(work, tree).pipe(Effect.mapError(toTrackerError));
         pushed.set(work.dir, { sha: head, tree });
-        return makePushResult(`https://github.com/${app.repo}/commit/${head}`, left, reported);
+        return makePushResult(commitUrl(head), left, reported);
       });
 
     const upload = (work: Checkout, from: string, to: string) =>
@@ -900,11 +901,7 @@ export const githubTracker = (
       Effect.gen(function* () {
         if (!isAgentBranch(branch)) return yield* refuse(`a rebase goes to a ${branchPrefix} branch`);
         const ref = yield* refPath(branch);
-        const readRefTip = Effect.map(
-          missing(gh<{ object: { sha: string } }>('GET', `${repo}/git/ref/${ref}`)),
-          r => r?.object.sha
-        );
-        const tip = yield* readRefTip;
+        const tip = yield* readTip(ref);
         if (!tip) return yield* refuse(`${branch} does not exist`);
         if (local && tip !== onto) return yield* refuse(`${branch} moved to ${tip}`, true);
         if (local) {
@@ -945,7 +942,7 @@ export const githubTracker = (
           yield* git(work, ['read-tree', '-u', '--reset', tree]);
           return onto;
         }
-        if ((yield* readRefTip) !== tip) return yield* refuse(`${branch} moved while it was rebased`, true);
+        if ((yield* readTip(ref)) !== tip) return yield* refuse(`${branch} moved while it was rebased`, true);
         yield* rewrite(branch, tip, head);
         yield* git(work, ['read-tree', '-u', '--reset', tree]);
         yield* commitPublishedTree(work, tree).pipe(Effect.mapError(toTrackerError));
@@ -1020,11 +1017,11 @@ export const githubTracker = (
         );
       });
 
-    const comment = (number: number, body: string) =>
-      Effect.map(
-        gh<{ id: number; html_url: string }>('POST', `${repo}/issues/${number}/comments`, { body }, 'comment'),
-        c => ({ url: c.html_url, id: String(c.id) })
-      );
+    const post = (path: string, body: string) =>
+      Effect.map(gh<{ id: number; html_url: string }>('POST', `${repo}/${path}`, { body }, 'comment'), c => ({
+        url: c.html_url,
+        id: String(c.id),
+      }));
 
     const act = (
       number: number,
@@ -1033,19 +1030,12 @@ export const githubTracker = (
     ): Effect.Effect<Partial<Omit<Applied, 'proposal'>>, TrackerError> => {
       switch (p.kind) {
         case 'comment':
-          return p.under === undefined
-            ? comment(number, p.body)
-            : Effect.map(
-                gh<{ id: number; html_url: string }>(
-                  'POST',
-                  `${repo}/pulls/${number}/comments/${p.under}/replies`,
-                  { body: p.body },
-                  'comment'
-                ),
-                c => ({ url: c.html_url, id: String(c.id) })
-              );
+          return post(
+            p.under === undefined ? `issues/${number}/comments` : `pulls/${number}/comments/${p.under}/replies`,
+            p.body
+          );
         case 'ask':
-          return comment(number, p.question);
+          return post(`issues/${number}/comments`, p.question);
         case 'react': {
           const on =
             p.comment === undefined ? `issues/${number}` : `${p.review ? 'pulls' : 'issues'}/comments/${p.comment}`;
@@ -1073,7 +1063,7 @@ export const githubTracker = (
         case 'rebase':
           if (work === undefined) return Effect.fail(refuse('rebase needs a checkout'));
           return Effect.map(rebase(work, p.branch, p.from, p.onto, p.head), head => ({
-            url: `https://github.com/${app.repo}/commit/${head}`,
+            url: commitUrl(head),
           }));
         case 'pull_request':
           return Effect.gen(function* () {
@@ -1084,7 +1074,6 @@ export const githubTracker = (
               ? `\n\nNot pushed: ${left.map(f => `\`${f}\``).join(', ')}. agentgraph does not push files under \`.github/\` (GitHub needs the app's Workflows permission for workflow files, and they run with the repo's secrets), so a maintainer pushes them to \`${p.branch}\`.`
               : '';
             const body = { title: p.title, head: p.branch, base: p.base, body: p.body + note };
-            const owner = app.repo.split('/')[0];
             const made = yield* gh<Made>('POST', `${repo}/pulls`, body, 'pull_request').pipe(
               Effect.catchIf(
                 e => e.status === 422,
@@ -1092,7 +1081,7 @@ export const githubTracker = (
                   Effect.flatMap(
                     gh<(Made & { body?: string | null })[]>(
                       'GET',
-                      `${repo}/pulls?state=open&head=${owner}:${p.branch}`
+                      `${repo}/pulls?${new URLSearchParams({ state: 'open', head: `${owner}:${p.branch}` })}`
                     ),
                     ([open]) =>
                       open
@@ -1206,7 +1195,6 @@ export const githubTracker = (
       writeField: (number, { project: where, field, value }) =>
         Effect.gen(function* () {
           const auth = yield* projectToken;
-          const [owner, name] = app.repo.split('/');
           const [login, board] = where.split('/');
           const found = yield* graphql<Board>(auth, boardQuery, {
             owner,

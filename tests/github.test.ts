@@ -1619,7 +1619,7 @@ describe('githubTracker', () => {
       const f = fake({
         ...chained,
         'POST /repos/o/r/pulls': () => ({ status: 422, body: { message: 'A pull request already exists' } }),
-        'GET /repos/o/r/pulls?state=open&head=o:agentgraph/12': [
+        'GET /repos/o/r/pulls?state=open&head=o%3Aagentgraph%2F12': [
           { number: 12, body: '<!-- agentgraph status -->\n※ done\n<!-- end agentgraph status -->\n\nOld.' },
         ],
         'PATCH /repos/o/r/pulls/12': { number: 12, html_url: 'https://github.com/o/r/pull/12' },
