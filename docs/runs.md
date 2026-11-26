@@ -164,6 +164,6 @@ Worktrees in `cache/work/` use the local tracker's `origin.git` or hosted tracke
 
 Startup saves dead owners' checkouts at `refs/agentgraph/reaped/<id>` before removal. Failed saves warn and retain checkouts. Cleanup uses recorded branches and bases. Live runs, pending checks, dirty files, unmerged commits and worktrees outside the engine root retain branches. Run data and attempt refs remain. <!-- code: src/types.ts#Run src/run/steps.ts#runSteps src/git.ts#readBranches src/mirror.ts#makeSandbox src/run/scan.ts#scanIssuesAndRunningRuns src/tracker.ts#makeIssueFilter src/plugins/github.ts#githubTracker -->
 
-Cleanup skips unsafe or redirected worktree metadata with reasons. It never removes symlink targets. <!-- code: src/disk.ts#removeBranch src/git.ts#hostGit src/git.ts#readWorktreeAdmin -->
+Cleanup skips unsafe or redirected worktree metadata with reasons. It never removes symlink targets. <!-- code: src/mirror.ts#removeBranch src/git.ts#hostGit src/git.ts#readWorktreeAdmin -->
 
-Cleanup removes ignored files with landed checkouts. Keep no manual work there; concurrent edits can be lost. <!-- code: src/disk.ts#removeBranch -->
+Cleanup removes ignored files with landed checkouts. Keep no manual work there; concurrent edits can be lost. <!-- code: src/mirror.ts#removeBranch -->

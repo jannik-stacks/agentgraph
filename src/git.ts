@@ -208,13 +208,13 @@ export const commitCheckoutOnce = (git: Checkout['git'], name: string, parents: 
   });
 
 export const commitPublishedTree = (work: Checkout, tree: string) =>
-  Effect.map(hostGit(work.git, [...gitIdentity, 'commit-tree', tree, '-m', 'Published work']), out => {
-    work.published = out.toString('utf8').trim();
+  Effect.map(readGit(work.git, [...gitIdentity, 'commit-tree', tree, '-m', 'Published work']), out => {
+    work.published = out;
   });
 
 export const mergeTreeOnto = (work: Checkout, onto: string, head: string, base?: string) =>
   Effect.map(
-    hostGit(
+    readGit(
       work.git,
       [
         'merge-tree',
@@ -228,7 +228,7 @@ export const mergeTreeOnto = (work: Checkout, onto: string, head: string, base?:
       { codes: [1] }
     ),
     out => {
-      const [tree = '', ...files] = out.toString('utf8').trim().split('\n');
+      const [tree = '', ...files] = out.split('\n');
       return { tree, files: files.filter(Boolean) };
     }
   );
