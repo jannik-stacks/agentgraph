@@ -1,6 +1,6 @@
 import { getSha } from './hash.ts';
 import { parseJson } from './read.ts';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
@@ -23,6 +23,7 @@ import {
   packageManagerCacheEnv,
   noLogDriverArgs,
   readCacheWriteCount,
+  runDockerCli,
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
 import { waitForLock } from './owner.ts';
@@ -163,21 +164,8 @@ const readUsed = (line: string): CommandExit['used'] => {
   return { peak, cpu: Math.round(cpu / 1000), ...(oom > 0 && { oom: true }) };
 };
 
-const run = (cmd: string, args: string[], env: Record<string, string> = {}) =>
-  Effect.callback<string, SandboxError>(done => {
-    const options = {
-      env: makeHostEnv({ GIT_TERMINAL_PROMPT: '0', ...env }),
-      timeout: 600_000,
-      maxBuffer: 64 << 20,
-    };
-    execFile(cmd, args, options, (error, stdout, stderr) =>
-      done(
-        error
-          ? Effect.fail(infra(`${cmd} ${args.slice(0, 2).join(' ')}: ${(stderr || error.message).trim().slice(-2000)}`))
-          : Effect.succeed(stdout.trim())
-      )
-    );
-  });
+const docker = (args: string[]) =>
+  Effect.tryPromise({ try: () => runDockerCli(args), catch: e => infra((e as Error).message) });
 
 export const sandboxImage = 'agentgraph-sandbox:local';
 
@@ -194,7 +182,7 @@ const ensureImage = (tag: string, fresh = false, say: (line: string) => void = (
   Effect.gen(function* () {
     const dir = builds[tag];
     const label = fresh && dir ? '{{index .Config.Labels "agentgraph.source"}}' : '{{.Id}}';
-    const built = (yield* run('docker', ['image', 'inspect', '--format', label, tag]).pipe(
+    const built = (yield* docker(['image', 'inspect', '--format', label, tag]).pipe(
       Effect.catch(e => (/no such image/i.test(e.detail) ? Effect.succeed('') : Effect.fail(e)))
     )).trim();
     if (!dir)
@@ -214,7 +202,7 @@ const ensureImage = (tag: string, fresh = false, say: (line: string) => void = (
     );
     if (fresh ? built === digest : built) return false;
     say(`building ${tag}`);
-    yield* run('docker', ['build', '-q', '--label', `agentgraph.source=${digest}`, '-t', tag, source]).pipe(
+    yield* docker(['build', '-q', '--label', `agentgraph.source=${digest}`, '-t', tag, source]).pipe(
       Effect.mapError(
         e =>
           new SandboxError({
@@ -245,7 +233,7 @@ const runImageProbe = (id: string, command: string) =>
   Effect.gen(function* () {
     const uid = yield* Effect.try({ try: user, catch: error => error as SandboxError });
     const name = `agentgraph-image-${randomBytes(6).toString('hex')}`;
-    return yield* run('docker', [
+    return yield* docker([
       'run',
       '--rm',
       '--name',
@@ -284,7 +272,7 @@ const runImageProbe = (id: string, command: string) =>
         orElse: () => Effect.fail(infra(`image ${id} did not run the command probe`)),
       }),
       Effect.onError(() =>
-        run('docker', ['rm', '-f', name]).pipe(
+        docker(['rm', '-f', name]).pipe(
           Effect.catch(e => Effect.sync(() => console.error(`1 skipped image probe cleanup: ${e.detail}`)))
         )
       )
@@ -297,7 +285,7 @@ export const readImage = (graph: Pick<Graph, 'image'> = {}, fallback = sandboxIm
       return yield* new SandboxError({ reason: 'host', detail: 'Image references must be strings.' });
     const tag = override ?? graph.image ?? fallback;
     yield* locked('images', ensureImage(tag));
-    const id = yield* run('docker', ['image', 'inspect', '--format', '{{.Id}}', tag]);
+    const id = yield* docker(['image', 'inspect', '--format', '{{.Id}}', tag]);
     if (!checkedImages.has(id)) {
       if ((yield* runImageProbe(id, 'printf agentgraph-command-ready')) !== 'agentgraph-command-ready')
         return yield* new SandboxError({
@@ -316,9 +304,9 @@ const findMissingModelHosts = (hosts: string[]) =>
   Effect.gen(function* () {
     if (hosts.length === 0) return [];
     const filters = Object.values(networks).flatMap(n => ['--filter', `network=${n}`]);
-    const ids = (yield* run('docker', ['ps', '-q', ...filters])).split('\n').filter(Boolean);
+    const ids = (yield* docker(['ps', '-q', ...filters])).split('\n').filter(Boolean);
     const lines = ids.length
-      ? yield* run('docker', ['inspect', '--format', '{{json .NetworkSettings.Networks}}', ...ids])
+      ? yield* docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', ...ids])
       : '';
     const answered = new Set(
       lines
@@ -356,7 +344,7 @@ export const ensureDockerHost = (o: Pick<RunnerHost, 'image' | 'direct' | 'data'
 
 const ensureDocker = (say: (line: string) => void, image: string, data: string) =>
   Effect.gen(function* () {
-    const version = yield* Effect.mapError(run('docker', ['version', '--format', '{{.Server.Version}}']), () =>
+    const version = yield* Effect.mapError(docker(['version', '--format', '{{.Server.Version}}']), () =>
       infra(
         "agentgraph runs the repo's code only in a container, and docker is not running.\nStart Docker Desktop, colima or podman (DOCKER_HOST), or pick another runner with --runner."
       )
@@ -365,7 +353,7 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
       'images',
       Effect.gen(function* () {
         const has = (args: string[]) =>
-          run('docker', args).pipe(
+          docker(args).pipe(
             Effect.as(true),
             Effect.orElseSucceed(() => false)
           );
@@ -376,7 +364,7 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
         ] as const;
         for (const [key, name, internal] of made)
           if (!(yield* has(['network', 'inspect', name])))
-            yield* run('docker', [
+            yield* docker([
               ...`network create --label com.docker.compose.project=agentgraph --label com.docker.compose.network=${key}`.split(
                 ' '
               ),
@@ -385,7 +373,7 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
             ]);
         if (image === sandboxImage) yield* ensureImage(image, true, say);
         if (yield* ensureImage('agentgraph-egress:local', true, say)) yield* has(['rm', '-f', 'agentgraph-egress']);
-        const members = yield* run('docker', [
+        const members = yield* docker([
           'network',
           'inspect',
           '--format',
@@ -398,7 +386,7 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
           const flags = `run -d --name agentgraph-egress --restart unless-stopped --read-only --tmpfs /tmp:size=1m
         --cap-drop ALL --security-opt no-new-privileges:true --memory 128m --pids-limit 512 --network ${networks.egress}
         --network-alias egress`;
-          yield* run('docker', [
+          yield* docker([
             ...flags.split(/\s+/),
             ...bind({ src: extra, dst: '/etc/agentgraph/egress', readonly: true }),
             'agentgraph-egress:local',
@@ -426,7 +414,7 @@ const start = (args: string[], secrets: SandboxCommand['secrets'], name: string,
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
       } catch {}
-      await new Promise(done => execFile('docker', ['rm', '-f', name], { env: makeHostEnv() }, () => done(undefined)));
+      await runDockerCli(['rm', '-f', name]).catch(() => '');
       return closed;
     });
   return { closed, stop };
@@ -464,7 +452,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
       const internal = yield* Cache.make({
         capacity: 8,
         lookup: (network: string) =>
-          run('docker', ['network', 'inspect', '--format', '{{.Internal}}', network]).pipe(
+          docker(['network', 'inspect', '--format', '{{.Internal}}', network]).pipe(
             Effect.filterOrFail(
               internal => internal === 'true',
               () => infra(`the ${network} network is not internal`)
@@ -475,7 +463,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
       const tools = yield* Effect.cached(
         process.platform === 'linux'
           ? Effect.flatMap(
-              run('docker', ['network', 'inspect', '--format', '{{json .IPAM.Config}}', 'agentgraph-egress']),
+              docker(['network', 'inspect', '--format', '{{json .IPAM.Config}}', 'agentgraph-egress']),
               text =>
                 Effect.try({
                   try: () => {
@@ -504,9 +492,9 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
             });
             const relay = `agentgraph-tools-${randomBytes(6).toString('hex')}`;
             yield* Effect.acquireRelease(Effect.succeed(relay), name =>
-              run('docker', ['rm', '-f', name]).pipe(Effect.orElseSucceed(() => ''))
+              docker(['rm', '-f', name]).pipe(Effect.orElseSucceed(() => ''))
             );
-            yield* run('docker', [
+            yield* docker([
               'run',
               ...noLogDriverArgs,
               '-d',
@@ -534,7 +522,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
               `TCP-LISTEN:${endpoint.port},fork,reuseaddr`,
               `TCP:host.docker.internal:${endpoint.port}`,
             ]).pipe(Effect.uninterruptible);
-            yield* run('docker', [
+            yield* docker([
               'network',
               'connect',
               '--alias',
