@@ -81,8 +81,3 @@ export const formatIssueTimeline = (t: Issue & { events: readonly Event[] }, dif
     }),
     ...(t.pull ? [`\n${t.pull.branch} into ${t.pull.base} at ${t.pull.head}\n\n${diff}`] : []),
   ].join('\n');
-
-export const formatEngineError = (trace: Trace[], file: string) => [
-  `cause    ${trace.flatMap(t => ('outcome' in t && t.outcome.kind === 'ask' ? [t.outcome.question] : [])).at(-1) ?? 'not traced'}`,
-  `trace    ${file}`,
-];
