@@ -1241,16 +1241,12 @@ export const readInstallationReach = (
 ) =>
   Effect.gen(function* () {
     const token = yield* appToken(app, fetch)('repos');
-    const res = yield* Effect.tryPromise(() =>
-      fetch('https://api.github.com/installation/repositories?per_page=100', {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: `Bearer ${token}`,
-          'User-Agent': 'agentgraph',
-        },
-      }).then(r => (r.ok ? r.json() : Promise.reject(new Error(`GET /installation/repositories ${r.status}`))))
+    const { data } = yield* requester(fetch)<{ repositories: { full_name: string }[] }>(
+      'GET',
+      '/installation/repositories?per_page=100',
+      token
     );
-    const repos = (res as { repositories: { full_name: string }[] }).repositories.map(r => r.full_name);
+    const repos = data.repositories.map(r => r.full_name);
     const lines: string[] = [];
     const extra = repos.filter(r => r !== app.repo);
     if (extra.length > 0) {
