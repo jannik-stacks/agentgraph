@@ -5,6 +5,9 @@ import {
   findBranchIssue,
   findPull,
   findPullIssue,
+  runRepoGit,
+  runTrackerGit,
+  isAncestor,
   readInstance,
   runGit,
   writeInstance,
@@ -567,13 +570,6 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
     })
   );
 
-const origin = (i: Pick<Instance, 'tracker'>) => join(i.tracker, 'origin.git');
-const inRepo = (repo: string, args: string[], codes?: number[]) => runGit({}, ['-C', repo, ...args], codes);
-const inTracker = (i: Pick<Instance, 'tracker'>, args: string[], codes?: number[]) =>
-  runGit({ GIT_DIR: origin(i) }, args, codes);
-const isAncestor = async (i: Pick<Instance, 'tracker'>, a: string, b: string) =>
-  (await inTracker(i, ['merge-base', a, b], [1])) === a;
-
 const readIssues = (dir: string) =>
   Effect.runPromise(Effect.flatMap(Tracker, f => f.issues()).pipe(Effect.provide(folderTracker(dir))));
 
@@ -640,10 +636,10 @@ export const mergePull = (i: Pick<Instance, 'tracker' | 'owner' | 'data'>, n: nu
     const pr = await findPull(folderTracker(i.tracker), i.data, n);
     if (!pr || pr.state !== 'open') throw new Error(`#${n} has no open pull request`);
     const { base, branch, head } = pr.pull;
-    const at = await inTracker(i, ['rev-parse', `refs/heads/${base}`]);
+    const at = await runTrackerGit(i, ['rev-parse', `refs/heads/${base}`]);
     if (!(await isAncestor(i, at, head)))
       throw new Error(`${base} moved since ${branch} branched; review ${n} changes "rebase" first`);
-    await inTracker(i, ['update-ref', `refs/heads/${base}`, head, at]);
+    await runTrackerGit(i, ['update-ref', `refs/heads/${base}`, head, at]);
     await apply(i.tracker, i.owner, pr.number, { kind: 'merge', number: pr.number, head });
     const open = (await readIssues(i.tracker)).filter(t => t.state === 'open');
     for (const t of open)
@@ -663,10 +659,16 @@ export const writePullToRepo = async (
   const pr = await findPull(folderTracker(i.tracker), i.data, n);
   if (!pr) return undefined;
   const { branch, base, head } = pr.pull;
-  const stat = await inTracker(i, ['diff', '--stat', '--no-ext-diff', '--no-textconv', `refs/heads/${base}...${head}`]);
+  const stat = await runTrackerGit(i, [
+    'diff',
+    '--stat',
+    '--no-ext-diff',
+    '--no-textconv',
+    `refs/heads/${base}...${head}`,
+  ]);
   if (to.patch && pr.state === 'merged') return { why: `#${pr.number} is merged into ${base}` };
   if (to.patch) {
-    const patch = await inTracker(i, ['format-patch', '--stdout', `refs/heads/${base}..${head}`]);
+    const patch = await runTrackerGit(i, ['format-patch', '--stdout', `refs/heads/${base}..${head}`]);
     await writeFile(resolve(to.patch), `${patch}\n`, { flag: 'wx' });
     return { ref: resolve(to.patch), base, stat };
   }
@@ -677,7 +679,7 @@ export const writePullToRepo = async (
   if (!isAgentBranch(name)) return { why: `${name} is not an ${branchPrefix} branch` };
   if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(head) || !(await succeeds(runGit({}, ['check-ref-format', ref]))))
     return { why: `${name} is not a branch` };
-  const current = await inRepo(i.checkout, ['rev-parse', '-q', '--verify', ref], [1]);
+  const current = await runRepoGit(i.checkout, ['rev-parse', '-q', '--verify', ref], [1]);
   if (current === head) return { ref: name, base, stat };
   const exported = saved.exported[ref];
   if (current && current !== exported) return { why: `${name} in your repo moved since agentgraph wrote it` };
@@ -685,16 +687,16 @@ export const writePullToRepo = async (
     return {
       why: `${name} was deleted in your repo; agi export ${n}${formatInstanceFlags(i.checkout, dirname(i.dir), basename(i.dir))} writes it again`,
     };
-  const checkedOut = (await inRepo(i.checkout, ['worktree', 'list', '--porcelain'])).split('\n');
+  const checkedOut = (await runRepoGit(i.checkout, ['worktree', 'list', '--porcelain'])).split('\n');
   if (checkedOut.includes(`branch ${ref}`)) return { why: `${name} is checked out in your repo` };
   const haves: string[] = [];
-  for (const at of [await inTracker(i, ['rev-parse', '-q', '--verify', 'refs/agentgraph/repo'], [1]), exported])
-    if (at && (await succeeds(inRepo(i.checkout, ['cat-file', '-e', `${at}^{commit}`])))) haves.push(at);
-  const list = await inTracker(i, ['rev-list', '--objects', head, '--not', ...haves]);
+  for (const at of [await runTrackerGit(i, ['rev-parse', '-q', '--verify', 'refs/agentgraph/repo'], [1]), exported])
+    if (at && (await succeeds(runRepoGit(i.checkout, ['cat-file', '-e', `${at}^{commit}`])))) haves.push(at);
+  const list = await runTrackerGit(i, ['rev-list', '--objects', head, '--not', ...haves]);
   const keep = list ? await sendPack(i, list) : undefined;
   try {
-    await inRepo(i.checkout, ['rev-list', '--objects', '--quiet', head, '--not', '--all']);
-    await inRepo(i.checkout, ['update-ref', '--no-deref', '-m', 'agentgraph export', ref, head, current]);
+    await runRepoGit(i.checkout, ['rev-list', '--objects', '--quiet', head, '--not', '--all']);
+    await runRepoGit(i.checkout, ['update-ref', '--no-deref', '-m', 'agentgraph export', ref, head, current]);
   } finally {
     if (keep) await rm(keep, { force: true });
   }
@@ -711,9 +713,9 @@ const succeeds = (run: Promise<unknown>) =>
   );
 
 const sendPack = async (i: Instance, list: string) => {
-  const packs = await inRepo(i.checkout, ['rev-parse', '--path-format=absolute', '--git-path', 'objects/pack']);
+  const packs = await runRepoGit(i.checkout, ['rev-parse', '--path-format=absolute', '--git-path', 'objects/pack']);
   const pack = await Effect.runPromise(
-    hostGit({ GIT_DIR: origin(i) }, ['pack-objects', '-q', '--stdout'], { input: list })
+    hostGit({ GIT_DIR: join(i.tracker, 'origin.git') }, ['pack-objects', '-q', '--stdout'], { input: list })
   );
   const [, id] =
     /^keep\t(\w+)$/m.exec(

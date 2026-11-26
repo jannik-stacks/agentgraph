@@ -20,12 +20,12 @@ import { type RunRecord } from './types.ts';
 
 export const runGit = (env: Record<string, string>, args: string[], codes: number[] = [], input?: Uint8Array) =>
   Effect.runPromise(readGit(env, args, { codes, ...(input && { input }) }));
-const inRepo = (repo: string, args: string[], codes?: number[]) => runGit({}, ['-C', repo, ...args], codes);
+export const runRepoGit = (repo: string, args: string[], codes?: number[]) => runGit({}, ['-C', repo, ...args], codes);
 const origin = (i: Pick<Instance, 'tracker'>) => join(i.tracker, 'origin.git');
-const inTracker = (i: Pick<Instance, 'tracker'>, args: string[], codes?: number[]) =>
+export const runTrackerGit = (i: Pick<Instance, 'tracker'>, args: string[], codes?: number[]) =>
   runGit({ GIT_DIR: origin(i) }, args, codes);
-const isAncestor = async (i: Pick<Instance, 'tracker'>, a: string, b: string) =>
-  (await inTracker(i, ['merge-base', a, b], [1])) === a;
+export const isAncestor = async (i: Pick<Instance, 'tracker'>, a: string, b: string) =>
+  (await runTrackerGit(i, ['merge-base', a, b], [1])) === a;
 
 export const readRealPath = (path: string): string => {
   try {
@@ -38,7 +38,7 @@ export const readRealPath = (path: string): string => {
 };
 
 export const findRepo = (from: string) =>
-  inRepo(from, ['rev-parse', '--show-toplevel']).then(
+  runRepoGit(from, ['rev-parse', '--show-toplevel']).then(
     top => top || undefined,
     () => undefined
   );
@@ -54,9 +54,9 @@ const readOwner = (repo: string) => {
 };
 
 const readBranch = async (repo: string) => {
-  const head = await inRepo(repo, ['symbolic-ref', '--short', '-q', 'HEAD'], [1]);
+  const head = await runRepoGit(repo, ['symbolic-ref', '--short', '-q', 'HEAD'], [1]);
   if (head) return head;
-  const remote = await inRepo(repo, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD'], [1, 128]);
+  const remote = await runRepoGit(repo, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD'], [1, 128]);
   return remote.replace(/^origin\//, '') || 'main';
 };
 
@@ -131,7 +131,7 @@ export const ensureInstance = async (
   readonly?: boolean
 ) => {
   const real = realpathSync(checkout);
-  const common = readRealPath(await inRepo(real, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
+  const common = readRealPath(await runRepoGit(real, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
   const assertOutside = (path: string) => {
     if ([real, common].some(dir => isInside(dir, readRealPath(path))))
       throw new Error(
@@ -174,14 +174,14 @@ export const ensureInstance = async (
   await mkdir(i.data, { recursive: true });
   paths.forEach(assertOutside);
   if (!found) await runGit({}, ['init', '-q', '--bare', '-b', i.base, origin(i)]);
-  if (existsSync(origin(i))) await inTracker(i, ['symbolic-ref', 'HEAD', `refs/heads/${i.base}`]);
+  if (existsSync(origin(i))) await runTrackerGit(i, ['symbolic-ref', 'HEAD', `refs/heads/${i.base}`]);
   writeInstance(i);
   return { ...i, made: !found, ...(!named && { unnamed: true }) };
 };
 
 export const ensureBase = async (i: Instance): Promise<string | undefined> => {
   const mirror = 'refs/agentgraph/repo';
-  await inTracker(i, [
+  await runTrackerGit(i, [
     'fetch',
     '-q',
     '--no-tags',
@@ -189,10 +189,10 @@ export const ensureBase = async (i: Instance): Promise<string | undefined> => {
     i.checkout,
     `+refs/heads/${i.base}:${mirror}`,
   ]);
-  const theirs = await inTracker(i, ['rev-parse', mirror]);
-  const ours = await inTracker(i, ['rev-parse', '-q', '--verify', `refs/heads/${i.base}`], [1]);
+  const theirs = await runTrackerGit(i, ['rev-parse', mirror]);
+  const ours = await runTrackerGit(i, ['rev-parse', '-q', '--verify', `refs/heads/${i.base}`], [1]);
   if (!ours || (await isAncestor(i, ours, theirs))) {
-    await inTracker(i, ['update-ref', `refs/heads/${i.base}`, theirs, ours]);
+    await runTrackerGit(i, ['update-ref', `refs/heads/${i.base}`, theirs, ours]);
     return undefined;
   }
   if (await isAncestor(i, theirs, ours)) return undefined;
@@ -203,7 +203,7 @@ export const ensureBase = async (i: Instance): Promise<string | undefined> => {
 };
 
 const readGraphSource = async (i: Instance) => ({
-  GIT_DIR: existsSync(origin(i)) ? origin(i) : await inRepo(i.checkout, ['rev-parse', '--absolute-git-dir']),
+  GIT_DIR: existsSync(origin(i)) ? origin(i) : await runRepoGit(i.checkout, ['rev-parse', '--absolute-git-dir']),
 });
 
 export const ensureGraph = async (i: Instance, flag = i.graph) => {
@@ -253,7 +253,7 @@ export const isCommittedGraph = (i: Instance, graph: string) => graph.startsWith
 
 export const whyGraphUncommitted = async (i: Instance, graph: string) => {
   if (!isCommittedGraph(i, graph)) return undefined;
-  const listed = await inRepo(i.checkout, [
+  const listed = await runRepoGit(i.checkout, [
     'ls-files',
     '-z',
     '--cached',
@@ -281,7 +281,7 @@ export const whyGraphUncommitted = async (i: Instance, graph: string) => {
 };
 
 export const formatGraphName = async (i: Instance, graph: string) => {
-  if (graph === join(i.checkout, '.agentgraph') && !(await inRepo(i.checkout, ['ls-files', '--', '.agentgraph'])))
+  if (graph === join(i.checkout, '.agentgraph') && !(await runRepoGit(i.checkout, ['ls-files', '--', '.agentgraph'])))
     return 'graph .agentgraph/ (not in git)';
   if (!isCommittedGraph(i, graph)) return `graph ${graph}`;
   const at = await readGraphSource(i)
@@ -334,12 +334,17 @@ export const writeImportedRun = async (
   const at = new Date().toISOString();
   const id = `import-${at.replace(/\D/g, '')}-${randomUUID().slice(0, 4)}`;
   const patch = existsSync(change) && statSync(change).isFile() ? resolve(change) : undefined;
-  const commit = patch ? undefined : await inRepo(i.checkout, ['rev-parse', '--verify', `${change}^{commit}`]);
+  const commit = patch ? undefined : await runRepoGit(i.checkout, ['rev-parse', '--verify', `${change}^{commit}`]);
   const from = o.from ?? (commit ? `${commit}^` : 'HEAD');
-  const base = await inRepo(i.checkout, ['rev-parse', '--verify', `${from}^{commit}`]);
+  const base = await runRepoGit(i.checkout, ['rev-parse', '--verify', `${from}^{commit}`]);
   for (const sha of commit ? [base, commit] : [base])
-    await inTracker(i, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', i.checkout, sha]);
-  await inTracker(i, ['update-ref', `refs/agentgraph/runs/${id}`, commit ?? (await commitPatch(i, base, patch!))]);
+    await runTrackerGit(i, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', i.checkout, sha]);
+  await runTrackerGit(i, [
+    'update-ref',
+    `refs/agentgraph/runs/${id}`,
+    commit ?? (await commitPatch(i, base, patch!)),
+    '',
+  ]);
   const [title, ...body] = o.issue ? readFileSync(o.issue, 'utf8').trim().split('\n') : [];
   const run: RunRecord = {
     id,
