@@ -37,36 +37,18 @@ export const Comment = Schema.Struct({
   body: Schema.String,
   at: Schema.String,
   edited: OptionalText,
-  agentRequest: Schema.optionalKey(Schema.Struct({ command: OptionalText, text: Schema.String })),
   path: OptionalText,
   line: Schema.optionalKey(PositiveInt),
   under: OptionalText,
 });
 export type Comment = Types.Mutable<typeof Comment.Type>;
 
-export const parseAgentRequest = (body: string): NonNullable<Comment['agentRequest']> => {
-  const command = /^:(\S+)/.exec(body)?.[1];
-  const text = body.slice(command === undefined ? 0 : command.length + 1).replace(/^[\s,:]+/, '');
-  return { ...(command && { command }), text: text.trim() };
-};
-
-export const findRequest = (body: string, marks: readonly string[] = ['/agent', '@agent']): Comment['agentRequest'] => {
-  const mark = new RegExp(`(?<![\\w./-])(?:${marks.map(RegExp.escape).join('|')})(?![\\w/-])`, 'i');
-  let fenced = false;
-  let offset = 0;
-  for (const line of body.split('\n')) {
-    const start = offset;
-    offset += line.length + 1;
-    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-    if (fenced || /^\s*>/.test(line)) continue;
-    const found = mark.exec(line);
-    if (!found) continue;
-    const { command, text } = parseAgentRequest(body.slice(start + found.index + found[0].length));
-    const before = body.slice(0, start + found.index).trimEnd();
-    return { ...(command && { command }), text: `${before} ${text}`.trim().replace(/^:+/, '') };
-  }
-  return undefined;
-};
+export const EventCall = Schema.Struct({
+  verb: Schema.String,
+  workflow: OptionalText,
+  input: Schema.Record(Schema.String, Schema.String),
+});
+export type EventCall = typeof EventCall.Type;
 
 export const Event = Schema.Struct({
   source: Schema.optionalKey(Schema.Literals(['cli', 'run'])),
@@ -96,8 +78,19 @@ export const Event = Schema.Struct({
   column: Schema.optionalKey(Schema.Struct({ project: Schema.String, name: Schema.String })),
   commit: Schema.optionalKey(Schema.Struct({ sha: Schema.String, title: Schema.String })),
   check: Schema.optionalKey(Schema.Struct({ name: Schema.String, conclusion: Schema.String })),
+  call: Schema.optionalKey(EventCall),
 });
 export type Event = Types.Mutable<typeof Event.Type>;
+
+export const VerbCall = Schema.Struct({
+  ...EventCall.fields,
+  id: Schema.String,
+  at: Schema.String,
+  issue: Schema.optionalKey(PositiveInt),
+  run: OptionalText,
+  source: Schema.Struct({ origin: Schema.Literals(['cli', 'run']), actor: Schema.String, trusted: Schema.Boolean }),
+});
+export type VerbCall = typeof VerbCall.Type;
 
 export const Applied = Schema.Struct({
   operation: OptionalText,

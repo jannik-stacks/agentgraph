@@ -3,7 +3,6 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { promisify } from 'node:util';
 import { Clock, Config, Effect, Layer, Option, Redacted, Schedule, Stream, Semaphore } from 'effect';
 import {
-  makeCommentWithAgentRequest,
   parseIssueLinks,
   isBotLogin,
   isAgentBranch,
@@ -475,7 +474,7 @@ export const githubTracker = (
         ...(typeof c.line === 'number' && { line: c.line }),
         ...(c.in_reply_to_id !== undefined && { under: String(c.in_reply_to_id) }),
       };
-      return shown ? makeCommentWithAgentRequest(comment) : comment;
+      return comment;
     };
 
     const makeCommentEvent = (issue: number, c: RestComment, self: string, kind: Event['kind'] = 'comment'): Event => {

@@ -10,7 +10,8 @@ import { folderTracker } from '../src/plugins/folder.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { SessionStop } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
-import { getEventOutcome, transition } from '../src/workflow.ts';
+import { transition } from '../src/workflow.ts';
+import { getEventOutcome } from '../src/verbs.ts';
 import { fakeDocker, reply, start } from './fixtures.ts';
 import { driveStored, fresh, graph, makeTestEvent, readTrace, services, w, world } from './world.ts';
 
@@ -57,11 +58,11 @@ describe('issue limits', () => {
     ],
     [
       [labelled('agent:usd-per-run:90')],
-      'agent:usd-per-run:90 is over the max usd-per-run of 60. Use 60 or less, or raise limits.max in settings.yaml and reply /agent.',
+      'agent:usd-per-run:90 is over the max usd-per-run of 60. Use 60 or less, or raise limits.max in settings.yaml and answer the run.',
     ],
     [
       [labelled('agent:minutes:45')],
-      'agent:minutes:45 is over the max minutes of 30. Use 30 or less, or raise limits.max in settings.yaml and reply /agent.',
+      'agent:minutes:45 is over the max minutes of 30. Use 30 or less, or raise limits.max in settings.yaml and answer the run.',
     ],
     [[labelled('agent:usd-per-run:lots')], 'agent:usd-per-run:lots is not a number above 0.'],
     [[labelled('agent:minutes:0')], 'agent:minutes:0 is not a number above 0.'],
@@ -187,7 +188,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       status: 'waiting',
       waiting: {
         on: 'limits',
-        why: 'agent:usd-per-run:9 is over the max usd-per-run of 5. Use 5 or less, or raise limits.max in settings.yaml and reply /agent.',
+        why: 'agent:usd-per-run:9 is over the max usd-per-run of 5. Use 5 or less, or raise limits.max in settings.yaml and answer the run.',
       },
     });
     expect([specs.length, commands.length, waited.limits]).toEqual([0, 0, undefined]);

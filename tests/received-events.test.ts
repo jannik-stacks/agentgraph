@@ -1,3 +1,4 @@
+import { makeCliCall } from './fixtures.ts';
 import { Effect, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { Store, fileStore } from '../src/store.ts';
@@ -70,7 +71,7 @@ it('adds back only CLI lines to the timeline a run reads, so recorded tracker ev
       yield* (yield* Store).trace(run.id, {
         at: run.started,
         step: run.step,
-        event: said('cli-1', 'go', run.started, 'cli'),
+        call: { ...makeCliCall('answer', { issue: 7, input: { text: 'go' } }), id: 'cli-1', at: run.started },
       });
       return yield* readIssueWithPull(w, run, graph);
     }).pipe(Effect.provide([fileStore(where.data), folderTracker(where.tracker)]))

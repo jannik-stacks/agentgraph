@@ -81,8 +81,9 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
         );
       if (to !== from && shown)
         yield* announce(graph, { issue: run.issue, repo: graph.repo, to, ...(from && { from }) });
-      const posted = yield* Effect.forEach(proposeQuestion(before, run, t, [...others, run], tracker.studio), p =>
-        tracker.apply((t.pull ?? t.issue).number, p)
+      const posted = yield* Effect.forEach(
+        proposeQuestion(before, run, t, [...others, run], tracker.studio, graph.registry.syntaxes[0]?.format),
+        p => tracker.apply((t.pull ?? t.issue).number, p)
       );
       if (tracker.writeStatusHeader) {
         const runs = [...others, run];

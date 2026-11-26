@@ -97,6 +97,7 @@ const toolTests = [
   'tests/triage.test.ts',
   'tests/tune.test.ts',
   'tests/user-repo.test.ts',
+  'tests/verbs.test.ts',
 ];
 
 export default defineConfig({

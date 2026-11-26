@@ -11,7 +11,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeTestGraph, reply, start, wrote, makeTell } from './fixtures.ts';
 import { git, issuePath } from './kit.ts';
 import {
   world,
@@ -62,7 +62,7 @@ describe('a run branch that moved', () => {
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));
     const proposals: Proposal[] = [
-      { kind: 'tell', issue: 8, text: 'Remember this' },
+      makeTell(8, 'Remember this'),
       push,
       pull,
       { kind: 'comment', body: 'First' },
@@ -101,7 +101,9 @@ describe('a run branch that moved', () => {
       }).pipe(Effect.provide(layer))
     );
     expect(done.status).toBe('done');
-    expect(readTrace(where.data, 'target-8').filter(t => 'event' in t && t.event.source === 'run')).toHaveLength(1);
+    expect(readTrace(where.data, 'target-8').filter(t => 'call' in t && t.call.source.origin === 'run')).toHaveLength(
+      1
+    );
     expect(bodies(issue).filter(body => body.split('\n\n')[0] === 'First')).toHaveLength(1);
     const applied = readTrace(where.data, 'run-7').flatMap(t =>
       'applied' in t && t.applied.ok ? [t.applied.proposal] : []

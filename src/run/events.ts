@@ -1,22 +1,20 @@
 import { Effect, Schema, Stream } from 'effect';
-import { type Comment, type Issue, type Event, Move, parseAgentRequest } from '../event.ts';
+import { type Issue, type Event, Move } from '../event.ts';
 import type { EventHook } from '../plugin.ts';
 import { OptionalText } from '../proposal.ts';
 import { type Prices, getListPriceUsd, readPrices, readPricesPath } from '../prices.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
+import { type Workflow, formatTemplate, isRunDone, isQuiet, isMoveKind } from '../workflow.ts';
 import {
-  type Workflow,
-  formatTemplate,
-  isRunDone,
-  isQuiet,
   getEventOutcome,
-  getAgentRequest,
-  pickEventMove,
-  isMoveKind,
+  isCommand,
+  makeCallEvent,
+  makeEventWithCall,
   mergeOutcomes,
-  pickCommandTarget,
-} from '../workflow.ts';
+  pickEventMove,
+  pickVerbTarget,
+} from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
 import { Tracker, findBranchPull } from '../tracker.ts';
 import { Store } from '../store.ts';
@@ -82,15 +80,17 @@ export const readIssueWithPull = (
             issues => findBranchPull(issues, formatRunBranch(w, run, issues))?.number
           );
     const typed = (yield* Stream.runCollect((yield* Store).read(run.id))).flatMap(t =>
-      'event' in t && t.event.source === 'cli' ? [t.event] : []
+      'call' in t && t.call.source.origin === 'cli' ? [makeCallEvent(t.call)] : []
     );
     const review = pull !== undefined ? yield* tracker.issue(pull) : undefined;
-    return {
-      issue: { ...issue, events: [...issue.events, ...typed.filter(m => m.issue !== review?.number)] },
-      ...(review && {
-        pull: { ...review, events: [...review.events, ...typed.filter(m => m.issue === review.number)] },
-      }),
-    };
+    const add = (t: Issue & { events: Event[] }) => ({
+      ...t,
+      events: [
+        ...t.events.map(m => makeEventWithCall(graph, m)),
+        ...typed.filter(m => (m.issue === review?.number) === (t === review)),
+      ],
+    });
+    return { issue: add(issue), ...(review && { pull: add(review) }) };
   });
 
 const getEventKey = (m: Event) =>
@@ -114,7 +114,7 @@ export const writeReceivedEvents = (run: Pick<Run, 'id' | 'step'>, events: reado
     const store = yield* Store;
     const lines = yield* Stream.runCollect(store.read(run.id));
     const known = new Set(lines.flatMap(t => ('event' in t ? [getEventKey(t.event)] : [])));
-    const received = new Map(events.filter(m => m.source !== 'cli').map(m => [getEventKey(m), m]));
+    const received = new Map(events.filter(m => m.source === undefined).map(m => [getEventKey(m), m]));
     const at = new Date().toISOString();
     const added: Trace[] = [
       ...(lines.some(t => 'inputs' in t) ? [] : [{ at, step: run.step, inputs: { since: since ?? at } }]),
@@ -129,41 +129,14 @@ export const pickNewest = (...times: (string | undefined)[]) =>
     .toSorted()
     .at(-1);
 
-export const makeCommentEvent = (
-  { id, issue, actor, at, source }: Pick<Event, 'id' | 'issue' | 'actor' | 'at' | 'source'>,
-  text: string,
-  body = text,
-  parent?: Comment
-): Event => ({
-  id,
-  issue,
-  kind: 'comment',
-  actor,
-  bot: false,
-  trusted: true,
-  at,
-  ...(source && { source }),
-  comment: {
-    id: '',
-    author: actor,
-    body,
-    agentRequest: parseAgentRequest(text),
-    at,
-    ...(parent && { path: parent.path!, line: parent.line, under: parent.under ?? parent.id }),
-  },
-});
-
 export const readContinuedRun = (run: Run, events: Event[]) =>
   Effect.gen(function* () {
     if (!events.some(event => event.source === 'cli')) return run;
     const lines = yield* Stream.runCollect((yield* Store).read(run.id));
     const accepted = lines
       .flatMap(line =>
-        'event' in line &&
-        line.meta &&
-        line.event.source === 'cli' &&
-        events.some(event => event.source === 'cli' && event.id === line.event.id)
-          ? [{ meta: line.meta, at: line.event.at }]
+        'call' in line && line.meta && events.some(event => event.source === 'cli' && event.id === line.call.id)
+          ? [{ meta: line.meta, at: line.call.at }]
           : []
       )
       .toSorted((a, b) => a.at.localeCompare(b.at))
@@ -179,8 +152,7 @@ export const findRouter = (graph: Graph) =>
 export const isDeliveredTo = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>
   m.kind !== 'comment' || !findRouter(graph) || !!graph.workflows[name]?.on.issue_comment;
 
-export const isRouted = (graph: Graph, w: Workflow, m: Event) =>
-  !isDeliveredTo(graph, w.name, m) && getAgentRequest(m)?.command === undefined;
+export const isRouted = (graph: Graph, w: Workflow, m: Event) => !isDeliveredTo(graph, w.name, m) && !isCommand(m);
 
 export const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
@@ -206,14 +178,7 @@ export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: reado
   Effect.gen(function* () {
     const hooked = new Map<string, Move>();
     const hookable = events
-      .filter(
-        m =>
-          m.trusted &&
-          !m.bot &&
-          isMoveKind(m.kind) &&
-          getAgentRequest(m)?.command === undefined &&
-          isDeliveredTo(graph, w.name, m)
-      )
+      .filter(m => m.trusted && !m.bot && isMoveKind(m.kind) && !isCommand(m) && isDeliveredTo(graph, w.name, m))
       .toSorted((a, b) => a.at.localeCompare(b.at));
     if (run.waiting?.on === 'limits' || hookable.length === 0) return { hooked };
     const hooks = (yield* readHooks(graph)).filter(hook => hook.event);
@@ -288,7 +253,7 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
     if (isQuiet(w)) return undefined;
     const router = findRouter(graph)?.name;
     const tells = (yield* Stream.runCollect((yield* Store).read(run.id))).flatMap(t =>
-      'event' in t && t.event.source === 'run' ? [t.event] : []
+      'call' in t && t.call.source.origin === 'run' ? [makeCallEvent(t.call)] : []
     );
     const runs = yield* Effect.flatMap(Store, s => s.list({ issue: run.issue }));
     const since = run.eventCursor ?? run.started;
@@ -304,7 +269,7 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
               run,
               delivered,
               fresh,
-              pickCommandTarget(graph, runs, delivered, router, tells.includes(m) ? run : undefined),
+              pickVerbTarget(graph, runs, delivered, router, tells.includes(m) ? run : undefined),
               hooked.get(m.id)
             )
           : undefined;

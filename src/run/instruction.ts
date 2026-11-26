@@ -1,24 +1,107 @@
-import { randomUUID } from 'node:crypto';
 import { Effect, Stream } from 'effect';
-import { Tracker, findBranchPull, formatAgentComment } from '../tracker.ts';
-import type { Proposal } from '../proposal.ts';
+import { Tracker, findBranchPull } from '../tracker.ts';
 import { type Graph } from '../folder.ts';
+import type { VerbCall } from '../event.ts';
 import { Store } from '../store.ts';
 import { transition, isRunDone } from '../workflow.ts';
+import { verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
-import { formatRunBranch, findRouter, makeCommentEvent } from './events.ts';
 import { runLaterChecks } from './evaluate.ts';
-import { isParked, writeMovedStatus } from './settle.ts';
-import { findUndispatchable, startProposedRun } from './start.ts';
+import { writeMovedStatus } from './settle.ts';
+import { findUndispatchable, pickCallRun, queueVerbCall, startProposedRun } from './start.ts';
 import { type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 
+import { formatRunBranch } from './events.ts';
 import { parseRunMeta, syncIssue } from './sync.ts';
 
-export type Instruction =
-  | { kind: 'say'; issue: number; text: string; comment?: string }
-  | ({ kind: 'dispatch'; text?: string } & Omit<Extract<Proposal, { kind: 'run' }>, 'kind'>)
-  | { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number }
-  | ({ kind: 'resume' } & (Pick<Run, 'id'> | { parked: true }));
+export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
+
+type VerbResult = { ok: true; runs: RunRecord[] } | { ok: false; why: string };
+
+const resumeParkedRuns = (graph: Graph, id?: string) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const runs = yield* store.list();
+    const selected = id === undefined ? runs.filter(r => verbTable.resume.apply(r)) : runs.filter(r => r.id === id);
+    if (id !== undefined && !selected.length) return yield* new TrackerError({ message: `no run ${id}` });
+    return yield* Effect.forEach(selected, before =>
+      Effect.gen(function* () {
+        yield* store.lock(before.id);
+        const run = yield* store.get(before.id);
+        const outcome = run && verbTable.resume.apply(run);
+        if (!run || !outcome)
+          return yield* new TrackerError({ message: `run ${before.id} is not parked by an engine error` });
+        const workflow = graph.workflows[run.workflow];
+        if (!workflow?.steps.some(s => s.name === run.step))
+          return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
+        const next = yield* writeMovedStatus(workflow, run, transition(workflow, run, outcome), graph);
+        yield* store.trace(run.id, {
+          at: new Date().toISOString(),
+          step: run.step,
+          outcome,
+          run: { step: next.step, status: next.status, tries: next.tries, rounds: next.rounds },
+        });
+        yield* store.put(next);
+        return next;
+      }).pipe(Effect.scoped)
+    );
+  });
+
+const findPullOwner = (graph: Graph, issue: number) =>
+  Effect.gen(function* () {
+    const runs = yield* Effect.flatMap(Store, s => s.list());
+    const open = yield* Effect.flatMap(Tracker, t => t.issues({ state: 'open' }));
+    const owner = runs.find(r => {
+      const w = graph.workflows[r.workflow];
+      return w && findBranchPull(open, formatRunBranch(w, r, open))?.number === issue;
+    });
+    return owner?.issue ?? issue;
+  });
+
+const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<Run['meta']> }) =>
+  Effect.gen(function* () {
+    if (call.workflow === undefined || call.issue === undefined)
+      return { ok: false as const, why: 'start takes a workflow and an issue' };
+    const { text, step } = call.input;
+    const p = { kind: 'run' as const, workflow: call.workflow, issue: call.issue, ...(step && { step }) };
+    const refused = yield* findUndispatchable(graph, { id: call.source.actor }, [p], true);
+    if (refused.length) return { ok: false as const, why: refused[0]!.reason! };
+    const child = yield* startProposedRun(graph, { id: call.source.actor }, p, {
+      ...(text && { replyTo: [{ issue: p.issue }] }),
+      ...meta,
+    });
+    if (!child)
+      return { ok: false as const, why: `could not start ${p.workflow} on #${p.issue}: its run id was taken` };
+    if (text)
+      yield* Effect.flatMap(Store, s =>
+        s.trace(child.id, { at: child.started, step: child.step, call: { ...call, at: child.started }, ...meta })
+      );
+    return { ok: true as const, runs: [child] };
+  });
+
+const runVerb = (
+  graph: Graph,
+  call: VerbCall,
+  meta?: Run['meta']
+): Effect.Effect<VerbResult, TrackerError | StoreError, Services> =>
+  Effect.gen(function* () {
+    const supplied = yield* parseRunMeta(meta);
+    if (!call.source.trusted) return { ok: false, why: `${call.source.actor} may not ${call.verb}` };
+    if (call.verb === 'resume' && call.issue === undefined)
+      return { ok: true, runs: yield* resumeParkedRuns(graph, call.run) };
+    if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
+    const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };
+    const queued = yield* pickCallRun(graph, owned);
+    if ('why' in queued) return { ok: false, why: queued.why };
+    if (queued.run) yield* queueVerbCall(queued.run, { ...call, issue: queued.issue }, supplied.meta);
+    else if (call.verb !== 'answer' && call.verb !== 'restart')
+      return { ok: false, why: `no live run on #${queued.issue} to ${call.verb}` };
+    const tracker = yield* Tracker;
+    const runs = yield* syncIssue(graph, queued.issue, true, 0, supplied.meta, undefined, undefined, [
+      { ...call, issue: queued.issue },
+    ]).pipe(Effect.provideService(Tracker, { ...tracker, since: () => Stream.empty }));
+    return { ok: true, runs };
+  });
 
 export const runInstruction = (
   graph: Graph,
@@ -26,106 +109,16 @@ export const runInstruction = (
   meta?: Run['meta']
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const supplied = yield* parseRunMeta(meta);
-    if (instruction.kind === 'resume') {
-      const store = yield* Store;
-      const runs = yield* store.list();
-      const selected = 'id' in instruction ? runs.filter(r => r.id === instruction.id) : runs.filter(isParked);
-      if ('id' in instruction && !selected.length)
-        return yield* new TrackerError({ message: `no run ${instruction.id}` });
-      return yield* Effect.forEach(selected, before =>
-        Effect.gen(function* () {
-          yield* store.lock(before.id);
-          const run = yield* store.get(before.id);
-          if (!run || !isParked(run))
-            return yield* new TrackerError({ message: `run ${before.id} is not parked by an engine error` });
-          const workflow = graph.workflows[run.workflow];
-          if (!workflow?.steps.some(s => s.name === run.step))
-            return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
-          const outcome = { kind: 'answer', text: '' } as const;
-          const next = yield* writeMovedStatus(workflow, run, transition(workflow, run, outcome), graph);
-          yield* store.trace(run.id, {
-            at: new Date().toISOString(),
-            step: run.step,
-            outcome,
-            run: { step: next.step, status: next.status, tries: next.tries, rounds: next.rounds },
-          });
-          yield* store.put(next);
-          return next;
-        }).pipe(Effect.scoped)
-      );
+    if ('verb' in instruction) {
+      const result = yield* runVerb(graph, instruction, meta);
+      return result.ok ? result.runs : yield* new TrackerError({ message: result.why });
     }
-    if (instruction.kind === 'check') {
-      const { checks, kind: _kind, ...where } = instruction;
-      const unknown = checks.filter(name => !(name in graph.checks));
-      if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
-      const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(isRunDone);
-      const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
-        concurrency: graph.limits.parallel,
-      });
-      return runs.filter(r => r !== undefined);
-    }
-    if (instruction.kind === 'dispatch') {
-      const { text, ...p } = { ...instruction, kind: 'run' as const };
-      const refused = yield* findUndispatchable(graph, { id: 'cli' }, [p], true);
-      if (refused.length) return yield* new TrackerError({ message: refused[0]!.reason! });
-      const child = yield* startProposedRun(graph, { id: 'cli' }, p, {
-        ...(text && { replyTo: [{ issue: p.issue }] }),
-        ...supplied,
-      });
-      if (!child)
-        return yield* new TrackerError({
-          message: `could not start ${p.workflow} on #${p.issue}: its run id was taken`,
-        });
-      if (text)
-        yield* Effect.flatMap(Store, s =>
-          s.trace(child.id, {
-            at: child.started,
-            step: child.step,
-            event: makeCommentEvent(
-              { id: randomUUID(), issue: p.issue, actor: 'cli', at: child.started, source: 'cli' },
-              text,
-              formatAgentComment(text)
-            ),
-            ...supplied,
-          })
-        );
-      return [child];
-    }
-    if (!findRouter(graph)) return yield* new TrackerError({ message: 'graph has no router workflow' });
-    const tracker = yield* Tracker;
-    const issue = yield* tracker.issue(instruction.issue);
-    const parent =
-      instruction.comment === undefined
-        ? undefined
-        : issue.events.find(m => m.comment?.id === instruction.comment)?.comment;
-    if (instruction.comment !== undefined && (!issue.pull || parent?.path === undefined))
-      return yield* new TrackerError({ message: `no review comment ${instruction.comment} on #${issue.number}` });
-    const at = new Date().toISOString();
-    const event = makeCommentEvent(
-      { id: randomUUID(), issue: issue.number, actor: 'cli', at, source: 'cli' },
-      instruction.text,
-      formatAgentComment(instruction.text),
-      parent
-    );
-    const runs = yield* Effect.flatMap(Store, s => s.list());
-    const open = yield* tracker.issues({ state: 'open' });
-    const owner = runs.find(
-      r => findBranchPull(open, formatRunBranch(graph.workflows[r.workflow], r, open))?.number === issue.number
-    );
-    const target = runs
-      .filter(
-        r =>
-          !isRunDone(r) && r.issue === (owner?.issue ?? issue.number) && graph.workflows[r.workflow]?.on.issue_comment
-      )
-      .sort((a, b) => a.started.localeCompare(b.started))
-      .at(-1);
-    if (target)
-      yield* Effect.flatMap(Store, store => store.trace(target.id, { at, step: target.step, event, ...supplied }));
-    return yield* syncIssue(graph, owner?.issue ?? issue.number, true, 0, supplied.meta).pipe(
-      Effect.provideService(Tracker, {
-        ...tracker,
-        since: () => Stream.make(event),
-      })
-    );
+    const { checks, kind: _kind, ...where } = instruction;
+    const unknown = checks.filter(name => !(name in graph.checks));
+    if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
+    const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(isRunDone);
+    const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
+      concurrency: graph.limits.parallel,
+    });
+    return runs.filter(r => r !== undefined);
   });

@@ -1,6 +1,7 @@
 import { formatSpend, getRunSpend } from './trace.ts';
 import { makeStudioRunUrl, type Event, type Issue, type IssueStatus } from './event.ts';
-import { formatFailedTryFeedback, unmarkedNote } from './workflow.ts';
+import { formatFailedTryFeedback } from './workflow.ts';
+import { isCommand, unmarkedNote } from './verbs.ts';
 import { formatReason, type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
 
 export type IssueWithPull = { issue: Issue & { events: Event[] }; pull?: Issue & { events: Event[] } };
@@ -84,7 +85,7 @@ export function formatRequest(t: IssueWithPull, run: Pick<Run, 'started' | 'sess
       (m.trusted &&
         !m.bot &&
         m.comment &&
-        m.comment.agentRequest?.command === undefined &&
+        !isCommand(m) &&
         !around.includes(m) &&
         m.at > since &&
         (looked === undefined || m.at <= looked))
@@ -94,7 +95,7 @@ export function formatRequest(t: IssueWithPull, run: Pick<Run, 'started' | 'sess
   return {
     text: [
       `## What you were asked\n\n${requested.map(formatEventLine).join('\n\n')}`,
-      requests.some(m => m.comment?.agentRequest === undefined) && unmarkedNote,
+      requests.some(m => !m.call) && unmarkedNote,
       before.length > 0 && `Earlier in its review thread:\n\n${before.map(formatEventLine).join('\n\n')}`,
       after.length > 0 && `Later in its review thread:\n\n${after.map(formatEventLine).join('\n\n')}`,
     ]
@@ -144,7 +145,14 @@ const formatUpdate = (text: string, run: Run, pull?: string, studio?: string) =>
     .filter(Boolean)
     .join('\n\n');
 
-export function proposeQuestion(before: Run | undefined, run: Run, t: IssueWithPull, runs: Run[], studio?: string) {
+export function proposeQuestion(
+  before: Run | undefined,
+  run: Run,
+  t: IssueWithPull,
+  runs: Run[],
+  studio?: string,
+  format?: (call: { verb: string }) => string
+) {
   const reason = formatReason(run);
   if (
     run.status !== 'waiting' ||
@@ -156,12 +164,14 @@ export function proposeQuestion(before: Run | undefined, run: Run, t: IssueWithP
   const events = getEvents(t).filter(m => m.trusted && !m.bot);
   const pull = (t.pull ?? (t.issue.pull ? t.issue : undefined))?.url;
   const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
+  const say = (verb: string) => `\`${format ? format({ verb }) : `agi ${verb} ${run.issue}`}\``;
+  const reply = format ? 'Reply' : 'Run';
   const hint =
     run.waiting?.on === 'limits'
-      ? `${reason}\n\nReply \`/agent:stop\` to end the run.`
+      ? `${reason}\n\n${reply} ${say('stop')} to end the run.`
       : run.waiting
-        ? 'Paused on an agentgraph problem, not this change. Reply `/agent` to retry.'
-        : `${reason}\n\nReply \`/agent\` and your answer, or \`/agent:stop\` to end the run.`;
+        ? `Paused on an agentgraph problem, not this change. ${reply} ${say('answer')} to retry.`
+        : `${reason}\n\n${reply} ${say('answer')} and your answer, or ${say('stop')} to end the run.`;
   const text = `@${who} ${hint}`;
   return [{ kind: 'comment' as const, body: formatUpdate(text, run, pull, studio) }];
 }

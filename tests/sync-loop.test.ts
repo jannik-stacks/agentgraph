@@ -354,10 +354,10 @@ describe('syncIssue', () => {
       .filter(line => line.includes('agentgraph[bot]') && line.includes('"kind":"comment"'))
       .map(line => removeRunLink((JSON.parse(line) as Event).comment!.body));
     expect(replies).toEqual([
-      'Only ana may use `/agent:restart`.',
-      '`/agent:stop` is turned off here.',
-      '`/agent:bogus` is not a command. Use `/agent:stop`, `/agent:cancel`, `/agent:restart`, `/agent:restart:<step>`, `/agent:issue`, `/agent:plan`.',
-      '`/agent:restart:nope`: issue has no step nope. Its steps are triage, implement, review, merge.',
+      'Only ana may use restart.',
+      'stop is turned off here.',
+      'bogus is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
+      'issue has no step nope. Its steps are triage, implement, review, merge.',
     ]);
   });
 

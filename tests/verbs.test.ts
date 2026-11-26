@@ -1,6 +1,12 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
+import { makePlugin } from '../src/plugin.ts';
+import { runInstruction } from '../src/run/instruction.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { syncIssue } from '../src/run/sync.ts';
+import { begin } from '../src/workflow.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import type { Sandbox } from '../src/sandbox.ts';
@@ -8,9 +14,9 @@ import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { reply, start } from './fixtures.ts';
-import { readTrace, world } from './world.ts';
-import { small } from './tick-fixtures.ts';
+import { makeCliCall, makeTell, reply, start } from './fixtures.ts';
+import { comment, fresh, readTrace, say, services, world } from './world.ts';
+import { merging, small, waiting } from './tick-fixtures.ts';
 import type { SessionSpec } from '../src/types.ts';
 
 const asks = (id: string) => [start(id), reply({ kind: 'ask', question: 'Continue?' })];
@@ -74,5 +80,100 @@ describe('verbs', () => {
       first: ['stopped', 1],
       second: ['waiting', 0],
     });
+  });
+});
+
+const stopped = async (where: ReturnType<typeof world>, run: ReturnType<typeof services>['run']) => {
+  const r = await run(Effect.flatMap(Store, s => s.get('run-7')));
+  const why = readTrace(where.data, 'run-7').flatMap(t =>
+    'outcome' in t && t.outcome.kind === 'stop' ? [t.outcome.why] : []
+  );
+  return [r?.status, why];
+};
+const said = '2026-10-16T00:00:05.000Z';
+
+describe('the stop paths', () => {
+  it('still stops on the label coming off', async () => {
+    const issue = merging.workflows.issue;
+    const labelled = {
+      ...merging,
+      workflows: { issue: { ...issue, on: { ...issue.on, issues: { label: 'agent' } } } },
+    };
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    say(where, { issue: 7, kind: 'unlabel', label: 'agent', actor: 'morgan', trusted: true, at: said });
+    await run(syncIssue(labelled, 7));
+    expect(await stopped(where, run)).toEqual(['stopped', ['the agent label was removed']]);
+  });
+
+  it('still stops on a comment', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    say(where, comment(7, 'morgan', true, '/agent:stop not needed', said));
+    await run(syncIssue(merging, 7));
+    expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
+  });
+
+  it('stops on the CLI', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    await run(runInstruction(merging, makeCliCall('stop', { issue: 7, input: { why: 'not needed' } })));
+    expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
+  });
+
+  it('stops on a tell from another run', async () => {
+    const step = { ...merging.workflows.issue.steps[0]!, checks: [] };
+    const router = { ...merging.workflows.issue, name: 'router', on: { issue_comment: {} }, steps: [step] };
+    const kit = {
+      ...merging,
+      workflows: { ...merging.workflows, router },
+      agents: { ...merging.agents, implementor: { ...merging.agents.implementor!, returns: ['tell' as const] } },
+    };
+    const where = world();
+    const { run } = services(where, [[start('router'), reply(makeTell(7, ':stop not needed', ['issue', 'router']))]]);
+    await run(waiting(where));
+    await run(runSteps(router, begin(router, { id: 'router-7', issue: 7, started: fresh().started }), kit));
+    await run(syncIssue(kit, 7));
+    expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
+  });
+});
+
+describe('the comment syntax', () => {
+  const bang = makePlugin({
+    name: 'bang',
+    syntax: {
+      match: event => (event.comment?.body === '!stop' ? { verb: 'stop', input: { why: 'bang' } } : undefined),
+      format: ({ verb }) => `!${verb}`,
+    },
+  });
+
+  it('comes from a plugin, so a !stop plugin stops a run', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    say(where, comment(7, 'morgan', true, '!stop', said));
+    await run(syncIssue({ ...merging, registry: { ...merging.registry, syntaxes: [bang.syntax!] } }, 7));
+    expect(await stopped(where, run)).toEqual(['stopped', ['bang']]);
+  });
+
+  it('reads /agent:stop as plain text without the comments plugin', async () => {
+    const where = world();
+    const { run, specs } = services(where, []);
+    await run(waiting(where));
+    say(where, comment(7, 'morgan', true, '/agent:stop', said));
+    await run(syncIssue({ ...merging, registry: { ...merging.registry, syntaxes: [] } }, 7));
+    expect([await stopped(where, run), specs.length]).toEqual([['waiting', []], 0]);
+  });
+
+  it('lives only in src/plugins', () => {
+    const files = readdirSync(join(import.meta.dirname, '..', 'src'), { recursive: true, encoding: 'utf8' }).filter(
+      f => f.endsWith('.ts') && !f.startsWith('plugins/')
+    );
+    const mark = /(?<![\w.-])\/agent(?![\w/-])/;
+    const hits = files.filter(f => mark.test(readFileSync(join(import.meta.dirname, '..', 'src', f), 'utf8')));
+    expect(hits).toEqual([]);
   });
 });

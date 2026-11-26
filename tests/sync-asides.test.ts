@@ -13,7 +13,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { reply, start, wrote } from './fixtures.ts';
+import { reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 import { world, push, pull, services, readTrace, reactions, bodies, fresh, say, comment } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
@@ -128,7 +128,6 @@ describe('syncIssue', () => {
     const events = await run(Effect.flatMap(Tracker, f => Stream.runCollect(f.since(''))));
     const withheld = [...events].find(m => m.actor === 'mallory')!.comment!;
     expect(withheld.body).toContain('withheld');
-    expect(withheld.agentRequest).toBeUndefined();
   });
 
   it('answers the line comments of a change request in their threads', async () => {
@@ -507,7 +506,7 @@ describe('syncIssue', () => {
     expect(specs).toHaveLength(4);
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
     const resumed = services(where, [[start('f'), reply({ kind: 'comment', body: 'For the example.' })]]);
-    await resumed.run(runInstruction(merging, { kind: 'resume', parked: true }));
+    await resumed.run(runInstruction(merging, makeCliCall('resume')));
     await resumed.run(syncIssue(merging, 7));
     expect(resumed.specs).toHaveLength(1);
     expect((await stored()).reason).toBeUndefined();
@@ -546,7 +545,7 @@ describe('syncIssue', () => {
       { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: secret, body: secret },
       { kind: 'merge', number: 8, head: secret },
       { kind: 'issue', relation: 'follow-up', title: secret, body: secret },
-      { kind: 'tell', issue: 7, text: secret },
+      makeTell(7, secret),
     ] as Proposal[])('refuses its $kind and publishes none of it', async said => {
       const { stored, asked, leaked } = await answer([], said);
       expect([stored.step, stored.status, asked, leaked]).toEqual([

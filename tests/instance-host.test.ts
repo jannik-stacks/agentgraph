@@ -11,7 +11,7 @@ import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import type { Instance } from '../src/settings.ts';
-import { makeTestGraph, reply, start } from './fixtures.ts';
+import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
 import { services, world } from './world.ts';
 
 const folders: string[] = [];
@@ -85,11 +85,7 @@ it.each([
   ['labels a missing run', (client: LocalClient) => client.label({ id: 'r9', patch: { arm: 'x' } }), 'no run r9'],
   ['reads without a tracker', (client: LocalClient) => client.show({}), 'serves no tracker'],
   ['says without a tracker', (client: LocalClient) => client.say({ issue: 1, text: 'hi' }), 'serves no tracker'],
-  [
-    'instructs without a drive',
-    (client: LocalClient) => client.instruct({ kind: 'resume', parked: true }),
-    'serves no instance',
-  ],
+  ['instructs without a drive', (client: LocalClient) => client.instruct(makeCliCall('resume')), 'serves no instance'],
 ])('refuses when it %s', async (_name, act, error) => {
   const { data } = await makeInstance();
   await expect(
@@ -134,7 +130,7 @@ it('resumes a parked run through the engine services the host was given', async 
     instance: { tracker: where.tracker, owner: 'local' } as Instance,
     drive: instruction => run(runInstruction(graph, instruction)),
   });
-  const resumed = await callLocal(host, client => client.instruct({ kind: 'resume', parked: true }));
+  const resumed = await callLocal(host, client => client.instruct(makeCliCall('resume')));
   expect(resumed.map(r => [r.id, r.status, r.retried])).toEqual([['retro-7', 'running', undefined]]);
 });
 
@@ -177,7 +173,7 @@ it('keeps engine writes to the local CLI and lets a studio user say and label', 
       runActions('http://local/', (input, init) => handle(new Request(input, init), 'morgan'), use)
     ).catch((e: Error) => e.message);
   expect([
-    await asStudio(client => client.instruct({ kind: 'resume', parked: true })),
+    await asStudio(client => client.instruct(makeCliCall('resume'))),
     await asStudio(client => client.review({ issue: 1, verdict: 'approved', text: '' })),
     await asStudio(client => client.merge({ issue: 1 })),
     await asStudio(client => client.export({ issue: 1 })),

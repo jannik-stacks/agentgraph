@@ -1057,18 +1057,12 @@ describe('githubTracker', () => {
       Effect.flatMap(Tracker, tracker => Stream.runCollect(tracker.since(cursor)))
     ).then(chunk => [...chunk]);
     expect(
-      events.map(m => [
-        m.issue,
-        m.kind,
-        m.actor,
-        m.trusted,
-        m.comment?.agentRequest?.text ?? m.comment?.body ?? m.label ?? m.commit?.title,
-      ])
+      events.map(m => [m.issue, m.kind, m.actor, m.trusted, m.comment?.body ?? m.label ?? m.commit?.title])
     ).toEqual([
-      [7, 'comment', 'alice', true, 'thanks fix the typo'],
+      [7, 'comment', 'alice', true, 'thanks /agent: fix the typo'],
       [7, 'comment', 'mallory', false, '(comment by @mallory withheld: not a collaborator)'],
       [7, 'comment', 'bob', true, '> /agent quoted\nplain words'],
-      [7, 'comment', 'erin', false, 'go'],
+      [7, 'comment', 'erin', false, '/agent go'],
       [8, 'changes_requested', 'bob', true, 'split it'],
       [8, 'approved', 'bob', true, ''],
       [8, 'commit', 'bob', true, "Fix the bot's typo"],

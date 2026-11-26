@@ -12,7 +12,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { reply, start, wrote } from './fixtures.ts';
+import { reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 import {
   world,
@@ -33,7 +33,6 @@ import { runSteps } from '../src/run/steps.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
 import { type Run, type SessionSpec, type Trace } from '../src/types.ts';
-import { makeCommentEvent } from '../src/run/events.ts';
 import { makeOutcomeLine } from '../src/trace.ts';
 
 describe('syncIssue', () => {
@@ -71,9 +70,7 @@ describe('syncIssue', () => {
                 return Effect.gen(function* () {
                   if (source === 'event') where.human('/agent:stop', '2026-10-16T00:00:05.000Z');
                   const incoming =
-                    source === 'cli'
-                      ? runInstruction(kit, { kind: 'say', issue: 7, text: ':stop' })
-                      : syncIssue(kit, 7);
+                    source === 'cli' ? runInstruction(kit, makeCliCall('stop', { issue: 7 })) : syncIssue(kit, 7);
                   yield* incoming.pipe(
                     Effect.provideService(Tracker, f),
                     Effect.provideService(Store, store),
@@ -94,7 +91,7 @@ describe('syncIssue', () => {
     );
     expect(during).toBe('running');
     expect(done.status).toBe('stopped');
-    const cli = readTrace(where.data, 'run-7').filter(t => 'event' in t && t.event.source === 'cli');
+    const cli = readTrace(where.data, 'run-7').filter(t => 'call' in t && t.call.source.origin === 'cli');
     expect(cli).toHaveLength(source === 'cli' ? 1 : 0);
   });
 
@@ -102,7 +99,7 @@ describe('syncIssue', () => {
     const where = world();
     const meta = { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: null } } };
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
-    const [begun] = await run(runInstruction(small, { kind: 'dispatch', workflow: 'issue', issue: 7 }, meta));
+    const [begun] = await run(runInstruction(small, makeCliCall('start', { workflow: 'issue', issue: 7 }), meta));
     expect(readTrace(where.data, begun!.id)[0]).toMatchObject({ saved: { meta } });
     const other = world();
     const direct = services(other, [[start('b'), reply({ kind: 'ask', question: 'Continue?' })]]);
@@ -132,17 +129,7 @@ describe('syncIssue', () => {
           at,
           step: 'implement',
           meta: { engine: { origin: caller }, tune: { candidate: 'next' } },
-          event: {
-            id: 'said',
-            bot: false,
-            source: 'cli',
-            kind: 'comment',
-            issue: 7,
-            actor: 'cli',
-            trusted: true,
-            at,
-            comment: { id: '', author: 'cli', body: '/agent continue', agentRequest: { text: 'continue' }, at },
-          },
+          call: makeCliCall('answer', { id: 'said', issue: 7, at, input: { text: 'continue' } }),
         })
       )
     );
@@ -158,7 +145,7 @@ describe('syncIssue', () => {
     const where = world();
     const { run } = services(where, []);
     await expect(
-      run(runInstruction(small, { kind: 'dispatch', workflow: 'issue', issue: 7 }, { bench: undefined } as never))
+      run(runInstruction(small, makeCliCall('start', { workflow: 'issue', issue: 7 }), { bench: undefined } as never))
     ).rejects.toThrow();
     expect(await run(Effect.flatMap(Store, store => store.list()))).toEqual([]);
   });
@@ -320,7 +307,7 @@ describe('syncIssue', () => {
       },
     };
     const text = 'Add screenshots and rewrite the description';
-    const { run } = services(where, [[start('router'), reply({ kind: 'tell', issue: 7, text })]]);
+    const { run } = services(where, [[start('router'), reply(makeTell(7, text))]]);
     await run(waiting(where));
     const before = {
       ...begin(retro, { id, issue: 7, started: fresh().started }),
@@ -330,8 +317,11 @@ describe('syncIssue', () => {
     await run(Effect.flatMap(Store, s => s.put(before)));
     await run(runSteps(router, begin(router, { id: 'router-7', issue: 7, started: fresh().started }), kit));
     await run(settleLongAgo('router-7'));
-    const tells = (run: string) => readTrace(where.data, run).filter(t => 'event' in t && t.event.source === 'run');
-    expect(tells('run-7')).toMatchObject([{ event: { actor: 'router-7', comment: { body: text } } }]);
+    const tells = (run: string) =>
+      readTrace(where.data, run).filter(t => 'call' in t && t.call.source.origin === 'run');
+    expect(tells('run-7')).toMatchObject([
+      { call: { source: { actor: 'router-7' }, verb: 'answer', input: { text } } },
+    ]);
     expect(tells(id)).toEqual([]);
     const resumed = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which page?' })]]);
     await resumed.run(syncIssue(kit, 7));
@@ -449,7 +439,7 @@ describe('syncIssue', () => {
               Stream.tap(event => {
                 if (event.type !== 'start' || sent) return Effect.void;
                 sent = true;
-                return runInstruction(kit, { kind: 'say', issue: 8, text: ':stop' }).pipe(
+                return runInstruction(kit, makeCliCall('stop', { issue: 8 })).pipe(
                   Effect.provideService(Tracker, f),
                   Effect.provideService(Store, store),
                   Effect.provideService(Sandbox, sandbox),
@@ -477,8 +467,11 @@ describe('syncIssue', () => {
       }).pipe(Effect.provide(Layer.mergeAll(base, session)))
     );
     expect(final?.status).toBe('stopped');
-    const spoken = readTrace(where.data, 'run-7').flatMap(t => ('event' in t && t.event.issue === 8 ? [t.event] : []));
-    expect(spoken.filter(m => m.source === 'cli')).toHaveLength(1);
+    const trace = readTrace(where.data, 'run-7');
+    expect(
+      trace.filter(t => 'call' in t && t.call.source.origin === 'cli').map(t => 'call' in t && t.call.verb)
+    ).toEqual(['stop']);
+    const spoken = trace.flatMap(t => ('event' in t && t.event.issue === 8 ? [t.event] : []));
     expect(spoken.map(m => [m.actor, m.comment?.body])).toContainEqual(['morgan', '/agent why?']);
   });
 });
@@ -487,7 +480,10 @@ const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString(
 const tellLine = (at: string) => ({
   at,
   step: 'implement',
-  event: makeCommentEvent({ id: `tell-${at}`, issue: 7, actor: 'router-7', at, source: 'run' }, 'Use hello.txt.'),
+  call: {
+    ...makeCliCall('answer', { id: `tell-${at}`, issue: 7, at, input: { text: 'Use hello.txt.' } }),
+    source: { origin: 'run', actor: 'router-7', trusted: true },
+  } as const,
 });
 
 describe('a tell to a run parked by an engine error', () => {

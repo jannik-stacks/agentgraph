@@ -94,6 +94,7 @@ it('migrates stored runs and traces, plain and compressed, so the folded trace g
   expect(files.map(f => readFileSync(join(data, f)))).toEqual(after);
   expect(files.every(f => existsSync(join(data, `${f}.bak-1-stored-names`)))).toBe(true);
   expect(JSON.parse(readFileSync(join(data, 'run-7/run.json.bak-1-stored-names'), 'utf8'))).toEqual(oldRun);
+  execFileSync('sh', ['migrations/2-verb-calls.sh', data]);
   const read = ['run-7', 'run-8'].map(id => ({ run: readRunSync(data, id), trace: readTraceSync(data, id) }));
   expect(read.map(({ run }) => run)).toEqual([
     { ...newRun, id: 'run-7' },
@@ -103,26 +104,17 @@ it('migrates stored runs and traces, plain and compressed, so the folded trace g
   expect(read[1]!.trace).toEqual(read[0]!.trace);
   expect(read[0]!.trace.slice(1, 5)).toEqual([
     { at: at(1), step: 'implement', sessionEvent: { type: 'start', session: 's1', model: 'm', home: '/h' } },
-    { at: at(3), step: 'merge', event: spoken, meta: { source: 'cli' } },
+    { at: at(3), step: 'merge', event: spoken },
     {
       at: at(4),
       step: 'merge',
-      event: {
+      call: {
         id: `tell-${at(4)}`,
-        issue: 7,
-        kind: 'comment',
-        actor: 'router-7',
-        bot: false,
-        trusted: true,
         at: at(4),
-        source: 'run',
-        comment: {
-          id: '',
-          author: 'router-7',
-          body: ':stop not needed',
-          agentRequest: { command: 'stop', text: 'not needed' },
-          at: at(4),
-        },
+        issue: 7,
+        source: { origin: 'run', actor: 'router-7', trusted: true },
+        verb: 'stop',
+        input: { why: 'not needed' },
       },
     },
     { at: at(5), step: 'merge', hook: { event: 'c1', plugin: 'mention', move: 'none', usd: 0.25 } },

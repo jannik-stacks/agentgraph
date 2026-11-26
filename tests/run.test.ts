@@ -11,7 +11,8 @@ import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { begin, getEventOutcome, transition } from '../src/workflow.ts';
+import { begin, transition } from '../src/workflow.ts';
+import { getEventOutcome, makeEventWithCall } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { fakeDocker, harnesses, makeTestGraph, reply, start, wrote } from './fixtures.ts';
@@ -458,7 +459,7 @@ describe('drive', () => {
 
     where.human('/agent it is fine, ship it', '2026-10-17T00:00:00.000Z');
     const said = await run(Effect.flatMap(Tracker, f => Stream.runCollect(f.since('2026-10-16T23:00:00.000Z'))));
-    const answer = said.flatMap(m => getEventOutcome(w, asked, m) ?? [])[0]!;
+    const answer = said.flatMap(m => getEventOutcome(w, asked, makeEventWithCall(graph, m)) ?? [])[0]!;
     expect(answer).toEqual({ kind: 'answer', text: 'it is fine, ship it' });
     const waiting = await run(driveStored(w, transition(w, asked, answer), graph));
     expect(waiting).toMatchObject({ step: 'merge', status: 'waiting', rounds: { review: 1 } });

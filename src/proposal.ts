@@ -49,7 +49,13 @@ const Run = Schema.Struct({
   issue: Schema.Int,
   step: OptionalText,
 });
-const Tell = Schema.Struct({ kind: Schema.Literal('tell'), issue: Schema.Int, text: Schema.String });
+const Tell = Schema.Struct({
+  kind: Schema.Literal('tell'),
+  issue: Schema.Int,
+  verb: Schema.String,
+  workflow: OptionalText,
+  input: Schema.Record(Schema.String, Schema.String),
+});
 
 export const Proposal = Schema.Union([
   Comment,

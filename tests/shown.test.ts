@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { comments } from '../src/plugins/comments.ts';
 import { context, findIssueStatus, formatStatusHeader, proposeQuestion, type IssueWithPull } from '../src/context.ts';
 import { formatRunMark, makeBodyWithStatus, removeRunLink, type Issue } from '../src/event.ts';
 import { makeStatusLabel } from '../src/tracker.ts';
@@ -37,7 +38,7 @@ const on = (pull?: Issue, events = [spoke('maintainer'), spoke('bot[bot]')]): Is
   ...(pull && { pull: { ...pull, events: [] } }),
 });
 const bodies = (before: Run | undefined, now: Run, t = on(), runs: Run[] = []) =>
-  proposeQuestion(before, now, t, runs, 'http://studio:5492/').map(p => p.body);
+  proposeQuestion(before, now, t, runs, 'http://studio:5492/', comments.syntax!.format).map(p => p.body);
 
 describe('the issue status', () => {
   it('comes from the runs on the issue', () => {

@@ -126,7 +126,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(workflow|trace|git|folder|context|graph|env|disk|tracker|store|session|sandbox|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(workflow|verbs|trace|git|folder|context|graph|env|disk|tracker|store|session|sandbox|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
                 "message": "values import values only"
               }
             ]
@@ -137,6 +137,7 @@
     {
       "files": [
         "src/workflow.ts",
+        "src/verbs.ts",
         "src/folder.ts",
         "src/context.ts",
         "src/graph.ts",

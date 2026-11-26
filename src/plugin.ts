@@ -7,7 +7,7 @@ import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tool as aiTool, asSchema, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import { Effect, type Layer, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
-import type { Event, Move, Issue, IssueStatus } from './event.ts';
+import type { Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
 import type { TokenCounts } from './prices.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
 
@@ -40,8 +40,13 @@ export type ToolContext<S = undefined> = {
   };
 } & Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
-export { findRequest, issueStatuses } from './event.ts';
-export type { Event, Move, Issue };
+export { issueStatuses } from './event.ts';
+export type { Event, EventCall, Move, Issue };
+
+export type Syntax = {
+  match: (event: Event, context: { workflows: readonly string[] }) => EventCall | undefined;
+  format: (call: Pick<EventCall, 'verb'> & Partial<EventCall>) => string;
+};
 export type { InstanceHost, InstanceHosts } from './types.ts';
 export { sumHumanInteractions } from './results.ts';
 
@@ -149,7 +154,7 @@ export const tool = <A, I, S = undefined>(definition: {
   });
 };
 
-const members = ['studio', 'tracker', 'runner', 'auth'] as const;
+const members = ['studio', 'tracker', 'runner', 'auth', 'syntax'] as const;
 
 export const makePlugin = <
   S = undefined,
@@ -161,6 +166,7 @@ export const makePlugin = <
 >(
   definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'tools' | 'on' | (typeof members)[number]> & {
     tracker?: (host: TrackerHost) => T;
+    syntax?: Syntax;
     runner?: RunnerMember<S, L>;
     auth?: AuthMember<S>;
     studio?: Omit<typeof StudioPage.Type, 'dataSchema' | 'read' | 'watch'> & {
@@ -198,6 +204,12 @@ const PluginFile = Schema.Struct({
   studio: Schema.optional(StudioPage),
   tracker: Schema.optional(Schema.declare((value): value is TrackerMember => typeof value === 'function')),
   env: Schema.optional(Schema.Array(Schema.String)),
+  syntax: Schema.optional(
+    Schema.Struct({
+      match: Schema.declare((value): value is Syntax['match'] => typeof value === 'function'),
+      format: Schema.declare((value): value is Syntax['format'] => typeof value === 'function'),
+    })
+  ),
   runner: Schema.optional(Schema.declare((value): value is RunnerMember<unknown> => typeof value === 'function')),
   auth: Schema.optional(Schema.declare((value): value is AuthMember<unknown> => typeof value === 'function')),
   on: Schema.optional(
@@ -239,6 +251,7 @@ export const readPlugins = async (
   const tools: Record<string, { tool: Tool; settings: unknown; plugin: string }> = {};
   const hooks: ({ plugin: string; settings: unknown } & NonNullable<typeof PluginFile.Type.on>)[] = [];
   const trackers: Record<string, NonNullable<typeof PluginFile.Type.tracker>> = {};
+  const syntaxes: Syntax[] = [];
   const runners: Record<string, (host: RunnerHost) => Layer.Layer<never, unknown>> = {};
   const auths: Record<string, (host: AuthHost) => ReturnType<AuthMember<unknown>>> = {};
   const pages: (Pick<typeof StudioPage.Type, 'title' | 'page' | 'dataSchema'> & {
@@ -298,6 +311,7 @@ export const readPlugins = async (
           ...host,
           env: Object.fromEntries(env.flatMap(name => (host.env[name] ? [[name, host.env[name]]] : []))),
         });
+    if (plugin.syntax) syntaxes.push(plugin.syntax);
     const { runner } = plugin;
     if (runner) runners[plugin.name] = host => runner(host, decoded);
     const { auth } = plugin;
@@ -345,5 +359,5 @@ export const readPlugins = async (
   const rank = (hook: (typeof hooks)[number]) =>
     order.includes(hook.plugin) ? order.indexOf(hook.plugin) : order.length;
   hooks.sort((a, b) => rank(a) - rank(b));
-  return { tools, pages, hooks, trackers, runners, auths, origins, names: [...plugins.keys()] };
+  return { tools, pages, hooks, trackers, syntaxes, runners, auths, origins, names: [...plugins.keys()] };
 };

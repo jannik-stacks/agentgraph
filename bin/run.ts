@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from 'node:crypto';
 import type { Instance } from '../src/settings.ts';
 import { readInstallationReach } from '../src/plugins/github.ts';
 import { spawn, spawnSync } from 'node:child_process';
@@ -23,7 +24,7 @@ import { makeDrivePool } from '../src/run/pool.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
-import { formatAgentComment, Tracker, type TrackerSetup } from '../src/tracker.ts';
+import { Tracker, type TrackerSetup } from '../src/tracker.ts';
 import { readConfiguredGraph, readHarnessSettings, splitNames, type Provider } from '../src/harnesses.ts';
 import {
   ensureInstanceGraph,
@@ -54,6 +55,8 @@ import {
 } from '../src/status.ts';
 import { isOnIssue } from '../src/graph.ts';
 import {
+  builtins,
+  formatComment,
   makeTrackerSetup,
   pickTracker,
   readHostSettings,
@@ -75,7 +78,7 @@ const { version } = parseJson(
 const parsed = await readArgs(process.argv.slice(2), version);
 if (typeof parsed === 'number') process.exit(parsed);
 const { values, rest } = parsed;
-let { verb } = parsed;
+const { verb } = parsed;
 const overrides = values.base === undefined ? {} : { base: values.base };
 const usage = `see agi ${verb} --help`;
 class Failure extends Error {
@@ -136,7 +139,11 @@ const checkGraph = async (graph: string, i: Instance | undefined) => {
   const host = { dir: graph, fromRepo: !!dir && !isAbsolute(dir) };
   const picked = selection && existsSync(graph) && (await pickTracker(selection, host));
   const problems = await Effect.runPromise(
-    Effect.all([readHarnessSettings, readConfiguredGraph(graph, i, overrides), Config.all(hostSettings)]).pipe(
+    Effect.all([
+      readHarnessSettings,
+      readConfiguredGraph(graph, i, overrides, builtins),
+      Config.all(hostSettings),
+    ]).pipe(
       Effect.flatMap(([{ providers = [], provider: named }, loaded, s]) => {
         const provider = providers.find(p => p.name === named);
         return Effect.map(whyRunnerRefuses(s, host, loaded), refused => [
@@ -236,7 +243,7 @@ const connect = async (i: Instance, graph: string, after: string, first: Instanc
   const runner = await Effect.runPromise(
     Effect.gen(function* () {
       const s = yield* settings;
-      const { image = s.image } = yield* readConfiguredGraph(graph, i, overrides);
+      const { image = s.image } = yield* readConfiguredGraph(graph, i, overrides, builtins);
       return yield* makeRunner({ ...s, image });
     }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
   ).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
@@ -254,7 +261,7 @@ const loadServedGraph = async (
   scope: InstanceEnv
 ) => {
   const loaded = await Effect.runPromise(
-    readConfiguredGraph(graph, instance, overrides).pipe(
+    readConfiguredGraph(graph, instance, overrides, builtins).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, scope.config)
     )
   );
@@ -294,8 +301,13 @@ const trapInterrupt = (release?: () => Promise<void>) => {
 
 let trackerSetup: Awaited<ReturnType<typeof makeTrackerSetup>>;
 
+const callVerbs = ['stop', 'cancel', 'restart', 'answer', 'resume'];
+if (verb === 'start' && values.issue === undefined && values.step !== undefined)
+  fail('start takes --step only with --issue');
 const instruction =
-  (verb === 'check' && values.runs) || verb === 'resume' || verb === 'dispatch' ? instructed() : undefined;
+  (verb === 'check' && values.runs) || callVerbs.includes(verb) || (verb === 'start' && values.issue !== undefined)
+    ? instructed()
+    : undefined;
 const host = await readHostSettings({ data: values.data }).catch((e: Error) => fail(e.message));
 const root = host.data;
 const defaults = {
@@ -307,20 +319,22 @@ const commandEnv = {
   ...(values.runner !== undefined && { AGENTGRAPH_RUNNER: values.runner }),
 };
 const named = values.instance ?? [];
-if (verb === 'stop' || verb === 'restart') {
+if (verb === 'loop' && rest.length && !['stop', 'restart'].includes(rest[0]!))
+  fail(`loop takes stop or restart\n${usage}`);
+const control = verb === 'loop' ? rest[0] : undefined;
+if (control) {
   const repo = named.length ? undefined : await findRepo(resolve(values.repo ?? '.'));
   const all = findInstances(root);
   const picked = named.length
     ? await Promise.all(named.map(name => readPickedInstance(root, name, false))).catch((e: Error) => fail(e.message))
     : repo
       ? all.filter(i => i.checkout === readRealPath(repo))
-      : all.filter(i => verb === 'stop' || i.loop);
+      : all.filter(i => control === 'stop' || i.loop);
   await stopLoops(
     picked.filter(i => i !== undefined),
     all
   );
-  if (verb === 'stop') process.exit(0);
-  verb = 'loop';
+  if (control === 'stop') process.exit(0);
   values.detach = true;
 }
 if (named.length > 1 && verb !== 'loop') fail(`${verb} takes one --instance\n${usage}`);
@@ -404,20 +418,39 @@ async function openTracker(instance: Instance, scope: InstanceEnv) {
 }
 
 function instructed() {
+  const call = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    source: { origin: 'cli', actor: 'cli', trusted: true },
+  } as const;
   if (verb === 'resume') {
-    if (values.parked && rest.length === 0) return { kind: 'resume', parked: true } as const;
-    if (!values.parked && rest.length === 1) return { kind: 'resume', id: rest[0]! } as const;
+    if (values.parked && rest.length === 0) return { ...call, verb, input: {} };
+    if (!values.parked && rest.length === 1) return { ...call, verb, run: rest[0]!, input: {} };
     return fail('usage: agi resume <run id>|--parked');
   }
-  if (verb === 'dispatch') {
-    if (!values.workflow) fail('dispatch takes --workflow <name>');
+  if (verb === 'start') {
+    const issue = Number(values.issue);
+    if (!isIssueNumber(issue) || !values.workflow) fail('start --issue takes an issue number and --workflow <name>');
+    const text = rest.join(' ').trim();
     return {
-      kind: 'dispatch' as const,
-      issue: numbered(),
+      ...call,
+      verb,
+      issue,
       workflow: values.workflow!,
-      ...(values.step && { step: values.step }),
-      ...(readText() && { text: readText() }),
+      input: { ...(values.step && { step: values.step }), ...(text && { text }) },
     };
+  }
+  if (verb !== 'check') {
+    const text = readText();
+    const input =
+      verb === 'answer'
+        ? { text }
+        : verb === 'stop'
+          ? { ...(text && { why: text }) }
+          : verb === 'restart' && text
+            ? { step: text }
+            : {};
+    return { ...call, verb, issue: numbered(), input };
   }
   if (!values.runs || rest.length === 0) fail('usage: agi check <check>... --runs [--workflow <name>] [--issue <n>]');
   const issue = Number(values.issue);
@@ -480,6 +513,7 @@ async function runOnInstance(
       await synced();
       return openStudio(i);
     case 'start': {
+      if (instruction) return printRuns(await act(client => client.instruct(instruction)));
       const writeAs = setup.writeAs ?? fail("open the issue on the tracker; the App's own issues do not start runs");
       const text = rest.join(' ').trim();
       if (!text) fail(`start takes the issue text\n${usage}`);
@@ -510,7 +544,7 @@ async function runOnInstance(
         const [, path, line] = /^(.+):(\d+)$/.exec(values.line) ?? fail('--line takes <path>:<line>');
         await setup.writePullEvent?.(i, n, {
           kind: 'comment',
-          comment: { body: formatAgentComment(readText()), path: path!, line: Number(line) },
+          comment: { body: formatComment(readText()), path: path!, line: Number(line) },
         });
       } else await act(client => client.say({ issue: n, text: readText() }));
       if (values.label)
@@ -598,8 +632,11 @@ async function runOnInstance(
       return;
     }
     case 'check':
-    case 'resume':
-    case 'dispatch': {
+    case 'stop':
+    case 'cancel':
+    case 'restart':
+    case 'answer':
+    case 'resume': {
       if (verb === 'check' && !values.runs) return checkGraph(await synced(), i);
       return printRuns(await act(client => client.instruct(instruction!)));
     }
@@ -802,7 +839,7 @@ async function stopLoops(picked: Instance[], all: Instance[]) {
     const also = all.filter(i => !checkouts.has(i.checkout) && readLoopHolder(i.checkout)?.pid === pid);
     if (also.length)
       fail(
-        `pid ${pid} also loops on ${also.map(i => basename(i.dir)).join(', ')}; name every instance it serves: agi ${verb}${formatLoopFlags([...names, ...also.map(i => basename(i.dir))])}`
+        `pid ${pid} also loops on ${also.map(i => basename(i.dir)).join(', ')}; name every instance it serves: agi loop ${control}${formatLoopFlags([...names, ...also.map(i => basename(i.dir))])}`
       );
   }
   for (const [pid, names] of held) {
@@ -817,7 +854,7 @@ async function detach(instances: Instance[]) {
   const log = join(root, 'logs', `loop-${names.join('+')}-${new Date().toISOString().slice(0, 10)}.log`);
   const args = process.argv
     .slice(2)
-    .map(arg => (arg === 'restart' ? 'loop' : arg))
+    .filter(arg => arg !== 'restart')
     .filter(arg => !/^--(detach|force)(=|$)/.test(arg));
   mkdirSync(dirname(log), { recursive: true });
   appendFileSync(log, `== ${new Date().toISOString()} agi ${args.join(' ')}\n`);

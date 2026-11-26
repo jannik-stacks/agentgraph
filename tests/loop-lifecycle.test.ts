@@ -146,7 +146,7 @@ it('stops a loop and returns once it released the checkout', async () => {
   stopAfter(loop.child);
   await vi.waitFor(() => expect(existsSync(w.instances[0]!.ready)).toBe(true), { timeout: 20_000 });
   expect(readLoopHolder(w.instances[0]!.checkout)).toEqual({ pid: loop.child.pid, host: hostname(), stopping: false });
-  const stop = w.spawnAgi('stop', '--instance', 'run');
+  const stop = w.spawnAgi('loop', 'stop', '--instance', 'run');
   const stopped = await stop.closed;
   expect([stopped.code, stopped.output, readLoopHolder(w.instances[0]!.checkout)]).toEqual([
     0,
@@ -154,7 +154,7 @@ it('stops a loop and returns once it released the checkout', async () => {
     undefined,
   ]);
   expect((await loop.closed).code).toBe(0);
-  const again = w.agi('stop', '--instance', 'run');
+  const again = w.agi('loop', 'stop', '--instance', 'run');
   expect([again.status, again.stdout]).toEqual([0, 'no loop on run\n']);
 });
 
@@ -166,12 +166,12 @@ it('detaches a loop with a default log, restarts it and stops every loop', async
   const [, pid, log] = pattern.exec(started.stdout)!;
   try {
     expect(w.instances.map(i => readLoopHolder(i.checkout)?.pid)).toEqual([Number(pid), Number(pid)]);
-    const partial = w.agi('stop', '--instance', 'left');
+    const partial = w.agi('loop', 'stop', '--instance', 'left');
     expect([partial.status, partial.stderr]).toEqual([
       2,
-      expect.stringContaining('agi stop --instance left --instance right'),
+      expect.stringContaining('agi loop stop --instance left --instance right'),
     ]);
-    const restarted = w.agi('restart', '--instance', 'left', '--instance', 'right');
+    const restarted = w.agi('loop', 'restart', '--instance', 'left', '--instance', 'right');
     expect([restarted.status, restarted.stdout]).toEqual([
       0,
       expect.stringMatching(new RegExp(`^stopping pid ${pid} \\(left, right\\)[^]*${pattern.source}`, 'm')),
@@ -180,7 +180,7 @@ it('detaches a loop with a default log, restarts it and stops every loop', async
     expect(next).not.toBe(Number(pid));
     expect(w.instances.map(i => readLoopHolder(i.checkout)?.pid)).toEqual([next, next]);
   } finally {
-    const stopped = w.agi('stop');
+    const stopped = w.agi('loop', 'stop');
     expect([stopped.status, w.instances.map(i => readLoopHolder(i.checkout))]).toEqual([0, [undefined, undefined]]);
   }
   expect(readFileSync(log!, 'utf8')).toContain('left: ');

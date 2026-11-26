@@ -4,7 +4,8 @@ import type { Event, Issue } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { Store } from '../store.ts';
-import { isRunDone, getAgentRequest, isTemplateBranch } from '../workflow.ts';
+import { isRunDone, isTemplateBranch } from '../workflow.ts';
+import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { formatRunBranch, isInScope, isBoardGraph, findSettledRuns, pickNewest } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
@@ -104,7 +105,7 @@ export const scanIssuesAndRunningRuns = (
     const open = listed.filter(t => !t.pull && isInScope(graph, t));
     const recent =
       from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from) - debounce);
-    const requested = recent.filter(m => m.trusted && getAgentRequest(m) !== undefined).map(m => m.issue);
+    const requested = recent.filter(m => makeEventWithCall(graph, m).call !== undefined).map(m => m.issue);
     const ended = Object.values(graph.workflows)
       .filter(w => w.on.feedback)
       .flatMap(w => findSettledRuns(graph, w, all));

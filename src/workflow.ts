@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { Schema, SchemaIssue } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt, Move, labelPrefix, limitLabels, type Event, type Issue } from './event.ts';
+import { PositiveInt, Move, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
 
@@ -139,8 +139,6 @@ export function compileWorkflow(
   }
   const front = decoded.success;
   const name = basename(path, '.md');
-  if (commandVerbs.includes(name))
-    problems.push({ path, message: `${name} is the command /agent:${name}; rename the workflow` });
   const trigger = typeof front.on === 'string' ? undefined : front.on.issues;
   if (trigger?.project !== undefined && trigger.column === undefined) say('on.issues.project', 'project needs column');
 
@@ -447,141 +445,7 @@ export const isTemplateBranch = (template: string, branch: string, issue?: numbe
       .join('')}(-\\d+)?$`
   ).test(branch);
 
-export const getAgentRequest = (m: Event) => (m.kind === 'comment' ? m.comment?.agentRequest : undefined);
-
 export const CommandSettings = Schema.Record(
   Schema.String,
   Schema.Union([Schema.Boolean, Schema.Array(Schema.String)])
 );
-
-export const commandVerbs = ['stop', 'cancel', 'restart'];
-
-export function pickCommandTarget(
-  graph: { workflows: Record<string, Workflow>; commands?: typeof CommandSettings.Type },
-  runs: Run[],
-  m: Event,
-  router: string | undefined,
-  to?: Run
-) {
-  const request = getAgentRequest(m);
-  if (request?.command === undefined) return undefined;
-  const token = `:${request.command}`;
-  const picks = Object.values(graph.workflows).filter(w => w.on.issue_comment);
-  const words = request.command.split(':');
-  const picked = picks.find(w => w.name === words[0]);
-  const [verb, step, ...extra] = picked ? words.slice(1) : words;
-  if (
-    (verb !== undefined && !commandVerbs.includes(verb)) ||
-    (step !== undefined && verb !== 'restart') ||
-    step === '' ||
-    extra.length
-  )
-    return {
-      why: `\`/agent${token}\` is not a command. Use ${[...commandVerbs, 'restart:<step>', ...picks.map(w => w.name)]
-        .map(c => `\`/agent:${c}\``)
-        .join(', ')}.`,
-    };
-  if (to && picked && to.workflow !== picked.name)
-    return { why: `\`/agent${token}\` names ${picked.name}, but the run it goes to is ${to.workflow}.` };
-  const worked = runs
-    .filter(
-      r =>
-        r.issue === m.issue &&
-        r.started < m.at &&
-        graph.workflows[r.workflow] &&
-        !graph.workflows[r.workflow]!.on.feedback
-    )
-    .toSorted((a, b) => a.started.localeCompare(b.started));
-  const work = worked.filter(r => r.workflow !== router || r.workflow === picked?.name);
-  const pool = work.length ? work : worked;
-  const run =
-    to ?? pool.findLast(r => (!isRunDone(r) || (r.ended ?? '') >= m.at) && (!picked || r.workflow === picked.name));
-  const workflow = picked ?? graph.workflows[(run ?? pool.at(-1))?.workflow ?? ''] ?? picks[0];
-  if (step !== undefined && !workflow?.steps.some(s => s.name === step))
-    return {
-      why: `\`/agent${token}\`: ${workflow?.name ?? 'the issue'} has no step ${step}. Its steps are ${
-        workflow?.steps.map(s => s.name).join(', ') ?? 'none'
-      }.`,
-    };
-  const whyNot = (name: string) => {
-    const allowed = graph.commands?.[name] ?? true;
-    if (allowed === false) return `\`/agent:${name}\` is turned off here.`;
-    if (allowed !== true && !allowed.includes(m.actor)) return `Only ${allowed.join(', ')} may use \`/agent:${name}\`.`;
-    return undefined;
-  };
-  const why = [picked?.name, verb].map(name => name && whyNot(name)).find(Boolean);
-  return why ? { why } : { verb, step, text: request.text, run, workflow };
-}
-
-export const unmarkedNote =
-  'This comment does not say /agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.';
-
-export function pickEventMove(w: Workflow, run: Run, m: Event, hooked?: Move): Move | undefined {
-  const step = w.steps.find(s => s.name === run.step);
-  const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
-  const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
-  const kind = !m.bot && isMoveKind(m.kind) ? m.kind : undefined;
-  const usual =
-    m.kind === 'merged' || m.kind === 'approved' || (m.kind === 'label' && m.label === 'approved')
-      ? 'pass'
-      : m.kind === 'changes_requested'
-        ? 'back'
-        : getAgentRequest(m) && 'answer';
-  return usable(hooked) ?? usable(kind && w.on[kind]) ?? usable(usual);
-}
-
-/** @internal */
-export const cancelledMessage = 'Cancelled. Say /agent and how to go on from here, or /agent:stop to end the run.';
-
-export function getEventOutcome(
-  w: Workflow,
-  run: Run,
-  m: Event,
-  lined: Event[] = [],
-  target?: ReturnType<typeof pickCommandTarget>,
-  hooked?: Move
-): Outcome | undefined {
-  if (!m.trusted || m.issue !== run.issue) return undefined;
-  const label = w.on.issues?.label;
-  if (m.kind === 'unlabel' && label !== undefined && m.label === label && run.status !== 'done')
-    return { kind: 'stop', why: `the ${label} label was removed` };
-  const waiting = run.status === 'waiting';
-  if (
-    waiting &&
-    run.waiting?.on === 'limits' &&
-    m.trusted &&
-    (m.kind === 'label' || m.kind === 'unlabel') &&
-    Object.keys(limitLabels).some(key => m.label?.startsWith(`${labelPrefix}${key}:`))
-  )
-    return { kind: 'answer', text: '' };
-  if (m.kind === 'closed' && !isRunDone(run)) return { kind: 'stop', why: 'closed' };
-  const request = getAgentRequest(m);
-  const command = target && !('why' in target) && target.run?.id === run.id ? target : undefined;
-  if (request?.command !== undefined && !command) return undefined;
-  if (command?.verb === 'stop' && !isRunDone(run)) return { kind: 'stop', why: command.text || 'a human said stop' };
-  if (command?.verb === 'restart' && !isRunDone(run))
-    return { kind: 'stop', why: 'a human restarted it', restarted: true };
-  if (command?.verb === 'cancel')
-    return run.status === 'running' ? { kind: 'ask', question: cancelledMessage } : undefined;
-  const move = pickEventMove(w, run, m, hooked);
-  if (move === undefined || move === 'none' || isRunDone(run)) return undefined;
-  if (move === 'pass') return { kind: 'pass' };
-  const notes = lined.flatMap(l =>
-    m.kind === 'changes_requested' && l.trusted && l.kind === 'comment' && l.comment?.path && l.at <= m.at
-      ? `${l.comment.path}${l.comment.line ? `:${l.comment.line}` : ''}, id ${l.comment.under ?? l.comment.id}: ${l.comment.agentRequest?.text ?? l.comment.body}`
-      : []
-  );
-  const why = request
-    ? (command?.text ?? request.text)
-    : [m.comment?.body.trim() || m.kind.replace('_', ' '), ...notes].join('\n');
-  if (move !== 'answer') return { kind: move, why };
-  return { kind: 'answer', text: m.kind === 'comment' && !request ? `${why}\n\n${unmarkedNote}` : why };
-}
-
-export const mergeOutcomes = (outcomes: Outcome[]): Outcome | undefined => {
-  const answers = outcomes.flatMap(o => (o.kind === 'answer' ? [o.text] : []));
-  return (
-    outcomes.find(o => o.kind !== 'answer') ??
-    (answers.length > 0 ? { kind: 'answer', text: answers.join('\n\n') } : undefined)
-  );
-};
