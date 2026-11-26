@@ -1,4 +1,4 @@
-import { Deferred, Effect, Exit, FiberSet, Scope, Semaphore } from 'effect';
+import { Deferred, Effect, Exit, FiberSet, Scope, type Semaphore } from 'effect';
 import { type Run } from '../types.ts';
 
 import type { syncIssue } from './sync.ts';
