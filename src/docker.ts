@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Cache, Cause, Duration, Effect, Layer, Queue, Redacted, Schema, Stream } from 'effect';
+import { Cache, Cause, Duration, Effect, Layer, Queue, Schema, Stream } from 'effect';
 import { isIP } from 'node:net';
 import { isAgentBranch } from './tracker.ts';
 import { isTemplateBranch } from './workflow.ts';
@@ -27,7 +27,7 @@ import {
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
 import { waitForLock } from './owner.ts';
-import { sandboxPaths, Runner, SandboxError } from './sandbox.ts';
+import { makeSandboxEnv, readSecretValues, sandboxPaths, Runner, SandboxError } from './sandbox.ts';
 import { makeHostEnv, readGit, readWorktreeAdmin } from './git.ts';
 import type { RunnerHost } from './plugin.ts';
 import { type Checkout, type SandboxCommand, type CommandExit } from './types.ts';
@@ -121,26 +121,21 @@ export const dockerArgs = (
   ...sharedMounts.flatMap(l => volume(l.name, l.dst, true, c.readonly)),
   '--workdir',
   sandboxPaths.work,
-  ...Object.entries({
-    TMPDIR: sandboxPaths.tmp,
-    HOME: c.home ? sandboxPaths.home : sandboxPaths.tmp,
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: 'safe.directory',
-    GIT_CONFIG_VALUE_0: '*',
-    ...(cache &&
-      (!c.readonly && sharedMounts.some(l => l.dst === sandboxPaths.cache) ? packageManagerCacheEnv : scratch)),
-    ...(c.network === 'proxy' &&
-      network === 'egress' && {
-        HTTPS_PROXY: egress,
-        HTTP_PROXY: egress,
-        https_proxy: egress,
-        http_proxy: egress,
-        NO_PROXY: bypass(direct, c.tools),
-        no_proxy: bypass(direct, c.tools),
-      }),
-    ...c.env,
-    ...(c.graph && { AGENTGRAPH_DIR: sandboxPaths.graph }),
-  }).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
+  ...Object.entries(
+    makeSandboxEnv(c, c.home ? sandboxPaths.home : sandboxPaths.tmp, {
+      ...(cache &&
+        (!c.readonly && sharedMounts.some(l => l.dst === sandboxPaths.cache) ? packageManagerCacheEnv : scratch)),
+      ...(c.network === 'proxy' &&
+        network === 'egress' && {
+          HTTPS_PROXY: egress,
+          HTTP_PROXY: egress,
+          https_proxy: egress,
+          http_proxy: egress,
+          NO_PROXY: bypass(direct, c.tools),
+          no_proxy: bypass(direct, c.tools),
+        }),
+    })
+  ).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
   ...Object.keys(c.secrets ?? {}).flatMap(key => ['-e', key]),
   image,
   'sh',
@@ -383,9 +378,7 @@ export const ensureDockerHost = (o: Pick<RunnerHost, 'image' | 'direct' | 'data'
   });
 
 const start = (args: string[], secrets: SandboxCommand['secrets'], name: string, on: (chunk: string) => void) => {
-  const env = makeHostEnv(
-    Object.fromEntries(Object.entries(secrets ?? {}).map(([key, value]) => [key, Redacted.value(value)]))
-  );
+  const env = makeHostEnv(readSecretValues(secrets));
   const child = spawn('docker', args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   child.stdout.setEncoding('utf8').on('data', on);
   child.stderr.setEncoding('utf8').on('data', on);

@@ -4,11 +4,11 @@ import { copyFileSync, existsSync, rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { Duration, Effect, Exit, Layer, Redacted, Schedule, Scope, Semaphore, Stream } from 'effect';
+import { Duration, Effect, Exit, Layer, Schedule, Scope, Semaphore, Stream } from 'effect';
 import { getCachePath, makeToolchainSetupCommands } from './env.ts';
 import { hostGit, indexLock, makeHostEnv } from './git.ts';
 import type { Graph } from './folder.ts';
-import { sandboxPaths, Runner, SandboxError } from './sandbox.ts';
+import { makeSandboxEnv, readSecretValues, sandboxPaths, Runner, SandboxError } from './sandbox.ts';
 import { type SandboxCommand, type CommandExit } from './types.ts';
 
 const exitFrame = '\u0000agentgraph-exit ';
@@ -206,18 +206,8 @@ export const makeBoxRunner = (
                       Schedule.spaced('1 minute')
                     )
                   );
-                  const env: Record<string, string> = {
-                    TMPDIR: sandboxPaths.tmp,
-                    HOME: home?.box ?? sandboxPaths.tmp,
-                    GIT_CONFIG_COUNT: '1',
-                    GIT_CONFIG_KEY_0: 'safe.directory',
-                    GIT_CONFIG_VALUE_0: '*',
-                    ...c.env,
-                    ...(c.graph && { AGENTGRAPH_DIR: sandboxPaths.graph }),
-                  };
-                  const secrets = Object.fromEntries(
-                    Object.entries(c.secrets ?? {}).map(([k, v]) => [k, Redacted.value(v)])
-                  );
+                  const env = makeSandboxEnv(c, home?.box ?? sandboxPaths.tmp);
+                  const secrets = readSecretValues(c.secrets);
                   const argv = [
                     String(c.minutes),
                     c.readonly ? 'ro' : 'rw',
