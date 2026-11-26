@@ -9,7 +9,7 @@ import { issueDebounceMs, syncIssue } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanIssuesAndRunningRuns, scanTrackerEvents } from './run/scan.ts';
 import { Tracker, isBotLogin } from './tracker.ts';
-import { makeEnvProvider, makeHarnessConfigProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
+import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
 import type { Graph } from './folder.ts';
@@ -74,7 +74,7 @@ const readInstanceVars = (i: Partial<Instance>): Vars => ({
 
 export const readInstanceEnv = async (
   instance?: Partial<Instance>,
-  choice: Parameters<typeof makeHarnessConfigProvider>[0] = {},
+  choice: Partial<Record<'config' | 'provider' | 'harness', string | undefined>> = {},
   defaults: Record<string, string> = {},
   flags: Record<string, string> = {}
 ) => {
@@ -101,13 +101,13 @@ export const readInstanceEnv = async (
     readTrackerName.pipe(Effect.provideService(ConfigProvider.ConfigProvider, makeEnvProvider(env)))
   );
   env.AGENTGRAPH_TRACKER = named || (instance ? 'folder' : '');
-  return {
-    env,
-    config: makeHarnessConfigProvider(
-      { ...choice, provider: choice.provider || env.AGENTGRAPH_PROVIDER },
-      makeEnvProvider(env)
-    ),
-  };
+  const names = {
+    config: 'AGENTGRAPH_CONFIG',
+    provider: 'AGENTGRAPH_PROVIDER',
+    harness: 'AGENTGRAPH_HARNESS',
+  } as const;
+  for (const [key, value] of Object.entries(choice)) if (value) env[names[key as keyof typeof names]] = value;
+  return { env, config: makeEnvProvider(env) };
 };
 
 export const writeTriggeringIssue = async (
@@ -173,7 +173,7 @@ export const start = (
     setup?: Awaited<ReturnType<typeof readInstanceEnv>> & {
       tracker: Awaited<ReturnType<typeof makeTrackerSetup>>;
     };
-    choice?: Parameters<typeof makeHarnessConfigProvider>[0];
+    choice?: Parameters<typeof readInstanceEnv>[1];
     pool?: ReturnType<typeof makeDrivePool>;
     slots?: typeof slotsRef.Service;
     poll?: true;

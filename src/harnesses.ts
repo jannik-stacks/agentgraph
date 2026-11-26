@@ -127,15 +127,6 @@ export const readConfiguredGraph = (
 export const makeEnvProvider = (env?: Record<string, string>) =>
   ConfigProvider.fromEnv({ env, preserveEmptyStrings: true });
 
-export const makeHarnessConfigProvider = (
-  choice: Partial<Record<'config' | 'provider' | 'harness', string | undefined>>,
-  fallback = makeEnvProvider()
-) => {
-  const names = { config: 'AGENTGRAPH_CONFIG', provider: 'AGENTGRAPH_PROVIDER', harness: 'AGENTGRAPH_HARNESS' };
-  const chosen = Object.entries(choice).flatMap(([k, v]) => (v ? [[names[k as keyof typeof names], v] as const] : []));
-  return ConfigProvider.fromEnv({ env: Object.fromEntries(chosen) }).pipe(ConfigProvider.orElse(fallback));
-};
-
 const inputFile = '.agentgraph/input';
 const usageFile = '.agentgraph/usage';
 
