@@ -58,7 +58,7 @@ const readIssueScan = (
         true,
         debounce,
         meta,
-        fork && ((id, parallel, effect) => fork(id, parallel, Effect.provideService(effect, Tracker, tracker))),
+        fork && ((id, effect) => fork(id, Effect.provideService(effect, Tracker, tracker))),
         n => deferred.add(n)
       ).pipe(
         Effect.provideService(Tracker, {

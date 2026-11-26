@@ -116,11 +116,7 @@ export const syncIssue = (
   marked = false,
   debounce = 0,
   meta?: Run['meta'],
-  fork?: (
-    id: string,
-    parallel: number | undefined,
-    effect: Effect.Effect<Run | undefined, never, Services>
-  ) => Effect.Effect<void, never, Services>,
+  fork?: (id: string, effect: Effect.Effect<Run | undefined, never, Services>) => Effect.Effect<void, never, Services>,
   defer: ((issue: number) => void) | undefined = undefined
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
@@ -596,9 +592,7 @@ export const syncIssue = (
 
     const forkAll = (runs: Run[], f: (r: Run) => Effect.Effect<Run | undefined, StoreError, Services>) =>
       Effect.as(
-        Effect.forEach(runs, r =>
-          fork!(r.id, r.workflow === router ? undefined : graph.limits.parallel, f(r).pipe(Effect.catch(logged(r))))
-        ),
+        Effect.forEach(runs, r => fork!(r.id, f(r).pipe(Effect.catch(logged(r))))),
         []
       );
     const driveRunningRuns = Effect.gen(function* () {
