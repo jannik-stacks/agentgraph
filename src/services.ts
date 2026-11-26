@@ -138,7 +138,10 @@ type PluginGraph = { dir: string; fromRepo: boolean };
 const readHostPlugins = async (graph?: PluginGraph) => {
   const text = graph && (await readFile(join(graph.dir, 'settings.yaml'), 'utf8').catch(readOrUndefined));
   const settings = parseGraphSettings(text, () => {});
-  return { ...(await readPlugins(graph?.dir, settings?.plugins, { builtins })), settings };
+  return {
+    ...(await readPlugins(graph?.dir, settings?.plugins, { builtins, origin: graph?.fromRepo ? 'repo' : 'host' })),
+    settings,
+  };
 };
 
 const whereLoaded = {
@@ -150,14 +153,13 @@ const whyUnpicked = (
   kind: keyof typeof whereLoaded,
   name: string,
   members: object,
-  names: string[],
-  graph?: PluginGraph
+  { names, origins }: Pick<Awaited<ReturnType<typeof readPlugins>>, 'names' | 'origins'>
 ) => {
   if (!Object.hasOwn(members, name))
     return names.includes(name)
       ? `plugin ${name} has no ${kind}`
       : `no ${kind} plugin ${name}; ${kind}s: ${Object.keys(members).join(', ')}`;
-  if (graph?.fromRepo && !builtins.some(b => b.name === name))
+  if (origins[name] === 'repo')
     return `${kind} ${name} is a plugin of a graph read from the repo; ${whereLoaded[kind]}`;
   return undefined;
 };
@@ -166,10 +168,10 @@ const findHostGraph = (s: Pick<Settings, 'graph'>) =>
   isAbsolute(s.graph) && existsSync(s.graph) ? { dir: s.graph, fromRepo: false } : undefined;
 
 const pickRunner = async (name: string, graph?: PluginGraph) => {
-  const { runners, names } = await readHostPlugins(graph);
-  const problem = whyUnpicked('runner', name, runners, names, graph);
+  const registry = await readHostPlugins(graph);
+  const problem = whyUnpicked('runner', name, registry.runners, registry);
   if (problem) return { problem };
-  const plugin = runners[name]!;
+  const plugin = registry.runners[name]!;
   const fail = (detail: string) => new SandboxError({ reason: 'infra', detail });
   return {
     runner: (host: RunnerHost) =>
@@ -186,11 +188,12 @@ const pickRunner = async (name: string, graph?: PluginGraph) => {
 };
 
 export const pickAuth = async (chosen: string | undefined, graph?: PluginGraph) => {
-  const { auths, names, settings } = await readHostPlugins(graph);
+  const registry = await readHostPlugins(graph);
+  const { auths, settings } = registry;
   if (graph?.fromRepo && settings?.auth !== undefined)
     return { problem: `auth in ${graph.dir}: a graph read from the repo cannot pick the studio's auth` };
   const name = chosen ?? settings?.auth ?? process.env.AGENTGRAPH_AUTH ?? 'token';
-  const problem = whyUnpicked('auth', name, auths, names, graph);
+  const problem = whyUnpicked('auth', name, auths, registry);
   if (problem) return { problem };
   return { name, settings: settings?.plugins?.[name], auth: auths[name]! };
 };
@@ -228,10 +231,10 @@ export const pickTracker = async (
   graph?: PluginGraph
 ): Promise<{ tracker: (host: TrackerHost) => TrackerSetup; dir?: string } | { problem: string }> => {
   if (!name) return { problem: 'name a tracker with AGENTGRAPH_TRACKER or set the App env' };
-  const { trackers, names } = await readHostPlugins(graph);
+  const { trackers, names, origins } = await readHostPlugins(graph);
   const named = Object.hasOwn(trackers, name);
   const dir = named ? undefined : resolve(name);
-  if (named && graph?.fromRepo && !builtins.some(b => b.name === name))
+  if (named && origins[name] === 'repo')
     return {
       problem: `tracker ${name} is a plugin of a graph read from the repo; the engine loads it only from a graph on the host, with --dir`,
     };

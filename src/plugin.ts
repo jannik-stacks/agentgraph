@@ -227,12 +227,15 @@ export const readPlugins = async (
   {
     isReserved = () => false,
     builtins = [],
+    origin = 'repo',
   }: {
     isReserved?: (name: string) => boolean;
     builtins?: readonly unknown[];
+    origin?: 'host' | 'repo';
   } = {}
 ) => {
   const plugins = new Map<string, string>();
+  const origins: Record<string, 'shipped' | typeof origin> = {};
   const tools: Record<string, { tool: Tool; settings: unknown; plugin: string }> = {};
   const hooks: ({ plugin: string; settings: unknown } & NonNullable<typeof PluginFile.Type.on>)[] = [];
   const trackers: Record<string, NonNullable<typeof PluginFile.Type.tracker>> = {};
@@ -321,6 +324,7 @@ export const readPlugins = async (
       });
     }
     plugins.set(plugin.name, `${file}`);
+    origins[plugin.name] = file === builtin ? 'shipped' : origin;
     for (const name of names) {
       if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(name)) throw new Error(`${file}: invalid tool name ${name}`);
       if (isReserved(name)) throw new Error(`${file}: tool ${name} is a harness built-in`);
@@ -341,5 +345,5 @@ export const readPlugins = async (
   const rank = (hook: (typeof hooks)[number]) =>
     order.includes(hook.plugin) ? order.indexOf(hook.plugin) : order.length;
   hooks.sort((a, b) => rank(a) - rank(b));
-  return { tools, pages, hooks, trackers, runners, auths, names: [...plugins.keys()] };
+  return { tools, pages, hooks, trackers, runners, auths, origins, names: [...plugins.keys()] };
 };
