@@ -1,5 +1,5 @@
 import { Option, Schema } from 'effect';
-import type { HarnessStreamPart } from '../src/harnesses.ts';
+import type { Harness, HarnessStreamPart } from '../src/harnesses.ts';
 
 export const makeLineParser = <A, I>(schema: Schema.Codec<A, I>, parse: (line: A) => HarnessStreamPart[]) => {
   const decode = Schema.decodeUnknownOption(schema);
@@ -17,6 +17,13 @@ export const makeCacheCounts = (read = 0, write = 0) => ({
 export const modelTimeouts = { headersMs: 120_000, idleMs: 180_000 };
 
 export const splitToolPattern = (tool: string) => /^([^(]+)\((.*)\)$/.exec(tool) ?? [tool, tool, undefined];
+
+export const makeToolClassifier =
+  (names: { write: string[]; read: string[] }): Harness['classify'] =>
+  tool => {
+    const name = splitToolPattern(tool)[1] ?? tool;
+    return names.write.includes(name) ? 'write' : names.read.includes(name) ? 'read' : undefined;
+  };
 
 export const makePrefixedToolForms = (tools: string[]) =>
   tools.flatMap(tool => (tool.startsWith('bash(') ? [tool, `bash(NODE_OPTIONS= command ${tool.slice(5)}`] : [tool]));

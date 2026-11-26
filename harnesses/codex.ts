@@ -1,7 +1,14 @@
 import { Schema } from 'effect';
 import type { Harness, HarnessStreamPart } from '../src/harnesses.ts';
 import { makeResultServer } from '../src/result.ts';
-import { getBlockText, makeCacheCounts, makeLineParser, some, splitToolPattern } from './helpers.ts';
+import {
+  getBlockText,
+  makeCacheCounts,
+  makeLineParser,
+  makeToolClassifier,
+  some,
+  splitToolPattern,
+} from './helpers.ts';
 
 const { String: Str, Number: Num, Unknown, Struct, optional: opt } = Schema;
 
@@ -28,12 +35,7 @@ const writeAuth = 'umask 077; printf %s "$AGENTGRAPH_CHATGPT_AUTH" > /tmp/codex-
 export const makeCodexHarness = (): Harness => ({
   name: 'codex',
   package: '@openai/codex',
-  classify: tool => {
-    const name = splitToolPattern(tool)[1] ?? tool;
-    if (writing.includes(name)) return 'write';
-    if (['read', 'grep', 'glob'].includes(name)) return 'read';
-    return undefined;
-  },
+  classify: makeToolClassifier({ write: writing, read: ['read', 'grep', 'glob'] }),
   key: 'AGENTGRAPH_LLM_API_KEY',
   cumulative: true,
   check: ({ tools }) => [

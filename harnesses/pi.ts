@@ -1,7 +1,15 @@
 import { Schema } from 'effect';
 import type { Harness } from '../src/harnesses.ts';
 import { makeResultServer, resultTool } from '../src/result.ts';
-import { getBlockText, makeCacheCounts, makeLineParser, modelTimeouts, some, splitToolPattern } from './helpers.ts';
+import {
+  getBlockText,
+  makeCacheCounts,
+  makeLineParser,
+  makeToolClassifier,
+  modelTimeouts,
+  some,
+  splitToolPattern,
+} from './helpers.ts';
 
 const { String: Str, Number: Num, Boolean: Bool, Unknown, Struct, optional: opt } = Schema;
 
@@ -26,12 +34,7 @@ const chatgptToken = `!node -p 'JSON.parse(process.env.AGENTGRAPH_CHATGPT_AUTH).
 export const pi = (): Harness => ({
   name: 'pi',
   package: '@earendil-works/pi-coding-agent',
-  classify: tool => {
-    const name = splitToolPattern(tool)[1] ?? tool;
-    if (['edit', 'write', 'bash'].includes(name)) return 'write';
-    if (['read', 'grep', 'glob', 'find', 'ls'].includes(name)) return 'read';
-    return undefined;
-  },
+  classify: makeToolClassifier({ write: ['edit', 'write', 'bash'], read: ['read', 'grep', 'glob', 'find', 'ls'] }),
   key: 'AGENTGRAPH_LLM_API_KEY',
   check: agent =>
     agent.tools.flatMap(tool =>
