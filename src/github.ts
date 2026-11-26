@@ -16,6 +16,7 @@ import {
   parseIssueSearch,
   formatWithheldNote,
   makePushResult,
+  writePushTree,
   makeStatusLabel,
   type TrackerSetup,
 } from './tracker.ts';
@@ -850,25 +851,8 @@ export const githubTracker = (
         const follow = last ? undefined : onto;
         const parents = follow ? (merge ? [parent, follow] : [follow]) : [parent];
         const from = last?.tree ?? (yield* gitText(work, ['rev-parse', `${parents[0]}^{tree}`]));
-        yield* git(work, ['add', '-A']);
-        let tree = yield* gitText(work, ['write-tree']);
-        const left = (yield* gitText(work, [
-          'diff-tree',
-          '-r',
-          '--name-only',
-          '--no-renames',
-          from,
-          tree,
-          '--',
-          '.github',
-        ]))
-          .split('\n')
-          .filter(Boolean);
-        if (left.length) {
-          yield* git(work, ['reset', '-q', from, '--', '.github']);
-          tree = yield* gitText(work, ['write-tree']);
-          if (tree === from) return makePushResult(undefined, left, reported);
-        }
+        const { tree, held: left } = yield* writePushTree(work, from).pipe(Effect.mapError(toTrackerError));
+        if (left.length && tree === from) return makePushResult(undefined, left, reported);
         let head = parent;
         if (tree !== from || follow) {
           if (tree !== from) yield* upload(work, from, tree);

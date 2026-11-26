@@ -196,6 +196,27 @@ export const whyUnpushable = (path: string, modes: string[]) =>
       ? `${path} is under .github/ or .git/`
       : undefined;
 
+export const writePushTree = (work: Checkout, from: string) =>
+  Effect.gen(function* () {
+    yield* readGit(work.git, ['add', '-A']);
+    const tree = yield* readGit(work.git, ['write-tree']);
+    const held = (yield* readGit(work.git, [
+      'diff-tree',
+      '-r',
+      '--name-only',
+      '--no-renames',
+      from,
+      tree,
+      '--',
+      '.github',
+    ]))
+      .split('\n')
+      .filter(Boolean);
+    if (!held.length) return { tree, held };
+    yield* readGit(work.git, ['reset', '-q', from, '--', '.github']);
+    return { tree: yield* readGit(work.git, ['write-tree']), held };
+  });
+
 export const makePushResult = (
   url: string | undefined,
   held: string[],
@@ -516,19 +537,11 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
             const parent = last ?? work.head ?? work.base;
             if (was && was !== parent) return no(`${p.branch} is at ${was}, the checkout builds on ${parent}`, true);
             const parents = onto ? (p.merge ? [parent, onto] : [onto]) : [parent];
-            await git(work, 'add', '-A');
             const from = await git(work, 'rev-parse', `${parent}^{tree}`);
-            let tree = await git(work, 'write-tree');
-            const left = (
-              await git(work, 'diff-tree', '-r', '--name-only', '--no-renames', from, tree, '--', '.github')
-            )
-              .split('\n')
-              .filter(Boolean);
-            if (left.length) {
-              await git(work, 'reset', '-q', from, '--', '.github');
-              tree = await git(work, 'write-tree');
-              if (tree === from) return { proposal: p, ...makePushResult(undefined, left, reported) };
-            }
+            const { tree, held: left } = await Effect.runPromise(
+              Effect.mapError(writePushTree(work, from), e => new TrackerError({ message: e.detail }))
+            );
+            if (left.length && tree === from) return { proposal: p, ...makePushResult(undefined, left, reported) };
             const problem = await findPushProblem(work, from, tree);
             if (problem) return no(problem);
             const head =
