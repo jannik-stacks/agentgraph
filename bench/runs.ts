@@ -6,7 +6,7 @@ import { makeVersionLabels } from '../src/labels.ts';
 import { getListPriceUsd, isModelPriced, readPrices, type TokenCounts } from '../src/prices.ts';
 import { getRounded, sumSpend } from '../src/stats.ts';
 import { findLatestChecks } from '../src/trace.ts';
-import { findCheckFields, mergeCheckFields, type ResultSheet } from '../src/results.ts';
+import { findCheckFields, type ResultSheet } from '../src/results.ts';
 import { readChecksSync, readRecordSync, readRunSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { getSha } from '../src/hash.ts';
 import { readDirOrEmpty } from '../src/read.ts';
@@ -390,6 +390,21 @@ export const readBenchRows = (host: Pick<EngineHost, 'configs' | 'readRuns'>) =>
 };
 
 export type BenchRow = ReturnType<typeof readBenchRows>[number];
+
+const mergeCheckFields = (lists: readonly (typeof ResultSheet.Type.fields)[]) => {
+  const byKey = new Map<string, (typeof lists)[number][number]>();
+  const conflicts = new Set<string>();
+  for (const f of lists.flat()) {
+    const key = `${f.check} ${f.field}`;
+    const was = byKey.get(key);
+    if (!was) byKey.set(key, f);
+    else if (was.type !== f.type || was.unit !== f.unit) conflicts.add(key);
+  }
+  return {
+    fields: [...byKey].flatMap(([key, f]) => (conflicts.has(key) ? [] : [f])),
+    conflicts: [...conflicts].map(key => `${key.replace(' ', ' field ')} has different types or units across configs`),
+  };
+};
 
 export const readBenchData = (host: Pick<EngineHost, 'configs' | 'readRuns'>) => {
   const rows = readBenchRows(host);
