@@ -1,4 +1,4 @@
-import { Schema } from 'effect';
+import { Option, Schema } from 'effect';
 
 export const CheckMode = Schema.Literals(['info', 'warn', 'block', 'stop']);
 
@@ -69,17 +69,8 @@ export const whyPassUndecided = (returns: ResultType, pass: ResultType, at = 're
 
 export const findMismatch = (type: ResultType, value: unknown, at = 'result'): string | undefined => {
   const kind = Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
+  const same = process.getBuiltinModule('node:util').isDeepStrictEqual;
   const describe = (t: ResultType | undefined) => (t?.description ? ` (${t.description})` : '');
-  const same = (a: unknown, b: unknown): boolean => {
-    if (a === b) return true;
-    if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b))
-      return false;
-    const keys = Object.keys(a);
-    return (
-      keys.length === Object.keys(b).length &&
-      keys.every(k => Object.hasOwn(b, k) && same(a[k as keyof typeof a], b[k as keyof typeof b]))
-    );
-  };
   if (type.type && type.type !== kind && !(type.type === 'integer' && Number.isInteger(value)))
     return `${at} must be ${/^[aeiou]/.test(type.type) ? 'an' : 'a'} ${type.type}${describe(type)}`;
   if (type.type === 'integer' && !Number.isInteger(value)) return `${at} must be an integer${describe(type)}`;
@@ -163,11 +154,7 @@ export const getRecordedResult = (
     ? input
     : undefined;
 
-export const readScriptResult = (output: string) => {
-  try {
-    const parsed: unknown = JSON.parse(output.trim().split('\n').at(-1) ?? '');
-    return isResult(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
-};
+export const readScriptResult = (output: string) =>
+  Option.getOrUndefined(
+    Schema.decodeUnknownOption(Schema.fromJsonString(Schema.JsonObject))(output.trim().split('\n').at(-1) ?? '')
+  );

@@ -80,7 +80,7 @@ that level first.
     works badly is different: fix its implementation or abstraction instead of cutting it, so a reduce pass
     removes only what nothing needs.
 26. Search before adding a function: `rg` the verb and the noun, check Node and Effect.
-27. Delegate: a built-in or maintained library (`util.parseEnv`, `Effect.timeoutFail`, LiteLLM) beats our
+27. Delegate: a built-in or maintained library (`util.parseEnv`, `Effect.timeoutOrElse`, LiteLLM) beats our
     own code.
 28. One source of truth: `src/` owns logic; CLI, studio and API are thin wrappers.
 29. Work the model doesn't need to know about is plain engine code.

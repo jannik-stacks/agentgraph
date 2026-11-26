@@ -1,7 +1,11 @@
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Context, Effect, Exit, Fiber, Layer, Redacted, type Scope, Stream } from 'effect';
+import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { makeSandbox } from '../src/mirror.ts';
 import { boxRunner } from '../src/remote.ts';
@@ -370,5 +374,32 @@ describe('remote sandbox', () => {
     );
     await mute.close();
     expect(JSON.stringify(exit)).toContain('without an exit code');
+  });
+
+  it('gives up on a box that never answers, also when it closes', async () => {
+    const dead = createServer(() => undefined).listen(0);
+    await once(dead, 'listening');
+    const url = `http://127.0.0.1:${(dead.address() as AddressInfo).port}`;
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          Effect.exit(
+            Effect.scoped(
+              Effect.flatMap(Sandbox, s =>
+                Effect.flatMap(s.checkout('main'), work => s.exec(sh(work.dir, 'true', { minutes: 30 })))
+              )
+            )
+          ).pipe(Effect.provide(remote(url)))
+        );
+        while (!fiber.pollUnsafe()) {
+          yield* Effect.promise(() => new Promise(resolve => setTimeout(resolve, 20)));
+          yield* TestClock.adjust('1 minute');
+        }
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+    dead.closeAllConnections();
+    dead.close();
+    expect(JSON.stringify(exit)).toContain('timed out');
   });
 });

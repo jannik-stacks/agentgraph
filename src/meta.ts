@@ -2,35 +2,22 @@ import { Option, Schema } from 'effect';
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
-const isJson = (value: unknown, parents = new Set<unknown>(), depth = 0): value is JsonValue => {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
-  if (typeof value === 'number') return Number.isFinite(value);
-  if (typeof value !== 'object' || depth > 32 || parents.has(value)) return false;
-  if (
-    Array.isArray(value)
-      ? Object.getPrototypeOf(value) !== Array.prototype
-      : ![Object.prototype, null].includes(Object.getPrototypeOf(value))
-  )
-    return false;
-  const descriptors = Object.getOwnPropertyDescriptors(value);
-  if (Reflect.ownKeys(value).some(key => typeof key === 'symbol')) return false;
-  if (
-    Array.isArray(value) &&
-    (Object.keys(descriptors).length !== value.length + 1 ||
-      Object.keys(descriptors).some(
-        key => key !== 'length' && (String(Number(key)) !== key || Number(key) >= value.length)
-      ))
-  )
-    return false;
-  const next = new Set(parents).add(value);
-  return Object.entries(descriptors).every(([key, descriptor]) =>
-    Array.isArray(value) && key === 'length'
-      ? true
-      : descriptor.enumerable && 'value' in descriptor && isJson(descriptor.value, next, depth + 1)
-  );
-};
+const isPlain = (value: unknown, depth = 0): boolean =>
+  typeof value !== 'object' ||
+  value === null ||
+  (depth <= 32 &&
+    Reflect.ownKeys(value).every(key => {
+      const field = Object.getOwnPropertyDescriptor(value, key)!;
+      return (
+        typeof key === 'string' &&
+        ((key === 'length' && Array.isArray(value)) ||
+          (field.enumerable === true && 'value' in field && isPlain(field.value, depth + 1)))
+      );
+    }));
 
-export const JsonValue = Schema.declare<JsonValue>(isJson);
+export const JsonValue = Schema.declare<JsonValue>(
+  (value): value is JsonValue => isPlain(value) && Schema.is(Schema.Json)(value)
+);
 const Origin = Schema.Struct({
   plugin: Schema.String,
   version: Schema.String,

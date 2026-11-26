@@ -321,7 +321,12 @@ const call = (url: string, init: RequestInit, markFresh: (fresh: boolean) => voi
       return response;
     },
     catch: e => infra(`box ${init.method ?? 'GET'} ${url}: ${(e as Error).message}`),
-  });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: '5 minutes',
+      orElse: () => Effect.fail(infra(`box ${init.method ?? 'GET'} ${url} timed out`)),
+    })
+  );
 
 export const boxRunner = (o: { url: string; data: string }): Layer.Layer<Runner> =>
   makeBoxRunner(o.data, (work, graph) =>
@@ -329,7 +334,14 @@ export const boxRunner = (o: { url: string; data: string }): Layer.Layer<Runner>
       const url = `${o.url}/${basename(work.dir)}`;
       let restarted = false;
       const markFresh = (fresh: boolean) => void (restarted ||= fresh);
-      yield* Effect.addFinalizer(() => Effect.ignore(call(url, { method: 'DELETE' }, () => undefined)));
+      yield* Effect.addFinalizer(() =>
+        Effect.ignore(
+          Effect.timeout(
+            call(url, { method: 'DELETE' }, () => undefined),
+            '1 minute'
+          )
+        )
+      );
       return {
         op: (name, args, body) =>
           Effect.gen(function* () {
