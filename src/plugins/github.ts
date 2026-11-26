@@ -64,6 +64,7 @@ type RestComment = {
   user?: User;
   author_association: string;
   created_at: string;
+  updated_at?: string;
   html_url: string;
   issue_url?: string;
   pull_request_url?: string;
@@ -216,6 +217,8 @@ const appJwt = (id: string, pem: string, now: number) => {
   return `${input}.${sign('sha256', Buffer.from(input), key).toString('base64url')}`;
 };
 
+const lastAt = (c: RestComment) => (c.updated_at && c.updated_at > c.created_at ? c.updated_at : c.created_at);
+
 const toComment = (c: RestComment, self: string, trusted: boolean): Comment => {
   const author = login(c.user);
   const shown = trusted || author === `${self}[bot]`;
@@ -224,6 +227,7 @@ const toComment = (c: RestComment, self: string, trusted: boolean): Comment => {
     author,
     body: shown ? visible(c.body) : formatWithheldNote(author),
     at: c.created_at,
+    ...(lastAt(c) !== c.created_at && { edited: lastAt(c) }),
     ...(c.path !== undefined && { path: c.path }),
     ...(typeof c.line === 'number' && { line: c.line }),
     ...(c.in_reply_to_id !== undefined && { under: String(c.in_reply_to_id) }),
@@ -460,7 +464,7 @@ export const githubTracker = (
       actor: login(c.user),
       bot: isBot(c.user),
       trusted,
-      at: c.created_at,
+      at: lastAt(c),
       comment: toComment(c, self, trusted),
     }));
 
@@ -798,9 +802,9 @@ export const githubTracker = (
               found.push(toCommitEvent(c.issue, c, at, yield* may(c.author)));
           }
           for (const c of comments)
-            if (after(c.created_at)) found.push(yield* makeCommentEvent(numberIn(c.issue_url), c, self));
+            if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.issue_url), c, self));
           for (const c of lined.map(submitted(reviews.flat())))
-            if (after(c.created_at)) found.push(yield* makeCommentEvent(numberIn(c.pull_request_url), c, self));
+            if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.pull_request_url), c, self));
           for (const r of reviews.flat()) if (after(r.submitted_at)) found.push(...(yield* reviewed(r.issue, r, self)));
           const merged = new Set(events.filter(e => e.event === 'merged').map(e => e.issue?.number));
           for (const e of events) {

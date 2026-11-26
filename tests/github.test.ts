@@ -965,6 +965,38 @@ describe('githubTracker', () => {
     ]);
   });
 
+  it('hears a comment edited after the cursor though it was written before, dated by its edit in both reads', async () => {
+    const cursor = '2026-10-16T09:00:00Z';
+    const window = `since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=100`;
+    const said = [
+      comment(1, 'alice', 'OWNER', '/agent go', {
+        created_at: '2026-10-16T08:00:00Z',
+        updated_at: '2026-10-16T10:00:00Z',
+      }),
+      comment(2, 'alice', 'OWNER', 'old', { created_at: '2026-10-16T08:00:00Z', updated_at: '2026-10-16T08:00:00Z' }),
+    ];
+    const f = fake({
+      'GET /repos/o/r/issues/7': issue(7),
+      'GET /repos/o/r/issues/7/comments': said,
+      'GET /repos/o/r/issues/7/events': [],
+      [`GET /repos/o/r/issues/comments?${window}`]: said,
+      [`GET /repos/o/r/pulls/comments?${window}`]: [],
+      'GET /repos/o/r/issues/events?per_page=100': [],
+      'GET /repos/o/r/pulls?state=open&per_page=100': [],
+    });
+    const [one, events] = await run(
+      f,
+      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(7), Stream.runCollect(tracker.since(cursor))]))
+    );
+    const edited = ['comment-1', '2026-10-16T10:00:00Z', true, '2026-10-16T08:00:00Z', '2026-10-16T10:00:00Z'];
+    const dated = (m: (typeof one.events)[number]) => [m.id, m.at, m.trusted, m.comment?.at, m.comment?.edited];
+    expect([...events].map(dated)).toEqual([edited]);
+    expect(one.events.map(dated)).toEqual([
+      ['comment-2', '2026-10-16T08:00:00Z', true, '2026-10-16T08:00:00Z', undefined],
+      edited,
+    ]);
+  });
+
   it('asks for the permission of a login once per ten minutes, across concurrent reads and passes', async () => {
     const at = '2026-10-16T10:00:00Z';
     const f = fake({
