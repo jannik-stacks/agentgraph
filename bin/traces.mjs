@@ -24,7 +24,7 @@ for (const id of readdirSync(data)) {
     if (run) findings.push(`${id}: trace.jsonl missing`);
     continue;
   }
-  for (const { step, session, event } of trace) {
+  for (const { step, session, sessionEvent: event } of trace) {
     if (event?.type === 'tool' && event.denied)
       findings.push(`${id} ${step}: denied ${event.name} ${JSON.stringify(event.input)}`);
     if (typeof session !== 'object' || !session.id) continue;

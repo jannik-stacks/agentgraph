@@ -107,7 +107,7 @@ export default makePlugin({ name: 'search', tools: { issues: search, private: se
         at: expect.any(String),
         key: expect.any(String),
         step: 'triage',
-        event: expect.objectContaining({
+        sessionEvent: expect.objectContaining({
           type: 'tool',
           name: 'issues',
           input: { query: 'greeting' },

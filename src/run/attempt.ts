@@ -590,10 +590,18 @@ export const runAttempt = (
           const stored = prior?.id ? yield* store.get(prior.id) : undefined;
           const others = (yield* store.list({ issue: p.issue })).filter(r => r.id !== run.id);
           const at = new Date().toISOString();
-          const tellEvent = makeCommentEvent({ id: `tell-${at}`, issue: p.issue, actor: run.id, at }, p.text);
-          const target = pickCommandTarget(graph, others, tellEvent, findRouter(graph)?.name, stored);
-          if (target && 'why' in target) return { p, key, to: undefined, why: target.why };
-          return { p, key, to: target ? target.run : (stored ?? (yield* findRecipient(graph, p.issue, run.id))) };
+          const event = makeCommentEvent(
+            { id: `tell-${at}`, issue: p.issue, actor: run.id, at, source: 'run' },
+            p.text
+          );
+          const target = pickCommandTarget(graph, others, event, findRouter(graph)?.name, stored);
+          if (target && 'why' in target) return { p, key, event, to: undefined, why: target.why };
+          return {
+            p,
+            key,
+            event,
+            to: target ? target.run : (stored ?? (yield* findRecipient(graph, p.issue, run.id))),
+          };
         })
     );
     const refused = [
@@ -603,20 +611,12 @@ export const runAttempt = (
       ),
     ];
     if (refused.length > 0) return done({ kind: 'failed', checks: [], proposals: refused, problems: [] }, tried);
-    const delivered = yield* Effect.forEach(tells, ({ p, key, to }) =>
+    const delivered = yield* Effect.forEach(tells, ({ p, key, event, to }) =>
       writeOnce(
         tried,
         p.issue,
         key,
-        Effect.gen(function* () {
-          const at = new Date().toISOString();
-          const event = makeCommentEvent(
-            { id: `tell-${at}`, issue: to!.issue, actor: run.id, at, source: 'run' },
-            p.text
-          );
-          yield* store.trace(to!.id, { at, step: to!.step, event });
-          return { proposal: p, ok: true, id: to!.id };
-        })
+        Effect.as(store.trace(to!.id, { at: event.at, step: to!.step, event }), { proposal: p, ok: true, id: to!.id })
       )
     );
     const children = world.filter((p): p is IssueProposal => p.kind === 'issue');
