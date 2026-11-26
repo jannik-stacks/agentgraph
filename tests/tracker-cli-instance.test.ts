@@ -4,19 +4,24 @@ import { delimiter, dirname, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { Tracker } from '../src/tracker.ts';
-import { findIssueNumbers, folderTracker, runLocked, writeIssueFile } from '../src/plugins/folder.ts';
+import {
+  findIssueNumbers,
+  folderTracker,
+  mergePull,
+  runLocked,
+  writeClosed,
+  writeComment,
+  writeIssueFile,
+  writeLabels,
+  writeLineComment,
+  writePullToRepo,
+  writeReview,
+} from '../src/plugins/folder.ts';
 import type { Proposal } from '../src/proposal.ts';
 import {
   ensureGraph,
   ensureInstance,
-  writePullToRepo,
-  writeLabels,
-  mergePull,
   ensureBase,
-  writeClosed,
-  writeComment,
-  writeLineComment,
-  writeReview,
   formatGraphName,
   whyGraphUncommitted,
   writeInstanceProvider,

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
 import { type TrackerSetup } from './tracker.ts';
 import { sandboxImage } from './docker.ts';
@@ -242,7 +242,7 @@ export const makeTrackerSetup = async (
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = picked.dir ?? s.trackerDir;
   const setup = picked.tracker({ ...Struct.pick(s, ['repo', 'studio', 'app']), ...(dir && { dir }) });
-  if (setup.origin.local && dir && setup.origin.origin !== join(dir, 'origin.git'))
+  if (setup.origin.mirror && dir && dirname(setup.origin.mirror) !== dir)
     throw new Error(
       `tracker ${s.tracker} keeps its issues outside ${s.trackerDir}; an instance tracker wraps the folder it is given`
     );

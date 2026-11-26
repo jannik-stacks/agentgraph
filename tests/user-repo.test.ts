@@ -18,17 +18,8 @@ import { Effect, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { findDeadCheckouts } from '../src/env.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
-import {
-  ensureBase,
-  ensureGraph,
-  ensureInstance,
-  mergePull,
-  formatGraphName,
-  whyGraphUncommitted,
-  writePullToRepo,
-  writeReview,
-} from '../src/instance.ts';
+import { folderTracker, mergePull, writePullToRepo, writeReview } from '../src/plugins/folder.ts';
+import { ensureBase, ensureGraph, ensureInstance, formatGraphName, whyGraphUncommitted } from '../src/instance.ts';
 import { loadGraph } from '../src/folder.ts';
 import { start as main, writeTriggeringIssue } from '../src/main.ts';
 import type { Proposal } from '../src/proposal.ts';
@@ -134,7 +125,12 @@ const drive = (i: { tracker: string; data: string; base: string }, turns: Sessio
     Layer.mergeAll(
       folderTracker(s.tracker as string, undefined, s.trust),
       fileStore(s.data),
-      dockerSandbox({ data: s.data, origin: join(s.tracker as string, 'origin.git'), local: true, cache: '' }),
+      dockerSandbox({
+        data: s.data,
+        origin: join(s.tracker as string, 'origin.git'),
+        mirror: join(s.tracker as string, 'origin.git'),
+        cache: '',
+      }),
       replaySession(turns)
     )
   );

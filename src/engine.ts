@@ -1,30 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import type { Instance } from './settings.ts';
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import { Effect, Layer, Schedule, Schema, Stream } from 'effect';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { parseLabels, readRunLabels, writeRunLabels, writeStoredRunLabels } from './labels.ts';
 import { PluginMetadata } from './meta.ts';
-import {
-  findPull,
-  findPullIssue,
-  type Instance,
-  mergePull,
-  readRealPath,
-  writeClosed,
-  writeImportedRun,
-  writePullToRepo,
-  writeReview,
-} from './instance.ts';
+import { readRealPath, writeImportedRun } from './instance.ts';
 import type * as MainModule from './main.ts';
 import type { JsonValue } from './meta.ts';
 import type { Instruction } from './run/instruction.ts';
 import { formatEngineError } from './status.ts';
-import { fileStore, getRecordPath, pruneLogs, readChecksSync, readRecordSync, readRunSync, Store } from './store.ts';
+import { fileStore, getRecordPath, pruneLogs, readChecksSync, readRunSync, Store } from './store.ts';
 import { Tracker, type TrackerSetup, writeAgentComment } from './tracker.ts';
-import { findIssueDir } from './plugins/folder.ts';
 import { findCheckVerdicts, findLatestChecks } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
@@ -81,7 +70,7 @@ export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, dat
 
 export const makeInstanceHost = (
   config: Pick<EngineSettings, 'data' | 'checks'>,
-  tracker?: { layer: Layer.Layer<Tracker>; origin: TrackerSetup['origin'] },
+  tracker?: Omit<TrackerSetup, 'layer'> & { layer: Layer.Layer<Tracker> },
   local?: { instance: Instance; drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
   const { data } = config;
@@ -103,15 +92,11 @@ export const makeInstanceHost = (
     tracker: reads,
     readRuns: () => readStoredRuns(config),
   };
-  const folder = tracker?.origin.local ? dirname(tracker.origin.origin) : undefined;
   const fail = (e: unknown) => ActionError.make({ message: e instanceof Error ? e.message : String(e) });
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });
   const refuse = Effect.fail(ActionError.make({ message: 'this host serves no instance' }));
-  const owned = local && folder ? Effect.succeed(local.instance) : refuse;
-  const readIssue = (n: number) =>
-    Effect.map(reads.issue(n), issue => {
-      return { ...issue, diff: folder ? readRecordSync(join(findIssueDir(folder, n), 'diff.patch')) : '' };
-    });
+  const own = <A>(act: ((i: Instance) => Promise<A>) | false | undefined) =>
+    local && act ? attempt(() => act(local.instance)) : refuse;
   const actions = Actions.of({
     runs: () => refuse,
     run: () => refuse,
@@ -125,15 +110,17 @@ export const makeInstanceHost = (
     show: ({ issue }) =>
       Effect.gen(function* () {
         const runs = yield* store.list(issue === undefined ? {} : { issue });
-        const pull = issue && folder ? yield* attempt(() => findPull({ tracker: folder, data }, issue)) : undefined;
+        const pull = issue && tracker?.readPull ? yield* attempt(() => tracker.readPull!(data, issue)) : undefined;
         const issues =
           issue === undefined
             ? yield* reads.issues()
-            : yield* Effect.forEach([...new Set([issue, pull?.number ?? issue])], readIssue);
+            : yield* Effect.forEach([...new Set([issue, pull?.number ?? issue])], n =>
+                Effect.map(reads.issue(n), t => ({ ...t, diff: n === pull?.number ? pull.diff : '' }))
+              );
         return { issues, runs, notes: yield* readEngineErrors(store, data, runs) };
       }).pipe(Effect.mapError(fail)),
     say: ({ issue, text }) =>
-      (!tracker || tracker.origin.local
+      (!tracker || tracker.writeAs
         ? provided(writeAgentComment(issue, text))
         : Effect.fail(new TrackerError({ message: 'comment on the tracker; this host does not post there' }))
       ).pipe(Effect.asVoid, Effect.mapError(fail)),
@@ -152,20 +139,13 @@ export const makeInstanceHost = (
     label: ({ id, patch }) => writeStoredRunLabels(data, id, patch).pipe(Effect.mapError(fail)),
     instruct: instruction => (local ? attempt(() => local.drive(instruction)) : refuse),
     review: ({ issue, verdict, text }) =>
-      Effect.flatMap(owned, i => attempt(() => writeReview(i, issue, verdict, text))),
-    merge: ({ issue }) => Effect.flatMap(owned, i => attempt(() => mergePull(i, issue))),
-    export: ({ issue, ...to }) =>
-      Effect.flatMap(owned, i => attempt(async () => (await writePullToRepo(i, issue, to)) ?? null)),
+      own(
+        tracker?.writePullEvent && (i => tracker.writePullEvent!(i, issue, { kind: verdict, comment: { body: text } }))
+      ),
+    merge: ({ issue }) => own(tracker?.merge && (i => tracker.merge!(i, issue))),
+    export: ({ issue, ...to }) => own(tracker?.export && (async i => (await tracker.export!(i, issue, to)) ?? null)),
     prune: ({ apply }) => attempt(() => pruneLogs(data, apply)),
-    close: ({ issue }) =>
-      Effect.gen(function* () {
-        const i = yield* owned;
-        const open = new Set((yield* reads.issues({ state: 'open' }).pipe(Effect.mapError(fail))).map(t => t.number));
-        const [moved, pull] = yield* attempt(() => Promise.all([findPullIssue(i, issue), findPull(i, issue)]));
-        const closed = [...new Set([issue, moved, pull?.number ?? issue])].filter(k => open.has(k));
-        yield* Effect.forEach(closed, k => attempt(() => writeClosed(i.tracker, i.owner, k)));
-        return closed;
-      }),
+    close: ({ issue }) => own(tracker?.close && (i => tracker.close!(i, issue))),
   });
   return { ...host, actions };
 };

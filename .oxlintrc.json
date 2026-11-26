@@ -222,7 +222,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\.\\./(run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\.\\./(run/\\w+|services|main)\\.ts$",
                 "message": "plugins import ports and below"
               }
             ]

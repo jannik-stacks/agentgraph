@@ -1285,6 +1285,7 @@ export const github = makePlugin({
         return layer;
       },
       origin: { origin: `https://github.com/${app.repo}.git`, token: token('read') },
+      debounce: true,
     };
     setups.set(key, setup);
     return setup;

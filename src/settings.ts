@@ -21,6 +21,13 @@ export const InstanceFile = Schema.Struct({
   limits: Schema.optionalKey(Schema.Struct({ parallel: PositiveInt })),
 });
 
+export type Instance = Omit<typeof InstanceFile.Type, 'tracker'> & {
+  dir: string;
+  tracker: string;
+  trackerName?: string;
+  data: string;
+};
+
 export const getSettings = (
   graph: Pick<Graph, 'image' | 'limits'>,
   instance: Partial<typeof InstanceFile.Type>,

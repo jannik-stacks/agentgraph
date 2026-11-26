@@ -490,7 +490,7 @@ describe('the loop', () => {
         at: new Date().toISOString(),
       });
       const drives = makeDrivePool();
-      const setup = { ...(await readInstanceEnv(undefined, {}, env)), tracker: { origin: { local } } };
+      const setup = { ...(await readInstanceEnv(undefined, {}, env)), tracker: { debounce: !local } };
       try {
         await main(
           { graph: sandbox, issue: 'all', data: where.data, pool: drives, setup: setup as never },

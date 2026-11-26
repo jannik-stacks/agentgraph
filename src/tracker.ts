@@ -16,6 +16,7 @@ import {
 import type { Proposal } from './proposal.ts';
 import { readGit } from './git.ts';
 import { type Checkout, TrackerError, type InstanceHost } from './types.ts';
+import type { Instance } from './settings.ts';
 
 export const currentRunLinkRef = Context.Reference<RunLink | undefined>('agentgraph/currentRunLink', {
   defaultValue: () => undefined,
@@ -78,8 +79,25 @@ export const makeStatusLabel = (
 });
 
 export type TrackerSetup = {
-  layer: (trust?: readonly string[], as?: string) => Layer.Layer<Tracker>;
-  origin: { origin: string; local?: boolean; token?: Effect.Effect<string, TrackerError> };
+  layer: (trust?: readonly string[]) => Layer.Layer<Tracker>;
+  origin: { origin: string; mirror?: string; token?: Effect.Effect<string, TrackerError> };
+  debounce?: boolean;
+  writeAs?: (as: string | undefined, trust?: readonly string[]) => Layer.Layer<Tracker>;
+  waitForEdit?: (signal: AbortSignal) => Promise<void>;
+  ensureBase?: (i: Instance) => Promise<string | undefined>;
+  readPull?: (data: string, issue: number) => Promise<{ number: number; diff: string } | undefined>;
+  writePullEvent?: (
+    i: Instance,
+    issue: number,
+    event: { kind: 'approved' | 'changes_requested' | 'comment'; comment: Pick<Comment, 'body' | 'path' | 'line'> }
+  ) => Promise<void>;
+  merge?: (i: Instance, issue: number) => Promise<Pick<NonNullable<Issue['pull']>, 'base' | 'head'>>;
+  close?: (i: Instance, issue: number) => Promise<number[]>;
+  export?: (
+    i: Instance,
+    issue: number,
+    to?: { as?: string; patch?: string; auto?: boolean }
+  ) => Promise<{ ref: string; base: string; stat: string } | { why: string } | undefined>;
 };
 
 export const parseIssueSearch = (

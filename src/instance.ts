@@ -1,45 +1,29 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Effect, Schema } from 'effect';
+import { Effect, type Layer, Schema } from 'effect';
 import { parse, stringify } from 'yaml';
-import { InstanceFile } from './settings.ts';
+import { InstanceFile, type Instance } from './settings.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
 import { getCachePath } from './env.ts';
-import { findBranchPull, isAgentBranch, branchPrefix, Tracker, writeProposal } from './tracker.ts';
-import {
-  findIssueDir,
-  folderTracker,
-  formatIssueFile,
-  parseIssueFile,
-  runLocked,
-  writeTimelineEvent,
-} from './plugins/folder.ts';
-import { gitIdentity, hostGit, makeHostEnv, readGit } from './git.ts';
+import { findBranchPull, Tracker } from './tracker.ts';
+import { gitIdentity, makeHostEnv, readGit } from './git.ts';
 import type { JsonValue } from './meta.ts';
-import type { Proposal } from './proposal.ts';
-import { formatInstanceFlags, formatShellWord } from './status.ts';
+import { formatShellWord } from './status.ts';
 import { fileStore, Store, writeFileAtomic } from './store.ts';
 import { startRun } from './run/start.ts';
 import { type RunRecord } from './types.ts';
 
-export type Instance = Omit<typeof InstanceFile.Type, 'tracker'> & {
-  dir: string;
-  tracker: string;
-  trackerName?: string;
-  data: string;
-};
-
-const git = (env: Record<string, string>, args: string[], codes: number[] = [], input?: Uint8Array) =>
+export const runGit = (env: Record<string, string>, args: string[], codes: number[] = [], input?: Uint8Array) =>
   Effect.runPromise(readGit(env, args, { codes, ...(input && { input }) }));
-const inRepo = (repo: string, args: string[], codes?: number[]) => git({}, ['-C', repo, ...args], codes);
+const inRepo = (repo: string, args: string[], codes?: number[]) => runGit({}, ['-C', repo, ...args], codes);
 const origin = (i: Pick<Instance, 'tracker'>) => join(i.tracker, 'origin.git');
 const inTracker = (i: Pick<Instance, 'tracker'>, args: string[], codes?: number[]) =>
-  git({ GIT_DIR: origin(i) }, args, codes);
+  runGit({ GIT_DIR: origin(i) }, args, codes);
 const isAncestor = async (i: Pick<Instance, 'tracker'>, a: string, b: string) =>
   (await inTracker(i, ['merge-base', a, b], [1])) === a;
 
@@ -76,7 +60,7 @@ const readBranch = async (repo: string) => {
   return remote.replace(/^origin\//, '') || 'main';
 };
 
-const writeInstance = ({ dir, data: _data, tracker: _tracker, trackerName, ...record }: Instance) =>
+export const writeInstance = ({ dir, data: _data, tracker: _tracker, trackerName, ...record }: Instance) =>
   writeFileAtomic(join(dir, 'instance.yaml'), stringify({ ...record, ...(trackerName && { tracker: trackerName }) }));
 
 export const readInstance = (root: string, name: string): Instance | undefined => {
@@ -189,7 +173,7 @@ export const ensureInstance = async (
       };
   await mkdir(i.data, { recursive: true });
   paths.forEach(assertOutside);
-  if (!found) await git({}, ['init', '-q', '--bare', '-b', i.base, origin(i)]);
+  if (!found) await runGit({}, ['init', '-q', '--bare', '-b', i.base, origin(i)]);
   if (existsSync(origin(i))) await inTracker(i, ['symbolic-ref', 'HEAD', `refs/heads/${i.base}`]);
   writeInstance(i);
   return { ...i, made: !found, ...(!named && { unnamed: true }) };
@@ -224,10 +208,10 @@ const readGraphSource = async (i: Instance) => ({
 
 export const ensureGraph = async (i: Instance, flag = i.graph) => {
   const env = flag ? {} : await readGraphSource(i);
-  if (!flag && !existsSync(origin(i))) await git(env, ['rev-parse', '--verify', `refs/heads/${i.base}`]);
+  if (!flag && !existsSync(origin(i))) await runGit(env, ['rev-parse', '--verify', `refs/heads/${i.base}`]);
   const tree = flag
     ? undefined
-    : await git(env, ['rev-parse', '-q', '--verify', `refs/heads/${i.base}:.agentgraph`], [1, 128]);
+    : await runGit(env, ['rev-parse', '-q', '--verify', `refs/heads/${i.base}:.agentgraph`], [1, 128]);
   if (!tree) {
     const dir = flag ? resolve(flag) : join(i.checkout, '.agentgraph');
     if (existsSync(dir)) return dir;
@@ -238,15 +222,15 @@ export const ensureGraph = async (i: Instance, flag = i.graph) => {
   }
   const dir = getCachePath(i.data, 'graphs', tree);
   if (existsSync(dir)) return dir;
-  const linked = (await git(env, ['ls-tree', '-r', tree])).split('\n').filter(l => /^(120000|160000) /.test(l));
+  const linked = (await runGit(env, ['ls-tree', '-r', tree])).split('\n').filter(l => /^(120000|160000) /.test(l));
   if (linked.length)
     throw new Error(`.agentgraph holds links or submodules: ${linked.map(l => l.split('\t')[1]).join(', ')}`);
   const draft = `${dir}.${randomUUID()}`;
   const index = { ...env, GIT_INDEX_FILE: `${draft}.index`, GIT_WORK_TREE: draft };
   await mkdir(draft, { recursive: true });
   try {
-    await git(index, ['read-tree', tree]);
-    await git(index, ['checkout-index', '-a']);
+    await runGit(index, ['read-tree', tree]);
+    await runGit(index, ['checkout-index', '-a']);
     await rename(draft, dir).catch(e => {
       if (!['EEXIST', 'ENOTEMPTY'].includes(e.code)) throw e;
     });
@@ -301,19 +285,19 @@ export const formatGraphName = async (i: Instance, graph: string) => {
     return 'graph .agentgraph/ (not in git)';
   if (!isCommittedGraph(i, graph)) return `graph ${graph}`;
   const at = await readGraphSource(i)
-    .then(env => git(env, ['rev-parse', '--short', `refs/heads/${i.base}`]))
+    .then(env => runGit(env, ['rev-parse', '--short', `refs/heads/${i.base}`]))
     .catch(() => '');
   return `.agentgraph/ at ${i.base} ${at}`.trim();
 };
 
-const readIssues = (dir: string) =>
-  Effect.runPromise(Effect.flatMap(Tracker, f => f.issues()).pipe(Effect.provide(folderTracker(dir))));
-
 const readRuns = (data: string) =>
   Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data))));
 
-export const findPull = async (i: Pick<Instance, 'tracker' | 'data'>, n: number) => {
-  const [issues, runs] = await Promise.all([readIssues(i.tracker), readRuns(i.data)]);
+export const findPull = async (tracker: Layer.Layer<Tracker>, data: string, n: number) => {
+  const [issues, runs] = await Promise.all([
+    Effect.runPromise(Effect.flatMap(Tracker, t => t.issues()).pipe(Effect.provide(tracker))),
+    readRuns(data),
+  ]);
   const own = issues.find(t => t.number === n && t.pull);
   const branch = runs
     .filter(r => r.issue === n && r.checkout?.branch)
@@ -322,160 +306,21 @@ export const findPull = async (i: Pick<Instance, 'tracker' | 'data'>, n: number)
   return findBranchPull(own ? [own] : issues, own?.pull?.branch ?? branch);
 };
 
-const findBranchIssue = async (i: Pick<Instance, 'data'>, branch: string) =>
-  (await readRuns(i.data)).find(r => r.checkout?.branch === branch)?.issue;
+export const findBranchIssue = async (data: string, branch: string) =>
+  (await readRuns(data)).find(r => r.checkout?.branch === branch)?.issue;
 
-const apply = (dir: string, as: string, n: number, p: Proposal) =>
-  Effect.runPromise(writeProposal(n, p).pipe(Effect.provide(folderTracker(dir, as))));
-
-const writeTrustedEvent = (
-  dir: string,
-  as: string,
-  m: Omit<Parameters<typeof writeTimelineEvent>[1], 'actor' | 'trusted'>
-) => runLocked(dir, () => writeTimelineEvent(dir, { ...m, actor: as, trusted: true }));
-
-export const writeComment = (dir: string, as: string, n: number, body: string) =>
-  apply(dir, as, n, { kind: 'comment', body });
-
-export const writeLineComment = async (
-  i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
-  n: number,
-  body: string,
-  line: string
-) => {
-  const [, path, at] = /^(.+):(\d+)$/.exec(line) ?? [];
-  if (!path) throw new Error('--line takes <path>:<line>');
-  const pull = await findPull(i, n);
-  if (!pull) throw new Error(`#${n} has no pull request`);
-  await writeTrustedEvent(i.tracker, i.owner, {
-    issue: pull.number,
-    kind: 'comment',
-    comment: { body, path, line: Number(at) },
-  });
-};
-
-export const findPullIssue = async (i: Pick<Instance, 'tracker' | 'data'>, n: number) => {
-  const pull = await findPull(i, n);
-  return (pull && (await findBranchIssue(i, pull.pull.branch))) ?? n;
-};
-
-export const writeReview = async (
-  i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
-  n: number,
-  verdict: 'approved' | 'changes_requested',
-  text: string
-) => {
-  const pull = await findPull(i, n);
-  if (!pull || pull.state !== 'open') throw new Error(`#${n} has no open pull request`);
-  await writeTrustedEvent(i.tracker, i.owner, { issue: pull.number, kind: verdict, comment: { body: text } });
-};
-
-export const writeLabels = (dir: string, as: string, n: number, add: string[]) =>
-  apply(dir, as, n, { kind: 'label', add, remove: [] });
-
-export const writeClosed = (dir: string, as: string, n: number) =>
-  runLocked(dir, async () => {
-    const md = join(findIssueDir(dir, n), 'issue.md');
-    if (!existsSync(md)) throw new Error(`no issue #${n}`);
-    const { front, body } = parseIssueFile(readFileSync(md, 'utf8'));
-    writeFileAtomic(md, formatIssueFile({ ...front, state: 'closed' }, body.trim()));
-    await writeTrustedEvent(dir, as, { issue: n, kind: 'closed' });
-  });
-
-export const mergePull = (i: Pick<Instance, 'tracker' | 'owner' | 'data'>, n: number) =>
-  runLocked(i.tracker, async () => {
-    const pr = await findPull(i, n);
-    if (!pr || pr.state !== 'open') throw new Error(`#${n} has no open pull request`);
-    const { base, branch, head } = pr.pull;
-    const at = await inTracker(i, ['rev-parse', `refs/heads/${base}`]);
-    if (!(await isAncestor(i, at, head)))
-      throw new Error(`${base} moved since ${branch} branched; review ${n} changes "rebase" first`);
-    await inTracker(i, ['update-ref', `refs/heads/${base}`, head, at]);
-    await apply(i.tracker, i.owner, pr.number, { kind: 'merge', number: pr.number, head });
-    const open = (await readIssues(i.tracker)).filter(t => t.state === 'open');
-    for (const t of open)
-      if (t.pull?.base === branch)
-        writeFileAtomic(join(findIssueDir(i.tracker, t.number), 'pull.json'), { ...t.pull, base });
-    const issue = await findBranchIssue(i, branch);
-    if (issue !== undefined && open.some(t => t.number === issue)) await writeClosed(i.tracker, i.owner, issue);
-    return pr.pull;
-  });
-
-export const writePullToRepo = async (
-  i: Instance,
-  n: number,
-  to: { as?: string; patch?: string; auto?: boolean } = {}
-): Promise<{ ref: string; base: string; stat: string } | { why: string } | undefined> => {
-  const pr = await findPull(i, n);
-  if (!pr) return undefined;
-  const { branch, base, head } = pr.pull;
-  const stat = await inTracker(i, ['diff', '--stat', '--no-ext-diff', '--no-textconv', `refs/heads/${base}...${head}`]);
-  if (to.patch && pr.state === 'merged') return { why: `#${pr.number} is merged into ${base}` };
-  if (to.patch) {
-    const patch = await inTracker(i, ['format-patch', '--stdout', `refs/heads/${base}..${head}`]);
-    await writeFile(resolve(to.patch), `${patch}\n`, { flag: 'wx' });
-    return { ref: resolve(to.patch), base, stat };
-  }
-  const saved = readInstance(dirname(i.dir), basename(i.dir)) ?? i;
-  if (saved.readonly) return { why: `agentgraph does not write to ${i.checkout}; pass --patch <file>` };
-  const name = to.as ?? branch;
-  const ref = `refs/heads/${name}`;
-  if (!isAgentBranch(name)) return { why: `${name} is not an ${branchPrefix} branch` };
-  if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(head) || !(await succeeds(git({}, ['check-ref-format', ref]))))
-    return { why: `${name} is not a branch` };
-  const current = await inRepo(i.checkout, ['rev-parse', '-q', '--verify', ref], [1]);
-  if (current === head) return { ref: name, base, stat };
-  const exported = saved.exported[ref];
-  if (current && current !== exported) return { why: `${name} in your repo moved since agentgraph wrote it` };
-  if (!current && exported && to.auto)
-    return {
-      why: `${name} was deleted in your repo; agi export ${n}${formatInstanceFlags(i.checkout, dirname(i.dir), basename(i.dir))} writes it again`,
-    };
-  const checkedOut = (await inRepo(i.checkout, ['worktree', 'list', '--porcelain'])).split('\n');
-  if (checkedOut.includes(`branch ${ref}`)) return { why: `${name} is checked out in your repo` };
-  const haves: string[] = [];
-  for (const at of [await inTracker(i, ['rev-parse', '-q', '--verify', 'refs/agentgraph/repo'], [1]), exported])
-    if (at && (await succeeds(inRepo(i.checkout, ['cat-file', '-e', `${at}^{commit}`])))) haves.push(at);
-  const list = await inTracker(i, ['rev-list', '--objects', head, '--not', ...haves]);
-  const keep = list ? await sendPack(i, list) : undefined;
-  try {
-    await inRepo(i.checkout, ['rev-list', '--objects', '--quiet', head, '--not', '--all']);
-    await inRepo(i.checkout, ['update-ref', '--no-deref', '-m', 'agentgraph export', ref, head, current]);
-  } finally {
-    if (keep) await rm(keep, { force: true });
-  }
-  const now = readInstance(dirname(i.dir), basename(i.dir)) ?? i;
-  i.exported = { ...now.exported, [ref]: head };
-  writeInstance({ ...now, exported: i.exported });
-  return { ref: name, base, stat };
-};
-
-const succeeds = (run: Promise<unknown>) =>
-  run.then(
-    () => true,
-    () => false
-  );
-
-const sendPack = async (i: Instance, list: string) => {
-  const packs = await inRepo(i.checkout, ['rev-parse', '--path-format=absolute', '--git-path', 'objects/pack']);
-  const pack = await Effect.runPromise(
-    hostGit({ GIT_DIR: origin(i) }, ['pack-objects', '-q', '--stdout'], { input: list })
-  );
-  const [, id] =
-    /^keep\t(\w+)$/m.exec(
-      await git({}, ['-C', i.checkout, 'index-pack', '--stdin', '--strict', '--keep=agentgraph export'], [], pack)
-    ) ?? [];
-  if (!id) throw new Error(`git index-pack kept no pack in ${i.checkout}`);
-  return join(packs, `pack-${id}.keep`);
+export const findPullIssue = async (tracker: Layer.Layer<Tracker>, data: string, n: number) => {
+  const pull = await findPull(tracker, data, n);
+  return (pull && (await findBranchIssue(data, pull.pull.branch))) ?? n;
 };
 
 const commitPatch = async (i: Pick<Instance, 'tracker'>, base: string, patch: string) => {
   const index = { GIT_DIR: origin(i), GIT_INDEX_FILE: join(tmpdir(), `agentgraph-import-${randomUUID()}.index`) };
   try {
-    await git(index, ['read-tree', base]);
-    await git(index, ['apply', '--cached', patch]);
-    const tree = await git(index, ['write-tree']);
-    return await git(index, [...gitIdentity, 'commit-tree', tree, '-p', base, '-m', 'Imported change']);
+    await runGit(index, ['read-tree', base]);
+    await runGit(index, ['apply', '--cached', patch]);
+    const tree = await runGit(index, ['write-tree']);
+    return await runGit(index, [...gitIdentity, 'commit-tree', tree, '-p', base, '-m', 'Imported change']);
   } finally {
     await rm(index.GIT_INDEX_FILE, { force: true });
   }

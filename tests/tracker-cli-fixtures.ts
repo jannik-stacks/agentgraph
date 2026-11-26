@@ -3,8 +3,15 @@ import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach } from 'vitest';
 import { Tracker } from '../src/tracker.ts';
-import { folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
-import { mergePull, writeClosed, writeComment, writeLineComment, writeReview } from '../src/instance.ts';
+import {
+  folderTracker,
+  mergePull,
+  writeClosed,
+  writeComment,
+  writeIssueFile,
+  writeLineComment,
+  writeReview,
+} from '../src/plugins/folder.ts';
 import { formatIssueList, formatIssueTimeline } from '../src/status.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { fileStore } from '../src/store.ts';

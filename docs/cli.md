@@ -16,7 +16,7 @@ Issue and pull request numbers both work as handles. <!-- code: src/instance.ts#
 | `say <n> "<text>"` | Post text and drive the issue. A leading colon selects a [command](workflows.md#commands). <!-- code: src/tracker.ts#formatAgentComment --> |
 | `review <n> approve` | Approve pull request. |
 | `review <n> changes "<why>"` | Request changes with prior line comments, then drive the issue. |
-| `merge <n>` | Fast-forward base, close issue, export branch. <!-- code: src/instance.ts#mergePull --> |
+| `merge <n>` | Fast-forward base, close issue, export branch. <!-- code: src/plugins/folder.ts#mergePull --> |
 | `export <n>` | Export branch again. |
 | `close <n>` | Close the issue and its open pull request. A live run stops when it next checks. |
 | `show [n]`, `show graph` | Show what needs you, an issue's timeline and diff, or the graph. |

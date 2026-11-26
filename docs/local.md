@@ -50,9 +50,9 @@ The CLI prints next commands. `show` includes errors and trace paths. Ctrl-C int
 
 ## Where the result lands
 
-Drives export `agentgraph/<n>` and print diff stats. Your checkout, index, HEAD and other branches stay unchanged. Branches you moved or checked out stay yours. Deleted branches require `export`; `--as` exports under another name. <!-- code: src/instance.ts#writePullToRepo -->
+Drives export `agentgraph/<n>` and print diff stats. Your checkout, index, HEAD and other branches stay unchanged. Branches you moved or checked out stay yours. Deleted branches require `export`; `--as` exports under another name. <!-- code: src/plugins/folder.ts#writePullToRepo -->
 
-`merge` closes the open issue identified by the branch's run record, including retry branches. Without a matching record, it closes no issue. <!-- code: src/instance.ts#findPull src/instance.ts#mergePull -->
+`merge` closes the open issue identified by the branch's run record, including retry branches. Without a matching record, it closes no issue. <!-- code: src/instance.ts#findPull src/plugins/folder.ts#mergePull -->
 
 Host git imports objects and writes exported refs without hooks or signing; engine checkouts stay inside instances. <!-- code: src/git.ts#hostGit src/mirror.ts#makeSandbox -->
 

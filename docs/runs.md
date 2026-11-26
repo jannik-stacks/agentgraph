@@ -58,7 +58,7 @@ The first command creates this file. Unknown fields fail. `checkout`, `graph` an
 | `exported` | None; last exported refs |
 | `readonly` | Off; `true` prevents repo writes; `--read-only` sets it |
 
-<!-- code: src/instance.ts#Instance src/settings.ts#InstanceFile -->
+<!-- code: src/settings.ts#Instance src/settings.ts#InstanceFile -->
 
 ## The tracker folder
 

@@ -496,7 +496,7 @@ describe('docker checkout', () => {
     process.env.PATH = `${bin}${delimiter}${path}`;
     try {
       const exit = await use(
-        dockerSandbox({ data: tmp('data'), origin: join(repo, '.git'), local: true, cache: '' }),
+        dockerSandbox({ data: tmp('data'), origin: join(repo, '.git'), mirror: join(repo, '.git'), cache: '' }),
         s => s.readHead(ref)
       );
       expect(exit).toEqual(Exit.succeed(git(repo, 'rev-parse', 'main')));

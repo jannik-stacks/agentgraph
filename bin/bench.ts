@@ -20,10 +20,9 @@ import { removeStaleCaches, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '..
 import { getMean, getRounded } from '../src/stats.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import type * as MainModule from '../src/main.ts';
-import { writeIssueFile } from '../src/plugins/folder.ts';
+import { writeComment, writeIssueFile } from '../src/plugins/folder.ts';
 import { addGraphArgs } from '../src/git.ts';
 import { ConfigProvider, Effect } from 'effect';
-import { writeComment } from '../src/instance.ts';
 import { makeEngineHost, type Submission } from '../src/engine.ts';
 import { appendJsonlRows, getRecordPath, readChecksSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { parseLabelPatch, parseLabels } from '../src/labels.ts';

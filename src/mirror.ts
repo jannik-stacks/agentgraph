@@ -25,14 +25,14 @@ const mirrorLocks = new Map<string, Semaphore.Semaphore>();
 export const makeSandbox = (o: {
   data: string;
   origin: string;
-  local?: boolean;
+  mirror?: string;
   token?: Effect.Effect<string, TrackerError>;
 }): Layer.Layer<Sandbox, never, Runner> =>
   Layer.effect(
     Sandbox,
     Effect.gen(function* () {
       const runner = yield* Runner;
-      const mirror = o.local ? o.origin : join(o.data, 'mirror.git');
+      const mirror = o.mirror ?? join(o.data, 'mirror.git');
       let configured = false;
       const lock = mirrorLocks.get(mirror) ?? mirrorLocks.set(mirror, Semaphore.makeUnsafe(1)).get(mirror)!;
       const opened = new Map<string, RunnerCheckout>();
@@ -40,7 +40,7 @@ export const makeSandbox = (o: {
 
       const fetch = lock.withPermits(1)(
         Effect.gen(function* () {
-          if (o.local) {
+          if (o.mirror) {
             if (configured) return;
             for (const [key, value] of Object.entries({
               'remote.origin.url': mirror,
@@ -76,7 +76,7 @@ export const makeSandbox = (o: {
           'rev-parse',
           '--verify',
           '--quiet',
-          `${o.local && name === 'origin/HEAD' ? 'HEAD' : name}^{commit}`,
+          `${o.mirror && name === 'origin/HEAD' ? 'HEAD' : name}^{commit}`,
         ]).pipe(Effect.orElseSucceed(() => ''));
       const verifyBranch = (ref: string) =>
         Effect.gen(function* () {
@@ -217,11 +217,11 @@ export const makeSandbox = (o: {
 
       return {
         readBranches: () =>
-          readBranches(mirror, o.local ? undefined : '%(if)%(worktreepath)%(then)%(refname:strip=2)%(end)'),
+          readBranches(mirror, o.mirror ? undefined : '%(if)%(worktreepath)%(then)%(refname:strip=2)%(end)'),
         readHead,
         removeBranch: (branch, base, head) =>
           lock.withPermits(1)(
-            removeBranch(mirror, branch, o.local && base === 'origin/HEAD' ? 'HEAD' : base, head, o.data)
+            removeBranch(mirror, branch, o.mirror && base === 'origin/HEAD' ? 'HEAD' : base, head, o.data)
           ),
         checkout,
         lines,
