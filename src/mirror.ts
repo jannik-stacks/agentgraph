@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
-import { copyFile, mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Effect, Layer, Semaphore, Stream } from 'effect';
 import { findDeadCheckouts, getCachePath, getCheckoutPaths, removeCheckout, writeCheckoutOwner } from './env.ts';
@@ -168,6 +168,7 @@ export const makeSandbox = (o: {
       let configured = false;
       const lock = mirrorLocks.get(mirror) ?? mirrorLocks.set(mirror, Semaphore.makeUnsafe(1)).get(mirror)!;
       const opened = new Map<string, RunnerCheckout>();
+      const toRef = (name?: string) => (o.mirror && name === 'origin/HEAD' ? 'HEAD' : name);
       const inMirror = (args: string[], env: Record<string, string> = {}) => readGit({ GIT_DIR: mirror, ...env }, args);
 
       const fetch = lock.withPermits(1)(
@@ -186,14 +187,8 @@ export const makeSandbox = (o: {
             configured = true;
             return;
           }
-          const exists = yield* Effect.promise(() =>
-            readFile(join(mirror, 'HEAD')).then(
-              () => true,
-              () => false
-            )
-          );
           const env = o.token ? auth(yield* Effect.mapError(o.token, e => infra(e.message))) : {};
-          if (!exists) {
+          if (!existsSync(join(mirror, 'HEAD'))) {
             yield* Effect.promise(() => mkdir(dirname(mirror), { recursive: true }));
             const part = `${mirror}.${randomBytes(4).toString('hex')}`;
             yield* Effect.asVoid(hostGit({}, ['init', '--bare', '-q', part]));
@@ -204,12 +199,7 @@ export const makeSandbox = (o: {
         })
       );
       const verify = (name: string) =>
-        inMirror([
-          'rev-parse',
-          '--verify',
-          '--quiet',
-          `${o.mirror && name === 'origin/HEAD' ? 'HEAD' : name}^{commit}`,
-        ]).pipe(Effect.orElseSucceed(() => ''));
+        inMirror(['rev-parse', '--verify', '--quiet', `${toRef(name)}^{commit}`]).pipe(Effect.orElseSucceed(() => ''));
       const verifyBranch = (ref: string) =>
         Effect.gen(function* () {
           return (yield* verify(ref)) || (yield* verify(`refs/heads/${ref}`));
@@ -267,12 +257,7 @@ export const makeSandbox = (o: {
           );
         });
 
-      const checkout = (
-        ref: string | undefined,
-        branch?: string,
-        keep?: string,
-        graph?: Parameters<Sandbox['Service']['checkout']>[3]
-      ) =>
+      const checkout: Sandbox['Service']['checkout'] = (ref, branch, keep, graph) =>
         Effect.gen(function* () {
           if (ref === undefined) return yield* empty(graph);
           yield* fetch;
@@ -352,9 +337,7 @@ export const makeSandbox = (o: {
           readBranches(mirror, o.mirror ? undefined : '%(if)%(worktreepath)%(then)%(refname:strip=2)%(end)'),
         readHead,
         removeBranch: (branch, base, head) =>
-          lock.withPermits(1)(
-            removeBranch(mirror, branch, o.mirror && base === 'origin/HEAD' ? 'HEAD' : base, head, o.data)
-          ),
+          lock.withPermits(1)(removeBranch(mirror, branch, toRef(base), head, o.data)),
         checkout,
         lines,
         tools: dir =>
