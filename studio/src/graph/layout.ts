@@ -1,4 +1,4 @@
-import type { WorkflowGraph } from '../../../src/graph.ts';
+import type { WorkflowGraph } from './graph.ts';
 import { makeStepChips, splitStepChips } from './chips.ts';
 
 type Box = { x: number; y: number; width: number; height: number };
