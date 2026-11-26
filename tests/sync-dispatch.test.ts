@@ -31,7 +31,9 @@ import {
 import { runSteps } from '../src/run/steps.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
-import { type Run, type SessionSpec } from '../src/types.ts';
+import { type Run, type SessionSpec, type Trace } from '../src/types.ts';
+import { makeCommentEvent } from '../src/run/events.ts';
+import { makeOutcomeLine } from '../src/trace.ts';
 
 describe('syncIssue', () => {
   it.each(['event', 'cli'])('leaves a locked run to its driver when another tick sees stop: %s', async source => {
@@ -477,5 +479,53 @@ describe('syncIssue', () => {
     const spoken = readTrace(where.data, 'run-7').flatMap(t => ('event' in t && t.event.issue === 8 ? [t.event] : []));
     expect(spoken.filter(m => m.source === 'cli')).toHaveLength(1);
     expect(spoken.map(m => [m.actor, m.comment?.body])).toContainEqual(['morgan', '/agent why?']);
+  });
+});
+
+const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+const tellLine = (at: string) => ({
+  at,
+  step: 'implement',
+  event: makeCommentEvent({ id: `tell-${at}`, issue: 7, actor: 'router-7', at, source: 'run' }, 'Use hello.txt.'),
+});
+
+describe('a tell to a run parked by an engine error', () => {
+  const retry = (at: string): Trace => ({
+    ...makeOutcomeLine('implement', { kind: 'answer', text: engineRetry }, parked),
+    at,
+  });
+  const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
+  const parked: Run = {
+    ...begin(small.workflows.issue!, { id: 'run-7', issue: 7, started: minutesAgo(120) }),
+    status: 'waiting',
+    waiting: { on: 'engine', error: 'SessionStop' },
+    retried: true,
+  };
+  const settle = async (lines: Trace[]) => {
+    const where = world();
+    const { run, specs } = services(where, []);
+    await run(
+      Effect.flatMap(Store, s =>
+        Effect.andThen(
+          s.put(parked),
+          Effect.forEach(lines, l => s.trace('run-7', l))
+        )
+      )
+    );
+    await run(syncIssue(small, 7));
+    return { stored: await run(Effect.flatMap(Store, s => s.get('run-7'))), specs };
+  };
+
+  it('counts as a move, so the engine retry waits out its backoff from the tell', async () => {
+    const { stored, specs } = await settle([retry(minutesAgo(60)), tellLine(minutesAgo(1))]);
+    expect(stored).toMatchObject({ status: 'waiting', waiting: { on: 'engine' } });
+    expect(specs).toEqual([]);
+  });
+
+  it('is not delivered when nothing moved after it', async () => {
+    const lines = [5, 4, 3, 2, 1].map(n => retry(minutesAgo(60 + n)));
+    const { stored, specs } = await settle([...lines, tellLine(minutesAgo(1))]);
+    expect(stored).toMatchObject({ step: 'implement', status: 'waiting', waiting: { on: 'engine' } });
+    expect(specs).toEqual([]);
   });
 });
