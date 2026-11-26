@@ -43,15 +43,8 @@ import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, start, writeTriggeringIssue } from '../src/main.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
-import {
-  findLoginProvider,
-  findRunsWaitingOnPeople,
-  formatInstanceFlags,
-  formatIssueList,
-  formatIssueTimeline,
-  formatNextSteps,
-  formatShellWord,
-} from '../src/status.ts';
+import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
+import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
 import { isOnIssue } from '../src/graph.ts';
 import {
   makeTrackerSetup,
