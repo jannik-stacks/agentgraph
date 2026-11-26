@@ -31,15 +31,17 @@ type SandboxSetupSpec = {
   trusted: string[];
 };
 
-export const makeToolchainSetupCommands = (files: string[]) => {
+export const makeToolchainSetupCommands = (files: string[], toolchain?: string) => {
   const has = (...names: string[]) => names.some(name => files.includes(name));
   const pinned = has('rust-toolchain', 'rust-toolchain.toml');
-  if (!pinned && !has('Cargo.toml')) return [];
+  const own = toolchain ? [toolchain] : [];
+  if (!pinned && !has('Cargo.toml')) return own;
   return [
     'command -v rustup >/dev/null || rustup-init -y -q --no-modify-path --default-toolchain none --profile minimal',
     pinned ? 'rustup toolchain install' : 'rustup default stable',
     'rustup component add clippy rustfmt',
     ...(has('Cargo.toml') ? [has('Cargo.lock') ? 'cargo fetch --locked' : 'cargo fetch'] : []),
+    ...own,
   ];
 };
 
@@ -230,15 +232,13 @@ const hash = (value: unknown) => getSha(JSON.stringify(value), 24);
 export const readSandboxSetup = async (
   spec: SandboxSetupSpec
 ): Promise<{ cache: string; env?: SandboxSetup | undefined }> => {
-  const [tree, files, from, skeleton] = await Promise.all([
+  const [tree, from, skeleton] = await Promise.all([
     git(spec.git, 'rev-parse', `${spec.base}^{tree}`),
-    git(spec.git, 'ls-tree', '--name-only', spec.base),
     runDockerCli(['image', 'inspect', '--format', '{{.Id}}', spec.image]),
     readDependencySkeleton(spec.git, spec.base),
   ]);
-  const lines = [...makeToolchainSetupCommands(files.split('\n')), ...(spec.toolchain ? [spec.toolchain] : [])].join(
-    '\n'
-  );
+  const top = skeleton.paths.filter(p => !p.includes('/'));
+  const lines = makeToolchainSetupCommands(top, spec.toolchain).join('\n');
   if (!isVolumeName(spec.cache)) throw new Error(`volume name not allowed: ${spec.cache}`);
   const slug = makeRepoSlug(spec.repo || basename(spec.origin).replace(/\.git$/, ''));
   const cache = `${spec.cache}-${slug}-${hash([spec.repo || spec.origin, from, lines])}`;

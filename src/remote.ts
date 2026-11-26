@@ -290,10 +290,7 @@ export const makeBoxRunner = (
             );
             if (graph && !graph.readonly && work.base) {
               const files = yield* hostGit(work.git, ['ls-tree', '--name-only', work.head ?? work.base]);
-              const steps = [
-                ...makeToolchainSetupCommands(files.toString('utf8').split('\n')),
-                ...(graph.toolchain ? [graph.toolchain] : []),
-              ];
+              const steps = makeToolchainSetupCommands(files.toString('utf8').split('\n'), graph.toolchain);
               if (steps.length > 0) {
                 toolchain = {
                   cmd: 'sh',
