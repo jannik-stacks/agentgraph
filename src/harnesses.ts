@@ -235,7 +235,7 @@ export const harnessSession = (
             const harness = s.harnesses.find(h => h.name === spec.harness);
             if (!harness)
               return yield* new SessionStop({ reason: 'sandbox', detail: `no harness ${spec.harness} in the config` });
-            const classes = spec.tools.map(tool => harness.classify?.(tool));
+            const classes = spec.tools.map(tool => harness.classify(tool));
             if (classes.some(value => value !== 'read' && value !== 'write'))
               return yield* new SessionStop({
                 reason: 'sandbox',
