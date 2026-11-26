@@ -70,7 +70,7 @@ export const runInstruction = (
       const refused = yield* findUndispatchable(graph, { id: 'cli' }, [p], true);
       if (refused.length) return yield* new TrackerError({ message: refused[0]!.reason! });
       const child = yield* startProposedRun(graph, { id: 'cli' }, p, {
-        ...(text && { said: [{ issue: p.issue }] }),
+        ...(text && { replyTo: [{ issue: p.issue }] }),
         ...supplied,
       });
       if (!child)
@@ -82,7 +82,7 @@ export const runInstruction = (
           s.trace(child.id, {
             at: child.started,
             step: child.step,
-            spoken: makeCommentEvent(
+            event: makeCommentEvent(
               { id: randomUUID(), issue: p.issue, actor: 'cli', at: child.started, source: 'cli' },
               text,
               formatAgentComment(text)
@@ -121,9 +121,7 @@ export const runInstruction = (
       .sort((a, b) => a.started.localeCompare(b.started))
       .at(-1);
     if (target)
-      yield* Effect.flatMap(Store, store =>
-        store.trace(target.id, { at, step: target.step, spoken: event, ...supplied })
-      );
+      yield* Effect.flatMap(Store, store => store.trace(target.id, { at, step: target.step, event, ...supplied }));
     return yield* syncIssue(graph, owner?.issue ?? issue.number, true, 0, supplied.meta).pipe(
       Effect.provideService(Tracker, {
         ...tracker,

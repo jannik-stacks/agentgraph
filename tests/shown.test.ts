@@ -74,14 +74,14 @@ describe('the issue status', () => {
   });
 
   it('counts a run waiting on a run it started as working', () => {
-    const child = { ...run, id: 'child', by: run.id, status: 'done' as const };
+    const child = { ...run, id: 'child', parent: run.id, status: 'done' as const };
     expect(findIssueStatus([{ ...run, status: 'waiting', waiting: { on: 'run', id: 'child' } }, child], true)).toBe(
       'working'
     );
   });
 
   it('takes a question worded like a wait on a run as a question', () => {
-    const child = { ...run, id: 'child', by: run.id, status: 'done' as const };
+    const child = { ...run, id: 'child', parent: run.id, status: 'done' as const };
     expect(findIssueStatus([{ ...run, status: 'waiting', reason: 'waiting on child' }, child], true)).toBe(
       'needs-answer'
     );
@@ -114,7 +114,7 @@ describe('the question', () => {
     expect(bodies(run, parked)[0]).toBe(
       '@maintainer Paused on an agentgraph problem, not this change. Reply `/agent` to retry.\n\nRun: http://studio:5492/runs/issue-7'
     );
-    const child = { ...run, id: 'child', by: run.id };
+    const child = { ...run, id: 'child', parent: run.id };
     expect(bodies(run, { ...run, status: 'waiting', waiting: { on: 'run', id: 'child' } }, on(), [child])).toEqual([]);
   });
 

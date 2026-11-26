@@ -54,7 +54,7 @@ describe('syncIssue', () => {
     const { specs, run } = services(where, [[start('b'), reply({ kind: 'comment', body: 'Filed.' })]]);
     await run(waiting(where));
     const touched = await run(syncIssue(merging, 7));
-    expect(touched.find(r => r.id === 'run-7')).toMatchObject({ status: 'done', said: [{ issue: 8 }] });
+    expect(touched.find(r => r.id === 'run-7')).toMatchObject({ status: 'done', replyTo: [{ issue: 8 }] });
     expect(specs.map(s => s.prompt).join()).toContain('please file a follow-up for the docs');
   });
 
@@ -100,8 +100,8 @@ describe('syncIssue', () => {
     const issue = await Effect.runPromise(Effect.flatMap(Tracker, f => f.issue(7)).pipe(Effect.provide(layer)));
     expect(specs.map(s => s.resume?.id)).toEqual([undefined, 'a']);
     expect(parked).toMatchObject({ step: 'implement', status: 'waiting', retried: true });
-    expect(parked.sessions.implement).toMatchObject({ id: 'a', seen: { at: expect.any(String) } });
-    expect(parked.seen).not.toBe(begun.seen);
+    expect(parked.sessions.implement).toMatchObject({ id: 'a', newsCursor: { at: expect.any(String) } });
+    expect(parked.eventCursor).not.toBe(begun.eventCursor);
     expect(parked.waiting).toMatchObject({ on: 'engine' });
     expect(bodies(issue).filter(b => b.includes('forbidden'))).toEqual([]);
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
@@ -406,7 +406,7 @@ describe('syncIssue', () => {
     await run(syncIssue(merging, 7));
     await run(syncIssue(merging, 7));
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect(stored).toMatchObject({ status: 'done', seen: '2026-10-16T00:00:06.000Z' });
+    expect(stored).toMatchObject({ status: 'done', eventCursor: '2026-10-16T00:00:06.000Z' });
   });
 
   it.each(['error', 'cap', 'missing', 'refused', 'no-back', 'no-pull'])(
@@ -444,7 +444,7 @@ describe('syncIssue', () => {
       }
       say(where, comment(kind === 'no-pull' ? 7 : 8, 'morgan', true, '/agent why?', at));
       await run(syncIssue(kit, 7));
-      expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.seen).not.toBe(at);
+      expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.eventCursor).not.toBe(at);
       await run(syncIssue(kit, 7));
       expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.waiting?.on).toBe('engine');
       expect(readFileSync(issuePath(where.tracker, kind === 'no-pull' ? 7 : 8, 'events.jsonl'), 'utf8')).not.toContain(
@@ -491,7 +491,7 @@ describe('syncIssue', () => {
     await run(syncIssue(merging, 7));
     const first = await stored();
     expect(first).toMatchObject({ step: 'merge', status: 'waiting', retried: true });
-    expect(first.seen).not.toBe('2026-10-16T00:00:05.000Z');
+    expect(first.eventCursor).not.toBe('2026-10-16T00:00:05.000Z');
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
     await run(syncIssue(merging, 7));
     const second = await stored();
@@ -501,7 +501,7 @@ describe('syncIssue', () => {
       waiting: { on: 'engine' },
       retried: true,
     });
-    expect(second.seen).not.toBe('2026-10-16T00:00:05.000Z');
+    expect(second.eventCursor).not.toBe('2026-10-16T00:00:05.000Z');
     expect(specs.map(s => !!s.resume)).toEqual([true, false, true, false]);
     await run(syncIssue(merging, 7));
     expect(specs).toHaveLength(4);

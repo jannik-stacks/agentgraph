@@ -12,7 +12,7 @@ export const makeTrailOutcome = (o: Outcome, after: Pick<Run, 'reason'>) =>
 
 export type RunDrawnOnWorkflow = {
   fixture: Fixture;
-  run: Pick<Run, 'id' | 'issue' | 'step' | 'status' | 'tries' | 'rounds' | 'reason' | 'waiting' | 'said'>;
+  run: Pick<Run, 'id' | 'issue' | 'step' | 'status' | 'tries' | 'rounds' | 'reason' | 'waiting' | 'replyTo'>;
   trail: Trail;
   trace?: Trace[];
 };

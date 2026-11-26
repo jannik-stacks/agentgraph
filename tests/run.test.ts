@@ -376,7 +376,11 @@ describe('drive', () => {
     const asked = await run(runSteps(w, fresh(), graph));
     expect(asked).toMatchObject({ step: 'review', status: 'waiting', reason: 'still not right' });
     expect(asked.rounds).toEqual({ review: 2 });
-    expect(asked.sessions.implement).toMatchObject({ id: 'i1', home: '/homes/i1', seen: { at: expect.any(String) } });
+    expect(asked.sessions.implement).toMatchObject({
+      id: 'i1',
+      home: '/homes/i1',
+      newsCursor: { at: expect.any(String) },
+    });
 
     const tracker = await run(Effect.flatMap(Tracker, f => f.issue(7)));
     const pr = await run(Effect.flatMap(Tracker, f => f.issue(8)));
@@ -421,7 +425,7 @@ describe('drive', () => {
     const prompts = trace.flatMap(t => ('prompt' in t ? [t.prompt] : []));
     expect(prompts).toEqual(specs.filter(s => !s.check));
     const first = trace.findIndex(t => 'prompt' in t && t.step === 'implement');
-    expect(trace[first + 1]).toMatchObject({ step: 'implement', event: { type: 'start', session: 'i1' } });
+    expect(trace[first + 1]).toMatchObject({ step: 'implement', sessionEvent: { type: 'start', session: 'i1' } });
     const replayed: Partial<Run> = {};
     for (const t of trace) {
       if (!('saved' in t)) continue;
@@ -729,7 +733,10 @@ describe('drive', () => {
     };
     await settle(w, { ...fresh(), status: 'waiting', reason: 'Which one?' });
     const asked = await comments();
-    const working = { ...begin(retro, { id: 'retro-7', issue: 7, started: '2026-10-16T00:00:02.000Z' }), by: 'run-7' };
+    const working = {
+      ...begin(retro, { id: 'retro-7', issue: 7, started: '2026-10-16T00:00:02.000Z' }),
+      parent: 'run-7',
+    };
     await settle(retro, working);
     await run(writeStatus(retro, { ...working, status: 'stopped', reason: 'nothing to learn' }, quiet));
     expect([findStatus(where.tracker, 7), await comments()]).toEqual(['needs-answer', asked]);
@@ -753,10 +760,10 @@ describe('drive', () => {
     );
     const stopped = await run(runSteps(w, fresh(), graph));
     expect(findStatus(where.tracker, 7)).toBe('working');
-    expect((await run(Effect.flatMap(Store, s => s.get(stopped.id))))?.unshown).toBe(true);
+    expect((await run(Effect.flatMap(Store, s => s.get(stopped.id))))?.statusUnsynced).toBe(true);
     await run(syncIssue(graph));
     expect(findStatus(where.tracker, 7)).toBe('stopped');
-    expect((await run(Effect.flatMap(Store, s => s.get(stopped.id))))?.unshown).toBeUndefined();
+    expect((await run(Effect.flatMap(Store, s => s.get(stopped.id))))?.statusUnsynced).toBeUndefined();
   });
 
   it.each([

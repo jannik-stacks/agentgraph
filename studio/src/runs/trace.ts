@@ -80,7 +80,7 @@ export type TraceLineWithKey<K extends string> = Extract<TimelineLine, Record<K,
 
 export type SessionTraceLines = {
   prompt?: TraceLineWithKey<'prompt'>;
-  events: TraceLineWithKey<'event'>[];
+  events: TraceLineWithKey<'sessionEvent'>[];
   end?: TraceLineWithKey<'session'>;
 };
 
@@ -100,7 +100,7 @@ export const splitTraceIntoVisitedSteps = (trace: TimelineLine[]) => {
       parts.push(made);
       return made;
     };
-    if (!('prompt' in line || 'event' in line || 'session' in line)) {
+    if (!('prompt' in line || 'sessionEvent' in line || 'session' in line)) {
       parts.push(line);
       continue;
     }
@@ -108,20 +108,22 @@ export const splitTraceIntoVisitedSteps = (trace: TimelineLine[]) => {
       const session = keyed.get(line.key) ?? fresh();
       keyed.set(line.key, session);
       if ('prompt' in line) session.prompt = line;
-      else if ('event' in line) session.events.push(line);
+      else if ('sessionEvent' in line) session.events.push(line);
       else session.end = line;
       continue;
     }
     if ('prompt' in line) (open = fresh()).prompt = line;
-    else if ('event' in line) {
-      const started = open?.events.some(e => e.event.type === 'start');
-      if (!open || (line.event.type === 'start' && started)) open = fresh();
+    else if ('sessionEvent' in line) {
+      const started = open?.events.some(e => e.sessionEvent.type === 'start');
+      if (!open || (line.sessionEvent.type === 'start' && started)) open = fresh();
       open.events.push(line);
     } else {
       const id = line.session.id;
       const same = parts.findLast(
         (p): p is SessionTraceLines =>
-          'events' in p && !p.end && p.events.some(e => e.event.type === 'start' && e.event.session === id)
+          'events' in p &&
+          !p.end &&
+          p.events.some(e => e.sessionEvent.type === 'start' && e.sessionEvent.session === id)
       );
       (same ?? open ?? fresh()).end = line;
       if (!same || same === open) open = undefined;

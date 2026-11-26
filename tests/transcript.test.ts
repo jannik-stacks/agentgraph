@@ -26,17 +26,25 @@ const spec = {
 };
 const lines: Trace[] = [
   { at, step: 'implement', prompt: spec },
-  { at, step: 'implement', event: { type: 'start', session: 's1', harness: 'pi', model: 'smart', home: '/h' } },
-  { at, step: 'implement', event: { type: 'thinking', text: 'The issue names kit/src/fee.ts.' } },
+  { at, step: 'implement', sessionEvent: { type: 'start', session: 's1', harness: 'pi', model: 'smart', home: '/h' } },
+  { at, step: 'implement', sessionEvent: { type: 'thinking', text: 'The issue names kit/src/fee.ts.' } },
   {
     at,
     step: 'implement',
-    event: { type: 'tool', id: 't1', name: 'bash', input: { command: 'npm test' }, ok: false, exit: 1, output: 'FAIL' },
+    sessionEvent: {
+      type: 'tool',
+      id: 't1',
+      name: 'bash',
+      input: { command: 'npm test' },
+      ok: false,
+      exit: 1,
+      output: 'FAIL',
+    },
   },
   {
     at,
     step: 'implement',
-    event: {
+    sessionEvent: {
       type: 'text',
       text: `Done. AGENTGRAPH_LLM_API_KEY=${['sk-bh', 'implementor', '0123456789abcdef'].join('-')}`,
     },
@@ -91,7 +99,7 @@ describe('transcript', () => {
       ...Array.from({ length: 200 }, (_, i): Trace => ({
         at,
         step: 'implement',
-        event: {
+        sessionEvent: {
           type: 'tool',
           id: `t${i}`,
           name: 'read',
@@ -135,7 +143,7 @@ describe('transcript', () => {
   it('keeps the newest sessions of a run too long to fit', () => {
     const session = (n: number): Trace[] => [
       { at, step: 'implement', prompt: { ...spec, prompt: `try ${n}` } },
-      { at, step: 'implement', event: { type: 'text', text: `${n} `.repeat(400) } },
+      { at, step: 'implement', sessionEvent: { type: 'text', text: `${n} `.repeat(400) } },
       { at, step: 'implement', session: { id: `s${n}`, resumed: true, ended: 'stop', usd: 0.1 } },
     ];
     const text = transcript(

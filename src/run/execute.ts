@@ -143,13 +143,13 @@ const openSession = <A, R>(
   {
     item,
     until,
-    before,
+    first,
     aside,
     dropped,
   }: Partial<{
     item: string | undefined;
     until: Effect.Effect<A, never, R> | undefined;
-    before: Effect.Effect<A | undefined, never, R>;
+    first: Effect.Effect<A | undefined, never, R>;
     aside: Extract<Trace, { prompt: unknown }>['aside'];
     dropped: string;
   }>,
@@ -158,7 +158,7 @@ const openSession = <A, R>(
   Effect.gen(function* () {
     const session = yield* Session;
     const store = yield* Store;
-    const seen = {
+    const latest = {
       id: spec.resume?.id,
       home: spec.resume?.home,
       final: '',
@@ -177,12 +177,12 @@ const openSession = <A, R>(
         step,
         key,
         session: {
-          ...(seen.id !== undefined && { id: seen.id }),
+          ...(latest.id !== undefined && { id: latest.id }),
           resumed: !!spec.resume,
           ...(dropped !== undefined && { dropped }),
           ...(aside && { aside: true as const }),
           ...how,
-          ...seen.spend,
+          ...latest.spend,
         },
       });
     yield* write({
@@ -210,7 +210,7 @@ const openSession = <A, R>(
                   repo: graph.repo,
                   tracker: { searchIssues: (...args) => Effect.runPromise(tracker.value.searchIssues(...args)) },
                 },
-                event => Effect.runPromise(write({ at: new Date().toISOString(), step, event, key })),
+                event => Effect.runPromise(write({ at: new Date().toISOString(), step, sessionEvent: event, key })),
                 { save: (bytes, signal) => Effect.runPromise(store.putFile(bytes, signal)), session: key },
                 route
               );
@@ -227,32 +227,33 @@ const openSession = <A, R>(
       Stream.runForEach(event => {
         if (event.type === 'start') {
           started = true;
-          Object.assign(seen, { id: event.session, home: event.home });
+          Object.assign(latest, { id: event.session, home: event.home });
         }
-        if (event.type === 'text') seen.text = event.text;
-        if (event.type === 'usage') seen.spend = sumSpend([seen.spend, event]);
-        if (event.type === 'tool' && spec.returns) seen.result = getRecordedResult(spec.returns, event) ?? seen.result;
+        if (event.type === 'text') latest.text = event.text;
+        if (event.type === 'usage') latest.spend = sumSpend([latest.spend, event]);
+        if (event.type === 'tool' && spec.returns)
+          latest.result = getRecordedResult(spec.returns, event) ?? latest.result;
         if (event.type === 'end') {
-          seen.final = event.final;
+          latest.final = event.final;
           end = {
             ended: event.exit === 0 ? event.ended : 'error',
             exit: event.exit,
             ...pickUsed(event),
           };
         }
-        return write({ at: new Date().toISOString(), step, event, key });
+        return write({ at: new Date().toISOString(), step, sessionEvent: event, key });
       }),
       Effect.scoped,
       Effect.as(undefined)
     );
     const talked = (
-      before ? Effect.flatMap(before, a => (a === undefined ? opened : Effect.succeed({ a }))) : opened
+      first ? Effect.flatMap(first, a => (a === undefined ? opened : Effect.succeed({ a }))) : opened
     ).pipe(
       waitForSlot(graph, 'sessions'),
       Effect.catchTag('SessionStop', e =>
         droppable && !started && e.reason !== 'human' && e.reason !== 'login'
           ? Effect.sync(() => {
-              seen.final = e.detail ?? e.reason;
+              latest.final = e.detail ?? e.reason;
               end = { ended: e.reason };
               return undefined;
             })
@@ -267,16 +268,16 @@ const openSession = <A, R>(
         )
       : yield* talked;
     if (cut) end = { ended: 'human' };
-    const final = seen.final || seen.text;
+    const final = latest.final || latest.text;
     if (!cut && end.ended !== 'stop' && /Failed to authenticate|Invalid API key|\b401\b/.test(final))
       end = { ...end, ended: 'login' };
     yield* ended(end);
     const unstarted = droppable && !started && !cut && end.ended !== 'stop' && end.ended !== 'login';
     return {
-      id: seen.id,
-      home: seen.home ?? spec.dir,
+      id: latest.id,
+      home: latest.home ?? spec.dir,
       final,
-      result: seen.result,
+      result: latest.result,
       ...end,
       ...(cut && { cut: cut.a }),
       ...(unstarted && { lost: formatSqueezed(final || end.ended, 200) }),

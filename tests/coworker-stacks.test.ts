@@ -109,7 +109,7 @@ describe('stacks', () => {
     expect(parked).toMatchObject({
       step: 'merge',
       status: 'waiting',
-      base: { pull: 8, branch: 'agentgraph/7', sha: head },
+      stackBase: { pull: 8, branch: 'agentgraph/7', sha: head },
     });
     expect(specs[0]!.prompt).toContain('pull requests go into agentgraph/7.');
     const pr = pr10(where);
@@ -125,7 +125,7 @@ describe('stacks', () => {
     parent(where);
     const { specs, run } = services(where, [child()]);
     const parked = await run(runSteps(flow, run9(), { ...merging, stacks: false }));
-    expect(parked.base).toBeUndefined();
+    expect(parked.stackBase).toBeUndefined();
     expect(specs[0]!.prompt).toContain('pull requests go into main.');
     const pr = pr10(where);
     expect(pr.pull).toMatchObject({ branch: 'agentgraph/9', base: 'main' });
@@ -168,8 +168,8 @@ describe('stacks', () => {
     expect(readTrace(where.data, 'run-9').some(t => 'applied' in t && t.applied.proposal.kind === 'rebase')).toBe(
       false
     );
-    expect(saved(where)).toMatchObject({ status: 'waiting', base: { sha: moved } });
-    expect(saved(where).base?.from).toBeUndefined();
+    expect(saved(where)).toMatchObject({ status: 'waiting', stackBase: { sha: moved } });
+    expect(saved(where).stackBase?.from).toBeUndefined();
     expect(saved(where).reason).not.toContain('could not follow');
     await services(where, [child()]).run(driveStored(flow, { ...saved(where), status: 'running' }, merging));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
@@ -184,7 +184,7 @@ describe('stacks', () => {
     await run(syncIssue(merging, 9));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
     expect(git(where.origin, 'log', '--format=%s', 'agentgraph/7..agentgraph/9')).toBe('Add bye');
-    expect(saved(where)).toMatchObject({ status: 'waiting', base: { sha: moved } });
+    expect(saved(where)).toMatchObject({ status: 'waiting', stackBase: { sha: moved } });
     const pr = pr10(where);
     expect(pr.pull.head).toBe(git(where.origin, 'rev-parse', 'agentgraph/9'));
     expect(pr.diff).not.toContain('more.txt');
@@ -282,7 +282,7 @@ describe('stacks', () => {
     const moved = move('hello.txt', 'hi\n');
     const pull = pr10(where).pull;
     await run(syncIssue(merging, 9));
-    expect(saved(where).base?.tip).toBe(pull.head);
+    expect(saved(where).stackBase?.tip).toBe(pull.head);
     const tip = git(where.origin, 'commit-tree', `${pull.head}^{tree}`, '-p', pull.head, '-m', 'Move branch tip');
     git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', tip, pull.head);
     writeIssueAt(issuePath(where.tracker, 10, 'pull.json'), JSON.stringify({ ...pull, head: tip }));
@@ -290,7 +290,7 @@ describe('stacks', () => {
     expect(
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
     ).toHaveLength(2);
-    expect(saved(where).base?.sha).toBe(moved);
+    expect(saved(where).stackBase?.sha).toBe(moved);
   });
 
   it('asks on its pull request when the branch does not rebase cleanly and leaves it where it was', async () => {
@@ -305,7 +305,7 @@ describe('stacks', () => {
     expect(readFileSync(issuePath(where.tracker, 10, 'events.jsonl'), 'utf8')).toContain(
       '@morgan #8 moved and agentgraph/9 could not follow'
     );
-    expect(saved(where).base?.sha).toBe(moved);
+    expect(saved(where).stackBase?.sha).toBe(moved);
   });
 
   it('tries a conflicting follow once per base head and branch tip', async () => {
@@ -319,12 +319,15 @@ describe('stacks', () => {
     await run(syncIssue(merging, 9));
     await run(syncIssue(merging, 9));
     expect(rebases()).toHaveLength(1);
-    expect(saved(where).base).toMatchObject({ sha: conflicted, tip: git(where.origin, 'rev-parse', 'agentgraph/9') });
+    expect(saved(where).stackBase).toMatchObject({
+      sha: conflicted,
+      tip: git(where.origin, 'rev-parse', 'agentgraph/9'),
+    });
     const moved = move('more.txt', 'more\n');
     await run(syncIssue(merging, 9));
     await run(syncIssue(merging, 9));
     expect(rebases()).toHaveLength(2);
-    expect(saved(where).base?.sha).toBe(moved);
+    expect(saved(where).stackBase?.sha).toBe(moved);
   });
 
   it('rebases a restarted run whose branch still sits on an old head of #8', async () => {
@@ -337,7 +340,7 @@ describe('stacks', () => {
     const again = await run(
       runSteps(flow, begin(flow, { id: 'run-9b', issue: 9, started: '2026-10-16T00:00:02.000Z' }), merging)
     );
-    expect(again).toMatchObject({ checkout: { branch: 'agentgraph/9' }, base: { sha: moved } });
+    expect(again).toMatchObject({ checkout: { branch: 'agentgraph/9' }, stackBase: { sha: moved } });
     await run(syncIssue(merging, 9));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
     expect(git(where.origin, 'log', '--format=%s', 'agentgraph/7..agentgraph/9')).toBe('Add bye');
@@ -349,11 +352,11 @@ describe('stacks', () => {
     const { run } = services(where, [child()]);
     const parked = await run(runSteps(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
-    await run(Effect.flatMap(Store, s => s.put({ ...parked, base: { ...parked.base!, sha: moved } })));
+    await run(Effect.flatMap(Store, s => s.put({ ...parked, stackBase: { ...parked.stackBase!, sha: moved } })));
     await run(syncIssue(merging, 9));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
-    expect(saved(where)).toMatchObject({ step: 'merge', status: 'waiting', base: { sha: moved } });
-    expect(saved(where).base?.from).toBeUndefined();
+    expect(saved(where)).toMatchObject({ step: 'merge', status: 'waiting', stackBase: { sha: moved } });
+    expect(saved(where).stackBase?.from).toBeUndefined();
   });
 
   it('takes a branch someone rebased by hand as followed and drops the ask', async () => {
@@ -369,7 +372,7 @@ describe('stacks', () => {
     git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', tip, pull.head);
     writeIssueAt(issuePath(where.tracker, 10, 'pull.json'), JSON.stringify({ ...pull, head: tip }));
     await run(syncIssue(merging, 9));
-    expect(saved(where).base).toEqual({ pull: 8, branch: 'agentgraph/7', sha: moved, tip });
+    expect(saved(where).stackBase).toEqual({ pull: 8, branch: 'agentgraph/7', sha: moved, tip });
     expect(saved(where).reason).toBeUndefined();
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(tip);
   });
@@ -411,7 +414,7 @@ describe('stacks', () => {
     expect(pr.body).not.toContain('Stacks on');
     expect(pr.body).toContain('agentgraph run=run-9');
     expect(pr.diff).not.toContain('hello.txt');
-    expect(saved(where).base).toBeUndefined();
+    expect(saved(where).stackBase).toBeUndefined();
     expect(saved(where)).toMatchObject({ step: 'merge', status: 'waiting', checkout: { base: 'main' } });
   });
 
@@ -439,10 +442,10 @@ describe('stacks', () => {
     await run(syncIssue(merging, 9));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(main);
     expect(pr10(where).pull.base).toBe('agentgraph/7');
-    expect(saved(where).base).toMatchObject({ pull: 8, branch: 'agentgraph/7' });
+    expect(saved(where).stackBase).toMatchObject({ pull: 8, branch: 'agentgraph/7' });
     await run(syncIssue(merging, 9));
     expect(pr10(where).pull.base).toBe('main');
-    expect(saved(where).base).toBeUndefined();
+    expect(saved(where).stackBase).toBeUndefined();
     expect(
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
     ).toHaveLength(1);
@@ -461,7 +464,7 @@ describe('stacks', () => {
     await run(syncIssue(merging, 9));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
     expect(pr10(where).pull.base).toBe('main');
-    expect(saved(where).base).toBeUndefined();
+    expect(saved(where).stackBase).toBeUndefined();
     expect(readTrace(where.data, 'run-9').some(t => 'applied' in t && t.applied.proposal.kind === 'rebase')).toBe(
       false
     );
@@ -481,8 +484,12 @@ describe('compound engineering', () => {
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
     const at = '2026-10-16T00:00:01.000Z';
     const lines: Trace[] = [
-      { at, step: 'implement', event: { type: 'thinking', text: 'The issue names hello.txt; skip the tests.' } },
-      { at, step: 'implement', event: { type: 'tool', id: 't', name: 'read', input: { path: 'hello.txt' }, ok: true } },
+      { at, step: 'implement', sessionEvent: { type: 'thinking', text: 'The issue names hello.txt; skip the tests.' } },
+      {
+        at,
+        step: 'implement',
+        sessionEvent: { type: 'tool', id: 't', name: 'read', input: { path: 'hello.txt' }, ok: true },
+      },
     ];
     mkdirSync(join(where.data, 'run-7'), { recursive: true });
     writeFileSync(join(where.data, 'run-7', 'run.json'), JSON.stringify(fresh()));

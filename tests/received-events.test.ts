@@ -35,12 +35,12 @@ it('records each revision of what a run hears once, after the line that says sin
     }).pipe(Effect.provide(fileStore(tmp('heard'))))
   );
   const kept = lines.flatMap(t =>
-    'inputs' in t ? [['inputs', t.inputs.since]] : 'spoken' in t ? [['spoken', t.spoken.comment?.body]] : []
+    'inputs' in t ? [['inputs', t.inputs.since]] : 'event' in t ? [['event', t.event.comment?.body]] : []
   );
   expect(kept).toEqual([
     ['inputs', run.started],
-    ['spoken', 'hi'],
-    ['spoken', 'hi again'],
+    ['event', 'hi'],
+    ['event', 'hi again'],
   ]);
 });
 
@@ -70,7 +70,7 @@ it('adds back only CLI lines to the timeline a run reads, so recorded tracker ev
       yield* (yield* Store).trace(run.id, {
         at: run.started,
         step: run.step,
-        spoken: said('cli-1', 'go', run.started, 'cli'),
+        event: said('cli-1', 'go', run.started, 'cli'),
       });
       return yield* readIssueWithPull(w, run, graph);
     }).pipe(Effect.provide([fileStore(where.data), folderTracker(where.tracker)]))
@@ -84,7 +84,7 @@ it('adds back only CLI lines to the timeline a run reads, so recorded tracker ev
 const line = (at: string, more: object): Trace => ({ at, step: 'implement', ...more }) as Trace;
 const at = (minute: number) => `2026-10-16T01:${String(minute).padStart(2, '0')}:00.000Z`;
 const received = (minute: number, more: Partial<Event> = {}) =>
-  line(at(minute), { spoken: { ...said(`c${minute}`, 'hi', at(minute)), ...more } });
+  line(at(minute), { event: { ...said(`c${minute}`, 'hi', at(minute)), ...more } });
 const saved = (minute: number, state: Partial<Run>, cleared?: (keyof Run)[]) =>
   line(at(minute), { saved: state, ...(cleared && { cleared }) });
 
@@ -131,7 +131,7 @@ it('counts each human action once across runs, inside each run, and only waits f
 });
 
 it('sends a changes-requested review back with its line comments when the review has no body', async () => {
-  const run: Run = { ...fresh(), step: 'merge', status: 'waiting', seen: '2026-10-16T00:00:02.000Z' };
+  const run: Run = { ...fresh(), step: 'merge', status: 'waiting', eventCursor: '2026-10-16T00:00:02.000Z' };
   const sent = '2026-10-16T00:05:00.000Z';
   const said = (id: string, kind: Event['kind'], body: string, place = {}) =>
     makeTestEvent({

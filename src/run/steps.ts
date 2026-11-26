@@ -25,7 +25,7 @@ import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
 import { type Outcome, type Run, type SessionStop, type StoreError, type TrackerError, formatCause } from '../types.ts';
 
-const findStackBase = (w: Workflow, stacksOn: number, open: Issue[]): Run['base'] => {
+const findStackBase = (w: Workflow, stacksOn: number, open: Issue[]): Run['stackBase'] => {
   const on = open.find(t => t.number === stacksOn);
   const pull = on?.pull ? on : findBranchPull(open, formatRunBranch(w, { issue: stacksOn }, open));
   return (
@@ -89,7 +89,10 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
           yield* Effect.forEach(queued.events, m => writeEyes(current, m.issue, m));
           yield* settle(
             queued.outcome,
-            yield* readContinuedRun({ ...transition(w, current, queued.outcome), seen: queued.at }, queued.events)
+            yield* readContinuedRun(
+              { ...transition(w, current, queued.outcome), eventCursor: queued.at },
+              queued.events
+            )
           );
         }
         if (current.status === 'running') yield* admit(Option.getOrUndefined(t)?.issue);
@@ -136,10 +139,10 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       yield* store.put(current);
       const stacked =
         graph.stacks &&
-        !current.base &&
+        !current.stackBase &&
         issue.stacksOn !== undefined &&
         findStackBase(w, issue.stacksOn, yield* tracker.issues({ state: 'open' }));
-      if (stacked) yield* store.put((current = { ...current, base: stacked }));
+      if (stacked) yield* store.put((current = { ...current, stackBase: stacked }));
       const named = w.branch && formatTemplate(w.branch, issue);
       const earlier = !current.checkout && named ? yield* readEarlierBranch(w, current, named) : undefined;
       const closed = earlier?.pull?.state === 'closed' ? { ...earlier, pull: earlier.pull } : undefined;
@@ -149,7 +152,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       const ref =
         (own && issue.pull?.branch === own && issue.pull.base) ||
         ((issue.state === 'open' ? issue.pull?.branch : undefined) ??
-          current.base?.branch ??
+          current.stackBase?.branch ??
           formatTemplate(base, issue));
       yield* store.put((current = { ...current, checkout: { base: ref, ...(own && { branch: own }) } }));
       const readonly = w.steps.every(s => 'agent' in s.does && graph.agents[s.does.agent]?.readonly);
@@ -200,7 +203,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         yield* store.put((current = { ...rest, feedback: [rest.feedback, gain].filter(Boolean).join('\n\n') }));
       }
       if (!w.on.feedback && !readonly) yield* runSetup(makeRunGraph(graph, current), made, current);
-      const onto = current.onto?.sha ?? (made.saved && !made.head ? current.base?.sha : undefined);
+      const onto = current.onto?.sha ?? (made.saved && !made.head ? current.stackBase?.sha : undefined);
       const work = onto ? yield* moveCheckoutOnto(made, onto, !current.onto || current.tries === 0) : made;
       current = { ...current, startCommit: work.base };
       const attempts = `refs/agentgraph/attempts/${run.id}/`;
@@ -276,6 +279,6 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
   }).pipe(
     Effect.scoped,
     Effect.flatMap(({ run, drove }) =>
-      drove && run.owed ? Effect.map(runEndChecks(graph, run.id), ended => ended ?? run) : Effect.succeed(run)
+      drove && run.pendingChecks ? Effect.map(runEndChecks(graph, run.id), ended => ended ?? run) : Effect.succeed(run)
     )
   );

@@ -53,7 +53,9 @@ export const runChecksOnEndedRun = (
   Effect.gen(function* () {
     const store = yield* Store;
     const lines = yield* Stream.runCollect(store.read(run.id));
-    const reply = lines.flatMap(t => ('event' in t && t.event.type === 'end' ? [t.event.final] : [])).at(-1) ?? '';
+    const reply =
+      lines.flatMap(t => ('sessionEvent' in t && t.sessionEvent.type === 'end' ? [t.sessionEvent.final] : [])).at(-1) ??
+      '';
     const opened = {
       traces: yield* Effect.cached(caught(reopen(graph, run, true, reply))),
       files: yield* Effect.cached(caught(reopen(graph, run, false, reply))),

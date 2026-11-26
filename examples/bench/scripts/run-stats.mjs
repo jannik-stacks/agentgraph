@@ -4,11 +4,11 @@ const lines = readFileSync(process.env.AGENTGRAPH_RUN_TRACE, 'utf8')
   .split('\n')
   .filter(Boolean)
   .map(line => JSON.parse(line));
-const events = lines.flatMap(line => (line.event ? [line.event] : []));
+const events = lines.flatMap(line => (line.sessionEvent ? [line.sessionEvent] : []));
 const usage = events.filter(e => e.type === 'usage');
 const sum = key => usage.reduce((total, e) => total + (e[key] ?? 0), 0);
 const times = lines
-  .filter(line => line.event || line.outcome)
+  .filter(line => line.sessionEvent || line.outcome)
   .map(line => Date.parse(line.at))
   .filter(Number.isFinite);
 

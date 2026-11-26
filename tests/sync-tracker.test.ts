@@ -310,7 +310,7 @@ describe('loop drives', () => {
       expect([
         loop.looked.filter(n => n === 8).length,
         loop.drives.gates.has(7),
-        (await loop.read(run.id))?.seen,
+        (await loop.read(run.id))?.eventCursor,
       ]).toEqual([1, true, '2026-10-16T00:01:00.000Z']);
     } finally {
       loop.release();
@@ -503,7 +503,7 @@ describe('loop drives', () => {
       await loop.pass(later);
       await vi.waitFor(() => expect(loop.drives.driving.size).toBe(0), { timeout: 20_000 });
       expect([
-        (await loop.read(second!.id))?.owed,
+        (await loop.read(second!.id))?.pendingChecks,
         readChecks(loop.where.data, second!.id).map(e => [e.check.check, e.version]),
       ]).toEqual([undefined, [['present', 'v2']]]);
     } finally {

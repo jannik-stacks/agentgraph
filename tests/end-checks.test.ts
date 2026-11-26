@@ -333,13 +333,13 @@ describe('end checks', () => {
   it('owe the workflow checks from the move that ends a run', () => {
     const h = ending({ lines: measure('echo 1') });
     const running: Run = { ...fresh(), step: 'review', status: 'running' };
-    expect(transition(h.workflows.issue!, running, { kind: 'stop', why: 'no' }).owed).toEqual(['lines']);
+    expect(transition(h.workflows.issue!, running, { kind: 'stop', why: 'no' }).pendingChecks).toEqual(['lines']);
     const waiting: Run = { ...fresh(), step: 'merge', status: 'waiting' };
     expect(transition(h.workflows.issue!, waiting, { kind: 'pass' })).toMatchObject({
       status: 'done',
-      owed: ['lines'],
+      pendingChecks: ['lines'],
     });
-    expect(transition(w, waiting, { kind: 'pass' })).not.toHaveProperty('owed');
+    expect(transition(w, waiting, { kind: 'pass' })).not.toHaveProperty('pendingChecks');
   });
 
   it('run once a merge ends the run, on its kept files, and leave its status alone', async () => {
@@ -362,7 +362,7 @@ describe('end checks', () => {
     say(where, { issue: 8, kind: 'merged', actor: 'morgan', trusted: true, at });
     git(where, 'update-ref', 'refs/heads/main', 'refs/heads/agentgraph/7');
     const swept = await run(scanIssuesAndRunningRuns(h));
-    expect(swept.map(r => [r.id, r.status, r.owed])).toEqual([['run-7', 'done', undefined]]);
+    expect(swept.map(r => [r.id, r.status, r.pendingChecks])).toEqual([['run-7', 'done', undefined]]);
     const ends = results(where.data).filter(r => r.end);
     expect(ends).toEqual([
       expect.objectContaining({ check: 'lines', pass: true, value: { n: 1 } }),
@@ -371,13 +371,15 @@ describe('end checks', () => {
     expect(git(where, 'rev-parse', 'refs/agentgraph/runs/run-7')).toBe(kept);
   });
 
-  it('run only what a killed pass left owed, and nothing on the next look', async () => {
+  it('run only what a killed pass left pendingChecks, and nothing on the next look', async () => {
     const where = world();
     const h = ending({ present: { run: 'echo present' }, lines: measure('echo 3') });
     const { commands, run } = services(where, []);
     const startCommit = keep(where);
     await run(
-      Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'done', step: 'merge', owed: ['lines'], startCommit }))
+      Effect.flatMap(Store, s =>
+        s.put({ ...fresh(), status: 'done', step: 'merge', pendingChecks: ['lines'], startCommit })
+      )
     );
     await run(syncIssue(h, 7, true));
     await run(syncIssue(h, 7, true));
@@ -386,7 +388,7 @@ describe('end checks', () => {
     ]);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored).toMatchObject({ status: 'done' });
-    expect(stored).not.toHaveProperty('owed');
+    expect(stored).not.toHaveProperty('pendingChecks');
     expect(results(where.data)).toEqual([expect.objectContaining({ check: 'lines', value: { n: 3 }, end: true })]);
   });
 
@@ -395,7 +397,9 @@ describe('end checks', () => {
     const h = ending({ lines: measure('echo 3') });
     const { run } = services(where, []);
     await run(
-      Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'stopped', step: 'merge', owed: ['gone', 'lines'] }))
+      Effect.flatMap(Store, s =>
+        s.put({ ...fresh(), status: 'stopped', step: 'merge', pendingChecks: ['gone', 'lines'] })
+      )
     );
     await run(syncIssue(h, 7, true));
     expect(results(where.data)).toEqual([
@@ -418,7 +422,7 @@ describe('end checks', () => {
     await run(Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'done', step: 'merge', startCommit })));
     const [after] = await run(runInstruction(h, { kind: 'check', checks: ['wipe', 'lines'], issue: 7 }));
     expect(after).toMatchObject({ status: 'done' });
-    expect(after).not.toHaveProperty('owed');
+    expect(after).not.toHaveProperty('pendingChecks');
     expect(results(where.data)).toEqual([
       expect.objectContaining({ check: 'wipe', pass: true, end: true, later: true }),
       expect.objectContaining({ check: 'lines', value: { n: 1 }, end: true, later: true }),

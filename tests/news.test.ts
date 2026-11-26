@@ -69,7 +69,7 @@ describe('formatRequest', () => {
   const long = `Please rename the helper. ${'Keep every caller working. '.repeat(20)}`;
   const agent = (minute: number, body = '/agent') =>
     said('morgan', at(minute), { id: `c${minute}`, body, agentRequest: { text: body.slice('/agent'.length).trim() } });
-  const looked = (minute: number) => ({ issue: { id: 's', home: 'h', seen: { at: at(minute) } } });
+  const looked = (minute: number) => ({ issue: { id: 's', home: 'h', newsCursor: { at: at(minute) } } });
   const ask = (t: IssueWithPull, minute: number, since = '', sessions = {}) =>
     formatRequest(t, { started: at(minute), sessions }, since).text;
 
@@ -105,7 +105,7 @@ describe('formatRequest', () => {
   it('includes a comment posted after /agent before the run first looked, and news does not repeat it', () => {
     const t = pull([agent(1), said('morgan', at(2), { id: 'c2', body: 'and the tests too' })]);
     expect(ask(t, 1)).toBe('## What you were asked\n\n@morgan: /agent\n\n@morgan: and the tests too');
-    expect(formatNews(t, formatNews(t, { at: '' }).seen).text).toBe('');
+    expect(formatNews(t, formatNews(t, { at: '' }).newsCursor).text).toBe('');
   });
 
   it('stops where the run first looked, so an answer it heard while waiting is not taken as the request', () => {
@@ -140,7 +140,7 @@ describe('formatRequest', () => {
     const elsewhere = said('morgan', '2026-10-19T17:03:00Z', { id: '4', body: 'and this?', path: 'kit/src/a.ts' });
     const { text } = formatRequest(
       pull([asked, request, settled, elsewhere]),
-      { started: request.at, sessions: { issue: { id: 's', home: 'h', seen: { at: settled.at } } } },
+      { started: request.at, sessions: { issue: { id: 's', home: 'h', newsCursor: { at: settled.at } } } },
       asked.at
     );
     expect(text).toContain('Earlier in its review thread');

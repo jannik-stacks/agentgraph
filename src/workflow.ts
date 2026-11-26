@@ -1,16 +1,7 @@
 import { basename } from 'node:path';
 import { Schema, SchemaIssue } from 'effect';
 import { parse } from 'yaml';
-import {
-  PositiveInt,
-  type Heard,
-  HeardKinds,
-  heardKinds,
-  labelPrefix,
-  limitLabels,
-  type Event,
-  type Issue,
-} from './event.ts';
+import { PositiveInt, Move, labelPrefix, limitLabels, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
 
@@ -25,7 +16,7 @@ export type Workflow = Doc<{
       { label?: string; column?: string; project?: string; branches?: string[] }
     > & { feedback: { restarts?: boolean } }
   > &
-    typeof HeardKinds.Type;
+    Omit<typeof On.Type, typeof EventName.Type>;
   branch?: string;
   base?: string;
   concurrency: 'steer' | 'queue' | 'cancel';
@@ -61,6 +52,24 @@ const Trigger = Schema.NullOr(
   })
 );
 const EventName = Schema.Literals(['issues', 'issue_comment', 'pull_request', 'dispatch', 'feedback', 'conflict']);
+const moves = {
+  comment: Schema.optionalKey(Move),
+  approved: Schema.optionalKey(Move),
+  changes_requested: Schema.optionalKey(Move),
+  merged: Schema.optionalKey(Move),
+};
+
+const On = Schema.Struct({
+  issues: Schema.optionalKey(Trigger),
+  issue_comment: Schema.optionalKey(Trigger),
+  pull_request: Schema.optionalKey(Trigger),
+  dispatch: Schema.optionalKey(Schema.Null),
+  feedback: Schema.optionalKey(Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) }))),
+  conflict: Schema.optionalKey(Schema.Null),
+  ...moves,
+});
+
+export const isMoveKind = (kind: Event['kind']): kind is Extract<Event['kind'], keyof typeof moves> => kind in moves;
 
 const StepFile = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
@@ -82,18 +91,7 @@ const StepFile = Schema.Struct({
 });
 
 const WorkflowFrontmatter = Schema.Struct({
-  on: Schema.Union([
-    EventName,
-    Schema.Struct({
-      issues: Schema.optionalKey(Trigger),
-      issue_comment: Schema.optionalKey(Trigger),
-      pull_request: Schema.optionalKey(Trigger),
-      dispatch: Schema.optionalKey(Schema.Null),
-      feedback: Schema.optionalKey(Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) }))),
-      conflict: Schema.optionalKey(Schema.Null),
-      ...HeardKinds.fields,
-    }),
-  ]),
+  on: Schema.Union([EventName, On]),
   branch: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.String),
   concurrency: Schema.optionalKey(Schema.Literals(['steer', 'queue', 'cancel'])),
@@ -115,10 +113,10 @@ const formatLeaf: SchemaIssue.LeafHook = issue =>
     : SchemaIssue.defaultLeafHook(issue);
 
 export const formatIssues = (issue: SchemaIssue.Issue) => {
-  const seen = new Set<string>();
+  const known = new Set<string>();
   return SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: formatLeaf })(issue)
     .issues.map(({ path, message }) => ({ key: path?.join('.') || 'frontmatter', message }))
-    .filter(({ key }) => !seen.has(key) && seen.add(key));
+    .filter(({ key }) => !known.has(key) && known.add(key));
 };
 
 export function compileWorkflow(
@@ -280,7 +278,7 @@ export function begin(w: Workflow, run: Pick<Run, 'id' | 'issue' | 'started' | '
     tries: 0,
     rounds: {},
     sessions: {},
-    unshown: true,
+    statusUnsynced: true,
     ...(report && { feedback: formatReport(before, report) }),
   };
 }
@@ -289,12 +287,12 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
   const i = w.steps.findIndex(s => s.name === run.step);
   const step = w.steps[i];
   if (!step) return run;
-  const owed = w.checks.length > 0 && { owed: w.checks };
+  const pendingChecks = w.checks.length > 0 && { pendingChecks: w.checks };
   const stop = (why: string): Run => ({
     ...fresh(run),
     status: 'stopped',
     reason: why,
-    ...owed,
+    ...pendingChecks,
     ...(o.kind === 'stop' && o.restarted && { restarted: o.restarted }),
   });
   const ask = (question: string, waiting?: Run['waiting']): Run =>
@@ -304,7 +302,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
 
   const forward = (): Run => {
     const next = w.steps[i + 1];
-    if (!next) return { ...fresh(run), status: 'done', ...owed };
+    if (!next) return { ...fresh(run), status: 'done', ...pendingChecks };
     const { [next.name]: dropped, ...rest } = run.sessions;
     const sessions = dropped?.same ? run.sessions : rest;
     return {
@@ -340,7 +338,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
   if (run.status === 'running') {
     switch (o.kind) {
       case 'pass':
-        return o.answered ? { ...fresh(run), status: 'done', ...owed } : forward();
+        return o.answered ? { ...fresh(run), status: 'done', ...pendingChecks } : forward();
       case 'failed': {
         const tries = run.tries + 1;
         const text = formatFailedTryFeedback(o);
@@ -358,11 +356,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
                 'How should I proceed?',
               ].join('\n\n')
             : text;
-        const feedback = [
-          ...(run.answers ?? []).map(answer => answer.said),
-          text,
-          o.proposals.length === 0 && unapplied,
-        ]
+        const feedback = [...(run.answers ?? []).map(a => a.answer), text, o.proposals.length === 0 && unapplied]
           .filter(Boolean)
           .join('\n\n');
         return tries < step.tries ? { ...fresh(run), tries, feedback } : { ...ask(question), tries, feedback };
@@ -383,7 +377,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
         return {
           ...run,
           feedback: [run.feedback, o.text].filter(Boolean).join('\n\n'),
-          answers: [...(run.answers ?? []), { asked: '', said: o.text }],
+          answers: [...(run.answers ?? []), { question: '', answer: o.text }],
         };
     }
   }
@@ -391,11 +385,11 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     if (o.kind === 'stop') return stop(o.why);
     if (o.kind !== 'answer') return run;
     const { waiting: _waiting, ...rest } = run;
-    const said = o.text.trim();
+    const text = o.text.trim();
     return {
       ...rest,
       status: entered(step),
-      ...(said && { feedback: [run.feedback, said].filter(Boolean).join('\n\n') }),
+      ...(text && { feedback: [run.feedback, text].filter(Boolean).join('\n\n') }),
     };
   }
   if (run.status === 'waiting' && isHumanWaitStep(step)) {
@@ -411,7 +405,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     const tries = run.tries >= step.tries ? step.tries - 1 : run.tries;
     const noRoundsLeft = run.tries < step.tries && step.back?.rounds !== undefined && taken >= step.back.rounds;
     const rounds = noRoundsLeft ? { ...run.rounds, [step.name]: taken - 1 } : run.rounds;
-    const answers = [...(run.answers ?? []), { asked: formatReason(run) ?? '', said: o.text }];
+    const answers = [...(run.answers ?? []), { question: formatReason(run) ?? '', answer: o.text }];
     const feedback = run.retried ? [run.feedback, o.text].filter(Boolean).join('\n\n') : o.text;
     return { ...fresh(run), status: entered(step), tries, rounds, feedback, answers };
   }
@@ -522,11 +516,11 @@ export function pickCommandTarget(
 export const unmarkedNote =
   'This comment does not say /agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.';
 
-export function getHeard(w: Workflow, run: Run, m: Event, hooked?: Heard): Heard | undefined {
+export function pickEventMove(w: Workflow, run: Run, m: Event, hooked?: Move): Move | undefined {
   const step = w.steps.find(s => s.name === run.step);
   const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
-  const usable = (does?: Heard) => ((does === 'pass' || does === 'back') && !human ? undefined : does);
-  const kind = m.bot ? undefined : heardKinds.find(k => k === m.kind);
+  const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
+  const kind = !m.bot && isMoveKind(m.kind) ? m.kind : undefined;
   const usual =
     m.kind === 'merged' || m.kind === 'approved' || (m.kind === 'label' && m.label === 'approved')
       ? 'pass'
@@ -545,7 +539,7 @@ export function getEventOutcome(
   m: Event,
   lined: Event[] = [],
   target?: ReturnType<typeof pickCommandTarget>,
-  hooked?: Heard
+  hooked?: Move
 ): Outcome | undefined {
   if (!m.trusted || m.issue !== run.issue) return undefined;
   const label = w.on.issues?.label;
@@ -569,9 +563,9 @@ export function getEventOutcome(
     return { kind: 'stop', why: 'a human restarted it', restarted: true };
   if (command?.verb === 'cancel')
     return run.status === 'running' ? { kind: 'ask', question: cancelledMessage } : undefined;
-  const does = getHeard(w, run, m, hooked);
-  if (does === undefined || does === 'none' || isRunDone(run)) return undefined;
-  if (does === 'pass') return { kind: 'pass' };
+  const move = pickEventMove(w, run, m, hooked);
+  if (move === undefined || move === 'none' || isRunDone(run)) return undefined;
+  if (move === 'pass') return { kind: 'pass' };
   const notes = lined.flatMap(l =>
     m.kind === 'changes_requested' && l.trusted && l.kind === 'comment' && l.comment?.path && l.at <= m.at
       ? `${l.comment.path}${l.comment.line ? `:${l.comment.line}` : ''}, id ${l.comment.under ?? l.comment.id}: ${l.comment.agentRequest?.text ?? l.comment.body}`
@@ -580,7 +574,7 @@ export function getEventOutcome(
   const why = request
     ? (command?.text ?? request.text)
     : [m.comment?.body.trim() || m.kind.replace('_', ' '), ...notes].join('\n');
-  if (does !== 'answer') return { kind: does, why };
+  if (move !== 'answer') return { kind: move, why };
   return { kind: 'answer', text: m.kind === 'comment' && !request ? `${why}\n\n${unmarkedNote}` : why };
 }
 

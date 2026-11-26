@@ -1,5 +1,5 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
-import { Applied, PositiveInt, Event, Heard, HeardVerdict, type Issue } from './event.ts';
+import { Applied, PositiveInt, Event, Move, type Issue } from './event.ts';
 import { PluginMetadata } from './meta.ts';
 import { OptionalText, ProposalKind, Proposal } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
@@ -84,7 +84,7 @@ const SavedSession = Schema.Struct({
   home: Schema.String,
   harness: Schema.optionalKey(Schema.String),
   same: Schema.optionalKey(Schema.Literal(true)),
-  seen: Schema.optionalKey(NewsCursor),
+  newsCursor: Schema.optionalKey(NewsCursor),
 });
 
 const RunFields = {
@@ -102,17 +102,17 @@ const RunFields = {
   feedback: OptionalText,
   reported: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   answers: Schema.optionalKey(
-    Schema.mutable(Schema.Array(Schema.Struct({ asked: Schema.String, said: Schema.String })))
+    Schema.mutable(Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String })))
   ),
   reason: OptionalText,
   waiting: Waiting,
   limits: Schema.optionalKey(Schema.Struct({ usdPerRun: Limit, minutes: Limit, timeout: Flag })),
   restarted: Flag,
   retried: Flag,
-  seen: OptionalText,
-  said: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, under: OptionalText })))),
+  eventCursor: OptionalText,
+  replyTo: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, under: OptionalText })))),
   eyes: Schema.optionalKey(Schema.Struct({ issue: PositiveInt, undo: Proposal.members[1] })),
-  base: Schema.optionalKey(
+  stackBase: Schema.optionalKey(
     Schema.Struct({
       pull: PositiveInt,
       branch: Schema.String,
@@ -134,11 +134,11 @@ const RunFields = {
     })
   ),
   blocked: Schema.optionalKey(Schema.Struct({ base: Schema.String, head: Schema.String, graph: Schema.String })),
-  by: OptionalText,
+  parent: OptionalText,
   checkout: Schema.optionalKey(Schema.Struct({ branch: OptionalText, base: Schema.String })),
   startCommit: OptionalText,
-  owed: Schema.optionalKey(Strings),
-  unshown: Flag,
+  pendingChecks: Schema.optionalKey(Strings),
+  statusUnsynced: Flag,
   started: Schema.String,
   ended: OptionalText,
 };
@@ -304,7 +304,7 @@ export const Trace = Schema.Union([
       Schema.Struct({ issue: Schema.optionalKey(PositiveInt), comment: OptionalText, review: Flag })
     ),
   }),
-  Schema.Struct({ ...LineFields, event: SessionEvent, key: OptionalText }),
+  Schema.Struct({ ...LineFields, sessionEvent: SessionEvent, key: OptionalText }),
   Schema.Struct({
     ...LineFields,
     key: OptionalText,
@@ -341,16 +341,16 @@ export const Trace = Schema.Union([
     saved: Run.mapFields(Struct.map(Schema.optionalKey)),
     cleared: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Literals(Struct.keys(Run.fields))))),
   }),
-  Schema.Struct({ ...LineFields, spoken: Event, meta: RunFields.meta }),
+  Schema.Struct({ ...LineFields, event: Event, meta: RunFields.meta }),
   Schema.Struct({ ...LineFields, inputs: Schema.Struct({ since: Schema.String }) }),
-  Schema.Struct({ ...LineFields, told: Schema.Struct({ text: Schema.String, by: Schema.String }) }),
   Schema.Struct({
     ...LineFields,
-    heard: Schema.Struct({
-      ...HeardVerdict.fields,
-      does: Schema.optionalKey(Heard),
+    hook: Schema.Struct({
       event: Schema.String,
       plugin: Schema.String,
+      move: Schema.optionalKey(Move),
+      why: OptionalText,
+      usd: Schema.optionalKey(Schema.Finite),
     }),
   }),
 ]);

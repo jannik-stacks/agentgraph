@@ -88,7 +88,7 @@ describe('the retro gate', () => {
       ['issue', 'merge', 'waiting'],
       ['retro', 'retro', 'done'],
     ]);
-    expect(runs.find(r => r.workflow === 'retro')!.by).toBe(runs.find(r => r.workflow === 'issue')!.id);
+    expect(runs.find(r => r.workflow === 'retro')!.parent).toBe(runs.find(r => r.workflow === 'issue')!.id);
   });
 
   it('goes straight to merge with five failed tool calls or fewer', async () => {

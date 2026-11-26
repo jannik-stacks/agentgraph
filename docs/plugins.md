@@ -54,16 +54,16 @@ Save a PNG or JPEG in sandbox `/tmp`, run `agi file put <path>`, and pass the re
 
 ```ts
 on: {
-  event: ({ event, issue, run, does }, { settings, signal, priceUsd }) =>
+  event: ({ event, issue, run, move }, { settings, signal, priceUsd }) =>
     event.kind === 'comment' && issue.labels.includes(settings.quiet) ? 'none' : undefined,
 }
 ```
 
-The hook gets the event, the issue's `number`, `labels` and `author`, the run's `id`, `workflow`, `step` and `status`, and `does`, the outcome so far. It returns `answer`, `back`, `pass`, `stop` or `none`, or `{ does, why, usd }`, or nothing for no opinion. The last hook that returns a value wins. `pass` and `back` apply only at a human wait; elsewhere the earlier outcome stays. Hooks never see commands, bot or untrusted events, comments a router takes, or events of a run paused on limits. <!-- code: src/plugin.ts#EventHook src/plugin.ts#HeardResult src/run/events.ts#readHeard src/workflow.ts#getHeard -->
+The hook gets the event, the issue's `number`, `labels` and `author`, the run's `id`, `workflow`, `step` and `status`, and `move`, the outcome so far. It returns `answer`, `back`, `pass`, `stop` or `none`, or `{ move, why, usd }`, or nothing for no opinion. The last hook that returns a value wins. `pass` and `back` apply only at a human wait; elsewhere the earlier outcome stays. Hooks never see commands, bot or untrusted events, comments a router takes, or events of a run paused on limits. <!-- code: src/plugin.ts#EventHook src/run/events.ts#readHookMoves src/workflow.ts#pickEventMove -->
 
-The context adds an abort `signal` and `priceUsd(model, tokens)`, which prices a model call with the instance's list prices (`AGENTGRAPH_PRICES`, the bundled table by default). `findRequest(body, marks)` finds a mark outside quotes and code. Each hook has 30 seconds. A throw, a timeout or an unknown result leaves the event untaken: the run keeps waiting and the next pass asks again. Later events of that run wait behind it; a stop still applies. <!-- code: src/run/events.ts#readHeard src/event.ts#findRequest src/prices.ts#getListPriceUsd -->
+The context adds an abort `signal` and `priceUsd(model, tokens)`, which prices a model call with the instance's list prices (`AGENTGRAPH_PRICES`, the bundled table by default). `findRequest(body, marks)` finds a mark outside quotes and code. Each hook has 30 seconds. A throw, a timeout or an unknown result leaves the event untaken: the run keeps waiting and the next pass asks again. Later events of that run wait behind it; a stop still applies. <!-- code: src/run/events.ts#readHookMoves src/event.ts#findRequest src/prices.ts#getListPriceUsd -->
 
-The trace keeps one [`heard`](runs.md#the-trace) line per hook and event, so a pass after a failure asks only the hooks that have no line yet. Its `usd` counts toward `usd-per-run`. See the [mention example](../tests/fixtures/triggers/plugins/mention.ts). <!-- code: src/types.ts#Trace src/trace.ts#getRunSpend tests/fixtures/triggers/plugins/mention.ts#settings -->
+The trace keeps one [`hook`](runs.md#the-trace) line per hook and event, so a pass after a failure asks only the hooks that have no line yet. Its `usd` counts toward `usd-per-run`. See the [mention example](../tests/fixtures/triggers/plugins/mention.ts). <!-- code: src/types.ts#Trace src/trace.ts#getRunSpend tests/fixtures/triggers/plugins/mention.ts#settings -->
 
 ## Trackers
 

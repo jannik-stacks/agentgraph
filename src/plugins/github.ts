@@ -614,7 +614,7 @@ export const githubTracker = (
         const issue = yield* gh<RestIssue>('GET', `${repo}/issues/${number}`);
         const isPull = !!issue.pull_request;
         const none = Effect.succeed([]);
-        const [said, parent, pull, lined, reviews, commits, events] = yield* Effect.all(
+        const [comments, parent, pull, lined, reviews, commits, events] = yield* Effect.all(
           [
             all<RestComment>(`${repo}/issues/${number}/comments?per_page=100`),
             authed(token, 'read', t => missing(request<RestIssue>('GET', `${repo}/issues/${number}/parent`, t))).pipe(
@@ -632,7 +632,7 @@ export const githubTracker = (
         // UNEXPECTED: a fork's commits name their author by email alone, which anyone can claim.
         const own = pull?.head.repo?.full_name === app.repo;
         const timeline: Event[] = [
-          ...[...said, ...lined.map(submitted(reviews))].map(c => makeCommentEvent(number, c, self)),
+          ...[...comments, ...lined.map(submitted(reviews))].map(c => makeCommentEvent(number, c, self)),
           ...reviews.flatMap(r => reviewed(number, r, self) ?? []),
           ...(yield* Effect.forEach(commits, c =>
             Effect.map(
@@ -740,7 +740,7 @@ export const githubTracker = (
           const after = (at?: string | null): at is string => !!at && at > cursor;
           const from = cursor ? `since=${encodeURIComponent(cursor)}&` : '';
           const window = `${from}sort=updated&direction=asc&per_page=100`;
-          const [said, lined, events, open, board] = yield* Effect.all(
+          const [comments, lined, events, open, board] = yield* Effect.all(
             [
               all<RestComment>(`${repo}/issues/comments?${window}`),
               all<RestLineComment>(`${repo}/pulls/comments?${window}`),
@@ -784,7 +784,8 @@ export const githubTracker = (
                 commit: { sha: c.sha, title: visible(c.commit.message.split('\n')[0]) },
               });
           }
-          for (const c of said) if (after(c.created_at)) found.push(makeCommentEvent(numberIn(c.issue_url), c, self));
+          for (const c of comments)
+            if (after(c.created_at)) found.push(makeCommentEvent(numberIn(c.issue_url), c, self));
           for (const c of lined.map(submitted(reviews.flat())))
             if (after(c.created_at)) found.push(makeCommentEvent(numberIn(c.pull_request_url), c, self));
           for (const r of reviews.flat()) {

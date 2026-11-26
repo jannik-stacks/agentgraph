@@ -9,17 +9,17 @@ const cap = 20_000;
 
 export const formatEventLine = (m: Event): string => {
   const c = m.comment;
-  const said = c
+  const detail = c
     ? `${c.path ? ` on ${c.path}${c.line ? `:${c.line}` : ''}, id ${c.under ?? c.id}` : ''}: ${c.body}`
     : '';
   const who = `@${m.actor}`;
   switch (m.kind) {
     case 'comment':
-      return `${who}${said}`;
+      return `${who}${detail}`;
     case 'approved':
-      return `${who} approved${said}`;
+      return `${who} approved${detail}`;
     case 'changes_requested':
-      return `${who} requested changes${said}`;
+      return `${who} requested changes${detail}`;
     case 'review_requested':
       return `${who} asked ${m.reviewer ?? 'someone'} for a review`;
     case 'commit':
@@ -74,11 +74,11 @@ export function formatRequest(t: IssueWithPull, run: Pick<Run, 'started' | 'sess
   const requests = events.filter(m => m.trusted && m.comment !== undefined && m.at === started);
   if (requests.length === 0) return { text: '', shown: [] };
   const looked = Object.values(run.sessions)
-    .flatMap(s => s.seen?.at ?? [])
+    .flatMap(s => s.newsCursor?.at ?? [])
     .toSorted()[0];
   const threads = new Set(requests.map(thread).filter(Boolean));
   const around = events.filter(m => !requests.includes(m) && threads.has(thread(m)));
-  const asked = events.filter(
+  const requested = events.filter(
     m =>
       requests.includes(m) ||
       (m.trusted &&
@@ -93,36 +93,37 @@ export function formatRequest(t: IssueWithPull, run: Pick<Run, 'started' | 'sess
   const after = around.filter(m => m.at > started);
   return {
     text: [
-      `## What you were asked\n\n${asked.map(formatEventLine).join('\n\n')}`,
+      `## What you were asked\n\n${requested.map(formatEventLine).join('\n\n')}`,
       requests.some(m => m.comment?.agentRequest === undefined) && unmarkedNote,
       before.length > 0 && `Earlier in its review thread:\n\n${before.map(formatEventLine).join('\n\n')}`,
       after.length > 0 && `Later in its review thread:\n\n${after.map(formatEventLine).join('\n\n')}`,
     ]
       .filter(Boolean)
       .join('\n\n'),
-    shown: [...asked, ...around],
+    shown: [...requested, ...around],
   };
 }
 
-export function formatNews(t: IssueWithPull, seen: NewsCursor): { text: string; seen: NewsCursor } {
+export function formatNews(t: IssueWithPull, cursor: NewsCursor): { text: string; newsCursor: NewsCursor } {
   const pull = (t.pull ?? t.issue).pull;
-  const moved = pull?.baseSha !== undefined && seen.base !== undefined && pull.baseSha !== seen.base;
+  const moved = pull?.baseSha !== undefined && cursor.base !== undefined && pull.baseSha !== cursor.base;
   const events = getEvents(t);
   const answered = (m: Event) =>
     thread(m) !== undefined && events.some(b => b.bot && b.at > m.at && thread(b) === thread(m));
   const lines = [
     moved && `The base ${pull.base} moved to ${pull.baseSha!.slice(0, 7)}.`,
-    ...timeline(t, m => m.at > seen.at && (m.kind === 'check' || (!m.bot && !answered(m)))),
+    ...timeline(t, m => m.at > cursor.at && (m.kind === 'check' || (!m.bot && !answered(m)))),
   ].filter(Boolean);
-  const at = events.reduce((at, m) => (m.at > at ? m.at : at), seen.at);
+  const at = events.reduce((at, m) => (m.at > at ? m.at : at), cursor.at);
   return {
     text: lines.length > 0 ? `## New since you last looked\n\n${lines.join('\n\n')}` : '',
-    seen: { at, ...(pull?.baseSha !== undefined && { base: pull.baseSha }) },
+    newsCursor: { at, ...(pull?.baseSha !== undefined && { base: pull.baseSha }) },
   };
 }
 
 const findRunStatus = (run: Run, runs: Run[], pulled: boolean): IssueStatus =>
-  run.status === 'running' || runs.some(r => r.by === run.id && run.waiting?.on === 'run' && run.waiting.id === r.id)
+  run.status === 'running' ||
+  runs.some(r => r.parent === run.id && run.waiting?.on === 'run' && run.waiting.id === r.id)
     ? 'working'
     : run.status === 'waiting'
       ? run.reason || run.waiting || !pulled
@@ -268,8 +269,8 @@ const entry = (t: Trace): string | undefined => {
               : '';
     return `outcome ${o.kind}${why ? `: ${clip(why, 300)}` : ''} -> ${t.run.step} ${t.run.status}`;
   }
-  if (!('event' in t)) return;
-  const e = t.event;
+  if (!('sessionEvent' in t)) return;
+  const e = t.sessionEvent;
   if (e.type === 'text' || e.type === 'thinking') return `${e.type}: ${clip(e.text, 600)}`;
   if (e.type !== 'tool') return;
   const how = e.denied ? 'denied' : e.exit !== undefined ? `exit ${e.exit}` : e.ok === false ? 'failed' : 'ok';
@@ -304,8 +305,8 @@ export function transcript(
         const on = t.item ? ` on ${clip(t.item.split('\n')[0]!, 120)}` : '';
         sections.push({ head: `### ${t.step}, ${p.agent}, ${p.resume ? 'resumed' : 'fresh'}${on}`, entries: [] });
       }
-      const said = entry(t);
-      if (said) sections.at(-1)!.entries.push(`${n + 1} ${said}`);
+      const line = entry(t);
+      if (line) sections.at(-1)!.entries.push(`${n + 1} ${line}`);
     });
     if (checks.length > 0) sections.push({ head: '### Checks', entries: checks.map(checked) });
     const head = `## Run ${run.id} (${run.workflow}, ${run.status}, ${formatSpend(getRunSpend([...lines, ...checks]))})`;

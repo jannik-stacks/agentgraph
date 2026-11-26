@@ -69,7 +69,7 @@ export const whyPassUndecided = (returns: ResultType, pass: ResultType, at = 're
 
 export const findMismatch = (type: ResultType, value: unknown, at = 'result'): string | undefined => {
   const kind = Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
-  const said = (t: ResultType | undefined) => (t?.description ? ` (${t.description})` : '');
+  const describe = (t: ResultType | undefined) => (t?.description ? ` (${t.description})` : '');
   const same = (a: unknown, b: unknown): boolean => {
     if (a === b) return true;
     if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b))
@@ -81,15 +81,16 @@ export const findMismatch = (type: ResultType, value: unknown, at = 'result'): s
     );
   };
   if (type.type && type.type !== kind && !(type.type === 'integer' && Number.isInteger(value)))
-    return `${at} must be ${/^[aeiou]/.test(type.type) ? 'an' : 'a'} ${type.type}${said(type)}`;
-  if (type.type === 'integer' && !Number.isInteger(value)) return `${at} must be an integer${said(type)}`;
+    return `${at} must be ${/^[aeiou]/.test(type.type) ? 'an' : 'a'} ${type.type}${describe(type)}`;
+  if (type.type === 'integer' && !Number.isInteger(value)) return `${at} must be an integer${describe(type)}`;
   if (type.enum && !type.enum.some(e => same(e, value)))
-    return `${at} must be one of ${JSON.stringify(type.enum)}${said(type)}`;
-  if ('const' in type && !same(type.const, value)) return `${at} must be ${JSON.stringify(type.const)}${said(type)}`;
+    return `${at} must be one of ${JSON.stringify(type.enum)}${describe(type)}`;
+  if ('const' in type && !same(type.const, value))
+    return `${at} must be ${JSON.stringify(type.const)}${describe(type)}`;
   if (typeof value === 'number' && type.minimum !== undefined && value < type.minimum)
-    return `${at} must be at least ${type.minimum}${said(type)}`;
+    return `${at} must be at least ${type.minimum}${describe(type)}`;
   if (typeof value === 'number' && type.maximum !== undefined && value > type.maximum)
-    return `${at} must be at most ${type.maximum}${said(type)}`;
+    return `${at} must be at most ${type.maximum}${describe(type)}`;
   if (Array.isArray(value) && type.items)
     for (const [i, item] of value.entries()) {
       const wrong = findMismatch(type.items, item, `${at}[${i}]`);
@@ -98,7 +99,7 @@ export const findMismatch = (type: ResultType, value: unknown, at = 'result'): s
   if (kind !== 'object') return undefined;
   const fields = value as Record<string, unknown>;
   for (const key of type.required ?? [])
-    if (!(key in fields)) return `${at}.${key} is missing${said(type.properties?.[key])}`;
+    if (!(key in fields)) return `${at}.${key} is missing${describe(type.properties?.[key])}`;
   for (const [key, field] of Object.entries(type.properties ?? {})) {
     const wrong = key in fields ? findMismatch(field, fields[key], `${at}.${key}`) : undefined;
     if (wrong) return wrong;

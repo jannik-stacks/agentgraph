@@ -7,7 +7,7 @@ const trace = readFileSync(process.env.AGENTGRAPH_RUN_TRACE, 'utf8')
   .map(line => JSON.parse(line));
 if (trace.some(t => t.applied?.ok && t.applied.proposal.kind === 'run')) process.exit(0);
 const failed = new Set(
-  trace.flatMap((t, i) => (t.event?.type === 'tool' && t.event.ok === false ? [`${t.key}:${t.event.id || i}`] : []))
+  trace.flatMap((t, i) => (t.sessionEvent?.type === 'tool' && t.sessionEvent.ok === false ? [`${t.key}:${t.sessionEvent.id || i}`] : []))
 );
 console.log(`${failed.size} failed tool calls, the limit is ${limit}`);
 if (failed.size > limit) {

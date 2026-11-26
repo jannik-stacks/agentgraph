@@ -40,7 +40,7 @@ export const moveCheckoutOnto = (work: Checkout, onto: string, first: boolean) =
 export const runFollow = (
   w: Workflow,
   given: Run,
-  to: Pick<NonNullable<Run['base']>, 'branch' | 'sha'> & { pull: number | undefined },
+  to: Pick<NonNullable<Run['stackBase']>, 'branch' | 'sha'> & { pull: number | undefined },
   tip: string | undefined,
   graph: Graph
 ) =>
@@ -49,13 +49,13 @@ export const runFollow = (
     const tracker = yield* Tracker;
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;
     const run = (yield* store.get(given.id)) ?? given;
-    const base = run.base;
+    const base = run.stackBase;
     if (isRunDone(run) || !base) return;
-    const seen = tip ?? '';
+    const tipSha = tip ?? '';
     const landed = to.branch !== base.branch;
     const stuck = `#${base.pull} moved and`;
-    const unasked = base.from !== undefined && run.status === 'waiting' && !run.reason?.includes(stuck);
-    if (!landed && !unasked && base.sha === to.sha && (base.tip ?? '') === seen) return;
+    const unprompted = base.from !== undefined && run.status === 'waiting' && !run.reason?.includes(stuck);
+    if (!landed && !unprompted && base.sha === to.sha && (base.tip ?? '') === tipSha) return;
     const branch = formatRunBranch(w, run, [yield* tracker.issue(run.issue)])!;
     const work = yield* Effect.flatMap(Sandbox, s => s.checkout(to.branch, branch));
     const last = base.from ?? base.sha;
@@ -95,30 +95,30 @@ export const runFollow = (
         ).length
       : 0;
     const { from: _pending, tip: _tip, ...rest } = base;
-    const { reason, base: _base, ...kept } = run;
-    const asked = reason?.split(stuck)[0]!.trimEnd();
+    const { reason, stackBase: _stackBase, ...kept } = run;
+    const question = reason?.split(stuck)[0]!.trimEnd();
     const body =
       failed &&
       !landed &&
       run.status === 'waiting' &&
       `${stuck} ${branch} could not follow: ${failed.reason}. Rebase it by hand, or say what to do.`;
-    const said = [asked, body].filter(Boolean).join('\n\n');
+    const text = [question, body].filter(Boolean).join('\n\n');
     const next = landed
       ? to.pull !== undefined && { pull: to.pull, branch: to.branch, sha: to.sha }
       : {
           ...rest,
           sha: to.sha,
           ...(failed && from
-            ? { from, ...((!failed.moved || refused >= 3) && { tip: seen }) }
-            : !clean && seen && { tip: seen }),
+            ? { from, ...((!failed.moved || refused >= 3) && { tip: tipSha }) }
+            : !clean && tipSha && { tip: tipSha }),
         };
     yield* store.put(
       yield* writeStatus(
         w,
         {
           ...kept,
-          ...(said && { reason: said }),
-          ...(next && { base: next }),
+          ...(text && { reason: text }),
+          ...(next && { stackBase: next }),
           ...(landed && run.checkout && { checkout: { ...run.checkout, base: to.branch } }),
         },
         graph
@@ -169,7 +169,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
     const work = { ...made, head: pull.head };
     const onto = work.base;
     const from = yield* readGit(work.git, ['merge-base', pull.head, onto]);
-    const behind = step.follow !== 'none' && !run.base && from !== onto;
+    const behind = step.follow !== 'none' && !run.stackBase && from !== onto;
     const pending = checked && run.moved?.onto === onto ? run.moved : undefined;
     const renewed = waits && (run.blocked !== undefined || (run.graph ?? graph.sha) !== graph.sha);
     const { blocked: _blocked, moved: _moved, ...current } = { ...removeThreads(run), graph: graph.sha };
@@ -283,7 +283,7 @@ export const runAside = (
   w: Workflow,
   run: Run,
   graph: Graph,
-  said: string,
+  text: string,
   pull: NonNullable<Issue['pull']>,
   number: number
 ) =>
@@ -300,7 +300,7 @@ export const runAside = (
     const ask = (whole: boolean) =>
       [
         whole && [w.body, context(t)].join('\n\n'),
-        `A human said this on the pull request while it waits at ${step.name}:\n\n${said}`,
+        `A human said this on the pull request while it waits at ${step.name}:\n\n${text}`,
         'This checkout is the pull request head; anything you change here is thrown away.',
         comments
           ? 'Answer with a comment. When it asks for a change, or you find one is needed, also propose back with why.'
@@ -353,7 +353,7 @@ export const runAside = (
     if (!back || r.id === undefined) return { run: answered };
     const sessions = {
       ...run.sessions,
-      [to.name]: { id: r.id, home: r.home, harness, ...(kept?.seen && { seen: kept.seen }) },
+      [to.name]: { id: r.id, home: r.home, harness, ...(kept?.newsCursor && { newsCursor: kept.newsCursor }) },
     };
     return { run: { ...answered, sessions }, outcome: { kind: 'back', why: back.why } as const };
   }).pipe(Effect.scoped);
