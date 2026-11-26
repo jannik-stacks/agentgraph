@@ -400,7 +400,7 @@ await runLocked(dir, async () => {
     const [run] = await Effect.runPromise(
       Effect.flatMap(Store, store => store.list()).pipe(Effect.provide(fileStore(w.data)))
     );
-    expect(run).toMatchObject({ workflow: 'triage', status: 'running', by: 'cli' });
+    expect(run).toMatchObject({ workflow: 'triage', status: 'running', parent: 'cli' });
     await expect(w.run([], 1, { kind: 'dispatch', issue: 1, workflow: 'triage' })).rejects.toThrow(
       'a live run holds #1'
     );
@@ -452,7 +452,7 @@ await runLocked(dir, async () => {
     const [run] = await Effect.runPromise(
       Effect.flatMap(Store, store => store.list()).pipe(Effect.provide(fileStore(data)))
     );
-    expect(run).toMatchObject({ workflow: 'router', status: 'running', by: 'cli', said: [{ issue: 1 }] });
+    expect(run).toMatchObject({ workflow: 'router', status: 'running', parent: 'cli', replyTo: [{ issue: 1 }] });
     await w.run([[start('router'), reply({ kind: 'comment', body: 'Only tests.' })]], 1);
     const trace = readFileSync(join(data, run!.id, 'trace.jsonl'), 'utf8')
       .trim()
@@ -770,7 +770,14 @@ export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: 
         at: '1',
         step: 'implement',
         key: 's1',
-        event: { type: 'start', session: 's1', harness: 'custom', provider: 'original', model: 'm', home: '/tmp' },
+        sessionEvent: {
+          type: 'start',
+          session: 's1',
+          harness: 'custom',
+          provider: 'original',
+          model: 'm',
+          home: '/tmp',
+        },
       },
       { at: '2', step: 'implement', key: 's1', session: { resumed: false, ended: 'login', usd: 0 } },
       {

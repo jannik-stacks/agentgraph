@@ -132,7 +132,7 @@ describe('results', () => {
     put(
       'r1',
       'done',
-      [{ at: '1', step: 'code', event: { type: 'start', session: 's', model: 'm', home: '/h' } }],
+      [{ at: '1', step: 'code', sessionEvent: { type: 'start', session: 's', model: 'm', home: '/h' } }],
       [entry('2', 1), entry('3', 2, 'v0')]
     );
     put('r2', 'stopped', [], []);

@@ -312,11 +312,11 @@ export const makeBoxRunner = (
     })
   );
 
-const call = (url: string, init: RequestInit, seen: (fresh: boolean) => void) =>
+const call = (url: string, init: RequestInit, markFresh: (fresh: boolean) => void) =>
   Effect.tryPromise({
     try: async signal => {
       const response = await fetch(url, { signal, ...init });
-      seen(response.headers.has(freshHeader));
+      markFresh(response.headers.has(freshHeader));
       if (!response.ok) throw new Error(`${response.status} ${(await response.text()).trim().slice(-2000)}`);
       return response;
     },
@@ -328,7 +328,7 @@ export const boxRunner = (o: { url: string; data: string }): Layer.Layer<Runner>
     Effect.gen(function* () {
       const url = `${o.url}/${basename(work.dir)}`;
       let restarted = false;
-      const seen = (fresh: boolean) => void (restarted ||= fresh);
+      const markFresh = (fresh: boolean) => void (restarted ||= fresh);
       yield* Effect.addFinalizer(() => Effect.ignore(call(url, { method: 'DELETE' }, () => undefined)));
       return {
         op: (name, args, body) =>
@@ -336,7 +336,7 @@ export const boxRunner = (o: { url: string; data: string }): Layer.Layer<Runner>
             const response = yield* call(
               `${url}/${name}?${new URLSearchParams(args.map(arg => ['arg', arg]))}`,
               { method: 'POST', ...(body && { body: new Uint8Array(body) }) },
-              seen
+              markFresh
             );
             if (name === 'init') {
               const fresh = restarted;
@@ -355,7 +355,7 @@ export const boxRunner = (o: { url: string; data: string }): Layer.Layer<Runner>
               const response = yield* call(
                 `${url}/run?network=${network === 'proxy' ? (graph?.network ?? 'egress') : network}&id=${id}`,
                 { method: 'POST', body: JSON.stringify({ argv, secrets }) },
-                seen
+                markFresh
               );
               if (response.headers.has(freshHeader)) return yield* infra('the box restarted before the command ran');
               return Stream.fromReadableStream({

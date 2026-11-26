@@ -212,7 +212,7 @@ describe('coworker', () => {
     const where = world();
     const { specs, go } = during(where, bye, [greet, [start('a'), reply(push, pull)]]);
     const done = await go(flow);
-    expect(done).toMatchObject({ status: 'done', seen: later(1) });
+    expect(done).toMatchObject({ status: 'done', eventCursor: later(1) });
     expect(specs).toHaveLength(2);
     expect(specs[1]!.resume?.id).toBe('a');
     expect(specs[1]!.prompt).toContain('@ana: /agent say bye too');
@@ -224,7 +224,7 @@ describe('coworker', () => {
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
     const { specs, go } = during(where, bye, [asks, greet]);
     const done = await go({ ...flow, concurrency: 'queue' });
-    expect(done).toMatchObject({ status: 'done', answers: [{ asked: 'Hello or hi?', said: 'say bye too' }] });
+    expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
     expect(specs).toHaveLength(2);
     expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
   });
@@ -233,7 +233,7 @@ describe('coworker', () => {
     const where = world();
     const { specs, go } = during(where, bye, [greet], true);
     const done = await go({ ...flow, concurrency: 'cancel' });
-    expect(done).toMatchObject({ status: 'done', tries: 0, seen: later(1) });
+    expect(done).toMatchObject({ status: 'done', tries: 0, eventCursor: later(1) });
     expect(specs).toHaveLength(2);
     expect(specs[1]!.resume?.id).toBe('a');
     expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
@@ -465,7 +465,7 @@ describe('coworker', () => {
     const line = { id: 'r1', author: 'morgan', body: 'why hello?', at, path: 'hello.txt', line: 1 };
     say(where, { ...comment(8, 'morgan', true, 'why hello?', at), comment: line });
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
-    await run(runSteps(flow, { ...begun(), said: [{ issue: 7 }] }, small));
+    await run(runSteps(flow, { ...begun(), replyTo: [{ issue: 7 }] }, small));
     expect(specs[0]!.prompt).toContain('@morgan on hello.txt:1, id r1: why hello?');
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under, c.path])).toEqual([
@@ -488,8 +488,10 @@ describe('coworker', () => {
     say(where, { ...comment(8, 'morgan', true, line.body, at), comment: line });
     const { branch: _branch, ...unbranched } = flow;
     const { run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
-    const said = [{ issue: 8, under: 'r1' }];
-    const done = await run(runSteps(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } }));
+    const replyTo = [{ issue: 8, under: 'r1' }];
+    const done = await run(
+      runSteps(unbranched, { ...begun(), replyTo }, { ...small, workflows: { issue: unbranched } })
+    );
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([['Asked for.', 'r1']]);
@@ -505,8 +507,10 @@ describe('coworker', () => {
     say(where, { ...comment(8, 'morgan', true, answer.body, at), comment: answer });
     const { branch: _branch, ...unbranched } = flow;
     const { run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
-    const said = [{ issue: 8, under: 'r2' }];
-    const done = await run(runSteps(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } }));
+    const replyTo = [{ issue: 8, under: 'r2' }];
+    const done = await run(
+      runSteps(unbranched, { ...begun(), replyTo }, { ...small, workflows: { issue: unbranched } })
+    );
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([['Asked for.', 'r1']]);
@@ -534,8 +538,8 @@ describe('coworker', () => {
         return [again, done];
       })
     );
-    expect(again).toMatchObject({ status: 'waiting', said: [{ issue: 8 }] });
-    expect(done).toMatchObject({ status: 'done', said: [{ issue: 8 }] });
+    expect(again).toMatchObject({ status: 'waiting', replyTo: [{ issue: 8 }] });
+    expect(done).toMatchObject({ status: 'done', replyTo: [{ issue: 8 }] });
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body.split('\n')[0], c.under, c.path])).toEqual([
       ['@morgan Hello or hi?', undefined, undefined],

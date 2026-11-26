@@ -44,7 +44,7 @@ const readIssueScan = (
       poll?.cursor ??
       (all.length
         ? new Date(
-            Date.parse(all.flatMap(r => [r.started, r.seen ?? r.started]).toSorted()[0]!) - debounce
+            Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - debounce
           ).toISOString()
         : '');
     const boards = isBoardGraph(graph);
@@ -99,16 +99,17 @@ export const scanIssuesAndRunningRuns = (
   Effect.gen(function* () {
     const tracker = yield* Tracker;
     const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, debounce, fork);
-    const runs = all.filter(r => !isRunDone(r) || r.owed);
+    const runs = all.filter(r => !isRunDone(r) || r.pendingChecks);
     const from = pickNewest(...all.map(r => r.started));
     const open = listed.filter(t => !t.pull && isInScope(graph, t));
-    const said = from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from) - debounce);
-    const asked = said.filter(m => m.trusted && getAgentRequest(m) !== undefined).map(m => m.issue);
+    const recent =
+      from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from) - debounce);
+    const requested = recent.filter(m => m.trusted && getAgentRequest(m) !== undefined).map(m => m.issue);
     const ended = Object.values(graph.workflows)
       .filter(w => w.on.feedback)
       .flatMap(w => findSettledRuns(graph, w, all));
     const issues = [
-      ...new Set([...runs.map(r => r.issue), ...ended.map(r => r.issue), ...asked, ...open.map(t => t.number)]),
+      ...new Set([...runs.map(r => r.issue), ...ended.map(r => r.issue), ...requested, ...open.map(t => t.number)]),
     ];
     const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n, meta)), {
       concurrency: graph.limits.parallel,
@@ -126,7 +127,7 @@ export const scanIssuesAndRunningRuns = (
     const cleanBranch = (branch: string, using: Run[]) =>
       Effect.gen(function* () {
         const current = yield* Effect.flatMap(Store, s => s.list());
-        if (current.filter(uses(branch)).some(r => !isRunDone(r) || r.owed)) return;
+        if (current.filter(uses(branch)).some(r => !isRunDone(r) || r.pendingChecks)) return;
         const isLanded = (t: Issue) => t.state === 'merged' && t.pull?.branch === branch;
         const pull = (
           fetched.find(isLanded) ??

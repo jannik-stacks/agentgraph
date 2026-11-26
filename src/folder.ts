@@ -105,10 +105,10 @@ const reads = (texts: string[], name: string) =>
   texts.some(text => new RegExp(`AGENTGRAPH_DIR[^\\n]*['"\`/]${name.replace(/\W/g, '\\$&')}['"\`/]`).test(text));
 
 const unknownKinds = (body: string, say: (message: string) => void) => {
-  const seen = new Set<string>();
+  const known = new Set<string>();
   for (const [, name] of body.matchAll(/"kind":\s*"([\w-]+)"/g)) {
-    if (seen.has(name!) || Schema.is(ProposalKind)(name)) continue;
-    seen.add(name!);
+    if (known.has(name!) || Schema.is(ProposalKind)(name)) continue;
+    known.add(name!);
     say(`names the proposal kind ${name}, which the engine does not have`);
   }
 };

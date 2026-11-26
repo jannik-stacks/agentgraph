@@ -107,7 +107,7 @@ it('finds who waits on people within each instance, so a run in one never hides 
     live: {
       value: [listed('live', { id: 'router-3', issue: 3, status: 'waiting', waiting: { on: 'run', id: 'triage-3' } })],
     },
-    bench: { value: [listed('bench', { id: 'triage-3', issue: 3, status: 'running', by: 'router-3' })] },
+    bench: { value: [listed('bench', { id: 'triage-3', issue: 3, status: 'running', parent: 'router-3' })] },
   });
   expect({
     count: page.includes('1 needs you'),

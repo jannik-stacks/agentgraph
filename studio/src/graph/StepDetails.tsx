@@ -33,7 +33,10 @@ type PromptLine = Extract<Trace, { prompt: unknown }>;
 const findCheckSource = (name: string, lines: TimelineLine[]) => {
   const prompt = lines.findLast((l): l is PromptLine => 'prompt' in l && l.prompt.check === name);
   if (!prompt) return lines.findLast(l => 'check' in l && l.check.check === name);
-  return lines.findLast(l => 'event' in l && l.event.type === 'end' && 'key' in l && l.key === prompt.key) ?? prompt;
+  return (
+    lines.findLast(l => 'sessionEvent' in l && l.sessionEvent.type === 'end' && 'key' in l && l.key === prompt.key) ??
+    prompt
+  );
 };
 
 const formatCheckTime = (ms: number) =>

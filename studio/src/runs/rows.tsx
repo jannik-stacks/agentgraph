@@ -97,7 +97,7 @@ const readJudgeSessions = (text: string): Row[] | undefined => {
       .trim()
       .split('\n')
       .map(l => Schema.decodeUnknownSync(Schema.fromJsonString(Trace))(l));
-    if (!lines.every(l => 'prompt' in l || 'event' in l || 'session' in l)) return;
+    if (!lines.every(l => 'prompt' in l || 'sessionEvent' in l || 'session' in l)) return;
     return splitTraceIntoVisitedSteps(lines).flatMap(v =>
       v.parts.map(part => ('events' in part ? sessionRow(part, false, false) : lineRow(part)))
     );
@@ -134,7 +134,7 @@ const From = ({ children }: { children: ReactNode }) => (
   <div className="font-sans text-[10px] text-zinc-500">{children}</div>
 );
 
-type Event = TraceLineWithKey<'event'>['event'];
+type Event = TraceLineWithKey<'sessionEvent'>['sessionEvent'];
 
 const kindName = (kind: string) => (kind === 'pull_request' ? 'pull' : kind);
 
@@ -166,8 +166,8 @@ const tips = {
     check: 'A check the engine ran on the try. A failing check that blocks sends the try back.',
     saved:
       "The engine saved the run's state to its run.json: the fields that changed, like step, status, tries or cost.",
-    spoken: 'What a person said that started this run, from a comment or the command line.',
-    told: 'A message the router passed on to this run. The run reads it on its next look.',
+    event:
+      'An event the run received: a comment, review or label, a command line request, or a message from another run.',
   },
   proposal: {
     comment: 'A comment agentgraph posted, under the thread a human last spoke in.',
@@ -265,14 +265,13 @@ const lines: {
   [
     K in
       | 'prompt'
-      | 'event'
+      | 'sessionEvent'
       | 'session'
       | 'check'
       | 'applied'
       | 'outcome'
       | 'saved'
-      | 'spoken'
-      | 'told'
+      | 'event'
       | 'setup'
       | 'cache'
       | 'env'
@@ -295,7 +294,7 @@ const lines: {
       </div>
     ),
   }),
-  event: ({ event }) => (events[event.type] as (e: Event) => Row)(event),
+  sessionEvent: ({ sessionEvent: e }) => (events[e.type] as (e: Event) => Row)(e),
   session: ({ session: s }) => ({
     summary: muted(`session ${s.id ?? ''} ended ${s.ended}, ${usd(s)}${used(s.used)}`),
   }),
@@ -365,23 +364,17 @@ const lines: {
       </>
     ),
   }),
-  spoken: ({ spoken: s }) => ({
+  event: ({ event: e }) => ({
     summary: (
       <>
-        <Pill of="line" kind="spoken" /> {muted(`${s.actor}: ${short(s.comment?.body ?? s.kind, 120)}`)}
+        <Pill of="line" kind="event" />{' '}
+        {muted(`${e.source === 'run' ? 'from ' : ''}${e.actor}: ${short(e.comment?.body ?? e.kind, 120)}`)}
       </>
     ),
   }),
   setup: ({ setup: s }) => ({ summary: muted(`setup exited ${s.exit} in ${s.ms} ms${used(s.used)}`) }),
   cache: ({ cache: c }) => ({ summary: muted(`cache, ${c.files} files`) }),
   env: ({ env: e }) => ({ summary: muted(`env ${e.mode} ${e.key}${e.match ? '' : ', inputs changed'}`) }),
-  told: ({ told: t }) => ({
-    summary: (
-      <>
-        <Pill of="line" kind="told" /> {muted(`from ${t.by}: ${short(t.text, 120)}`)}
-      </>
-    ),
-  }),
 };
 
 const lineRow = (line: TimelineLine, by = 'agentgraph'): Row => {
@@ -399,13 +392,15 @@ const sessionRow = (
 ): Row => {
   const spec = prompt?.prompt;
   const aside = prompt?.aside;
-  const heard =
+  const commentUrl =
     repo && aside?.issue !== undefined && aside.comment !== undefined
       ? `https://github.com/${repo}/issues/${aside.issue}#${aside.review ? 'discussion_r' : 'issuecomment-'}${aside.comment}`
       : undefined;
-  const started = events.find((e): e is typeof e & { event: { type: 'start' } } => e.event.type === 'start')?.event;
+  const started = events.find(
+    (e): e is typeof e & { sessionEvent: { type: 'start' } } => e.sessionEvent.type === 'start'
+  )?.sessionEvent;
   const id = end?.session.id ?? spec?.resume?.id ?? started?.session;
-  const usage = events.flatMap(e => (e.event.type === 'usage' ? [e.event] : []));
+  const usage = events.flatMap(e => (e.sessionEvent.type === 'usage' ? [e.sessionEvent] : []));
   const first = (prompt ?? events[0])?.at;
   const how =
     end &&
@@ -419,14 +414,14 @@ const sessionRow = (
       <span className="flex min-w-0 items-baseline gap-x-2">
         <Pill of="line" kind={aside || end?.session.aside ? 'aside' : 'session'} />
         {spec && <span className="font-medium">{spec.agent}</span>}
-        {heard && <Url url={heard} text="the comment" />}
+        {commentUrl && <Url url={commentUrl} text="the comment" />}
         {started && muted([started.harness, started.provider, started.model].filter(Boolean).join(', '))}
         {spec?.check && muted(`judges ${spec.check}`)}
         {prompt?.item && muted(`on ${short(prompt.item, 60)}`)}
         {id && muted(id)}
         {(spec?.resume || end?.session.resumed) && muted('resumed')}
         {end?.session.dropped && muted(`resume dropped: ${short(end.session.dropped, 80)}`)}
-        {events.length > 0 && muted(`${events.filter(e => e.event.type === 'tool').length} tool calls`)}
+        {events.length > 0 && muted(`${events.filter(e => e.sessionEvent.type === 'tool').length} tool calls`)}
         {usage.length > 0 &&
           muted(
             `${tokens(usage.reduce((n, u) => n + u.input, 0))} in, ${tokens(usage.reduce((n, u) => n + u.output, 0))} out`
@@ -448,9 +443,9 @@ const sessionRow = (
 };
 
 export const statusTip = (
-  run: Pick<RunRecord, 'said' | 'issue' | 'status' | 'step' | 'tries' | 'reason' | 'waiting'>
+  run: Pick<RunRecord, 'replyTo' | 'issue' | 'status' | 'step' | 'tries' | 'reason' | 'waiting'>
 ) => {
-  const at = `issue #${run.said?.[0]?.issue ?? run.issue}`;
+  const at = `issue #${run.replyTo?.[0]?.issue ?? run.issue}`;
   if (run.status === 'running') return `Working on ${run.step}, try ${run.tries + 1}.`;
   if (run.status === 'done') return 'Finished every step.';
   if (run.status === 'stopped') return `Ended early${run.reason ? `: ${run.reason}` : ''}.`;

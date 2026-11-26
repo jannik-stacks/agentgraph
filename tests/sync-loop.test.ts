@@ -113,7 +113,7 @@ describe('syncIssue', () => {
     await run(syncIssue(hold, 7));
     await run(syncIssue(hold, 7));
     const [saved] = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
-    expect([saved!.status, saved!.unshown, findStatus(where.tracker, 7)]).toEqual([
+    expect([saved!.status, saved!.statusUnsynced, findStatus(where.tracker, 7)]).toEqual([
       'waiting',
       undefined,
       'needs-answer',
@@ -180,7 +180,7 @@ describe('syncIssue', () => {
     where.human('/agent hello', said);
     expect(await run(syncIssue(small, undefined, false, issueDebounceMs))).toEqual([]);
     const [done] = await run(syncIssue(small));
-    expect(done!.seen).toBe(said);
+    expect(done!.eventCursor).toBe(said);
     expect(await run(syncIssue(small))).toEqual([]);
     expect(specs).toHaveLength(1);
   });
@@ -229,7 +229,7 @@ describe('syncIssue', () => {
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([
       ['Both asked for.', 'r2'],
     ]);
-    expect(answered!.said).toEqual([{ issue: 8 }]);
+    expect(answered!.replyTo).toEqual([{ issue: 8 }]);
   });
 
   it('replies to a plain comment on a thread with a finished run, not to one for someone else or on another thread', async () => {
@@ -251,7 +251,9 @@ describe('syncIssue', () => {
     expect(await run(syncIssue(twice))).toEqual([]);
     where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
     const touched = await run(syncIssue(twice));
-    expect(touched.map(r => [r.id, r.status, r.said])).toEqual([['issue-7-20261016000005000', 'done', [{ issue: 7 }]]]);
+    expect(touched.map(r => [r.id, r.status, r.replyTo])).toEqual([
+      ['issue-7-20261016000005000', 'done', [{ issue: 7 }]],
+    ]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('@morgan: /agent where is the PR?');
     expect(specs[0]!.prompt).toContain('When it does not ask for work, answer it with comment proposals only');
@@ -288,7 +290,7 @@ describe('syncIssue', () => {
 
   it('restarts a finished run at the step a command names, keeping its answers', async () => {
     const where = world();
-    const answers = [{ asked: 'Hello or hi?', said: 'hello' }];
+    const answers = [{ question: 'Hello or hi?', answer: 'hello' }];
     const { specs, run } = services(where, [[start('i'), reply({ kind: 'ask', question: 'Which file?' })]]);
     await run(Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'stopped', answers })));
     where.human('/agent:restart:implement', '2026-10-16T00:01:00.000Z');
@@ -313,7 +315,7 @@ describe('syncIssue', () => {
 
   it('restarts a waiting run from the first step: the old run stops and a new one begins', async () => {
     const where = world();
-    const answers = [{ asked: 'Hello or hi?', said: 'hello' }];
+    const answers = [{ question: 'Hello or hi?', answer: 'hello' }];
     const { run } = services(where, [[start('t'), reply({ kind: 'ask', question: 'Which file?' })]]);
     await run(
       Effect.flatMap(Store, s =>
@@ -705,7 +707,11 @@ describe('scanIssuesAndRunningRuns', () => {
       );
     const at = '2026-10-16T00:00:00.000Z';
     const parked = (issue: number, status: Run['status']): Run => {
-      const { unshown: _unshown, ...shown } = begin(small.workflows.issue!, { id: `run-${issue}`, issue, started: at });
+      const { statusUnsynced: _statusUnsynced, ...shown } = begin(small.workflows.issue!, {
+        id: `run-${issue}`,
+        issue,
+        started: at,
+      });
       return { ...shown, status };
     };
     const answer = '2026-10-16T00:00:05.000Z';

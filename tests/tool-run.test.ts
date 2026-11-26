@@ -101,7 +101,7 @@ export default makePlugin({ name: 'search', tools: { issues: search, private: se
     expect(specs[0]!.tools).toEqual([]);
     expect(specs[0]!.mcp!.tools).toEqual(['issues']);
     const trace = readTrace(where.data, 'tool-run');
-    const calls = trace.flatMap(line => ('event' in line && line.event.type === 'tool' ? [line] : []));
+    const calls = trace.flatMap(line => ('sessionEvent' in line && line.sessionEvent.type === 'tool' ? [line] : []));
     expect(calls).toEqual([
       expect.objectContaining({
         at: expect.any(String),

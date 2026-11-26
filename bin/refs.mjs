@@ -201,8 +201,8 @@ const userFacing = () => {
       file,
       [...read(file).matchAll(/\bAGENTGRAPH_[A-Z0-9_]+\b/g)].map(m => m[0])
     );
-  const seen = new Set();
-  return items.filter(i => !seen.has(`${i.what} ${i.name}`) && seen.add(`${i.what} ${i.name}`));
+  const visited = new Set();
+  return items.filter(i => !visited.has(`${i.what} ${i.name}`) && visited.add(`${i.what} ${i.name}`));
 };
 
 const findCodeLines = page => {

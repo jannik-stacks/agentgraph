@@ -43,7 +43,7 @@ it('serves each named instance under its own name, with no run crossing over', a
   );
   writeFileSync(
     join(live!.data, 'run-live', 'trace.jsonl'),
-    `${JSON.stringify({ at, step: 'implement', told: { text: 'go', by: 'me' } })}\n`
+    `${JSON.stringify({ at, step: 'implement', event: { id: 'go', issue: 1, kind: 'comment', actor: 'me', bot: false, trusted: true, at, source: 'run' } })}\n`
   );
   vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['live', 'bench'] }));
   vi.stubEnv('AGI_STUDIO_DIR', undefined);

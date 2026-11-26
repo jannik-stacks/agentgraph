@@ -152,7 +152,7 @@ describe('a base that moved', () => {
     expect(git(where.origin, 'rev-parse', 'agentgraph/7~1')).toBe(git(where.origin, 'rev-parse', 'main'));
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello upstream');
     const runs = await run(Effect.flatMap(Store, s => s.list()));
-    expect(runs.map(r => [r.workflow, r.step, r.status, r.by]).toSorted()).toEqual([
+    expect(runs.map(r => [r.workflow, r.step, r.status, r.parent]).toSorted()).toEqual([
       ['conflict', 'resolve', 'done', 'run-7'],
       ['issue', 'merge', 'waiting', undefined],
     ]);
@@ -566,7 +566,7 @@ describe('runStepChecks', () => {
       git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir },
       news: join(where.root, 'news', 'news.md'),
       proposals: [],
-      answers: [{ asked: 'Keep the old regex?', said: 'yes, the old regex stays' }],
+      answers: [{ question: 'Keep the old regex?', answer: 'yes, the old regex stays' }],
     };
     const layer = Layer.mergeAll(fileStore(where.data), hostSandbox(where.origin), judges);
     await Effect.runPromise(runStepChecks(step, left, small).pipe(Effect.provide(layer)));
@@ -660,7 +660,7 @@ describe('runStepChecks', () => {
     await Effect.runPromise(runStepChecks(step, moved, small).pipe(Effect.provide(layer)));
     expect(judgedItems).toEqual(['b']);
     judgedItems.length = 0;
-    const answered = { ...moved, answers: [{ asked: 'Is a fine?', said: 'Not any more.' }] };
+    const answered = { ...moved, answers: [{ question: 'Is a fine?', answer: 'Not any more.' }] };
     await Effect.runPromise(runStepChecks(step, answered, small).pipe(Effect.provide(layer)));
     expect(judgedItems.sort()).toEqual(['a', 'b']);
   });

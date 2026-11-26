@@ -23,9 +23,9 @@ const ResultChart = ({
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const seen = new ResizeObserver(([e]) => setWidth(Math.floor(e!.contentRect.width)));
-    seen.observe(el);
-    return () => seen.disconnect();
+    const observer = new ResizeObserver(([e]) => setWidth(Math.floor(e!.contentRect.width)));
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
   const measure = fields.find(f => `${f.check} ${f.field}` === x);
   const along = x === 'time' || x === 'order' || x === 'iteration';

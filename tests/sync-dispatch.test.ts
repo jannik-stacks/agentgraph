@@ -91,7 +91,7 @@ describe('syncIssue', () => {
     );
     expect(during).toBe('running');
     expect(done.status).toBe('stopped');
-    const cli = readTrace(where.data, 'run-7').filter(t => 'spoken' in t && t.spoken.source === 'cli');
+    const cli = readTrace(where.data, 'run-7').filter(t => 'event' in t && t.event.source === 'cli');
     expect(cli).toHaveLength(source === 'cli' ? 1 : 0);
   });
 
@@ -129,7 +129,7 @@ describe('syncIssue', () => {
           at,
           step: 'implement',
           meta: { engine: { origin: caller }, tune: { candidate: 'next' } },
-          spoken: {
+          event: {
             id: 'said',
             bot: false,
             source: 'cli',
@@ -327,13 +327,12 @@ describe('syncIssue', () => {
     await run(Effect.flatMap(Store, s => s.put(before)));
     await run(runSteps(router, begin(router, { id: 'router-7', issue: 7, started: fresh().started }), kit));
     await run(settleLongAgo('router-7'));
-    expect(readTrace(where.data, 'run-7').flatMap(t => ('told' in t ? [t.told] : []))).toEqual([
-      { text, by: 'router-7' },
-    ]);
-    expect(readTrace(where.data, id).filter(t => 'told' in t)).toEqual([]);
+    const tells = (run: string) => readTrace(where.data, run).filter(t => 'event' in t && t.event.source === 'run');
+    expect(tells('run-7')).toMatchObject([{ event: { actor: 'router-7', comment: { body: text } } }]);
+    expect(tells(id)).toEqual([]);
     const resumed = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which page?' })]]);
     await resumed.run(syncIssue(kit, 7));
-    expect(await run(Effect.flatMap(Store, s => s.get(id)))).toEqual({ ...before, unshown: undefined });
+    expect(await run(Effect.flatMap(Store, s => s.get(id)))).toEqual({ ...before, statusUnsynced: undefined });
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
       step: 'implement',
       status: 'waiting',
@@ -403,7 +402,7 @@ describe('syncIssue', () => {
       Effect.gen(function* () {
         const asked = yield* runSteps(
           flow,
-          { ...begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), said: [{ issue: 7 }] },
+          { ...begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), replyTo: [{ issue: 7 }] },
           small
         );
         const done = yield* driveStored(flow, transition(flow, asked, { kind: 'answer', text: 'Just answer' }), small);
@@ -475,9 +474,7 @@ describe('syncIssue', () => {
       }).pipe(Effect.provide(Layer.mergeAll(base, session)))
     );
     expect(final?.status).toBe('stopped');
-    const spoken = readTrace(where.data, 'run-7').flatMap(t =>
-      'spoken' in t && t.spoken.issue === 8 ? [t.spoken] : []
-    );
+    const spoken = readTrace(where.data, 'run-7').flatMap(t => ('event' in t && t.event.issue === 8 ? [t.event] : []));
     expect(spoken.filter(m => m.source === 'cli')).toHaveLength(1);
     expect(spoken.map(m => [m.actor, m.comment?.body])).toContainEqual(['morgan', '/agent why?']);
   });

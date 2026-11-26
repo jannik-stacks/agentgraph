@@ -1,6 +1,7 @@
 import { Effect, Schema, Stream } from 'effect';
-import { type Comment, type Issue, type Event, type Heard, heardKinds, parseAgentRequest } from '../event.ts';
-import { type EventHook, HeardResult } from '../plugin.ts';
+import { type Comment, type Issue, type Event, Move, parseAgentRequest } from '../event.ts';
+import type { EventHook } from '../plugin.ts';
+import { OptionalText } from '../proposal.ts';
 import { type Prices, getListPriceUsd, readPrices, readPricesPath } from '../prices.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
@@ -11,7 +12,8 @@ import {
   isQuiet,
   getEventOutcome,
   getAgentRequest,
-  getHeard,
+  pickEventMove,
+  isMoveKind,
   mergeOutcomes,
   pickCommandTarget,
 } from '../workflow.ts';
@@ -73,20 +75,20 @@ export const readIssueWithPull = (
     const pull = issue.pull
       ? undefined
       : w.branch === undefined
-        ? (run.said?.find(s => s.issue !== run.issue)?.issue ??
+        ? (run.replyTo?.find(s => s.issue !== run.issue)?.issue ??
           (w.on.feedback ? yield* readWorkedPull(graph, issue) : undefined))
         : yield* Effect.map(
             tracker.issues(isRunDone(run) ? {} : { state: 'open' }),
             issues => findBranchPull(issues, formatRunBranch(w, run, issues))?.number
           );
-    const spoken = (yield* Stream.runCollect((yield* Store).read(run.id))).flatMap(t =>
-      'spoken' in t && t.spoken.source === 'cli' ? [t.spoken] : []
+    const typed = (yield* Stream.runCollect((yield* Store).read(run.id))).flatMap(t =>
+      'event' in t && t.event.source === 'cli' ? [t.event] : []
     );
     const review = pull !== undefined ? yield* tracker.issue(pull) : undefined;
     return {
-      issue: { ...issue, events: [...issue.events, ...spoken.filter(m => m.issue !== review?.number)] },
+      issue: { ...issue, events: [...issue.events, ...typed.filter(m => m.issue !== review?.number)] },
       ...(review && {
-        pull: { ...review, events: [...review.events, ...spoken.filter(m => m.issue === review.number)] },
+        pull: { ...review, events: [...review.events, ...typed.filter(m => m.issue === review.number)] },
       }),
     };
   });
@@ -111,12 +113,12 @@ export const writeReceivedEvents = (run: Pick<Run, 'id' | 'step'>, events: reado
   Effect.gen(function* () {
     const store = yield* Store;
     const lines = yield* Stream.runCollect(store.read(run.id));
-    const known = new Set(lines.flatMap(t => ('spoken' in t ? [getEventKey(t.spoken)] : [])));
+    const known = new Set(lines.flatMap(t => ('event' in t ? [getEventKey(t.event)] : [])));
     const received = new Map(events.filter(m => m.source !== 'cli').map(m => [getEventKey(m), m]));
     const at = new Date().toISOString();
     const added: Trace[] = [
       ...(lines.some(t => 'inputs' in t) ? [] : [{ at, step: run.step, inputs: { since: since ?? at } }]),
-      ...[...received].flatMap(([key, spoken]) => (known.has(key) ? [] : [{ at, step: run.step, spoken }])),
+      ...[...received].flatMap(([key, event]) => (known.has(key) ? [] : [{ at, step: run.step, event }])),
     ];
     if (added.length) yield* store.trace(run.id, ...added);
   });
@@ -151,24 +153,17 @@ export const makeCommentEvent = (
   },
 });
 
-export const getTellEvents = (run: Run, lines: readonly Trace[]) =>
-  lines.flatMap((t): Event[] =>
-    'told' in t
-      ? [makeCommentEvent({ id: `told-${t.at}`, issue: run.issue, actor: t.told.by, at: t.at }, t.told.text)]
-      : []
-  );
-
 export const readContinuedRun = (run: Run, events: Event[]) =>
   Effect.gen(function* () {
     if (!events.some(event => event.source === 'cli')) return run;
     const lines = yield* Stream.runCollect((yield* Store).read(run.id));
     const accepted = lines
       .flatMap(line =>
-        'spoken' in line &&
+        'event' in line &&
         line.meta &&
-        line.spoken.source === 'cli' &&
-        events.some(event => event.source === 'cli' && event.id === line.spoken.id)
-          ? [{ meta: line.meta, at: line.spoken.at }]
+        line.event.source === 'cli' &&
+        events.some(event => event.source === 'cli' && event.id === line.event.id)
+          ? [{ meta: line.meta, at: line.event.at }]
           : []
       )
       .toSorted((a, b) => a.at.localeCompare(b.at))
@@ -207,24 +202,24 @@ export const readHooks = (graph: Graph) =>
     }));
   });
 
-export const readHeard = (graph: Graph, w: Workflow, run: Run, events: readonly Event[]) =>
+export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: readonly Event[]) =>
   Effect.gen(function* () {
-    const hooked = new Map<string, Heard>();
-    const asked = events
+    const hooked = new Map<string, Move>();
+    const hookable = events
       .filter(
         m =>
           m.trusted &&
           !m.bot &&
-          heardKinds.some(kind => kind === m.kind) &&
+          isMoveKind(m.kind) &&
           getAgentRequest(m)?.command === undefined &&
           isDeliveredTo(graph, w.name, m)
       )
       .toSorted((a, b) => a.at.localeCompare(b.at));
-    if (run.waiting?.on === 'limits' || asked.length === 0) return { hooked };
+    if (run.waiting?.on === 'limits' || hookable.length === 0) return { hooked };
     const hooks = (yield* readHooks(graph)).filter(hook => hook.event);
     if (hooks.length === 0) return { hooked };
     const store = yield* Store;
-    const lines = (yield* Stream.runCollect(store.read(run.id))).flatMap(t => ('heard' in t ? [t.heard] : []));
+    const lines = (yield* Stream.runCollect(store.read(run.id))).flatMap(t => ('hook' in t ? [t.hook] : []));
     const pricesPath = yield* readPricesPath.pipe(Effect.orDie);
     let prices: Prices | undefined;
     const priceUsd: Parameters<EventHook>[1]['priceUsd'] = (model, tokens) =>
@@ -236,30 +231,44 @@ export const readHeard = (graph: Graph, w: Workflow, run: Run, events: readonly 
         ...tokens,
       });
     let issue: Issue | undefined;
-    for (const m of asked) {
-      let last: Heard | undefined;
+    for (const m of hookable) {
+      let last: Move | undefined;
       for (const hook of hooks) {
         const line =
           lines.find(l => l.event === m.id && l.plugin === hook.plugin) ??
           (yield* Effect.gen(function* () {
             const { number, labels, author } = (issue ??= yield* (yield* Tracker).issue(run.issue));
-            const does = getHeard(w, run, m, last);
-            const said = yield* Effect.tryPromise(async signal =>
+            const move = pickEventMove(w, run, m, last);
+            const result = yield* Effect.tryPromise(async signal =>
               hook.event!(
                 {
                   event: m,
                   issue: { number, labels, author },
                   run: { id: run.id, workflow: run.workflow, step: run.step, status: run.status },
-                  ...(does && { does }),
+                  ...(move && { move }),
                 },
                 { ...hook.context, signal, priceUsd }
               )
             ).pipe(
               Effect.timeout('30 seconds'),
-              Effect.flatMap(Schema.decodeUnknownEffect(HeardResult, { onExcessProperty: 'error' }))
+              Effect.flatMap(
+                Schema.decodeUnknownEffect(
+                  Schema.UndefinedOr(
+                    Schema.Union([
+                      Move,
+                      Schema.Struct({ move: Move, why: OptionalText, usd: Schema.optionalKey(Schema.Finite) }),
+                    ])
+                  ),
+                  { onExcessProperty: 'error' }
+                )
+              )
             );
-            const line = { event: m.id, plugin: hook.plugin, ...(typeof said === 'string' ? { does: said } : said) };
-            yield* store.trace(run.id, { at: new Date().toISOString(), step: run.step, heard: line });
+            const line = {
+              event: m.id,
+              plugin: hook.plugin,
+              ...(typeof result === 'string' ? { move: result } : result),
+            };
+            yield* store.trace(run.id, { at: new Date().toISOString(), step: run.step, hook: line });
             return line;
           }).pipe(
             Effect.catch(cause =>
@@ -267,7 +276,7 @@ export const readHeard = (graph: Graph, w: Workflow, run: Run, events: readonly 
             )
           ));
         if (!line) return { hooked, held: m.at };
-        if (line.does && getHeard(w, run, m, line.does) === line.does) last = line.does;
+        if (line.move && pickEventMove(w, run, m, line.move) === line.move) last = line.move;
       }
       if (last) hooked.set(m.id, last);
     }
@@ -278,13 +287,15 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
   Effect.gen(function* () {
     if (isQuiet(w)) return undefined;
     const router = findRouter(graph)?.name;
-    const tells = getTellEvents(run, yield* Stream.runCollect((yield* Store).read(run.id)));
+    const tells = (yield* Stream.runCollect((yield* Store).read(run.id))).flatMap(t =>
+      'event' in t && t.event.source === 'run' ? [t.event] : []
+    );
     const runs = yield* Effect.flatMap(Store, s => s.list({ issue: run.issue }));
-    const since = run.seen ?? run.started;
+    const since = run.eventCursor ?? run.started;
     const events = getEvents(t).filter(m => m.at > since);
-    const { hooked, held } = yield* readHeard(graph, w, run, events);
+    const { hooked, held } = yield* readHookMoves(graph, w, run, events);
     const fresh = [...events, ...tells.filter(m => m.at > since)];
-    const said = fresh.flatMap(m => {
+    const taken = fresh.flatMap(m => {
       const delivered = { ...m, issue: run.issue };
       const o =
         tells.includes(m) || !isRouted(graph, w, m)
@@ -299,8 +310,8 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
           : undefined;
       return o && (o.kind === 'stop' || held === undefined || m.at < held) ? [{ o, at: m.at, event: m }] : [];
     });
-    const outcome = mergeOutcomes(said.map(s => s.o));
-    return outcome && { outcome, at: pickNewest(...said.map(s => s.at))!, events: said.map(s => s.event) };
+    const outcome = mergeOutcomes(taken.map(s => s.o));
+    return outcome && { outcome, at: pickNewest(...taken.map(s => s.at))!, events: taken.map(s => s.event) };
   });
 
 export const isRetro = (graph: Graph, r: Pick<Run, 'workflow'>) => !!graph.workflows[r.workflow]?.on.feedback;

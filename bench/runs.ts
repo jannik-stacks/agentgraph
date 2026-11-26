@@ -137,7 +137,7 @@ export const readRunUsage = (data: string, id: string) => {
   const opened: Record<string, number> = {};
   const times: number[] = [];
   for (const t of traces) {
-    const e = 'event' in t ? t.event : undefined;
+    const e = 'sessionEvent' in t ? t.sessionEvent : undefined;
     const key = String('key' in t ? t.key : undefined);
     if ('setup' in t) split.setup += t.setup.ms;
     if (e?.type === 'tool') split.tools += e.ms ?? 0;
