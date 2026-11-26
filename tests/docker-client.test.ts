@@ -935,7 +935,7 @@ describe('disk lifecycle', () => {
   it('layers overlays over the sandbox setup copy where it made a dependency dir and empty volumes elsewhere', async () => {
     await faked({ 'volume inspect': '/lower\\n/u0\\n' }, async log => {
       const sharedMounts = await createSharedMounts(
-        { image: 'img', outputs: ['node_modules', 'dist'], lower: 'agentgraph-lower-k' },
+        { image: 'img', outputs: ['node_modules', 'dist'], key: 'k' },
         'own',
         tmp('work'),
         ['node_modules', 'packages/a/node_modules']
@@ -963,12 +963,7 @@ describe('disk lifecycle', () => {
       { 'volume inspect': '/lower\\n/u0\\n', 'run*/lower/.agentgraph-env/data/0*-L': "'; exit 1; '" },
       async log => {
         await expect(
-          createSharedMounts(
-            { image: 'img', outputs: ['node_modules'], lower: 'agentgraph-lower-k' },
-            'link',
-            tmp('work'),
-            []
-          )
+          createSharedMounts({ image: 'img', outputs: ['node_modules'], key: 'k' }, 'link', tmp('work'), [])
         ).rejects.toThrow();
         expect(log()).not.toContain('agentgraph-env/data/0,upperdir');
         expect(log()).toContain('volume rm -f agentgraph-layer-link-0');

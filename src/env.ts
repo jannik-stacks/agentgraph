@@ -12,7 +12,6 @@ type SandboxSetup = {
   image: string;
   outputs: string[];
   complete: boolean;
-  lower?: string;
   key: string;
   mode: 'deps' | 'tree';
   inputs: string;
@@ -216,14 +215,13 @@ const parseSetupLabels = (tag: string, l: typeof SetupLabels.Type): SandboxSetup
   image: tag,
   outputs: l['agentgraph.outputs'],
   complete: l['agentgraph.complete'] === 'true',
-  lower: makeSetupVolumeName(l['agentgraph.env']),
   key: l['agentgraph.env'],
   mode: l['agentgraph.mode'],
   inputs: l['agentgraph.inputs'],
   layered: l['agentgraph.layered'] === 'true',
 });
 
-const building = new Map<string, Promise<SandboxSetup | 'setup' | undefined>>();
+const building = new Map<string, Promise<SandboxSetup | undefined>>();
 
 export const envVersion = 7;
 
@@ -263,11 +261,10 @@ export const readSandboxSetup = async (
   };
   if (!existsSync(wide)) {
     const env = await one('deps');
-    if (env && env !== 'setup') return { cache, env };
+    if (env) return { cache, env };
     writeTimestampFile(wide);
   }
-  const env = await one('tree');
-  return { cache, env: env === 'setup' ? undefined : env };
+  return { cache, env: await one('tree') };
 };
 
 const createCacheVolume = (name: string) =>
@@ -285,7 +282,7 @@ const createSandboxSetup = async (
     cache: string;
     untrusted: boolean;
   }
-): Promise<SandboxSetup | 'setup' | undefined> => {
+): Promise<SandboxSetup | undefined> => {
   const { key, tag, mode } = b;
   const found = await labels(tag);
   const env = found && parseSetupLabels(tag, found);
@@ -370,12 +367,12 @@ const createSandboxSetup = async (
       })
     );
     if (out.code === 97 && mode === 'tree') throw new Error(`toolchain exited: ${out.output.trim().slice(-2000)}`);
-    if (out.code === 97 || out.code === 98) return mode === 'deps' ? undefined : 'setup';
+    if (out.code === 97 || out.code === 98) return undefined;
     if (out.code !== 0) throw new Error(`env build exited ${out.code}: ${out.output.trim().slice(-2000)}`);
     const ignored = section(out.output, 'ignored');
     const outputs = ignored.filter(p => p.endsWith('/')).map(p => p.slice(0, -1));
     const complete = outputs.length === ignored.length && !section(out.output, 'untracked').length;
-    const made: SandboxSetup = { image: tag, outputs, complete, lower, key, mode, inputs: b.inputs, layered: !!layer };
+    const made: SandboxSetup = { image: tag, outputs, complete, key, mode, inputs: b.inputs, layered: !!layer };
     const kb = Number(section(out.output, 'lower')[0]);
     if (!Number.isFinite(kb) || kb < 0) throw new Error('env build omitted its size');
     await runDockerCli([
@@ -535,14 +532,15 @@ const overlays = (image: string) =>
   })());
 
 export const createSharedMounts = async (
-  from: Pick<SandboxSetup, 'image' | 'outputs' | 'lower' | 'layered'>,
+  from: Pick<SandboxSetup, 'image' | 'outputs' | 'layered'> & Partial<Pick<SandboxSetup, 'key'>>,
   owner: string,
   dir: string,
   more: string[] = [],
   cache = ''
 ): Promise<SharedMount[]> => {
-  const key = from.lower && parseSetupVolumeKey(from.lower);
-  const made = from.lower ? from.outputs.filter(o => deps.test(o)) : [];
+  const { key } = from;
+  const lower = key && makeSetupVolumeName(key);
+  const made = lower ? from.outputs.filter(o => deps.test(o)) : [];
   const paths = [...new Set([...made, ...more])];
   const rest = from.outputs.filter(o => !deps.test(o));
   const over = (made.length > 0 || Boolean(cache)) && (await overlays(from.image));
@@ -582,7 +580,7 @@ export const createSharedMounts = async (
       from.image,
       [
         `type=bind,src=${dir},dst=/dst`,
-        ...(from.lower && (made.length || rest.length) ? [`type=volume,src=${from.lower},dst=/lower,readonly`] : []),
+        ...(lower && (made.length || rest.length) ? [`type=volume,src=${lower},dst=/lower,readonly`] : []),
         ...sharedMounts.map((l, i) => `type=volume,src=${l.name},dst=/u/${i},volume-nocopy`),
         ...(shared ? [`type=volume,src=${shared},dst=/c,volume-nocopy`] : []),
       ],
@@ -590,7 +588,7 @@ export const createSharedMounts = async (
       3_600_000
     );
     if (over && made.length) {
-      const [lower, ...uppers] = await mountpoints(from.lower!, ...sharedMounts.slice(0, made.length).map(l => l.name));
+      const [lowerDir, ...uppers] = await mountpoints(lower!, ...sharedMounts.slice(0, made.length).map(l => l.name));
       for (const [i, upper] of uppers.entries()) {
         const name = `${sharedMounts[i]!.name}-o`;
         await runDockerCli([
@@ -599,7 +597,7 @@ export const createSharedMounts = async (
           ...label,
           '--label',
           `agentgraph.lower=${key}`,
-          ...makeOverlayOpts(`${lower}/.agentgraph-env/data/${i}`, upper),
+          ...makeOverlayOpts(`${lowerDir}/.agentgraph-env/data/${i}`, upper),
           name,
         ]);
         sharedMounts[i] = { ...sharedMounts[i]!, name, upper: sharedMounts[i]!.name };
