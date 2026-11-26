@@ -1,11 +1,7 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
-import { type AuthHost, type AuthRequest, type AuthResult, makePlugin } from './plugin.ts';
+import { isSameSecret } from '../hash.ts';
+import { type AuthHost, type AuthRequest, type AuthResult, makePlugin } from '../plugin.ts';
 
 const loginPath = '/auth/login';
-
-const hash = (text: string) => createHash('sha256').update(text).digest();
-
-export const isSameSecret = (given: string, secret: string) => timingSafeEqual(hash(given), hash(secret));
 
 const makeSecretCheck =
   (name: string, variable: string, inUrl: boolean) =>

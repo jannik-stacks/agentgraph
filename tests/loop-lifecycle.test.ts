@@ -40,7 +40,7 @@ const makeLoops = async (names: string[], shared = false) => {
       join(graph, 'plugins/ready.ts'),
       `
 import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
 }; } };`

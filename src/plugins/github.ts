@@ -19,7 +19,7 @@ import {
   writePushTree,
   makeStatusLabel,
   type TrackerSetup,
-} from './tracker.ts';
+} from '../tracker.ts';
 import {
   removeRunLink,
   makeBodyWithStatus,
@@ -28,12 +28,12 @@ import {
   type Comment,
   type Event,
   type Issue,
-} from './event.ts';
-import { makePlugin } from './plugin.ts';
-import type { Proposal } from './proposal.ts';
-import type { SandboxError } from './sandbox.ts';
-import { type Checkout, TrackerError } from './types.ts';
-import { hostGit, mergeTreeOnto, commitPublishedTree, readGit } from './git.ts';
+} from '../event.ts';
+import { makePlugin } from '../plugin.ts';
+import type { Proposal } from '../proposal.ts';
+import type { SandboxError } from '../sandbox.ts';
+import { type Checkout, TrackerError } from '../types.ts';
+import { hostGit, mergeTreeOnto, commitPublishedTree, readGit } from '../git.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type User = { login: string; type?: string } | null | undefined;
@@ -1265,16 +1265,13 @@ const currentFetch: Fetch = (url, init) => globalThis.fetch(url, init);
 
 export const github = makePlugin({
   name: 'github',
+  env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_KEY_FILE'],
   tracker: (host): TrackerSetup => {
-    const app = {
-      repo: host.repo,
-      ...Option.getOrThrowWith(
-        host.app,
-        () => new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY')
-      ),
-    };
-    const key = JSON.stringify([app.repo, app.id, Redacted.value(app.key), host.studio]);
-    const known = setups.get(key);
+    const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;
+    if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
+    const app = { repo: host.repo, id, key: Redacted.make(key) };
+    const cached = JSON.stringify([app.repo, id, key, host.studio]);
+    const known = setups.get(cached);
     if (known) return known;
     const token = appToken(app, currentFetch);
     const layers = new Map<string, Layer.Layer<Tracker>>();
@@ -1287,7 +1284,7 @@ export const github = makePlugin({
       },
       origin: { origin: `https://github.com/${app.repo}.git`, token: token('read') },
     };
-    setups.set(key, setup);
+    setups.set(cached, setup);
     return setup;
   },
 });

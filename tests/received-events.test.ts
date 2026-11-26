@@ -1,7 +1,7 @@
 import { Effect, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { Store, fileStore } from '../src/store.ts';
-import { folderTracker } from '../src/tracker.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
 import { startRun } from '../src/run/start.ts';
 import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/events.ts';
 

@@ -5,7 +5,7 @@ import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runSteps } from '../src/run/steps.ts';
 import { loadGraph } from '../src/folder.ts';
-import { folderTracker } from '../src/tracker.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
 import { Session } from '../src/session.ts';
 import { fileStore } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';

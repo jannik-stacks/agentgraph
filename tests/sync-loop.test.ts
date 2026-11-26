@@ -2,13 +2,14 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ConfigProvider, Deferred, Effect, Layer, Option, Redacted, Stream } from 'effect';
+import { ConfigProvider, Deferred, Effect, Layer, Redacted, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { issueDebounceMs, syncIssue } from '../src/run/sync.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
 import { readEngineEnv, readEnvFile, readInstanceEnv, start as main, findTemporaryPaths } from '../src/main.ts';
-import { folderTracker, Tracker } from '../src/tracker.ts';
+import { Tracker } from '../src/tracker.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
 import { removeRunLink, type Event } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { settings, type Settings } from '../src/services.ts';
@@ -458,7 +459,7 @@ describe('start with one issue', () => {
       data: where.data,
       tracker: 'github',
     });
-    expect(Redacted.value(Option.getOrThrow(seen[0]!.app).key)).toBe('PEM');
+    expect(seen[0]!.trackerEnv.AGENTGRAPH_APP_KEY).toBe('PEM');
     expect(Redacted.value(seen[0]!.proxy.keys)).toBe('implementor=k1,reviewer=k2');
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
 
@@ -491,7 +492,7 @@ describe('the loop', () => {
         at: new Date().toISOString(),
       });
       const drives = makeDrivePool();
-      const setup = { ...(await readInstanceEnv(undefined, {}, env)), tracker: { origin: { local } } };
+      const setup = { ...(await readInstanceEnv(undefined, {}, env)), tracker: { debounce: !local } };
       try {
         await main(
           { graph: sandbox, issue: 'all', data: where.data, pool: drives, setup: setup as never },

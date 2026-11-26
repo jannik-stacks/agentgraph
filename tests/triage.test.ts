@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { isDeliveredTo } from '../src/run/events.ts';
-import { folderTracker, Tracker } from '../src/tracker.ts';
+import { Tracker } from '../src/tracker.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
 
 import type { Event } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';

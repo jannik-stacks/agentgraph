@@ -1,7 +1,8 @@
 import { writeFile } from 'node:fs/promises';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { folderTracker, Tracker, writeIssueFile } from '../src/tracker.ts';
+import { Tracker } from '../src/tracker.ts';
+import { folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
 import { tmp, issuePath } from './kit.ts';
 
 describe('folder tracker issue search', () => {

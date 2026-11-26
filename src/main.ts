@@ -10,7 +10,8 @@ import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanIssuesAndRunningRuns, scanTrackerEvents } from './run/scan.ts';
 import { Tracker, isBotLogin } from './tracker.ts';
 import { makeEnvProvider, makeHarnessConfigProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
-import { type Instance, readRealPath } from './instance.ts';
+import { readRealPath } from './instance.ts';
+import type { Instance } from './settings.ts';
 import type { Graph } from './folder.ts';
 import { makeProductionLayers, type makeTrackerSetup, readTrackerName, settings, type Settings } from './services.ts';
 import { Store } from './store.ts';
@@ -222,7 +223,7 @@ export const start = (
           : one.issue === 'all'
             ? scanIssuesAndRunningRuns(
                 graph,
-                pool && one.setup?.tracker.origin.local === false ? issueDebounceMs : 0,
+                pool && one.setup?.tracker.debounce ? issueDebounceMs : 0,
                 one.meta,
                 fork,
                 pool?.gates

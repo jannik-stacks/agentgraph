@@ -53,6 +53,18 @@ it('orders hooks by the plugins keys in settings, then by filename', async () =>
   expect(loaded.hooks.map(h => h.plugin)).toEqual(['d', 'a', 'b', 'c']);
 });
 
+it('records where each plugin came from without refusing any', async () => {
+  const dir = await makePluginDir({ 'plugins/a.ts': hook('a') });
+  const shipped = makePlugin({ name: 'b', on: { status: () => undefined } });
+  const read = (origin?: 'host' | 'repo') =>
+    readPlugins(dir, {}, { builtins: [shipped], ...(origin && { origin }) }).then(r => r.origins);
+  expect(await Promise.all([read('host'), read('repo'), read()])).toEqual([
+    { a: 'host', b: 'shipped' },
+    { a: 'repo', b: 'shipped' },
+    { a: 'repo', b: 'shipped' },
+  ]);
+});
+
 it('loads settings under a hyphenated plugin name', async () => {
   const dir = await makePluginDir({ 'plugins/pr-img.ts': source('pr-img') });
   const loaded = await readCheckedPlugins(dir, { 'pr-img': { limit: '10' } });
@@ -185,6 +197,7 @@ read: settings => Effect.succeed(settings.limit), watch: settings => [String(set
     const loaded = await readPlugins(dir, {}, { builtins: [page] });
     expect(await Effect.runPromise(loaded.pages[0]!.read({}))).toBe('ok');
     expect(loaded.pages.map(page => page.builtin)).toEqual([true]);
+    expect(loaded.origins).toEqual({ results: 'shipped' });
     await expect(readPlugins(dir, {}, { builtins: [page, page] })).rejects.toThrow('plugin results already defined');
     await expect(
       readPlugins(dir, {}, { builtins: [{ ...page, studio: { ...page.studio, extra: true } }] })

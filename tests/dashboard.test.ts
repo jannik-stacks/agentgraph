@@ -10,7 +10,7 @@ import { removeAfter } from './world.ts';
 import { ensureInstance } from '../src/instance.ts';
 import { makeInstanceHost } from '../src/engine.ts';
 import { readPlugins } from '../src/plugin.ts';
-import { findIssueDir, folderTracker, writeIssueFile } from '../src/tracker.ts';
+import { findIssueDir, folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
 import { DashboardSettings, DashboardData, DashboardSnapshot } from '../examples/dashboard/plugins/dashboard/data.ts';
 import { readDashboard } from '../examples/dashboard/plugins/dashboard/read.ts';
 import { makeRun } from './kit.ts';

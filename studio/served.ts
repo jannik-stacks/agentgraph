@@ -2,13 +2,14 @@ import { existsSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ViteDevServer } from 'vite';
-import { type Instance, readRealPath } from '../src/instance.ts';
+import { readRealPath } from '../src/instance.ts';
+import type { Instance } from '../src/settings.ts';
 import type * as InstanceModule from '../src/instance.ts';
 import type * as MainModule from '../src/main.ts';
 import type * as HarnessesModule from '../src/harnesses.ts';
 import type * as ServicesModule from '../src/services.ts';
 import type * as EngineModule from '../src/engine.ts';
-import type * as TrackerModule from '../src/tracker.ts';
+import type * as TrackerModule from '../src/trackers.ts';
 import type { Graph } from '../src/folder.ts';
 import type { Problem } from '../src/workflow.ts';
 
@@ -85,13 +86,14 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
       settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
     );
     const setup = await makeTrackerSetup(current);
-    if (setup.origin.local && !existsSync(setup.origin.origin)) throw new Error(whyTracker);
+    if (setup.origin.mirror && !existsSync(setup.origin.mirror)) throw new Error(whyTracker);
     const loaded = await loadGraph(dir, instance, scope);
+    const trust = loaded.graph?.trust ?? current.trust;
     const host = await makeServedHost(instance.data, loaded.graph, {
-      layer: setup.layer(loaded.graph?.trust ?? current.trust, instance.owner),
-      origin: setup.origin,
+      ...setup,
+      layer: setup.writeAs?.(instance.owner, trust) ?? setup.layer(trust),
     });
-    return { name, title: name, dir, data: instance.data, files, local: !!setup.origin.local, host, ...loaded };
+    return { name, title: name, dir, data: instance.data, files, local: !!setup.writeAs, host, ...loaded };
   } catch (e) {
     const problems = [{ path: 'instance.yaml', message: (e as Error).message }];
     return {
@@ -107,17 +109,15 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
 
 const readPlainServed = async (): Promise<ServedGraph> => {
   const { AGI_STUDIO_DIR: dir, AGI_STUDIO_DATA: data, AGI_STUDIO_TRACKER: tracker } = process.env;
-  const { folder } = await readModule<typeof TrackerModule>('src/tracker.ts');
-  const { Option } = await import('effect');
-  const setup =
-    tracker === undefined ? undefined : folder.tracker!({ repo: '', studio: '', app: Option.none(), dir: tracker });
+  const { folder } = await readModule<typeof TrackerModule>('src/trackers.ts');
+  const setup = tracker === undefined ? undefined : folder.tracker!({ repo: '', studio: '', env: {}, dir: tracker });
   const makeHost = async (graph?: Graph) =>
     data
       ? {
-          host: await makeServedHost(data, graph, setup && { layer: setup.layer(graph?.trust), origin: setup.origin }),
+          host: await makeServedHost(data, graph, setup && { ...setup, layer: setup.layer(graph?.trust) }),
         }
       : {};
-  const local = !!setup?.origin.local;
+  const local = !!setup?.writeAs;
   const plain = { name: '', title: basename(dir ?? data ?? ''), ...(data && { data }), files: [], local };
   if (!dir) return { ...plain, ...(await makeHost()), problems: [] };
   const { readInstanceEnv } = await readModule<typeof MainModule>('src/main.ts');

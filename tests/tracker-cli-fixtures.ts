@@ -2,8 +2,16 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach } from 'vitest';
-import { folderTracker, Tracker, writeIssueFile } from '../src/tracker.ts';
-import { mergePull, writeClosed, writeComment, writeLineComment, writeReview } from '../src/instance.ts';
+import { Tracker } from '../src/tracker.ts';
+import {
+  folderTracker,
+  mergePull,
+  writeClosed,
+  writeComment,
+  writeIssueFile,
+  writeLineComment,
+  writeReview,
+} from '../src/plugins/folder.ts';
 import { formatIssueList, formatIssueTimeline } from '../src/status.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { fileStore } from '../src/store.ts';

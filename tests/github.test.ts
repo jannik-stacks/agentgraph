@@ -2,12 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConfigProvider, Deferred, Effect, Fiber, Logger, Option, Redacted, Result, Stream } from 'effect';
+import { ConfigProvider, Deferred, Effect, Fiber, Logger, Redacted, Result, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { Tracker, currentRunLinkRef } from '../src/tracker.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { githubTracker } from '../src/github.ts';
+import { githubTracker } from '../src/plugins/github.ts';
 import { makeProductionLayers, settings } from '../src/services.ts';
 import { tmp } from './kit.ts';
 import { type Checkout, TrackerError } from '../src/types.ts';
@@ -352,7 +352,7 @@ describe('githubTracker', () => {
         )
       );
       await Effect.runPromise(
-        Effect.provide(list, make({ ...configured, app: Option.some({ id: '43', key: app.key }) }))
+        Effect.provide(list, make({ ...configured, trackerEnv: { ...configured.trackerEnv, AGENTGRAPH_APP_ID: '43' } }))
       );
       await Effect.runPromise(Effect.provide(list, makeProductionLayers()(configured)));
       expect(second).toEqual(first);
@@ -2054,6 +2054,33 @@ describe('githubTracker', () => {
       expect(git('ls-tree', '-r', '--name-only', commit.tree!)).toBe('a.txt');
       const body = f.calls.find(c => c.path === '/repos/o/r/pulls')!.body?.body;
       expect(body).toMatch(/^Closes #7\n\nNot pushed: `\.github\/workflows\/x\.yml`\..*Workflows permission/);
+    });
+
+    it('keeps held paths in process memory only, so a fresh tracker opens the pull request without the note', async () => {
+      const { dir, work } = repo();
+      workflow(dir);
+      writeFileSync(join(dir, 'a.txt'), 'two\n');
+      const f = dataApi(work, { 'POST /repos/o/r/pulls': () => ({ status: 201, body: { number: 9, html_url: 'u' } }) });
+      const pushed = await run(
+        f,
+        Effect.flatMap(Tracker, tracker =>
+          tracker.apply(7, { kind: 'push', branch: 'agentgraph/7', message: 'Fix' }, work)
+        )
+      );
+      const opened = await run(
+        f,
+        Effect.flatMap(Tracker, tracker =>
+          tracker.apply(7, {
+            kind: 'pull_request',
+            branch: 'agentgraph/7',
+            base: 'main',
+            title: 'Fix',
+            body: 'Closes #7',
+          })
+        )
+      );
+      expect([pushed.held, opened.ok]).toEqual([['.github/workflows/x.yml'], true]);
+      expect(f.calls.find(c => c.path === '/repos/o/r/pulls')!.body?.body).toBe('Closes #7');
     });
 
     it('reports each held path once while later mixed and held-only pushes succeed', async () => {

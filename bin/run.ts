@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { readInstallationReach } from '../src/github.ts';
+import type { Instance } from '../src/settings.ts';
+import { readInstallationReach } from '../src/plugins/github.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
@@ -22,25 +23,21 @@ import { makeDrivePool } from '../src/run/pool.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
-import { formatAgentComment, Tracker, waitForTrackerEdit } from '../src/tracker.ts';
+import { formatAgentComment, Tracker, type TrackerSetup } from '../src/tracker.ts';
 import { readConfiguredGraph, readHarnessSettings, splitNames, type Provider } from '../src/harnesses.ts';
 import {
   ensureInstanceGraph,
   ensureInstance,
-  writePullToRepo,
   findInstances,
   readInstance,
   readPickedInstance,
   readRealPath,
   findPullIssue,
   findRepo,
-  ensureBase,
-  writeLineComment,
   writeInstanceProvider,
   formatGraphName,
   whyGraphUncommitted,
   writeImportedRun,
-  type Instance,
 } from '../src/instance.ts';
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
@@ -217,7 +214,7 @@ const findUnserved = (provider: Provider, graph: Graph) =>
       message: formatUnserved(provider, a.harness),
     }));
 
-const connect = async (i: Instance, graph: string, after: string, local: boolean, first: InstanceEnv, tag = '') => {
+const connect = async (i: Instance, graph: string, after: string, first: InstanceEnv, tag = '') => {
   const { provider, ready } = await pickProvider(i, after, first);
   let scope = await readInstanceEnv(i, makeHarnessChoice(provider.name), defaults, commandEnv);
   scope.env.AGENTGRAPH_DIR = graph;
@@ -225,7 +222,7 @@ const connect = async (i: Instance, graph: string, after: string, local: boolean
   const harness = values.harness ?? provider.harnesses[0]!;
   if (!provider.harnesses.includes(harness)) fail(`${formatUnserved(provider, harness)}\n${after}`);
   console.log(
-    `${tag}agentgraph ${version}: ${harness} on ${provider.name}, ${await formatGraphName(i, graph)}, ${local ? 'local' : scope.env.AGENTGRAPH_TRACKER} tracker`
+    `${tag}agentgraph ${version}: ${harness} on ${provider.name}, ${await formatGraphName(i, graph)}, ${scope.env.AGENTGRAPH_TRACKER} tracker`
   );
   console.log(`${tag}repo     ${i.checkout}, base ${i.base}`);
   const at = await readProviderHost(scope);
@@ -273,7 +270,7 @@ const loadServedGraph = async (
 };
 
 const prepare = async (i: Instance, graph: string, after: string) => {
-  const connection = await connect(i, graph, after, !!trackerSetup.origin.local, scope);
+  const connection = await connect(i, graph, after, scope);
   scope = connection.scope;
   const loaded = await loadServedGraph(connection, graph, i, scope).catch((e: Error) =>
     fail(`${e.message}\n${after}`, 1)
@@ -399,12 +396,11 @@ async function openTracker(instance: Instance, scope: InstanceEnv) {
     settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
   );
   const setup = await makeTrackerSetup(current).catch((e: Error) => fail(e.message, 1));
-  if (setup.origin.local && !existsSync(setup.origin.origin))
+  if (setup.origin.mirror && !existsSync(setup.origin.mirror))
     fail(
       `the tracker folder ${instance.tracker} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
     );
-  const i = setup.origin.local ? { ...instance, tracker: dirname(setup.origin.origin) } : instance;
-  return { i, setup, current };
+  return { i: instance, setup, current };
 }
 
 function instructed() {
@@ -440,7 +436,7 @@ async function runOnInstance(
   graph: string
 ) {
   trackerSetup = setup;
-  const getTracker = () => Effect.runPromise(Effect.provide(Tracker, setup.layer(current.trust, i.owner)));
+  const writer = setup.writeAs?.(i.owner, current.trust);
   const startInstruction = async (instruction: Instruction) => {
     const graph = await synced();
     const { provider } = await prepare(i, graph, 'Nothing was driven.');
@@ -466,14 +462,14 @@ async function runOnInstance(
       runLocalActions(
         makeInstanceHost(
           { data: i.data },
-          { layer: setup.layer(current.trust, i.owner), origin: setup.origin },
+          { ...setup, layer: writer ?? setup.layer(current.trust) },
           { instance: i, drive: startInstruction }
         ),
         call
       )
     ).catch((e: Error) => fail(e.message, 1));
   const synced = async () => {
-    const why = setup.origin.local && (await ensureBase(i));
+    const why = await setup.ensureBase?.(i);
     if (why) fail(why, 1);
     const uncommitted = await whyGraphUncommitted(i, graph);
     if (uncommitted) console.error(uncommitted);
@@ -484,7 +480,7 @@ async function runOnInstance(
       await synced();
       return openStudio(i);
     case 'start': {
-      if (!setup.origin.local) fail("open the issue on the tracker; the App's own issues do not start runs");
+      const writeAs = setup.writeAs ?? fail("open the issue on the tracker; the App's own issues do not start runs");
       const text = rest.join(' ').trim();
       if (!text) fail(`start takes the issue text\n${usage}`);
       const graph = await synced();
@@ -495,7 +491,7 @@ async function runOnInstance(
         );
       const issue = await writeTriggeringIssue(
         loaded,
-        setup.layer(loaded.trust, i.owner),
+        writeAs(i.owner, loaded.trust),
         text,
         i.owner,
         values.workflow,
@@ -505,25 +501,36 @@ async function runOnInstance(
       return runIssueInForeground(i, issue, graph, provider);
     }
     case 'say': {
-      if (!setup.origin.local) fail("comment on the tracker; the App's own comments do not reach runs");
+      const tracker = writer ?? fail("comment on the tracker; the App's own comments do not reach runs");
       if (!readText()) fail(`say takes text\n${usage}`);
-      const issue = await findPullIssue(i, numbered());
+      const issue = await findPullIssue(tracker, i.data, numbered());
       const graph = await synced();
       const { provider } = await prepare(i, graph, 'Nothing was posted.');
-      if (values.line) await writeLineComment(i, n, formatAgentComment(readText()), values.line);
-      else await act(client => client.say({ issue: n, text: readText() }));
+      if (values.line) {
+        const [, path, line] = /^(.+):(\d+)$/.exec(values.line) ?? fail('--line takes <path>:<line>');
+        await setup.writePullEvent?.(i, n, {
+          kind: 'comment',
+          comment: { body: formatAgentComment(readText()), path: path!, line: Number(line) },
+        });
+      } else await act(client => client.say({ issue: n, text: readText() }));
       if (values.label)
-        await Effect.runPromise((await getTracker()).apply(issue, { kind: 'label', add: values.label, remove: [] }));
+        await Effect.runPromise(
+          (await Effect.runPromise(Effect.provide(Tracker, tracker))).apply(issue, {
+            kind: 'label',
+            add: values.label,
+            remove: [],
+          })
+        );
       return runIssueInForeground(i, issue, graph, provider);
     }
     case 'review': {
-      if (!setup.origin.local) fail('review this pull request on the tracker');
+      if (!setup.writePullEvent) fail('review this pull request on the tracker');
       const verdict = ({ approve: 'approved', changes: 'changes_requested' } as const)[
         rest[1] as 'approve' | 'changes'
       ];
       if (!verdict) fail('review takes approve or changes');
       const text = rest.slice(2).join(' ').trim();
-      const issue = await findPullIssue(i, numbered());
+      const issue = await findPullIssue(setup.layer(current.trust), i.data, numbered());
       const graph = await synced();
       const prepared = verdict === 'changes_requested' && (await prepare(i, graph, 'Nothing was posted.'));
       await act(client => client.review({ issue: n, verdict, text }));
@@ -532,14 +539,14 @@ async function runOnInstance(
       return;
     }
     case 'merge': {
-      if (!setup.origin.local) fail('merge this pull request on the tracker');
+      if (!setup.merge) fail('merge this pull request on the tracker');
       await synced();
       const pull = await act(client => client.merge({ issue: numbered() }));
       console.log(`${pull.base} at ${pull.head.slice(0, 7)} in agentgraph`);
       return report(i, n, true);
     }
     case 'export': {
-      if (!setup.origin.local) fail('export applies to a local tracker');
+      if (!setup.export) fail('export applies to a local tracker');
       const result = await act(client =>
         client.export({
           issue: numbered(),
@@ -555,7 +562,7 @@ async function runOnInstance(
       return;
     }
     case 'close': {
-      if (!setup.origin.local) fail('close this issue on the tracker');
+      if (!setup.close) fail('close this issue on the tracker');
       const closed = await act(client => client.close({ issue: numbered() }));
       console.log(closed.length ? `closed #${closed.join(' and #')}` : `nothing open on #${n}`);
       return;
@@ -673,7 +680,7 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string, p
     process.exit(130);
   }
   if (runs.length === 0) console.log(`nothing to do on #${issue}`);
-  return trackerSetup.origin.local ? report(i, issue) : printRuns(runs);
+  return trackerSetup.export ? report(i, issue) : printRuns(runs);
 }
 
 function openStudio(i: Instance) {
@@ -705,9 +712,10 @@ async function report(
   i: Instance,
   issue: number,
   merged = false,
-  written?: Awaited<ReturnType<typeof writePullToRepo>>
+  written?: Awaited<ReturnType<NonNullable<TrackerSetup['export']>>>
 ) {
-  const result = written ?? (await writePullToRepo(i, issue, { auto: true }).catch((e: Error) => ({ why: e.message })));
+  const result =
+    written ?? (await trackerSetup.export?.(i, issue, { auto: true }).catch((e: Error) => ({ why: e.message })));
   if (result && 'why' in result)
     console.log(
       `not written to your repo: ${result.why}\n  agi export ${issue} ${i.readonly ? '--patch <file>' : '--as <branch>'}${selected}`
@@ -871,18 +879,11 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
   const opened = await openTracker(instance, scope);
   const { i } = opened;
   let { setup, current } = opened;
-  const moved = setup.origin.local && (await ensureBase(i));
+  const moved = await setup.ensureBase?.(i);
   if (moved) fail(moved, 1);
   const uncommitted = await whyGraphUncommitted(i, scope.env.AGENTGRAPH_DIR);
   if (uncommitted) console.error(tag + uncommitted);
-  const connection = await connect(
-    i,
-    scope.env.AGENTGRAPH_DIR,
-    'Nothing was driven.',
-    !!setup.origin.local,
-    scope,
-    tag
-  );
+  const connection = await connect(i, scope.env.AGENTGRAPH_DIR, 'Nothing was driven.', scope, tag);
   scope = connection.scope;
   const pool = values.once ? undefined : makeDrivePool();
   const slots = { sessions: makeSlots(), parallel: shared?.narrow() ?? makeSlots() };
@@ -910,7 +911,7 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
     ).catch((e: unknown) => (halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])));
   const polling =
     pool &&
-    !setup.origin.local &&
+    !setup.waitForEdit &&
     (async () => {
       while (!halted.aborted) {
         await sleep(current.every * 60_000, undefined, { signal: halted }).catch(() => {});
@@ -935,8 +936,8 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
         const decided: RunRecord[] = await sync();
         const runs = [...new Map([...decided, ...(pool?.settled.splice(0) ?? [])].map(r => [r.id, r])).values()];
         printRuns(runs, tag);
-        for (const issue of new Set((setup.origin.local ? runs : []).filter(isOnIssue).map(r => r.issue))) {
-          const result = await writePullToRepo(i, issue, { auto: true }).catch((e: Error) => ({ why: e.message }));
+        for (const issue of new Set((setup.export ? runs : []).filter(isOnIssue).map(r => r.issue))) {
+          const result = await setup.export!(i, issue, { auto: true }).catch((e: Error) => ({ why: e.message }));
           if (result)
             console.log(
               tag +
@@ -951,7 +952,7 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
       const signal = AbortSignal.any([stopping.signal, woken.signal]);
       await Promise.race([
         sleep(current.every * 60_000, undefined, { signal }),
-        ...(setup.origin.local ? [waitForTrackerEdit(i.tracker, signal)] : []),
+        ...(setup.waitForEdit ? [setup.waitForEdit(signal)] : []),
       ]).catch(() => {});
       woken.abort();
       if (stopping.signal.aborted) break;
@@ -967,7 +968,7 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
         console.error(`${tag}the settings did not refresh, the next sync keeps the last: ${(e as Error).message}`);
       }
       try {
-        const moved = setup.origin.local && (await ensureBase(i));
+        const moved = await setup.ensureBase?.(i);
         if (moved) throw new Error(moved);
         scope.env.AGENTGRAPH_DIR = await ensureInstanceGraph(i, values.dir ?? scope.env.AGENTGRAPH_DIR);
         ({ setup } = await openTracker(i, scope));

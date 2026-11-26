@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Redacted } from 'effect';
 import { expect, it } from 'vitest';
-import { readInstallationReach } from '../src/github.ts';
+import { readInstallationReach } from '../src/plugins/github.ts';
 import { findRunsWaitingOnPeople, formatNextSteps, formatEngineError } from '../src/status.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { type Run } from '../src/types.ts';

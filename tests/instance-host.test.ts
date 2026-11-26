@@ -5,12 +5,12 @@ import { Effect, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
-import { folderTracker, writeIssueFile } from '../src/tracker.ts';
+import { folder, folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
 
 import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
-import type { Instance } from '../src/instance.ts';
+import type { Instance } from '../src/settings.ts';
 import { makeTestGraph, reply, start } from './fixtures.ts';
 import { services, world } from './world.ts';
 
@@ -50,8 +50,8 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
   const host = makeInstanceHost(
     { data },
     {
+      ...folder.tracker!({ repo: '', studio: '', env: {}, dir: tracker }),
       layer: folderTracker(tracker, 'morgan', ['morgan']),
-      origin: { origin: join(tracker, 'origin.git'), local: true },
     }
   );
   const read = await callLocal(host, client =>

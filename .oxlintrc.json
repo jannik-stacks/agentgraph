@@ -195,7 +195,6 @@
         "src/docker.ts",
         "src/mirror.ts",
         "src/remote.ts",
-        "src/github.ts",
         "src/harnesses.ts",
         "src/trackers.ts",
         "src/runners.ts"
@@ -208,6 +207,23 @@
               {
                 "regex": "^\\./(run/\\w+|services|main|instance|status)\\.ts$",
                 "message": "adapters import ports and below"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/plugins/**"],
+      "rules": {
+        "import/no-relative-parent-imports": "off",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^\\.\\./(run/\\w+|services|main)\\.ts$",
+                "message": "plugins import ports and below"
               }
             ]
           }
