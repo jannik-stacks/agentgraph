@@ -69,7 +69,7 @@ A workflow's `on` map can say what a trusted event does to its live runs:
 on: { issues: { label: agent:ready }, comment: answer, changes_requested: answer }
 ```
 
-Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome: a marked comment answers; at a human wait, approval or merge passes and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/workflow.ts#getHeard src/workflow.ts#getEventOutcome src/event.ts#HeardKinds -->
+Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome: a marked comment answers; at a human wait, approval or merge passes and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/workflow.ts#pickEventMove src/workflow.ts#getEventOutcome src/workflow.ts#moves -->
 
 With `comment: answer`, any trusted comment on the issue or its pull request wakes the run, without `/agent`. The prompt says the comment may be meant for someone else; the agent then proposes nothing. With a router, the comment starts the router instead. An answered review carries its body and line comments. Per issue, per person or by a classifier, [event hooks](plugins.md#event-hooks) decide in code. <!-- code: src/workflow.ts#unmarkedNote src/run/events.ts#isRouted src/run/sync.ts#syncIssue src/run/follow.ts#runAside -->
 
@@ -87,7 +87,7 @@ Bots start nothing except engine-filed `XL` parts restarting triage. `milestone`
 
 ## Dispatch
 
-Human [`dispatch`](cli.md#verbs) needs an open, in-scope issue without live runs. Text becomes the request, recorded as [`spoken`](runs.md#the-trace). Agents granted `run` need `on: dispatch`. <!-- code: src/run/instruction.ts#runInstruction src/context.ts#formatRequest -->
+Human [`dispatch`](cli.md#verbs) needs an open, in-scope issue without live runs. Text becomes the request, recorded as an [`event`](runs.md#the-trace). Agents granted `run` need `on: dispatch`. <!-- code: src/run/instruction.ts#runInstruction src/context.ts#formatRequest -->
 
 Optional `step` selects the starting step. Each try allows one `run` proposal. The parent waits until the child asks, awaits review, finishes or stops, then receives its outcome as an answer. <!-- code: src/run/start.ts#findUndispatchable src/run/start.ts#startProposedRun src/run/start.ts#formatSettled -->
 
@@ -95,7 +95,7 @@ Optional `step` selects the starting step. Each try allows one `run` proposal. T
 
 An `issue_comment` workflow whose agent has `tell` acts as a router beside work runs. When a router exists, only comment workflows hear `/agent` directly; others receive forwarded text. <!-- code: src/run/events.ts#isRouted -->
 
-`tell` delivers maintainer feedback, answers or commands. Work precedes retros; missing recipients fail. See [`told` records](runs.md#the-trace). <!-- code: src/run/start.ts#findRecipient src/run/events.ts#getTellEvents src/run/sync.ts#syncIssue -->
+`tell` delivers maintainer feedback, answers or commands. Work precedes retros; missing recipients fail. The recipient records it as an [`event`](runs.md#the-trace) from the run. <!-- code: src/run/start.ts#findRecipient src/run/attempt.ts#runAttempt src/run/sync.ts#syncIssue -->
 
 ## The session
 
