@@ -399,17 +399,11 @@ const createSandboxSetup = async (
   }
 };
 
-const isReachable = async (dir: string, base: string, from: string[]) =>
-  (
-    await Promise.all(
-      from.map(ref =>
-        git(dir, 'merge-base', '--is-ancestor', base, ref).then(
-          () => true,
-          () => false
-        )
-      )
-    )
-  ).includes(true);
+const isReachable = (dir: string, base: string, from: string[]) =>
+  Promise.any(from.map(ref => git(dir, 'merge-base', '--is-ancestor', base, ref))).then(
+    () => true,
+    () => false
+  );
 
 export const parseDockerLabels = (text = '') =>
   Object.fromEntries(
@@ -491,7 +485,7 @@ export type SharedMount = { name: string; dst: string; upper?: string };
 
 const deps = /(^|\/)(node_modules|target)$/;
 
-export const dependencyDirs = async (gitDir: string, base: string, limit = 64) => {
+export const dependencyDirs = async (gitDir: string, base: string) => {
   const files = (await git(gitDir, 'ls-tree', '-r', '--name-only', base))
     .split('\n')
     .filter(p => p && !/(^|\/)node_modules\//.test(p));
@@ -502,7 +496,7 @@ export const dependencyDirs = async (gitDir: string, base: string, limit = 64) =
     ...findDirsWith('package.json').map(d => `${d}node_modules`),
     ...crates.filter(d => !crates.some(o => o !== d && d.startsWith(o))).map(d => `${d}target`),
   ];
-  return found.sort((a, b) => a.split('/').length - b.split('/').length).slice(0, limit);
+  return found.toSorted((a, b) => a.split('/').length - b.split('/').length).slice(0, 64);
 };
 
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -521,13 +515,10 @@ const mountpoints = async (...names: string[]) =>
   (await runDockerCli(['volume', 'inspect', '-f', '{{.Mountpoint}}', ...names])).split('\n');
 
 let overlay: Promise<boolean> | undefined;
+const probe = (s: string) => `agentgraph-probe-${ownerId}-${s}`;
 const overlays = (image: string) =>
   (overlay ??= (async () => {
-    const [lower, upper, over] = ['l', 'u', 'o'].map(s => `agentgraph-probe-${ownerId}-${s}`) as [
-      string,
-      string,
-      string,
-    ];
+    const [lower, upper, over] = [probe('l'), probe('u'), probe('o')];
     try {
       await runDockerCli(['volume', 'create', lower]);
       await runDockerCli(['volume', 'create', upper]);

@@ -3,7 +3,7 @@ import type { Graph } from './folder.ts';
 import { type Checkout, type SandboxCommand, type CommandExit } from './types.ts';
 
 export class SandboxError extends Data.TaggedError('SandboxError')<{
-  reason: 'timeout' | 'stalled' | 'infra' | 'host';
+  reason: 'timeout' | 'infra' | 'host';
   detail: string;
 }> {
   override get message() {
@@ -51,7 +51,7 @@ export class Runner extends Context.Service<
   Runner,
   {
     open: (
-      work: Omit<Checkout, 'ready' | 'env' | 'written' | 'image'>,
+      work: Omit<Checkout, keyof RunnerCheckout>,
       graph?: Parameters<Sandbox['Service']['checkout']>[3]
     ) => Effect.Effect<RunnerCheckout, SandboxError, Scope.Scope>;
     whyRefused?: (graph: Graph) => string | undefined;

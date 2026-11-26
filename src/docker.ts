@@ -35,7 +35,8 @@ const networks = { egress: 'agentgraph-sandbox', models: 'agentgraph-models' } a
 const Names = Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String)));
 const Networks = Schema.Record(Schema.String, Schema.Struct({ Aliases: Names, DNSNames: Names }));
 const egress = 'http://egress:8888';
-const bypass = (direct: string[]) => [...direct, 'localhost', '127.0.0.1'].join(',');
+const bypass = (direct: string[], tools: SandboxCommand['tools']) =>
+  [...direct, ...(tools ? [new URL(tools.url).hostname] : []), 'localhost', '127.0.0.1'].join(',');
 const limits = { memory: '4g', cpus: '1.5', pids: '512' };
 
 type Mount = { src: string; dst: string; readonly?: boolean };
@@ -139,8 +140,8 @@ export const dockerArgs = (
         HTTP_PROXY: egress,
         https_proxy: egress,
         http_proxy: egress,
-        NO_PROXY: bypass([...direct, ...(c.tools ? [new URL(c.tools.url).hostname] : [])]),
-        no_proxy: bypass([...direct, ...(c.tools ? [new URL(c.tools.url).hostname] : [])]),
+        NO_PROXY: bypass(direct, c.tools),
+        no_proxy: bypass(direct, c.tools),
       }),
     ...c.env,
     ...(c.graph && { AGENTGRAPH_DIR: sandboxPaths.graph }),
@@ -155,16 +156,11 @@ export const dockerArgs = (
   ...c.args,
 ];
 
-const usedMark = 'agentgraph-used ';
-
-const readUsed = (output: string): Pick<CommandExit, 'output' | 'used'> => {
-  const m = [...output.matchAll(/(?:^|\n)agentgraph-used (\d+) usage_usec (\d+) oom_kill (\d+)(?:\n|$)/g)].at(-1);
-  if (!m) return { output };
+const readUsed = (line: string): CommandExit['used'] => {
+  const m = /^agentgraph-used (\d+) usage_usec (\d+) oom_kill (\d+)$/.exec(line);
+  if (!m) return undefined;
   const [peak = 0, cpu = 0, oom = 0] = m.slice(1).map(Number);
-  return {
-    output: output.slice(0, m.index) + output.slice(m.index + m[0].length),
-    used: { peak, cpu: Math.round(cpu / 1000), ...(oom > 0 && { oom: true }) },
-  };
+  return { peak, cpu: Math.round(cpu / 1000), ...(oom > 0 && { oom: true }) };
 };
 
 const run = (cmd: string, args: string[], env: Record<string, string> = {}) =>
@@ -607,7 +603,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
               Stream.mapAccum(
                 () => false,
                 (blank, line) => {
-                  const used = line.startsWith(usedMark) && readUsed(line).used;
+                  const used = readUsed(line);
                   if (used) {
                     measured = used;
                     return [false, []];
