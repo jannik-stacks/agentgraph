@@ -35,7 +35,8 @@ import {
   isDeliveredTo,
   readContinuedRun,
   getTellEvents,
-  removeRoutedRequest,
+  isRouted,
+  readHeard,
   writeReceivedEvents,
 } from './events.ts';
 import { isParked, writeEyes, writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
@@ -223,29 +224,41 @@ export const syncIssue = (
             events.filter(m => m.issue === run.issue).map(m => ({ ...m, issue: origin.get(m) ?? m.issue }))
           );
 
-          const taken = (m: Event, lined: Event[] = []) => {
-            const o =
-              w &&
-              getEventOutcome(
-                w,
-                run,
-                tells.includes(m) || (isParked(run) && isQuiet(w)) ? m : removeRoutedRequest(router, w, m),
-                lined,
-                pickCommandTarget(graph, runs, m, router, tells.includes(m) ? run : undefined)
-              );
-            return o && (run.status !== 'running' || o.kind === 'stop') ? o : undefined;
-          };
-          const answers =
+          const fresh =
             w && !young(run.issue)
               ? [...events, ...pending, ...tells].filter(
                   m =>
                     m.issue === run.issue &&
                     m.at > at &&
                     (!isParked(run) || m.at > (findLastMove(trace) ?? at)) &&
-                    !used.has(m) &&
-                    taken(m)
+                    !used.has(m)
                 )
               : [];
+          const { hooked, held } = w
+            ? yield* readHeard(
+                graph,
+                w,
+                run,
+                fresh.filter(m => !tells.includes(m))
+              )
+            : {};
+          const taken = (m: Event, lined: Event[] = []) => {
+            const o =
+              w && (tells.includes(m) || (isParked(run) && isQuiet(w)) || !isRouted(graph, w, m))
+                ? getEventOutcome(
+                    w,
+                    run,
+                    m,
+                    lined,
+                    pickCommandTarget(graph, runs, m, router, tells.includes(m) ? run : undefined),
+                    hooked?.get(m.id)
+                  )
+                : undefined;
+            return o && (o.kind === 'stop' || (run.status !== 'running' && (held === undefined || m.at < held)))
+              ? o
+              : undefined;
+          };
+          const answers = fresh.filter(m => taken(m));
           const m =
             answers.find(m => m.kind === 'merged') ?? answers.find(a => taken(a)!.kind !== 'answer') ?? answers[0];
           if (!w || !m) return;
@@ -415,10 +428,28 @@ export const syncIssue = (
         );
         const sourced = Object.values(graph.workflows).find(w => isIssueTriggered(w, m));
         const restart = target?.verb === 'restart' ? (target.step ?? '') : undefined;
+        const routed =
+          router !== undefined &&
+          m.kind === 'comment' &&
+          m.trusted &&
+          !m.bot &&
+          !m.comment?.agentRequest &&
+          runs.some(
+            r =>
+              r.issue === m.issue &&
+              r.workflow !== router &&
+              !isRunDone(r) &&
+              graph.workflows[r.workflow]?.on.comment === 'answer'
+          );
         const w =
           m.kind === 'label' && relabelled
             ? undefined
-            : (sourced ?? (getAgentRequest(m) !== undefined ? (target?.workflow ?? triggered[0]) : undefined));
+            : (sourced ??
+              (getAgentRequest(m) !== undefined
+                ? (target?.workflow ?? triggered[0])
+                : routed
+                  ? graph.workflows[router]
+                  : undefined));
         if (!w || (used.has(m) && restart === undefined) || !(sourced || m.trusted) || young(m.issue)) continue;
         if (!open.has(m.issue) && (m.kind !== 'comment' || !isInScope(graph, yield* tracker.issue(m.issue)))) continue;
         const old =

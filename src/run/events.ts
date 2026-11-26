@@ -1,5 +1,7 @@
-import { Effect, Stream } from 'effect';
-import type { Comment, Issue, Event } from '../event.ts';
+import { Effect, Schema, Stream } from 'effect';
+import { type Comment, type Issue, type Event, type Heard, heardKinds, parseAgentRequest } from '../event.ts';
+import { type EventHook, HeardResult, readPlugins } from '../plugin.ts';
+import { type Prices, getListPriceUsd, readPrices, readPricesPath } from '../prices.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import {
@@ -8,11 +10,13 @@ import {
   isRunDone,
   isQuiet,
   getEventOutcome,
+  getAgentRequest,
+  getHeard,
   mergeOutcomes,
   pickCommandTarget,
 } from '../workflow.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
-import { Tracker, findBranchPull, parseAgentRequest } from '../tracker.ts';
+import { Tracker, findBranchPull } from '../tracker.ts';
 import { Store } from '../store.ts';
 import { makeContinuedMeta } from '../meta.ts';
 import { getStepReturns } from '../graph.ts';
@@ -177,14 +181,103 @@ export const findRouter = (graph: Graph) =>
     w => w.on.issue_comment && w.steps.some(s => getStepReturns(s, graph.agents).includes('tell'))
   );
 
-export const removeRoutedRequest = (router: string | undefined, w: Workflow, m: Event): Event => {
-  if (!router || w.on.issue_comment || !m.comment?.agentRequest || m.comment.agentRequest.command) return m;
-  const { agentRequest: _agentRequest, ...comment } = m.comment;
-  return { ...m, comment };
-};
-
 export const isDeliveredTo = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>
   m.kind !== 'comment' || !findRouter(graph) || !!graph.workflows[name]?.on.issue_comment;
+
+export const isRouted = (graph: Graph, w: Workflow, m: Event) =>
+  !isDeliveredTo(graph, w.name, m) && getAgentRequest(m)?.command === undefined;
+
+export const readHooks = (graph: Graph) =>
+  Effect.gen(function* () {
+    const tracker = yield* Tracker;
+    const { writeField } = tracker;
+    const { hooks } = yield* Effect.tryPromise(() => readPlugins(graph.dir, graph.plugins));
+    return hooks.map(hook => ({
+      ...hook,
+      context: {
+        repo: graph.repo,
+        settings: hook.settings,
+        tracker: {
+          searchIssues: (...args: Parameters<typeof tracker.searchIssues>) =>
+            Effect.runPromise(tracker.searchIssues(...args)),
+          ...(writeField && {
+            writeField: (...args: Parameters<typeof writeField>) => Effect.runPromise(writeField(...args)),
+          }),
+        },
+      },
+    }));
+  });
+
+export const readHeard = (graph: Graph, w: Workflow, run: Run, events: readonly Event[]) =>
+  Effect.gen(function* () {
+    const hooked = new Map<string, Heard>();
+    const asked = events
+      .filter(
+        m =>
+          m.trusted &&
+          !m.bot &&
+          heardKinds.some(kind => kind === m.kind) &&
+          getAgentRequest(m)?.command === undefined &&
+          isDeliveredTo(graph, w.name, m)
+      )
+      .toSorted((a, b) => a.at.localeCompare(b.at));
+    if (run.waiting?.on === 'limits' || asked.length === 0) return { hooked };
+    const hooks = yield* readHooks(graph).pipe(
+      Effect.map(all => all.filter(hook => hook.event)),
+      Effect.catch(e => Effect.as(Effect.logWarning('event hooks', e), undefined))
+    );
+    if (!hooks) return { hooked, held: asked[0]!.at };
+    if (hooks.length === 0) return { hooked };
+    const store = yield* Store;
+    const lines = (yield* Stream.runCollect(store.read(run.id))).flatMap(t => ('heard' in t ? [t.heard] : []));
+    const pricesPath = yield* readPricesPath.pipe(Effect.orDie);
+    let prices: Prices | undefined;
+    const priceUsd: Parameters<EventHook>[1]['priceUsd'] = (model, tokens) =>
+      getListPriceUsd((prices ??= readPrices(pricesPath)), [model], {
+        input: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 0,
+        ...tokens,
+      });
+    let issue: Issue | undefined;
+    for (const m of asked) {
+      let last: Heard | undefined;
+      for (const hook of hooks) {
+        const line =
+          lines.find(l => l.event === m.id && l.plugin === hook.plugin) ??
+          (yield* Effect.gen(function* () {
+            const { number, labels, author } = (issue ??= yield* (yield* Tracker).issue(run.issue));
+            const does = getHeard(w, run, m, last);
+            const said = yield* Effect.tryPromise(async signal =>
+              hook.event!(
+                {
+                  event: m,
+                  issue: { number, labels, author },
+                  run: { id: run.id, workflow: run.workflow, step: run.step, status: run.status },
+                  ...(does && { does }),
+                },
+                { ...hook.context, signal, priceUsd }
+              )
+            ).pipe(
+              Effect.timeout('30 seconds'),
+              Effect.flatMap(Schema.decodeUnknownEffect(HeardResult, { onExcessProperty: 'error' }))
+            );
+            const line = { event: m.id, plugin: hook.plugin, ...(typeof said === 'string' ? { does: said } : said) };
+            yield* store.trace(run.id, { at: new Date().toISOString(), step: run.step, heard: line });
+            return line;
+          }).pipe(
+            Effect.catch(cause =>
+              Effect.as(Effect.logWarning(`event hook ${hook.plugin} for run ${run.id}`, cause), undefined)
+            )
+          ));
+        if (!line) return { hooked, held: m.at };
+        if (line.does && getHeard(w, run, m, line.does) === line.does) last = line.does;
+      }
+      if (last) hooked.set(m.id, last);
+    }
+    return { hooked };
+  });
 
 export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWithPull) =>
   Effect.gen(function* () {
@@ -193,17 +286,23 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
     const tells = getTellEvents(run, yield* Stream.runCollect((yield* Store).read(run.id)));
     const runs = yield* Effect.flatMap(Store, s => s.list({ issue: run.issue }));
     const since = run.seen ?? run.started;
-    const fresh = [...getEvents(t).map(m => removeRoutedRequest(router, w, m)), ...tells].filter(m => m.at > since);
+    const events = getEvents(t).filter(m => m.at > since);
+    const { hooked, held } = yield* readHeard(graph, w, run, events);
+    const fresh = [...events, ...tells.filter(m => m.at > since)];
     const said = fresh.flatMap(m => {
       const delivered = { ...m, issue: run.issue };
-      const o = getEventOutcome(
-        w,
-        run,
-        delivered,
-        fresh,
-        pickCommandTarget(graph, runs, delivered, router, tells.includes(m) ? run : undefined)
-      );
-      return o ? [{ o, at: m.at, event: m }] : [];
+      const o =
+        tells.includes(m) || !isRouted(graph, w, m)
+          ? getEventOutcome(
+              w,
+              run,
+              delivered,
+              fresh,
+              pickCommandTarget(graph, runs, delivered, router, tells.includes(m) ? run : undefined),
+              hooked.get(m.id)
+            )
+          : undefined;
+      return o && (o.kind === 'stop' || held === undefined || m.at < held) ? [{ o, at: m.at, event: m }] : [];
     });
     const outcome = mergeOutcomes(said.map(s => s.o));
     return outcome && { outcome, at: pickNewest(...said.map(s => s.at))!, events: said.map(s => s.event) };

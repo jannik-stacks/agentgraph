@@ -86,6 +86,7 @@ const toolTests = [
   'tests/style.test.ts',
   'tests/test-processes.test.ts',
   'tests/sync-dispatch.test.ts',
+  'tests/sync-heard.test.ts',
   'tests/sync-asides.test.ts',
   'tests/sync-loop.test.ts',
   'tests/tool-run.test.ts',
