@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
-import { appendJsonlRows, getRecordPath, readJsonlRows } from './store.ts';
+import { appendJsonlRows, getRecordPath } from './store.ts';
+import { readJsonlRows } from './read.ts';
 import type { Run } from './types.ts';
 
 const LabelRecord = Schema.Record(

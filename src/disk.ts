@@ -1,4 +1,4 @@
-import { parseJson, readDirEntriesOrEmpty, readDirOrEmpty } from './read.ts';
+import { parseJson, readDirEntriesOrEmpty, readDirOrEmpty, readJsonlRows } from './read.ts';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { makeHostEnv } from './git.ts';
@@ -49,20 +49,11 @@ export const parseByteSize = (size: string) => {
   return Number(m[1]) * 1000 ** ' kmgt'.indexOf(m[2]!.toLowerCase() || ' ');
 };
 
-const isEnvRef = (ref: unknown): ref is string =>
-  typeof ref === 'string' && (/^agentgraph-env\/[a-z0-9._-]+:[a-z0-9]+$/.test(ref) || isVolumeName(ref));
+const isEnvRef = (ref: string) => /^agentgraph-env\/[a-z0-9._-]+:[a-z0-9]+$/.test(ref) || isVolumeName(ref);
 
-export const readEnvRefs = (dir: string): string[] => {
-  const file = join(dir, '.envs', 'refs.jsonl');
-  const refs: unknown[] = existsSync(file)
-    ? readFileSync(file, 'utf8')
-        .split('\n')
-        .filter(Boolean)
-        .map(line => JSON.parse(line))
-    : [];
-  if (!refs.every(isEnvRef)) throw new Error(`invalid environment refs in ${file}`);
-  return [...new Set(refs)];
-};
+export const readEnvRefs = (dir: string) => [
+  ...new Set(readJsonlRows(join(dir, '.envs', 'refs.jsonl'), Schema.String.check(Schema.makeFilter(isEnvRef)))),
+];
 
 export const writeEnvRefs = (dir: string, names: string[]) => {
   const bad = names.find(name => !isEnvRef(name));
@@ -155,7 +146,7 @@ const usage = async () => {
 const isData = (labels: Record<string, string>) => Object.keys(labels).some(k => k.startsWith('com.docker.compose.'));
 
 export const readDiskCacheEntries = async (
-  o: { roots?: string[]; measure?: boolean } & Pick<Disk, 'eligible' | 'image'> = {}
+  o: { roots?: string[] } & Pick<Disk, 'eligible' | 'image'> = {}
 ): Promise<DiskCacheEntry[]> => {
   const df = await usage();
   const tagsById = new Map<string, string[]>();
@@ -246,7 +237,6 @@ export const readDiskCacheEntries = async (
       ...(o.image !== undefined && (id === o.image || allTags.includes(o.image)) && { held: 'current run' }),
     });
   }
-  const measured = o.measure ? df.volumes : new Map<string, number>();
   for (const v of vols) {
     const key = v.labels['agentgraph.lower'] ?? '';
     if (!names.has(v.name) || keys.has(key)) continue;
@@ -256,7 +246,7 @@ export const readDiskCacheEntries = async (
     items.push({
       kind: 'lower',
       refs: [v.name],
-      bytes: measured.get(v.name) ?? 0,
+      bytes: df.volumes.get(v.name) ?? 0,
       used: 0,
       always: true,
       ...(why && { held: why }),

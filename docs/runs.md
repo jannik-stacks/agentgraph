@@ -72,7 +72,7 @@ Create `issue.md` under an unused number or use `agi start`. A trusted author an
 
 ## run.json
 
-Initial saves hold run locks. Readers validate runs, traces and checks against schemas. Errors name files and lines; run lists skip invalid runs with reasons. Incomplete final lines are skipped and reported. <!-- code: src/store.ts#parseJsonlRows src/store.ts#readRunSync src/read.ts#parseJson -->
+Initial saves hold run locks. Readers validate runs, traces and checks against schemas. Errors name files and lines; run lists skip invalid runs with reasons. Incomplete final lines are skipped and reported. <!-- code: src/read.ts#parseJsonlRows src/store.ts#readRunSync src/read.ts#parseJson -->
 
 | Field | Meaning |
 | --- | --- |
@@ -118,7 +118,7 @@ Limits are 8 KiB per owner, 32 KiB total and 32 containers deep. Invalid or over
 
 ## Run labels
 
-Append-only `labels.jsonl` stores `key=value` without affecting workflows. Keys allow lowercase letters, digits and hyphens, up to 32 characters. Values allow one line, up to 128 characters. Writes hold locks. Truncated final lines count as skips; other malformed lines fail. <!-- code: src/owner.ts#waitForLock --> <!-- code: src/store.ts#readJsonlRows src/store.ts#appendJsonlRows -->
+Append-only `labels.jsonl` stores `key=value` without affecting workflows. Keys allow lowercase letters, digits and hyphens, up to 32 characters. Values allow one line, up to 128 characters. Writes hold locks. Truncated final lines count as skips; other malformed lines fail. <!-- code: src/owner.ts#waitForLock --> <!-- code: src/read.ts#readJsonlRows src/store.ts#appendJsonlRows -->
 
 Readers derive `engine`, `image`, `config` and `harnesses` labels from `versions`; explicit labels override them. Studio filters and result groups use labels. See [CLI](cli.md) `label` and `--run-label`. <!-- code: src/labels.ts#makeVersionLabels bin/results.ts --> <!-- code: src/labels.ts#writeRunLabels src/main.ts#start -->
 

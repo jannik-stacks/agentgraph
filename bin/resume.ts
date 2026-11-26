@@ -17,7 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { type Disk, ensureFreeDisk } from '../src/disk.ts';
 import { parseModelUrls } from '../src/harnesses.ts';
 import { isLockedByOtherProcess } from '../src/owner.ts';
-import { readRecordSync } from '../src/store.ts';
+import { readRecordSync } from '../src/read.ts';
 
 export const appendJsonl = (path: string, v: unknown) => {
   mkdirSync(dirname(path), { recursive: true });

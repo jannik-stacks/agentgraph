@@ -1,4 +1,4 @@
-import { parseJson, readDirEntriesOrEmpty, readOrUndefined } from '../read.ts';
+import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../read.ts';
 import { makePlugin } from '../plugin.ts';
 import {
   ensureBase,
@@ -33,7 +33,7 @@ import {
 import type { Proposal } from '../proposal.ts';
 import { hostGit, readGit, mergeTreeOnto, commitPublishedTree } from '../git.ts';
 import { waitForLock } from '../owner.ts';
-import { parseJsonlRows, readRecordSync, writeFileAtomic } from '../store.ts';
+import { writeFileAtomic } from '../store.ts';
 import { splitFrontmatter } from '../workflow.ts';
 import { type Checkout, TrackerError } from '../types.ts';
 import {
