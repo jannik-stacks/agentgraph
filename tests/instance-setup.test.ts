@@ -887,7 +887,7 @@ import { readHarnessSettings } from ${JSON.stringify(new URL('../src/harnesses.t
 import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
-  writeFileSync(${JSON.stringify(join(w.root, `captured-${name}`))}, JSON.stringify({ studio: s.studio, app: Option.getOrUndefined(s.app)?.id, provider: harness.provider }));
+  writeFileSync(${JSON.stringify(join(w.root, `captured-${name}`))}, JSON.stringify({ studio: s.studio, app: s.trackerEnv.AGENTGRAPH_APP_ID, provider: harness.provider }));
   return setup.layer(trust, as);
 })) }; } };`
     );

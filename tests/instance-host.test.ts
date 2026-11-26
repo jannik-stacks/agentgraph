@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect, Option, Stream } from 'effect';
+import { Effect, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
@@ -50,7 +50,7 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
   const host = makeInstanceHost(
     { data },
     {
-      ...folder.tracker!({ repo: '', studio: '', app: Option.none(), dir: tracker }),
+      ...folder.tracker!({ repo: '', studio: '', env: {}, dir: tracker }),
       layer: folderTracker(tracker, 'morgan', ['morgan']),
     }
   );

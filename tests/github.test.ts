@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConfigProvider, Deferred, Effect, Fiber, Logger, Option, Redacted, Result, Stream } from 'effect';
+import { ConfigProvider, Deferred, Effect, Fiber, Logger, Redacted, Result, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { Tracker, currentRunLinkRef } from '../src/tracker.ts';
@@ -352,7 +352,7 @@ describe('githubTracker', () => {
         )
       );
       await Effect.runPromise(
-        Effect.provide(list, make({ ...configured, app: Option.some({ id: '43', key: app.key }) }))
+        Effect.provide(list, make({ ...configured, trackerEnv: { ...configured.trackerEnv, AGENTGRAPH_APP_ID: '43' } }))
       );
       await Effect.runPromise(Effect.provide(list, makeProductionLayers()(configured)));
       expect(second).toEqual(first);

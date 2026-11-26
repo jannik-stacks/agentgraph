@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { ConfigProvider, Effect, Option, Result, Redacted } from 'effect';
+import { ConfigProvider, Effect, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { makeEnvProvider } from '../src/harnesses.ts';
 import { makeProductionLayers, makeTrackerSetup, pickTracker, readHostSettings, settings } from '../src/services.ts';
@@ -94,7 +94,7 @@ export default { name: 'mine', tracker: host => folder.tracker({ ...host, dir: h
 `,
   });
   const setup = (graph: string, name: string) =>
-    makeTrackerSetup({ repo: 'o/r', studio: '', app: Option.none(), graph, tracker: name, trackerDir: folderDir }).then(
+    makeTrackerSetup({ repo: 'o/r', studio: '', trackerEnv: {}, graph, tracker: name, trackerDir: folderDir }).then(
       s => s.origin.origin,
       (e: Error) => e.message
     );

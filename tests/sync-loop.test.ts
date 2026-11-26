@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ConfigProvider, Deferred, Effect, Layer, Option, Redacted, Stream } from 'effect';
+import { ConfigProvider, Deferred, Effect, Layer, Redacted, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { issueDebounceMs, syncIssue } from '../src/run/sync.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
@@ -457,7 +457,7 @@ describe('start with one issue', () => {
       data: where.data,
       tracker: 'github',
     });
-    expect(Redacted.value(Option.getOrThrow(seen[0]!.app).key)).toBe('PEM');
+    expect(seen[0]!.trackerEnv.AGENTGRAPH_APP_KEY).toBe('PEM');
     expect(Redacted.value(seen[0]!.proxy.keys)).toBe('implementor=k1,reviewer=k2');
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
 

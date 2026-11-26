@@ -1264,16 +1264,13 @@ const currentFetch: Fetch = (url, init) => globalThis.fetch(url, init);
 
 export const github = makePlugin({
   name: 'github',
+  env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_KEY_FILE'],
   tracker: (host): TrackerSetup => {
-    const app = {
-      repo: host.repo,
-      ...Option.getOrThrowWith(
-        host.app,
-        () => new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY')
-      ),
-    };
-    const key = JSON.stringify([app.repo, app.id, Redacted.value(app.key), host.studio]);
-    const known = setups.get(key);
+    const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;
+    if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
+    const app = { repo: host.repo, id, key: Redacted.make(key) };
+    const cached = JSON.stringify([app.repo, id, key, host.studio]);
+    const known = setups.get(cached);
     if (known) return known;
     const token = appToken(app, currentFetch);
     const layers = new Map<string, Layer.Layer<Tracker>>();
@@ -1287,7 +1284,7 @@ export const github = makePlugin({
       origin: { origin: `https://github.com/${app.repo}.git`, token: token('read') },
       debounce: true,
     };
-    setups.set(key, setup);
+    setups.set(cached, setup);
     return setup;
   },
 });

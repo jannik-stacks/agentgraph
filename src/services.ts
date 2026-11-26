@@ -41,7 +41,7 @@ export type Settings = {
   trust: string[] | undefined;
   tracker: string;
   trackerDir: string;
-  app: TrackerHost['app'];
+  trackerEnv: TrackerHost['env'];
 };
 
 const proxyUrl = Config.String('AGENTGRAPH_PROXY_URL').pipe(Config.withDefault('http://gateway:4000/v1'));
@@ -85,11 +85,19 @@ export const hostSettings = {
   runner: Config.String('AGENTGRAPH_RUNNER').pipe(Config.withDefault('local')),
 };
 
-const app = ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_KEY_FILE'];
+const declaring = builtins.flatMap(plugin => ('env' in plugin && plugin.env ? [{ ...plugin, env: plugin.env }] : []));
+const trackerEnvNames = declaring.flatMap(plugin => plugin.env);
 
-export const readTrackerName = Config.all(
-  ['AGENTGRAPH_TRACKER', ...app].map(name => Config.String(name).pipe(Config.withDefault('')))
-).pipe(Config.map(([tracker, ...apps]) => tracker || (apps.some(Boolean) ? 'github' : '')));
+const readTrackerEnv = Config.all(trackerEnvNames.map(name => Config.String(name).pipe(Config.withDefault('')))).pipe(
+  Config.map(values => Object.fromEntries(trackerEnvNames.flatMap((name, i) => (values[i] ? [[name, values[i]]] : []))))
+);
+
+export const readTrackerName = Config.all([
+  Config.String('AGENTGRAPH_TRACKER').pipe(Config.withDefault('')),
+  readTrackerEnv,
+]).pipe(
+  Config.map(([tracker, env]) => tracker || (declaring.find(plugin => plugin.env.some(name => env[name]))?.name ?? ''))
+);
 
 export const readHostSettings = async (flags: Partial<Record<'data' | 'tracker', string | undefined>>) => {
   const s = await Effect.runPromise(
@@ -120,9 +128,7 @@ export const settings = Config.all({
   checkLogs: Config.Literals(checkLogs, 'AGENTGRAPH_CHECK_LOGS').pipe(Config.withDefault('all' as const)),
   studio: Config.String('AGENTGRAPH_STUDIO_URL').pipe(Config.withDefault('')),
   trust: readOverrides.pipe(Config.map(overrides => overrides.trust)),
-  app: Config.option(
-    Config.all({ id: Config.String('AGENTGRAPH_APP_ID'), key: Config.Redacted('AGENTGRAPH_APP_KEY') })
-  ),
+  trackerEnv: readTrackerEnv,
   tracker: readTrackerName,
   trackerDir: Config.String('AGENTGRAPH_TRACKER_DIR').pipe(Config.withDefault('')),
 }).pipe(Effect.flatMap(s => Effect.map(passed, (p): Settings => ({ ...s, passed: p }))));
@@ -236,12 +242,12 @@ export const pickTracker = async (
 };
 
 export const makeTrackerSetup = async (
-  s: Pick<Settings, 'repo' | 'studio' | 'app' | 'graph' | 'tracker' | 'trackerDir'>
+  s: Pick<Settings, 'repo' | 'studio' | 'trackerEnv' | 'graph' | 'tracker' | 'trackerDir'>
 ) => {
   const picked = await pickTracker(s.tracker, findHostGraph(s));
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = picked.dir ?? s.trackerDir;
-  const setup = picked.tracker({ ...Struct.pick(s, ['repo', 'studio', 'app']), ...(dir && { dir }) });
+  const setup = picked.tracker({ ...Struct.pick(s, ['repo', 'studio']), env: s.trackerEnv, ...(dir && { dir }) });
   if (setup.origin.mirror && dir && dirname(setup.origin.mirror) !== dir)
     throw new Error(
       `tracker ${s.tracker} keeps its issues outside ${s.trackerDir}; an instance tracker wraps the folder it is given`
@@ -260,14 +266,7 @@ export const makeProductionLayers = (setup?: TrackerSetup) => {
   let chosen: string | undefined;
   let picked: ReturnType<typeof pickRunner>;
   return (s: Settings): Layer.Layer<Services> => {
-    const key = JSON.stringify([
-      s.repo,
-      s.studio,
-      s.graph,
-      s.tracker,
-      s.trackerDir,
-      Option.getOrUndefined(Option.map(s.app, app => [app.id, Redacted.value(app.key)])),
-    ]);
+    const key = JSON.stringify([s.repo, s.studio, s.graph, s.tracker, s.trackerDir, s.trackerEnv]);
     if (key !== previous) {
       place = setup ? Promise.resolve(setup) : makeTrackerSetup(s);
       previous = key;
