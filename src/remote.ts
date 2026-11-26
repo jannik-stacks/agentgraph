@@ -21,8 +21,7 @@ const whyBoxRefused = (graph: Graph) => {
   const limits = [graph.limits, ...Object.values(graph.workflows).flatMap(w => w.steps.flatMap(s => s.limits ?? []))];
   if (limits.some(l => l.memory !== undefined || l.cpus !== undefined))
     return 'a box cannot enforce memory or cpus limits';
-  const tools = graph.tools ?? [];
-  const agent = Object.values(graph.agents).find(a => a.tools.some(name => tools.includes(name)));
+  const agent = Object.values(graph.agents).find(a => a.tools.some(name => Object.hasOwn(graph.registry.tools, name)));
   return agent && `${agent.path}: a box cannot serve host tools`;
 };
 

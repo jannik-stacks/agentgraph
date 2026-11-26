@@ -42,7 +42,9 @@ const startRegistered = async (
     loadGraph(dir, [{ name: 'fixture', package: 'fixture', classify: name => (name === 'read' ? 'read' : undefined) }])
   );
   const selected = Object.fromEntries(
-    graph.tools!.filter(name => graph.agents.reader!.tools.includes(name)).map(name => [name, available[name]!])
+    Object.keys(graph.registry.tools)
+      .filter(name => graph.agents.reader!.tools.includes(name))
+      .map(name => [name, available[name]!])
   );
   return startTools(
     selected,

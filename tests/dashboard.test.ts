@@ -165,12 +165,13 @@ it('reads the tracker once per window while its last read is fresh', async () =>
 
 it('registers the example page, reuses settings and reads a changed run', async () => {
   const data = makeData();
-  const { pages } = await readPlugins(
-    join(import.meta.dirname, '../examples/dashboard'),
-    { dashboard: { widgets: [{ title: 'runs', type: 'table', source: 'runs', days: 2 }] } },
-    { instances: { live: makeInstanceHost({ data }) } }
-  );
-  expect(pages.map(page => ({ name: page.name, watch: page.watch }))).toEqual([{ name: 'dashboard', watch: [data] }]);
+  const hosts = { live: makeInstanceHost({ data }) };
+  const { pages } = await readPlugins(join(import.meta.dirname, '../examples/dashboard'), {
+    dashboard: { widgets: [{ title: 'runs', type: 'table', source: 'runs', days: 2 }] },
+  });
+  expect(pages.map(page => ({ name: page.name, watch: page.watch(hosts) }))).toEqual([
+    { name: 'dashboard', watch: [data] },
+  ]);
   const run = join(data, 'r1');
   mkdirSync(run);
   const writeRun = (status: RunRecord['status']) =>
@@ -179,9 +180,9 @@ it('registers the example page, reuses settings and reads a changed run', async 
       JSON.stringify(makeRun({ id: 'r1', workflow: 'issue', step: 'build', status, started: new Date().toISOString() }))
     );
   writeRun('waiting');
-  const before = (await Effect.runPromise(pages[0]!.read())) as typeof DashboardData.Type;
+  const before = (await Effect.runPromise(pages[0]!.read(hosts))) as typeof DashboardData.Type;
   writeRun('done');
-  const after = (await Effect.runPromise(pages[0]!.read())) as typeof DashboardData.Type;
+  const after = (await Effect.runPromise(pages[0]!.read(hosts))) as typeof DashboardData.Type;
   expect([before, after].map(readFirstWidgetRows)).toEqual([[['waiting']], [['done']]]);
 });
 

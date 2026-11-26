@@ -102,7 +102,10 @@ describe('remote sandbox', () => {
     [{ limits: { ...graph.limits, memory: '8g' } }, 'a box cannot enforce memory or cpus limits'],
     [{ limits: { ...graph.limits, cpus: 4 } }, 'a box cannot enforce memory or cpus limits'],
     [
-      { tools: ['search'], agents: { [agent.name]: { ...agent, tools: ['search'] } } },
+      {
+        registry: { ...graph.registry, tools: { search: {} as Graph['registry']['tools'][string] } },
+        agents: { [agent.name]: { ...agent, tools: ['search'] } },
+      },
       `${agent.path}: a box cannot serve host tools`,
     ],
   ] satisfies [Partial<Graph>, string | undefined][])(

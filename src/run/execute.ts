@@ -8,7 +8,6 @@ import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getRecordedResult } from '../result.ts';
-import { readPlugins } from '../plugin.ts';
 import { startTools } from '../tools.ts';
 import { formatRedactedText, formatSqueezed } from '../context.ts';
 import { type Checkout, type SessionSpec, SessionStop, type Trace, type TrackerError } from '../types.ts';
@@ -196,14 +195,13 @@ const openSession = <A, R>(
     });
     const tracker = yield* Effect.serviceOption(Tracker);
     const box = yield* Effect.serviceOption(Sandbox);
-    const custom = spec.tools.filter(name => graph.tools?.includes(name));
+    const custom = spec.tools.filter(name => Object.hasOwn(graph.registry.tools, name));
     const server = custom.length
       ? yield* Effect.acquireRelease(
           Effect.tryPromise({
             try: async () => {
               if (Option.isNone(tracker)) throw new Error('custom tools need a tracker');
-              const registry = await readPlugins(graph.dir, graph.plugins);
-              const tools = Object.fromEntries(custom.map(name => [name, registry.tools[name]!]));
+              const tools = Object.fromEntries(custom.map(name => [name, graph.registry.tools[name]!]));
               const route =
                 Option.isSome(box) && box.value.tools ? await Effect.runPromise(box.value.tools(spec.dir)) : undefined;
               return startTools(

@@ -235,11 +235,9 @@ export const readPlugins = async (
   {
     isReserved = () => false,
     builtins = [],
-    instances = {},
   }: {
     isReserved?: (name: string) => boolean;
     builtins?: readonly unknown[];
-    instances?: InstanceHosts;
   } = {}
 ) => {
   const plugins = new Map<string, string>();
@@ -251,8 +249,8 @@ export const readPlugins = async (
   const pages: (Pick<typeof StudioPage.Type, 'title' | 'page' | 'dataSchema'> & {
     name: string;
     builtin: boolean;
-    read: () => ReturnType<(typeof StudioPage.Type)['read']>;
-    watch: readonly string[];
+    read: (hosts: InstanceHosts) => ReturnType<(typeof StudioPage.Type)['read']>;
+    watch: (hosts: InstanceHosts) => readonly string[];
   })[] = [];
   const builtin = 'the built-in plugins';
   const sources: { file: string; definition: unknown }[] = builtins.map(definition => ({ file: builtin, definition }));
@@ -309,17 +307,19 @@ export const readPlugins = async (
       const actual = await realpath(fileURLToPath(page));
       if (extname(actual) !== '.tsx' || !(await lstat(actual)).isFile())
         throw new Error(`${file}: studio page needs a TSX file`);
-      const roots = watch?.(decoded, instances) ?? [];
-      if (!Array.isArray(roots) || !roots.every(root => typeof root === 'string'))
-        throw new Error(`${file}: studio watch needs paths`);
       pages.push({
         name: plugin.name,
         builtin: file === builtin,
         title,
         dataSchema,
         page: pathToFileURL(actual),
-        read: () => read(decoded, instances),
-        watch: roots,
+        read: hosts => read(decoded, hosts),
+        watch: hosts => {
+          const roots = watch?.(decoded, hosts) ?? [];
+          if (!Array.isArray(roots) || !roots.every(root => typeof root === 'string'))
+            throw new Error(`${file}: studio watch needs paths`);
+          return roots;
+        },
       });
     }
     plugins.set(plugin.name, `${file}`);

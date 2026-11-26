@@ -34,8 +34,7 @@ const makePluginDir = async (files: Record<string, string>) => {
 
 const readCheckedPlugins = async (dir: string, settings: Record<string, unknown> = {}) => {
   await writeFile(join(dir, 'settings.yaml'), `plugins: ${JSON.stringify(settings)}\n`);
-  const graph = await Effect.runPromise(loadGraph(dir, []));
-  return readPlugins(graph.dir, graph.plugins);
+  return (await Effect.runPromise(loadGraph(dir, []))).registry;
 };
 
 const hook = (name: string, settings = '') =>
@@ -162,9 +161,9 @@ read: settings => Effect.succeed(settings.limit), watch: settings => [String(set
     );
     const registry = await readCheckedPlugins(dir, { count: { limit: '7' } });
     const page = registry.pages[0]!;
-    const data = await Effect.runPromise(page.read());
+    const data = await Effect.runPromise(page.read({}));
     expect(registry.tools).toEqual({});
-    expect(page).toMatchObject({ name: 'count', title: 'Count', watch: ['7'] });
+    expect({ ...page, watch: page.watch({}) }).toMatchObject({ name: 'count', title: 'Count', watch: ['7'] });
     expect(page.page.pathname).toBe(await realpath(join(dir, 'plugins/pages/count.tsx')));
     expect(await Effect.runPromise(Schema.encodeEffect(page.dataSchema)(data))).toBe('7');
   });
@@ -184,7 +183,7 @@ read: settings => Effect.succeed(settings.limit), watch: settings => [String(set
       },
     });
     const loaded = await readPlugins(dir, {}, { builtins: [page] });
-    expect(await Effect.runPromise(loaded.pages[0]!.read())).toBe('ok');
+    expect(await Effect.runPromise(loaded.pages[0]!.read({}))).toBe('ok');
     expect(loaded.pages.map(page => page.builtin)).toEqual([true]);
     await expect(readPlugins(dir, {}, { builtins: [page, page] })).rejects.toThrow('plugin results already defined');
     await expect(
@@ -308,8 +307,8 @@ exports.cjsTool = require('ai').tool;
     const graph = await Effect.runPromise(loadGraph(dir, []));
     await writeFile(join(dir, 'plugins/lib/helper.ts'), 'export const value = 2;');
     const changed = await Effect.runPromise(loadGraph(dir, []));
-    expect(graph.plugins).toEqual({ search: { limit: '10' } });
-    expect(JSON.stringify(graph)).not.toContain('inputSchema');
+    expect(graph.registry.tools.issues!.settings).toEqual({ limit: 10 });
+    expect(JSON.stringify({ ...graph, registry: undefined })).not.toContain('inputSchema');
     expect(changed.sha).not.toBe(graph.sha);
   });
 

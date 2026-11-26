@@ -90,7 +90,7 @@ export default makePlugin({ name: 'search', tools: { issues: search, private: se
       )
     );
     expect(done.status).toBe('done');
-    expect(graph.tools).toEqual(['issues', 'private']);
+    expect(Object.keys(graph.registry.tools)).toEqual(['issues', 'private']);
     expect(listed).toEqual([['issues']]);
     expect(results).toEqual([
       expect.objectContaining({

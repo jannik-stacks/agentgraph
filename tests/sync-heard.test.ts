@@ -7,7 +7,7 @@ import { readHeard, readEventOutcome, readIssueWithPull } from '../src/run/event
 import { readRunSpend } from '../src/run/settle.ts';
 import { unmarkedNote } from '../src/workflow.ts';
 import { findRequest } from '../src/event.ts';
-import type { EventHook } from '../src/plugin.ts';
+import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import mention from './fixtures/triggers/plugins/mention.ts';
 import { reply, start } from './fixtures.ts';
@@ -126,7 +126,7 @@ export default makePlugin<typeof settings.Type>({
   },
 });
 `;
-const hooked = (files: Record<string, string>) => {
+const hooked = async (files: Record<string, string>) => {
   const dir = tmp('heard-plugins');
   const log = join(dir, 'log');
   mkdirSync(join(dir, 'plugins'), { recursive: true });
@@ -140,7 +140,11 @@ const hooked = (files: Record<string, string>) => {
           .map(l => JSON.parse(l))
       : [];
   return {
-    graph: { ...merging, dir, plugins: Object.fromEntries(Object.keys(files).map(n => [n, { log }])) },
+    graph: {
+      ...merging,
+      dir,
+      registry: await readPlugins(dir, Object.fromEntries(Object.keys(files).map(n => [n, { log }]))),
+    },
     calls,
     log,
   };
@@ -150,7 +154,7 @@ describe('syncIssue with an on.event hook', () => {
   it('wakes on the mention plugin, stays on none, and asks it once for each event', async () => {
     const dir = tmp('heard-mention');
     cpSync(join(import.meta.dirname, 'fixtures/triggers/plugins/mention.ts'), join(dir, 'plugins/mention.ts'));
-    const graph = { ...merging, dir, plugins: { mention: { words: ['@kit-bot'] } } };
+    const graph = { ...merging, dir, registry: await readPlugins(dir, { mention: { words: ['@kit-bot'] } }) };
     const where = open();
     say(where, comment(8, 'morgan', true, 'thanks all', at(4)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
@@ -166,7 +170,7 @@ describe('syncIssue with an on.event hook', () => {
   });
 
   it('gives the hook the labels, the run and what the map does, and counts its spend', async () => {
-    const { graph, calls } = hooked({ priced: "return { does: 'none', why: 'for a person', usd: 0.25 };" });
+    const { graph, calls } = await hooked({ priced: "return { does: 'none', why: 'for a person', usd: 0.25 };" });
     const where = open();
     writeIssueAt(
       issuePath(where.tracker, 7),
@@ -189,7 +193,7 @@ describe('syncIssue with an on.event hook', () => {
     ['a throw', "if (!existsSync(settings.log + '.up')) throw new Error('down'); return 'answer';"],
     ['an unknown word', "return existsSync(settings.log + '.up') ? 'answer' : 'maybe';"],
   ])('leaves the event untaken on %s and asks again on the next pass', async (_, body) => {
-    const { graph, calls, log } = hooked({ flaky: body });
+    const { graph, calls, log } = await hooked({ flaky: body });
     const where = open();
     say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
@@ -201,7 +205,7 @@ describe('syncIssue with an on.event hook', () => {
   });
 
   it('keeps a later comment waiting behind a failed hook, but still hears a stop', async () => {
-    const { graph, calls } = hooked({
+    const { graph, calls } = await hooked({
       picky: "if (event.comment?.body === 'first') throw new Error('down'); return 'answer';",
     });
     const where = open();
@@ -217,7 +221,7 @@ describe('syncIssue with an on.event hook', () => {
   });
 
   it('keeps the charge of a hook that ran before a failed one, and asks only the failed one again', async () => {
-    const { graph, calls, log } = hooked({
+    const { graph, calls, log } = await hooked({
       paid: "return { does: 'none', usd: 0.25 };",
       flaky: "if (!existsSync(settings.log + '.up')) throw new Error('down'); return { does: 'answer', usd: 0.5 };",
     });
@@ -239,7 +243,7 @@ describe('syncIssue with an on.event hook', () => {
   });
 
   it('lets the last hook in settings order win, and keeps what the map does where pass does not apply', async () => {
-    const { graph, calls } = hooked({ b: "return 'answer';", a: "return 'pass';" });
+    const { graph, calls } = await hooked({ b: "return 'answer';", a: "return 'pass';" });
     const where = world();
     const asked = {
       ...(await services(where, []).run(
@@ -262,7 +266,7 @@ describe('syncIssue with an on.event hook', () => {
   });
 
   it.each(['pass', 'back'] as const)('applies a %s said off a human wait once the run waits on a human', async does => {
-    const { graph, calls } = hooked({ late: `return '${does}';` });
+    const { graph, calls } = await hooked({ late: `return '${does}';` });
     const where = world();
     const { run } = services(where, []);
     const stored = (await run(
@@ -278,7 +282,7 @@ describe('syncIssue with an on.event hook', () => {
   });
 
   it('passes a run at a human wait on the pass its hook said before the wait', async () => {
-    const { graph, calls } = hooked({ late: "return 'pass';" });
+    const { graph, calls } = await hooked({ late: "return 'pass';" });
     const where = world();
     say(where, comment(8, 'morgan', true, 'ship it', at(5)));
     const { run } = services(where, []);
@@ -296,7 +300,7 @@ describe('syncIssue with an on.event hook', () => {
   });
 
   it('prices a hook call with the instance price table', async () => {
-    const { graph } = hooked({ priced: "return { does: 'none', usd: priceUsd('m-test', { input: 3 }) };" });
+    const { graph } = await hooked({ priced: "return { does: 'none', usd: priceUsd('m-test', { input: 3 }) };" });
     const table = join(tmp('heard-prices'), 'prices.json');
     writeFileSync(table, JSON.stringify({ 'acme/m-test': { input_cost_per_token: 2, output_cost_per_token: 1 } }));
     const where = world();
@@ -320,7 +324,7 @@ describe('syncIssue with an on.event hook', () => {
   });
 
   it('skips hooks for commands, bots, tells of other kinds and a run paused on limits', async () => {
-    const { graph, calls } = hooked({ any: "return 'answer';" });
+    const { graph, calls } = await hooked({ any: "return 'answer';" });
     const where = world();
     const { run } = services(where, []);
     const stored = (await run(

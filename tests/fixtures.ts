@@ -94,6 +94,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     ),
     workflows: f.workflows,
     limits: { minutes: 1, usdPerRun: 10, parallel: 2, sessions: 2 },
+    registry: { tools: {}, pages: [], hooks: [], trackers: {}, runners: {}, auths: {}, names: [] },
   };
 };
 

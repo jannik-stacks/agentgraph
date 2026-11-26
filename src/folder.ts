@@ -46,11 +46,11 @@ const Limits = Schema.Struct({
 type Limits = typeof Limits.Type;
 type RunLimits = NonNullable<Run['limits']>;
 
-export type Graph = Omit<typeof GraphSettings.Type, 'auth'> & {
+export type Graph = Omit<typeof GraphSettings.Type, 'auth' | 'plugins'> & {
   dir: string;
   repo: string;
+  registry: Awaited<ReturnType<typeof readPlugins>>;
   sha: string;
-  tools?: string[];
   trust?: string[];
   agents: Record<string, Doc<Agent> & { readonly?: true; package?: string }>;
   skills: Record<string, Doc<SkillFile>>;
@@ -374,8 +374,7 @@ export const loadGraph = (
         problems.push({ path: agent.path, message: `harness: ${harness.name} ${message}` });
     }
     if (problems.length > 0 || !settings || !registry) return yield* new GraphError({ problems });
-    const tools = Object.keys(registry.tools);
-    const { auth: _, ...rest } = settings;
+    const { auth: _, plugins: _plugins, ...rest } = settings;
     const scripts = read.scripts.map(f => `${f.path}\0${f.text}`).join('\0');
     const checks = Object.fromEntries(
       Object.entries(parts.checks).map(([name, check]) => [
@@ -408,7 +407,7 @@ export const loadGraph = (
           .join('')
       ),
       ...rest,
-      ...(tools.length && { tools }),
+      registry,
       ...parts,
       agents,
       checks,

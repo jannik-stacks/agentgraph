@@ -1,6 +1,6 @@
 import { Effect, Schema, Stream } from 'effect';
 import { type Comment, type Issue, type Event, type Heard, heardKinds, parseAgentRequest } from '../event.ts';
-import { type EventHook, HeardResult, readPlugins } from '../plugin.ts';
+import { type EventHook, HeardResult } from '../plugin.ts';
 import { type Prices, getListPriceUsd, readPrices, readPricesPath } from '../prices.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
@@ -191,8 +191,7 @@ export const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
     const tracker = yield* Tracker;
     const { writeField } = tracker;
-    const { hooks } = yield* Effect.tryPromise(() => readPlugins(graph.dir, graph.plugins));
-    return hooks.map(hook => ({
+    return graph.registry.hooks.map(hook => ({
       ...hook,
       context: {
         repo: graph.repo,
@@ -222,11 +221,7 @@ export const readHeard = (graph: Graph, w: Workflow, run: Run, events: readonly 
       )
       .toSorted((a, b) => a.at.localeCompare(b.at));
     if (run.waiting?.on === 'limits' || asked.length === 0) return { hooked };
-    const hooks = yield* readHooks(graph).pipe(
-      Effect.map(all => all.filter(hook => hook.event)),
-      Effect.catch(e => Effect.as(Effect.logWarning('event hooks', e), undefined))
-    );
-    if (!hooks) return { hooked, held: asked[0]!.at };
+    const hooks = (yield* readHooks(graph)).filter(hook => hook.event);
     if (hooks.length === 0) return { hooked };
     const store = yield* Store;
     const lines = (yield* Stream.runCollect(store.read(run.id))).flatMap(t => ('heard' in t ? [t.heard] : []));

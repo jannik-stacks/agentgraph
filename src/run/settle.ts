@@ -137,7 +137,7 @@ const announce = (graph: Graph, change: StatusChange) =>
       yield* Effect.tryPromise(async () => hook.status?.(change, hook.context)).pipe(
         Effect.catch(e => Effect.logWarning(`status hook of plugin ${hook.plugin}`, e))
       );
-  }).pipe(Effect.catch(e => Effect.logWarning('status hooks', e)));
+  });
 
 export const writeMovedStatus = (w: Workflow, asked: Run, moved: Run, graph: Graph) => {
   const { waiting: _waiting, retried: _retried, ...rest } = moved;

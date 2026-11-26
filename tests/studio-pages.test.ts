@@ -229,9 +229,7 @@ dataSchema: Schema.String, read: () => Effect.succeed('') } });
   vi.stubEnv('AGI_STUDIO_DIR', dir);
   vi.stubEnv('AGI_STUDIO_DATA', join(dir, 'data'));
   try {
-    await expect(createStudioServer()).rejects.toThrow(
-      `plugins/${name}.ts: plugin ${name} already defined in the built-in plugins`
-    );
+    await expect(createStudioServer()).rejects.toThrow(`studio page ${name} is defined twice`);
   } finally {
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
