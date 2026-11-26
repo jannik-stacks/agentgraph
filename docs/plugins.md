@@ -95,7 +95,7 @@ Auth selection uses the first value: `npm run dev -- --auth <name>`, instance en
 <!-- code: src/plugins/auths.ts#token src/plugins/auths.ts#password src/plugins/auths.ts#none examples/plugins/cloudflare-access.ts#settings -->
 
 `AGENTGRAPH_STUDIO_KEY` sets a signing secret of at least 32 characters. `AGENTGRAPH_STUDIO_API_TOKEN` allows bearer access when the plugin requests login. Instance env overrides the shell. Signed cookies apply to the host and port, last one hour and renew for up to twelve hours. Changed signing inputs invalidate them. `POST /auth/logout` ends a session. Cross-site writes and live connections are rejected. `AGI_HOST` sets the listen address; `AGI_ALLOWED_HOSTS` lists allowed hostnames.
-<!-- code: studio/auth.ts#readStudioAuth studio/auth.ts#makeStudioAuthPlugin src/plugins/auths.ts#isSameSecret studio/vite.config.ts#server -->
+<!-- code: studio/auth.ts#readStudioAuth studio/auth.ts#makeStudioAuthPlugin src/hash.ts#isSameSecret studio/vite.config.ts#server -->
 
 ## Studio pages
 
