@@ -34,7 +34,7 @@ import {
   pickNewest,
   isDeliveredTo,
   readContinuedRun,
-  readRunEvents,
+  getTellEvents,
   removeRoutedRequest,
   writeReceivedEvents,
 } from './events.ts';
@@ -211,8 +211,8 @@ export const syncIssue = (
           const at = run.seen ?? run.started;
 
           const w = graph.workflows[run.workflow];
-          const tells = w ? yield* readRunEvents(run) : [];
           const trace = yield* Stream.runCollect(store.read(run.id));
+          const tells = w ? getTellEvents(run, trace) : [];
           const spoken = trace.filter(t => 'spoken' in t);
           const pending = spoken
             .map(t => t.spoken)

@@ -1,38 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { Effect, Stream } from 'effect';
-import { Tracker, findBranchPull, formatAgentComment, parseAgentRequest } from '../tracker.ts';
-import type { Comment, Event } from '../event.ts';
+import { Tracker, findBranchPull, formatAgentComment } from '../tracker.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Graph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { transition, isRunDone } from '../workflow.ts';
 import { type Services } from './execute.ts';
-import { formatRunBranch, findRouter } from './events.ts';
+import { formatRunBranch, findRouter, makeCommentEvent } from './events.ts';
 import { runLaterChecks } from './evaluate.ts';
 import { isParked, writeMovedStatus } from './settle.ts';
 import { findUndispatchable, startProposedRun } from './start.ts';
 import { type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 
 import { parseRunMeta, syncIssue } from './sync.ts';
-
-const spokenByCli = (issue: number, text: string, at: string, parent?: Comment): Event => ({
-  id: randomUUID(),
-  issue,
-  kind: 'comment',
-  actor: 'cli',
-  bot: false,
-  trusted: true,
-  at,
-  source: 'cli',
-  comment: {
-    id: '',
-    author: 'cli',
-    body: formatAgentComment(text),
-    agentRequest: parseAgentRequest(text),
-    at,
-    ...(parent && { path: parent.path!, line: parent.line, under: parent.under ?? parent.id }),
-  },
-});
 
 export type Instruction =
   | { kind: 'say'; issue: number; text: string; comment?: string }
@@ -102,7 +82,11 @@ export const runInstruction = (
           s.trace(child.id, {
             at: child.started,
             step: child.step,
-            spoken: spokenByCli(p.issue, text, child.started),
+            spoken: makeCommentEvent(
+              { id: randomUUID(), issue: p.issue, actor: 'cli', at: child.started, source: 'cli' },
+              text,
+              formatAgentComment(text)
+            ),
             ...supplied,
           })
         );
@@ -118,7 +102,12 @@ export const runInstruction = (
     if (instruction.comment !== undefined && (!issue.pull || parent?.path === undefined))
       return yield* new TrackerError({ message: `no review comment ${instruction.comment} on #${issue.number}` });
     const at = new Date().toISOString();
-    const event = spokenByCli(issue.number, instruction.text, at, parent);
+    const event = makeCommentEvent(
+      { id: randomUUID(), issue: issue.number, actor: 'cli', at, source: 'cli' },
+      instruction.text,
+      formatAgentComment(instruction.text),
+      parent
+    );
     const runs = yield* Effect.flatMap(Store, s => s.list());
     const open = yield* tracker.issues({ state: 'open' });
     const owner = runs.find(

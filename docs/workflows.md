@@ -83,7 +83,7 @@ Optional `step` selects the starting step. Each try allows one `run` proposal. T
 
 An `issue_comment` workflow whose agent has `tell` acts as a router beside work runs. When a router exists, only comment workflows hear `/agent` directly; others receive forwarded text. <!-- code: src/run/events.ts#removeRoutedRequest -->
 
-`tell` delivers maintainer feedback, answers or commands. Work precedes retros; missing recipients fail. See [`told` records](runs.md#the-trace). <!-- code: src/run/start.ts#findRecipient src/run/events.ts#readRunEvents src/run/sync.ts#syncIssue -->
+`tell` delivers maintainer feedback, answers or commands. Work precedes retros; missing recipients fail. See [`told` records](runs.md#the-trace). <!-- code: src/run/start.ts#findRecipient src/run/events.ts#getTellEvents src/run/sync.ts#syncIssue -->
 
 ## The session
 

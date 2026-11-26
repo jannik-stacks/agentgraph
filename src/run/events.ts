@@ -1,5 +1,5 @@
 import { Effect, Stream } from 'effect';
-import type { Issue, Event } from '../event.ts';
+import type { Comment, Issue, Event } from '../event.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import {
@@ -123,20 +123,35 @@ export const pickNewest = (...times: (string | undefined)[]) =>
     .toSorted()
     .at(-1);
 
-export const makeTellEvent = (issue: number, told: { text: string; by: string }, at: string): Event => ({
-  id: `told-${at}`,
+export const makeCommentEvent = (
+  { id, issue, actor, at, source }: Pick<Event, 'id' | 'issue' | 'actor' | 'at' | 'source'>,
+  text: string,
+  body = text,
+  parent?: Comment
+): Event => ({
+  id,
   issue,
   kind: 'comment',
-  actor: told.by,
+  actor,
   bot: false,
   trusted: true,
   at,
-  comment: { id: '', author: told.by, body: told.text, at, agentRequest: parseAgentRequest(told.text) },
+  ...(source && { source }),
+  comment: {
+    id: '',
+    author: actor,
+    body,
+    agentRequest: parseAgentRequest(text),
+    at,
+    ...(parent && { path: parent.path!, line: parent.line, under: parent.under ?? parent.id }),
+  },
 });
 
-export const readRunEvents = (run: Run) =>
-  Effect.flatMap(Store, store => Stream.runCollect(store.read(run.id))).pipe(
-    Effect.map(lines => lines.flatMap((t): Event[] => ('told' in t ? [makeTellEvent(run.issue, t.told, t.at)] : [])))
+export const getTellEvents = (run: Run, lines: readonly Trace[]) =>
+  lines.flatMap((t): Event[] =>
+    'told' in t
+      ? [makeCommentEvent({ id: `told-${t.at}`, issue: run.issue, actor: t.told.by, at: t.at }, t.told.text)]
+      : []
   );
 
 export const readContinuedRun = (run: Run, events: Event[]) =>
@@ -175,7 +190,7 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
   Effect.gen(function* () {
     if (isQuiet(w)) return undefined;
     const router = findRouter(graph)?.name;
-    const tells = yield* readRunEvents(run);
+    const tells = getTellEvents(run, yield* Stream.runCollect((yield* Store).read(run.id)));
     const runs = yield* Effect.flatMap(Store, s => s.list({ issue: run.issue }));
     const since = run.seen ?? run.started;
     const fresh = [...getEvents(t).map(m => removeRoutedRequest(router, w, m)), ...tells].filter(m => m.at > since);
