@@ -216,6 +216,42 @@ const appJwt = (id: string, pem: string, now: number) => {
   return `${input}.${sign('sha256', Buffer.from(input), key).toString('base64url')}`;
 };
 
+const toComment = (c: RestComment, self: string, trusted: boolean): Comment => {
+  const author = login(c.user);
+  const shown = trusted || author === `${self}[bot]`;
+  const comment: Comment = {
+    id: String(c.id),
+    author,
+    body: shown ? visible(c.body) : formatWithheldNote(author),
+    at: c.created_at,
+    ...(c.path !== undefined && { path: c.path }),
+    ...(typeof c.line === 'number' && { line: c.line }),
+    ...(c.in_reply_to_id !== undefined && { under: String(c.in_reply_to_id) }),
+  };
+  return shown ? makeCommentWithAgentRequest(comment) : comment;
+};
+
+const toCommitEvent = (
+  issue: number,
+  c: RestCommit,
+  at: string,
+  shown: boolean,
+  trusted = shown,
+  why?: string
+): Event => ({
+  id: `commit-${c.sha}`,
+  issue,
+  kind: 'commit',
+  actor: login(c.author),
+  bot: isBot(c.author),
+  trusted,
+  at,
+  commit: {
+    sha: c.sha,
+    title: shown ? visible(c.commit.message.split('\n')[0]) : formatWithheldNote(login(c.author), 'commit title', why),
+  },
+});
+
 const toTrackerError = (e: SandboxError) => new TrackerError({ message: e.detail });
 const git = (work: Checkout, args: string[]) => Effect.mapError(hostGit(work.git, args), toTrackerError);
 const gitText = (work: Checkout, args: string[]) => Effect.mapError(readGit(work.git, args), toTrackerError);
@@ -412,9 +448,33 @@ export const githubTracker = (
       { capacity: 1024, timeToLive: exit => (Exit.isSuccess(exit) ? '10 minutes' : 0) }
     )
   );
-  const may = (user: User) => (isBot(user) ? Effect.succeed(false) : Cache.get(roles, login(user)));
+  const may = (user: User, association?: string) =>
+    isBot(user) || !(trust ? trust.includes(login(user)) : association === undefined || members.has(association))
+      ? Effect.succeed(false)
+      : Cache.get(roles, login(user));
+  const makeCommentEvent = (issue: number, c: RestComment, self: string, kind: Event['kind'] = 'comment') =>
+    Effect.map(may(c.user, c.author_association), (trusted): Event => ({
+      id: `${c.path === undefined ? 'comment' : 'review-comment'}-${c.id}`,
+      issue,
+      kind,
+      actor: login(c.user),
+      bot: isBot(c.user),
+      trusted,
+      at: c.created_at,
+      comment: toComment(c, self, trusted),
+    }));
+
+  const reviewed = (issue: number, r: RestReview, self: string) => {
+    const kind =
+      r.state === 'APPROVED' ? 'approved' : r.state === 'CHANGES_REQUESTED' ? 'changes_requested' : 'comment';
+    if (!r.submitted_at || (kind === 'comment' && !visible(r.body).trim())) return Effect.succeed([]);
+    return Effect.map(
+      makeCommentEvent(issue, { ...r, created_at: r.submitted_at, html_url: '' }, self, kind),
+      (m): Event[] => [{ ...m, id: `review-${r.id}`, ...(kind === 'comment' && { review: true }) }]
+    );
+  };
+
   return Layer.sync(Tracker, () => {
-    const listed = (user: User, association = '') => (trust ? trust.includes(login(user)) : members.has(association));
     const repo = `/repos/${app.repo}`;
     let slug: string | undefined;
 
@@ -448,10 +508,10 @@ export const githubTracker = (
         return items;
       });
 
-    const toIssue = (i: RestIssue, self: string, pull?: RestPull, parent?: number): Issue => {
+    const toIssue = (i: RestIssue, self: string, trusted: boolean, pull?: RestPull, parent?: number): Issue => {
       const own = pull?.head.repo?.full_name === app.repo;
       const author = login(i.user);
-      const shown = listed(i.user, i.author_association) || author === `${self}[bot]`;
+      const shown = trusted || author === `${self}[bot]`;
       return parseIssueLinks({
         number: i.number,
         title: shown ? visible(i.title) : formatWithheldNote(author, 'title'),
@@ -481,37 +541,6 @@ export const githubTracker = (
           )
         : Effect.succeed(t);
 
-    const toComment = (c: RestComment, self: string): Comment => {
-      const author = login(c.user);
-      const shown = listed(c.user, c.author_association) || author === `${self}[bot]`;
-      const comment: Comment = {
-        id: String(c.id),
-        author,
-        body: shown ? visible(c.body) : formatWithheldNote(author),
-        at: c.created_at,
-        ...(c.path !== undefined && { path: c.path }),
-        ...(typeof c.line === 'number' && { line: c.line }),
-        ...(c.in_reply_to_id !== undefined && { under: String(c.in_reply_to_id) }),
-      };
-      return shown ? makeCommentWithAgentRequest(comment) : comment;
-    };
-
-    const makeCommentEvent = (issue: number, c: RestComment, self: string, kind: Event['kind'] = 'comment'): Event => {
-      const comment = toComment(c, self);
-      const bot = isBot(c.user);
-      const trusted = listed(c.user, c.author_association) && !bot;
-      const id = `${c.path === undefined ? 'comment' : 'review-comment'}-${c.id}`;
-      return { id, issue, kind, actor: comment.author, bot, trusted, at: c.created_at, comment };
-    };
-
-    const reviewed = (issue: number, r: RestReview, self: string): Event | undefined => {
-      const kind =
-        r.state === 'APPROVED' ? 'approved' : r.state === 'CHANGES_REQUESTED' ? 'changes_requested' : 'comment';
-      if (!r.submitted_at || (kind === 'comment' && !visible(r.body).trim())) return undefined;
-      const m = makeCommentEvent(issue, { ...r, created_at: r.submitted_at, html_url: '' }, self, kind);
-      return { ...m, id: `review-${r.id}`, ...(kind === 'comment' && { review: true }) };
-    };
-
     const kinds: Record<string, Event['kind']> = {
       merged: 'merged',
       closed: 'closed',
@@ -531,7 +560,7 @@ export const githubTracker = (
           kind,
           actor: login(e.actor),
           bot: isBot(e.actor),
-          trusted: (yield* may(e.actor)) && (!trust || trust.includes(login(e.actor))),
+          trusted: yield* may(e.actor),
           at: e.created_at,
           ...(e.label && { label: e.label.name }),
           ...(kind === 'review_requested' && reviewer !== undefined && { reviewer }),
@@ -550,9 +579,10 @@ export const githubTracker = (
             head: `${app.repo.split('/')[0]}:${branch}`,
             per_page: '100',
           });
-          return (yield* gh<(RestIssue & RestPull)[]>('GET', `${repo}/pulls?${query}`))
-            .map(p => toIssue(p, self, p))
-            .filter(makeIssueFilter(filter));
+          const pulls = yield* gh<(RestIssue & RestPull)[]>('GET', `${repo}/pulls?${query}`);
+          return (yield* Effect.forEach(pulls, p =>
+            Effect.map(may(p.user, p.author_association), trusted => toIssue(p, self, trusted, p))
+          )).filter(makeIssueFilter(filter));
         }
         const query = new URLSearchParams({
           state: listState(state),
@@ -568,9 +598,14 @@ export const githubTracker = (
           : [];
         const byNumber = new Map(pulls.map(p => [p.number, p]));
         const self = yield* me;
-        return (yield* Effect.forEach(issues, i => addBlockedBy(i, toIssue(i, self, byNumber.get(i.number), parent)), {
-          concurrency: 'unbounded',
-        })).filter(makeIssueFilter(filter));
+        return (yield* Effect.forEach(
+          issues,
+          i =>
+            Effect.flatMap(may(i.user, i.author_association), trusted =>
+              addBlockedBy(i, toIssue(i, self, trusted, byNumber.get(i.number), parent))
+            ),
+          { concurrency: 'unbounded' }
+        )).filter(makeIssueFilter(filter));
       });
 
     const searchIssues: Tracker['Service']['searchIssues'] = (query, options) =>
@@ -582,15 +617,17 @@ export const githubTracker = (
         });
         const found = yield* gh<{ items: RestIssue[] }>('GET', `/search/issues?${params}`);
         const self = yield* me;
-        return found.items
+        const kept = found.items
           .filter(
             issue =>
               !issue.pull_request &&
               issue.repository_url?.toLowerCase() === `${api}${repo}`.toLowerCase() &&
               (state === 'all' || issue.state === state)
           )
-          .slice(0, limit)
-          .map(issue => toIssue(issue, self));
+          .slice(0, limit);
+        return yield* Effect.forEach(kept, issue =>
+          Effect.map(may(issue.user, issue.author_association), trusted => toIssue(issue, self, trusted))
+        );
       });
 
     const checked = (issue: number, sha: string) =>
@@ -650,33 +687,23 @@ export const githubTracker = (
         // UNEXPECTED: a fork's commits name their author by email alone, which anyone can claim.
         const own = pull?.head.repo?.full_name === app.repo;
         const timeline: Event[] = [
-          ...[...comments, ...lined.map(submitted(reviews))].map(c => makeCommentEvent(number, c, self)),
-          ...reviews.flatMap(r => reviewed(number, r, self) ?? []),
+          ...(yield* Effect.forEach([...comments, ...lined.map(submitted(reviews))], c =>
+            makeCommentEvent(number, c, self)
+          )),
+          ...(yield* Effect.forEach(reviews, r => reviewed(number, r, self))).flat(),
           ...(yield* Effect.forEach(commits, c =>
             Effect.map(
               !own ? Effect.succeed(false) : login(c.author) === `${self}[bot]` ? Effect.succeed(true) : may(c.author),
-              (shown): Event => ({
-                id: `commit-${c.sha}`,
-                issue: number,
-                kind: 'commit',
-                actor: login(c.author),
-                bot: isBot(c.author),
-                trusted: false,
-                at: c.commit.author?.date ?? '',
-                commit: {
-                  sha: c.sha,
-                  title: shown
-                    ? visible(c.commit.message.split('\n')[0])
-                    : formatWithheldNote(login(c.author), 'commit title', own ? undefined : 'from a fork'),
-                },
-              })
+              shown =>
+                toCommitEvent(number, c, c.commit.author?.date ?? '', shown, false, own ? undefined : 'from a fork')
             )
           )),
           ...(yield* Effect.forEach(events, e => evented(number, e, merged))).flatMap(m => m ?? []),
           ...(pull ? yield* checked(number, pull.head.sha) : []),
         ];
+        const trusted = yield* may(issue.user, issue.author_association);
         return {
-          ...(yield* addBlockedBy(issue, toIssue(issue, self, pull, parent?.number))),
+          ...(yield* addBlockedBy(issue, toIssue(issue, self, trusted, pull, parent?.number))),
           events: timeline.sort((a, b) => a.at.localeCompare(b.at)),
         };
       });
@@ -768,25 +795,13 @@ export const githubTracker = (
           for (const c of commits.flat()) {
             const at = c.commit.committer?.date ?? c.commit.author?.date;
             if (after(at) && c.author && login(c.author) !== `${self}[bot]`)
-              found.push({
-                id: `commit-${c.sha}`,
-                issue: c.issue,
-                kind: 'commit',
-                actor: login(c.author),
-                bot: isBot(c.author),
-                trusted: true,
-                at,
-                commit: { sha: c.sha, title: visible(c.commit.message.split('\n')[0]) },
-              });
+              found.push(toCommitEvent(c.issue, c, at, yield* may(c.author)));
           }
           for (const c of comments)
-            if (after(c.created_at)) found.push(makeCommentEvent(numberIn(c.issue_url), c, self));
+            if (after(c.created_at)) found.push(yield* makeCommentEvent(numberIn(c.issue_url), c, self));
           for (const c of lined.map(submitted(reviews.flat())))
-            if (after(c.created_at)) found.push(makeCommentEvent(numberIn(c.pull_request_url), c, self));
-          for (const r of reviews.flat()) {
-            const m = after(r.submitted_at) ? reviewed(r.issue, r, self) : undefined;
-            if (m) found.push(m);
-          }
+            if (after(c.created_at)) found.push(yield* makeCommentEvent(numberIn(c.pull_request_url), c, self));
+          for (const r of reviews.flat()) if (after(r.submitted_at)) found.push(...(yield* reviewed(r.issue, r, self)));
           const merged = new Set(events.filter(e => e.event === 'merged').map(e => e.issue?.number));
           for (const e of events) {
             const m =
@@ -796,7 +811,6 @@ export const githubTracker = (
             if (m) found.push(m);
           }
           found.push(...board.filter(m => after(m.at)));
-          for (const m of found) if (m.trusted && (m.comment || m.commit)) m.trusted = yield* may({ login: m.actor });
           return found.sort((a, b) => a.at.localeCompare(b.at));
         })
       );
