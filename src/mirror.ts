@@ -6,7 +6,7 @@ import { Effect, Layer, Semaphore, Stream } from 'effect';
 import { findDeadCheckouts, getCachePath, getCheckoutPaths, removeCheckout, writeCheckoutOwner } from './env.ts';
 import { removeBranch } from './disk.ts';
 import { commitCheckout, commitCheckoutOnce, hostGit, readGit, readBranches, readWorktreeAdmin } from './git.ts';
-import { type Box, Runner, Sandbox, SandboxError } from './sandbox.ts';
+import { type RunnerCheckout, Runner, Sandbox, SandboxError } from './sandbox.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, type TrackerError } from './types.ts';
 
 const fetched = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*', '+HEAD:refs/remotes/origin/HEAD'];
@@ -35,7 +35,7 @@ export const makeSandbox = (o: {
       const mirror = o.local ? o.origin : join(o.data, 'mirror.git');
       let configured = false;
       const lock = mirrorLocks.get(mirror) ?? mirrorLocks.set(mirror, Semaphore.makeUnsafe(1)).get(mirror)!;
-      const boxes = new Map<string, Box>();
+      const opened = new Map<string, RunnerCheckout>();
       const inMirror = (args: string[], env: Record<string, string> = {}) => readGit({ GIT_DIR: mirror, ...env }, args);
 
       const fetch = lock.withPermits(1)(
@@ -109,8 +109,8 @@ export const makeSandbox = (o: {
         Effect.gen(function* () {
           const { lines, tools, ...found } = yield* runner.open(work, graph);
           yield* Effect.acquireRelease(
-            Effect.sync(() => boxes.set(work.dir, { lines, ...(tools && { tools }) })),
-            () => Effect.sync(() => boxes.delete(work.dir))
+            Effect.sync(() => opened.set(work.dir, { lines, ...(tools && { tools }) })),
+            () => Effect.sync(() => opened.delete(work.dir))
           );
           return Object.assign(work, found);
         });
@@ -209,7 +209,7 @@ export const makeSandbox = (o: {
         });
 
       const find = (dir: string) =>
-        Effect.suspend(() => Effect.fromNullishOr(boxes.get(dir))).pipe(
+        Effect.suspend(() => Effect.fromNullishOr(opened.get(dir))).pipe(
           Effect.mapError(() => infra(`${dir} is not a checkout of this sandbox`))
         );
 

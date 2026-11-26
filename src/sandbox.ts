@@ -44,7 +44,8 @@ export class Sandbox extends Context.Service<
   }
 >()('agentgraph/Sandbox') {}
 
-export type Box = Pick<Sandbox['Service'], 'lines' | 'tools'> & Pick<Checkout, 'ready' | 'env' | 'written' | 'image'>;
+export type RunnerCheckout = Pick<Sandbox['Service'], 'lines' | 'tools'> &
+  Pick<Checkout, 'ready' | 'env' | 'written' | 'image'>;
 
 export class Runner extends Context.Service<
   Runner,
@@ -52,7 +53,7 @@ export class Runner extends Context.Service<
     open: (
       work: Omit<Checkout, 'ready' | 'env' | 'written' | 'image'>,
       graph?: Parameters<Sandbox['Service']['checkout']>[3]
-    ) => Effect.Effect<Box, SandboxError, Scope.Scope>;
+    ) => Effect.Effect<RunnerCheckout, SandboxError, Scope.Scope>;
     whyRefused?: (graph: Graph) => string | undefined;
   }
 >()('agentgraph/Runner') {}
