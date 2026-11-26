@@ -311,6 +311,7 @@ const findMissingModelHosts = (hosts: string[]) =>
   });
 
 const checked = new Set<string>();
+const sayHost = (line: string) => console.error(`sandbox  ${line}`);
 
 export const ensureDockerHost = (o: Pick<RunnerHost, 'image' | 'direct' | 'data'>) =>
   Effect.gen(function* () {
@@ -326,13 +327,6 @@ export const ensureDockerHost = (o: Pick<RunnerHost, 'image' | 'direct' | 'data'
           'Start the model stack with `npm run up` in the agentgraph checkout (infra/local/README.md), or pick another provider.',
         ].join('\n')
       );
-    const version = yield* ensureDocker(line => console.error(`sandbox  ${line}`), o.image ?? sandboxImage, o.data);
-    console.error(`sandbox  docker ${version}`);
-    checked.add(key);
-  });
-
-const ensureDocker = (say: (line: string) => void, image: string, data: string) =>
-  Effect.gen(function* () {
     const version = yield* Effect.mapError(docker(['version', '--format', '{{.Server.Version}}']), () =>
       infra(
         "agentgraph runs the repo's code only in a container, and docker is not running.\nStart Docker Desktop, colima or podman (DOCKER_HOST), or pick another runner with --runner."
@@ -360,8 +354,8 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
               ...(internal ? ['--internal'] : []),
               name,
             ]);
-        if (image === sandboxImage) yield* ensureImage(image, true, say);
-        if (yield* ensureImage('agentgraph-egress:local', true, say)) yield* has(['rm', '-f', 'agentgraph-egress']);
+        if ((o.image ?? sandboxImage) === sandboxImage) yield* ensureImage(sandboxImage, true, sayHost);
+        if (yield* ensureImage('agentgraph-egress:local', true, sayHost)) yield* has(['rm', '-f', 'agentgraph-egress']);
         const members = yield* docker([
           'network',
           'inspect',
@@ -370,7 +364,7 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
           networks.egress,
         ]);
         if (!members.includes('egress') && !(yield* has(['start', 'agentgraph-egress']))) {
-          const extra = join(data, 'egress');
+          const extra = join(o.data, 'egress');
           yield* Effect.promise(() => mkdir(extra, { recursive: true }));
           const flags = `run -d --name agentgraph-egress --restart unless-stopped --read-only --tmpfs /tmp:size=1m
         --cap-drop ALL --security-opt no-new-privileges:true --memory 128m --pids-limit 512 --network ${networks.egress}
@@ -384,7 +378,8 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
         yield* has(['network', 'connect', 'agentgraph-egress', 'agentgraph-egress']);
       })
     );
-    return version;
+    sayHost(`docker ${version}`);
+    checked.add(key);
   });
 
 const start = (args: string[], secrets: SandboxCommand['secrets'], name: string, on: (chunk: string) => void) => {

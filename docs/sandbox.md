@@ -47,7 +47,7 @@ echo '^api\.example\.com$' >> ~/.agentgraph/egress/allowlist
 docker exec agentgraph-egress-1 sh /etc/tinyproxy/start.sh reload
 ```
 
-`npm run up` names the container `agentgraph-egress-1`; engine startup uses `agentgraph-egress`. `box` uses only the base allowlist. <!-- code: infra/local/egress/start.sh src/docker.ts#ensureDocker -->
+`npm run up` names the container `agentgraph-egress-1`; engine startup uses `agentgraph-egress`. `box` uses only the base allowlist. <!-- code: infra/local/egress/start.sh src/docker.ts#ensureDockerHost -->
 
 `setup` installs dependencies. With `models`, dependencies must already be in the image or environment. Failed setup retries, then parks the run. An answer retries setup and the step. <!-- code: src/run/checkout.ts#runSetup -->
 
