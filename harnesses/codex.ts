@@ -40,7 +40,7 @@ export const makeCodexHarness = (): Harness => ({
   cumulative: true,
   check: ({ tools }) => [
     ...tools
-      .filter(tool => splitToolPattern(tool)[2] !== undefined && !tool.startsWith('bash('))
+      .filter(tool => splitToolPattern(tool).glob !== undefined && !tool.startsWith('bash('))
       .map(tool => `cannot limit a tool to a pattern such as ${tool}`),
     ...(writes(tools) && !isWriter(tools) ? ['can only grant edit, write and bash together'] : []),
   ],

@@ -47,7 +47,7 @@ const claudeNames: Record<string, string> = {
 
 const claudeTools = (tools: string[]) =>
   makePrefixedToolForms(tools).map(tool => {
-    const [, name = tool, glob] = splitToolPattern(tool);
+    const { name, glob } = splitToolPattern(tool);
     const mapped = claudeNames[name]!;
     return glob === undefined ? mapped : `${mapped}(${glob})`;
   });
@@ -59,7 +59,7 @@ export const claude = (): Harness => ({
   key: 'ANTHROPIC_AUTH_TOKEN',
   check: agent =>
     agent.tools.flatMap(tool => {
-      const name = splitToolPattern(tool)[1] ?? tool;
+      const { name } = splitToolPattern(tool);
       return Object.hasOwn(claudeNames, name) ? [] : [`has no ${name} tool`];
     }),
   command: (spec, route) => {

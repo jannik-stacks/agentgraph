@@ -39,7 +39,7 @@ const permission = (tools: string[], read: string[] = []) => {
   if (read.length)
     rules.external_directory = Object.fromEntries([['*', 'deny'], ...read.map(d => [`${d}/*`, 'allow'])]);
   for (const tool of makePrefixedToolForms(tools)) {
-    const [, name = tool, glob] = splitToolPattern(tool);
+    const { name, glob } = splitToolPattern(tool);
     const current = rules[name];
     if (glob === undefined) rules[name] = 'allow';
     else if (current !== 'allow')
