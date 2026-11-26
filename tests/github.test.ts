@@ -2056,6 +2056,33 @@ describe('githubTracker', () => {
       expect(body).toMatch(/^Closes #7\n\nNot pushed: `\.github\/workflows\/x\.yml`\..*Workflows permission/);
     });
 
+    it('keeps held paths in process memory only, so a fresh tracker opens the pull request without the note', async () => {
+      const { dir, work } = repo();
+      workflow(dir);
+      writeFileSync(join(dir, 'a.txt'), 'two\n');
+      const f = dataApi(work, { 'POST /repos/o/r/pulls': () => ({ status: 201, body: { number: 9, html_url: 'u' } }) });
+      const pushed = await run(
+        f,
+        Effect.flatMap(Tracker, tracker =>
+          tracker.apply(7, { kind: 'push', branch: 'agentgraph/7', message: 'Fix' }, work)
+        )
+      );
+      const opened = await run(
+        f,
+        Effect.flatMap(Tracker, tracker =>
+          tracker.apply(7, {
+            kind: 'pull_request',
+            branch: 'agentgraph/7',
+            base: 'main',
+            title: 'Fix',
+            body: 'Closes #7',
+          })
+        )
+      );
+      expect([pushed.held, opened.ok]).toEqual([['.github/workflows/x.yml'], true]);
+      expect(f.calls.find(c => c.path === '/repos/o/r/pulls')!.body?.body).toBe('Closes #7');
+    });
+
     it('reports each held path once while later mixed and held-only pushes succeed', async () => {
       const { dir, work } = repo();
       workflow(dir);
