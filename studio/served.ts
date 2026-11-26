@@ -8,7 +8,7 @@ import type * as MainModule from '../src/main.ts';
 import type * as HarnessesModule from '../src/harnesses.ts';
 import type * as ServicesModule from '../src/services.ts';
 import type * as EngineModule from '../src/engine.ts';
-import type * as TrackerModule from '../src/tracker.ts';
+import type * as TrackerModule from '../src/trackers.ts';
 import type { Graph } from '../src/folder.ts';
 import type { Problem } from '../src/workflow.ts';
 
@@ -107,7 +107,7 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
 
 const readPlainServed = async (): Promise<ServedGraph> => {
   const { AGI_STUDIO_DIR: dir, AGI_STUDIO_DATA: data, AGI_STUDIO_TRACKER: tracker } = process.env;
-  const { folder } = await readModule<typeof TrackerModule>('src/tracker.ts');
+  const { folder } = await readModule<typeof TrackerModule>('src/trackers.ts');
   const { Option } = await import('effect');
   const setup =
     tracker === undefined ? undefined : folder.tracker!({ repo: '', studio: '', app: Option.none(), dir: tracker });

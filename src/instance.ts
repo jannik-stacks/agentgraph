@@ -10,19 +10,15 @@ import { parse, stringify } from 'yaml';
 import { InstanceFile } from './settings.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
 import { getCachePath } from './env.ts';
+import { findBranchPull, isAgentBranch, branchPrefix, Tracker, writeProposal } from './tracker.ts';
 import {
-  findBranchPull,
   findIssueDir,
-  isAgentBranch,
-  branchPrefix,
   folderTracker,
-  Tracker,
   formatIssueFile,
   parseIssueFile,
   runLocked,
-  writeProposal,
   writeTimelineEvent,
-} from './tracker.ts';
+} from './plugins/folder.ts';
 import { gitIdentity, hostGit, makeHostEnv, readGit } from './git.ts';
 import type { JsonValue } from './meta.ts';
 import type { Proposal } from './proposal.ts';

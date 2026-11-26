@@ -23,7 +23,7 @@ import { settings, makeTrackerSetup } from '../src/services.ts';
 import { local } from '../src/runners.ts';
 import { makeServedGraphs } from '../studio/served.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { folderTracker, writeIssueFile } from '../src/tracker.ts';
+import { folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
 import { makeTestGraph, seeded } from './fixtures.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
@@ -89,7 +89,7 @@ it('keeps named instance data and trust under tracker and App overrides', async 
   writeFileSync(
     join(plugin, 'selected.ts'),
     `import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'selected', tracker: host => {
   const setup = folder.tracker(host);
   return { ...setup, layer: (trust, as) => { writeFileSync(${JSON.stringify(trust)}, JSON.stringify(trust)); return setup.layer(trust, as); } };
@@ -316,7 +316,7 @@ it('selects the committed graph before discovering tracker and execution plugins
     join(graph, 'plugins/selected.ts'),
     `
 import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'selected', tracker: host => {
   writeFileSync(${JSON.stringify(selected)}, import.meta.dirname);
   return folder.tracker(host);
@@ -412,7 +412,7 @@ it.each(LOG_OVERRIDES)('--logs %s overrides environment value %s through executi
 import { writeFileSync } from 'node:fs';
 import { Effect, Layer } from ${JSON.stringify(import.meta.resolve('effect'))};
 import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'logs', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => Layer.unwrap(Effect.map(settings, s => {
   writeFileSync(${JSON.stringify(saved)}, s.checkLogs); return setup.layer(trust, as);
@@ -644,7 +644,7 @@ import { writeFileSync } from 'node:fs';
 import { Effect, Layer, Redacted } from ${JSON.stringify(import.meta.resolve('effect'))};
 import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
 import { readHarnessSettings } from ${JSON.stringify(new URL('../src/harnesses.ts', import.meta.url).href)};
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'selected', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
   writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ proxy: s.proxy.url, key: s.passed.ANTHROPIC_API_KEY ? Redacted.value(s.passed.ANTHROPIC_API_KEY) : undefined, provider: harness.provider }));
@@ -672,7 +672,7 @@ it('releases the loop lock on SIGTERM before a replacement starts', async () => 
     join(w.graph, 'plugins/ready.ts'),
     `
 import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
 }; } };`
@@ -719,7 +719,7 @@ it('keeps the last settings when the instance env vanishes between syncs, then s
     join(w.graph, 'plugins/ready.ts'),
     `
 import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
 }; } };`
@@ -770,7 +770,7 @@ const makeInstances = async (names: string[]) => {
         join(graph, 'plugins/ready.ts'),
         `
 import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
 }; } };`
@@ -884,7 +884,7 @@ import { writeFileSync } from 'node:fs';
 import { Effect, Layer, Option } from ${JSON.stringify(import.meta.resolve('effect'))};
 import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
 import { readHarnessSettings } from ${JSON.stringify(new URL('../src/harnesses.ts', import.meta.url).href)};
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
   writeFileSync(${JSON.stringify(join(w.root, `captured-${name}`))}, JSON.stringify({ studio: s.studio, app: Option.getOrUndefined(s.app)?.id, provider: harness.provider }));

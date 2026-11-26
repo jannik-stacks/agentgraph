@@ -37,11 +37,11 @@ Comments reply where a person woke the run, otherwise on its open pull request, 
 
 ## Pushes
 
-`push` and `pull_request` require the run's `agentgraph/` branch. A moved branch refuses pushes; only engine rebases force updates. <!-- code: src/run/attempt.ts#pickTryOutcome src/tracker.ts#folderTracker src/github.ts#githubTracker -->
+`push` and `pull_request` require the run's `agentgraph/` branch. A moved branch refuses pushes; only engine rebases force updates. <!-- code: src/run/attempt.ts#pickTryOutcome src/plugins/folder.ts#folderTracker src/plugins/github.ts#githubTracker -->
 
 A step granted `pull_request` must propose one if none is open, unless it asks, goes back, splits the issue or only answers comments on a finished run. <!-- code: src/run/attempt.ts#runAttempt -->
 
-Pushes carry regular files without a size cap. Use a [size check](../examples/agentgraph/checks/size.md). GitHub refusals name paths. `.github/` paths await maintainers and appear in `held`. The first push holding a path is incomplete even if other files landed. Later pushes can succeed. <!-- code: src/tracker.ts#whyUnpushable src/tracker.ts#writePushTree src/github.ts#githubTracker src/event.ts#Applied src/tracker.ts#makePushResult src/run/settle.ts#writeProposals examples/agentgraph/scripts/size.mjs -->
+Pushes carry regular files without a size cap. Use a [size check](../examples/agentgraph/checks/size.md). GitHub refusals name paths. `.github/` paths await maintainers and appear in `held`. The first push holding a path is incomplete even if other files landed. Later pushes can succeed. <!-- code: src/tracker.ts#whyUnpushable src/tracker.ts#writePushTree src/plugins/github.ts#githubTracker src/event.ts#Applied src/tracker.ts#makePushResult src/run/settle.ts#writeProposals examples/agentgraph/scripts/size.mjs -->
 
 ## Filing issues
 
@@ -53,15 +53,15 @@ Pushes carry regular files without a size cap. Use a [size check](../examples/ag
 
 Each `body` requires `## Done when`. <!-- code: src/run/start.ts#createIssues -->
 
-Parts add a `Split into:` task list on the parent; eligible `XL` parts restart the workflow. Other relations append `Found while working on #n`; matching open titles receive comments. Neither `follow-up` nor `graph` starts runs. Filing requires an issues-write token. <!-- code: src/run/start.ts#createIssues src/run/start.ts#readFiledIssues src/github.ts#scopes -->
+Parts add a `Split into:` task list on the parent; eligible `XL` parts restart the workflow. Other relations append `Found while working on #n`; matching open titles receive comments. Neither `follow-up` nor `graph` starts runs. Filing requires an issues-write token. <!-- code: src/run/start.ts#createIssues src/run/start.ts#readFiledIssues src/plugins/github.ts#scopes -->
 
 The engine rejects the batch for withheld text, parts duplicating open titles, invalid position references or parents already three levels deep. <!-- code: src/run/start.ts#deepest -->
 
 ### Stacks on and Depends on
 
-`stacks_on` selects one earlier part; `depends_on` lists earlier parts, numbered from 1. Existing issues can use `Stacks on #n` and `Depends on #n` lines directly. Trackers read these once into `stacksOn` and `dependsOn`. GitHub includes recorded blockers; folder trackers also read frontmatter. <!-- code: src/run/start.ts#createIssues src/tracker.ts#parseIssueLinks src/github.ts#githubTracker -->
+`stacks_on` selects one earlier part; `depends_on` lists earlier parts, numbered from 1. Existing issues can use `Stacks on #n` and `Depends on #n` lines directly. Trackers read these once into `stacksOn` and `dependsOn`. GitHub includes recorded blockers; folder trackers also read frontmatter. <!-- code: src/run/start.ts#createIssues src/tracker.ts#parseIssueLinks src/plugins/github.ts#githubTracker -->
 
-`stacks: true` builds on a parent's open pull request, targets its branch and registers GitHub stacks where supported. <!-- code: src/run/steps.ts#findStackBase src/github.ts#githubTracker -->
+`stacks: true` builds on a parent's open pull request, targets its branch and registers GitHub stacks where supported. <!-- code: src/run/steps.ts#findStackBase src/plugins/github.ts#githubTracker -->
 
 For workflows with `branch`, dependencies hold runs until those issues close. With `stacks: true`, unstarted children await open parents' pull requests; otherwise stacking imposes no hold. Held runs stay `running` with reasons. After a parent merges, its child starts on the configured base. Unmerged closure keeps children held. <!-- code: src/run/sync.ts#findHold src/run/sync.ts#isWorkLanded src/run/steps.ts#runSteps -->
 

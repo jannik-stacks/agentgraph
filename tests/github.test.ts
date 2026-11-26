@@ -7,7 +7,7 @@ import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { Tracker, currentRunLinkRef } from '../src/tracker.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { githubTracker } from '../src/github.ts';
+import { githubTracker } from '../src/plugins/github.ts';
 import { makeProductionLayers, settings } from '../src/services.ts';
 import { tmp } from './kit.ts';
 import { type Checkout, TrackerError } from '../src/types.ts';

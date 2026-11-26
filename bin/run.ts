@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readInstallationReach } from '../src/github.ts';
+import { readInstallationReach } from '../src/plugins/github.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
@@ -22,7 +22,8 @@ import { makeDrivePool } from '../src/run/pool.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
-import { formatAgentComment, Tracker, waitForTrackerEdit } from '../src/tracker.ts';
+import { formatAgentComment, Tracker } from '../src/tracker.ts';
+import { waitForTrackerEdit } from '../src/plugins/folder.ts';
 import { readConfiguredGraph, readHarnessSettings, splitNames, type Provider } from '../src/harnesses.ts';
 import {
   ensureInstanceGraph,

@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Effect, Layer, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
-import { folderTracker } from '../src/tracker.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
 import { loadGraph } from '../src/folder.ts';
 import { start as main, writeTriggeringIssue } from '../src/main.ts';

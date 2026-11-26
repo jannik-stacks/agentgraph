@@ -3,10 +3,9 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
-import { folder, type TrackerSetup } from './tracker.ts';
+import { type TrackerSetup } from './tracker.ts';
 import { sandboxImage } from './docker.ts';
 import { makeSandbox } from './mirror.ts';
-import { github } from './github.ts';
 import {
   type HarnessSettings,
   harnessSession,
@@ -19,8 +18,7 @@ import {
 import { parseGraphSettings, type Graph } from './folder.ts';
 import { readPlugins, type RunnerHost, type TrackerHost } from './plugin.ts';
 import { readOrUndefined } from './read.ts';
-import { none, password, token } from './auths.ts';
-import { box, local } from './runners.ts';
+import { plugins as builtins } from './plugins/index.ts';
 import { Runner, SandboxError } from './sandbox.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
@@ -128,8 +126,6 @@ export const settings = Config.all({
   tracker: readTrackerName,
   trackerDir: Config.String('AGENTGRAPH_TRACKER_DIR').pipe(Config.withDefault('')),
 }).pipe(Effect.flatMap(s => Effect.map(passed, (p): Settings => ({ ...s, passed: p }))));
-
-const builtins = [github, folder, local, box, none, token, password];
 
 type PluginGraph = { dir: string; fromRepo: boolean };
 

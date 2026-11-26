@@ -3,7 +3,8 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlin
 import { delimiter, dirname, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { findIssueNumbers, folderTracker, Tracker, runLocked, writeIssueFile } from '../src/tracker.ts';
+import { Tracker } from '../src/tracker.ts';
+import { findIssueNumbers, folderTracker, runLocked, writeIssueFile } from '../src/plugins/folder.ts';
 import type { Proposal } from '../src/proposal.ts';
 import {
   ensureGraph,
@@ -87,7 +88,7 @@ describe('the human verbs on a tracker folder', () => {
   it('gives comments from two racing processes different ids', async () => {
     const dir = tmp('tracker-race');
     dirs.push(dir);
-    const trackerTs = join(import.meta.dirname, '..', 'src', 'tracker.ts');
+    const trackerTs = join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts');
     await writeIssueFile(dir, { title: 'Race', author: 'a', labels: [] }, '');
     const writer = `import { writeTimelineEvent } from ${JSON.stringify(trackerTs)};
 const comment = i => ({ issue: 1, kind: 'comment', actor: 'a', trusted: true, comment: { body: String(i) } });
@@ -192,7 +193,7 @@ await Promise.all(Array.from({ length: 50 }, (_, i) => writeTimelineEvent(proces
     dirs.push(dir);
     const n = await writeIssueFile(dir, { title: 'Race', author: 'morgan', labels: [] }, '');
     await writeComment(dir, 'morgan', n, 'first');
-    const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'tracker.ts'));
+    const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
     const child = spawn(
       process.execPath,
       [
@@ -595,7 +596,7 @@ describe('an instance', () => {
     const i = await ensureInstance(root, 'seed', w.seed);
     const graph = join(w.seed, '.agentgraph');
     cpSync(join(import.meta.dirname, '..', 'examples', 'starter'), graph, { recursive: true });
-    const trackerTs = JSON.stringify(join(import.meta.dirname, '..', 'src', 'tracker.ts'));
+    const trackerTs = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
     mkdirSync(join(graph, 'plugins'));
     writeFileSync(
       join(graph, 'plugins', 'mine.ts'),
@@ -626,7 +627,7 @@ export default { name: 'mine', tracker: host => (writeFileSync(host.dir + '.pick
     mkdirSync(join(graph, 'plugins'));
     writeFileSync(
       join(graph, 'plugins', 'moved.ts'),
-      `import { folder } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'tracker.ts'))};
+      `import { folder } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'))};
 export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: host.dir + '/issues' }) };`
     );
     const file = join(i.dir, 'instance.yaml');

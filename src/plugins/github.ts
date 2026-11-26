@@ -19,7 +19,7 @@ import {
   writePushTree,
   makeStatusLabel,
   type TrackerSetup,
-} from './tracker.ts';
+} from '../tracker.ts';
 import {
   removeRunLink,
   makeBodyWithStatus,
@@ -28,12 +28,12 @@ import {
   type Comment,
   type Event,
   type Issue,
-} from './event.ts';
-import { makePlugin } from './plugin.ts';
-import type { Proposal } from './proposal.ts';
-import type { SandboxError } from './sandbox.ts';
-import { type Checkout, TrackerError } from './types.ts';
-import { hostGit, mergeTreeOnto, commitPublishedTree, readGit } from './git.ts';
+} from '../event.ts';
+import { makePlugin } from '../plugin.ts';
+import type { Proposal } from '../proposal.ts';
+import type { SandboxError } from '../sandbox.ts';
+import { type Checkout, TrackerError } from '../types.ts';
+import { hostGit, mergeTreeOnto, commitPublishedTree, readGit } from '../git.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type User = { login: string; type?: string } | null | undefined;

@@ -23,7 +23,8 @@ import type { JsonValue } from './meta.ts';
 import type { Instruction } from './run/instruction.ts';
 import { formatEngineError } from './status.ts';
 import { fileStore, getRecordPath, pruneLogs, readChecksSync, readRecordSync, readRunSync, Store } from './store.ts';
-import { findIssueDir, Tracker, type TrackerSetup, writeAgentComment } from './tracker.ts';
+import { Tracker, type TrackerSetup, writeAgentComment } from './tracker.ts';
+import { findIssueDir } from './plugins/folder.ts';
 import { findCheckVerdicts, findLatestChecks } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 

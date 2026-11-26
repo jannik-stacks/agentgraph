@@ -64,11 +64,11 @@ The first command creates this file. Unknown fields fail. `checkout`, `graph` an
 
 Issues have `<n>/issue.md`, `events.jsonl` and reactions; pull requests have `pull.json` and `diff.patch`. Branches live in `origin.git`; [push restrictions](proposals.md#pushes) apply. Graph `status` renames or disables issue parent folders. Open, closed and merged states remain in frontmatter.
 
-Manual `labels` edits act as the issue author; trusted authors can trigger work or set `agent:` limits. `labels.json` tracks prior labels. Issues filed by the engine emit no label events; its label edits are attributed to it. <!-- code: src/tracker.ts#folderTracker -->
+Manual `labels` edits act as the issue author; trusted authors can trigger work or set `agent:` limits. `labels.json` tracks prior labels. Issues filed by the engine emit no label events; its label edits are attributed to it. <!-- code: src/plugins/folder.ts#folderTracker -->
 
 Create `issue.md` under an unused number or use `agi start`. A trusted author and trigger label start work on the next sync.
 
-<!-- code: src/tracker.ts#folderTracker --> <!-- code: src/tracker.ts#findIssueDir src/tracker.ts#runLocked --> <!-- code: src/tracker.ts#writeIssueFile -->
+<!-- code: src/plugins/folder.ts#folderTracker --> <!-- code: src/plugins/folder.ts#findIssueDir src/plugins/folder.ts#runLocked --> <!-- code: src/plugins/folder.ts#writeIssueFile -->
 
 ## run.json
 
@@ -163,7 +163,7 @@ Full check output is gzipped by content in `logs/`. `AGENTGRAPH_CHECK_LOGS` sele
 
 Worktrees in `cache/work/` use the local tracker's `origin.git` or hosted tracker's `mirror.git`. Refs retain run files at `refs/agentgraph/runs/<id>`, every attempt including failures, and the starting `graphTree`. <!-- code: src/types.ts#Checkout --> <!-- code: src/git.ts#ensureGraphRef --> <!-- code: src/mirror.ts#makeSandbox src/run/steps.ts#runSteps src/git.ts#commitCheckout src/git.ts#commitCheckoutOnce src/env.ts#findDeadCheckouts src/env.ts#removeCheckout -->
 
-Startup saves dead owners' checkouts at `refs/agentgraph/reaped/<id>` before removal. Failed saves warn and retain checkouts. Cleanup uses recorded branches and bases. Live runs, pending checks, dirty files, unmerged commits and worktrees outside the engine root retain branches. Run data and attempt refs remain. <!-- code: src/types.ts#Run src/run/steps.ts#runSteps src/git.ts#readBranches src/mirror.ts#makeSandbox src/run/scan.ts#scanIssuesAndRunningRuns src/tracker.ts#makeIssueFilter src/github.ts#githubTracker -->
+Startup saves dead owners' checkouts at `refs/agentgraph/reaped/<id>` before removal. Failed saves warn and retain checkouts. Cleanup uses recorded branches and bases. Live runs, pending checks, dirty files, unmerged commits and worktrees outside the engine root retain branches. Run data and attempt refs remain. <!-- code: src/types.ts#Run src/run/steps.ts#runSteps src/git.ts#readBranches src/mirror.ts#makeSandbox src/run/scan.ts#scanIssuesAndRunningRuns src/tracker.ts#makeIssueFilter src/plugins/github.ts#githubTracker -->
 
 Cleanup skips unsafe or redirected worktree metadata with reasons. It never removes symlink targets. <!-- code: src/disk.ts#removeBranch src/git.ts#hostGit src/git.ts#readWorktreeAdmin -->
 

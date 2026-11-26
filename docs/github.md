@@ -34,7 +34,7 @@ npm run keychain-import -- <slug>
 gh auth refresh -s read:project
 ```
 
-[Board writes](plugins.md#status-hooks) need `project` scope instead. <!-- code: src/github.ts#readProjectToken -->
+[Board writes](plugins.md#status-hooks) need `project` scope instead. <!-- code: src/plugins/github.ts#readProjectToken -->
 
 ## Start the engine
 
@@ -45,4 +45,4 @@ agi loop --instance live --data ~/agentgraph-data
 agi show --instance live --data ~/agentgraph-data
 ```
 
-`show` warns when the App reaches other repositories. See [Hosting](hosting.md) for deployment. <!-- code: src/github.ts#readInstallationReach -->
+`show` warns when the App reaches other repositories. See [Hosting](hosting.md) for deployment. <!-- code: src/plugins/github.ts#readInstallationReach -->

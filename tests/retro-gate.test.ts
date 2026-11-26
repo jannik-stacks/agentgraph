@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import type { Event } from '../src/event.ts';
 import { loadGraph } from '../src/folder.ts';
-import { folderTracker } from '../src/tracker.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';

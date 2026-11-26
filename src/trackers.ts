@@ -1,2 +1,2 @@
-export { folder } from './tracker.ts';
-export { github } from './github.ts';
+export { folder } from './plugins/folder.ts';
+export { github } from './plugins/github.ts';

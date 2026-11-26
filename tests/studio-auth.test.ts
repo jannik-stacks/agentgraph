@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { password, token } from '../src/auths.ts';
+import { password, token } from '../src/plugins/auths.ts';
 import { pickAuth } from '../src/services.ts';
 import { startStudioServer } from './studio.ts';
 

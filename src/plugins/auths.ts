@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { type AuthHost, type AuthRequest, type AuthResult, makePlugin } from './plugin.ts';
+import { type AuthHost, type AuthRequest, type AuthResult, makePlugin } from '../plugin.ts';
 
 const loginPath = '/auth/login';
 

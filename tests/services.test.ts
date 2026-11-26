@@ -3,7 +3,8 @@ import { ConfigProvider, Effect, Option, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { makeEnvProvider } from '../src/harnesses.ts';
 import { makeProductionLayers, makeTrackerSetup, pickTracker, readHostSettings, settings } from '../src/services.ts';
-import { Tracker, writeIssueFile } from '../src/tracker.ts';
+import { Tracker } from '../src/tracker.ts';
+import { writeIssueFile } from '../src/plugins/folder.ts';
 import { tmp, write } from './kit.ts';
 
 const read = (name: string) =>
@@ -45,7 +46,7 @@ it('picks a tracker plugin by name, else a tracker folder at the path, and fails
   const [mine, other, graph] = [tmp('mine'), tmp('other'), tmp('graph')];
   await writeIssueFile(mine, { title: 'from mine', author: 'alice', labels: [] }, '');
   await writeIssueFile(other, { title: 'from the folder', author: 'alice', labels: [] }, '');
-  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'tracker.ts'));
+  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
   write(graph, {
     'plugins/mine.ts': `import { folder } from ${tracker};
 export default { ...folder, name: 'mine' };
@@ -83,7 +84,7 @@ export default { ...folder, name: 'mine' };
 
 it('confines local plugins to their folder and permits an explicit tracker path', async () => {
   const [folderDir, other, before, after] = [tmp('instance'), tmp('other'), tmp('graph-a'), tmp('graph-b')];
-  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'tracker.ts'));
+  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
   write(before, {
     'plugins/mine.ts': `import { folder } from ${tracker};\nexport default { ...folder, name: 'mine' };\n`,
   });
@@ -106,7 +107,7 @@ export default { name: 'mine', tracker: host => folder.tracker({ ...host, dir: h
 
 it('says why a tracker selection cannot work, reading only', async () => {
   const graph = tmp('graph');
-  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'tracker.ts'));
+  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
   write(graph, {
     'plugins/mine.ts': `import { folder } from ${tracker};
 export default { name: 'mine', tracker: host => folder.tracker({ ...host, dir: '/nowhere' }) };

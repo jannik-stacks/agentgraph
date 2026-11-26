@@ -1,7 +1,7 @@
 import { Effect, Redacted } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { Tracker } from '../src/tracker.ts';
-import { githubTracker } from '../src/github.ts';
+import { githubTracker } from '../src/plugins/github.ts';
 import { reply, start } from './fixtures.ts';
 import { git } from './kit.ts';
 import { fresh, graph, services, w, world } from './world.ts';

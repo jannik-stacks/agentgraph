@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { jwtVerify, SignJWT } from 'jose';
 import type { Plugin } from 'vite';
-import type * as AuthsModule from '../src/auths.ts';
+import type * as AuthsModule from '../src/plugins/auths.ts';
 import type * as InstanceModule from '../src/instance.ts';
 import type * as MainModule from '../src/main.ts';
 import type { AuthResult } from '../src/plugin.ts';
@@ -102,7 +102,7 @@ export const makeStudioAuthPlugin = (served = makeServedGraphs()): Plugin => ({
   enforce: 'pre',
   async configureServer(server) {
     const { name, check, env, key } = await readStudioAuth(await served.read());
-    const { isSameSecret } = await readModule<typeof AuthsModule>('src/auths.ts');
+    const { isSameSecret } = await readModule<typeof AuthsModule>('src/plugins/auths.ts');
     const { readRequestBody } = await readModule<typeof ToolsModule>('src/tools.ts');
     const { host } = server.config.server;
     const { logger } = server.config;

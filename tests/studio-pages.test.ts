@@ -6,7 +6,7 @@ import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { createStudioServer, runStudioAction, startStudioServer, studioDir } from './studio.ts';
-import { writeIssueFile } from '../src/tracker.ts';
+import { writeIssueFile } from '../src/plugins/folder.ts';
 import { makeRun } from './kit.ts';
 
 it('encodes page data, hides reader failures and sends change topics per watch root', async () => {

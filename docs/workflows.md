@@ -75,13 +75,13 @@ With `comment: answer`, any trusted comment on the issue or its pull request wak
 
 ## Project boards
 
-Column triggers are read on each sync. `project` selects a board; otherwise only the repository owner's boards count. Either `label` or `column` can trigger work; the column also adds the configured label. Leaving the column does not stop work. <!-- code: src/github.ts#githubTracker src/run/sync.ts#syncIssue --> <!-- code: src/workflow.ts#issueSources --> <!-- code: src/run/sync.ts#syncIssue -->
+Column triggers are read on each sync. `project` selects a board; otherwise only the repository owner's boards count. Either `label` or `column` can trigger work; the column also adds the configured label. Leaving the column does not stop work. <!-- code: src/plugins/github.ts#githubTracker src/run/sync.ts#syncIssue --> <!-- code: src/workflow.ts#issueSources --> <!-- code: src/run/sync.ts#syncIssue -->
 
-Missing access is reported; other triggers work. See [credentials](github.md#project-boards) and [board writes](plugins.md#status-hooks). <!-- code: src/github.ts#readProjectToken --> <!-- code: tests/fixtures/triggers/plugins/board.ts src/github.ts#githubTracker -->
+Missing access is reported; other triggers work. See [credentials](github.md#project-boards) and [board writes](plugins.md#status-hooks). <!-- code: src/plugins/github.ts#readProjectToken --> <!-- code: tests/fixtures/triggers/plugins/board.ts src/plugins/github.ts#githubTracker -->
 
 ## Trust and scope
 
-[Instance trust](local.md#named-instances-and-settings) covers owners, members and collaborators; label actors need write access. Graphs reject `trust`. Outsider text is withheld; invalid graphs trust nobody. <!-- code: src/github.ts#githubTracker src/settings.ts#getSettings src/harnesses.ts#readOverrides src/settings.ts#InstanceFile src/folder.ts#GraphSettings -->
+[Instance trust](local.md#named-instances-and-settings) covers owners, members and collaborators; label actors need write access. Graphs reject `trust`. Outsider text is withheld; invalid graphs trust nobody. <!-- code: src/plugins/github.ts#githubTracker src/settings.ts#getSettings src/harnesses.ts#readOverrides src/settings.ts#InstanceFile src/folder.ts#GraphSettings -->
 
 Bots start nothing except engine-filed `XL` parts restarting triage. `milestone` scopes new runs. See [label restrictions](proposals.md#kinds). <!-- code: src/run/check.ts#runStepChecks src/run/events.ts#isInScope -->
 
@@ -153,7 +153,7 @@ Catch-up errors retry after the base, branch or graph changes. Refused stacked f
 
 ## Status on the issue
 
-Run states are `running`, `waiting`, `done` and `stopped`. Issue status takes the first available: question, review, work, newest ended run. Quiet runs contribute nothing. GitHub shows labels; the folder tracker moves issues into status folders. <!-- code: src/github.ts#githubTracker src/tracker.ts#folderTracker --> <!-- code: src/context.ts#findIssueStatus src/run/settle.ts#announce -->
+Run states are `running`, `waiting`, `done` and `stopped`. Issue status takes the first available: question, review, work, newest ended run. Quiet runs contribute nothing. GitHub shows labels; the folder tracker moves issues into status folders. <!-- code: src/plugins/github.ts#githubTracker src/plugins/folder.ts#folderTracker --> <!-- code: src/context.ts#findIssueStatus src/run/settle.ts#announce -->
 
 Status headers move from the issue to its pull request and track status changes, preserving other body text. See [spend records](runs.md#runjson). <!-- code: src/context.ts#formatStatusHeader --> <!-- code: src/context.ts#formatStatusHeader src/run/settle.ts#writeStatus src/event.ts#makeBodyWithStatus -->
 
