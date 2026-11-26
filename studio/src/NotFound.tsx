@@ -48,18 +48,18 @@ export const NotFound = ({ why }: { why?: ReactNode }) => {
   }, [path, data, run]);
   const held = useAtomValue(holding);
   const open = candidates.filter((_, i) => held[i]);
-  const asked = `${makeInstanceHref(path)}${search}`;
+  const requested = `${makeInstanceHref(path)}${search}`;
   const [first] = path.split('/').filter(Boolean);
   return (
     <div className="space-y-2 p-4 text-zinc-500">
       <p>
         {why ??
           (shown?.name
-            ? `${shown.name} has no page at ${asked}.`
+            ? `${shown.name} has no page at ${requested}.`
             : !instances.length
-              ? `This studio has no page at ${asked}.`
+              ? `This studio has no page at ${requested}.`
               : instances.some(one => isServed(path, one.name))
-                ? `${asked} needs an instance.`
+                ? `${requested} needs an instance.`
                 : `This studio serves no instance named ${first}.`)}
       </p>
       {open.length > 0 ? (

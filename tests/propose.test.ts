@@ -105,7 +105,7 @@ const trace = [
   {
     at: 't',
     step: 'implement',
-    event: { type: 'tool', id: 't1', name: 'write', input: { path: 'a.test.ts' }, ok: true },
+    sessionEvent: { type: 'tool', id: 't1', name: 'write', input: { path: 'a.test.ts' }, ok: true },
   },
   {
     at: 't',

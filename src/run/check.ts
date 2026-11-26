@@ -91,7 +91,7 @@ const formatAnswers = (answers: Run['answers'] = []) =>
         '## What a human answered during this run',
         'A point an answer settles is not a finding.',
         ...answers.map(a =>
-          a.asked ? `Asked: ${formatSqueezed(a.asked, 600)}\n\nAnswered: ${a.said}` : `Said: ${a.said}`
+          a.question ? `Asked: ${formatSqueezed(a.question, 600)}\n\nAnswered: ${a.answer}` : `Said: ${a.answer}`
         ),
       ].join('\n\n');
 

@@ -433,7 +433,11 @@ describe('a bench data dir', () => {
       Effect.gen(function* () {
         const store = yield* Store;
         for (const id of ['issue-1', 'issue-2']) yield* store.put({ ...run, id });
-        yield* store.trace('issue-1', { at, step: 'review', event: { type: 'text', text: 'from the bench' } } as Trace);
+        yield* store.trace('issue-1', {
+          at,
+          step: 'review',
+          sessionEvent: { type: 'text', text: 'from the bench' },
+        } as Trace);
         return (yield* store.log('full output', false))!.hash;
       }).pipe(Effect.provide(fileStore(data)))
     );
@@ -461,7 +465,9 @@ describe('a bench data dir', () => {
       expect(listed.map(r => [r.run.id, r.data])).toEqual([['issue-1', data]]);
       expect(await opened(data, 'issue-2')).toBeNull();
       const one = await opened(data, 'issue-1');
-      const said = one?.trace.flatMap(l => ('event' in l && l.event.type === 'text' ? [l.event.text] : []));
+      const said = one?.trace.flatMap(l =>
+        'sessionEvent' in l && l.sessionEvent.type === 'text' ? [l.sessionEvent.text] : []
+      );
       expect([one?.data, said?.[0]]).toEqual([data, 'from the bench']);
       expect(
         await Effect.runPromise(runLocalActions(makeInstanceHost({ data }), actions => actions.log({ hash })))

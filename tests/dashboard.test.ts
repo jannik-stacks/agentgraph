@@ -117,9 +117,9 @@ it('aggregates current run cohorts and dated events, with missing cost counted',
   writeFileSync(
     join(run, 'trace.jsonl'),
     [
-      { at: '2026-11-08T00:00:00Z', step: 'build', event: { type: 'usage', input: 10, output: 5, usd: 0.25 } },
-      { at: '2026-11-09T01:00:00Z', step: 'build', event: { type: 'usage', input: 20, output: 7 } },
-      { at: '2026-11-09T01:00:00Z', step: 'review', event: { type: 'usage', input: 999, output: 999, usd: 99 } },
+      { at: '2026-11-08T00:00:00Z', step: 'build', sessionEvent: { type: 'usage', input: 10, output: 5, usd: 0.25 } },
+      { at: '2026-11-09T01:00:00Z', step: 'build', sessionEvent: { type: 'usage', input: 20, output: 7 } },
+      { at: '2026-11-09T01:00:00Z', step: 'review', sessionEvent: { type: 'usage', input: 999, output: 999, usd: 99 } },
     ]
       .map(row => JSON.stringify(row))
       .join('\n') + '\n'
@@ -193,7 +193,7 @@ it('counts what people did during fully recorded runs and how long runs waited f
   const comment = (id: string, hour: number) => ({
     at: atHour(hour),
     step: 'build',
-    spoken: { id, issue: 7, kind: 'comment', actor: 'morgan', bot: false, trusted: true, at: atHour(hour) },
+    event: { id, issue: 7, kind: 'comment', actor: 'morgan', bot: false, trusted: true, at: atHour(hour) },
   });
   const write = (id: string, trace: object[]) => {
     mkdirSync(join(data, id));

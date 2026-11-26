@@ -10,7 +10,9 @@ import { type RunRecord, type Trace } from '../src/types.ts';
 
 const findDeadReason = (run: RunRecord, trace: Trace[]) =>
   run.status === 'done' || run.status === 'stopped'
-    ? trace.some(t => ('event' in t && t.event.type === 'start') || ('outcome' in t && t.outcome.kind === 'pass'))
+    ? trace.some(
+        t => ('sessionEvent' in t && t.sessionEvent.type === 'start') || ('outcome' in t && t.outcome.kind === 'pass')
+      )
       ? undefined
       : 'ended before any step passed or any session started'
     : undefined;
@@ -19,7 +21,7 @@ const humans = {
   mode: 'info',
   returns: {
     properties: {
-      coverage: { type: 'string', description: 'complete when the run recorded what it heard from its start' },
+      coverage: { type: 'string', description: 'complete when the run recorded what it interactions from its start' },
       comments: { type: 'integer', description: 'comments people wrote during the run' },
       reviews: { type: 'integer', description: 'reviews people submitted during the run' },
       labels: { type: 'integer', description: 'labels people added or removed during the run' },
@@ -40,10 +42,12 @@ const readRuns = (data: string, graph?: Pick<Graph, 'checks'>): RunResults[] =>
     const origin = getRunOrigin(run.meta);
     const trace = readTraceSync(data, id);
     const dead = isOnIssue(run) ? findDeadReason(run, trace) : undefined;
-    const started = trace.flatMap(line => ('event' in line && line.event.type === 'start' ? [line.event] : []));
+    const started = trace.flatMap(line =>
+      'sessionEvent' in line && line.sessionEvent.type === 'start' ? [line.sessionEvent] : []
+    );
     const dimensions = (key: 'model' | 'harness') =>
       [...new Set(started.map(event => event[key]).filter(Boolean))].toSorted().join(', ');
-    const heard = sumHumanInteractions([{ run, trace }], new Date().toISOString());
+    const interactions = sumHumanInteractions([{ run, trace }], new Date().toISOString());
     return {
       key: id,
       at: run.started,
@@ -67,8 +71,8 @@ const readRuns = (data: string, graph?: Pick<Graph, 'checks'>): RunResults[] =>
           {
             at: run.ended ?? run.started,
             pass: true,
-            value: heard,
-            ...(heard.coverage !== 'complete' && { empty: true as const }),
+            value: interactions,
+            ...(interactions.coverage !== 'complete' && { empty: true as const }),
           },
         ],
         ...latest.map(e => [

@@ -19,7 +19,7 @@ const root = () => {
 };
 const dead = () => spawnSync('true').pid!;
 const end = (ended: string, final: string) =>
-  JSON.stringify({ at: '1', step: 'code', event: { type: 'end', ended, final, exit: 1 } });
+  JSON.stringify({ at: '1', step: 'code', sessionEvent: { type: 'end', ended, final, exit: 1 } });
 
 describe('crash-safe files', () => {
   it('writes whole files and leaves no temp file', () => {

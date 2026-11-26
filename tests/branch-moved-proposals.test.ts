@@ -100,7 +100,7 @@ describe('a run branch that moved', () => {
       }).pipe(Effect.provide(layer))
     );
     expect(done.status).toBe('done');
-    expect(readTrace(where.data, 'target-8').filter(t => 'told' in t)).toHaveLength(1);
+    expect(readTrace(where.data, 'target-8').filter(t => 'event' in t && t.event.source === 'run')).toHaveLength(1);
     expect(bodies(issue).filter(body => body.split('\n\n')[0] === 'First')).toHaveLength(1);
     const applied = readTrace(where.data, 'run-7').flatMap(t =>
       'applied' in t && t.applied.ok ? [t.applied.proposal] : []
@@ -283,7 +283,7 @@ describe('a run branch that moved', () => {
     const current = {
       ...begin(flow, { id: 'run-7', issue: 7, started: fresh().started }),
       feedback: 'Use blue',
-      answers: [{ asked: 'Which color?', said: 'Use blue' }],
+      answers: [{ question: 'Which color?', answer: 'Use blue' }],
     };
     const done = await run(runSteps(flow, current, small));
     expect(done.status).toBe('done');
@@ -367,11 +367,11 @@ describe('a run branch that moved', () => {
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));
     const layer = Layer.mergeAll(failing, fileStore(where.data), hostSandbox(where.origin), replaySession(turns));
-    const drive = (said?: Run['said']) =>
+    const drive = (replyTo?: Run['replyTo']) =>
       Effect.runPromise(
         runSteps(
           flow,
-          { ...begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), ...(said && { said }) },
+          { ...begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), ...(replyTo && { replyTo }) },
           small
         ).pipe(Effect.provide(layer))
       );

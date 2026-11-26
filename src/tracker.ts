@@ -388,15 +388,15 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
         parseJsonlRows(timelinePath(dir, n), (await readIssueFile(n, 'events.jsonl')) ?? '', Event);
       const seenPath = (n: number) => join(findIssueDir(dir, n), 'labels.json');
       const adopt = async (n: number) => {
-        const [t, file, seen, timeline] = await Promise.all([
+        const [t, file, stored, timeline] = await Promise.all([
           read(n),
           stat(md(n)).catch(readOrUndefined),
           readIssueFile(n, 'labels.json'),
           stat(timelinePath(dir, n)).catch(readOrUndefined),
         ]);
         if (!t || !file) return;
-        if (seen === undefined && timeline) return writeFileAtomic(seenPath(n), t.labels);
-        const was = seen === undefined ? [] : parseJson(Schema.Array(Schema.String), seen, seenPath(n));
+        if (stored === undefined && timeline) return writeFileAtomic(seenPath(n), t.labels);
+        const was = stored === undefined ? [] : parseJson(Schema.Array(Schema.String), stored, seenPath(n));
         const changed = [
           ...was.filter(l => !t.labels.includes(l)).map(label => ({ kind: 'unlabel' as const, label })),
           ...t.labels.filter(l => !was.includes(l)).map(label => ({ kind: 'label' as const, label })),

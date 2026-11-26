@@ -49,7 +49,7 @@ export const readDashboard = (
                   ? Stream.runCollect(store.read(run.id))
                   : needsUsage
                     ? Stream.runCollect(
-                        store.read(run.id).pipe(Stream.filter(line => 'event' in line && line.event.type === 'usage'))
+                        store.read(run.id).pipe(Stream.filter(line => 'sessionEvent' in line && line.sessionEvent.type === 'usage'))
                       )
                     : Effect.succeed([]),
               }),
@@ -105,15 +105,15 @@ export const readDashboard = (
               add(entry.at, entry.check.pass ? 'pass' : 'fail', 1);
         } else {
           for (const line of trace) {
-            if (!('event' in line) || line.event.type !== 'usage') continue;
+            if (!('sessionEvent' in line) || line.sessionEvent.type !== 'usage') continue;
             if (widget.step !== undefined && widget.step !== line.step) continue;
             if (widget.source === 'tokens') {
-              add(line.at, 'input', line.event.input);
-              add(line.at, 'output', line.event.output);
-            } else if (line.event.usd === undefined) {
+              add(line.at, 'input', line.sessionEvent.input);
+              add(line.at, 'output', line.sessionEvent.output);
+            } else if (line.sessionEvent.usd === undefined) {
               skipped++;
               why = 'Usage events without a reported USD cost';
-            } else add(line.at, 'USD', line.event.usd);
+            } else add(line.at, 'USD', line.sessionEvent.usd);
           }
         }
       }

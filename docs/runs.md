@@ -88,19 +88,19 @@ Initial saves hold run locks. Readers validate runs, traces and checks against s
 | `retried` | Failure retry used; next failure waits |
 | `limits` | `minutes`, `usd-per-run`, source labels; `timeout` after deadline |
 | `answers` | Human answers with their questions |
-| `said`, `unshown` | Where people last spoke; status not yet shown |
-| `seen`, `eyes` | Last event intake; eyes reaction removed on reply |
-| `base`, `onto` | Stacked parent's pull request; destination after a conflicted follow |
+| `replyTo`, `statusUnsynced` | Where people last spoke; status not yet shown |
+| `eventCursor`, `eyes` | Last event intake; eyes reaction removed on reply |
+| `stackBase`, `onto` | Stacked parent's pull request; destination after a conflicted follow |
 | `moved` | Catch-up starting commit and target base |
 | `blocked` | Base, head and graph at failed catch-up; changes allow retry |
 | `checkout` | Branch and original base |
-| `graph`, `by` | Last-checked graph; dispatching run |
+| `graph`, `parent` | Last-checked graph; dispatching run |
 | `graphTree` | Immutable starting tree at `refs/agentgraph/graphs/<tree>` |
 | `versions` | Immutable `engine` version from `git describe` or the package; `config` hash of `AGENTGRAPH_CONFIG`; Docker `image` ID; installed `harnesses` versions (`unknown` if absent). Box and plugin runners omit image and harness versions |
 | `started`, `ended` | Times |
 | `startCommit` | Measurement base |
 | `meta` | Public JSON keyed by owner, including provenance |
-| `owed` | Pending [end checks](checks.md#end-checks) |
+| `pendingChecks` | Pending [end checks](checks.md#end-checks) |
 
 <!-- code: src/types.ts#Run src/git.ts#readEngineVersions --> <!-- code: src/run/start.ts#startRun --> <!-- code: src/run/start.ts#startProposedRun -->
 
@@ -129,19 +129,18 @@ Readers derive `engine`, `image`, `config` and `harnesses` labels from `versions
 | Kind | Contents |
 | --- | --- |
 | `prompt` | Harness, model, prompts and tools |
-| `event` | Start with provider and model, text, tool calls with `ms`, usage and end |
+| `sessionEvent` | Start with provider and model, text, tool calls with `ms`, usage and end |
 | `session` | End reason, resume status, dropped-resume reason, cost and `used` |
 | `setup` | `ms`, `exit` and `used` |
 | `env`, `cache` | Environment and cached files |
 | `applied` | Proposal with URL or failure reason |
 | `outcome` | Pass, failure, back, ask, answer or stop; next state |
 | `saved` | Changes; removals in `cleared` |
-| `spoken` | Command or tracker event and its source |
+| `event` | Command, tracker event, or text another run told this one, with its source |
 | `inputs` | When input recording began |
-| `told` | Forwarded text; `by` names the sending run or `cli` |
-| `heard` | What one [event hook](plugins.md#event-hooks) made of one event: `plugin`, `does`, `why`, `usd` |
+| `hook` | What one [event hook](plugins.md#event-hooks) made of one event: `plugin`, `move`, `why`, `usd` |
 
-After `inputs`, `spoken` records each tracker event once per revision, with its `id` and `bot` flag. <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#getEventKey src/run/sync.ts#syncIssue -->
+After `inputs`, `event` records each tracker event once per revision, with its `id` and `bot` flag. <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#getEventKey src/run/sync.ts#syncIssue -->
 
 Resumed sessions count only new usage and cost. The engine saves cumulative harness totals and subtracts the previous total. See [pricing](sandbox.md#settings). `used` reports peak memory, CPU time and OOM status when available. <!-- code: src/types.ts#Trace src/store.ts#fileStore --> <!-- code: src/types.ts#SessionEvent src/harnesses.ts#priced src/harnesses.ts#subtractUsage harnesses/codex.ts#makeCodexHarness harnesses/claude.ts#claude harnesses/pi.ts#pi --> <!-- code: src/docker.ts#dockerArgs src/types.ts#CommandExit src/remote.ts#makeBoxRunner studio/src/runs/rows.tsx -->
 

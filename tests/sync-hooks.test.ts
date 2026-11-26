@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { ConfigProvider, Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import { readHeard, readEventOutcome, readIssueWithPull } from '../src/run/events.ts';
+import { readHookMoves, readEventOutcome, readIssueWithPull } from '../src/run/events.ts';
 import { readRunSpend } from '../src/run/settle.ts';
 import { unmarkedNote } from '../src/workflow.ts';
 import { findRequest } from '../src/event.ts';
@@ -27,13 +27,13 @@ const open = () => {
   git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
   return where;
 };
-const heardLines = (where: ReturnType<typeof world>) =>
-  readTrace(where.data, 'run-7').flatMap(t => ('heard' in t ? [t.heard] : []));
+const readHookLines = (where: ReturnType<typeof world>) =>
+  readTrace(where.data, 'run-7').flatMap(t => ('hook' in t ? [t.hook] : []));
 const seen = (run: ReturnType<typeof services>['run']) =>
   run(
     Effect.map(
       Effect.flatMap(Store, s => s.get('run-7')),
-      r => [r?.status, r?.seen]
+      r => [r?.status, r?.eventCursor]
     )
   );
 
@@ -79,7 +79,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     await run(Effect.andThen(waiting(where), syncIssue(hears({ changes_requested: 'answer' }), 7)));
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('changes requested\nhello.txt:1');
-    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge', seen: at(5) });
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge', eventCursor: at(5) });
     expect(readTrace(where.data, 'run-7').find(t => 'outcome' in t)).toMatchObject({ outcome: { kind: 'answer' } });
   });
 
@@ -119,15 +119,15 @@ export default makePlugin<typeof settings.Type>({
   name: '${name}',
   settingsSchema: settings,
   on: {
-    event: ({ event, issue, run, does }, { settings, priceUsd }) => {
-      appendFileSync(settings.log, JSON.stringify([event.comment?.body, issue.labels, run.step, does ?? null]) + '\\n');
+    event: ({ event, issue, run, move }, { settings, priceUsd }) => {
+      appendFileSync(settings.log, JSON.stringify([event.comment?.body, issue.labels, run.step, move ?? null]) + '\\n');
       ${body}
     },
   },
 });
 `;
 const hooked = async (files: Record<string, string>) => {
-  const dir = tmp('heard-plugins');
+  const dir = tmp('hook-plugins');
   const log = join(dir, 'log');
   mkdirSync(join(dir, 'plugins'), { recursive: true });
   for (const [name, body] of Object.entries(files))
@@ -152,7 +152,7 @@ const hooked = async (files: Record<string, string>) => {
 
 describe('syncIssue with an on.event hook', () => {
   it('wakes on the mention plugin, stays on none, and asks it once for each event', async () => {
-    const dir = tmp('heard-mention');
+    const dir = tmp('hook-mention');
     cpSync(join(import.meta.dirname, 'fixtures/triggers/plugins/mention.ts'), join(dir, 'plugins/mention.ts'));
     const graph = { ...merging, dir, registry: await readPlugins(dir, { mention: { words: ['@kit-bot'] } }) };
     const where = open();
@@ -161,16 +161,16 @@ describe('syncIssue with an on.event hook', () => {
     await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
     await run(syncIssue(graph, 7));
     expect(specs).toHaveLength(0);
-    expect(heardLines(where)).toEqual([{ event: at(4), plugin: 'mention', does: 'none' }]);
+    expect(readHookLines(where)).toEqual([{ event: at(4), plugin: 'mention', move: 'none' }]);
     say(where, comment(8, 'morgan', true, '@kit-bot rename hello to greet', at(5)));
     await run(syncIssue(graph, 7));
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('rename hello to greet');
-    expect(heardLines(where).map(h => h.does)).toEqual(['none', 'answer']);
+    expect(readHookLines(where).map(h => h.move)).toEqual(['none', 'answer']);
   });
 
   it('gives the hook the labels, the run and what the map does, and counts its spend', async () => {
-    const { graph, calls } = await hooked({ priced: "return { does: 'none', why: 'for a person', usd: 0.25 };" });
+    const { graph, calls } = await hooked({ priced: "return { move: 'none', why: 'for a person', usd: 0.25 };" });
     const where = open();
     writeIssueAt(
       issuePath(where.tracker, 7),
@@ -183,8 +183,8 @@ describe('syncIssue with an on.event hook', () => {
     await run(syncIssue(withMap, 7));
     expect(specs).toHaveLength(0);
     expect(calls()).toEqual([['rename hello', ['quiet'], 'merge', 'answer']]);
-    expect(heardLines(where)).toEqual([
-      { event: at(5), plugin: 'priced', does: 'none', why: 'for a person', usd: 0.25 },
+    expect(readHookLines(where)).toEqual([
+      { event: at(5), plugin: 'priced', move: 'none', why: 'for a person', usd: 0.25 },
     ]);
     expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.25 });
   });
@@ -198,7 +198,7 @@ describe('syncIssue with an on.event hook', () => {
     say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
     await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
-    expect([specs.length, heardLines(where), await seen(run)]).toEqual([0, [], ['waiting', undefined]]);
+    expect([specs.length, readHookLines(where), await seen(run)]).toEqual([0, [], ['waiting', undefined]]);
     writeFileSync(`${log}.up`, '');
     await run(syncIssue(graph, 7));
     expect([specs.length, calls().length]).toEqual([1, 2]);
@@ -222,22 +222,22 @@ describe('syncIssue with an on.event hook', () => {
 
   it('keeps the charge of a hook that ran before a failed one, and asks only the failed one again', async () => {
     const { graph, calls, log } = await hooked({
-      paid: "return { does: 'none', usd: 0.25 };",
-      flaky: "if (!existsSync(settings.log + '.up')) throw new Error('down'); return { does: 'answer', usd: 0.5 };",
+      paid: "return { move: 'none', usd: 0.25 };",
+      flaky: "if (!existsSync(settings.log + '.up')) throw new Error('down'); return { move: 'answer', usd: 0.5 };",
     });
     const where = open();
     say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
     await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
     expect([specs.length, await seen(run)]).toEqual([0, ['waiting', undefined]]);
-    expect(heardLines(where)).toEqual([{ event: at(5), plugin: 'paid', does: 'none', usd: 0.25 }]);
+    expect(readHookLines(where)).toEqual([{ event: at(5), plugin: 'paid', move: 'none', usd: 0.25 }]);
     expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.25 });
     writeFileSync(`${log}.up`, '');
     await run(syncIssue(graph, 7));
     expect(calls().map(c => c[3])).toEqual([null, 'none', 'none']);
-    expect(heardLines(where)).toEqual([
-      { event: at(5), plugin: 'paid', does: 'none', usd: 0.25 },
-      { event: at(5), plugin: 'flaky', does: 'answer', usd: 0.5 },
+    expect(readHookLines(where)).toEqual([
+      { event: at(5), plugin: 'paid', move: 'none', usd: 0.25 },
+      { event: at(5), plugin: 'flaky', move: 'answer', usd: 0.5 },
     ]);
     expect(specs).toHaveLength(1);
   });
@@ -245,7 +245,7 @@ describe('syncIssue with an on.event hook', () => {
   it('lets the last hook in settings order win, and keeps what the map does where pass does not apply', async () => {
     const { graph, calls } = await hooked({ b: "return 'answer';", a: "return 'pass';" });
     const where = world();
-    const asked = {
+    const parked = {
       ...(await services(where, []).run(
         Effect.andThen(
           waiting(where),
@@ -256,17 +256,17 @@ describe('syncIssue with an on.event hook', () => {
     };
     const m = comment(7, 'morgan', true, 'rename hello', at(5));
     const { run } = services(where, []);
-    const { hooked: said } = await run(readHeard(graph, issue, asked, [m]));
+    const moves = await run(readHookMoves(graph, issue, parked, [m]));
     expect(calls().map(c => c[3])).toEqual([null, 'answer']);
-    expect([...said]).toEqual([[m.id, 'answer']]);
-    expect(heardLines(where)).toEqual([
-      { event: m.id, plugin: 'b', does: 'answer' },
-      { event: m.id, plugin: 'a', does: 'pass' },
+    expect([...moves.hooked]).toEqual([[m.id, 'answer']]);
+    expect(readHookLines(where)).toEqual([
+      { event: m.id, plugin: 'b', move: 'answer' },
+      { event: m.id, plugin: 'a', move: 'pass' },
     ]);
   });
 
-  it.each(['pass', 'back'] as const)('applies a %s said off a human wait once the run waits on a human', async does => {
-    const { graph, calls } = await hooked({ late: `return '${does}';` });
+  it.each(['pass', 'back'] as const)('applies a %s said off a human wait once the run waits on a human', async move => {
+    const { graph, calls } = await hooked({ late: `return '${move}';` });
     const where = world();
     const { run } = services(where, []);
     const stored = (await run(
@@ -276,9 +276,9 @@ describe('syncIssue with an on.event hook', () => {
       )
     ))!;
     const m = comment(7, 'morgan', true, 'rename hello', at(5));
-    const early = await run(readHeard(graph, issue, { ...stored, step: 'implement' }, [m]));
-    const late = await run(readHeard(graph, issue, stored, [m]));
-    expect([[...early.hooked], [...late.hooked], calls().length]).toEqual([[], [[m.id, does]], 1]);
+    const early = await run(readHookMoves(graph, issue, { ...stored, step: 'implement' }, [m]));
+    const late = await run(readHookMoves(graph, issue, stored, [m]));
+    expect([[...early.hooked], [...late.hooked], calls().length]).toEqual([[], [[m.id, move]], 1]);
   });
 
   it('passes a run at a human wait on the pass its hook said before the wait', async () => {
@@ -300,8 +300,8 @@ describe('syncIssue with an on.event hook', () => {
   });
 
   it('prices a hook call with the instance price table', async () => {
-    const { graph } = await hooked({ priced: "return { does: 'none', usd: priceUsd('m-test', { input: 3 }) };" });
-    const table = join(tmp('heard-prices'), 'prices.json');
+    const { graph } = await hooked({ priced: "return { move: 'none', usd: priceUsd('m-test', { input: 3 }) };" });
+    const table = join(tmp('hook-prices'), 'prices.json');
     writeFileSync(table, JSON.stringify({ 'acme/m-test': { input_cost_per_token: 2, output_cost_per_token: 1 } }));
     const where = world();
     const { run } = services(where, []);
@@ -313,14 +313,14 @@ describe('syncIssue with an on.event hook', () => {
     ))!;
     const m = comment(7, 'morgan', true, 'rename hello', at(5));
     await run(
-      readHeard(graph, issue, stored, [m]).pipe(
+      readHookMoves(graph, issue, stored, [m]).pipe(
         Effect.provideService(
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromEnv({ env: { AGENTGRAPH_PRICES: table } })
         )
       )
     );
-    expect(heardLines(where)).toEqual([{ event: m.id, plugin: 'priced', does: 'none', usd: 6 }]);
+    expect(readHookLines(where)).toEqual([{ event: m.id, plugin: 'priced', move: 'none', usd: 6 }]);
   });
 
   it('skips hooks for commands, bots, tells of other kinds and a run paused on limits', async () => {
@@ -349,13 +349,13 @@ describe('syncIssue with an on.event hook', () => {
       { ...plain, trusted: false },
       makeTestEvent({ issue: 7, kind: 'label', actor: 'morgan', trusted: true, at: at(5), label: 'approved' }),
     ];
-    await run(readHeard(graph, issue, stored, skipped));
-    await run(readHeard(graph, issue, { ...stored, waiting: { on: 'limits', why: 'over' } }, [plain]));
+    await run(readHookMoves(graph, issue, stored, skipped));
+    await run(readHookMoves(graph, issue, { ...stored, waiting: { on: 'limits', why: 'over' } }, [plain]));
     expect(calls()).toEqual([]);
   });
 });
 
-const heardBy = (body: string, more = {}) => ({
+const makeHookInput = (body: string, more = {}) => ({
   event: { ...comment(7, 'morgan', true, body, at(5)), ...more },
   issue: { number: 7, labels: [], author: 'morgan' },
   run: { id: 'run-7', workflow: 'issue', step: 'merge', status: 'waiting' as const },
@@ -374,7 +374,7 @@ describe('the mention plugin', () => {
     ['thanks all', {}, 'none'],
     ['> @kit-bot rename it', {}, 'none'],
     ['merged', { kind: 'merged' }, undefined],
-  ])('hears %s as %s', (body, more, does) => {
-    expect(mention.on!.event!(heardBy(body, more), context)).toBe(does);
+  ])('hears %s as %s', (body, more, move) => {
+    expect(mention.on!.event!(makeHookInput(body, more), context)).toBe(move);
   });
 });

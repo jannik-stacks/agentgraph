@@ -162,11 +162,11 @@ export const formatSettled = (run: Run) =>
 export const findUndispatchable = (
   graph: Graph,
   run: Pick<Run, 'id'>,
-  asked: Extract<Proposal, { kind: 'run' }>[],
+  proposed: Extract<Proposal, { kind: 'run' }>[],
   isHuman = false
 ) =>
   Effect.gen(function* () {
-    const [p] = asked;
+    const [p] = proposed;
     if (!p) return [];
     const w = graph.workflows[p.workflow];
     const issue = (yield* Effect.flatMap(Tracker, f => f.issues({ state: 'open' }))).find(t => t.number === p.issue);
@@ -174,7 +174,7 @@ export const findUndispatchable = (
       r => !isRunDone(r) && r.id !== run.id
     );
     const reason =
-      asked.length > 1
+      proposed.length > 1
         ? 'propose one run at a time'
         : !w
           ? `the graph has no workflow ${p.workflow}`
@@ -187,14 +187,14 @@ export const findUndispatchable = (
                 : held
                   ? `a live run holds #${p.issue}`
                   : undefined;
-    return reason === undefined ? [] : asked.map((proposal): Applied => ({ proposal, ok: false, reason }));
+    return reason === undefined ? [] : proposed.map((proposal): Applied => ({ proposal, ok: false, reason }));
   });
 
 export const startProposedRun = (
   graph: Graph,
   run: Pick<Run, 'id'>,
   p: Extract<Proposal, { kind: 'run' }>,
-  seed?: Pick<Run, 'onto' | 'feedback' | 'said' | 'meta' | 'checkout'>
+  seed?: Pick<Run, 'onto' | 'feedback' | 'replyTo' | 'meta' | 'checkout'>
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
@@ -206,7 +206,7 @@ export const startProposedRun = (
           { id: makeRunId(w, p.issue, at), issue: p.issue, started: at },
           w.steps.find(s => s.name === p.step)
         ),
-        by: run.id,
+        parent: run.id,
         ...seed,
       };
       const started = yield* startRun(child);
@@ -222,10 +222,4 @@ export const findRecipient = (graph: Graph, issue: number, by: string) =>
       Effect.map(rs => rs.filter(r => !isRunDone(r) && r.id !== by)),
       Effect.map(rs => rs.find(r => !isRetro(graph, r)) ?? rs[0])
     )
-  );
-
-export const writeTellMessage = (to: Run, text: string, by: string) =>
-  Effect.as(
-    Effect.flatMap(Store, s => s.trace(to.id, { at: new Date().toISOString(), step: to.step, told: { text, by } })),
-    to
   );

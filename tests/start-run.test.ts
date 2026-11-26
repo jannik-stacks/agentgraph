@@ -47,7 +47,7 @@ const taken = (dir: string, times: number) =>
       return {
         ...s,
         getRecord: (id: string) =>
-          seen.push(id) <= times ? Effect.succeed({ ...run, id, by: 'other' }) : s.getRecord(id),
+          seen.push(id) <= times ? Effect.succeed({ ...run, id, parent: 'other' }) : s.getRecord(id),
       };
     })
   ).pipe(Layer.provide(fileStore(dir)));
@@ -77,5 +77,5 @@ it.each([
     startProposedRun(graph, { id: 'parent' }, proposal).pipe(Effect.provide(taken(dir, times)))
   );
   const saved = await Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(dir))));
-  expect({ by: started?.by, saved: saved.map(r => r.by) }).toEqual({ by, saved: by ? [by] : [] });
+  expect({ by: started?.parent, saved: saved.map(r => r.parent) }).toEqual({ by, saved: by ? [by] : [] });
 });

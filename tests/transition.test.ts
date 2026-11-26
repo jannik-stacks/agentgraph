@@ -33,7 +33,7 @@ const failed: Outcome = {
 };
 
 describe('begin', () => {
-  it('starts at the first step, running, unshown, with no counters', () => {
+  it('starts at the first step, running, statusUnsynced, with no counters', () => {
     expect(start).toEqual({
       id: 'r1',
       issue: 7,
@@ -44,7 +44,7 @@ describe('begin', () => {
       tries: 0,
       rounds: {},
       sessions: {},
-      unshown: true,
+      statusUnsynced: true,
     });
   });
 });
@@ -249,7 +249,7 @@ describe('transition, waiting for an answer', () => {
     const next = transition(w, asked, { kind: 'answer', text: 'use the v2 API' });
     expect(next).toMatchObject({ step: 'implement', status: 'running', tries: 3, feedback: 'use the v2 API' });
     expect(next.reason).toBeUndefined();
-    expect(next.answers).toEqual([{ asked: asked.reason, said: 'use the v2 API' }]);
+    expect(next.answers).toEqual([{ question: asked.reason, answer: 'use the v2 API' }]);
     expect(transition(w, next, failed).status).toBe('waiting');
   });
 
@@ -283,7 +283,7 @@ describe('transition, settled runs', () => {
     expect(transition(w, run, { kind: 'answer', text: 'use v2' })).toEqual({
       ...run,
       feedback: 'types failed\n\nuse v2',
-      answers: [{ asked: '', said: 'use v2' }],
+      answers: [{ question: '', answer: 'use v2' }],
     });
   });
 

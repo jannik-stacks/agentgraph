@@ -16,9 +16,9 @@ import {
   SchemaIssue,
   SchemaRepresentation,
 } from 'effect';
-import { type Event, Heard, HeardVerdict, type Issue, type IssueStatus } from './event.ts';
+import type { Event, Move, Issue, IssueStatus } from './event.ts';
 import type { TokenCounts } from './prices.ts';
-import type { InstanceHosts, Run } from './types.ts';
+import type { InstanceHosts, Run, Trace } from './types.ts';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -50,7 +50,7 @@ export type ToolContext<S = undefined> = {
 } & Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
 export { findRequest, issueStatuses } from './event.ts';
-export type { Event, Heard, Issue };
+export type { Event, Move, Issue };
 export type { InstanceHost, InstanceHosts } from './types.ts';
 export { sumHumanInteractions } from './results.ts';
 
@@ -91,20 +91,20 @@ export type HookContext<S = undefined> = Omit<ToolContext<S>, 'readFile' | 'abor
 
 type StatusHook<S> = (change: StatusChange, context: HookContext<S>) => unknown;
 
-export const HeardResult = Schema.UndefinedOr(Schema.Union([Heard, HeardVerdict]));
+type HookMove = Move | ({ move: Move } & Pick<Extract<Trace, { hook: unknown }>['hook'], 'why' | 'usd'>) | undefined;
 
 export type EventHook<S = undefined> = (
-  heard: {
+  input: {
     event: Event;
     issue: Pick<Issue, 'number' | 'labels' | 'author'>;
     run: Pick<Run, 'id' | 'workflow' | 'step' | 'status'>;
-    does?: Heard;
+    move?: Move;
   },
   context: HookContext<S> & {
     readonly signal: AbortSignal;
     readonly priceUsd: (model: string, tokens: Partial<TokenCounts>) => number | undefined;
   }
-) => typeof HeardResult.Type | Promise<typeof HeardResult.Type>;
+) => HookMove | Promise<HookMove>;
 
 type Node = Record<string, unknown>;
 const map = (node: unknown, f: (node: Node) => unknown): unknown =>

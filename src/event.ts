@@ -1,4 +1,4 @@
-import { Schema, Struct, type Types } from 'effect';
+import { Schema, type Types } from 'effect';
 import { OptionalText, Proposal } from './proposal.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
@@ -9,18 +9,8 @@ export type IssueStatus = (typeof issueStatuses)[number];
 export const labelPrefix = 'agent:';
 export const limitLabels = { 'usd-per-run': 'usdPerRun', minutes: 'minutes' } as const;
 
-export const Heard = Schema.Literals(['answer', 'back', 'pass', 'stop', 'none']);
-export type Heard = typeof Heard.Type;
-
-export const HeardVerdict = Schema.Struct({ does: Heard, why: OptionalText, usd: Schema.optionalKey(Schema.Finite) });
-
-export const HeardKinds = Schema.Struct({
-  comment: Schema.optionalKey(Heard),
-  approved: Schema.optionalKey(Heard),
-  changes_requested: Schema.optionalKey(Heard),
-  merged: Schema.optionalKey(Heard),
-});
-export const heardKinds = Struct.keys(HeardKinds.fields);
+export const Move = Schema.Literals(['answer', 'back', 'pass', 'stop', 'none']);
+export type Move = typeof Move.Type;
 
 export const Issue = Schema.Struct({
   number: PositiveInt,
@@ -54,9 +44,9 @@ export const Comment = Schema.Struct({
 });
 export type Comment = Types.Mutable<typeof Comment.Type>;
 
-export const parseAgentRequest = (said: string): NonNullable<Comment['agentRequest']> => {
-  const command = /^:(\S+)/.exec(said)?.[1];
-  const text = said.slice(command === undefined ? 0 : command.length + 1).replace(/^[\s,:]+/, '');
+export const parseAgentRequest = (body: string): NonNullable<Comment['agentRequest']> => {
+  const command = /^:(\S+)/.exec(body)?.[1];
+  const text = body.slice(command === undefined ? 0 : command.length + 1).replace(/^[\s,:]+/, '');
   return { ...(command && { command }), text: text.trim() };
 };
 
@@ -79,7 +69,7 @@ export const findRequest = (body: string, marks: readonly string[] = ['/agent', 
 };
 
 export const Event = Schema.Struct({
-  source: Schema.optionalKey(Schema.Literal('cli')),
+  source: Schema.optionalKey(Schema.Literals(['cli', 'run'])),
   id: Schema.String,
   issue: PositiveInt,
   kind: Schema.Literals([

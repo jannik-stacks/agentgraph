@@ -29,7 +29,7 @@ describe('traces', () => {
         JSON.stringify({
           at: '',
           step: 'implement',
-          event: { type: 'start', session: 's1', harness: 'pi', model: 'm', home: '/h' },
+          sessionEvent: { type: 'start', session: 's1', harness: 'pi', model: 'm', home: '/h' },
         }),
         session('implement', { id: 's1', ended: 'stop', usd: 0 }),
         session('review', { id: 's2', ended: 'stop', usd: 0.12 }),
@@ -52,7 +52,7 @@ describe('traces', () => {
       JSON.stringify({
         at: '2026-10-16T00:05:00.000Z',
         step: 'implement',
-        event: { type: 'tool', id: 't', name: 'read', input: { p: 1 }, ok, ...extra },
+        sessionEvent: { type: 'tool', id: 't', name: 'read', input: { p: 1 }, ok, ...extra },
       });
     const prompt = { harness: 'pi', system: '', prompt: '', dir: '/w', tools: [], agent: 'a', minutes: 1 };
     write(data, {

@@ -101,7 +101,7 @@ type InstanceEnv = Awaited<ReturnType<typeof readInstanceEnv>>;
 const isIssueNumber = (k: number) => Number.isInteger(k) && k > 0;
 const n = Number(rest[0]);
 const numbered = () => (isIssueNumber(n) ? n : fail(`${verb} takes an issue number\n${usage}`));
-const said = () => rest.slice(1).join(' ').trim();
+const readText = () => rest.slice(1).join(' ').trim();
 const startLabels = (() => {
   try {
     return parseLabels(parseLabelPatch(values['run-label'] ?? []));
@@ -420,7 +420,7 @@ function instructed() {
       issue: numbered(),
       workflow: values.workflow!,
       ...(values.step && { step: values.step }),
-      ...(said() && { text: said() }),
+      ...(readText() && { text: readText() }),
     };
   }
   if (!values.runs || rest.length === 0) fail('usage: agi check <check>... --runs [--workflow <name>] [--issue <n>]');
@@ -506,12 +506,12 @@ async function runOnInstance(
     }
     case 'say': {
       if (!setup.origin.local) fail("comment on the tracker; the App's own comments do not reach runs");
-      if (!said()) fail(`say takes text\n${usage}`);
+      if (!readText()) fail(`say takes text\n${usage}`);
       const issue = await findPullIssue(i, numbered());
       const graph = await synced();
       const { provider } = await prepare(i, graph, 'Nothing was posted.');
-      if (values.line) await writeLineComment(i, n, formatAgentComment(said()), values.line);
-      else await act(client => client.say({ issue: n, text: said() }));
+      if (values.line) await writeLineComment(i, n, formatAgentComment(readText()), values.line);
+      else await act(client => client.say({ issue: n, text: readText() }));
       if (values.label)
         await Effect.runPromise((await getTracker()).apply(issue, { kind: 'label', add: values.label, remove: [] }));
       return runIssueInForeground(i, issue, graph, provider);

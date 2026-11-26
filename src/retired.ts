@@ -20,6 +20,15 @@ export const retiredWords: { word: string; example?: string; text?: RegExp }[] =
   { word: 'extra prompt', example: 'prompt', text: /\bextra[ -]prompt\b/i },
   { word: 'a per-repo run limit', example: 'limits in settings.yaml', text: /\bruns-per-day\b|\bmax-turns\b/ },
   { word: 'a convention or pattern note kind', example: 'notes/style', text: /\bnotes\/(convention|pattern)s?\b/ },
+  { word: 'said', example: 'replyTo or answer' },
+  { word: 'told', example: 'an event from a run' },
+  { word: 'spoken', example: 'event' },
+  { word: 'heard', example: 'hook or move' },
+  { word: 'hear', example: 'hook' },
+  { word: 'asked', example: 'question' },
+  { word: 'seen', example: 'eventCursor or newsCursor' },
+  { word: 'owed', example: 'pendingChecks' },
+  { word: 'unshown', example: 'statusUnsynced' },
   { word: 'a removed feature', text: /## Resuming|main-worktree|criteria table|adds the Closes/ },
 ];
 

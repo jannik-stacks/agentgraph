@@ -15,22 +15,22 @@ const pages = Object.fromEntries(Object.entries(files).map(([path, text]) => [/(
 
 const sections = (() => {
   const out: { label: string; names: string[] }[] = [{ label: '', names: ['index'] }];
-  const seen = new Set(['index']);
+  const listed = new Set(['index']);
   for (const line of (pages.index ?? '').split('\n')) {
     const heading = /^## (.+)$/.exec(line)?.[1];
     if (heading) out.push({ label: heading, names: [] });
     if (!/^\s*(?:[-*]|\d+\.)\s/.test(line)) continue;
     for (const m of line.matchAll(/\]\(([\w-]+)\.md\)/g)) {
       const n = m[1]!;
-      if (!(n in pages) || seen.has(n)) continue;
-      seen.add(n);
+      if (!(n in pages) || listed.has(n)) continue;
+      listed.add(n);
       out.at(-1)!.names.push(n);
     }
   }
   out.push({
     label: 'More',
     names: Object.keys(pages)
-      .filter(n => !seen.has(n))
+      .filter(n => !listed.has(n))
       .sort(),
   });
   return out.filter(s => s.names.length > 0);

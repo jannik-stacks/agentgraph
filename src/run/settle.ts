@@ -31,7 +31,7 @@ export const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
 export const readRunSpend = (id: string) =>
   Effect.flatMap(Store, store =>
     Effect.zipWith(
-      Stream.runCollect(Stream.filter(store.read(id), line => 'session' in line || 'heard' in line)),
+      Stream.runCollect(Stream.filter(store.read(id), line => 'session' in line || 'hook' in line)),
       store.readChecks(id),
       (sessions, checks) => getRunSpend([...sessions, ...checks])
     )
@@ -42,13 +42,13 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     const store = yield* Store;
     if (!(yield* Effect.isSuccess(store.lock(id)))) return;
     const ended = yield* store.get(id);
-    if (!ended?.owed?.length) return ended;
+    if (!ended?.pendingChecks?.length) return ended;
     let run = ended;
-    yield* runChecksOnEndedRun(makeRunGraph(graph, ended), ended, ended.owed, {
+    yield* runChecksOnEndedRun(makeRunGraph(graph, ended), ended, ended.pendingChecks, {
       settled: name => {
-        const { owed: before = [], ...rest } = run;
+        const { pendingChecks: before = [], ...rest } = run;
         const left = before.filter(n => n !== name);
-        run = { ...rest, ...(left.length > 0 && { owed: left }) };
+        run = { ...rest, ...(left.length > 0 && { pendingChecks: left }) };
         return store.put(run);
       },
     });
@@ -72,7 +72,7 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
         const of = graph.workflows[r.workflow];
         return r.id !== run.id && of !== undefined && !isQuiet(of);
       });
-      const from = findIssueStatus(run.unshown || !before ? others : [...others, before], pulled);
+      const from = findIssueStatus(run.statusUnsynced || !before ? others : [...others, before], pulled);
       const to = findIssueStatus([...others, run], pulled)!;
       if (to !== from && graph.status !== false && tracker.status)
         shown = yield* tracker.status(run.issue, to, graph.status).pipe(
@@ -81,7 +81,7 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
         );
       if (to !== from && shown)
         yield* announce(graph, { issue: run.issue, repo: graph.repo, to, ...(from && { from }) });
-      const said = yield* Effect.forEach(proposeQuestion(before, run, t, [...others, run], tracker.studio), p =>
+      const posted = yield* Effect.forEach(proposeQuestion(before, run, t, [...others, run], tracker.studio), p =>
         tracker.apply((t.pull ?? t.issue).number, p)
       );
       if (tracker.writeStatusHeader) {
@@ -105,11 +105,11 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
           )
         );
       }
-      yield* writeAppliedTrace(run.id, run.step, said);
+      yield* writeAppliedTrace(run.id, run.step, posted);
     }
-    if (shown === !run.unshown) return run;
-    const { unshown: _unshown, ...rest } = run;
-    const next = { ...rest, ...(!shown && { unshown: true as const }) };
+    if (shown === !run.statusUnsynced) return run;
+    const { statusUnsynced: _statusUnsynced, ...rest } = run;
+    const next = { ...rest, ...(!shown && { statusUnsynced: true as const }) };
     yield* store.put(next);
     return next;
   }).pipe(
@@ -139,9 +139,9 @@ const announce = (graph: Graph, change: StatusChange) =>
       );
   });
 
-export const writeMovedStatus = (w: Workflow, asked: Run, moved: Run, graph: Graph) => {
+export const writeMovedStatus = (w: Workflow, current: Run, moved: Run, graph: Graph) => {
   const { waiting: _waiting, retried: _retried, ...rest } = moved;
-  return writeStatus(w, isParked(asked) && isParked(moved) ? rest : moved, graph);
+  return writeStatus(w, isParked(current) && isParked(moved) ? rest : moved, graph);
 };
 
 export const writeAppliedTrace = (id: string, step: string, applied: Applied[]) =>
@@ -150,7 +150,7 @@ export const writeAppliedTrace = (id: string, step: string, applied: Applied[]) 
   );
 
 export const removeThreads = (run: Run): Run =>
-  run.said ? { ...run, said: run.said.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
+  run.replyTo ? { ...run, replyTo: run.replyTo.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
 
 export const getOperationKey = (run: Run, issue: number, proposal: Proposal, slot: string, tree?: string) =>
   getSha(
@@ -209,8 +209,8 @@ export const writeProposals = (
   Effect.flatMap(Tracker, tracker =>
     Effect.gen(function* () {
       const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
-      const open = (run.said ?? []).filter(s => s.under === undefined || !threads.has(s.under));
-      const places = open.length > 0 ? open : [{ issue: run.said?.[0]?.issue ?? to ?? run.issue }];
+      const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));
+      const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? run.issue }];
       const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
       const sent = proposals
         .toSorted((a, b) => Number(b.kind === 'push') - Number(a.kind === 'push'))
@@ -218,7 +218,7 @@ export const writeProposals = (
           p.kind !== 'comment'
             ? [[run.issue, p]]
             : p.under !== undefined
-              ? [[run.said?.find(s => s.under === p.under)?.issue ?? to ?? run.issue, p]]
+              ? [[run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? run.issue, p]]
               : [[place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }]]
         );
       const applied: Applied[] = [];

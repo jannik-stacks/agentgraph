@@ -21,8 +21,8 @@ export const listedRunFields = [
   'reason',
   'waiting',
   'limits',
-  'said',
-  'by',
+  'replyTo',
+  'parent',
   'started',
   'ended',
 ] as const;

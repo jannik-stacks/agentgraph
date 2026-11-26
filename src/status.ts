@@ -17,24 +17,24 @@ export const findLoginProvider = (trace: Trace[], step: Run['step']) => {
     return undefined;
   return before
     .flatMap(line =>
-      'event' in line &&
+      'sessionEvent' in line &&
       line.key === last.key &&
-      (line.event.type === 'start' || line.event.type === 'end') &&
-      line.event.provider
-        ? [line.event.provider]
+      (line.sessionEvent.type === 'start' || line.sessionEvent.type === 'end') &&
+      line.sessionEvent.provider
+        ? [line.sessionEvent.provider]
         : []
     )
     .at(-1);
 };
 
-export const findRunsWaitingOnPeople = <R extends Pick<Run, 'id' | 'status' | 'waiting' | 'by' | 'started'>>(
+export const findRunsWaitingOnPeople = <R extends Pick<Run, 'id' | 'status' | 'waiting' | 'parent' | 'started'>>(
   runs: readonly R[]
 ) =>
   runs
     .filter(
       run =>
         run.status === 'waiting' &&
-        !runs.some(c => c.by === run.id && run.waiting?.on === 'run' && run.waiting.id === c.id)
+        !runs.some(c => c.parent === run.id && run.waiting?.on === 'run' && run.waiting.id === c.id)
     )
     .toSorted((a, b) => b.started.localeCompare(a.started));
 

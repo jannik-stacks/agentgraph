@@ -443,7 +443,7 @@ describe('ordering', () => {
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const question = 'Which implementation should I use?';
     const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue(graph, 1, true));
-    expect(value.map(r => [r.status, r.base, r.checkout?.base])).toEqual([['waiting', undefined, 'main']]);
+    expect(value.map(r => [r.status, r.stackBase, r.checkout?.base])).toEqual([['waiting', undefined, 'main']]);
   });
 
   it('waits on a "Depends on" issue until it is closed, even once it has a pull request', async () => {
@@ -530,7 +530,7 @@ describe('dispatch', () => {
     const first = await run(where, [turn({ kind: 'run', workflow: 'triage', issue: 1 })], syncIssue(graph));
     const router = first.value[0]!;
     const [child] = (await runs(where)).filter(r => r.workflow === 'triage');
-    expect(child).toMatchObject({ issue: 1, status: 'running', by: router.id });
+    expect(child).toMatchObject({ issue: 1, status: 'running', parent: router.id });
     expect(router).toMatchObject({ workflow: 'router', status: 'waiting', waiting: { on: 'run', id: child!.id } });
 
     await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(graph));
@@ -587,8 +587,8 @@ describe('dispatch', () => {
     const trace = await Effect.runPromise(
       Effect.flatMap(Store, s => Stream.runCollect(s.read('triage-1'))).pipe(Effect.provide(fileStore(where.data)))
     );
-    expect(trace.flatMap(t => ('told' in t ? [t.told] : []))).toEqual([
-      { text: ':stop not needed', by: first.value[0]!.id },
+    expect(trace.flatMap(t => ('event' in t && t.event.source === 'run' ? [t.event] : []))).toMatchObject([
+      { actor: first.value[0]!.id, comment: { body: ':stop not needed' } },
     ]);
     await run(where, [], syncIssue(graph));
     expect((await runs(where)).find(r => r.id === 'triage-1')).toMatchObject({ status: 'stopped' });
@@ -801,7 +801,7 @@ describe('/agent after a close or merge', () => {
       ['issue', 1, 'done'],
       ['router', 2, 'done'],
     ]);
-    expect(value.find(r => r.workflow === 'router')!.said).toEqual([{ issue: 2 }]);
+    expect(value.find(r => r.workflow === 'router')!.replyTo).toEqual([{ issue: 2 }]);
   });
 });
 

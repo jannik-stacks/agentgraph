@@ -392,7 +392,7 @@ const guard = (set: string, claude: boolean) => {
   if (b.now !== undefined && b.now > limits.codex)
     throw new Error(`Codex weekly use is ${b.now}%, over ${limits.codex}%`);
   const calls = readJsonl(join(set, 'log.jsonl')).filter(
-    l => l.event === 'start' && /opus|sonnet/.test(String(l.judge))
+    l => l.sessionEvent === 'start' && /opus|sonnet/.test(String(l.judge))
   );
   if (claude && calls.length >= limits.claude) throw new Error(`${calls.length} claude judge calls, the limit`);
 };
@@ -633,7 +633,9 @@ export const readCaseImage = async (
 };
 
 export const harnessError = (data: string, id: string) => {
-  const ends = readTraceSync(data, id).flatMap(t => ('event' in t && t.event.type === 'end' ? [t.event] : []));
+  const ends = readTraceSync(data, id).flatMap(t =>
+    'sessionEvent' in t && t.sessionEvent.type === 'end' ? [t.sessionEvent] : []
+  );
   const last = ends.at(-1);
   return last?.ended === 'error' ? `harness error: ${last.final.slice(0, 160)}` : undefined;
 };
@@ -1024,8 +1026,8 @@ const target = (from: string, spec: string) => {
 };
 
 export const couplings = (diff: string, issue: string, base: Base) => {
-  const said = flat(issue);
-  const mentioned = (name: string) => said.includes(flat(name));
+  const issueText = flat(issue);
+  const mentioned = (name: string) => issueText.includes(flat(name));
   const parts = splitUnifiedDiffByFile(diff).filter(f => !noise.test(f.path));
   const added = (part: string) =>
     part

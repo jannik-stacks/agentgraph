@@ -17,7 +17,7 @@ const facts = {
   own: 'agent/1',
   proposals: [push],
   problems: [],
-  asked: false,
+  replying: false,
   held: true,
   needsPull: false,
   merges: {},
@@ -40,7 +40,7 @@ describe('pickTryOutcome', () => {
     ],
     [
       'refuses a comment-only answer to work that does not exist yet',
-      { proposals: [comment], asked: true, held: false },
+      { proposals: [comment], replying: true, held: false },
       ['a pass needs a pull request or an ask'],
     ],
     [
@@ -91,8 +91,12 @@ describe('pickTryOutcome', () => {
   });
 
   it.each([
-    ['answers a comment that asked nothing of the files', { proposals: [comment], asked: true, untouched: true }, true],
-    ['does not answer when the files changed', { proposals: [comment], asked: true, untouched: false }, false],
+    [
+      'answers a comment that asked nothing of the files',
+      { proposals: [comment], replying: true, untouched: true },
+      true,
+    ],
+    ['does not answer when the files changed', { proposals: [comment], replying: true, untouched: false }, false],
   ])('%s', (_, given, answered) => {
     expect(pickTryOutcome({ ...facts, ...given })).toMatchObject({ answered });
   });
@@ -100,7 +104,7 @@ describe('pickTryOutcome', () => {
   it('stacks a pull request on the base run and lands a push onto its commit', () => {
     const verdict = pickTryOutcome({
       ...facts,
-      run: { base: { branch: 'agent/2', pull: 3, sha: 'def' }, onto: { sha: 'abc' } },
+      run: { stackBase: { branch: 'agent/2', pull: 3, sha: 'def' }, onto: { sha: 'abc' } },
       proposals: [
         push,
         { kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'Stacks on #9. Body' },
@@ -118,7 +122,7 @@ describe('pickTryOutcome', () => {
     const verdict = pickTryOutcome({
       ...facts,
       replaces: 5,
-      run: { base: { branch: 'agent/2', pull: 3, sha: 'def' } },
+      run: { stackBase: { branch: 'agent/2', pull: 3, sha: 'def' } },
       proposals: [{ kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'Replaces #5\nBody' }],
     });
     expect(verdict).toMatchObject({
