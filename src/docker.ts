@@ -21,7 +21,7 @@ import {
   type SharedMount,
   getCheckoutPaths,
   packageManagerCacheEnv,
-  noLogDriverArgs,
+  dockerRunArgs,
   readCacheWriteCount,
   runDockerCli,
 } from './env.ts';
@@ -94,12 +94,9 @@ export const dockerArgs = (
   { mounts, sharedMounts = [], cache = '', network = 'egress', direct = [] }: CheckoutContainerSpec,
   size = limits
 ) => [
-  'run',
-  ...noLogDriverArgs,
+  ...dockerRunArgs,
   '--rm',
   '--init',
-  '--pull',
-  'never',
   '--name',
   name,
   '--network',
@@ -109,9 +106,6 @@ export const dockerArgs = (
   `${sandboxPaths.tmp}:rw,exec,nosuid,nodev,size=1g`,
   '--user',
   user(),
-  '--cap-drop=ALL',
-  '--security-opt',
-  'no-new-privileges=true',
   '--memory',
   c.limits?.memory ?? size.memory,
   '--memory-swap',
@@ -234,12 +228,10 @@ const runImageProbe = (id: string, command: string) =>
     const uid = yield* Effect.try({ try: user, catch: error => error as SandboxError });
     const name = `agentgraph-image-${randomBytes(6).toString('hex')}`;
     return yield* docker([
-      'run',
+      ...dockerRunArgs,
       '--rm',
       '--name',
       name,
-      '--pull',
-      'never',
       '--network',
       'none',
       '--read-only',
@@ -259,9 +251,6 @@ const runImageProbe = (id: string, command: string) =>
       limits.cpus,
       '--pids-limit',
       limits.pids,
-      '--cap-drop=ALL',
-      '--security-opt',
-      'no-new-privileges=true',
       id,
       'sh',
       '-c',
@@ -495,12 +484,9 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
               docker(['rm', '-f', name]).pipe(Effect.orElseSucceed(() => ''))
             );
             yield* docker([
-              'run',
-              ...noLogDriverArgs,
+              ...dockerRunArgs,
               '-d',
               '--rm',
-              '--pull',
-              'never',
               '--name',
               relay,
               '--network',
@@ -508,10 +494,6 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
               '--add-host',
               `host.docker.internal:${c.tools.host === '127.0.0.1' ? 'host-gateway' : c.tools.host}`,
               '--read-only',
-              '--cap-drop',
-              'ALL',
-              '--security-opt',
-              'no-new-privileges:true',
               '--memory',
               '32m',
               '--pids-limit',

@@ -86,7 +86,16 @@ export const packageManagerCacheEnv = {
   YARN_CACHE_FOLDER: '/cache/yarn',
 };
 
-export const noLogDriverArgs = ['--log-driver', 'none'];
+export const dockerRunArgs = [
+  'run',
+  '--log-driver',
+  'none',
+  '--pull',
+  'never',
+  '--cap-drop=ALL',
+  '--security-opt',
+  'no-new-privileges=true',
+];
 
 export const runDockerCli = (args: string[], timeout = 600_000) =>
   new Promise<string>((done, fail) =>
@@ -314,11 +323,8 @@ const createSandboxSetup = async (
     const started = Date.now();
     const out = await runDockerCli(
       [
-        'run',
-        ...noLogDriverArgs,
+        ...dockerRunArgs,
         '--init',
-        '--pull',
-        'never',
         '--name',
         name,
         '--label',
@@ -327,12 +333,9 @@ const createSandboxSetup = async (
         'bridge',
         '--user',
         '0:0',
-        '--cap-drop=ALL',
         '--cap-add=CHOWN',
         '--cap-add=SETUID',
         '--cap-add=SETGID',
-        '--security-opt',
-        'no-new-privileges=true',
         '--tmpfs',
         '/tmp:rw,exec,nosuid,nodev,size=4g',
         '--memory',
@@ -427,24 +430,22 @@ const isOverlaid = async (lower: string) =>
     .split('\n')
     .some(l => isLiveOverlay(parseDockerLabels(l), lower));
 
-const runAsRoot = (image: string, mounts: string[], script: string, timeout?: number) =>
+const runAsRoot = (
+  image: string,
+  mounts: string[],
+  script: string,
+  timeout?: number,
+  caps = ['--cap-add=CHOWN', '--cap-add=DAC_OVERRIDE', '--cap-add=FOWNER']
+) =>
   runDockerCli(
     [
-      'run',
-      ...noLogDriverArgs,
+      ...dockerRunArgs,
       '--rm',
-      '--pull',
-      'never',
       '--network',
       'none',
       '--user',
       '0:0',
-      '--cap-drop=ALL',
-      '--cap-add=CHOWN',
-      '--cap-add=DAC_OVERRIDE',
-      '--cap-add=FOWNER',
-      '--security-opt',
-      'no-new-privileges=true',
+      ...caps,
       ...mounts.flatMap(m => ['--mount', m]),
       image,
       'sh',
@@ -632,28 +633,12 @@ export const createSharedMounts = async (
 export const readCacheWriteCount = async (sharedMounts: SharedMount[], image: string) => {
   const upper = sharedMounts.find(l => l.dst === '/cache')?.upper;
   if (!upper) return undefined;
-  const out = await runDockerCli(
-    [
-      'run',
-      ...noLogDriverArgs,
-      '--rm',
-      '--pull',
-      'never',
-      '--network',
-      'none',
-      '--read-only',
-      '--user',
-      '0:0',
-      '--cap-drop=ALL',
-      '--cap-add=DAC_READ_SEARCH',
-      '--mount',
-      `type=volume,src=${upper},dst=/u,readonly`,
-      image,
-      'sh',
-      '-c',
-      'find /u/upper ! -type d | wc -l',
-    ],
-    120_000
+  const out = await runAsRoot(
+    image,
+    [`type=volume,src=${upper},dst=/u,readonly`],
+    'find /u/upper ! -type d | wc -l',
+    120_000,
+    ['--read-only', '--cap-add=DAC_READ_SEARCH']
   ).catch(() => '');
   return out.trim() ? Number(out.trim()) : undefined;
 };

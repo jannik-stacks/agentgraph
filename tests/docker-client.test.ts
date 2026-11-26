@@ -104,9 +104,10 @@ describe('docker with a stand-in docker client', () => {
         .find(line => line.includes('--entrypoint socat'))!;
       const name = /--name (agentgraph-tools-[a-f0-9]+)/.exec(relay)![1]!;
       expect(relay).toContain('--network agentgraph-egress --add-host host.docker.internal:host-gateway');
-      expect(relay).toContain(
-        '--read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 32m --pids-limit 64'
+      expect(relay).toMatch(
+        /^run --log-driver none --pull never --cap-drop=ALL --security-opt no-new-privileges=true /
       );
+      expect(relay).toContain('--read-only --memory 32m --pids-limit 64');
       expect(relay).toContain(
         '--entrypoint socat agentgraph-egress:local TCP-LISTEN:4321,fork,reuseaddr TCP:host.docker.internal:4321'
       );
