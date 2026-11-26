@@ -20,7 +20,7 @@ import { parseLabels, writeRunLabels } from './labels.ts';
 import { slotsRef, type Services } from './run/execute.ts';
 import { type Run, type RunRecord, StoreError } from './types.ts';
 
-export const secretSettings = ['AGENTGRAPH_APP_KEY', 'AGENTGRAPH_PROXY_KEYS'];
+const secretSettings = ['AGENTGRAPH_APP_KEY', 'AGENTGRAPH_PROXY_KEYS'];
 const readText = (file: string) => readFile(file.replace(/^~(?=\/|$)/, homedir()), 'utf8');
 
 export const readEnvFile = async (file: string | undefined): Promise<Record<string, string>> =>
@@ -173,7 +173,6 @@ export const start = (
     setup?: Awaited<ReturnType<typeof readInstanceEnv>> & {
       tracker: Awaited<ReturnType<typeof makeTrackerSetup>>;
     };
-    choice?: Parameters<typeof readInstanceEnv>[1];
     pool?: ReturnType<typeof makeDrivePool>;
     slots?: typeof slotsRef.Service;
     poll?: true;
@@ -182,26 +181,8 @@ export const start = (
   defaults: Record<string, string> = {},
   signal?: AbortSignal
 ): Promise<RunRecord[]> => {
-  const provided = <A, E, R>(effect: Effect.Effect<A, E, R>, graph?: Graph) =>
-    Effect.provide(
-      effect,
-      Layer.unwrap(
-        Effect.map(settings, s =>
-          services(
-            graph
-              ? {
-                  ...s,
-                  repo: graph.repo,
-                  trust: graph.trust,
-                  image: graph.image ?? s.image,
-                }
-              : s
-          )
-        )
-      )
-    );
   const program = Effect.gen(function* () {
-    const scope = one.setup ?? (yield* Effect.tryPromise(() => readInstanceEnv(one.instance, one.choice, defaults)));
+    const scope = one.setup ?? (yield* Effect.tryPromise(() => readInstanceEnv(one.instance, {}, defaults)));
     const graph = yield* readConfiguredGraph(one.graph, one.instance, {
       ...(one.base !== undefined && { base: one.base }),
     }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config));
@@ -229,7 +210,7 @@ export const start = (
                 pool?.gates
               )
             : syncIssue(graph, one.issue, one.marked, 0, one.meta, fork);
-      return provided(
+      return Effect.provide(
         !Object.keys(labels).length
           ? driven
           : Effect.updateService(driven, Store, store => ({
@@ -242,7 +223,11 @@ export const start = (
                   store.put(run)
                 ),
             })),
-        graph
+        Layer.unwrap(
+          Effect.map(settings, s =>
+            services({ ...s, repo: graph.repo, trust: graph.trust, image: graph.image ?? s.image })
+          )
+        )
       ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config));
     };
     return yield* one.pool ? syncTracker(one.pool, look) : look();
