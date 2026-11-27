@@ -55,6 +55,7 @@ that level first.
     listed once in [src/retired.ts](src/retired.ts); lint, the loader and the agentgraph example's checks read that
     list. The lint asks for a clearer word rather than a one-for-one swap. A word without a `text` pattern
     is retired for names only, since text keeps other meanings of it (git's `core.bare`, `stacks-core`, a `timestamp`).
+    `retired-word` checks every declared name, locals, parameters and destructured names too, word by word.
 17. Don't overload taken words: session is a harness session, run is one workflow execution, no `core`,
     no export named like an Effect or platform type (`TokenScope`, not `Scope`).
 

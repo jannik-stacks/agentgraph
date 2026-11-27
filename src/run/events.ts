@@ -29,12 +29,12 @@ export const isInScope = (graph: Graph, issue?: Issue) =>
   graph.milestone === undefined || issue?.milestone === graph.milestone;
 
 export const findTriggerColumns = (graph: Graph) => {
-  const asked = Object.values(graph.workflows).flatMap(w =>
+  const columnLists = Object.values(graph.workflows).flatMap(w =>
     Object.entries(w.on)
       .map(([key, settings]) => graph.registry.triggers[key]?.columns?.(settings))
       .filter(columns => columns !== undefined)
   );
-  return asked.length ? asked.flat() : undefined;
+  return columnLists.length ? columnLists.flat() : undefined;
 };
 
 export const makeColumnTrust = (graph: Graph) => {
@@ -248,12 +248,12 @@ export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
 export const runSessionHooks = (graph: Graph, run: Run, input: Pick<Parameters<SessionHook>[0], 'issue' | 'stop'>) =>
   Effect.gen(function* () {
     const { minutes: _minutes, costNote: _costNote, ...rest } = run;
-    const asked = { ...input, spend: yield* readRunSpend(run.id), minutes: graph.limits.minutes, run };
+    const hookInput = { ...input, spend: yield* readRunSpend(run.id), minutes: graph.limits.minutes, run };
     let current: Run = rest;
     let wait: { why: string; origin: string } | undefined;
     for (const hook of yield* readHooks(graph)) {
       if (!hook.session) continue;
-      const { patch, run: next } = yield* callHook(hook, current, SessionResult, c => hook.session!(asked, c)).pipe(
+      const { patch, run: next } = yield* callHook(hook, current, SessionResult, c => hook.session!(hookInput, c)).pipe(
         Effect.flatMap(patch => Effect.map(applyPatch(hook.plugin, current, patch), run => ({ patch, run }))),
         Effect.catch(e => {
           const why = `the ${hook.plugin} plugin failed: ${formatCause(e)}`;
@@ -288,8 +288,8 @@ export const readHookMoves = (
       const newest = delivered.at(-1);
       const issue = newest && (yield* Effect.option((yield* Tracker).issue(run.issue)));
       if (!issue || Option.isNone(issue)) return { hooked };
-      const asked = yield* runSessionHooks(graph, run, { issue: issue.value });
-      return asked.wait ? { hooked } : { hooked, cleared: newest.id };
+      const result = yield* runSessionHooks(graph, run, { issue: issue.value });
+      return result.wait ? { hooked } : { hooked, cleared: newest.id };
     }
     if (hookable.length === 0) return { hooked };
     const hooks = (yield* readHooks(graph)).filter(hook => hook.event);

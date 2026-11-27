@@ -183,8 +183,8 @@ export const readDiskCacheEntries = async (
   const overlaid = (key: string) => vols.some(v => isLiveOverlay(v.labels, key));
   const listEnvVolumes = (key: string) => [makeSetupVolumeName(key), makeLayerVolumeName(key)];
   const readUsedMs = (name: string) => {
-    const stamp = join(getEnvUseDir(), name);
-    return existsSync(stamp) ? statSync(stamp).mtimeMs : undefined;
+    const useFile = join(getEnvUseDir(), name);
+    return existsSync(useFile) ? statSync(useFile).mtimeMs : undefined;
   };
   const whyHeld = (name: string, key: string) =>
     isEnvHeld(key) ? 'recent use' : mounted.has(name) ? 'container' : overlaid(key) ? 'live checkout' : undefined;

@@ -205,12 +205,12 @@ const tried = (tune: string) =>
     });
 
 const history = (cases: string, ids: string[], seed: number): Material[] => {
-  const said = (id: string) =>
+  const hasReview = (id: string) =>
     readFileOrEmpty(join(cases, id, 'reviews.md'))
       .replace(/^### review (APPROVED|COMMENTED) \(.*\)$/gm, '')
       .trim().length > 80;
   const order = shuffle(ids, seed + 1);
-  return [...order.filter(said), ...order.filter(id => !said(id))].slice(0, 8).map(id => {
+  return [...order.filter(hasReview), ...order.filter(id => !hasReview(id))].slice(0, 8).map(id => {
     const c = JSON.parse(readFileOrEmpty(join(cases, id, 'case.json')) || '{}') as { pr?: number; title?: string };
     const issue = readFileSync(join(cases, id, 'issue.md'), 'utf8');
     const diff = readFileOrEmpty(join(cases, id, 'merged.diff'));

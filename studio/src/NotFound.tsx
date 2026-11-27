@@ -23,7 +23,7 @@ const findServedPlaces = (path: string, data = false) => {
   return found.length || shown ? found : served(path.replace(/^\/[^/]*/, '') || '/runs');
 };
 
-const readAskedRun = (path: string, query: URLSearchParams) => {
+const readRequestedRun = (path: string, query: URLSearchParams) => {
   const [route, id] = path.split('/').filter(Boolean);
   return route === 'runs' && id ? decodeURIComponent(id) : route === 'results' ? query.get('run') : null;
 };
@@ -33,7 +33,7 @@ const label = (place: string | undefined) => place ?? 'all instances';
 export const NotFound = ({ why }: { why?: ReactNode }) => {
   const { path, query } = useAtomValue(locationAtom);
   const data = query.get('data');
-  const run = readAskedRun(path, query);
+  const run = readRequestedRun(path, query);
   const search = query.size ? `?${query}` : '';
   const { candidates, holding } = useMemo(() => {
     const candidates = findServedPlaces(path, !!data);

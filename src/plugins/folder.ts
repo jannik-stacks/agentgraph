@@ -257,7 +257,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
           (await readIssueFile(dir, n, 'events.jsonl')) ?? '',
           Event
         );
-      const seenPath = (n: number) => getIssuePath(dir, n, 'labels.json');
+      const labelsPath = (n: number) => getIssuePath(dir, n, 'labels.json');
       const adopt = async (n: number) => {
         const [t, file, stored, timeline] = await Promise.all([
           readIssue(dir, n),
@@ -266,8 +266,8 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
           stat(getIssuePath(dir, n, 'events.jsonl')).catch(readOrUndefined),
         ]);
         if (!t || !file) return;
-        if (stored === undefined && timeline) return writeFileAtomic(seenPath(n), t.labels);
-        const was = stored === undefined ? [] : parseJson(Schema.Array(Schema.String), stored, seenPath(n));
+        if (stored === undefined && timeline) return writeFileAtomic(labelsPath(n), t.labels);
+        const was = stored === undefined ? [] : parseJson(Schema.Array(Schema.String), stored, labelsPath(n));
         const changed = [
           ...was.filter(l => !t.labels.includes(l)).map(label => ({ kind: 'unlabel' as const, label })),
           ...t.labels.filter(l => !was.includes(l)).map(label => ({ kind: 'label' as const, label })),
@@ -280,7 +280,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
         });
         if (t.author && t.author !== me)
           await appendFile(getIssuePath(dir, n, 'events.jsonl'), rows.map(m => `${JSON.stringify(m)}\n`).join(''));
-        writeFileAtomic(seenPath(n), t.labels);
+        writeFileAtomic(labelsPath(n), t.labels);
       };
       const readTimeline = async (n: number) => {
         await adopt(n);
@@ -370,7 +370,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
             writeIssue(dir, { ...t, labels });
             for (const label of added) await say({ issue: n, kind: 'label', label });
             for (const label of removed) await say({ issue: n, kind: 'unlabel', label });
-            writeFileAtomic(seenPath(n), labels);
+            writeFileAtomic(labelsPath(n), labels);
             return { proposal: p, ok: true };
           }
           case 'push': {

@@ -234,14 +234,14 @@ export const getBenchUsageCost = (u: { usd?: number; tokens?: Record<string, Tok
 };
 
 export const makeSetHost = (sets: readonly string[], hosts: InstanceHosts = {}) => {
-  const seen = new Set<string>();
+  const dataDirs = new Set<string>();
   return makeEngineHost(
     [
       ...Object.entries(hosts).flatMap(([name, host]) =>
         'why' in host ? [] : [{ name, data: host.data, instance: name, ...(host.checks && { checks: host.checks }) }]
       ),
       ...sets.map(set => ({ name: set, data: join(set, 'data') })),
-    ].filter(({ data }) => !seen.has(readRealPath(data)) && !!seen.add(readRealPath(data)))
+    ].filter(({ data }) => !dataDirs.has(readRealPath(data)) && !!dataDirs.add(readRealPath(data)))
   );
 };
 
