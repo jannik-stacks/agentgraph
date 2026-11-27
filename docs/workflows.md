@@ -42,24 +42,23 @@ A label starts its workflow once per issue; restart starts it again. One work ru
 
 ### Commands
 
-`/agent <text>` supplies text; colons join commands:
+Every way to steer a run is a verb call: `start`, `answer`, `stop`, `cancel`, `restart` and `resume`, each with its own input. A tracker comment, the [CLI](cli.md#verbs), a router `tell` and a removed trigger label all reach the same verb table. <!-- code: src/verbs.ts#verbTable src/run/instruction.ts#runVerb -->
 
-| Command | Effect |
+The shipped `comments` [plugin](plugins.md#comment-syntax) reads comments as calls. `/agent <text>` answers; colons join a workflow, a verb and a step:
+
+| Comment | Call |
 | --- | --- |
-| `/agent:stop [reason]` | End run |
-| `/agent:cancel` | Park step; ask |
-| `/agent:restart` | Restart newest workflow |
-| `/agent:restart:<step>` | Restart from step |
-| `/agent:<workflow> [text]` | Start or answer |
-| `/agent:<workflow>:stop [reason]` | End named run |
-| `/agent:<workflow>:cancel` | Park named step; ask |
-| `/agent:<workflow>:restart[:<step>]` | Restart named workflow |
+| `/agent:stop [why]` | `stop` |
+| `/agent:cancel` | `cancel` |
+| `/agent:restart[:<step>]` | `restart` |
+| `/agent:<workflow> [text]` | `answer`, or start the workflow |
+| `/agent:<workflow>:<verb>[:<step>]` | The verb on that workflow's run |
 
-[`commands`](reference.md#settingsyaml) gates trusted users, including CLI comments and router `tell`. Unknown, disabled or unauthorized commands do nothing, with reasons. <!-- code: src/workflow.ts#pickCommandTarget src/workflow.ts#CommandSettings -->
+[`commands`](reference.md#settingsyaml) gates trusted users for each verb and comment workflow, whatever the source. Unknown, disabled or unauthorized calls do nothing, with reasons. <!-- code: src/verbs.ts#pickVerbTarget src/workflow.ts#CommandSettings -->
 
-Commands prefer work over routers. Restart retains answers and branch, except closed unmerged pull requests get suffixed branches. `stop`, `cancel`, `restart` are reserved names. <!-- code: src/workflow.ts#pickCommandTarget src/workflow.ts#commandVerbs src/tracker.ts#makeCommentWithAgentRequest --> <!-- code: src/run/steps.ts#runSteps src/run/events.ts#readEarlierBranch src/run/attempt.ts#pickTryOutcome --> <!-- code: src/run/sync.ts#syncIssue src/workflow.ts#compileWorkflow src/workflow.ts#commandVerbs src/folder.ts#compile -->
+Calls prefer work over routers. Restart retains answers and branch, except closed unmerged pull requests get suffixed branches. Verb names are reserved workflow names. <!-- code: src/verbs.ts#pickVerbTarget src/folder.ts#compile --> <!-- code: src/run/steps.ts#runSteps src/run/events.ts#readEarlierBranch src/run/attempt.ts#pickTryOutcome --> <!-- code: src/run/sync.ts#syncIssue -->
 
-An answer-only request needs no code change. Otherwise, a first session granted `push` fails if it changes nothing. <!-- code: src/context.ts#formatRequest src/run/attempt.ts#pickTryOutcome --> <!-- code: src/workflow.ts#getEventOutcome -->
+An answer-only request needs no code change. Otherwise, a first session granted `push` fails if it changes nothing. <!-- code: src/context.ts#formatRequest src/run/attempt.ts#pickTryOutcome --> <!-- code: src/verbs.ts#getEventOutcome -->
 
 ### What a live run hears
 
@@ -69,9 +68,9 @@ A workflow's `on` map can say what a trusted event does to its live runs:
 on: { issues: { label: agent:ready }, comment: answer, changes_requested: answer }
 ```
 
-Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome: a marked comment answers; at a human wait, approval or merge passes and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/workflow.ts#pickEventMove src/workflow.ts#getEventOutcome src/workflow.ts#moves -->
+Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome: a marked comment answers; at a human wait, approval or merge passes and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome src/workflow.ts#moves -->
 
-With `comment: answer`, any trusted comment on the issue or its pull request wakes the run, without `/agent`. The prompt says the comment may be meant for someone else; the agent then proposes nothing. With a router, the comment starts the router instead. An answered review carries its body and line comments. Per issue, per person or by a classifier, [event hooks](plugins.md#event-hooks) decide in code. <!-- code: src/workflow.ts#unmarkedNote src/run/events.ts#isRouted src/run/sync.ts#syncIssue src/run/follow.ts#runAside -->
+With `comment: answer`, any trusted comment on the issue or its pull request wakes the run, without `/agent`. The prompt says the comment may be meant for someone else; the agent then proposes nothing. With a router, the comment starts the router instead. An answered review carries its body and line comments. Per issue, per person or by a classifier, [event hooks](plugins.md#event-hooks) decide in code. <!-- code: src/verbs.ts#unmarkedNote src/run/events.ts#isRouted src/run/sync.ts#syncIssue src/run/follow.ts#runAside -->
 
 ## Project boards
 
@@ -87,7 +86,7 @@ Bots start nothing except engine-filed `XL` parts restarting triage. `milestone`
 
 ## Dispatch
 
-Human [`dispatch`](cli.md#verbs) needs an open, in-scope issue without live runs. Text becomes the request, recorded as an [`event`](runs.md#the-trace). Agents granted `run` need `on: dispatch`. <!-- code: src/run/instruction.ts#runInstruction src/context.ts#formatRequest -->
+Human [`start --issue`](cli.md#verbs) needs an open, in-scope issue without live runs. Text becomes the request, recorded as a [`call`](runs.md#the-trace). Agents granted `run` need `on: dispatch`. <!-- code: src/run/instruction.ts#runVerb src/context.ts#formatRequest -->
 
 Optional `step` selects the starting step. Each try allows one `run` proposal. The parent waits until the child asks, awaits review, finishes or stops, then receives its outcome as an answer. <!-- code: src/run/start.ts#findUndispatchable src/run/start.ts#startProposedRun src/run/start.ts#formatSettled -->
 
@@ -109,7 +108,7 @@ Issue news updates `/news/news.md` every minute. Resumes receive feedback, chang
 
 Failed checks or proposals retry with findings. Exhausted `tries` make the run wait. `back` returns with a reason; agent steps with `back` require `until`. `rounds` caps returns. See [session policies and resume fallback](reference.md#sessions). <!-- code: src/workflow.ts#transition --> <!-- code: src/workflow.ts#compileWorkflow src/workflow.ts#transition -->
 
-At `wait: human` with `back`, requested changes return to work. Approval, the `approved` label or merge passes the wait. Other comments use asides. <!-- code: src/workflow.ts#getEventOutcome -->
+At `wait: human` with `back`, requested changes return to work. Approval, the `approved` label or merge passes the wait. Other comments use asides. <!-- code: src/verbs.ts#getEventOutcome -->
 
 ## Waiting
 
@@ -123,7 +122,7 @@ The engine reads labels before setup and every try. End checks, asides, follows 
 
 Session, check and [event hook](plugins.md#event-hooks) costs count toward `usd-per-run`. Reaching it or timing out makes the run wait with instructions. <!-- code: src/run/settle.ts#readRunSpend src/trace.ts#getRunSpend src/run/steps.ts#runSteps --> <!-- code: src/folder.ts#formatLimitRaise src/context.ts#proposeQuestion -->
 
-Trusted limit-label changes or `/agent` resume the run with spend, sessions and feedback retained. Limits are checked before sessions; timeouts require higher `minutes`. Retros and conflict follows stop instead. Add a label to change a limit; repository label renames produce no issue events. <!-- code: src/workflow.ts#getEventOutcome src/workflow.ts#transition -->
+Trusted limit-label changes or `/agent` resume the run with spend, sessions and feedback retained. Limits are checked before sessions; timeouts require higher `minutes`. Retros and conflict follows stop instead. Add a label to change a limit; repository label renames produce no issue events. <!-- code: src/verbs.ts#getEventOutcome src/workflow.ts#transition -->
 
 ## Asides
 
@@ -137,7 +136,7 @@ At human waits, asides use throwaway checkouts of the pull request head. They fo
 - `queue`: apply the answer after the try and checks.
 - `cancel`: interrupt and resume with feedback; interrupted tries do not count. <!-- code: src/run/attempt.ts#runAttempt -->
 
-`/agent:cancel` parks the step; `/agent:stop` ends the run. Consecutive comments combine; the first command wins. Starts and wakeups need 30 quiet seconds. <!-- code: src/workflow.ts#getEventOutcome src/workflow.ts#mergeOutcomes src/run/sync.ts#issueDebounceMs src/run/events.ts#readEventOutcome -->
+`/agent:cancel` parks the step; `/agent:stop` ends the run. Consecutive comments combine; the first command wins. Starts and wakeups need 30 quiet seconds. <!-- code: src/verbs.ts#getEventOutcome src/verbs.ts#mergeOutcomes src/run/sync.ts#issueDebounceMs src/run/events.ts#readEventOutcome -->
 
 ## When the base or the graph moves
 

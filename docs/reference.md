@@ -45,7 +45,7 @@ Committed graphs containing symlinks or submodules are refused. Each sync reload
 | `plugins` | Map; absent | Plugin `settingsSchema` input; key order is [hook order](plugins.md#status-hooks) |
 | `limits` | Map; below | Resource caps |
 
-<!-- code: src/folder.ts#GraphSettings src/docker.ts#sandboxImage src/workflow.ts#CommandSettings src/workflow.ts#commandVerbs src/event.ts#issueStatuses src/tracker.ts#makeStatusLabel src/services.ts#pickAuth src/plugin.ts#readPlugins --> <!-- code: src/services.ts#pickAuth -->
+<!-- code: src/folder.ts#GraphSettings src/docker.ts#sandboxImage src/workflow.ts#CommandSettings src/verbs.ts#verbTable src/event.ts#issueStatuses src/tracker.ts#makeStatusLabel src/services.ts#pickAuth src/plugin.ts#readPlugins --> <!-- code: src/services.ts#pickAuth -->
 
 `limits`: <!-- code: src/folder.ts#Limits src/types.ts#CommandLimits src/docker.ts#limits -->
 
@@ -92,7 +92,7 @@ See [Project boards](workflows.md#project-boards).
 
 `feedback` starts [retros](workflows.md#retros). Optional `restarts: true` includes runs stopped by restart; it defaults to `false`. <!-- code: src/run/sync.ts#feedback src/run/events.ts#findSettledRuns src/workflow.ts#WorkflowFrontmatter -->
 
-`comment`, `approved`, `changes_requested` and `merged` start nothing. Each names what that trusted event does to a live run: `answer`, `back`, `pass`, `stop` or `none`. Absent keys keep the [usual outcome](workflows.md#what-a-live-run-hears). <!-- code: src/workflow.ts#moves src/event.ts#Move src/workflow.ts#pickEventMove -->
+`comment`, `approved`, `changes_requested` and `merged` start nothing. Each names what that trusted event does to a live run: `answer`, `back`, `pass`, `stop` or `none`. Absent keys keep the [usual outcome](workflows.md#what-a-live-run-hears). <!-- code: src/workflow.ts#moves src/event.ts#Move src/verbs.ts#pickEventMove -->
 
 ## Steps
 
