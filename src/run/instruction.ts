@@ -19,8 +19,6 @@ import { parseRunMeta, syncIssue } from './sync.ts';
 
 export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
 
-type VerbResult = { ok: true; runs: RunRecord[] } | { ok: false; why: string };
-
 const resumeRun = (graph: Graph, id: string) =>
   Effect.gen(function* () {
     const store = yield* Store;
@@ -49,25 +47,26 @@ const findPullOwner = (graph: Graph, issue: number) =>
     return owner?.issue ?? issue;
   });
 
+const refuse = (why: string) => new TrackerError({ message: why });
+
 const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<Run['meta']> }) =>
   Effect.gen(function* () {
     if (call.workflow === undefined || call.issue === undefined)
-      return { ok: false as const, why: 'start takes a workflow and an issue' };
+      return yield* refuse('start takes a workflow and an issue');
     const { files = {}, ...traced } = call;
     const bad = Object.keys(files).find(path => !isPlainPath(path));
-    if (bad !== undefined) return { ok: false as const, why: `start file ${bad} is not a plain relative path` };
+    if (bad !== undefined) return yield* refuse(`start file ${bad} is not a plain relative path`);
     if (Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > maxPluginFileBytes)
-      return { ok: false as const, why: `start files are over ${maxPluginFileBytes} bytes` };
+      return yield* refuse(`start files are over ${maxPluginFileBytes} bytes`);
     const { text, step } = call.input;
     const p = { kind: 'run' as const, workflow: call.workflow, issue: call.issue, ...(step && { step }) };
     const refused = yield* findUndispatchable(graph, { id: call.source.actor }, [p], true);
-    if (refused.length) return { ok: false as const, why: refused[0]!.reason! };
+    if (refused.length) return yield* refuse(refused[0]!.reason!);
     const child = yield* startProposedRun(graph, { id: call.source.actor }, p, {
       ...(text && { replyTo: [{ issue: p.issue }] }),
       ...meta,
     });
-    if (!child)
-      return { ok: false as const, why: `could not start ${p.workflow} on #${p.issue}: its run id was taken` };
+    if (!child) return yield* refuse(`could not start ${p.workflow} on #${p.issue}: its run id was taken`);
     const store = yield* Store;
     const dir = join(store.getRunDir(child.id), 'files');
     yield* Effect.forEach(Object.entries(files), ([path, body]) =>
@@ -83,41 +82,40 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
         call: { ...traced, at: child.started },
         ...meta,
       });
-    return { ok: true as const, runs: [child] };
+    return [child];
   });
 
 const runVerb = (
   graph: Graph,
   call: VerbCall,
   meta?: Run['meta']
-): Effect.Effect<VerbResult, TrackerError | StoreError, Services> =>
+): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
     const supplied = yield* parseRunMeta(meta);
-    if (!call.source.trusted) return { ok: false, why: `${call.source.actor} may not ${call.verb}` };
+    if (!call.source.trusted) return yield* refuse(`${call.source.actor} may not ${call.verb}`);
     if (call.verb === 'resume' && call.issue === undefined) {
       const parked = (yield* Effect.flatMap(Store, s => s.list())).filter(r => verbTable.resume.apply(r));
       const ids = call.run === undefined ? parked.map(r => r.id) : [call.run];
-      return { ok: true, runs: yield* Effect.forEach(ids, id => resumeRun(graph, id)) };
+      return yield* Effect.forEach(ids, id => resumeRun(graph, id));
     }
     if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
-    if (call.files) return { ok: false, why: `${call.verb} takes no files` };
+    if (call.files) return yield* refuse(`${call.verb} takes no files`);
     const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };
     const queued = yield* pickCallRun(graph, owned);
-    if ('why' in queued) return { ok: false, why: queued.why };
+    if ('why' in queued) return yield* refuse(queued.why);
     const tracker = yield* Tracker;
     if (call.input.under !== undefined) {
       const issue = yield* tracker.issue(call.issue ?? queued.issue);
       if (!issue.pull || !issue.events.some(m => m.comment?.id === call.input.under && m.comment?.path !== undefined))
-        return { ok: false, why: `no review comment ${call.input.under} on #${issue.number}` };
+        return yield* refuse(`no review comment ${call.input.under} on #${issue.number}`);
     }
     const placed = { ...call, issue: call.issue ?? queued.issue };
     if (queued.run) yield* queueVerbCall(queued.run, placed, supplied.meta);
     else if (call.verb !== 'answer' && call.verb !== 'restart')
-      return { ok: false, why: `no live run on #${queued.issue} to ${call.verb}` };
-    const runs = yield* syncIssue(graph, queued.issue, true, 0, supplied.meta, undefined, undefined, [placed]).pipe(
+      return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
+    return yield* syncIssue(graph, queued.issue, true, 0, supplied.meta, undefined, undefined, [placed]).pipe(
       Effect.provideService(Tracker, { ...tracker, readEvents: () => Stream.empty })
     );
-    return { ok: true, runs };
   });
 
 export const runInstruction = (
@@ -126,10 +124,7 @@ export const runInstruction = (
   meta?: Run['meta']
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    if ('verb' in instruction) {
-      const result = yield* runVerb(graph, instruction, meta);
-      return result.ok ? result.runs : yield* new TrackerError({ message: result.why });
-    }
+    if ('verb' in instruction) return yield* runVerb(graph, instruction, meta);
     const { checks, kind: _kind, ...where } = instruction;
     const unknown = checks.filter(name => !(name in graph.checks));
     if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
