@@ -26,6 +26,7 @@ const makePluginFiles = async (data: string) => {
   let context: WatchHostContext | undefined;
   await makeWatchHost().serve({
     name: 'a',
+    repo: 'o/r',
     plugin: 'p',
     every: 5,
     data,
@@ -56,6 +57,7 @@ const watchOnce = async (events: Event[], cursor?: string) => {
   const reads: string[] = [];
   const instance: WatchInstance = {
     name: 'a',
+    repo: 'o/r',
     every: 5,
     files: { read: files.read, write: async (path, text) => (writes.push(text), files.write(path, text)) },
     readEvents: async () => [],
@@ -102,6 +104,7 @@ describe('pollEvery', () => {
     const reads: string[] = [];
     const instance: WatchInstance = {
       name: 'a',
+      repo: 'o/r',
       every: 5,
       files: await makePluginFiles(tmp()),
       readEvents: async () => [],
@@ -162,6 +165,7 @@ describe('plugin files', () => {
 
 const makeServed = (plugin: string, name: string, watch?: WatchMember) => ({
   name,
+  repo: 'o/r',
   plugin,
   every: 5,
   data: tmp(),
@@ -217,6 +221,7 @@ describe('watch', () => {
     const laps: number[] = [];
     const served = {
       name: 'a',
+      repo: 'o/r',
       plugin: 'github',
       every: 5,
       data,

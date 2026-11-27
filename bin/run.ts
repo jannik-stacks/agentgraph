@@ -975,6 +975,7 @@ async function serveLocked(
       if (pool && loaded && !unserve)
         unserve = await watching?.serve({
           name: basename(i.dir),
+          repo: current.repo,
           plugin: setup.plugin ?? '',
           ...(setup.watch && { watch: setup.watch }),
           data: i.data,

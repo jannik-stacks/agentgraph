@@ -7,7 +7,24 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-const makeGithubAppSetupManifest = (name: string, base: string) => ({
+const webhookEvents = [
+  'issues',
+  'issue_comment',
+  'pull_request',
+  'pull_request_review',
+  'pull_request_review_comment',
+  'push',
+];
+
+const whyRefusedWebhookUrl = (url: string) => {
+  if (!URL.canParse(url) || new URL(url).protocol !== 'https:') return `--webhook-url needs an https URL, got ${url}`;
+  const { hostname } = new URL(url);
+  return hostname === 'smee.io' || hostname.endsWith('.smee.io')
+    ? 'smee.io relays every delivery to anyone with the channel URL; use a tunnel you run, since the App may be installed on private repos'
+    : undefined;
+};
+
+const makeGithubAppSetupManifest = (name: string, base: string, webhookUrl?: string) => ({
   name,
   url: 'https://github.com',
   redirect_url: `${base}/created`,
@@ -20,7 +37,8 @@ const makeGithubAppSetupManifest = (name: string, base: string) => ({
     checks: 'read',
     statuses: 'read',
   },
-  default_events: [],
+  default_events: webhookUrl ? webhookEvents : [],
+  ...(webhookUrl && { hook_attributes: { url: webhookUrl, active: true } }),
 });
 
 const saveKeyInKeychain = async (slug: string, pem: string) => {
@@ -46,7 +64,9 @@ export const setupApp = async ({
   log = (line: string) => process.stderr.write(`${line}\n`),
   listening,
   saveKey,
+  webhookUrl,
 }: {
+  webhookUrl?: string;
   saveKey?: (slug: string, pem: string) => Promise<{ file: string; start: string }>;
   dir?: string;
   name?: string;
@@ -56,12 +76,14 @@ export const setupApp = async ({
   log?: (line: string) => void;
   listening?: (url: string) => void;
 }): Promise<string> => {
+  const refused = webhookUrl && whyRefusedWebhookUrl(webhookUrl);
+  if (refused) throw new Error(refused);
   const state = randomUUID();
   let base = '';
   let finish: (env: string) => void = () => {};
   const done = new Promise<string>(resolve => (finish = resolve));
 
-  const save = async (app: { id: number; slug: string; pem: string }) => {
+  const save = async (app: { id: number; slug: string; pem: string; webhook_secret?: string | null }) => {
     if (!/^[a-z0-9-]+$/.test(app.slug)) throw new Error(`unexpected App slug "${app.slug}"`);
     const home = join(dir, app.slug);
     await mkdir(home, { recursive: true, mode: 0o700 });
@@ -71,7 +93,15 @@ export const setupApp = async ({
     const file = kept?.file ?? join(home, 'key.pem');
     if (!kept) await writeFile(file, app.pem, { mode: 0o600 });
     else log(`the key is in the Keychain; start agentgraph with ${kept.start}`);
-    await writeFile(env, `AGENTGRAPH_APP_ID=${app.id}\nAGENTGRAPH_APP_KEY_FILE=${file}\n`, { mode: 0o600 });
+    const secret = join(home, 'webhook-secret');
+    if (app.webhook_secret) await writeFile(secret, app.webhook_secret, { mode: 0o600 });
+    else if (webhookUrl) log('GitHub sent no webhook secret; set one in the App settings');
+    await writeFile(
+      env,
+      `AGENTGRAPH_APP_ID=${app.id}\nAGENTGRAPH_APP_KEY_FILE=${file}\n` +
+        (app.webhook_secret ? `AGENTGRAPH_APP_WEBHOOK_SECRET_FILE=${secret}\n` : ''),
+      { mode: 0o600 }
+    );
     return env;
   };
 
@@ -80,7 +110,7 @@ export const setupApp = async ({
       const target = org
         ? `https://github.com/organizations/${encodeURIComponent(org)}/settings/apps/new`
         : 'https://github.com/settings/apps/new';
-      const json = escape(JSON.stringify(makeGithubAppSetupManifest(name, base)));
+      const json = escape(JSON.stringify(makeGithubAppSetupManifest(name, base, webhookUrl)));
       return {
         status: 200,
         body:
@@ -98,10 +128,12 @@ export const setupApp = async ({
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'agentgraph' },
     });
     if (!res.ok) return { status: 502, body: `<p>GitHub refused the code (${res.status}). Start the setup again.</p>` };
-    const app = (await res.json()) as { id: number; slug: string; pem: string; html_url: string };
+    const app = (await res.json()) as Parameters<typeof save>[0] & { html_url: string };
     const env = await save(app);
     log(`created App ${app.slug}; id and key saved under ${join(dir, app.slug)}`);
     log(`install it on the repo: ${app.html_url}/installations/new`);
+    if (webhookUrl)
+      log('then set plugins.github.listen: { port: 5188 } in host settings and tunnel it to the webhook URL');
     return { status: 302, location: `${app.html_url}/installations/new`, env };
   };
 
@@ -133,13 +165,20 @@ export const setupApp = async ({
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({
-    options: { org: { type: 'string' }, name: { type: 'string' }, dir: { type: 'string' }, port: { type: 'string' } },
+    options: {
+      org: { type: 'string' },
+      name: { type: 'string' },
+      dir: { type: 'string' },
+      port: { type: 'string' },
+      'webhook-url': { type: 'string' },
+    },
   });
   const env = await setupApp({
     ...(values.org && { org: values.org }),
     ...(values.name && { name: values.name }),
     ...(values.dir && { dir: values.dir }),
     ...(values.port && { port: Number(values.port) }),
+    ...(values['webhook-url'] && { webhookUrl: values['webhook-url'] }),
     ...(process.platform === 'darwin' && { saveKey: saveKeyInKeychain }),
   });
   console.log(env);

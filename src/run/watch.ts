@@ -40,12 +40,9 @@ export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
     readInstances: () =>
       [...served.values()]
         .filter(i => i.plugin === plugin)
-        .map(({ name, every, dir, data, readEvents }) => ({
-          name,
-          every,
-          ...(dir !== undefined && { dir }),
+        .map(({ plugin: _, watch: _w, lap: _l, sweep: _s, data, ...i }) => ({
+          ...i,
           files: makePluginFiles(join(data, 'plugins', plugin)),
-          readEvents,
         })),
     deliver: deliver(plugin),
   });

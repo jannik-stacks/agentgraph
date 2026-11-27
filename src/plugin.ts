@@ -89,6 +89,7 @@ export type Trigger<W = unknown> = {
 };
 export type WatchInstance = {
   name: string;
+  repo: string;
   every: number;
   dir?: string;
   files: PluginFiles;

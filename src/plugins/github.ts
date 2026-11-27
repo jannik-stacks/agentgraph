@@ -1,7 +1,20 @@
 import { execFile } from 'node:child_process';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { promisify } from 'node:util';
-import { Cache, Clock, Config, Effect, Exit, Layer, Option, Redacted, Schedule, Stream, Semaphore } from 'effect';
+import {
+  Cache,
+  Clock,
+  Config,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Redacted,
+  Schedule,
+  Schema,
+  Stream,
+  Semaphore,
+} from 'effect';
 import {
   parseIssueLinks,
   isBotLogin,
@@ -30,6 +43,7 @@ import {
 } from '../event.ts';
 import { makePlugin } from '../plugin.ts';
 import { pollEvery } from './poll.ts';
+import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import type { SandboxError } from '../sandbox.ts';
 import { type Checkout, TrackerError } from '../types.ts';
@@ -412,6 +426,9 @@ const asApp = <T>(
   );
 };
 
+const readAppSlug = (app: { id: string; key: Redacted.Redacted }, request: ReturnType<typeof requester>) =>
+  asApp(app, signed => request<{ slug: string }>('GET', '/app', signed)).pipe(Effect.map(({ data }) => data.slug));
+
 /** @internal */
 export const githubTracker = (
   app: { repo: string; id: string; key: Redacted.Redacted },
@@ -492,11 +509,7 @@ export const githubTracker = (
     let slug: string | undefined;
 
     const me = Effect.suspend(() =>
-      slug !== undefined
-        ? Effect.succeed(slug)
-        : asApp(app, signed => request<{ slug: string }>('GET', '/app', signed)).pipe(
-            Effect.map(({ data }) => (slug = data.slug))
-          )
+      slug !== undefined ? Effect.succeed(slug) : readAppSlug(app, request).pipe(Effect.map(s => (slug = s)))
     );
 
     const gh = <T>(method: string, path: string, body?: unknown, scope: TokenScope = 'read', version?: string) =>
@@ -1268,8 +1281,39 @@ const setups = new Map<string, TrackerSetup>();
 
 export const github = makePlugin({
   name: 'github',
-  watch: async context => pollEvery(context, (i, since) => i.readEvents(since)).stop,
-  env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY'],
+  settingsSchema: Schema.Struct({
+    listen: Schema.optional(
+      Schema.Struct({
+        port: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })),
+        host: Schema.optional(Schema.String),
+      })
+    ),
+  }),
+  watch: async context => {
+    const { listen } = context.settings;
+    const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
+    const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
+    if (listen && !listening)
+      throw new Error(
+        'plugins.github.listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET'
+      );
+    const poll = pollEvery(context, (i, since) => i.readEvents(since));
+    if (!listening) return poll.stop;
+    const request = requester();
+    let slug: string | undefined;
+    const readAppLogin = async () => (slug ??= await Effect.runPromise(readAppSlug(listening.app, request)));
+    const webhook = await startGithubWebhook(listening, context, { poke: poll.poke, readAppLogin }).catch(
+      async (e: unknown) => {
+        await poll.stop();
+        throw e;
+      }
+    );
+    return async () => {
+      await webhook.stop();
+      await poll.stop();
+    };
+  },
+  env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_WEBHOOK_SECRET'],
   tracker: (host): TrackerSetup => {
     const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;
     if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');

@@ -5,7 +5,7 @@ const lookbackMs = 300_000;
 const chunkSize = 500;
 
 export const pollEvery = (
-  context: WatchContext,
+  context: Pick<WatchContext, 'readInstances' | 'deliver'>,
   read: (instance: WatchInstance, since: string) => Promise<Event[]>,
   { gapMs = 60_000, tickMs = 1000 } = {}
 ) => {
