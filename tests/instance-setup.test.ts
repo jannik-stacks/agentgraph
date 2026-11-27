@@ -891,23 +891,10 @@ it('releases the lock of every served instance on SIGTERM', async () => {
   }
 });
 
-it('reloads loaded virtual pages when switching graphs', async () => {
+it('reloads the page list when switching graphs', async () => {
   const w = await makeInstance('pages');
   const other = join(w.root, 'other-pages');
   mkdirSync(other);
-  for (const [graph, name] of [
-    [w.graph, 'A'],
-    [other, 'B'],
-  ])
-    writeFileSync(join(graph!, 'settings.yaml'), `plugins: { count: { name: ${name} } }\n`);
-  const config = writeConfig(w, {
-    count: `import { makePlugin } from ${JSON.stringify(new URL('../src/plugin.ts', import.meta.url).href)};
-import { Effect, Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
-export default makePlugin({ name: 'count', settingsSchema: Schema.Struct({ name: Schema.String }),
-  studio: { title: 'Count', page: new URL('./Page.tsx', import.meta.url), dataSchema: Schema.String,
-  read: settings => Effect.succeed(settings.name) } });`,
-  });
-  writeFileSync(join(config, '..', 'Page.tsx'), 'export default function Page() { return null; }');
   vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root: w.root, names: ['pages'] }));
   const { createServer } = await import(pathToFileURL(join(studioDir, 'node_modules/vite/dist/node/index.js')).href);
   const server = await createServer({
@@ -921,14 +908,14 @@ export default makePlugin({ name: 'count', settingsSchema: Schema.Struct({ name:
   });
   const sent: unknown[] = [];
   server.ws.send = (...args: unknown[]) => void sent.push(args);
-  const page = 'virtual:agentgraph-page/pages/count';
+  const page = 'virtual:agentgraph-pages';
   try {
-    expect((await server.transformRequest(page))?.code).toContain('/Page.tsx');
+    expect((await server.transformRequest(page))?.code).toContain('"instance":"pages"');
     w.save({ graph: other });
     server.watcher.emit('all', 'change', realpathSync(join(w.instance.dir, 'instance.yaml')));
     await vi.waitFor(() => expect(sent).toContainEqual([{ type: 'full-reload' }]), { timeout: 5000 });
-    expect(server.moduleGraph.getModuleById('\0virtual:agentgraph-page/pages/count')?.transformResult).toBeNull();
-    expect((await server.transformRequest(page))?.code).toContain('/Page.tsx');
+    expect(server.moduleGraph.getModuleById(`\0${page}`)?.transformResult).toBeNull();
+    expect((await server.transformRequest(page))?.code).toContain('"instance":"pages"');
   } finally {
     await server.close();
     vi.unstubAllEnvs();
