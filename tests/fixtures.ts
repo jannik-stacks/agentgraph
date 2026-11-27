@@ -1,9 +1,8 @@
 import type { VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
-import { folder, github, limits } from '../src/plugins/index.ts';
-import eyesHook from '../src/plugins/eyes.ts';
-import limitsHook from '../src/plugins/limits.ts';
-import { makePluginFiles } from '../src/plugin.ts';
+import { eyes, folder, github, limits } from '../src/plugins/index.ts';
+import type limitsPlugin from '../src/plugins/limits.ts';
+import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
@@ -113,27 +112,28 @@ const doc = <T>(name: string, fields: T) => ({ ...fields, name, path: `${name}.m
 export const claimKey = (plugin: string, schema: KeyClaim['schema']) =>
   makeKeyClaims((['settings', 'workflow', 'step'] as const).map(at => ({ plugin, at, key: plugin, schema })));
 
-export const makeTestHook = (
-  plugin: { name: string; on?: object },
-  settings?: unknown
-): Graph['registry']['hooks'][number] => ({
+export const makeTestHook = (plugin: { name: string; on?: object }): Graph['registry']['hooks'][number] => ({
   plugin: plugin.name,
-  context: h => ({ settings, env: {}, files: makePluginFiles(h.data, plugin.name), log: () => {} }),
+  context: h => ({ settings: undefined, env: {}, files: makePluginFiles(h.data, plugin.name), log: () => {} }),
   ...plugin.on,
 });
 
-export const withPluginSettings = (graph: Graph, plugin: { name: string; on?: object }, settings: unknown): Graph => ({
+type LimitsKey = NonNullable<NonNullable<Parameters<typeof limitsPlugin>[0]>['max']>;
+
+const sharedHost = { data: tmp('plugins'), env: {} };
+const readSharedHooks = async (plugins: unknown[]) =>
+  (await readPlugins(plugins)).hooks.map(h => ({ ...h, context: () => h.context(sharedHost) }));
+const hooks = await readSharedHooks([eyes(), limits()]);
+
+export const withLimits = async (graph: Graph, key: Record<string, number>, max: LimitsKey = {}): Promise<Graph> => ({
   ...graph,
   registry: {
     ...graph.registry,
-    hooks: graph.registry.hooks.map(h => (h.plugin === plugin.name ? makeTestHook(plugin, settings) : h)),
+    hooks: [
+      ...graph.registry.hooks.filter(h => h.plugin !== 'limits'),
+      ...(await readSharedHooks([limits({ max })])),
+    ],
   },
-});
-
-type LimitsKey = NonNullable<NonNullable<Parameters<typeof limitsHook>[0]>['max']>;
-
-export const withLimits = (graph: Graph, key: LimitsKey, max: LimitsKey = {}): Graph => ({
-  ...withPluginSettings(graph, limitsHook({ max }), undefined),
   keys: [{ at: 'settings', name: '', path: 'settings.yaml', blocks: { plugins: { limits: key } } }],
 });
 
@@ -163,7 +163,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     registry: {
       tools: {},
       pages: [],
-      hooks: [makeTestHook(eyesHook()), makeTestHook(limitsHook(), {})],
+      hooks,
       keys: claimKey('limits', limits().manifest.key!),
       data: { folder: folder().data!, github: github().data! },
       trackers: {},
