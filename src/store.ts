@@ -46,7 +46,7 @@ const syncDirectory = (path: string) => {
 };
 
 export const writeFileAtomic = (path: string, v: unknown, o: { mode?: number; signal?: AbortSignal } = {}) => {
-  const made = mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   try {
     const fd = openSync(tmp, 'w', o.mode);
@@ -61,8 +61,6 @@ export const writeFileAtomic = (path: string, v: unknown, o: { mode?: number; si
   } finally {
     rmSync(tmp, { force: true });
   }
-  syncDirectory(dirname(path));
-  if (made) syncDirectory(dirname(made));
 };
 
 export const checkLogs = ['all', 'failed', 'off'] as const;
@@ -222,6 +220,8 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
         const bytes = new Uint8Array(input);
         const hash = getSha(bytes);
         writeFileAtomic(join(dir, 'files', hash), bytes, { mode: 0o600, signal });
+        syncDirectory(join(dir, 'files'));
+        syncDirectory(dir);
         return hash;
       }),
     readFile: hash =>
