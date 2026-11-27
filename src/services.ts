@@ -30,25 +30,7 @@ import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
 import type { Services } from './run/execute.ts';
 
-export type Settings = {
-  repo: string;
-  graph: string;
-  data: string;
-  every: number;
-  compress: number;
-  proxy: { url: string; keys: Redacted.Redacted; models: string };
-  passed: Record<string, Redacted.Redacted>;
-  prices: string;
-  cache: string;
-  image: string;
-  runner: string;
-  checkLogs: (typeof checkLogs)[number];
-  studio: string;
-  trust: string[] | undefined;
-  tracker: string;
-  trackerDir: string;
-  trackerEnv: TrackerHost['env'];
-};
+export type Settings = Effect.Success<typeof settings>;
 
 const proxyUrl = Config.String('AGENTGRAPH_PROXY_URL').pipe(Config.withDefault('http://gateway:4000/v1'));
 
@@ -137,7 +119,7 @@ export const settings = Config.all({
   trackerEnv: readTrackerEnv,
   tracker: readTrackerName,
   trackerDir: Config.String('AGENTGRAPH_TRACKER_DIR').pipe(Config.withDefault('')),
-}).pipe(Effect.flatMap(s => Effect.map(passed, (p): Settings => ({ ...s, passed: p }))));
+}).pipe(Effect.flatMap(s => Effect.map(passed, p => ({ ...s, passed: p }))));
 
 type PluginGraph = { dir: string; fromRepo: boolean };
 
@@ -152,6 +134,7 @@ const readHostPlugins = async (graph?: PluginGraph) => {
 
 const whereLoaded = {
   runner: 'the engine loads it only from a graph on the host, with --dir',
+  tracker: 'the engine loads it only from a graph on the host, with --dir',
   auth: 'the studio loads it only from a graph on the host',
 };
 
@@ -237,17 +220,15 @@ export const pickTracker = async (
   graph?: PluginGraph
 ): Promise<{ tracker: (host: TrackerHost) => TrackerSetup; dir?: string } | { problem: string }> => {
   if (!name) return { problem: 'name a tracker with AGENTGRAPH_TRACKER or set the App env' };
-  const { trackers, names, origins } = await readHostPlugins(graph);
-  const named = Object.hasOwn(trackers, name);
-  const dir = named ? undefined : resolve(name);
-  if (named && origins[name] === 'repo')
-    return {
-      problem: `tracker ${name} is a plugin of a graph read from the repo; the engine loads it only from a graph on the host, with --dir`,
-    };
-  if (!named && names.includes(name)) return { problem: `plugin ${name} has no tracker` };
-  if (dir !== undefined && !existsSync(dir))
+  const registry = await readHostPlugins(graph);
+  const trackers = registry.trackers as Record<string, (host: TrackerHost) => TrackerSetup>;
+  const problem = registry.names.includes(name) && whyUnpicked('tracker', name, trackers, registry);
+  if (problem) return { problem };
+  if (Object.hasOwn(trackers, name)) return { tracker: trackers[name]! };
+  const dir = resolve(name);
+  if (!existsSync(dir))
     return { problem: `no tracker plugin ${name} and no folder ${dir}; trackers: ${Object.keys(trackers).join(', ')}` };
-  return { tracker: trackers[named ? name : 'folder'] as (host: TrackerHost) => TrackerSetup, ...(dir && { dir }) };
+  return { tracker: trackers.folder!, dir };
 };
 
 export const makeTrackerSetup = async (
@@ -269,23 +250,23 @@ const findLocalModelHosts = (url: string) =>
     .flatMap(at => (URL.canParse(at) ? [new URL(at).hostname] : []))
     .filter(host => !host.includes('.') || host.endsWith('.internal'));
 
+const rememberLast = <T>() => {
+  let last: { key: string; value: T } | undefined;
+  return (key: unknown[], make: () => T) => {
+    const text = JSON.stringify(key);
+    if (last?.key !== text) last = { key: text, value: make() };
+    return last.value;
+  };
+};
+
 export const makeProductionLayers = (setup?: TrackerSetup) => {
-  let previous: string | undefined;
-  let place: ReturnType<typeof makeTrackerSetup>;
-  let chosen: string | undefined;
-  let picked: ReturnType<typeof pickRunner>;
+  const places = rememberLast<ReturnType<typeof makeTrackerSetup>>();
+  const runners = rememberLast<ReturnType<typeof pickRunner>>();
   return (s: Settings): Layer.Layer<Services> => {
-    const key = JSON.stringify([s.repo, s.studio, s.graph, s.tracker, s.trackerDir, s.trackerEnv]);
-    if (key !== previous) {
-      place = setup ? Promise.resolve(setup) : makeTrackerSetup(s);
-      previous = key;
-    }
-    const current = place;
-    if (chosen !== JSON.stringify([s.runner, s.graph])) {
-      picked = pickRunner(s.runner, findHostGraph(s));
-      chosen = JSON.stringify([s.runner, s.graph]);
-    }
-    const runner = picked;
+    const current = places([s.repo, s.studio, s.graph, s.tracker, s.trackerDir, s.trackerEnv], () =>
+      setup ? Promise.resolve(setup) : makeTrackerSetup(s)
+    );
+    const runner = runners([s.runner, s.graph], () => pickRunner(s.runner, findHostGraph(s)));
     return Layer.unwrap(
       Effect.gen(function* () {
         const { layer: tracker, origin } = yield* Effect.promise(() => current);

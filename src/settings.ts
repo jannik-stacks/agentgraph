@@ -1,6 +1,5 @@
 import { Effect, Schema } from 'effect';
-import { GraphSettings, type Graph } from './folder.ts';
-import type { Workflow } from './workflow.ts';
+import { GraphSettings } from './folder.ts';
 import { PositiveInt } from './event.ts';
 
 export const InstanceFile = Schema.Struct({
@@ -27,16 +26,3 @@ export type Instance = Omit<typeof InstanceFile.Type, 'tracker'> & {
   trackerName?: string;
   data: string;
 };
-
-export const getSettings = (
-  graph: Pick<Graph, 'image' | 'limits'>,
-  instance: Partial<typeof InstanceFile.Type>,
-  workflow: Pick<Workflow, 'base'> | undefined,
-  flags: Partial<Pick<Graph, 'repo' | 'trust' | 'image'>> & { parallel?: number; base?: string }
-) => ({
-  repo: flags.repo ?? instance.repo ?? '',
-  trust: flags.trust ?? instance.trust ?? (instance.owner === undefined ? undefined : [instance.owner]),
-  image: flags.image ?? instance.image ?? graph.image,
-  parallel: flags.parallel ?? instance.limits?.parallel ?? graph.limits.parallel,
-  base: flags.base ?? workflow?.base ?? instance.base,
-});

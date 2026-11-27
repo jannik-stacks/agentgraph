@@ -1,4 +1,5 @@
-import { getSettings } from './settings.ts';
+import type { InstanceFile } from './settings.ts';
+import type { Workflow } from './workflow.ts';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { cp, lstat, mkdir, open as openFile, rm, symlink } from 'node:fs/promises';
@@ -98,6 +99,19 @@ export const readOverrides = Config.all({
     ...(Option.isSome(env.image) && { image: env.image.value }),
   }))
 );
+
+export const getSettings = (
+  graph: Pick<Graph, 'image' | 'limits'>,
+  instance: Partial<typeof InstanceFile.Type>,
+  workflow: Pick<Workflow, 'base'> | undefined,
+  flags: Partial<Pick<Graph, 'repo' | 'trust' | 'image'>> & { parallel?: number; base?: string }
+) => ({
+  repo: flags.repo ?? instance.repo ?? '',
+  trust: flags.trust ?? instance.trust ?? (instance.owner === undefined ? undefined : [instance.owner]),
+  image: flags.image ?? instance.image ?? graph.image,
+  parallel: flags.parallel ?? instance.limits?.parallel ?? graph.limits.parallel,
+  base: flags.base ?? workflow?.base ?? instance.base,
+});
 
 export const readConfiguredGraph = (
   dir: string,
