@@ -23,7 +23,7 @@ const makeMemoTracker = (as = 'memo') =>
       base: Effect.succeed('main'),
       issues: () => Effect.succeed(notes.map(toIssue)),
       issue: n => Effect.succeed({ ...toIssue(notes[n - 1]!), events: [] }),
-      since: () => Stream.empty,
+      readEvents: () => Stream.empty,
       searchIssues: () => Effect.succeed([]),
       findPost: () => Effect.succeed(undefined),
       apply: (n, proposal) =>

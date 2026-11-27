@@ -724,8 +724,8 @@ describe('githubTracker', () => {
     const events = await Effect.runPromise(
       Effect.flatMap(Tracker, tracker =>
         Effect.andThen(
-          Stream.runCollect(tracker.since('2026-10-16T00:00:00Z', [])),
-          Stream.runCollect(tracker.since('2026-10-16T00:00:00Z', []))
+          Stream.runCollect(tracker.readEvents('2026-10-16T00:00:00Z', [])),
+          Stream.runCollect(tracker.readEvents('2026-10-16T00:00:00Z', []))
         )
       ).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch }, token)), Effect.provide(logger))
     ).then(chunk => [...chunk]);
@@ -952,7 +952,7 @@ describe('githubTracker', () => {
     });
     const events = await Effect.runPromise(
       Effect.provide(
-        Effect.flatMap(Tracker, tracker => Stream.runCollect(tracker.since(cursor))),
+        Effect.flatMap(Tracker, tracker => Stream.runCollect(tracker.readEvents(cursor))),
         githubTracker(app, { fetch: f.fetch, trust: ['alice'] })
       )
     );
@@ -983,7 +983,7 @@ describe('githubTracker', () => {
     });
     const [one, events] = await run(
       f,
-      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(7), Stream.runCollect(tracker.since(cursor))]))
+      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(7), Stream.runCollect(tracker.readEvents(cursor))]))
     );
     const edited = ['comment-1', '2026-10-16T10:00:00Z', true, '2026-10-16T08:00:00Z', '2026-10-16T10:00:00Z'];
     const dated = (m: (typeof one.events)[number]) => [m.id, m.at, m.trusted, m.comment?.at, m.comment?.edited];
@@ -1159,7 +1159,7 @@ describe('githubTracker', () => {
     });
     const events = await run(
       f,
-      Effect.flatMap(Tracker, tracker => Stream.runCollect(tracker.since(cursor)))
+      Effect.flatMap(Tracker, tracker => Stream.runCollect(tracker.readEvents(cursor)))
     ).then(chunk => [...chunk]);
     expect(
       events.map(m => [m.issue, m.kind, m.actor, m.trusted, m.comment?.body ?? m.label ?? m.commit?.title])
@@ -1228,7 +1228,7 @@ describe('githubTracker', () => {
     });
     const read = await run(
       f,
-      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(8), Stream.runCollect(tracker.since(cursor))]))
+      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(8), Stream.runCollect(tracker.readEvents(cursor))]))
     );
     expect(read[0].events.map(m => [m.id, m.kind, m.bot, m.review ?? false, m.reviewer])).toEqual([
       ['comment-1', 'comment', false, false, undefined],
@@ -1269,7 +1269,7 @@ describe('githubTracker', () => {
     });
     const read = await run(
       f,
-      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(8), Stream.runCollect(tracker.since(cursor))]))
+      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(8), Stream.runCollect(tracker.readEvents(cursor))]))
     );
     const dated = (events: (typeof read)[0]['events']) => events.map(m => [m.id, m.at, m.comment?.at]);
     expect(dated(read[0].events)).toEqual([

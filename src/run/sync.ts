@@ -139,7 +139,7 @@ export const syncIssue = (
     const cursor = started === undefined ? '' : [started, ...waiting.map(p => p.at)].sort()[0]!;
     const issues = yield* tracker.issues({ state: 'open' });
     const latest = [
-      ...(yield* Stream.runCollect(tracker.since(cursor, findTriggerColumns(graph)))).map(m =>
+      ...(yield* Stream.runCollect(tracker.readEvents(cursor, findTriggerColumns(graph)))).map(m =>
         makeEventWithCall(graph, m)
       ),
       ...calls.map(c => makeCallEvent(c)),

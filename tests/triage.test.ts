@@ -902,9 +902,9 @@ describe('a pass', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        since: (cursor: string) =>
+        readEvents: (cursor: string) =>
           cursor
-            ? f.since(cursor)
+            ? f.readEvents(cursor)
             : Stream.concat(Stream.fromEffectDrain(Deferred.succeed(slowLook, undefined)), Stream.never),
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));

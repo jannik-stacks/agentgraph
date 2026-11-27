@@ -163,7 +163,7 @@ export const readTrackerEvents = (
   since: string
 ) =>
   Effect.runPromise(
-    Stream.runCollect(Stream.unwrap(Effect.map(Tracker, t => t.since(since, findTriggerColumns(graph))))).pipe(
+    Stream.runCollect(Stream.unwrap(Effect.map(Tracker, t => t.readEvents(since, findTriggerColumns(graph))))).pipe(
       Effect.provide(setup.layer(graph.trust)),
       Effect.provideService(ConfigProvider.ConfigProvider, config)
     )

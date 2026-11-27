@@ -768,7 +768,7 @@ export const githubTracker = (
       )
     );
 
-    const since: Tracker['Service']['since'] = (cursor, projects) =>
+    const readEvents: Tracker['Service']['readEvents'] = (cursor, projects) =>
       Stream.fromIterableEffect(
         Effect.gen(function* () {
           const self = yield* me;
@@ -1181,7 +1181,7 @@ export const githubTracker = (
       issues,
       searchIssues,
       issue,
-      since,
+      readEvents,
       apply,
       status: (number, to, names) => Effect.asVoid(act(number, makeStatusLabel(to, names))),
       writeStatusHeader: (number, header) =>

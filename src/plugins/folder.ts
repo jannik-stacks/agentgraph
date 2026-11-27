@@ -518,7 +518,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
         ),
         issues: filter => locked(async () => (await readIssues(dir)).filter(makeIssueFilter(filter)).map(shown)),
         issue: n => locked(async () => ({ ...shown(await must(n)), events: await readIssueEvents(n) })),
-        since: (cursor, columns) =>
+        readEvents: (cursor, columns) =>
           Stream.fromIterableEffect(
             locked(async () =>
               (await Promise.all(findIssueNumbers(dir).map(readIssueEvents)))

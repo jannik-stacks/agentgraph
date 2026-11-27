@@ -59,9 +59,9 @@ const setup = (sessions: number, holdSweep = false) => {
     Tracker,
     Effect.map(Tracker, t => ({
       ...t,
-      since: (cursor, columns) => {
+      readEvents: (cursor, columns) => {
         cursors.push(cursor);
-        return t.since(cursor, columns);
+        return t.readEvents(cursor, columns);
       },
       issues: filter =>
         Effect.suspend(() => {
@@ -108,7 +108,7 @@ const setup = (sessions: number, holdSweep = false) => {
   let cursor = '2026-10-16T00:00:00.000Z';
   const poll = async () => {
     const events = await Effect.runPromise(
-      Effect.flatMap(Tracker, t => Stream.runCollect(t.since(cursor))).pipe(Effect.provide(layer))
+      Effect.flatMap(Tracker, t => Stream.runCollect(t.readEvents(cursor))).pipe(Effect.provide(layer))
     );
     await Effect.runPromise(appendInboxEvents(where.data, events));
     cursor = pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;

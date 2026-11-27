@@ -45,8 +45,8 @@ const readIssueScan = (
           ).toISOString()
         : '');
     const columns = findTriggerColumns(graph);
-    const latest = yield* Effect.cached(poll?.latest ?? Stream.runCollect(tracker.since(cursor, columns)));
-    const history = cursor && !poll ? yield* Effect.cached(Stream.runCollect(tracker.since('', columns))) : latest;
+    const latest = yield* Effect.cached(poll?.latest ?? Stream.runCollect(tracker.readEvents(cursor, columns)));
+    const history = cursor && !poll ? yield* Effect.cached(Stream.runCollect(tracker.readEvents('', columns))) : latest;
     const deferred = new Set<number>();
     const look = (n: number, meta?: Run['meta']) =>
       syncIssue(
@@ -68,7 +68,8 @@ const readIssueScan = (
             filter.branch === undefined
               ? listing
               : tracker.issues(filter),
-          since: at => Stream.fromIterableEffect(at < cursor ? history : latest).pipe(Stream.filter(m => m.at > at)),
+          readEvents: at =>
+            Stream.fromIterableEffect(at < cursor ? history : latest).pipe(Stream.filter(m => m.at > at)),
           apply: (...args) =>
             Effect.tap(tracker.apply(...args), a =>
               a.ok && ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)

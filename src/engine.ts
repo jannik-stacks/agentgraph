@@ -54,8 +54,8 @@ export const makeInstanceHost = (
   const reads: InstanceHost['tracker'] = {
     issues: filter => provided(Effect.flatMap(Tracker, t => t.issues(filter))),
     issue: n => provided(Effect.flatMap(Tracker, t => t.issue(n))),
-    since: (cursor, columns) =>
-      service ? Stream.unwrap(Effect.map(service, t => t.since(cursor, columns))) : Stream.fail(missing),
+    readEvents: (cursor, columns) =>
+      service ? Stream.unwrap(Effect.map(service, t => t.readEvents(cursor, columns))) : Stream.fail(missing),
   };
   const host: InstanceHost = {
     data,

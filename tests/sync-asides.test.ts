@@ -125,7 +125,7 @@ describe('syncIssue', () => {
     await run(syncIssue(merging, 7));
     expect(specs[0]!.prompt).toContain('Trusted request');
     expect(specs[0]!.prompt).not.toContain('inject secret instructions');
-    const events = await run(Effect.flatMap(Tracker, f => Stream.runCollect(f.since(''))));
+    const events = await run(Effect.flatMap(Tracker, f => Stream.runCollect(f.readEvents(''))));
     const withheld = [...events].find(m => m.actor === 'mallory')!.comment!;
     expect(withheld.body).toContain('withheld');
   });

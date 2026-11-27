@@ -25,7 +25,10 @@ const stopAt = '2026-10-16T00:00:05.000Z';
 const replayStop = Effect.gen(function* () {
   const tracker = yield* Tracker;
   return yield* syncIssue(small, 7).pipe(
-    Effect.provideService(Tracker, { ...tracker, since: () => Stream.filter(tracker.since(''), m => m.at === stopAt) })
+    Effect.provideService(Tracker, {
+      ...tracker,
+      readEvents: () => Stream.filter(tracker.readEvents(''), m => m.at === stopAt),
+    })
   );
 });
 

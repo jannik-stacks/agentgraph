@@ -7,7 +7,7 @@ const findDayStart = (today: number, daysBack: number) => today - daysBack * 86_
 const formatDay = (time: number | string | Date) => new Date(time).toISOString().slice(0, 10);
 
 const readTrackerEvents = (tracker: InstanceHost['tracker'], cursor: string) =>
-  Stream.runCollect(tracker.since(cursor));
+  Stream.runCollect(tracker.readEvents(cursor));
 
 const trackerReads = new WeakMap<InstanceHost['tracker'], Map<string, ReturnType<typeof readTrackerEvents>>>();
 

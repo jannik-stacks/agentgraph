@@ -675,9 +675,9 @@ describe('scanIssuesAndRunningRuns', () => {
             listings++;
             return tracker.issues(filter);
           }),
-        since: (cursor, columns) => {
+        readEvents: (cursor, columns) => {
           cursors.push(cursor);
-          return tracker.since(cursor, columns);
+          return tracker.readEvents(cursor, columns);
         },
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));
