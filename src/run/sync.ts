@@ -251,16 +251,14 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
 
           const w = graph.workflows[run.workflow];
           const trace = yield* Stream.runCollect(store.read(run.id));
-          const received = findCallEvents(trace);
-          const tells = w ? received.filter(m => m.source === 'run') : [];
-          const pending = received
-            .filter(m => m.source === 'cli' && !events.some(e => e.source === 'cli' && e.id === m.id))
+          const received = findCallEvents(trace)
+            .filter(m => !events.some(e => e.source === m.source && e.id === m.id))
             .map(m => s.moveTo(m, run.issue));
           yield* writeReceivedEvents(run, events.filter(m => m.issue === run.issue).map(unmove), undefined, trace);
 
           const fresh =
             w && !young(run.issue)
-              ? [...events, ...pending, ...tells].filter(
+              ? [...events, ...received].filter(
                   m =>
                     m.issue === run.issue &&
                     m.at > at &&
@@ -268,17 +266,9 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
                     !used.has(m)
                 )
               : [];
-          const moves = w
-            ? yield* readHookMoves(
-                graph,
-                w,
-                run,
-                fresh.filter(m => !tells.includes(m)),
-                trace
-              )
-            : {};
+          const moves = w ? yield* readHookMoves(graph, w, run, fresh, trace) : {};
           const taken = (m: Event, lined: Event[] = []) => {
-            const o = w && pickEventOutcome(graph, w, run, { runs: s.runs, tells, ...moves }, m, lined);
+            const o = w && pickEventOutcome(graph, w, run, { runs: s.runs, ...moves }, m, lined);
             return o && (o.kind === 'stop' || run.status !== 'running') ? o : undefined;
           };
           const answers = fresh.filter(m => taken(m));
@@ -301,7 +291,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             outcome.kind !== 'answer' || !step || !isHumanWaitStep(step)
               ? undefined
               : yield* (
-                  pr?.pull && !(tells.includes(m) && step.back)
+                  pr?.pull && !(m.source === 'run' && step.back)
                     ? runAside(w, woken, makeRunGraph(graph, woken), outcome.text, pr.pull, pr.number, unmove(m))
                     : step.back
                       ? Effect.succeed({ run: woken, outcome: { kind: 'back', why: outcome.text } as const })
