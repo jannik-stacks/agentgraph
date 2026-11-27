@@ -57,8 +57,12 @@ export const PluginMetadata = JsonValue.check(
 );
 export type PluginMetadata = typeof PluginMetadata.Type;
 
-export const getRunOrigin = (meta: PluginMetadata | undefined) =>
-  meta?.engine === undefined ? undefined : Schema.decodeUnknownSync(EngineMetadata)(meta.engine).origin;
+export const getRunOrigin = (meta: PluginMetadata | undefined) => {
+  const origin = meta?.engine === undefined ? undefined : Schema.decodeUnknownSync(EngineMetadata)(meta.engine).origin;
+  if (origin === undefined) return;
+  const json = JSON.stringify(origin);
+  return Schema.decodeUnknownSync(Origin)(JSON.parse(json));
+};
 
 export const makeContinuedMeta = (
   before: PluginMetadata | undefined,
