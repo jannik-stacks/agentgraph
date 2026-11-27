@@ -18,7 +18,8 @@ export const sandboxPaths = {
   scratch: '/scratch',
   graph: '/graph',
   cache: '/cache',
-  news: '/news',
+  input: '/input',
+  output: '/output',
 };
 
 export const makeSandboxEnv = (c: SandboxCommand, home: string, more: Record<string, string> = {}) => ({

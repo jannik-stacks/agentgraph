@@ -292,7 +292,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     const small = makeTestGraph('graph', { types: { run: 'cat "$AGENTGRAPH_PROPOSALS"; exit 1' } });
     const step = small.workflows.issue!.steps.find(s => s.checks.includes('types'))!;
     const { run } = services(where, []);
@@ -304,7 +304,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [push, pull],
     };
     const { outcome } = await run(runStepChecks(step, left, small));
@@ -316,7 +316,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     const small = makeTestGraph('graph', { types: { each: 'true', run: 'exit 1' } });
     const step = small.workflows.issue!.steps.find(s => s.checks.includes('types'))!;
     const { run } = services(where, []);
@@ -328,7 +328,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
     };
     const { outcome } = await run(runStepChecks(step, left, small));
@@ -349,7 +349,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     const small = makeTestGraph('graph', {
       types: { each: 'seq -f %0200g 12', run: 'echo "bad $AGENTGRAPH_ITEM"; exit 1' },
     });
@@ -363,7 +363,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
     };
     const { outcome } = await run(runStepChecks(step, left, small));
@@ -376,7 +376,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     const small = makeTestGraph('kit', { claims: { each: 'seq -f %0200g 21', agent: 'claim-checker' } });
     const kit = { ...small, checks: { ...small.checks, claims: { ...small.checks.claims!, mode: 'block' as const } } };
     const step = { name: 'implement', does: { agent: 'claim-checker' }, checks: ['claims'], tries: 3 };
@@ -389,7 +389,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
     };
     const { outcome } = await run(runStepChecks(step, left, kit));
@@ -412,7 +412,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     const small = makeTestGraph('graph', {
       types: { each: 'echo at x.js:1 >&2; echo boom >&2; exit 1', run: 'exit 0' },
     });
@@ -426,7 +426,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
     };
     const { outcome } = await run(runStepChecks(step, left, small));
@@ -441,7 +441,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     const graphDir = join(where.root, 'graphdir');
     mkdirSync(join(graphDir, 'scripts'), { recursive: true });
     writeFileSync(join(graphDir, 'scripts', 'x.sh'), 'echo from graph\n');
@@ -459,7 +459,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
     };
     const { outcome } = await run(runStepChecks(step, left, small));
@@ -471,7 +471,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
     const base = makeTestGraph('graph');
@@ -527,7 +527,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
     };
     const { outcome } = await Effect.runPromise(runStepChecks(step, left, small).pipe(Effect.provide(layer)));
@@ -541,7 +541,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
     const seen = join(where.root, 'seen.md');
@@ -565,7 +565,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
       answers: [{ question: 'Keep the old regex?', answer: 'yes, the old regex stays' }],
     };
@@ -581,7 +581,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
     const kit = makeTestGraph('kit', {
@@ -601,7 +601,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
     };
     const layer = Layer.mergeAll(fileStore(where.data), hostSandbox(where.origin), judges);
@@ -619,7 +619,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
     const small = makeTestGraph('kit', { claims: { each: 'echo a; echo b', agent: 'claim-checker' } });
@@ -641,7 +641,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
     };
     const layer = Layer.mergeAll(fileStore(where.data), hostSandbox(where.origin), judges);
@@ -670,7 +670,7 @@ describe('runStepChecks', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
     const small = makeTestGraph('kit', { claims: { agent: 'claim-checker' } });
@@ -690,7 +690,7 @@ describe('runStepChecks', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
     };
     const layer = Layer.mergeAll(fileStore(where.data), hostSandbox(where.origin), judges);
@@ -720,7 +720,7 @@ describe('runStepChecks', () => {
       const where = world();
       const dir = join(where.root, 'work');
       mkdirSync(dir);
-      mkdirSync(join(where.root, 'news'));
+      mkdirSync(join(where.root, 'input'));
       git(dir, 'init', '-q');
       git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
       const base = makeTestGraph('graph');
@@ -760,7 +760,7 @@ describe('runStepChecks', () => {
         dir,
         base: 'HEAD',
         git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir },
-        news: join(where.root, 'news', 'news.md'),
+        input: join(where.root, 'input'),
         proposals: [],
       };
       const exit = await Effect.runPromiseExit(runStepChecks(step, left, graph).pipe(Effect.provide(layer)));

@@ -183,6 +183,8 @@ export type SandboxCommand = {
   dir: string;
   graph?: string;
   home?: string;
+  input?: string;
+  output?: string;
   readonly?: boolean;
   env: Record<string, string>;
   secrets?: Record<string, Redacted.Redacted>;
@@ -203,7 +205,7 @@ export type Checkout = {
   ready?: boolean;
   env?: Extract<Trace, { env: unknown }>['env'];
   git: { GIT_DIR: string; GIT_WORK_TREE: string; GIT_INDEX_FILE?: string };
-  news: string;
+  input: string;
   written?: () => Promise<number | undefined>;
   image?: { id: string; packages: Record<string, string> };
 };
@@ -231,6 +233,8 @@ export const SessionSpec = Schema.Struct({
   base: OptionalText,
   tools: Strings,
   read: Schema.optionalKey(Strings),
+  input: OptionalText,
+  output: OptionalText,
   agent: Schema.String,
   check: OptionalText,
   returns: Check.fields.returns,

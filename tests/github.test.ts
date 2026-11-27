@@ -1764,7 +1764,7 @@ describe('githubTracker', () => {
       git('add', '-A');
       git('commit', '-qm', 'base');
       const base = git('rev-parse', 'HEAD');
-      const work: Checkout = { dir, base, git: env, news: join(dir, 'news.md') };
+      const work: Checkout = { dir, base, git: env, input: dir };
       return { dir, git, base, work };
     };
     const blobSha = (base64: string) => {

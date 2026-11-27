@@ -32,7 +32,7 @@ const ending = (checks: Record<string, Partial<Check>>): Graph => ({
 const left = (where: ReturnType<typeof world>) => {
   const dir = join(where.root, 'work');
   mkdirSync(dir);
-  mkdirSync(join(where.root, 'news'));
+  mkdirSync(join(where.root, 'input'));
   return {
     run: 'run-7',
     issue: 7,
@@ -41,7 +41,7 @@ const left = (where: ReturnType<typeof world>) => {
     dir,
     base: 'HEAD',
     git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
-    news: join(where.root, 'news', 'news.md'),
+    input: join(where.root, 'input'),
     proposals: [],
   };
 };
@@ -297,7 +297,7 @@ describe('a judge', () => {
     });
   });
 
-  it('reads this run trace, written beside the news file', async () => {
+  it('reads this run trace, written in the checkout input', async () => {
     const where = world();
     const traced = ending({
       lines: measure('wc -l < $AGENTGRAPH_RUN_TRACE'),

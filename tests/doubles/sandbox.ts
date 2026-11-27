@@ -12,20 +12,25 @@ import { type Checkout, type SandboxCommand, type CommandExit } from '../../src/
 
 const git = promisify(execFile);
 
-const newsDirs = new Map<string, string>();
+const inputDirs = new Map<string, string>();
 
-const placeNews = (command: SandboxCommand, text: string) =>
-  text.replace(/(?<![\w./-])\/news(?=\/)/g, newsDirs.get(command.dir) ?? join(dirname(command.dir), 'news'));
+const placeSandboxPaths = (command: SandboxCommand, text: string) =>
+  text
+    .replace(
+      /(?<![\w./-])\/input(?=\/)/g,
+      command.input ?? inputDirs.get(command.dir) ?? join(dirname(command.dir), 'input')
+    )
+    .replace(/(?<![\w./-])\/output(?=\/)/g, command.output ?? '/output');
 
 const spawned = (command: SandboxCommand) =>
   spawn(
     command.cmd,
-    command.args.map(arg => placeNews(command, arg)),
+    command.args.map(arg => placeSandboxPaths(command, arg)),
     {
       cwd: command.dir,
       env: {
         ...process.env,
-        ...Object.fromEntries(Object.entries(command.env).map(([k, v]) => [k, placeNews(command, v)])),
+        ...Object.fromEntries(Object.entries(command.env).map(([k, v]) => [k, placeSandboxPaths(command, v)])),
         ...(command.graph !== undefined && { AGENTGRAPH_DIR: command.graph }),
         ...(command.home !== undefined && { HOME: command.home }),
         ...Object.fromEntries(Object.entries(command.secrets ?? {}).map(([k, v]) => [k, Redacted.value(v)])),
@@ -63,23 +68,23 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
       if (ref === undefined)
         return Effect.acquireRelease(
           Effect.promise(async () => {
-            const [dir, news] = await Promise.all(
-              ['agentgraph-work-', 'agentgraph-news-'].map(p => mkdtemp(join(tmpdir(), p)))
+            const [dir, input] = await Promise.all(
+              ['agentgraph-work-', 'agentgraph-input-'].map(p => mkdtemp(join(tmpdir(), p)))
             );
-            newsDirs.set(dir!, news!);
+            inputDirs.set(dir!, input!);
             return {
               dir: dir!,
               base: '',
               git: { GIT_DIR: join(dir!, '.git'), GIT_WORK_TREE: dir! },
-              news: join(news!, 'news.md'),
+              input: input!,
             };
           }),
-          work => Effect.promise(() => Promise.all([work.dir, dirname(work.news)].map(p => rm(p, { recursive: true }))))
+          work => Effect.promise(() => Promise.all([work.dir, work.input].map(p => rm(p, { recursive: true }))))
         );
       let checked: Checkout | undefined;
       const work = async () => {
         const dir = await mkdtemp(join(tmpdir(), 'agentgraph-work-'));
-        const news = await mkdtemp(join(tmpdir(), 'agentgraph-news-'));
+        const input = await mkdtemp(join(tmpdir(), 'agentgraph-input-'));
         const run = (...args: string[]) => git('git', args, { cwd: dir }).then(r => r.stdout.trim());
         const kept = keep && (await resolveCommits(repo, [keep]))[0] ? keep : '';
         const fetched = [
@@ -98,14 +103,14 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
         const fork = from === base ? base : await run('merge-base', from, base).catch(() => from);
         await run('checkout', '-q', ...(branch ? ['-B', branch] : ['--detach']), from);
         if (kept) await run('read-tree', '-u', '--reset', kept);
-        return { dir, base: fork, run, from, kept: keptCommit, news };
+        return { dir, base: fork, run, from, kept: keptCommit, input };
       };
       return Effect.acquireRelease(
         Effect.tryPromise({
           try: work,
           catch: e => new SandboxError({ reason: 'infra', detail: `checkout ${ref}: ${(e as Error).message}` }),
         }),
-        ({ dir, run, from, kept, news }) =>
+        ({ dir, run, from, kept, input }) =>
           Effect.tryPromise(async () => {
             const parents = [
               '-p',
@@ -140,20 +145,20 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
             Effect.mapError(e => new Error(`unsaved checkout preserved at ${dir}: ${String(e)}`, { cause: e })),
             Effect.orDie,
             Effect.andThen(
-              Effect.promise(() => Promise.all([dir, news].map(p => rm(p, { recursive: true, force: true }))))
+              Effect.promise(() => Promise.all([dir, input].map(p => rm(p, { recursive: true, force: true }))))
             )
           )
       ).pipe(
         Effect.map(
-          ({ dir, base, from, kept, news }) =>
-            newsDirs.set(dir, news) &&
+          ({ dir, base, from, kept, input }) =>
+            inputDirs.set(dir, input) &&
             (checked = {
               dir,
               base,
               ...(from !== base && { head: from }),
               ...(kept && { saved: kept }),
               git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir },
-              news: join(news, 'news.md'),
+              input,
             })
         )
       );

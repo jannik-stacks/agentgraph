@@ -21,7 +21,7 @@ const findPeakSessions = async (sessions: number) => {
   dirs.push(root);
   const work = join(root, 'work');
   mkdirSync(work);
-  mkdirSync(join(root, 'news'));
+  mkdirSync(join(root, 'input'));
   git(work, 'init', '-q');
   git(work, 'commit', '-q', '--allow-empty', '-m', 'base');
   const graph = makeTestGraph('graph', { review: { agent: 'reviewer', each: 'seq 10' } });
@@ -57,7 +57,7 @@ const findPeakSessions = async (sessions: number) => {
     dir: work,
     base: 'HEAD',
     git: { GIT_DIR: join(work, '.git'), GIT_WORK_TREE: work },
-    news: join(root, 'news', 'news.md'),
+    input: join(root, 'input'),
     proposals: [],
   });
   await Effect.runPromise(
@@ -84,7 +84,7 @@ describe('a judge in the same session', () => {
     dirs.push(root);
     const work = join(root, 'work');
     mkdirSync(work);
-    mkdirSync(join(root, 'news'));
+    mkdirSync(join(root, 'input'));
     git(work, 'init', '-q');
     git(work, 'commit', '-q', '--allow-empty', '-m', 'base');
     const graph = makeTestGraph('graph', { review: { agent: 'reviewer', each: 'seq 3' } });
@@ -107,7 +107,7 @@ describe('a judge in the same session', () => {
       dir: work,
       base: 'HEAD',
       git: { GIT_DIR: join(work, '.git'), GIT_WORK_TREE: work },
-      news: join(root, 'news', 'news.md'),
+      input: join(root, 'input'),
       proposals: [],
     };
     const first = await Effect.runPromise(runStepChecks(step, left, small).pipe(Effect.provide(layer)));

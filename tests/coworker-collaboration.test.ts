@@ -8,7 +8,6 @@ import { syncIssue } from '../src/run/sync.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import type { Event } from '../src/event.ts';
-import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
@@ -52,7 +51,7 @@ describe('coworker', () => {
     expect(specs[0]!.prompt).toContain('#8 @ana: mind the edge case');
     expect(specs[0]!.prompt).toContain('#8 check test: failure');
     expect(specs[0]!.prompt).toContain('holds what is new');
-    expect(specs[0]!.read).toEqual([expect.any(String)]);
+    expect(specs[0]!.read).toEqual([expect.any(String), '/output']);
     expect(specs[0]!.prompt).toContain(specs[0]!.read![0]!);
   });
 
@@ -88,8 +87,8 @@ describe('coworker', () => {
     const where = world();
     const { specs, run, asked } = await parked(where, [[start('a'), reply({ kind: 'comment', body: 'ok' })]]);
     await run(driveStored(flow, transition(flow, asked, { kind: 'answer', text: 'hello' }), small));
-    expect(specs[1]!.prompt).toContain('/news/news.md holds what is new');
-    expect(specs[1]!.read).toEqual(['/news']);
+    expect(specs[1]!.prompt).toContain('/input/news.md holds what is new');
+    expect(specs[1]!.read).toEqual(['/input', '/output']);
   });
 
   it('resumes with only the feedback when nothing is new, and names a moved base and a flipped check', async () => {
@@ -128,8 +127,9 @@ describe('coworker', () => {
       open: (spec: SessionSpec) =>
         Stream.fromEffect(
           Effect.gen(function* () {
-            expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/news/news.md');
-            expect(spec.read).toEqual(['/news']);
+            expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/input/news.md');
+            expect(spec.read).toEqual(['/input', '/output']);
+            file = join(spec.input!, 'news.md');
             expect(file.startsWith(spec.dir)).toBe(false);
             mkdirSync(join(spec.dir, '.agentgraph'));
             symlinkSync(target, join(spec.dir, '.agentgraph', 'news.md'));
@@ -150,14 +150,7 @@ describe('coworker', () => {
     const layer = Layer.mergeAll(
       folderTracker(where.tracker),
       fileStore(where.data),
-      Layer.effect(
-        Sandbox,
-        Effect.map(Sandbox, s => ({
-          ...s,
-          checkout: (...args: Parameters<typeof s.checkout>) =>
-            s.checkout(...args).pipe(Effect.tap(work => Effect.sync(() => (file = work.news)))),
-        }))
-      ).pipe(Layer.provide(hostSandbox(where.origin))),
+      hostSandbox(where.origin),
       session
     );
     const agents = Object.fromEntries(Object.entries(small.agents).map(([k, a]) => [k, { ...a, tools: ['read'] }]));

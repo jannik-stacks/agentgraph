@@ -328,7 +328,7 @@ describe('folderTracker push', () => {
       dir: work,
       base: git(work, 'rev-parse', 'HEAD'),
       git: { GIT_DIR: mirror, GIT_WORK_TREE: work },
-      news: '',
+      input: '',
     };
     const push = () =>
       Effect.runPromise(

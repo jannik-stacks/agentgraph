@@ -317,11 +317,12 @@ export const runAside = (
             ? { issue: m.issue, comment: m.comment.id, ...(m.comment.path !== undefined && { review: true as const }) }
             : {},
         fresh: ask(true),
+        from: work.input,
       }
     );
     if (r.ended !== 'stop')
       return yield* new SessionStop({ reason: 'provider', detail: `aside ended ${r.ended} (exit ${r.exit ?? 0})` });
-    const { proposals, problems } = parseProposals(r.final, true);
+    const { proposals, problems } = parseProposals(r.final, true, r.output);
     const ungranted = findUngranted(to, graph, proposals, true);
     if (ungranted.length > 0) return yield* new SessionStop({ reason: 'provider', detail: ungranted.join('\n') });
     const back = proposals.find(p => p.kind === 'back');

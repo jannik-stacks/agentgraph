@@ -143,7 +143,7 @@ describe('remote sandbox', () => {
     expect(exit).toEqual(Exit.succeed(['one', 'two', 'three', { code: 3 }]));
   });
 
-  it('brings the session home, the graph and the news to the box, on the network of its graph', async () => {
+  it('brings the session home, the graph and the input to the box, on the network of its graph', async () => {
     const graph = tmp('graph');
     writeFileSync(join(graph, 'rules.md'), 'rules\n');
     writeFileSync(join(graph, '..odd'), 'odd\n');
@@ -154,7 +154,7 @@ describe('remote sandbox', () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
         const work = yield* s.checkout('main', undefined, undefined, { network: 'models' });
-        writeFileSync(work.news, 'news\n');
+        writeFileSync(join(work.input, 'news.md'), 'news\n');
         return yield* s.exec(
           sh(
             work.dir,
@@ -162,7 +162,7 @@ describe('remote sandbox', () => {
             {
               home,
               graph,
-              env: { NEWS: work.news },
+              env: { NEWS: '/input/news.md' },
               network: 'proxy',
             }
           )
