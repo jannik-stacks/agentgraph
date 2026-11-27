@@ -19,11 +19,11 @@ import {
 import { removeStaleCaches, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '../src/disk.ts';
 import { getMean, getRounded } from '../src/stats.ts';
 import { getRunOrigin } from '../src/meta.ts';
+import { isRunDone } from '../src/workflow.ts';
 import type * as MainModule from '../src/main.ts';
 import { writeComment, writeIssueFile } from '../src/plugins/folder.ts';
 import { addGraphArgs } from '../src/git.ts';
 import { ConfigProvider, Effect } from 'effect';
-import { makeEngineHost, type Submission } from '../src/engine.ts';
 import { appendJsonlRows, getRecordPath, readChecksSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { parseLabelPatch, parseLabels } from '../src/labels.ts';
 import { parseNamePairs } from '../src/harnesses.ts';
@@ -55,7 +55,9 @@ import {
   readLatestRunChecks,
   readRunChange,
   readSlotRun,
+  makeEngineHost,
   referenceArms,
+  type Submission,
 } from '../bench/runs.ts';
 import { formatReason, type CheckEntry, type CheckResult } from '../src/types.ts';
 
@@ -467,7 +469,7 @@ const makeArmRunLabels = (set: string, input: BenchInput) => {
 };
 
 const submitBenchRun = (set: string, input: BenchInput, submission: Submission) =>
-  makeEngineHost('bench', [{ name: basename(set), data: join(set, 'data') }], true).submit(
+  makeEngineHost([{ name: basename(set), data: join(set, 'data') }], true).submit(
     basename(set),
     {
       job: basename(set),
@@ -584,7 +586,7 @@ const engineArm = async (c: Case & Commands, arm: string, at: string, repo: stri
     const [run] = await submitBenchRun(set, input, { graph, issue, setup });
     status = run?.status;
     reason = run && formatReason(run);
-    if (!run || run.status === 'done' || run.status === 'stopped') break;
+    if (!run || isRunDone(run)) break;
     if (run.status !== 'waiting') continue;
     if (!reason || answers) break;
     await writeComment(dir, 'maintainer', issue, answer);

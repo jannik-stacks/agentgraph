@@ -141,10 +141,8 @@ export const tool = <A, I, S = undefined>(definition: {
     description: definition.description,
     inputSchema: jsonSchema<A>(advertised as JSONSchema7, {
       validate: async value => {
-        const decoded = await Effect.runPromise(
-          Effect.result(Schema.decodeUnknownEffect(definition.inputSchema, { onExcessProperty: 'error' })(value))
-        );
-        return decoded._tag === 'Success'
+        const decoded = Schema.decodeUnknownResult(definition.inputSchema, { onExcessProperty: 'error' })(value);
+        return Result.isSuccess(decoded)
           ? { success: true, value: decoded.success }
           : { success: false, error: new Error(String(decoded.failure)) };
       },
@@ -181,41 +179,30 @@ export const makePlugin = <
       : { settingsSchema: Schema.Codec<S, unknown> })
 ) => ({ ...definition, tools: definition.tools ?? {} });
 
+const Fn = <F>() => Schema.declare((value): value is F => typeof value === 'function');
+const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> => Schema.isSchema(value));
+
 const StudioPage = Schema.Struct({
   title: Schema.Trimmed.check(Schema.isNonEmpty()),
   page: Schema.URL.check(Schema.makeFilter(url => url.protocol === 'file:' && url.pathname.endsWith('.tsx'))),
-  dataSchema: Schema.declare((value): value is Schema.Codec<unknown, unknown> => Schema.isSchema(value)),
-  read: Schema.declare(
-    (value): value is (settings: unknown, hosts: unknown) => Effect.Effect<unknown, unknown> =>
-      typeof value === 'function'
-  ),
-  watch: Schema.optional(
-    Schema.declare(
-      (value): value is (settings: unknown, hosts: unknown) => readonly string[] => typeof value === 'function'
-    )
-  ),
+  dataSchema: Codec,
+  read: Fn<(settings: unknown, hosts: unknown) => Effect.Effect<unknown, unknown>>(),
+  watch: Schema.optional(Fn<(settings: unknown, hosts: unknown) => readonly string[]>()),
 });
 
 const PluginFile = Schema.Struct({
   name: Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]*$/)),
-  settingsSchema: Schema.optional(
-    Schema.declare((value): value is Schema.Codec<unknown, unknown> => Schema.isSchema(value))
-  ),
+  settingsSchema: Schema.optional(Codec),
   studio: Schema.optional(StudioPage),
-  tracker: Schema.optional(Schema.declare((value): value is TrackerMember => typeof value === 'function')),
+  tracker: Schema.optional(Fn<TrackerMember>()),
   env: Schema.optional(Schema.Array(Schema.String)),
-  syntax: Schema.optional(
-    Schema.Struct({
-      match: Schema.declare((value): value is Syntax['match'] => typeof value === 'function'),
-      format: Schema.declare((value): value is Syntax['format'] => typeof value === 'function'),
-    })
-  ),
-  runner: Schema.optional(Schema.declare((value): value is RunnerMember<unknown> => typeof value === 'function')),
-  auth: Schema.optional(Schema.declare((value): value is AuthMember<unknown> => typeof value === 'function')),
+  syntax: Schema.optional(Schema.Struct({ match: Fn<Syntax['match']>(), format: Fn<Syntax['format']>() })),
+  runner: Schema.optional(Fn<RunnerMember<unknown>>()),
+  auth: Schema.optional(Fn<AuthMember<unknown>>()),
   on: Schema.optional(
     Schema.Struct({
-      status: Schema.optional(Schema.declare((value): value is StatusHook<unknown> => typeof value === 'function')),
-      event: Schema.optional(Schema.declare((value): value is EventHook<unknown> => typeof value === 'function')),
+      status: Schema.optional(Fn<StatusHook<unknown>>()),
+      event: Schema.optional(Fn<EventHook<unknown>>()),
     })
   ),
   tools: Schema.Record(
@@ -246,7 +233,7 @@ export const readPlugins = async (
     origin?: 'host' | 'repo';
   } = {}
 ) => {
-  const plugins = new Map<string, string>();
+  const files: Record<string, string> = {};
   const origins: Record<string, 'shipped' | typeof origin> = {};
   const tools: Record<string, { tool: Tool; settings: unknown; plugin: string }> = {};
   const hooks: ({ plugin: string; settings: unknown } & NonNullable<typeof PluginFile.Type.on>)[] = [];
@@ -260,8 +247,9 @@ export const readPlugins = async (
     read: (hosts: InstanceHosts) => ReturnType<(typeof StudioPage.Type)['read']>;
     watch: (hosts: InstanceHosts) => readonly string[];
   })[] = [];
-  const builtin = 'the built-in plugins';
-  const sources: { file: string; definition: unknown }[] = builtins.map(definition => ({ file: builtin, definition }));
+  const sources: { file: string; definition: unknown; origin: 'shipped' | typeof origin }[] = builtins.map(
+    definition => ({ file: 'the built-in plugins', definition, origin: 'shipped' })
+  );
   if (dir !== undefined) {
     const root = await realpath(dir);
     const files = ((await readdir(join(dir, 'plugins')).catch(readOrUndefined)) ?? [])
@@ -276,15 +264,15 @@ export const readPlugins = async (
       const source = await import(`${pathToFileURL(actual).href}?sha=${hash}`).catch(error => {
         throw new Error(`plugins/${file}: ${(error as Error).message}`, { cause: error });
       });
-      sources.push({ file: `plugins/${file}`, definition: source.default });
+      sources.push({ file: `plugins/${file}`, definition: source.default, origin });
     }
   }
-  for (const { file, definition } of sources) {
+  for (const { file, definition, origin: from } of sources) {
     const decodedPlugin = Schema.decodeUnknownResult(PluginFile, { onExcessProperty: 'error' })(definition);
     if (Result.isFailure(decodedPlugin)) throw new Error(`${file}: ${decodedPlugin.failure.message}`);
     const plugin = decodedPlugin.success;
-    const previous = plugins.get(plugin.name);
-    if (previous) throw new Error(`${file}: plugin ${plugin.name} already defined in ${previous}`);
+    if (Object.hasOwn(files, plugin.name))
+      throw new Error(`${file}: plugin ${plugin.name} already defined in ${files[plugin.name]}`);
     const configured = Object.hasOwn(settings, plugin.name) ? settings[plugin.name] : undefined;
     if (!plugin.settingsSchema && configured !== undefined)
       throw new Error(`plugins.${plugin.name}: plugin has no settingsSchema`);
@@ -304,7 +292,7 @@ export const readPlugins = async (
     const names = Object.keys(plugin.tools);
     if (!names.length && !plugin.on?.status && !plugin.on?.event && !members.some(member => plugin[member]))
       throw new Error(`${file}: plugin has none of tools, hooks, ${members.join(', ')}`);
-    const { tracker, env = [] } = plugin;
+    const { tracker, env = [], runner, auth } = plugin;
     if (tracker)
       trackers[plugin.name] = host =>
         tracker({
@@ -312,9 +300,7 @@ export const readPlugins = async (
           env: Object.fromEntries(env.flatMap(name => (host.env[name] ? [[name, host.env[name]]] : []))),
         });
     if (plugin.syntax) syntaxes.push(plugin.syntax);
-    const { runner } = plugin;
     if (runner) runners[plugin.name] = host => runner(host, decoded);
-    const { auth } = plugin;
     if (auth) auths[plugin.name] = host => auth(host, decoded);
     if (plugin.on) hooks.push({ plugin: plugin.name, settings: decoded, ...plugin.on });
     if (plugin.studio) {
@@ -324,7 +310,7 @@ export const readPlugins = async (
         throw new Error(`${file}: studio page needs a TSX file`);
       pages.push({
         name: plugin.name,
-        builtin: file === builtin,
+        builtin: from === 'shipped',
         title,
         dataSchema,
         page: pathToFileURL(actual),
@@ -337,14 +323,13 @@ export const readPlugins = async (
         },
       });
     }
-    plugins.set(plugin.name, `${file}`);
-    origins[plugin.name] = file === builtin ? 'shipped' : origin;
+    files[plugin.name] = file;
+    origins[plugin.name] = from;
     for (const name of names) {
       if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(name)) throw new Error(`${file}: invalid tool name ${name}`);
       if (isReserved(name)) throw new Error(`${file}: tool ${name} is a harness built-in`);
-      const previous = tools[name];
-      if (previous && Object.hasOwn(tools, name))
-        throw new Error(`${file}: tool ${name} already defined in ${plugins.get(previous.plugin)}`);
+      if (Object.hasOwn(tools, name))
+        throw new Error(`${file}: tool ${name} already defined in ${files[tools[name]!.plugin]}`);
       const definition = plugin.tools[name]!;
       const schema = asSchema(definition.inputSchema);
       if ((await schema.jsonSchema).type !== 'object' || !schema.validate)
@@ -353,11 +338,11 @@ export const readPlugins = async (
     }
   }
   for (const name of Object.keys(settings)) {
-    if (!plugins.has(name)) throw new Error(`plugins.${name}: unknown plugin`);
+    if (!Object.hasOwn(files, name)) throw new Error(`plugins.${name}: unknown plugin`);
   }
   const order = Object.keys(settings);
   const rank = (hook: (typeof hooks)[number]) =>
     order.includes(hook.plugin) ? order.indexOf(hook.plugin) : order.length;
   hooks.sort((a, b) => rank(a) - rank(b));
-  return { tools, pages, hooks, trackers, syntaxes, runners, auths, origins, names: [...plugins.keys()] };
+  return { tools, pages, hooks, trackers, syntaxes, runners, auths, origins };
 };

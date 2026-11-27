@@ -160,6 +160,9 @@ export const Verdict = Schema.Struct({
 export const RunRecord = Schema.Struct({ ...RunFields, issue: Schema.optionalKey(PositiveInt) });
 export type RunRecord = Types.Mutable<typeof RunRecord.Type>;
 
+export const isOnIssue = <R extends Pick<RunRecord, 'issue'>>(run: R): run is R & Pick<Run, 'issue'> =>
+  run.issue !== undefined;
+
 export const CommandLimits = Schema.Struct({
   memory: Schema.optionalKey(
     Schema.String.check(

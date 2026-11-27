@@ -26,7 +26,7 @@ steps:
 
 A `run` step passes on exit 0. Fenced proposals need [`returns` grants](proposals.md#kinds). An ungranted kind fails the try without applying proposals.
 
-Conditional `run` proposals start children; parents wait, then repeat the step. See [trace access](checks.md#reading-traces). <!-- code: src/graph.ts#getStepReturns --> <!-- code: src/run/attempt.ts#runAttempt src/workflow.ts#compileWorkflow -->
+Conditional `run` proposals start children; parents wait, then repeat the step. See [trace access](checks.md#reading-traces). <!-- code: src/workflow.ts#getStepReturns --> <!-- code: src/run/attempt.ts#runAttempt src/workflow.ts#compileWorkflow -->
 
 ## What starts a run
 
@@ -80,7 +80,7 @@ Missing access is reported; other triggers work. See [credentials](github.md#pro
 
 ## Trust and scope
 
-[Instance trust](local.md#named-instances-and-settings) covers owners, members and collaborators, or the logins a `trust` list names; every actor also needs write access. Graphs reject `trust`. Text from anyone not trusted is withheld; invalid graphs trust nobody. <!-- code: src/plugins/github.ts#githubTracker src/settings.ts#getSettings src/harnesses.ts#readOverrides src/settings.ts#InstanceFile src/folder.ts#GraphSettings -->
+[Instance trust](local.md#named-instances-and-settings) covers owners, members and collaborators, or the logins a `trust` list names; every actor also needs write access. Graphs reject `trust`. Text from anyone not trusted is withheld; invalid graphs trust nobody. <!-- code: src/plugins/github.ts#githubTracker src/harnesses.ts#getSettings src/harnesses.ts#readOverrides src/settings.ts#InstanceFile src/folder.ts#GraphSettings -->
 
 Bots start nothing except engine-filed `XL` parts restarting triage. `milestone` scopes new runs. See [label restrictions](proposals.md#kinds). <!-- code: src/run/check.ts#runStepChecks src/run/events.ts#isInScope -->
 

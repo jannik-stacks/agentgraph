@@ -1,4 +1,5 @@
-import { getSettings } from './settings.ts';
+import type { InstanceFile } from './settings.ts';
+import type { Workflow } from './workflow.ts';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { cp, lstat, mkdir, open as openFile, rm, symlink } from 'node:fs/promises';
@@ -48,10 +49,12 @@ export type Provider = {
 export type HarnessSettings = { harnesses: Harness[]; providers?: Provider[]; harness?: string; provider?: string };
 
 export const readHarnessSettings = Effect.gen(function* () {
-  const file = yield* Effect.orDie(Config.String('AGENTGRAPH_CONFIG').pipe(Config.withDefault('')));
+  const [file, harness, named] = yield* Effect.orDie(
+    Config.all(
+      ['CONFIG', 'HARNESS', 'PROVIDER'].map(name => Config.String(`AGENTGRAPH_${name}`).pipe(Config.withDefault('')))
+    )
+  );
   const path = file ? resolve(file) : 'agentgraph.config.ts';
-  const harness = yield* Effect.orDie(Config.String('AGENTGRAPH_HARNESS').pipe(Config.withDefault('')));
-  const named = yield* Effect.orDie(Config.String('AGENTGRAPH_PROVIDER').pipe(Config.withDefault('')));
   return yield* Effect.tryPromise({
     try: async () => {
       const settings: HarnessSettings | undefined = (
@@ -59,11 +62,13 @@ export const readHarnessSettings = Effect.gen(function* () {
       ).default;
       if (!Array.isArray(settings?.harnesses)) throw new Error('has no default export with a harnesses list');
       const names = settings.harnesses.map(h => h.name);
-      const twice = names.find((name, i) => names.indexOf(name) !== i);
-      if (twice) throw new Error(`lists the harness ${twice} twice`);
-      const providers = settings.providers?.map(p => p.name) ?? [];
-      const duplicate = providers.find((name, i) => providers.indexOf(name) !== i);
-      if (duplicate) throw new Error(`lists the provider ${duplicate} twice`);
+      for (const [kind, listed] of [
+        ['harness', names],
+        ['provider', settings.providers?.map(p => p.name) ?? []],
+      ] as const) {
+        const twice = listed.find((name, i) => listed.indexOf(name) !== i);
+        if (twice) throw new Error(`lists the ${kind} ${twice} twice`);
+      }
       const chosenHarness = harness || settings.harness;
       const chosenProvider = named || settings.provider;
       if (chosenHarness && !names.includes(chosenHarness)) throw new Error(`has no harness ${chosenHarness}`);
@@ -98,6 +103,19 @@ export const readOverrides = Config.all({
     ...(Option.isSome(env.image) && { image: env.image.value }),
   }))
 );
+
+export const getSettings = (
+  graph: Pick<Graph, 'image' | 'limits'>,
+  instance: Partial<typeof InstanceFile.Type>,
+  workflow: Pick<Workflow, 'base'> | undefined,
+  flags: Partial<Pick<Graph, 'repo' | 'trust' | 'image'>> & { parallel?: number; base?: string }
+) => ({
+  repo: flags.repo ?? instance.repo ?? '',
+  trust: flags.trust ?? instance.trust ?? (instance.owner === undefined ? undefined : [instance.owner]),
+  image: flags.image ?? instance.image ?? graph.image,
+  parallel: flags.parallel ?? instance.limits?.parallel ?? graph.limits.parallel,
+  base: flags.base ?? workflow?.base ?? instance.base,
+});
 
 export const readConfiguredGraph = (
   dir: string,

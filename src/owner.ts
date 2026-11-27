@@ -1,5 +1,5 @@
 import { getSha } from './hash.ts';
-import { readOrUndefined } from './read.ts';
+import { readOrUndefined, readSyncOrUndefined } from './read.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { link, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -42,22 +42,15 @@ export const isOwnerRunning = (label: string, writtenAt = Date.now()) => {
   if (owner === ownerId) return true;
   const running = writtenAt > bootedAt() - 60_000 && Number(pid) > 0 && isPidRunning(Number(pid));
   if (host === hostname()) return running;
-  try {
-    if (owner && Date.now() - statSync(join(heartbeats(), owner)).mtimeMs < 120_000) return true;
-  } catch (e) {
-    readOrUndefined(e);
-  }
-  return running;
+  const beat = owner ? readSyncOrUndefined(() => statSync(join(heartbeats(), owner)).mtimeMs) : undefined;
+  return (beat !== undefined && Date.now() - beat < 120_000) || running;
 };
 
-export const isLockedByOtherProcess = (path: string) => {
-  try {
+export const isLockedByOtherProcess = (path: string) =>
+  readSyncOrUndefined(() => {
     const pid = readFileSync(`${path}.lock`, 'utf8').trim();
     return Number(pid) !== process.pid && isOwnerRunning(pid, statSync(`${path}.lock`).mtimeMs);
-  } catch (e) {
-    return readOrUndefined(e) ?? false;
-  }
-};
+  }) ?? false;
 
 const release = (path: string, holder: string) => async () => {
   if ((await readFile(path, 'utf8').catch(readOrUndefined)) === holder) await rm(path, { force: true });
@@ -129,13 +122,7 @@ export const waitForLock = async (name: string, dir = join(readStateDir(), 'lock
 /** @internal */
 export const findLoopLock = (checkout: string) => join(readStateDir(), 'loops', `${getSha(checkout, 16)}.lock`);
 
-const readTextSync = (path: string) => {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch (e) {
-    return readOrUndefined(e);
-  }
-};
+const readTextSync = (path: string) => readSyncOrUndefined(() => readFileSync(path, 'utf8'));
 
 export const readLoopHolder = (checkout: string) => {
   const path = findLoopLock(checkout);

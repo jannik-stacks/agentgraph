@@ -15,7 +15,7 @@ The driver runs each case, arm, point and repeat, then scores it. `--cases` narr
 
 Each attempt has its own graph and tracker under `attempts/<n>/`; runs share `<set>/data/`. Sessions cannot read another attempt's tracker or the references. Graph changes and labels create separate slots; engine and harness upgrades require a label to rerun existing slots. The driver reports version differences without rerunning them.
 
-The `human` and `base` references are imported runs of the merged change and no change. Scorers append `bench/*` check results without tracker writes. Run labels describe the case, arm, model, repeat and attempt; version labels come from the run record. <!-- code: bin/bench.ts#whyPointUnready bench/runs.ts#isBenchRunDone --> <!-- code: bench/start-runs.ts#formatStaleSlots --> <!-- code: bench/runs.ts#getBenchSlot bench/runs.ts#makeBenchAttempt bench/runs.ts#readBenchSlots bin/bench.ts#runArm bin/bench.ts#writeAttemptImport src/engine.ts#makeEngineHost -->
+The `human` and `base` references are imported runs of the merged change and no change. Scorers append `bench/*` check results without tracker writes. Run labels describe the case, arm, model, repeat and attempt; version labels come from the run record. <!-- code: bin/bench.ts#whyPointUnready bench/runs.ts#isBenchRunDone --> <!-- code: bench/start-runs.ts#formatStaleSlots --> <!-- code: bench/runs.ts#getBenchSlot bench/runs.ts#makeBenchAttempt bench/runs.ts#readBenchSlots bin/bench.ts#runArm bin/bench.ts#writeAttemptImport bench/runs.ts#makeEngineHost -->
 
 ## Cases
 

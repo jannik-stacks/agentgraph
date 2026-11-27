@@ -131,7 +131,7 @@ See [dashboard widgets](../examples/dashboard/README.md). [Results](checks.md#th
 
 ## Engine access
 
-`makeEngineHost(plugin, configs)` lists allowed stores, reads runs with labels and latest checks, and submits started or imported runs. Submission validates labels and records the plugin's name in the origin.
-<!-- code: src/engine.ts#EngineHost src/engine.ts#Submission src/engine.ts#makeEngineHost -->
+`makeEngineHost(configs)` in `bench/runs.ts` lists allowed stores, reads runs with labels and latest checks, and submits started or imported runs. Submission validates labels and records `bench` as the origin plugin.
+<!-- code: bench/runs.ts#EngineHost bench/runs.ts#Submission bench/runs.ts#makeEngineHost -->
 
-The clone's `bin/bench.ts` creates a submitting host. The example Bench studio plugin creates a read-only host from the instances it receives. <!-- code: src/engine.ts#EngineHost src/engine.ts#Submission src/engine.ts#makeEngineHost bench/runs.ts#makeSetHost -->
+The clone's `bin/bench.ts` creates a submitting host. The example Bench studio plugin creates a read-only host from the instances it receives. <!-- code: bench/runs.ts#EngineHost bench/runs.ts#Submission bench/runs.ts#makeEngineHost bench/runs.ts#makeSetHost -->

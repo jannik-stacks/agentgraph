@@ -5,7 +5,7 @@ import { OptionalText } from '../proposal.ts';
 import { type Prices, getListPriceUsd, readPrices, readPricesPath } from '../prices.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
-import { type Workflow, formatTemplate, isRunDone, isQuiet, isMoveKind } from '../workflow.ts';
+import { type Workflow, formatTemplate, isRunDone, isQuiet, isMoveKind, getStepReturns } from '../workflow.ts';
 import {
   getEventOutcome,
   isCommand,
@@ -19,7 +19,6 @@ import { type IssueWithPull, getEvents } from '../context.ts';
 import { Tracker, findBranchPull } from '../tracker.ts';
 import { Store } from '../store.ts';
 import { makeContinuedMeta } from '../meta.ts';
-import { getStepReturns } from '../graph.ts';
 import { type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
 export const isInScope = (graph: Graph, issue?: Issue) =>

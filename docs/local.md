@@ -82,7 +82,7 @@ See [records](runs.md#instanceyaml), [flags](cli.md#flags) and [graphs](referenc
 
 Settings use the first value from flags, the instance env file, `instance.yaml`, the shell, then provider defaults. <!-- code: src/main.ts#readEngineEnv src/main.ts#readInstanceEnv src/services.ts#readTrackerName src/harnesses.ts#readConfiguredGraph -->
 
-An empty `trust` list trusts nobody; see [trust](workflows.md#trust-and-scope). <!-- code: src/settings.ts#getSettings -->
+An empty `trust` list trusts nobody; see [trust](workflows.md#trust-and-scope). <!-- code: src/harnesses.ts#getSettings -->
 
 The studio rereads settings on reload; an explicit `--dir` stays in force. <!-- code: src/instance.ts#ensureGraph src/instance.ts#ensureInstanceGraph studio/served.ts#readInstanceServed studio/plugins.ts#makeStudioPagesPlugin bin/run.ts#serve -->
 

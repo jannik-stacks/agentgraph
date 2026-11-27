@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { getSettings } from '../src/settings.ts';
+import { getSettings } from '../src/harnesses.ts';
 import { makeTestGraph } from './fixtures.ts';
 
 const graph = { ...makeTestGraph('kit'), image: 'graph' };

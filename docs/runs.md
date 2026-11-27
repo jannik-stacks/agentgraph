@@ -106,7 +106,7 @@ Initial saves hold run locks. Readers validate runs, traces and checks against s
 
 ## Imported runs
 
-[CLI](cli.md) `import` saves independent ended runs for `check --runs`. Commits use their parent as base; patches use `--from`, else `HEAD`. Optional issue text and `--meta` supply context. Imports use workflow `import`, with no issue or session trace; trace checks are n/a. Results, studio and checks include imports; loops and issue commands exclude them. <!-- code: src/instance.ts#writeImportedRun --> <!-- code: src/store.ts#fileStore src/graph.ts#isOnIssue -->
+[CLI](cli.md) `import` saves independent ended runs for `check --runs`. Commits use their parent as base; patches use `--from`, else `HEAD`. Optional issue text and `--meta` supply context. Imports use workflow `import`, with no issue or session trace; trace checks are n/a. Results, studio and checks include imports; loops and issue commands exclude them. <!-- code: src/instance.ts#writeImportedRun --> <!-- code: src/store.ts#fileStore src/types.ts#isOnIssue -->
 
 ## Metadata
 

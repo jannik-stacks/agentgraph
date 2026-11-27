@@ -29,7 +29,6 @@ export const retiredWords: { word: string; example?: string; text?: RegExp }[] =
   { word: 'seen', example: 'eventCursor or newsCursor' },
   { word: 'owed', example: 'pendingChecks' },
   { word: 'unshown', example: 'statusUnsynced' },
-  { word: 'a removed feature', text: /## Resuming|main-worktree|criteria table|adds the Closes/ },
 ];
 
 export const formatRetiredAdvice = ({ example }: Pick<(typeof retiredWords)[number], 'example'>) =>
