@@ -1,7 +1,7 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { formatEventLine, formatParagraphs } from '../context.ts';
-import { Tracker, currentRunLinkRef, findBranchPull } from '../tracker.ts';
-import type { Event, Issue, VerbCall } from '../event.ts';
+import { Tracker, currentRunLinkRef } from '../tracker.ts';
+import type { Event, VerbCall } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
@@ -29,7 +29,6 @@ import {
 } from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
 import {
-  formatRunBranch,
   isInScope,
   findTriggerColumns,
   makeColumnTrust,
@@ -42,48 +41,16 @@ import {
   pickEventOutcome,
   findCallEvents,
   readHookMoves,
-  readNewestBranch,
   writeReceivedEvents,
   runHooks,
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
 import { formatSettled, makeRunId, queueVerbCall, startRun } from './start.ts';
-import { runAside, runFollow, runCatchUp } from './follow.ts';
+import { runAside } from './attempt.ts';
+import { runCatchUp, runFollow } from './pull/follow.ts';
+import { findHold, findRunPull, formatRunBranch } from './pull/branch.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, SessionStop, type StoreError, type Trace, TrackerError } from '../types.ts';
-
-const findHold = (graph: Graph, r: Run, open: Issue[]) =>
-  Effect.gen(function* () {
-    const w = graph.workflows[r.workflow]!;
-    const t = open.find(t => t.number === r.issue);
-    if (w.branch === undefined || !t) return undefined;
-    const closes = (t.dependsOn ?? []).filter(n => open.some(o => o.number === n)).map(n => `#${n}`);
-    const on = graph.stacks && !r.checkout ? t.stacksOn : undefined;
-    const parent = open.find(o => o.number === on);
-    const waits = parent && !parent.pull && !findBranchPull(open, formatRunBranch(w, { issue: on! }, open));
-    const dropped = on !== undefined && !parent && !(yield* isWorkLanded(w, on));
-    const until = [
-      closes.length && `${closes.join(', ')} ${closes.length > 1 ? 'close' : 'closes'}`,
-      waits && `#${on} has a pull request`,
-    ].filter(Boolean);
-    const why = [
-      until.length && `until ${until.join(' and ')}`,
-      dropped && `#${on}, which it stacks on, closed without a merged pull request`,
-    ].filter(Boolean);
-    return why.length ? why.join('; ') : undefined;
-  });
-
-const isWorkLanded = (w: Workflow, n: number) =>
-  Effect.gen(function* () {
-    const parent = yield* (yield* Tracker).issue(n);
-    if (parent.pull) return parent.state === 'merged';
-    const { branch, pulls } = yield* readNewestBranch(
-      n,
-      r => !!r.checkout?.branch,
-      r => formatRunBranch(w, r ?? { issue: n }, [parent])
-    );
-    return branch === undefined || pulls.some(p => p.state === 'merged');
-  }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`stack parent #${n}`, e), true)));
 
 export const parseRunMeta = (meta: Run['meta']) =>
   Schema.decodeUnknownEffect(Schema.UndefinedOr(PluginMetadata))(meta).pipe(
@@ -178,7 +145,7 @@ const readSync = (
           r.issue !== m.issue &&
           graph.workflows[r.workflow] &&
           !isRetro(graph, r) &&
-          findBranchPull(pulls, formatRunBranch(graph.workflows[r.workflow], r, pulls))?.number === m.issue
+          findRunPull(graph.workflows[r.workflow], r, pulls)?.number === m.issue
       );
       return r ? moveTo(m, r.issue) : m;
     };
@@ -286,7 +253,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             replyTo: s.findReplyThreads([m, ...took.filter(a => a !== m)]),
           });
           const step = w.steps.find(s => s.name === run.step);
-          const pr = findBranchPull(issues, formatRunBranch(w, run, issues));
+          const pr = findRunPull(w, run, issues);
           const aside: { run: Run; outcome?: Outcome; again?: boolean } | undefined =
             outcome.kind !== 'answer' || !step || !isHumanWaitStep(step)
               ? undefined
@@ -550,30 +517,12 @@ const startFeedbackRuns = (s: SyncState) =>
     }
   });
 
-const followMovedBases = ({ graph, runs, current, issues, tracker, traceAsk }: SyncState) =>
+const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState) =>
   Effect.gen(function* () {
     for (const r of runs.map(current).filter(r => !isRunDone(r))) {
       const w = graph.workflows[r.workflow];
-      const base = r.stackBase;
-      if (!base || !w) continue;
-      yield* Effect.gen(function* () {
-        const on = issues.find(t => t.number === base.pull) ?? (yield* tracker.issue(base.pull));
-        const merged = on.state === 'merged';
-        if (!on.pull || (on.state !== 'open' && !merged)) return;
-        const sandbox = yield* Sandbox;
-        const to = merged
-          ? {
-              branch: on.pull.base,
-              sha: yield* sandbox.readHead(on.pull.base),
-              pull: findBranchPull(issues, on.pull.base)?.number,
-            }
-          : { branch: base.branch, sha: on.pull.head, pull: base.pull };
-        const branch = formatRunBranch(w, r, issues);
-        const tip =
-          findBranchPull(issues, branch)?.pull.head ??
-          (branch && (yield* sandbox.readHead(branch).pipe(Effect.orElseSucceed(() => undefined))));
-        yield* runFollow(w, r, to, tip, makeRunGraph(graph, r));
-      }).pipe(
+      if (!w) continue;
+      yield* runFollow(w, r, issues, makeRunGraph(graph, r)).pipe(
         Effect.catch(e =>
           Effect.gen(function* () {
             yield* Effect.logError(`follow run ${r.id}`, e);
@@ -595,7 +544,7 @@ const catchUpWaitingRuns = (s: SyncState) =>
           if ((r.status !== 'waiting' && r.status !== 'done') || r.onto || isParked(r) || !newest(r)) return;
           if (r.waiting && 'why' in r.waiting) return;
           const w = graph.workflows[r.workflow];
-          const pull = w && findBranchPull(issues, formatRunBranch(w, r, issues))?.pull;
+          const pull = w && findRunPull(w, r, issues)?.pull;
           if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c))) return;
           const sandbox = yield* Sandbox;
           const base = yield* sandbox.readHead(pull.base);

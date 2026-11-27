@@ -3,64 +3,29 @@ import { type Workflow, formatTemplate, transition, isRunDone, removeThreads } f
 import type { Event, Issue } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
-import { Tracker, findBranchPull } from '../tracker.ts';
+import { Tracker } from '../tracker.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
-import { context, getEvents, formatParagraphs } from '../context.ts';
+import { getEvents, formatParagraphs } from '../context.ts';
 import { Sandbox, SandboxError } from '../sandbox.ts';
-import { ensureGraphRef, readGit, writeCheckoutTree, commitCheckout, readEngineVersions } from '../git.ts';
+import { ensureGraphRef, readGit, commitCheckout, readEngineVersions } from '../git.ts';
 import {
-  formatRunBranch,
   readIssueWithPull,
   readEventOutcome,
   readContinuedRun,
   writeReceivedEvents,
-  readEarlierBranch,
   findRouter,
   runHooks,
   runSessionHooks,
 } from './events.ts';
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
-import { formatSettled } from './start.ts';
 import { writeStatus, runEndChecks } from './settle.ts';
-import { moveCheckoutOnto, readBaseGain, writeSavedWork } from './follow.ts';
+import { readOwnBranch } from './pull/closed.ts';
+import { readBaseGain, moveCheckoutOnto, moveSavedWork } from './pull/follow.ts';
+import { findStackBase } from './pull/branch.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
 import { type Outcome, type Run, type SessionStop, type StoreError, type TrackerError, formatCause } from '../types.ts';
-
-const findStackBase = (w: Workflow, stacksOn: number, open: Issue[]): Run['stackBase'] => {
-  const on = open.find(t => t.number === stacksOn);
-  const pull = on?.pull ? on : findBranchPull(open, formatRunBranch(w, { issue: stacksOn }, open));
-  return pull?.pull && { pull: pull.number, branch: pull.pull.branch, sha: pull.pull.head };
-};
-
-const findFreeBranch = (named: string) =>
-  Effect.gen(function* () {
-    const runs = yield* (yield* Store).list();
-    const tracker = yield* Tracker;
-    const sandbox = yield* Sandbox;
-    for (let n = 2; ; n++) {
-      const branch = `${named}-${n}`;
-      if (runs.some(r => r.checkout?.branch === branch)) continue;
-      if ((yield* tracker.issues({ branch })).length > 0) continue;
-      if (yield* Effect.isSuccess(sandbox.readHead(branch))) continue;
-      return branch;
-    }
-  });
-
-const formatClosedAttempt = (
-  earlier: Effect.Success<ReturnType<typeof readEarlierBranch>> & { pull: Issue },
-  feedback?: string
-) =>
-  Effect.gen(function* () {
-    const pull = yield* (yield* Tracker).issue(earlier.pull.number);
-    return formatParagraphs([
-      `## The earlier attempt\n\nPull request #${pull.number} from ${earlier.branch} was closed without merging: ${pull.url}. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.`,
-      earlier.before && `Its run: ${formatSettled(earlier.before)}.`,
-      context({ issue: pull }),
-      feedback,
-    ]);
-  });
 
 const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 
@@ -111,12 +76,8 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         issue.stacksOn !== undefined &&
         findStackBase(w, issue.stacksOn, yield* tracker.issues({ state: 'open' }));
       if (stacked) yield* store.put((current = { ...current, stackBase: stacked }));
-      const named = w.branch && formatTemplate(w.branch, issue);
-      const earlier = !current.checkout && named ? yield* readEarlierBranch(w, current, named) : undefined;
-      const closed = earlier?.pull?.state === 'closed' ? { ...earlier, pull: earlier.pull } : undefined;
-      const own =
-        current.checkout?.branch ?? (closed && named ? yield* findFreeBranch(named) : earlier?.branch) ?? named;
-      if (closed) current = { ...current, feedback: yield* formatClosedAttempt(closed, current.feedback) };
+      const { own, ...closed } = yield* readOwnBranch(w, current, w.branch && formatTemplate(w.branch, issue));
+      current = { ...current, ...closed };
       const ref =
         (own && issue.pull?.branch === own && issue.pull.base) ||
         ((issue.state === 'open' ? issue.pull?.branch : undefined) ??
@@ -140,29 +101,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         };
         yield* store.put((current = { ...current, graphTree: yield* ensureGraphRef(made.git, graph.dir), versions }));
       }
-      if (own && made.saved) {
-        const message = yield* readGit(made.git, ['log', '-1', '--format=%B', made.saved]);
-        const from =
-          /^baseline ([0-9a-f]{40,64})$/m.exec(message)?.[1] ??
-          (yield* readGit(made.git, ['rev-parse', `${made.saved}^`]));
-        const onto = made.head ?? made.base;
-        const tree = yield* writeCheckoutTree(made);
-        if (from !== onto && tree !== (yield* readGit(made.git, ['rev-parse', `${onto}^{tree}`]))) {
-          const head = yield* writeSavedWork(made.git, tree, from);
-          const applied = yield* tracker.apply(run.issue, { kind: 'rebase', branch: own, from, onto, head }, made);
-          yield* store.trace(run.id, { at: new Date().toISOString(), step: current.step, applied });
-          if (!applied.ok)
-            current = {
-              ...current,
-              feedback: formatParagraphs([
-                current.feedback,
-                `${own} moved: ${applied.reason}.`,
-                'Resolve each conflict so both sides keep working, remove every marker, and push.',
-              ]),
-            };
-        }
-      }
-
+      if (own) current = yield* moveSavedWork(made, own, current);
       if (current.moved) {
         const { moved, ...rest } = current;
         const gain = yield* readBaseGain(made.git, ref, moved.from, moved.onto);

@@ -1,30 +1,22 @@
 import { Effect, Option, Stream } from 'effect';
-import { Sandbox } from '../sandbox.ts';
-import { readGit, gitIdentity, writeCheckoutTree, hostGit, mergeTreeOnto } from '../git.ts';
-import {
-  type Workflow,
-  isRunDone,
-  isHumanWaitStep,
-  formatFailedTryFeedback,
-  getStepReturns,
-  removeThreads,
-} from '../workflow.ts';
-import type { Graph } from '../folder.ts';
-import { Store } from '../store.ts';
-import { Tracker } from '../tracker.ts';
-import type { Event, Issue, Applied } from '../event.ts';
-import type { Proposal } from '../proposal.ts';
-import { context, getEvents, formatSqueezed, formatParagraphs } from '../context.ts';
-import { formatRunBranch, readIssueWithPull, writeReceivedEvents } from './events.ts';
-import { writeAppliedTrace, writeStatus, writeProposals, useRunLink } from './settle.ts';
-import { startProposedRun } from './start.ts';
-import { runSetup } from './checkout.ts';
-import { runStepChecks } from './check.ts';
-import { proposalExamples, parseProposals, findUngranted } from './attempt.ts';
-import { makeAgentSessionSpec, runSession } from './execute.ts';
-import { type Checkout, type Run, SessionStop } from '../types.ts';
+import { Sandbox } from '../../sandbox.ts';
+import { readGit, gitIdentity, writeCheckoutTree, hostGit, mergeTreeOnto } from '../../git.ts';
+import { type Workflow, isRunDone, isHumanWaitStep, formatFailedTryFeedback, removeThreads } from '../../workflow.ts';
+import type { Graph } from '../../folder.ts';
+import { Store } from '../../store.ts';
+import { Tracker, findBranchPull } from '../../tracker.ts';
+import type { Issue, Applied } from '../../event.ts';
+import type { Proposal } from '../../proposal.ts';
+import { context, getEvents, formatSqueezed, formatParagraphs } from '../../context.ts';
+import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
+import { writeAppliedTrace, writeStatus, useRunLink } from '../settle.ts';
+import { startProposedRun } from '../start.ts';
+import { runSetup } from '../checkout.ts';
+import { runStepChecks } from '../check.ts';
+import type { Checkout, Run } from '../../types.ts';
+import { formatRunBranch } from './branch.ts';
 
-export const writeSavedWork = (git: Checkout['git'], tree: string, parent: string) =>
+const writeSavedWork = (git: Checkout['git'], tree: string, parent: string) =>
   readGit(git, [...gitIdentity, 'commit-tree', tree, '-p', parent, '-m', 'Saved work']);
 
 export const moveCheckoutOnto = (work: Checkout, onto: string, first: boolean) =>
@@ -38,27 +30,61 @@ export const moveCheckoutOnto = (work: Checkout, onto: string, first: boolean) =
     return work;
   });
 
-export const runFollow = (
-  w: Workflow,
-  given: Run,
-  to: Pick<NonNullable<Run['stackBase']>, 'branch' | 'sha'> & { pull: number | undefined },
-  tip: string | undefined,
-  graph: Graph
-) =>
+export const moveSavedWork = (made: Checkout, own: string, run: Run) =>
+  Effect.gen(function* () {
+    if (!made.saved) return run;
+    const message = yield* readGit(made.git, ['log', '-1', '--format=%B', made.saved]);
+    const from =
+      /^baseline ([0-9a-f]{40,64})$/m.exec(message)?.[1] ?? (yield* readGit(made.git, ['rev-parse', `${made.saved}^`]));
+    const onto = made.head ?? made.base;
+    const tree = yield* writeCheckoutTree(made);
+    if (from === onto || tree === (yield* readGit(made.git, ['rev-parse', `${onto}^{tree}`]))) return run;
+    const head = yield* writeSavedWork(made.git, tree, from);
+    const applied = yield* (yield* Tracker).apply(run.issue, { kind: 'rebase', branch: own, from, onto, head }, made);
+    yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
+    if (applied.ok) return run;
+    return {
+      ...run,
+      feedback: formatParagraphs([
+        run.feedback,
+        `${own} moved: ${applied.reason}.`,
+        'Resolve each conflict so both sides keep working, remove every marker, and push.',
+      ]),
+    };
+  });
+
+export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const tracker = yield* Tracker;
+    const sandbox = yield* Sandbox;
+    const stacked = given.stackBase;
+    if (!stacked) return;
+    const on = issues.find(t => t.number === stacked.pull) ?? (yield* tracker.issue(stacked.pull));
+    const merged = on.state === 'merged';
+    if (!on.pull || (on.state !== 'open' && !merged)) return;
+    const to = merged
+      ? {
+          branch: on.pull.base,
+          sha: yield* sandbox.readHead(on.pull.base),
+          pull: findBranchPull(issues, on.pull.base)?.number,
+        }
+      : { branch: stacked.branch, sha: on.pull.head, pull: stacked.pull };
+    const named = formatRunBranch(w, given, issues);
+    const tipSha =
+      findBranchPull(issues, named)?.pull.head ??
+      (named && (yield* sandbox.readHead(named).pipe(Effect.orElseSucceed(() => undefined)))) ??
+      '';
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;
     const run = (yield* store.get(given.id)) ?? given;
     const base = run.stackBase;
     if (isRunDone(run) || !base) return;
-    const tipSha = tip ?? '';
     const landed = to.branch !== base.branch;
     const stuck = `#${base.pull} moved and`;
     const unprompted = base.from !== undefined && run.status === 'waiting' && !run.reason?.includes(stuck);
     if (!landed && !unprompted && base.sha === to.sha && (base.tip ?? '') === tipSha) return;
     const branch = formatRunBranch(w, run, [yield* tracker.issue(run.issue)])!;
-    const work = yield* Effect.flatMap(Sandbox, s => s.checkout(to.branch, branch));
+    const work = yield* sandbox.checkout(to.branch, branch);
     const last = base.from ?? base.sha;
     const fork = (a: string, b: string) => readGit(work.git, ['merge-base', a, b]);
     const common = work.head && (yield* fork(work.head, to.sha));
@@ -276,82 +302,4 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       : outcome.kind === 'pass'
         ? { run: kept(current) }
         : { run: kept(current), outcome };
-  }).pipe(Effect.scoped);
-
-export const runAside = (
-  w: Workflow,
-  run: Run,
-  graph: Graph,
-  text: string,
-  pull: NonNullable<Issue['pull']>,
-  number: number,
-  m: Event
-) =>
-  Effect.gen(function* () {
-    const step = w.steps.find(s => s.name === run.step)!;
-    const to = w.steps.find(s => s.name === step.back?.to);
-    if (!to || !('agent' in to.does))
-      return yield* new SessionStop({ reason: 'provider', detail: 'this wait step has no answering session' });
-    const comments = getStepReturns(to, graph.agents).includes('comment');
-    const kept = run.sessions[to.name];
-    const work = yield* Effect.flatMap(Sandbox, s => s.checkout(pull.branch, undefined, undefined, graph));
-    const t = yield* readIssueWithPull(w, run, graph);
-    if (!kept) yield* writeReceivedEvents(run, getEvents(t));
-    const ask = (whole: boolean) =>
-      formatParagraphs([
-        whole && [w.body, context(t)].join('\n\n'),
-        `A human said this on the pull request while it waits at ${step.name}:\n\n${text}`,
-        'This checkout is the pull request head; anything you change here is thrown away.',
-        comments
-          ? 'Answer with a comment. When it asks for a change, or you find one is needed, also propose back with why.'
-          : 'When it asks for a change, or you find one is needed, propose back with why.',
-        `End your reply with a fenced agentgraph block holding a JSON array of proposals:\n${[...(comments ? [proposalExamples.comment] : []), proposalExamples.back].join('\n')}`,
-      ]);
-    const harness = graph.agents[to.does.agent]!.harness;
-    const r = yield* runSession(
-      graph,
-      run.id,
-      step.name,
-      {
-        ...makeAgentSessionSpec(graph, to.does.agent, { dir: work.dir }),
-        limits: { ...graph.limits, ...to.limits },
-        prompt: ask(!kept),
-        ...(kept && { resume: kept, fork: true as const }),
-      },
-      {
-        aside:
-          m.source === undefined && m.comment?.id
-            ? { issue: m.issue, comment: m.comment.id, ...(m.comment.path !== undefined && { review: true as const }) }
-            : {},
-        fresh: ask(true),
-        from: work.input,
-      }
-    );
-    if (r.ended !== 'stop')
-      return yield* new SessionStop({ reason: 'provider', detail: `aside ended ${r.ended} (exit ${r.exit ?? 0})` });
-    const { proposals, problems } = parseProposals(r.final, true, r.output);
-    const ungranted = findUngranted(to, graph, proposals, true);
-    if (ungranted.length > 0) return yield* new SessionStop({ reason: 'provider', detail: ungranted.join('\n') });
-    const back = proposals.find(p => p.kind === 'back');
-    const landed = yield* writeProposals(
-      run,
-      proposals.filter(p => p.kind === 'comment'),
-      number
-    ).pipe(
-      useRunLink(run, r.id),
-      Effect.catchTag('TrackerError', e =>
-        back ? Effect.as(Effect.logWarning(`aside reply of run ${run.id}`, e), []) : e
-      )
-    );
-    if (!back && (problems.length > 0 || proposals.length > 0) && !landed.some(a => a.ok))
-      return yield* new SessionStop({ reason: 'provider', detail: 'no aside reply landed' });
-    yield* writeAppliedTrace(run.id, step.name, landed);
-    const replied = removeThreads(run);
-    const answered = landed.some(a => a.ok) ? replied : run;
-    if (!back || r.id === undefined) return { run: answered };
-    const sessions = {
-      ...run.sessions,
-      [to.name]: { id: r.id, home: r.home, harness, ...(kept?.newsCursor && { newsCursor: kept.newsCursor }) },
-    };
-    return { run: { ...answered, sessions }, outcome: { kind: 'back', why: back.why } as const };
   }).pipe(Effect.scoped);
