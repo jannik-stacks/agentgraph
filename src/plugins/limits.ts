@@ -22,7 +22,7 @@ const settings = Schema.Struct({
   );
 
 const Limit = Schema.Struct({
-  value: Schema.Number,
+  value: Positive,
   label: Schema.optionalKey(Schema.Struct({ name: Schema.String, actor: Schema.String, at: Schema.String })),
 });
 const Meta = Schema.Struct({ usdPerRun: Limit, minutes: Limit, timeout: Schema.optionalKey(Schema.Literal(true)) });

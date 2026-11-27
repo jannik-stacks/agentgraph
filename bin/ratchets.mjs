@@ -4,6 +4,9 @@ import { join } from 'node:path';
 const root = process.cwd();
 const limitsPath = join(root, 'bin/ratchets.json');
 const code = ['src', 'harnesses', 'bin', 'bench', 'tune', 'studio/src'];
+const inputs = path =>
+  ['src/settings.ts', 'src/workflow.ts', 'src/plugin.ts', 'src/run/events.ts'].includes(path) ||
+  path.startsWith('src/plugins/');
 const engine = path => path.startsWith('src/') && !path.startsWith('src/plugins/');
 
 const readPaths = dirs =>
@@ -52,6 +55,10 @@ const ratchets = {
         /typeof (\w+) === 'object' && \1 !== null && !Array\.isArray\(\1\)/
       ),
     fix: 'call isRecord from src/meta.ts',
+  },
+  'bare-number': {
+    count: () => findHits(readPaths(['src']).filter(inputs), /\bSchema\.Number\b/),
+    fix: 'decode settings and hook numbers with Schema.Finite or Schema.Int and a bound such as Schema.isGreaterThan(0)',
   },
 };
 
