@@ -7,7 +7,7 @@ import { appendJsonlRows, writeFileAtomic } from '../store.ts';
 
 const InboxRow = Schema.Union([
   Schema.Struct({ key: Schema.String, event: Event }),
-  Schema.Struct({ ack: Schema.String, drop: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ ack: Schema.String }),
 ]);
 
 const kindFields: Partial<Record<Event['kind'], keyof Event>> = {
@@ -40,7 +40,6 @@ const readInboxKeys = (data: string) => {
   const keys = new Map<string, { event: Event; acked: boolean }>();
   for (const row of readJsonlRows(getInboxPath(data), InboxRow)) {
     if ('key' in row) keys.set(row.key, { event: row.event, acked: false });
-    else if (row.drop) keys.delete(row.ack);
     else {
       const kept = keys.get(row.ack);
       if (kept) kept.acked = true;
