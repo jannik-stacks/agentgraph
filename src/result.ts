@@ -40,6 +40,39 @@ export const ResultType = Schema.Struct({
 
 export type Result = Record<string, unknown>;
 
+export const Measure = Schema.Struct({
+  op: Schema.Literals(['sum', 'count', 'max', 'min', 'last']),
+  of: Schema.optionalKey(Schema.Array(Schema.String)),
+  where: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]))),
+});
+export type Measure = typeof Measure.Type;
+
+export const Watch = Schema.Struct({ measures: Schema.Record(Schema.String, Measure), pass: ResultType });
+export type Watch = typeof Watch.Type;
+
+export const spendMeasures = {
+  usd: { op: 'sum', of: ['sessionEvent.usd', 'hook.usd', 'usd'] },
+  unpriced: { op: 'last', of: ['sessionEvent.unpriced', 'unpriced'] },
+} as const satisfies Record<string, Measure>;
+
+const readPath = (line: unknown, path: string) =>
+  path.split('.').reduce<unknown>((at, key) => (Predicate.isObject(at) ? (at as Result)[key] : undefined), line);
+
+export const makeNextValue = (value: Result, line: unknown, measures: Record<string, Measure>): Result => {
+  const next = { ...value };
+  for (const [key, m] of Object.entries(measures)) {
+    if (Object.entries(m.where ?? {}).some(([path, want]) => readPath(line, path) !== want)) continue;
+    const x = m.of ? m.of.map(path => readPath(line, path)).find(v => v !== undefined) : true;
+    if (x === undefined) continue;
+    const was = next[key];
+    if (m.op === 'count') next[key] = Number(was ?? 0) + 1;
+    else if (m.op === 'sum') next[key] = Number(was ?? 0) + (typeof x === 'number' ? x : 0);
+    else if (m.op === 'last' || was === undefined) next[key] = x;
+    else if (m.op === 'max' ? (x as number) > (was as number) : (x as number) < (was as number)) next[key] = x;
+  }
+  return next;
+};
+
 export const defaultReturns = {
   type: 'object',
   required: ['pass'],
