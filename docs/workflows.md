@@ -116,13 +116,13 @@ Runs wait at human steps, on `ask` or after exhausting `tries` or `rounds`. Ques
 
 ## Limits on an issue
 
-`agent:usd-per-run:<n>` and `agent:minutes:<n>` apply when their last label event came from a trusted person. Duplicate limits, values that are not numbers above 0, or values above `limits.max` make the run wait with a reason. Values are never clamped. <!-- code: src/folder.ts#parseIssueLimits src/workflow.ts#findTrustedLabel src/run/check.ts#runStepChecks -->
+`agent:usd-per-run:<n>` and `agent:minutes:<n>` apply when their last label event came from a trusted person. Duplicate limits, values that are not numbers above 0, or values above `plugins.limits.max` make the run wait with a reason. Values are never clamped. The shipped [`limits` plugin](plugins.md#run-hooks) does this. <!-- code: src/plugins/limits.ts#readLimits src/workflow.ts#findTrustedLabel src/run/check.ts#runStepChecks -->
 
-The engine reads labels before setup and every try. End checks, asides, follows and catch-ups use recorded `limits`. `minutes` limits each command. <!-- code: src/run/steps.ts#runSteps src/folder.ts#makeRunGraph -->
+The engine reads labels before setup and every try. End checks, asides, follows and catch-ups use the recorded `minutes`, which limit each command. <!-- code: src/run/steps.ts#runSteps src/folder.ts#makeRunGraph -->
 
-Session, check and [event hook](plugins.md#event-hooks) costs count toward `usd-per-run`. Reaching it or timing out makes the run wait with instructions. <!-- code: src/run/settle.ts#readRunSpend src/trace.ts#getRunSpend src/run/steps.ts#runSteps --> <!-- code: src/folder.ts#formatLimitRaise src/context.ts#proposeQuestion -->
+Session, check and [event hook](plugins.md#event-hooks) costs count toward `usd-per-run`. Reaching it or timing out makes the run wait with instructions. <!-- code: src/run/events.ts#readRunSpend src/trace.ts#getRunSpend src/run/steps.ts#runSteps --> <!-- code: src/plugins/limits.ts#formatRaise src/context.ts#proposeQuestion -->
 
-Trusted limit-label changes or `/agent` resume the run with spend, sessions and feedback retained. Limits are checked before sessions; timeouts require higher `minutes`. Retros and conflict follows stop instead. Add a label to change a limit; repository label renames produce no issue events. <!-- code: src/verbs.ts#getEventOutcome src/workflow.ts#transition -->
+A trusted label change that lifts the limit, or `/agent`, resumes the run with spend, sessions and feedback retained. Limits are checked before sessions; timeouts require higher `minutes`. Retros and conflict follows stop instead. Add a label to change a limit; repository label renames produce no issue events. <!-- code: src/run/events.ts#readHookMoves src/workflow.ts#transition -->
 
 ## Asides
 

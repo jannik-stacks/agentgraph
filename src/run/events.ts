@@ -1,6 +1,6 @@
-import { Effect, Schema, Stream } from 'effect';
+import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, Move } from '../event.ts';
-import { type EventHook, type HookContext, readPluginHost } from '../plugin.ts';
+import { type EventHook, type HookContext, type SessionHook, SessionResult, readPluginHost } from '../plugin.ts';
 import { OptionalText, type Proposal } from '../proposal.ts';
 import { JsonValue, PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { type Prices, getListPriceUsd, readPrices, readPricesPath } from '../prices.ts';
@@ -21,7 +21,8 @@ import {
 import { type IssueWithPull, getEvents } from '../context.ts';
 import { Tracker, findBranchPull } from '../tracker.ts';
 import { Store } from '../store.ts';
-import { type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
+import { getRunSpend } from '../trace.ts';
+import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
 export const isInScope = (graph: Graph, issue?: Issue) =>
   graph.milestone === undefined || issue?.milestone === graph.milestone;
@@ -176,7 +177,7 @@ export const pickEventOutcome = (
   graph: Graph,
   w: Workflow,
   run: Run,
-  o: { runs: Run[]; tells: Event[]; hooked?: Map<string, Move>; held?: string },
+  o: { runs: Run[]; tells: Event[]; hooked?: Map<string, Move>; held?: string; cleared?: string },
   m: Event,
   lined: Event[]
 ) => {
@@ -185,7 +186,8 @@ export const pickEventOutcome = (
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
   const outcome =
     tell || (isParked(run) && isQuiet(w)) || isDeliveredTo(graph, w.name, m) || isCommand(m)
-      ? getEventOutcome(w, run, delivered, lined, target, o.hooked?.get(m.id), findTriggerCalls(graph, w, m))
+      ? (getEventOutcome(w, run, delivered, lined, target, o.hooked?.get(m.id), findTriggerCalls(graph, w, m)) ??
+        (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
       : undefined;
   return outcome && (outcome.kind === 'stop' || o.held === undefined || m.at < o.held) ? outcome : undefined;
 };
@@ -216,6 +218,34 @@ const readHooks = (graph: Graph) =>
     }));
   });
 
+export const readRunSpend = (id: string) =>
+  Effect.flatMap(Store, store =>
+    Effect.zipWith(
+      Stream.runCollect(Stream.filter(store.read(id), line => 'session' in line || 'hook' in line)),
+      store.readChecks(id),
+      (sessions, checks) => getRunSpend([...sessions, ...checks])
+    )
+  );
+
+const callHook = <A extends { meta?: JsonValue } | undefined>(
+  hook: { plugin: string; context: (run: Run) => HookContext<unknown> },
+  run: Run,
+  result: Schema.Codec<A, unknown>,
+  call: (context: HookContext<unknown>) => unknown
+) =>
+  Effect.tryPromise({ try: async () => call(hook.context(run)), catch: e => e }).pipe(
+    Effect.timeout('30 seconds'),
+    Effect.flatMap(Schema.decodeUnknownEffect(result, { onExcessProperty: 'error' })),
+    Effect.flatMap(patch =>
+      patch?.meta === undefined
+        ? Effect.succeed({ patch, run })
+        : Effect.map(Schema.decodeUnknownEffect(PluginMetadata)({ ...run.meta, [hook.plugin]: patch.meta }), meta => ({
+            patch,
+            run: { ...run, meta },
+          }))
+    )
+  );
+
 const HookResult = Schema.UndefinedOr(Schema.Struct({ meta: Schema.optionalKey(JsonValue) }));
 
 export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
@@ -229,17 +259,8 @@ export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
     for (const hook of yield* readHooks(graph)) {
       const call = hook[key] as ((input: unknown, context: HookContext<unknown>) => unknown) | undefined;
       if (!call) continue;
-      current = yield* Effect.tryPromise(async () => call({ ...input, run: run.id }, hook.context(current))).pipe(
-        Effect.timeout('30 seconds'),
-        Effect.flatMap(Schema.decodeUnknownEffect(HookResult, { onExcessProperty: 'error' })),
-        Effect.flatMap(patch =>
-          patch?.meta === undefined
-            ? Effect.succeed(current)
-            : Effect.map(
-                Schema.decodeUnknownEffect(PluginMetadata)({ ...current.meta, [hook.plugin]: patch.meta }),
-                meta => ({ ...current, meta })
-              )
-        ),
+      current = yield* callHook(hook, current, HookResult, c => call({ ...input, run: run.id }, c)).pipe(
+        Effect.map(done => done.run),
         Effect.catch(e =>
           Effect.as(Effect.logWarning(`${key} hook of plugin ${hook.plugin} for run ${run.id}`, e), current)
         )
@@ -248,13 +269,46 @@ export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
     return current;
   });
 
+export const runSessionHooks = (graph: Graph, run: Run, input: Pick<Parameters<SessionHook>[0], 'issue' | 'stop'>) =>
+  Effect.gen(function* () {
+    const { minutes: _minutes, costNote: _costNote, ...rest } = run;
+    const asked = { ...input, spend: yield* readRunSpend(run.id), minutes: graph.limits.minutes, run };
+    let current: Run = rest;
+    let wait: { why: string; origin: string } | undefined;
+    for (const hook of yield* readHooks(graph)) {
+      if (!hook.session) continue;
+      const { patch, run: next } = yield* callHook(hook, current, SessionResult, c => hook.session!(asked, c)).pipe(
+        Effect.catch(e => {
+          const why = `the ${hook.plugin} plugin failed: ${formatCause(e)}`;
+          const failed: typeof SessionResult.Type = { call: { verb: 'wait', input: { why } } };
+          return Effect.succeed({ patch: failed, run: current });
+        })
+      );
+      current = {
+        ...next,
+        ...(patch?.minutes !== undefined && { minutes: Math.min(patch.minutes, current.minutes ?? Infinity) }),
+        ...(patch?.costNote !== undefined && { costNote: patch.costNote }),
+      };
+      if (patch?.call) wait = { ...patch.call.input, origin: hook.plugin };
+    }
+    return { run: current, wait };
+  });
+
 export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: readonly Event[]) =>
   Effect.gen(function* () {
     const hooked = new Map<string, Move>();
-    const hookable = events
-      .filter(m => m.trusted && !m.bot && isMoveKind(m.kind) && !isCommand(m) && isDeliveredTo(graph, w.name, m))
+    const delivered = events
+      .filter(m => m.trusted && !m.bot && isDeliveredTo(graph, w.name, m))
       .toSorted((a, b) => a.at.localeCompare(b.at));
-    if (run.waiting?.on === 'limits' || hookable.length === 0) return { hooked };
+    const hookable = delivered.filter(m => isMoveKind(m.kind) && !isCommand(m));
+    if (run.waiting && 'why' in run.waiting) {
+      const newest = delivered.at(-1);
+      const issue = newest && (yield* Effect.option((yield* Tracker).issue(run.issue)));
+      if (!issue || Option.isNone(issue)) return { hooked };
+      const asked = yield* runSessionHooks(graph, run, { issue: issue.value });
+      return asked.wait ? { hooked } : { hooked, cleared: newest.id };
+    }
+    if (hookable.length === 0) return { hooked };
     const hooks = (yield* readHooks(graph)).filter(hook => hook.event);
     if (hooks.length === 0) return { hooked };
     const store = yield* Store;

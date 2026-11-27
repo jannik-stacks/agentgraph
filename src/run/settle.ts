@@ -9,11 +9,10 @@ import { type Graph, makeRunGraph } from '../folder.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Proposal } from '../proposal.ts';
 import { getSha } from '../hash.ts';
-import { getRunSpend } from '../trace.ts';
 import type { Applied } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
-import { readIssueWithPull, runHooks } from './events.ts';
+import { readIssueWithPull, readRunSpend, runHooks } from './events.ts';
 import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
 
 export const useRunLink =
@@ -24,15 +23,6 @@ export const useRunLink =
         ? outer
         : { run: run.id, step: run.step, ...(session && { session }) }
     );
-
-export const readRunSpend = (id: string) =>
-  Effect.flatMap(Store, store =>
-    Effect.zipWith(
-      Stream.runCollect(Stream.filter(store.read(id), line => 'session' in line || 'hook' in line)),
-      store.readChecks(id),
-      (sessions, checks) => getRunSpend([...sessions, ...checks])
-    )
-  );
 
 export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | undefined, StoreError, Services> =>
   Effect.gen(function* () {
@@ -132,9 +122,6 @@ export const writeAppliedTrace = (id: string, step: string, applied: Applied[]) 
   Effect.flatMap(Store, store =>
     store.trace(id, ...applied.filter(a => !a.operation).map(a => ({ at: new Date().toISOString(), step, applied: a })))
   );
-
-export const removeThreads = (run: Run): Run =>
-  run.replyTo ? { ...run, replyTo: run.replyTo.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
 
 export const getOperationKey = (run: Run, issue: number, proposal: Proposal, slot: string, tree?: string) =>
   getSha(

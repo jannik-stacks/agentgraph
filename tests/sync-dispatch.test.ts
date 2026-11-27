@@ -137,7 +137,11 @@ describe('syncIssue', () => {
     expect(before!.meta).toEqual({ engine: { origin } });
     await run(syncIssue(small, 7));
     const after = await run(Effect.flatMap(Store, store => store.get('run-7')));
-    expect(after!.meta).toEqual({ engine: { origin, continued: { ...caller, at } }, tune: { candidate: 'next' } });
+    expect(after!.meta).toEqual({
+      engine: { origin, continued: { ...caller, at } },
+      tune: { candidate: 'next' },
+      limits: { minutes: { value: 1 }, usdPerRun: { value: 10 } },
+    });
     expect(await run(syncIssue(small, 7))).toEqual([]);
   });
 

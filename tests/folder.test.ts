@@ -86,7 +86,7 @@ describe('loadGraph', () => {
     const { dir } = fromFixture('kit');
     const graph = await Effect.runPromise(loadShippedGraph(dir, harnesses));
     expect(graph.repo).toBe('');
-    expect(graph.limits).toEqual({ minutes: 20, usdPerRun: 10, parallel: 2, sessions: 2 });
+    expect(graph.limits).toEqual({ minutes: 20, parallel: 2, sessions: 2 });
     expect(graph.agents.implementor).toEqual({
       harness: 'opencode',
       tools: [],
@@ -167,8 +167,6 @@ describe('loadGraph', () => {
     ['minutes', '0'],
     ['minutes', '-5'],
     ['minutes', '.inf'],
-    ['usd-per-run', '0'],
-    ['usd-per-run', '.nan'],
     ['parallel', '0'],
     ['parallel', '1.5'],
     ['sessions', '0'],
@@ -179,19 +177,27 @@ describe('loadGraph', () => {
   });
 
   it.each([
+    ['{ usd-per-run: 0 }', 'plugins.limits.usd-per-run:'],
+    ['{ usd-per-run: .nan }', 'plugins.limits.usd-per-run:'],
     ['{ usd-per-run: 20, max: { usd-per-run: 10 } }', 'max usd-per-run is below usd-per-run 20'],
-    ['{ max: { minutes: 5 } }', 'max minutes is below minutes 30'],
-    ['{ max: { memory: 8g } }', 'limits.max.memory: is unexpected'],
-  ])('rejects limits %s', async (limits, message) => {
-    const found = await problems(graphDir({ 'settings.yaml': `limits: ${limits}\n` }));
+    ['{ max: { memory: 8g } }', 'plugins.limits.max.memory: Expected no excess property'],
+  ])('rejects plugins.limits %s', async (limits, message) => {
+    const found = await problems(graphDir({ 'settings.yaml': `plugins: { limits: ${limits} }\n` }));
     expect(found.join('\n')).toContain(message);
   });
 
-  it('reads limits.max with the keys labels may raise', async () => {
+  it('reads plugins.limits.max with the keys labels may raise', async () => {
     const graph = await Effect.runPromise(
-      loadShippedGraph(graphDir({ 'settings.yaml': 'limits: { max: { usd-per-run: 60, minutes: 180 } }\n' }), harnesses)
+      loadShippedGraph(
+        graphDir({ 'settings.yaml': 'plugins: { limits: { max: { usd-per-run: 60, minutes: 180 } } }\n' }),
+        harnesses
+      )
     );
-    expect(graph.limits.max).toEqual({ usdPerRun: 60, minutes: 180 });
+    const hook = graph.registry.hooks.find(h => h.plugin === 'limits')!;
+    expect(hook.context({ data: '', env: {} }).settings).toEqual({
+      usdPerRun: 10,
+      max: { usdPerRun: 60, minutes: 180 },
+    });
   });
 
   it('reports wrong values, unknown keys, unknown agents and checks without a command or agent', async () => {
@@ -218,7 +224,7 @@ describe('loadGraph', () => {
       })
     );
     expect(found).toContain(
-      'settings.yaml: limits.usdPerRun: is unexpected, expected: "memory" | "cpus" | "minutes" | "usd-per-run" | "parallel" | "sessions" | "max"'
+      'settings.yaml: limits.usdPerRun: is unexpected, expected: "memory" | "cpus" | "minutes" | "parallel" | "sessions"'
     );
     expect(found).toContainEqual(
       expect.stringMatching(/^workflows\/w\.md: steps\.x\.bogus: is unexpected, expected: "agent" \| "run" \|/)

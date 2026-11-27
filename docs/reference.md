@@ -53,12 +53,17 @@ Committed graphs containing symlinks or submodules are refused. Each sync reload
 | `memory` | Docker size; `4g` | `6m` to `64g`, per command |
 | `cpus` | Number; 1.5 | 0.01 to 64, per command |
 | `minutes` | Number; 30 | Above 0, per session, script or setup |
-| `usd-per-run` | Number; 10 | Above 0, per run |
-| `max` | Map; absent | Issue-label ceilings for `minutes` and `usd-per-run`; each defaults to its limit above |
 | `parallel` | Integer; 2 | At least 1; concurrent scripts, check commands, setups and checkouts per instance |
 | `sessions` | Integer; 2 | At least 1; concurrent sessions and judges per instance |
 
 <!-- code: src/run/execute.ts#slotsRef -->
+
+`plugins.limits`, read by the shipped `limits` plugin. A repo graph may set it; host values win per key. `plugins: { limits: false }` in host settings turns spend caps and limit labels off. <!-- code: src/plugins/limits.ts#settings -->
+
+| Field | Type; default | Range or scope |
+| --- | --- | --- |
+| `usd-per-run` | Number; 10 | Above 0, per run |
+| `max` | Map; absent | Issue-label ceilings for `minutes` and `usd-per-run`; each defaults to its limit |
 
 Step `limits` override the specified `memory` and `cpus` fields. See [shared slots](workflows.md#order-and-limits) and [`box` restrictions](sandbox.md#runners). <!-- code: src/types.ts#CommandLimits src/remote.ts#whyBoxRefused src/run/check.ts#runStepChecks --> <!-- code: src/run/execute.ts#runShell src/run/execute.ts#runSession src/run/execute.ts#slotsRef src/run/check.ts#runStepChecks -->
 

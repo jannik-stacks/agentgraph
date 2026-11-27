@@ -19,8 +19,10 @@ The workflow starts on an issue labelled `agent:ready` or a `/agent` comment, an
 # settings.yaml
 limits:
   minutes: 10
-  usd-per-run: 1
   parallel: 1
+plugins:
+  limits:
+    usd-per-run: 1
 ```
 
 ```md
@@ -148,8 +150,10 @@ repo: acme/left-pad
 setup: npm ci --no-audit --no-fund
 limits:
   minutes: 30
-  usd-per-run: 5
   parallel: 1
+plugins:
+  limits:
+    usd-per-run: 5
 ```
 
 `checks/tests.md` keeps `mode: block` with `run: npm test`. `npm run lint` becomes a tier 1 candidate in the

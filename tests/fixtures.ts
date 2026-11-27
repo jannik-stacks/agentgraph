@@ -1,6 +1,7 @@
 import type { VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
 import { eyes } from '../src/plugins/eyes.ts';
+import { limits } from '../src/plugins/limits.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
@@ -104,6 +105,25 @@ export const compileWorkflowText = (path: string, text: string, names: Parameter
 const kinds = ['comment', 'label', 'push', 'pull_request', 'merge', 'issue', 'ask', 'back'] as const;
 const doc = <T>(name: string, fields: T) => ({ ...fields, name, path: `${name}.md`, body: `You are ${name}.` });
 
+export const makeTestHook = (
+  plugin: { name: string; on?: object },
+  settings?: unknown,
+  from: 'shipped' | 'host' | 'repo' = 'shipped'
+): Graph['registry']['hooks'][number] => ({
+  plugin: plugin.name,
+  from,
+  context: h => ({ settings, env: {}, files: makePluginFiles(join(h.data, 'plugins', plugin.name)), log: () => {} }),
+  ...plugin.on,
+});
+
+export const withPluginSettings = (graph: Graph, plugin: { name: string; on?: object }, settings: unknown): Graph => ({
+  ...graph,
+  registry: {
+    ...graph.registry,
+    hooks: graph.registry.hooks.map(h => (h.plugin === plugin.name ? makeTestHook(plugin, settings, h.from) : h)),
+  },
+});
+
 export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 'mode'>> = {}): Graph => {
   const f = fixture(graph);
   return {
@@ -125,23 +145,11 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       Object.entries(f.checks).map(([n, { mode }]) => [n, doc(n, { mode, ...checks[n], version: 'fixture' })])
     ),
     workflows: f.workflows,
-    limits: { minutes: 1, usdPerRun: 10, parallel: 2, sessions: 2 },
+    limits: { minutes: 1, parallel: 2, sessions: 2 },
     registry: {
       tools: {},
       pages: [],
-      hooks: [
-        {
-          plugin: 'eyes',
-          from: 'shipped',
-          context: h => ({
-            settings: undefined,
-            env: {},
-            files: makePluginFiles(join(h.data, 'plugins', 'eyes')),
-            log: () => {},
-          }),
-          ...(eyes.on as object),
-        },
-      ],
+      hooks: [makeTestHook(eyes), makeTestHook(limits, { usdPerRun: 10 })],
       trackers: {},
       syntaxes: [comments.syntax!],
       triggers: builtinTriggers,

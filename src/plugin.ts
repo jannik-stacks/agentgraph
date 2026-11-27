@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tool as aiTool, asSchema, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
-import { type JsonValue, ownerPattern } from './meta.ts';
+import { JsonValue, ownerPattern } from './meta.ts';
 import type { TokenCounts } from './prices.ts';
 import type { Proposal } from './proposal.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
@@ -156,6 +156,27 @@ export type EventHook<S = undefined> = (
   }
 ) => HookMove | Promise<HookMove>;
 
+export type SessionHook<S = undefined> = (
+  input: {
+    run: Pick<Run, 'id' | 'workflow' | 'step' | 'status' | 'tries' | 'rounds' | 'waiting'>;
+    issue?: Pick<Issue, 'number' | 'labels'> & { events: readonly Event[] };
+    spend: { usd: number; unpriced?: string };
+    minutes: number;
+    stop?: 'timeout';
+  },
+  context: HookContext<S>
+) => typeof SessionResult.Encoded | void | Promise<typeof SessionResult.Encoded | void>;
+export const SessionResult = Schema.UndefinedOr(
+  Schema.Struct({
+    meta: Schema.optionalKey(JsonValue),
+    call: Schema.optionalKey(
+      Schema.Struct({ verb: Schema.Literal('wait'), input: Schema.Struct({ why: Schema.NonEmptyString }) })
+    ),
+    minutes: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+    costNote: Schema.optionalKey(Schema.String),
+  })
+);
+
 type Node = Record<string, unknown>;
 const map = (node: unknown, f: (node: Node) => unknown): unknown =>
   Array.isArray(node)
@@ -237,6 +258,7 @@ export const makePlugin = <
       status?: RunHook<StatusChange, S>;
       delivery?: RunHook<{ issue: number; events: Event[] }, S>;
       end?: RunHook<Pick<Run, 'issue' | 'status'>, S>;
+      session?: SessionHook<S>;
     };
     triggers?: { [K in keyof W]: Trigger<W[K]> };
     watch?: WatchMember<S>;
@@ -259,7 +281,7 @@ const StudioPage = Schema.Struct({
 const PluginFile = Schema.Struct({
   name: Schema.String.check(
     Schema.isPattern(ownerPattern),
-    Schema.makeFilter(name => name !== 'engine' || 'engine is the engine')
+    Schema.makeFilter(name => (name !== 'engine' && name !== 'run') || `${name} is reserved`)
   ),
   settingsSchema: Schema.optional(Codec),
   repoSettingsSchema: Schema.optional(Codec),
@@ -292,6 +314,7 @@ const PluginFile = Schema.Struct({
       status: Schema.optional(Fn<RunHook<StatusChange, unknown>>()),
       delivery: Schema.optional(Fn<RunHook<{ issue: number; events: Event[] }, unknown>>()),
       end: Schema.optional(Fn<RunHook<Pick<Run, 'issue' | 'status'>, unknown>>()),
+      session: Schema.optional(Fn<SessionHook<unknown>>()),
     })
   ),
   tools: Schema.Record(

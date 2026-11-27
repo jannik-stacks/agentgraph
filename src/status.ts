@@ -7,7 +7,7 @@ export const findRunsWaitingOnPeople = <R extends Pick<Run, 'id' | 'status' | 'w
     .filter(
       run =>
         run.status === 'waiting' &&
-        !runs.some(c => c.parent === run.id && run.waiting?.on === 'run' && run.waiting.id === c.id)
+        !runs.some(c => c.parent === run.id && run.waiting && 'id' in run.waiting && run.waiting.id === c.id)
     )
     .toSorted((a, b) => b.started.localeCompare(a.started));
 

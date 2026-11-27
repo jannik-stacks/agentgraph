@@ -179,7 +179,7 @@ describe('the status header', () => {
   });
 
   it('shows the spend against the usd-per-run a run works with', () => {
-    const limited = { ...run, id: 'priced', limits: { usdPerRun: { value: 40 }, minutes: { value: 30 } } };
+    const limited = { ...run, id: 'priced', costNote: 'of $40' };
     expect(header([limited])).toContain('| running | $0.42 of $40 |');
   });
 

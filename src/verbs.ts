@@ -1,5 +1,5 @@
 import { Result, Schema } from 'effect';
-import { labelPrefix, limitLabels, type Event, type EventCall, type Move, type VerbCall } from './event.ts';
+import type { Event, EventCall, Move, VerbCall } from './event.ts';
 import type { Syntax, Trigger } from './plugin.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { Outcome, Run } from './types.ts';
@@ -37,6 +37,11 @@ export const verbTable = {
   resume: {
     input: Schema.Struct({}),
     apply: (run: Run): Outcome | undefined => (isParked(run) ? { kind: 'answer', text: '' } : undefined),
+  },
+  wait: {
+    input: Schema.Struct({ why: Schema.NonEmptyString }),
+    apply: (run: Run, { why }: { why: string }, { origin }: { origin: string }): Outcome | undefined =>
+      run.status === 'running' ? { kind: 'ask', question: why, waiting: { on: origin, why } } : undefined,
   },
 };
 
@@ -129,8 +134,12 @@ export function pickVerbTarget(
   const picked = picks.find(w => w.name === call.workflow);
   if (call.workflow !== undefined && !picked)
     return { why: `${call.workflow} is not a comment workflow. Use one of ${picks.map(w => w.name).join(', ')}.` };
-  if (!isVerb(call.verb))
-    return { why: `${call.verb} is not a verb. Use ${Object.keys(verbTable).join(', ')} or a workflow name.` };
+  if (!isVerb(call.verb) || call.verb === 'wait')
+    return {
+      why: `${call.verb} is not a verb. Use ${Object.keys(verbTable)
+        .filter(v => v !== 'wait')
+        .join(', ')} or a workflow name.`,
+    };
   const verb = call.verb;
   const decoded = Schema.decodeUnknownResult(verbTable[verb].input, { onExcessProperty: 'error' })(call.input);
   if (Result.isFailure(decoded))
@@ -186,17 +195,6 @@ export function pickEventMove(w: Workflow, run: Run, m: Event, hooked?: Move): M
   return usable(hooked) ?? usable(kind && w.on[kind]) ?? usable(usual);
 }
 
-const findEventCall = (run: Run, m: Event): Pick<EventCall, 'verb' | 'input'> | undefined => {
-  if (m.kind === 'closed') return { verb: 'stop', input: { why: 'closed' } };
-  if (
-    run.waiting?.on === 'limits' &&
-    (m.kind === 'label' || m.kind === 'unlabel') &&
-    Object.keys(limitLabels).some(key => m.label?.startsWith(`${labelPrefix}${key}:`))
-  )
-    return { verb: 'answer', input: { text: '' } };
-  return undefined;
-};
-
 export function getEventOutcome(
   w: Workflow,
   run: Run,
@@ -204,16 +202,19 @@ export function getEventOutcome(
   lined: Event[] = [],
   target?: ReturnType<typeof pickVerbTarget>,
   hooked?: Move,
-  triggered: Pick<EventCall, 'verb' | 'input'>[] = []
+  triggered: (Pick<EventCall, 'verb' | 'input'> & { source?: { origin: string } })[] = []
 ): Outcome | undefined {
   if (!m.trusted || m.issue !== run.issue) return undefined;
-  const implicit = triggered.find(c => c.verb !== 'start') ?? findEventCall(run, m);
+  const implicit =
+    triggered.find(c => c.verb !== 'start') ??
+    (m.kind === 'closed' ? { verb: 'stop', input: { why: 'closed' } } : undefined);
   if (implicit?.verb === 'answer') return run.status === 'waiting' ? { kind: 'answer', text: '' } : undefined;
   const call = target && !('why' in target) && target.run?.id === run.id ? target : undefined;
   if (isCommand(m) && !call) return undefined;
   const verb = implicit?.verb ?? call?.verb;
   const handler = verb && isVerb(verb) ? verbTable[verb] : undefined;
-  if (handler && 'apply' in handler) return handler.apply(run, (implicit ?? call)!.input);
+  if (handler && 'apply' in handler)
+    return handler.apply(run, (implicit ?? call)!.input as never, implicit?.source ?? { origin: 'engine' });
   const move = pickEventMove(w, run, m, hooked);
   if (move === undefined || move === 'none' || isRunDone(run)) return undefined;
   if (move === 'pass') return { kind: 'pass' };

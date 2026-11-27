@@ -1,4 +1,4 @@
-import { Schema } from 'effect';
+import { Option, Schema } from 'effect';
 import { useAtomValue } from 'jotai';
 import { createContext, memo, type ReactNode, useContext, useState } from 'react';
 import type { Proposal } from '../../../src/proposal.ts';
@@ -36,8 +36,17 @@ export type Row = {
 
 const usd = ({ usd: n = 0, unpriced }: Parameters<typeof sumSpend>[0][number]) =>
   `${n === 0 ? '$0' : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`}${unpriced === undefined ? '' : '+'}`;
-const formatLimitTip = ({ label }: NonNullable<ServedRun['run']['limits']>['usdPerRun']) =>
-  label ? `usd-per-run from ${label.name}, added by ${label.actor}` : 'usd-per-run from settings.yaml';
+const LimitsMeta = Schema.Struct({
+  limits: Schema.Struct({
+    usdPerRun: Schema.Struct({
+      label: Schema.optionalKey(Schema.Struct({ name: Schema.String, actor: Schema.String })),
+    }),
+  }),
+});
+const formatLimitTip = (meta: unknown) => {
+  const label = Option.getOrUndefined(Schema.decodeUnknownOption(LimitsMeta)(meta))?.limits.usdPerRun.label;
+  return label ? `usd-per-run from ${label.name}, added by ${label.actor}` : 'usd-per-run from settings.yaml';
+};
 const used = (u: CommandExit['used']) =>
   u
     ? `, ${Math.round(u.peak / 2 ** 20)} MB peak, ${(u.cpu / 1000).toFixed(1)} s cpu${u.oom ? ', out of memory' : ''}`
@@ -624,9 +633,9 @@ export const runRow = (r: ServedRun, open = false, expand = false, target?: Time
           graph
         </Link>
         <Col className="w-[13ch] text-right text-zinc-500">
-          {run.limits ? (
-            <Tooltip tip={formatLimitTip(run.limits.usdPerRun)}>
-              {usd(r)} of ${run.limits.usdPerRun.value}
+          {run.costNote ? (
+            <Tooltip tip={formatLimitTip(run.meta)}>
+              {usd(r)} {run.costNote}
             </Tooltip>
           ) : (
             usd(r)

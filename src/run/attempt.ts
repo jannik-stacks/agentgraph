@@ -11,7 +11,7 @@ import {
   getEvents,
   formatParagraphs,
 } from '../context.ts';
-import { type Step, whyNoChange, type Workflow, formatTemplate, getStepReturns } from '../workflow.ts';
+import { type Step, whyNoChange, type Workflow, formatTemplate, getStepReturns, removeThreads } from '../workflow.ts';
 import { sandboxPaths, SandboxError } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
@@ -49,7 +49,6 @@ import {
   writeOnce,
   writeProposals,
   useRunLink,
-  removeThreads,
 } from './settle.ts';
 import {
   formatReason,

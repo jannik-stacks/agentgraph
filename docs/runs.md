@@ -85,11 +85,11 @@ Initial saves hold run locks. Readers validate runs, traces and checks against s
 | `tries`, `rounds` | Attempts, returns per step |
 | `sessions`, `judges` | Kept sessions for steps and agent judges, respectively |
 | `feedback`, `reason` | Context for retries or retros; reason for waiting or stopping |
-| `waiting` | `on`: `run` with `id`, `limits` with `why`, or `engine` with `error`; supplies shown reason |
+| `waiting` | `on`: `run` with `id`, `engine` with `error`, or a plugin name such as `limits` with `why`; supplies shown reason |
 | `reported` | Carried step reports |
 | `restarted` | Human restart |
 | `retried` | Failure retry used; next failure waits |
-| `limits` | `minutes`, `usd-per-run`, source labels; `timeout` after deadline |
+| `minutes`, `costNote` | Timeout in force for this run and the text after its cost in the status header, both from session hooks |
 | `answers` | Human answers with their questions |
 | `replyTo`, `statusUnsynced` | Where people last spoke; status not yet shown |
 | `eventCursor` | Last event intake |
@@ -150,7 +150,7 @@ Resumed sessions count only new usage and cost. The engine saves cumulative harn
 
 ## The check record
 
-`checks.jsonl` records version, result, findings, `value` or `share`, `empty` and n/a flags, cost, and optional exit, resource use and output log. `later` marks `check --runs` results. Versions hash the check, judge, harness, model and graph scripts. Session and check costs stay separate; run spend includes both. <!-- code: src/run/settle.ts#readRunSpend src/trace.ts#getRunSpend --> See [result selection](checks.md#the-results-tab). <!-- code: src/types.ts#CheckEntry src/store.ts#fileStore --> <!-- code: src/folder.ts#loadGraph src/trace.ts#findLatestChecks -->
+`checks.jsonl` records version, result, findings, `value` or `share`, `empty` and n/a flags, cost, and optional exit, resource use and output log. `later` marks `check --runs` results. Versions hash the check, judge, harness, model and graph scripts. Session and check costs stay separate; run spend includes both. <!-- code: src/run/events.ts#readRunSpend src/trace.ts#getRunSpend --> See [result selection](checks.md#the-results-tab). <!-- code: src/types.ts#CheckEntry src/store.ts#fileStore --> <!-- code: src/folder.ts#loadGraph src/trace.ts#findLatestChecks -->
 
 ## Run links
 

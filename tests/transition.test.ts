@@ -500,6 +500,7 @@ describe('getEventOutcome', () => {
     ['/agent:plan fix it', {}, { verb: 'answer', input: { text: 'fix it' }, workflow: 'plan' }],
     ['/agent:issue:restart', {}, { verb: 'restart', input: {}, run: 'r1', workflow: 'issue' }],
     ['/agent:bogus', {}, 'bogus is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.'],
+    ['/agent:wait:why', {}, 'wait is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.'],
     ['/agent:restart:nope', {}, 'issue has no step nope. Its steps are triage, implement, review, merge.'],
     ['/agent:restart', { restart: false }, 'restart is turned off here.'],
     ['/agent:restart', { restart: ['ana', 'bob'] }, 'Only ana, bob may use restart.'],

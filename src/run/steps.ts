@@ -1,10 +1,11 @@
 import { Effect, Option } from 'effect';
-import { type Workflow, formatTemplate, transition, isRunDone, isQuiet } from '../workflow.ts';
+import { type Workflow, formatTemplate, transition, isRunDone, removeThreads } from '../workflow.ts';
 import type { Event, Issue } from '../event.ts';
-import { type Graph, formatLimitRaise, makeRunGraph, parseIssueLimits } from '../folder.ts';
+import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { Tracker, findBranchPull } from '../tracker.ts';
-import { formatSpend, makeOutcomeLine } from '../trace.ts';
+import { makeOutcomeLine } from '../trace.ts';
+import { verbTable } from '../verbs.ts';
 import { context, getEvents, formatParagraphs } from '../context.ts';
 import { Sandbox, SandboxError } from '../sandbox.ts';
 import { ensureGraphRef, readGit, writeCheckoutTree, commitCheckout, readEngineVersions } from '../git.ts';
@@ -17,10 +18,11 @@ import {
   readEarlierBranch,
   findRouter,
   runHooks,
+  runSessionHooks,
 } from './events.ts';
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { formatSettled } from './start.ts';
-import { removeThreads, writeStatus, readRunSpend, runEndChecks } from './settle.ts';
+import { writeStatus, runEndChecks } from './settle.ts';
 import { moveCheckoutOnto, readBaseGain, writeSavedWork } from './follow.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
@@ -90,31 +92,13 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         }
         if (current.status === 'running') yield* admit(Option.getOrUndefined(t)?.issue);
       });
-    const formatTimeout = (limits: NonNullable<Run['limits']>) =>
-      `A command ran past the ${limits.minutes.value}-minute limit, ${formatLimitRaise(graph.limits, limits, 'minutes')}`;
-    const waitOnLimits = (why: string, run = current) =>
-      settle(
-        { kind: 'ask', question: why, waiting: { on: 'limits', why } },
-        isQuiet(w)
-          ? transition(w, run, { kind: 'stop', why })
-          : { ...removeThreads(run), status: 'waiting', waiting: { on: 'limits', why } }
-      );
-    const admit = (issue?: Issue & { events: readonly Event[] }) =>
+    const admit = (issue?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
       Effect.gen(function* () {
-        const read = issue
-          ? parseIssueLimits(graph.limits, issue)
-          : (current.limits ?? parseIssueLimits(graph.limits, { labels: [], events: [] }));
-        if ('why' in read) return yield* waitOnLimits(read.why);
-        const timeout = current.limits?.timeout && read.minutes.value <= current.limits.minutes.value;
-        const limits = timeout ? { ...read, timeout } : read;
-        if (JSON.stringify(limits) !== JSON.stringify(current.limits))
-          yield* store.put((current = { ...current, limits }));
-        if (limits.timeout) return yield* waitOnLimits(formatTimeout(limits));
-        const spend = yield* readRunSpend(current.id);
-        if (spend.usd >= limits.usdPerRun.value)
-          yield* waitOnLimits(
-            `Spent ${formatSpend(spend)} of the $${limits.usdPerRun.value} usd-per-run limit, ${formatLimitRaise(graph.limits, limits, 'usd-per-run')}`
-          );
+        const asked = yield* runSessionHooks(graph, current, { ...(issue && { issue }), ...(stop && { stop }) });
+        if (JSON.stringify(asked.run) !== JSON.stringify(current)) yield* store.put((current = asked.run));
+        const outcome = asked.wait && verbTable.wait.apply(current, asked.wait, asked.wait);
+        if (outcome) yield* settle(outcome, transition(w, current, outcome));
+        return outcome !== undefined;
       });
     const walk = Effect.gen(function* () {
       const base = w.base ?? (yield* tracker.base);
@@ -217,16 +201,17 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       if (files !== undefined)
         yield* store.trace(run.id, { at: new Date().toISOString(), step: current.step, cache: { files } });
     });
-    const halt = (e: SandboxError | SessionStop | TrackerError) => {
+    const halt = (
+      e: SandboxError | SessionStop | TrackerError,
+      admitted = false
+    ): Effect.Effect<void, StoreError, Store | Tracker> => {
       const why = formatFailure(e);
       if (e._tag === 'SessionStop' && e.reason === 'human')
         return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: 'Stopped by a person.' }));
       if (e._tag === 'SessionStop' && e.reason === 'login')
         return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: rejected }), 'login');
-      if ('reason' in e && e.reason === 'timeout' && current.limits) {
-        const limits = { ...current.limits, timeout: true as const };
-        return waitOnLimits(formatTimeout(limits), { ...current, limits });
-      }
+      if ('reason' in e && e.reason === 'timeout' && !admitted)
+        return Effect.flatMap(admit(undefined, 'timeout'), waits => (waits ? Effect.void : halt(e, true)));
       const host = e._tag === 'SandboxError' && e.reason === 'host';
       if (!current.retried && !host) return settle({ kind: 'ask', question: why }, { ...current, retried: true });
       return settle(
