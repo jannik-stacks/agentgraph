@@ -4,11 +4,14 @@ import { Result, Schema } from 'effect';
 
 export const readDirOrEmpty = (dir: string) => readDirEntriesOrEmpty(dir).map(e => e.name);
 
-export const readDirEntriesOrEmpty = (dir: string) => {
+export const readDirEntriesOrEmpty = (dir: string) =>
+  readSyncOrUndefined(() => readdirSync(dir, { withFileTypes: true })) ?? [];
+
+export const readSyncOrUndefined = <T>(read: () => T): T | undefined => {
   try {
-    return readdirSync(dir, { withFileTypes: true });
+    return read();
   } catch (e) {
-    return readOrUndefined(e) ?? [];
+    return readOrUndefined(e);
   }
 };
 

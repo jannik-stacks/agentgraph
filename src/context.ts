@@ -40,8 +40,8 @@ export const formatEventLine = (m: Event): string => {
 };
 
 const timeline = (t: IssueWithPull, keep: (m: Event) => boolean) =>
-  [t.issue, ...(t.pull ? [t.pull] : [])]
-    .flatMap(issue => issue.events.filter(keep))
+  getEvents(t)
+    .filter(keep)
     .sort((a, b) => a.at.localeCompare(b.at))
     .map(m => (t.pull ? `#${m.issue} ${formatEventLine(m)}` : formatEventLine(m)));
 
