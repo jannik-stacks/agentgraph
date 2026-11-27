@@ -394,8 +394,7 @@ if (!i) {
     for (const file of readdirSync(graph, { recursive: true, encoding: 'utf8' }).toSorted()) console.log(`  ${file}`);
     process.exit(0);
   }
-  const opened = await openTracker(i, scope);
-  await runOnInstance(values.base === undefined ? opened.i : { ...opened.i, base: values.base }, opened, graph);
+  await runOnInstance(values.base === undefined ? i : { ...i, base: values.base }, await openTracker(i, scope), graph);
 }
 
 async function openTracker(instance: Instance, scope: InstanceEnv) {
@@ -407,7 +406,7 @@ async function openTracker(instance: Instance, scope: InstanceEnv) {
     fail(
       `the tracker folder ${instance.tracker} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
     );
-  return { i: instance, setup, current };
+  return { setup, current };
 }
 
 function instructed() {
@@ -456,11 +455,7 @@ function instructed() {
   };
 }
 
-async function runOnInstance(
-  i: Instance,
-  { setup, current }: Pick<Awaited<ReturnType<typeof openTracker>>, 'setup' | 'current'>,
-  graph: string
-) {
+async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType<typeof openTracker>>, graph: string) {
   trackerSetup = setup;
   const writer = setup.writeAs?.(i.owner, current.trust);
   const startInstruction = async (instruction: Instruction) => {
@@ -906,16 +901,14 @@ async function serve(
 }
 
 async function serveLocked(
-  instance: Instance,
+  i: Instance,
   tag: string,
   shared: ReturnType<typeof makeSlots> | undefined,
   watching?: ReturnType<typeof makeWatchHost>
 ) {
-  let scope = await readInstanceEnv(instance, makeHarnessChoice(values.provider), defaults, commandEnv);
-  scope.env.AGENTGRAPH_DIR = await ensureInstanceGraph(instance, values.dir ?? scope.env.AGENTGRAPH_DIR);
-  const opened = await openTracker(instance, scope);
-  const { i } = opened;
-  let { setup, current } = opened;
+  let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), defaults, commandEnv);
+  scope.env.AGENTGRAPH_DIR = await ensureInstanceGraph(i, values.dir ?? scope.env.AGENTGRAPH_DIR);
+  let { setup, current } = await openTracker(i, scope);
   const moved = await setup.ensureBase?.(i);
   if (moved) fail(moved, 1);
   const uncommitted = await whyGraphUncommitted(i, scope.env.AGENTGRAPH_DIR);
