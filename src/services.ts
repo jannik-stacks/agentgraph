@@ -1,4 +1,3 @@
-import { homedir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -14,9 +13,19 @@ import {
   splitNames,
   readOverrides,
   readHarnessSettings,
+  readHostPluginSettings,
 } from './harnesses.ts';
 import { parseGraphSettings, type Graph } from './folder.ts';
-import { readPlugins, type RunnerHost, type TrackerHost, type WatchMember } from './plugin.ts';
+import {
+  type PluginHost,
+  readDataDir,
+  readPluginEnv,
+  readPlugins,
+  type RunnerHost,
+  type TrackerHost,
+  type WatchContext,
+} from './plugin.ts';
+import { isCommittedGraph } from './env.ts';
 import { readOrUndefined } from './read.ts';
 import { plugins as builtins } from './plugins/index.ts';
 
@@ -59,8 +68,20 @@ const passed = Effect.flatMap(
     )
 );
 
+const readBuiltinEnv = readPluginEnv(builtins.flatMap(plugin => ('env' in plugin && plugin.env) || []));
+
+export const readTrackerName = Config.all([
+  Config.String('AGENTGRAPH_TRACKER').pipe(Config.withDefault('')),
+  readBuiltinEnv,
+]).pipe(
+  Config.map(
+    ([tracker, env]) =>
+      tracker || (builtins.find(p => 'tracker' in p && 'env' in p && p.env?.some(name => env[name]))?.name ?? '')
+  )
+);
+
 export const hostSettings = {
-  data: Config.String('AGENTGRAPH_DATA').pipe(Config.withDefault(join(homedir(), '.agentgraph'))),
+  data: readDataDir,
   every: Config.schema(
     Schema.NumberFromString.check(Schema.makeFilter(n => n > 0 || 'Expected minutes above 0')),
     'AGENTGRAPH_EVERY'
@@ -71,21 +92,9 @@ export const hostSettings = {
   ).pipe(Config.withDefault(14)),
   image: Config.String('AGENTGRAPH_IMAGE').pipe(Config.withDefault(sandboxImage)),
   runner: Config.String('AGENTGRAPH_RUNNER').pipe(Config.withDefault('local')),
+  pluginEnv: readBuiltinEnv,
+  plugins: readHostPluginSettings,
 };
-
-const declaring = builtins.flatMap(plugin => ('env' in plugin && plugin.env ? [{ ...plugin, env: plugin.env }] : []));
-const trackerEnvNames = declaring.flatMap(plugin => plugin.env);
-
-const readTrackerEnv = Config.all(trackerEnvNames.map(name => Config.String(name).pipe(Config.withDefault('')))).pipe(
-  Config.map(values => Object.fromEntries(trackerEnvNames.flatMap((name, i) => (values[i] ? [[name, values[i]]] : []))))
-);
-
-export const readTrackerName = Config.all([
-  Config.String('AGENTGRAPH_TRACKER').pipe(Config.withDefault('')),
-  readTrackerEnv,
-]).pipe(
-  Config.map(([tracker, env]) => tracker || (declaring.find(plugin => plugin.env.some(name => env[name]))?.name ?? ''))
-);
 
 export const readHostSettings = async (flags: Partial<Record<'data' | 'tracker', string | undefined>>) => {
   const s = await Effect.runPromise(
@@ -116,20 +125,17 @@ export const settings = Config.all({
   checkLogs: Config.Literals(checkLogs, 'AGENTGRAPH_CHECK_LOGS').pipe(Config.withDefault('all' as const)),
   studio: Config.String('AGENTGRAPH_STUDIO_URL').pipe(Config.withDefault('')),
   trust: readOverrides.pipe(Config.map(overrides => overrides.trust)),
-  trackerEnv: readTrackerEnv,
   tracker: readTrackerName,
   trackerDir: Config.String('AGENTGRAPH_TRACKER_DIR').pipe(Config.withDefault('')),
 }).pipe(Effect.flatMap(s => Effect.map(passed, p => ({ ...s, passed: p }))));
 
-type PluginGraph = { dir: string; fromRepo: boolean };
+type PluginGraph = { dir: string; fromRepo: boolean; committed?: boolean };
 
-const readHostPlugins = async (graph?: PluginGraph) => {
+const readHostPlugins = async (graph?: PluginGraph, host: Record<string, unknown> = {}) => {
   const text = graph && (await readFile(join(graph.dir, 'settings.yaml'), 'utf8').catch(readOrUndefined));
   const settings = parseGraphSettings(text, () => {});
-  return {
-    ...(await readPlugins(graph?.dir, settings?.plugins, { builtins, origin: graph?.fromRepo ? 'repo' : 'host' })),
-    settings,
-  };
+  const origin = graph?.fromRepo || graph?.committed ? 'repo' : 'host';
+  return { ...(await readPlugins(graph?.dir, host, { builtins, origin, listed: settings?.plugins ?? {} })), settings };
 };
 
 const whereLoaded = {
@@ -142,28 +148,31 @@ const whyUnpicked = (
   kind: keyof typeof whereLoaded,
   name: string,
   members: object,
-  { origins }: Pick<Awaited<ReturnType<typeof readPlugins>>, 'origins'>
+  { origins }: Pick<Awaited<ReturnType<typeof readPlugins>>, 'origins'>,
+  graph?: PluginGraph
 ) => {
   if (!Object.hasOwn(members, name))
     return Object.hasOwn(origins, name)
       ? `plugin ${name} has no ${kind}`
       : `no ${kind} plugin ${name}; ${kind}s: ${Object.keys(members).join(', ')}`;
-  if (origins[name] === 'repo')
+  if (origins[name] === 'repo' && !graph?.committed)
     return `${kind} ${name} is a plugin of a graph read from the repo; ${whereLoaded[kind]}`;
   return undefined;
 };
 
-const findHostGraph = (s: Pick<Settings, 'graph'>) =>
-  isAbsolute(s.graph) && existsSync(s.graph) ? { dir: s.graph, fromRepo: false } : undefined;
+const findHostGraph = (s: Pick<Settings, 'graph' | 'data'>) =>
+  isAbsolute(s.graph) && existsSync(s.graph)
+    ? { dir: s.graph, fromRepo: false, committed: isCommittedGraph(s, s.graph) }
+    : undefined;
 
-const pickRunner = async (name: string, graph?: PluginGraph) => {
-  const registry = await readHostPlugins(graph);
-  const problem = whyUnpicked('runner', name, registry.runners, registry);
+const pickRunner = async (name: string, graph?: PluginGraph, host?: Record<string, unknown>) => {
+  const registry = await readHostPlugins(graph, host);
+  const problem = whyUnpicked('runner', name, registry.runners, registry, graph);
   if (problem) return { problem };
   const plugin = registry.runners[name]!;
   const fail = (detail: string) => new SandboxError({ reason: 'infra', detail });
   return {
-    runner: (host: RunnerHost) =>
+    runner: (host: PluginHost & RunnerHost) =>
       Layer.effect(
         Runner,
         Layer.build(plugin(host)).pipe(
@@ -179,53 +188,72 @@ const pickRunner = async (name: string, graph?: PluginGraph) => {
 export const pickAuth = async (chosen: string | undefined, graph?: PluginGraph) => {
   const registry = await readHostPlugins(graph);
   const { auths, settings } = registry;
-  if (graph?.fromRepo && settings?.auth !== undefined)
+  const listed = Object.keys(settings?.plugins ?? {}).filter(name => Object.hasOwn(auths, name));
+  if (listed.length && graph?.fromRepo)
     return { problem: `auth in ${graph.dir}: a graph read from the repo cannot pick the studio's auth` };
-  const name = chosen ?? settings?.auth ?? process.env.AGENTGRAPH_AUTH ?? 'token';
+  if (listed.length > 1) return { problem: `plugins lists more than one auth: ${listed.join(', ')}` };
+  const name = chosen ?? listed[0] ?? process.env.AGENTGRAPH_AUTH ?? 'token';
   const problem = whyUnpicked('auth', name, auths, registry);
   if (problem) return { problem };
   return { name, settings: settings?.plugins?.[name], auth: auths[name]! };
 };
 
-const makeRunnerHost = (s: Pick<Settings, 'data' | 'cache' | 'image' | 'proxy'>): RunnerHost => ({
+const makeRunnerHost = (s: Pick<Settings, 'data' | 'cache' | 'image' | 'proxy' | 'pluginEnv'>) => ({
   data: s.data,
+  env: s.pluginEnv,
   cache: s.cache,
   image: s.image,
   direct: findLocalModelHosts(s.proxy.url),
 });
 
-const buildRunner = (name: string, graph: Parameters<typeof pickRunner>[1], host: RunnerHost) =>
+const buildRunner = (
+  name: string,
+  graph: Parameters<typeof pickRunner>[1],
+  host: PluginHost & RunnerHost,
+  settings?: Record<string, unknown>
+) =>
   Effect.gen(function* () {
-    const picked = yield* Effect.promise(() => pickRunner(name, graph));
+    const picked = yield* Effect.promise(() => pickRunner(name, graph, settings));
     if ('problem' in picked) return yield* Effect.fail(new Error(picked.problem));
     return Context.get(yield* Layer.build(picked.runner(host)), Runner);
   });
 
-export const makeRunner = (s: Settings) => Effect.scoped(buildRunner(s.runner, findHostGraph(s), makeRunnerHost(s)));
+export const makeRunner = (s: Settings) =>
+  Effect.scoped(buildRunner(s.runner, findHostGraph(s), makeRunnerHost(s), s.plugins));
 
 export const whyRunnerRefuses = (
-  s: Pick<Settings, 'runner' | 'data' | 'image'>,
+  s: Pick<Settings, 'runner' | 'data' | 'image' | 'pluginEnv' | 'plugins'>,
   graph: Parameters<typeof pickRunner>[1],
   loaded: Graph
 ) =>
   s.runner === 'local'
     ? Effect.succeed(undefined)
-    : Effect.scoped(buildRunner(s.runner, graph, { data: s.data, image: loaded.image ?? s.image })).pipe(
+    : Effect.scoped(
+        buildRunner(s.runner, graph, { data: s.data, env: s.pluginEnv, image: loaded.image ?? s.image }, s.plugins)
+      ).pipe(
         Effect.map(runner => runner.whyRefused?.(loaded)),
         Effect.catch(e => Effect.succeed('detail' in e ? e.detail : e.message))
       );
 
+type Registry = Awaited<ReturnType<typeof readHostPlugins>>;
+
 export const pickTracker = async (
   name: string,
-  graph?: PluginGraph
+  graph?: PluginGraph,
+  host?: Record<string, unknown>
 ): Promise<
-  | { plugin: string; tracker: (host: TrackerHost) => TrackerSetup; watch?: WatchMember; dir?: string }
+  | {
+      plugin: string;
+      tracker: (host: PluginHost & TrackerHost) => TrackerSetup;
+      watch?: Registry['watches'][string];
+      dir?: string;
+    }
   | { problem: string }
 > => {
   if (!name) return { problem: 'name a tracker with AGENTGRAPH_TRACKER or set the App env' };
-  const registry = await readHostPlugins(graph);
-  const trackers = registry.trackers as Record<string, (host: TrackerHost) => TrackerSetup>;
-  const problem = Object.hasOwn(registry.origins, name) && whyUnpicked('tracker', name, trackers, registry);
+  const registry = await readHostPlugins(graph, host);
+  const trackers = registry.trackers as Record<string, (host: PluginHost & TrackerHost) => TrackerSetup>;
+  const problem = Object.hasOwn(registry.origins, name) && whyUnpicked('tracker', name, trackers, registry, graph);
   if (problem) return { problem };
   const watch = (plugin: string) =>
     Object.hasOwn(registry.watches, plugin) ? { watch: registry.watches[plugin]! } : {};
@@ -237,17 +265,30 @@ export const pickTracker = async (
 };
 
 export const makeTrackerSetup = async (
-  s: Pick<Settings, 'repo' | 'studio' | 'trackerEnv' | 'graph' | 'tracker' | 'trackerDir'>
-): Promise<TrackerSetup & { plugin?: string; watch?: WatchMember; dir?: string }> => {
-  const picked = await pickTracker(s.tracker, findHostGraph(s));
+  s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'plugins' | 'graph' | 'tracker' | 'trackerDir'>
+): Promise<
+  TrackerSetup & {
+    plugin?: string;
+    watch?: (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
+    dir?: string;
+  }
+> => {
+  const picked = await pickTracker(s.tracker, findHostGraph(s), s.plugins);
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = picked.dir ?? s.trackerDir;
-  const setup = picked.tracker({ ...Struct.pick(s, ['repo', 'studio']), env: s.trackerEnv, ...(dir && { dir }) });
+  const host = { data: s.data, env: s.pluginEnv };
+  const setup = picked.tracker({ ...host, ...Struct.pick(s, ['repo', 'studio']), ...(dir && { dir }) });
   if (setup.origin.mirror && dir && dirname(setup.origin.mirror) !== dir)
     throw new Error(
       `tracker ${s.tracker} keeps its issues outside ${s.trackerDir}; an instance tracker wraps the folder it is given`
     );
-  return { ...setup, plugin: picked.plugin, ...(picked.watch && { watch: picked.watch }), ...(dir && { dir }) };
+  const { watch } = picked;
+  return {
+    ...setup,
+    plugin: picked.plugin,
+    ...(watch && { watch: more => watch({ ...host, ...more }) }),
+    ...(dir && { dir }),
+  };
 };
 
 const findLocalModelHosts = (url: string) =>
@@ -268,10 +309,10 @@ export const makeProductionLayers = (setup?: TrackerSetup) => {
   const places = rememberLast<ReturnType<typeof makeTrackerSetup>>();
   const runners = rememberLast<ReturnType<typeof pickRunner>>();
   return (s: Settings): Layer.Layer<Services> => {
-    const current = places([s.repo, s.studio, s.graph, s.tracker, s.trackerDir, s.trackerEnv], () =>
+    const current = places([s.repo, s.studio, s.graph, s.tracker, s.trackerDir, s.pluginEnv, s.plugins], () =>
       setup ? Promise.resolve(setup) : makeTrackerSetup(s)
     );
-    const runner = runners([s.runner, s.graph], () => pickRunner(s.runner, findHostGraph(s)));
+    const runner = runners([s.runner, s.graph, s.plugins], () => pickRunner(s.runner, findHostGraph(s), s.plugins));
     return Layer.unwrap(
       Effect.gen(function* () {
         const { layer: tracker, origin } = yield* Effect.promise(() => current);

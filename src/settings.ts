@@ -18,6 +18,7 @@ export const InstanceFile = Schema.Struct({
   exported: Schema.mutableKey(Schema.Record(Schema.String, Schema.String)),
   image: GraphSettings.fields.image,
   limits: Schema.optionalKey(Schema.Struct({ parallel: PositiveInt })),
+  plugins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 });
 
 export type Instance = Omit<typeof InstanceFile.Type, 'tracker'> & {

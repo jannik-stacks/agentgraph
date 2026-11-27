@@ -101,6 +101,7 @@ See [settings precedence](local.md#named-instances-and-settings). Variables link
 | `AGENTGRAPH_CACHE_VOLUME` | [Toolchains](sandbox.md#toolchains) |
 | `AGENTGRAPH_IMAGE` | [Images](sandbox.md#a-graphs-own-image) |
 | `AGENTGRAPH_RUNNER` | [Runners](sandbox.md#runners) |
+| `AGENTGRAPH_PLUGINS` | JSON of instance `plugins`, the host settings layer; [plugin settings](plugins.md#settings) |
 | `AGENTGRAPH_SANDBOX_URL` | [Hosting](hosting.md) |
 | `AGENTGRAPH_STUDIO_URL` | [Run links](runs.md#run-links) |
 

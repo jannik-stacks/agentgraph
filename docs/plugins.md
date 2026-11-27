@@ -31,8 +31,19 @@ Select it in `agents/triager.md`:
 tools: [read, grep, glob, issues]
 ```
 
-`execute` receives input, an abort signal, settings and tracker search. `settingsSchema` decodes `plugins.<name>`. Unknown tools or settings, duplicate names and symlinks fail validation.
+`execute` receives input, an abort signal, the plugin context and tracker search. Unknown tools or settings, duplicate names and symlinks fail validation.
 <!-- code: src/plugin.ts#ToolContext src/folder.ts#loadGraph src/plugin.ts#makePlugin src/folder.ts#GraphSettings src/plugin.ts#readPlugins -->
+
+## Settings
+
+Every member gets the same context: `settings`, `env`, `files` and `log`. `settings` is `plugins.<name>` decoded by `settingsSchema`. `env` holds the variables the plugin lists in `env`, redacted; each name has one owner, a second plugin listing it fails the load, and `NAME_FILE` supplies `NAME` from a file. Only shipped plugins and plugins from a host graph get env; a plugin from the committed graph or any repo graph gets none. `files` reads and writes plain relative paths under `<data>/plugins/<name>`, at most 1 MiB per file. `log` writes a line prefixed with the plugin name.
+<!-- code: src/plugin.ts#PluginContext src/plugin.ts#readPluginEnv src/plugin.ts#makePluginFiles src/plugin.ts#readPlugins -->
+
+Settings come in two layers. The host layer is `plugins` in a host graph's `settings.yaml` with `instance.yaml` `plugins` merged over it per key; the repo layer is `plugins` in the committed graph or a graph read from the repo. The host wins per key. The repo layer is checked by `repoSettingsSchema`, so a plugin without one takes no repo settings; a repo plugin's own settings use `settingsSchema`. Keep trust, listen addresses, URLs and paths out of `repoSettingsSchema`. `false` in the host layer removes a plugin; the repo layer cannot remove one. A plugin without `settingsSchema` takes only `{}`.
+<!-- code: src/plugin.ts#readPlugins src/services.ts#readHostPlugins src/harnesses.ts#readHostPluginSettings src/harnesses.ts#readConfiguredGraph -->
+
+Plugin names are lowercase letters, digits, `-` and `_`, starting with a letter; `engine` is reserved. A plugin from a host graph replaces a shipped plugin of the same name; any other duplicate, including one from the committed graph, fails the load. The engine still picks a tracker or runner from the committed graph by its own name.
+<!-- code: src/plugin.ts#readPlugins -->
 
 Review plugins before use. They can access host files, environment and network during validation and execution. The engine supplies Effect, AI SDK and public plugin, tracker and runner entries. Other dependencies resolve from the graph. Helpers in subfolders affect the graph hash. Declarations reload on each sync; runner or imported-helper changes need a restart.
 <!-- code: src/plugin.ts#readPlugins bin/run.ts#serve studio/plugins.ts#makeStudioPagesPlugin -->
@@ -95,7 +106,7 @@ syntax: {
 
 ## Trackers
 
-`tracker({ repo, studio, env, dir })` returns `layer(trust)`, which provides `Tracker`, plus the git remote `origin`. `env` holds only the variables the plugin names in its `env` list; a shipped tracker whose listed variables are set becomes the default. A tracker that keeps its repo on the host sets `origin.mirror` and adds the operations the CLI and Studio call on it: `writeAs`, `writePullEvent`, `merge`, `close`, `export`, `readPull` and `ensureBase`. Without them those commands point at the tracker. Optional `status(n, to, names)` displays status names. `searchIssues` searches only the repository and applies text trust rules.
+`tracker({ repo, studio, dir, ...context })` returns `layer(trust)`, which provides `Tracker`, plus the git remote `origin`. A shipped tracker whose listed variables are set becomes the default. A tracker that keeps its repo on the host sets `origin.mirror` and adds the operations the CLI and Studio call on it: `writeAs`, `writePullEvent`, `merge`, `close`, `export`, `readPull` and `ensureBase`. Without them those commands point at the tracker. Optional `status(n, to, names)` displays status names. `searchIssues` searches only the repository and applies text trust rules.
 <!-- code: src/tracker.ts#Tracker src/tracker.ts#TrackerSetup src/tracker.ts#parseIssueSearch src/plugins/folder.ts#folderTracker src/plugins/github.ts#githubTracker -->
 
 Select a plugin name or built-in tracker folder with `--tracker` or [instance and environment settings](local.md#named-instances-and-settings). Tracker plugins require a graph read by the host. Unknown or incompatible selections fail `agi check`.
@@ -108,22 +119,22 @@ Wrap `folder` or `github` from `@jannik-stacks/agi/trackers`; see the [example](
 
 ### Watch
 
-`watch(context)` runs once per loop process, from the first instance that uses the plugin's tracker, and returns a stop function. `context.readInstances()` lists the instances it serves, each with `name`, `every`, the tracker `dir`, `files` (a folder under the instance data for cursors; plain relative paths only, no symlinks, at most 1 MiB per file) and `readEvents(since)`. `context.deliver({ instance, events, sweep })` appends events to the instance inbox and answers `{ added, dropped }`. It drops events with a CLI or run source, a call, a missing field, a bad date or a date more than 5 minutes ahead, and adds an event already delivered only once. `sweep: true` wakes a sleeping loop. A repo plugin cannot have `watch`.
+`watch(context)` runs once per loop process, from the first instance that uses the plugin's tracker, and returns a stop function. Its settings and `files` come from that instance. `context.readInstances()` lists the instances it serves, each with `name`, `every`, the tracker `dir`, `files` (a folder under the instance data for cursors; plain relative paths only, no symlinks, at most 1 MiB per file) and `readEvents(since)`. `context.deliver({ instance, events, sweep })` appends events to the instance inbox and answers `{ added, dropped }`. It drops events with a CLI or run source, a call, a missing field, a bad date or a date more than 5 minutes ahead, and adds an event already delivered only once. `sweep: true` wakes a sleeping loop. A repo plugin cannot have `watch`.
 
 `pollEvery(context, read)` from `@jannik-stacks/agi/trackers` returns `{ poke, stop }`. It reads each instance every `every` minutes, and once more a minute after `poke(instance)`, from its stored cursor minus 5 minutes, and delivers the events sorted in chunks of 500. The cursor never passes the time the read started. The shipped `github` plugin polls this way; `folder` watches its folder and asks for a sweep on an edit.
 <!-- code: src/plugin.ts#WatchMember src/plugin.ts#WatchContext src/run/watch.ts#makeWatchHost src/run/inbox.ts#appendInboxEvents src/plugins/poll.ts#pollEvery src/read.ts#findPathUnder -->
 
 ## Runners
 
-`runner` receives `RunnerHost` (`{ data, image, cache, direct }`) and settings, then returns a `Runner` layer. `open` starts a box for a checkout; `whyRefused` explains unsupported settings. `@jannik-stacks/agi/runners` exports `makeBoxRunner({ op, run })`: `op` handles box operations and `run` executes commands. Preserve read-only access and network restrictions. See [runner selection and validation](sandbox.md#runners) and [Modal](../examples/plugins/modal/modal.ts).
+`runner` receives the plugin context and `RunnerHost` (`{ data, image, cache, direct }`), then returns a `Runner` layer. `open` starts a box for a checkout; `whyRefused` explains unsupported settings. `@jannik-stacks/agi/runners` exports `makeBoxRunner({ op, run })`: `op` handles box operations and `run` executes commands. Preserve read-only access and network restrictions. See [runner selection and validation](sandbox.md#runners) and [Modal](../examples/plugins/modal/modal.ts).
 <!-- code: src/plugin.ts#makePlugin src/plugin.ts#RunnerHost src/sandbox.ts#Runner src/services.ts#pickRunner src/plugins/runners.ts#local src/plugins/runners.ts#box src/remote.ts#makeBoxRunner src/services.ts#whyRunnerRefuses examples/plugins/modal/modal.ts#makeModalRunner -->
 
 ## Auth
 
-`auth` receives the host environment and settings, then checks each request's URL, headers and login form. It returns `{ kind: 'user', user }`, `{ kind: 'login', url }` or `{ kind: 'refuse', why }`. Every studio page, API, action and live connection passes this gate.
-<!-- code: src/plugin.ts#AuthHost src/plugin.ts#AuthRequest src/plugin.ts#AuthResult -->
+`auth` receives the plugin context, then checks each request's URL, headers and login form. It returns `{ kind: 'user', user }`, `{ kind: 'login', url }` or `{ kind: 'refuse', why }`. Every studio page, API, action and live connection passes this gate.
+<!-- code: src/plugin.ts#AuthMember src/plugin.ts#AuthRequest src/plugin.ts#AuthResult -->
 
-Auth selection uses the first value: `npm run dev -- --auth <name>`, instance env, host graph `auth`, shell `AGENTGRAPH_AUTH`, then `token`. Repository graphs cannot select auth. Served instances must agree on auth and settings.
+Auth selection uses the first value: `npm run dev -- --auth <name>`, instance env, the one auth plugin listed under the host graph's `plugins`, shell `AGENTGRAPH_AUTH`, then `token`. Repository graphs cannot select auth. Served instances must agree on auth and settings.
 <!-- code: src/services.ts#pickAuth -->
 
 `token` generates a random token and prints a login URL. `AGENTGRAPH_STUDIO_TOKEN` sets a fixed token. `password` uses `AGENTGRAPH_STUDIO_PASSWORD`; explicitly selected `none` skips login. The [Cloudflare Access example](../examples/plugins/cloudflare-access.ts) checks signed headers and allowed email domains.

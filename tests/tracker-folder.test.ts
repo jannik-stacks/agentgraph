@@ -8,7 +8,7 @@ import { folder, folderTracker, writeIssueFile } from '../src/plugins/folder.ts'
 import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
 import { waitForLock } from '../src/owner.ts';
-import { tmp } from './kit.ts';
+import { makeTestContext, tmp } from './kit.ts';
 
 const readOpenNumbers = (dir: string) =>
   Effect.runPromise(
@@ -108,6 +108,7 @@ describe('folder watch', () => {
     const dir = tmp('tracker-watch');
     const sweeps: unknown[] = [];
     const stop = await folder.watch!({
+      ...makeTestContext(),
       readInstances: () => [
         {
           name: 'a',

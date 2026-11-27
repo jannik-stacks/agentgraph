@@ -9,7 +9,7 @@ import { Effect, type Layer, Schema } from 'effect';
 import { parse, stringify } from 'yaml';
 import { InstanceFile, type Instance } from './settings.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
-import { getCachePath } from './env.ts';
+import { getCachePath, isCommittedGraph } from './env.ts';
 import { findBranchPull, Tracker } from './tracker.ts';
 import { gitIdentity, makeHostEnv, readGit } from './git.ts';
 import type { JsonValue } from './meta.ts';
@@ -248,8 +248,6 @@ export const ensureInstanceGraph = async (i: Instance, flag?: string) => {
   }
   return ensureGraph(i, flag);
 };
-
-export const isCommittedGraph = (i: Instance, graph: string) => graph.startsWith(getCachePath(i.data, 'graphs'));
 
 export const whyGraphUncommitted = async (i: Instance, graph: string) => {
   if (!isCommittedGraph(i, graph)) return undefined;

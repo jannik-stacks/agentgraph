@@ -1,10 +1,17 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Redacted } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { password, token } from '../src/plugins/auths.ts';
 import { pickAuth } from '../src/services.ts';
+import { makeTestContext } from './kit.ts';
 import { startStudioServer } from './studio.ts';
+
+const makeSecretContext = (name: string, value: string) => ({
+  ...makeTestContext(),
+  env: { [name]: Redacted.make(value) },
+});
 
 const ask = (check: ReturnType<NonNullable<typeof token.auth>>, url: string, form?: string) =>
   check({
@@ -33,8 +40,8 @@ afterEach(() => {
 
 describe('built-in auth', () => {
   it('takes the start token from the URL or the form and the password only from the form', async () => {
-    const byToken = token.auth!({ env: { AGENTGRAPH_STUDIO_TOKEN: 'start-token' } }, undefined);
-    const byPassword = password.auth!({ env: { AGENTGRAPH_STUDIO_PASSWORD: 'shared' } }, undefined);
+    const byToken = token.auth!(makeSecretContext('AGENTGRAPH_STUDIO_TOKEN', 'start-token'));
+    const byPassword = password.auth!(makeSecretContext('AGENTGRAPH_STUDIO_PASSWORD', 'shared'));
     const results = await Promise.all([
       ask(byToken, '/'),
       ask(byToken, '/auth/login?token=start-token'),
@@ -53,13 +60,13 @@ describe('built-in auth', () => {
       { kind: 'user', user: 'password' },
       { kind: 'refuse', why: 'wrong password' },
     ]);
-    expect(() => password.auth!({ env: {} }, undefined)).toThrow('auth password needs AGENTGRAPH_STUDIO_PASSWORD');
+    expect(() => password.auth!(makeTestContext())).toThrow('auth password needs AGENTGRAPH_STUDIO_PASSWORD');
   });
 
   it('picks by the flag or env file, then settings.yaml, then the shell, then token', async () => {
-    const dir = await makeSettingsDir('auth: password\n');
+    const dir = await makeSettingsDir('plugins:\n  password: {}\n');
     const names = async (chosen: string | undefined, graph?: { dir: string; fromRepo: boolean }) => {
-      const picked = await pickAuth(chosen, graph);
+      const picked = await pickAuth(chosen, graph).catch((e: Error) => ({ problem: e.message }));
       return 'problem' in picked ? picked.problem : picked.name;
     };
     vi.stubEnv('AGENTGRAPH_AUTH', 'none');
@@ -79,7 +86,7 @@ describe('built-in auth', () => {
       'none',
       'no auth plugin nope; auths: none, token, password',
       'plugin github has no auth',
-      `auth in ${dir}: a graph read from the repo cannot pick the studio's auth`,
+      'plugins.password: a repo graph cannot set password',
       'token',
     ]);
   });

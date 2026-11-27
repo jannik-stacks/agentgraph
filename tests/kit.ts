@@ -3,7 +3,15 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { findIssueDir } from '../src/plugins/folder.ts';
+import type { PluginContext } from '../src/plugin.ts';
 import type { RunRecord } from '../src/types.ts';
+
+export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> => ({
+  settings: settings as S,
+  env: {},
+  files: { read: async () => undefined, write: async () => {} },
+  log: () => {},
+});
 
 export const makeRun = (run: Partial<RunRecord> & Pick<RunRecord, 'id'>): RunRecord => ({
   workflow: 'issue',

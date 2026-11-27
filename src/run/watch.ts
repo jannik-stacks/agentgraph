@@ -1,26 +1,16 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import type { PluginFiles, WatchContext, WatchInstance, WatchMember } from '../plugin.ts';
-import { findPathUnder, maxPluginFileBytes, readFileUnder } from '../read.ts';
-import { writeFileAtomic } from '../store.ts';
+import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
 import { appendInboxEvents, readInbox, removeOldInboxRows, removeStaleInboxEvents } from './inbox.ts';
 
 type ServedInstance = Omit<WatchInstance, 'files'> & {
   plugin: string;
-  watch?: WatchMember;
+  watch?: (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
   data: string;
   lap: () => void;
   sweep: () => void;
 };
-
-const makePluginFiles = (root: string): PluginFiles => ({
-  read: path => readFileUnder(root, path),
-  write: async (path, text) => {
-    if (Buffer.byteLength(text) > maxPluginFileBytes) throw new Error(`${path}: over ${maxPluginFileBytes} bytes`);
-    writeFileAtomic(await findPathUnder(root, path), text);
-  },
-});
 
 export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
   const retries = new Map<string, NodeJS.Timeout>();
@@ -46,7 +36,7 @@ export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
       if (pending) lap(i);
       return result;
     };
-  const makeContext = (plugin: string): WatchContext => ({
+  const makeContext = (plugin: string): Pick<WatchContext, 'readInstances' | 'deliver'> => ({
     readInstances: () =>
       [...served.values()]
         .filter(i => i.plugin === plugin)

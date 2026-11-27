@@ -10,7 +10,7 @@ import {
   type CallToolRequest,
 } from '@modelcontextprotocol/sdk/types.js';
 import { formatRedactedText } from './context.ts';
-import type { readPlugins, ToolContext } from './plugin.ts';
+import type { PluginHost, readPlugins, ToolContext } from './plugin.ts';
 import { type SessionEvent } from './types.ts';
 
 export const readRequestBody = async (request: AsyncIterable<Buffer>, limit = 65_536) => {
@@ -115,7 +115,7 @@ const makeFiles = (
 
 export const startTools = async (
   tools: Awaited<ReturnType<typeof readPlugins>>['tools'],
-  context: Omit<ToolContext<unknown>, 'settings' | 'abortSignal' | 'readFile'>,
+  context: Pick<ToolContext<unknown>, 'repo' | 'tracker'> & { host: PluginHost },
   trace: Parameters<typeof makeFiles>[0],
   storage: Parameters<typeof makeFiles>[1],
   route = { host: '127.0.0.1', subnet: '127.0.0.0/8' },
@@ -254,8 +254,9 @@ export const startTools = async (
             messages: [],
             abortSignal: controller.signal,
             context: {
-              ...context,
-              settings: entry.settings,
+              ...entry.context(context.host),
+              repo: context.repo,
+              tracker: context.tracker,
               readFile: (ref: string) => track(calls, files.read(ref, controller.signal)),
             },
           });

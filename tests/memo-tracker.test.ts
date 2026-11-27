@@ -17,7 +17,7 @@ it('starts, says and closes on a third tracker plugin that core does not know', 
     fromRepo: false,
   });
   if ('problem' in picked) throw new Error(picked.problem);
-  const setup = picked.tracker({ repo: 'o/r', studio: '', env: {} });
+  const setup = picked.tracker({ repo: 'o/r', studio: '', data: '/unused', env: {} });
   const writer = setup.writeAs!('morgan');
   const graph = await Effect.runPromise(
     loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)

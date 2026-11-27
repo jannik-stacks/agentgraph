@@ -44,6 +44,7 @@ const instanceSettings = [
   'AGENTGRAPH_TRUST',
   'AGENTGRAPH_DIR',
   'AGENTGRAPH_PROVIDER',
+  'AGENTGRAPH_PLUGINS',
 ];
 
 type Vars = Record<string, string | undefined>;
@@ -79,6 +80,7 @@ const readInstanceVars = (i: Partial<Instance>): Vars => ({
   AGENTGRAPH_TRACKER: i.trackerName,
   AGENTGRAPH_RUNNER: i.runner,
   AGENTGRAPH_DIR: i.graph,
+  AGENTGRAPH_PLUGINS: i.plugins && JSON.stringify(i.plugins),
 });
 
 export const readInstanceEnv = async (

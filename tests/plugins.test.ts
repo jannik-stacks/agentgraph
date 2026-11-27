@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { ConfigProvider, Effect, Layer, Schema } from 'effect';
+import { ConfigProvider, Effect, Layer, Redacted, Schema } from 'effect';
 import { asSchema } from 'ai';
 import { loadGraph } from '../src/folder.ts';
 import { makeInstanceHost } from '../src/engine.ts';
-import { makePlugin, readPlugins, type RunnerHost, tool } from '../src/plugin.ts';
+import { makePlugin, readPluginEnv, readPlugins, type RunnerHost, tool } from '../src/plugin.ts';
 import { Runner } from '../src/sandbox.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
@@ -69,7 +69,7 @@ it('records where each plugin came from without refusing any', async () => {
 it('loads settings under a hyphenated plugin name', async () => {
   const dir = await makePluginDir({ 'plugins/pr-img.ts': source('pr-img') });
   const loaded = await readCheckedPlugins(dir, { 'pr-img': { limit: '10' } });
-  expect(loaded.tools.issues!.settings).toEqual({ limit: 10 });
+  expect(loaded.tools.issues!.context({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
 });
 
 const externalSource = `
@@ -100,7 +100,7 @@ it('loads the tracker example, which wraps a built-in by its package path, under
 import { readPlugins } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href)};
 const { trackers, watches } = await readPlugins(${JSON.stringify(dir)}, {}, { origin: 'host' });
 const { github } = await import('@jannik-stacks/agi/trackers');
-console.log(trackers['my-folder']({ dir: '/t' }).origin.origin, github.name, Object.keys(watches));
+console.log(trackers['my-folder']({ repo: '', studio: '', data: '/unused', env: {}, dir: '/t' }).origin.origin, github.name, Object.keys(watches));
 `,
     ],
     { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } }
@@ -126,7 +126,7 @@ console.log(JSON.stringify({
   isSharedAi: plugin.sdkTool === aiTool,
   isSharedLazy: await plugin.getScalar() === Schema.String,
   decoded: Schema.decodeUnknownSync(plugin.Input)({ query: 'retry' }),
-  settings: registry.tools.issues.settings,
+  settings: registry.tools.issues.context({ data: '/unused', env: {} }).settings,
   validation: await asSchema(registry.tools.issues.tool.inputSchema).validate({ query: 'retry' }),
   local: plugin.local,
   cjs: plugin.cjsScalar && { isSharedEffect: plugin.cjsScalar === Schema.String, isSharedAi: plugin.cjsTool === aiTool },
@@ -321,7 +321,7 @@ exports.cjsTool = require('ai').tool;
     const graph = await Effect.runPromise(loadGraph(dir, []));
     await writeFile(join(dir, 'plugins/lib/helper.ts'), 'export const value = 2;');
     const changed = await Effect.runPromise(loadGraph(dir, []));
-    expect(graph.registry.tools.issues!.settings).toEqual({ limit: 10 });
+    expect(graph.registry.tools.issues!.context({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
     expect(JSON.stringify({ ...graph, registry: undefined })).not.toContain('inputSchema');
     expect(changed.sha).not.toBe(graph.sha);
   });
@@ -387,7 +387,7 @@ exports.cjsTool = require('ai').tool;
         .replace('makePlugin<typeof settings.Type>', 'makePlugin')
         .replace('limit:ctx.settings.limit', 'limit:10'),
     });
-    await expect(readCheckedPlugins(dir, { search: {} })).rejects.toThrow('no settingsSchema');
+    await expect(readCheckedPlugins(dir, { search: { limit: 1 } })).rejects.toThrow('no settingsSchema');
   });
 });
 
@@ -465,9 +465,11 @@ export default { name: 'mine', runner: () => Layer.succeed(Runner, { open: () =>
   const graph = { ...makeTestGraph('graph'), image: 'custom:1' };
   const why = async (runner: string, dir?: string, fromRepo = false) =>
     Effect.runPromise(
-      whyRunnerRefuses({ runner, data: '/unused', image: 'unused' }, dir ? { dir, fromRepo } : undefined, graph).pipe(
-        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
-      )
+      whyRunnerRefuses(
+        { runner, data: '/unused', image: 'unused', pluginEnv: {}, plugins: {} },
+        dir ? { dir, fromRepo } : undefined,
+        graph
+      ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} })))
     );
 
   it('refuses a graph by the selected runner at check time, from the built-ins and the host graph only', async () => {
@@ -495,5 +497,133 @@ export default { name: 'mine', runner: () => Layer.succeed(Runner, { open: () =>
     expectTypeOf<(host: Pick<RunnerHost, 'data'>) => typeof runner>().toExtend<Member>();
     expectTypeOf<(host: { url: string }) => typeof runner>().not.toExtend<Member>();
     expectTypeOf<(host: RunnerHost) => string>().not.toExtend<Member>();
+  });
+});
+
+describe('plugin settings layers', () => {
+  const host = { data: '/unused', env: { AGENTGRAPH_X: 'secret' } };
+  const limited = () =>
+    makePlugin({
+      name: 'limited',
+      settingsSchema: Schema.Struct({ limit: Schema.Number, url: Schema.optionalKey(Schema.String) }),
+      repoSettingsSchema: Schema.Struct({ limit: Schema.optionalKey(Schema.Number) }),
+      on: { status: () => undefined },
+    });
+
+  it('refuses a plugin name that is not lowercase, and the engine name', async () => {
+    const read = (name: string) =>
+      readPlugins(undefined, {}, { builtins: [makePlugin({ name, on: { status: () => undefined } })] });
+    await expect(read('Mine')).rejects.toThrow();
+    await expect(read('engine')).rejects.toThrow();
+    expect((await read('my-plugin_2')).origins).toEqual({ 'my-plugin_2': 'shipped' });
+  });
+
+  it('lets a host plugin shadow a shipped one, never a repo plugin', async () => {
+    const dir = await makePluginDir({ 'plugins/b.ts': hook('b') });
+    const shipped = makePlugin({ name: 'b', on: { status: () => undefined } });
+    expect((await readPlugins(dir, {}, { builtins: [shipped], origin: 'host' })).origins).toEqual({ b: 'host' });
+    await expect(readPlugins(dir, {}, { builtins: [shipped], origin: 'repo' })).rejects.toThrow(
+      'plugin b already defined in'
+    );
+  });
+
+  it('removes a plugin only from the host layer', async () => {
+    const shipped = makePlugin({ name: 'b', on: { status: () => undefined } });
+    expect((await readPlugins(undefined, { b: false }, { builtins: [shipped] })).hooks).toEqual([]);
+    await expect(readPlugins(undefined, {}, { builtins: [shipped], listed: { b: false } })).rejects.toThrow(
+      'plugins.b: only host settings remove a plugin'
+    );
+  });
+
+  it('merges the repo layer under the host layer per key, and checks the repo layer by its own schema', async () => {
+    const read = (repo: Record<string, unknown>, hostSettings: Record<string, unknown>) =>
+      readPlugins(undefined, hostSettings, { builtins: [limited()], listed: repo }).then(
+        r => r.hooks[0]!.context(host).settings
+      );
+    expect(await read({ limited: { limit: 2 } }, { limited: { limit: 5, url: 'http://h' } })).toEqual({
+      limit: 5,
+      url: 'http://h',
+    });
+    expect(await read({ limited: { limit: 2 } }, { limited: { url: 'http://h' } })).toEqual({
+      limit: 2,
+      url: 'http://h',
+    });
+    await expect(read({ limited: { limit: 2, url: 'http://r' } }, {})).rejects.toThrow();
+    const plain = makePlugin({ name: 'plain', settingsSchema: Schema.Struct({}), on: { status: () => undefined } });
+    await expect(readPlugins(undefined, {}, { builtins: [plain], listed: { plain: {} } })).rejects.toThrow(
+      'plugins.plain: a repo graph cannot set plain'
+    );
+  });
+
+  it('merges the instance layer over the host graph per key, the same way as host over repo', async () => {
+    const read = (graph: Record<string, unknown>, instance: Record<string, unknown>) =>
+      readPlugins(undefined, instance, { builtins: [limited()], origin: 'host', listed: graph }).then(
+        r => r.hooks[0]!.context(host).settings
+      );
+    expect(await read({ limited: { limit: 2, url: 'http://graph' } }, { limited: { limit: 5 } })).toEqual({
+      limit: 5,
+      url: 'http://graph',
+    });
+    expect(
+      (
+        await readPlugins(
+          undefined,
+          { limited: false },
+          { builtins: [limited()], origin: 'host', listed: { limited: { limit: 2 } } }
+        )
+      ).hooks
+    ).toEqual([]);
+  });
+
+  it('gives each env name one owner and a repo plugin no env', async () => {
+    const owner = (name: string) => makePlugin({ name, env: ['AGENTGRAPH_X'], on: { status: () => undefined } });
+    await expect(readPlugins(undefined, {}, { builtins: [owner('a'), owner('b')] })).rejects.toThrow(
+      'env AGENTGRAPH_X belongs to plugin a'
+    );
+    const shipped = await readPlugins(undefined, {}, { builtins: [owner('a')] });
+    expect(Redacted.value(shipped.hooks[0]!.context(host).env.AGENTGRAPH_X!)).toBe('secret');
+    expect(shipped.env).toEqual(['AGENTGRAPH_X']);
+    const dir = await makePluginDir({
+      'plugins/r.ts': hook('r').replace("name: 'r',", "name: 'r', env: ['AGENTGRAPH_X'],"),
+    });
+    const repo = await readPlugins(dir, {}, { origin: 'repo' });
+    expect(repo.hooks[0]!.context(host).env).toEqual({});
+  });
+
+  it('reads a declared env name from its _FILE form', async () => {
+    const file = join(await mkdtemp(join(tmpdir(), 'agentgraph-env-')), 'secret');
+    await writeFile(file, 'from file');
+    const read = (env: Record<string, string>) =>
+      Effect.runSync(
+        Effect.provideService(
+          readPluginEnv(['AGENTGRAPH_X']),
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({ env })
+        )
+      );
+    expect([
+      read({ AGENTGRAPH_X_FILE: file }),
+      read({ AGENTGRAPH_X: 'direct', AGENTGRAPH_X_FILE: file }),
+      read({}),
+    ]).toEqual([{ AGENTGRAPH_X: 'from file' }, { AGENTGRAPH_X: 'direct' }, {}]);
+  });
+
+  it('hands a watch its decoded settings and its files under the plugin folder', async () => {
+    const seen: unknown[] = [];
+    const watcher = makePlugin({
+      name: 'watcher',
+      settingsSchema: Schema.Struct({ limit: Schema.Number }),
+      watch: async c => (seen.push(c.settings), await c.files.write('cursor', 'x'), async () => {}),
+    });
+    const data = await mkdtemp(join(tmpdir(), 'agentgraph-watch-data-'));
+    const { watches } = await readPlugins(undefined, { watcher: { limit: 3 } }, { builtins: [watcher] });
+    const stop = await watches.watcher!({
+      data,
+      env: {},
+      readInstances: () => [],
+      deliver: async () => ({ added: 0, dropped: 0 }),
+    });
+    await stop();
+    expect([seen, readFileSync(join(data, 'plugins', 'watcher', 'cursor'), 'utf8')]).toEqual([[{ limit: 3 }], 'x']);
   });
 });

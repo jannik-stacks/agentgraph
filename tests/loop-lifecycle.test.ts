@@ -208,7 +208,7 @@ it('waits for the next sync once its tracker folder is gone instead of spinning'
   const loop = w.spawnAgi('loop', '--instance', 'left', '--instance', 'right');
   stopAfter(loop.child);
   await vi.waitFor(() => expect(w.instances.every(i => existsSync(i.ready))).toBe(true), { timeout: 20_000 });
-  rmSync(join(w.root, '..'), { recursive: true, force: true });
+  rmSync(join(w.root, '..'), { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   await new Promise(done => setTimeout(done, 3000));
   expect(loop.output().split('the settings did not refresh').length - 1).toBeLessThanOrEqual(2);
 });

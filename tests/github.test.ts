@@ -327,7 +327,6 @@ describe('githubTracker', () => {
     });
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init));
     try {
-      vi.stubEnv('AGENTGRAPH_SANDBOX_URL', 'http://unused');
       const make = makeProductionLayers();
       const configured = Effect.runSync(
         settings.pipe(
@@ -341,6 +340,7 @@ describe('githubTracker', () => {
                 ['AGENTGRAPH_TRUST', 'alice'],
                 ['AGENTGRAPH_DATA', tmp('github-layers')],
                 ['AGENTGRAPH_RUNNER', 'box'],
+                ['AGENTGRAPH_SANDBOX_URL', 'http://unused'],
               ]),
             })
           )
@@ -358,7 +358,7 @@ describe('githubTracker', () => {
         )
       );
       await Effect.runPromise(
-        Effect.provide(list, make({ ...configured, trackerEnv: { ...configured.trackerEnv, AGENTGRAPH_APP_ID: '43' } }))
+        Effect.provide(list, make({ ...configured, pluginEnv: { ...configured.pluginEnv, AGENTGRAPH_APP_ID: '43' } }))
       );
       await Effect.runPromise(Effect.provide(list, makeProductionLayers()(configured)));
       expect(second).toEqual(first);

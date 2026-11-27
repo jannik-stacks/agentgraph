@@ -11,7 +11,7 @@ const settings = Schema.Struct({
 export default makePlugin<typeof settings.Type>({
   name: 'cloudflare-access',
   settingsSchema: settings,
-  auth: (_host, { team, audience, domains }) => {
+  auth: ({ settings: { team, audience, domains } }) => {
     const issuer = new URL(team).origin;
     const keys = createRemoteJWKSet(new URL('/cdn-cgi/access/certs', issuer));
     return async ({ headers }) => {
