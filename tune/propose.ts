@@ -24,6 +24,7 @@ import {
 import { parseJsonl, readFileOrEmpty } from '../bin/resume.ts';
 import { transcript } from '../src/context.ts';
 import { readConfiguredGraph } from '../src/harnesses.ts';
+import { readInstanceEnv } from '../src/main.ts';
 import { builtins } from '../src/services.ts';
 import type { Graph } from '../src/folder.ts';
 import { readChecksSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
@@ -374,9 +375,9 @@ const apply = (graph: string, changes: Change[]) => {
   return problems;
 };
 
-export const graphProblems = (graph: string) =>
+export const graphProblems = async (graph: string) =>
   Effect.runPromise(
-    readConfiguredGraph(graph, {}, {}, builtins).pipe(
+    readConfiguredGraph(graph, (await readInstanceEnv()).settings, {}, {}, builtins).pipe(
       Effect.map(() => [] as string[]),
       Effect.catchTag('GraphError', e => Effect.succeed(e.problems.map(p => `${p.path}: ${p.message}`)))
     )
@@ -409,7 +410,10 @@ export const propose = async (o: {
       ? history(cases, split('mine'), iteration)
       : failures(cases, rows, split('fit'), o.proposer === 'structure');
   const ids = material.map(m => m.id);
-  const menu = await Effect.runPromise(readConfiguredGraph(o.from, {}, {}, builtins).pipe(Effect.map(fitting)));
+  const { settings } = await readInstanceEnv();
+  const menu = await Effect.runPromise(
+    readConfiguredGraph(o.from, settings, {}, {}, builtins).pipe(Effect.map(fitting))
+  );
   const turn = iteration % edits.length;
   const edit = [...edits.slice(turn), ...edits.slice(0, turn)].find(e => menu.includes(e));
   const before = tried(o.tune);

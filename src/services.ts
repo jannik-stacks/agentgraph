@@ -6,13 +6,12 @@ import { type TrackerSetup } from './tracker.ts';
 import { isCommittedGraph, makeSandbox } from './mirror.ts';
 import {
   type HarnessSettings,
+  harnessChoice,
   harnessSession,
+  readHarnessFile,
   makeEnvProvider,
   parseModelUrls,
   splitNames,
-  readOverrides,
-  readHarnessSettings,
-  readHostPluginSettings,
 } from './harnesses.ts';
 import { parseGraphSettings, type Graph } from './folder.ts';
 import {
@@ -37,8 +36,6 @@ import { checkLogs, fileStore } from './store.ts';
 import type { Services } from './run/execute.ts';
 import type { ServedInstance } from './run/watch.ts';
 
-export type Settings = Effect.Success<typeof settings>;
-
 const proxyUrl = Config.String('AGENTGRAPH_PROXY_URL').pipe(Config.withDefault('http://gateway:4000/v1'));
 
 const sessionEnv = new Set([
@@ -48,7 +45,7 @@ const sessionEnv = new Set([
   'OPENCODE_AUTH_CONTENT',
 ]);
 
-const passed = Effect.flatMap(
+export const passed = Effect.flatMap(
   Config.schema(
     Schema.String.check(
       Schema.makeFilter(
@@ -88,10 +85,13 @@ export const hostSettings = {
     Schema.NumberFromString.check(Schema.makeFilter(n => !Number.isNaN(n) || 'Expected a number')),
     'AGENTGRAPH_COMPRESS_DAYS'
   ).pipe(Config.withDefault(14)),
-  image: Config.String('AGENTGRAPH_IMAGE').pipe(Config.withDefault(sandboxImage)),
+  image: Config.option(Config.String('AGENTGRAPH_IMAGE')).pipe(Config.map(Option.getOrUndefined)),
   runner: Config.String('AGENTGRAPH_RUNNER').pipe(Config.withDefault('local')),
   pluginEnv: readBuiltinEnv,
-  plugins: readHostPluginSettings,
+  plugins: Config.schema(
+    Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+    'AGENTGRAPH_PLUGINS'
+  ).pipe(Config.withDefault({})),
 };
 
 export const readHostSettings = async (flags: Partial<Record<'data' | 'tracker', string | undefined>>) => {
@@ -109,10 +109,11 @@ export const readHostSettings = async (flags: Partial<Record<'data' | 'tracker',
   return { ...s, data, tracker, config };
 };
 
-export const settings = Config.all({
+export const readSettings = Config.all({
   ...hostSettings,
+  ...harnessChoice,
   repo: Config.String('AGENTGRAPH_REPO'),
-  graph: Config.String('AGENTGRAPH_DIR').pipe(Config.withDefault('.agentgraph')),
+  graph: Config.option(Config.String('AGENTGRAPH_DIR')).pipe(Config.map(Option.getOrUndefined)),
   proxy: Config.all({
     url: proxyUrl,
     keys: Config.Redacted('AGENTGRAPH_PROXY_KEYS').pipe(Config.withDefault(Redacted.make(''))),
@@ -122,10 +123,22 @@ export const settings = Config.all({
   cache: Config.String('AGENTGRAPH_CACHE_VOLUME').pipe(Config.withDefault('agentgraph-cache')),
   checkLogs: Config.Literals(checkLogs, 'AGENTGRAPH_CHECK_LOGS').pipe(Config.withDefault('all' as const)),
   studio: Config.String('AGENTGRAPH_STUDIO_URL').pipe(Config.withDefault('')),
-  trust: readOverrides.pipe(Config.map(overrides => overrides.trust)),
+  trust: Config.option(Config.String('AGENTGRAPH_TRUST')).pipe(
+    Config.map(trust =>
+      Option.getOrUndefined(trust)
+        ?.split(',')
+        .map(login => login.trim())
+        .filter(Boolean)
+    )
+  ),
   tracker: readTrackerName,
   trackerDir: Config.String('AGENTGRAPH_TRACKER_DIR').pipe(Config.withDefault('')),
-}).pipe(Effect.flatMap(s => Effect.map(passed, p => ({ ...s, passed: p }))));
+});
+
+export type Settings = Config.Success<typeof readSettings>;
+
+/** @internal */
+export const settings = Effect.flatMap(readSettings, s => Effect.map(passed, p => ({ ...s, passed: p })));
 
 type PluginGraph = { dir: string; fromRepo: boolean; committed?: boolean };
 
@@ -159,7 +172,7 @@ const whyUnpicked = (
 };
 
 const findHostGraph = (s: Pick<Settings, 'graph' | 'data'>) =>
-  isAbsolute(s.graph) && existsSync(s.graph)
+  s.graph && isAbsolute(s.graph) && existsSync(s.graph)
     ? { dir: s.graph, fromRepo: false, committed: isCommittedGraph(s, s.graph) }
     : undefined;
 
@@ -200,7 +213,7 @@ const makeRunnerHost = (s: Pick<Settings, 'data' | 'cache' | 'image' | 'proxy' |
   data: s.data,
   env: s.pluginEnv,
   cache: s.cache,
-  image: s.image,
+  image: s.image ?? sandboxImage,
   direct: findLocalModelHosts(s.proxy.url),
 });
 
@@ -227,7 +240,7 @@ export const whyRunnerRefuses = (
   s.runner === 'local'
     ? Effect.succeed(undefined)
     : Effect.scoped(
-        buildRunner(s.runner, graph, { data: s.data, env: s.pluginEnv, image: loaded.image ?? s.image }, s.plugins)
+        buildRunner(s.runner, graph, { data: s.data, env: s.pluginEnv, image: loaded.image ?? sandboxImage }, s.plugins)
       ).pipe(
         Effect.map(runner => runner.whyRefused?.(loaded)),
         Effect.catch(e => Effect.succeed('detail' in e ? e.detail : e.message))
@@ -285,7 +298,7 @@ const rememberLast = <T>() => {
 export const makeProductionLayers = (setup?: TrackerSetup) => {
   const places = rememberLast<ReturnType<typeof makeTrackerSetup>>();
   const runners = rememberLast<ReturnType<typeof pickRunner>>();
-  return (s: Settings): Layer.Layer<Services> => {
+  return (s: Settings & { passed: Effect.Success<typeof passed> }): Layer.Layer<Services> => {
     const current = places([s.repo, s.studio, s.graph, s.tracker, s.trackerDir, s.pluginEnv, s.plugins], () =>
       setup ? Promise.resolve(setup) : makeTrackerSetup(s)
     );
@@ -298,7 +311,7 @@ export const makeProductionLayers = (setup?: TrackerSetup) => {
         const sandbox = makeSandbox({ data: s.data, ...origin }).pipe(
           Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s))))
         );
-        const config = yield* readHarnessSettings.pipe(
+        const config = yield* readHarnessFile(s).pipe(
           Effect.catch(e =>
             Effect.as(Effect.logError('harness settings failed; sessions cannot start', e), {
               harnesses: [],

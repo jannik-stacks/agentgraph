@@ -23,7 +23,7 @@ import { isRunDone } from '../src/workflow.ts';
 import type * as MainModule from '../src/main.ts';
 import { writeComment, writeIssueFile } from '../src/plugins/folder.ts';
 import { addGraphArgs } from '../src/git.ts';
-import { ConfigProvider, Effect } from 'effect';
+import { Effect } from 'effect';
 import { appendJsonlRows, getRecordPath, readChecksSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { parseLabelPatch, parseLabels } from '../src/labels.ts';
 import { parseNamePairs } from '../src/harnesses.ts';
@@ -44,7 +44,8 @@ import {
 import { waitForLock } from '../src/owner.ts';
 import { parseGraphSettings } from '../src/folder.ts';
 import { parse, stringify } from 'yaml';
-import { hostSettings, makeTrackerSetup, settings } from '../src/services.ts';
+import { hostSettings, makeTrackerSetup } from '../src/services.ts';
+import { sandboxImage } from '../src/sandbox.ts';
 import {
   type BenchInput,
   findSlotLock,
@@ -575,10 +576,7 @@ const engineArm = async (c: Case & Commands, arm: string, at: string, repo: stri
     AGENTGRAPH_TRACKER: dir,
     AGENTGRAPH_DIR: graph,
   });
-  const current = await Effect.runPromise(
-    settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-  );
-  const setup = { ...scope, tracker: await makeTrackerSetup(current) };
+  const setup = { ...scope, tracker: await makeTrackerSetup(scope.settings) };
   let answers = 0;
   let status: string | undefined;
   let reason: string | undefined;
@@ -820,7 +818,7 @@ export const stats = (diff: string, human: string[] = []) => {
     overlap: union.size ? getRounded(mine.filter(p => human.includes(p)).length / union.size) : 1,
   };
 };
-let image = Effect.runSync(hostSettings.image);
+let image = Effect.runSync(hostSettings.image) ?? sandboxImage;
 
 const imageId = (tag: string) =>
   spawnSync('docker', ['image', 'inspect', '--format', '{{.Id}}', tag], { encoding: 'utf8' }).stdout?.trim() ||
