@@ -578,7 +578,7 @@ export const runAttempt = (
           const { kind: _kind, ...called } = p;
           const call = {
             ...called,
-            id: `tell-${at}`,
+            id: `tell-${key}`,
             at,
             source: { origin: 'run', actor: run.id, trusted: true },
           } as const;

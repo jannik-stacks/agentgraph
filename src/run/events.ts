@@ -84,7 +84,9 @@ const readWorkedPull = (graph: Graph, issue: Issue) => {
 };
 
 export const findCallEvents = (trace: readonly Trace[], origin?: string) =>
-  trace.flatMap(t => ('call' in t && (!origin || t.call.source.origin === origin) ? [makeCallEvent(t.call)] : []));
+  trace
+    .flatMap(t => ('call' in t && (!origin || t.call.source.origin === origin) ? [makeCallEvent(t.call)] : []))
+    .toSorted((a, b) => Number(a.source === 'run') - Number(b.source === 'run'));
 
 export const readIssueWithPull = (
   w: Workflow,
@@ -183,11 +185,11 @@ export const pickEventOutcome = (
   graph: Graph,
   w: Workflow,
   run: Run,
-  o: { runs: Run[]; tells: Event[]; hooked?: Map<string, Move>; held?: string; cleared?: string },
+  o: { runs: Run[]; hooked?: Map<string, Move>; held?: string; cleared?: string },
   m: Event,
   lined: Event[]
 ) => {
-  const tell = o.tells.includes(m);
+  const tell = m.source === 'run';
   const delivered = { ...m, issue: run.issue };
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
   const outcome =
@@ -313,7 +315,7 @@ export const readHookMoves = (
   Effect.gen(function* () {
     const hooked = new Map<string, Move>();
     const delivered = events
-      .filter(m => m.trusted && !m.bot && isDeliveredTo(graph, w.name, m))
+      .filter(m => m.trusted && !m.bot && m.source !== 'run' && isDeliveredTo(graph, w.name, m))
       .toSorted((a, b) => a.at.localeCompare(b.at));
     const hookable = delivered.filter(m => isMoveKind(m.kind) && !isCommand(m));
     if (run.waiting && 'why' in run.waiting) {
@@ -382,13 +384,12 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
   Effect.gen(function* () {
     if (isQuiet(w)) return undefined;
     const trace = yield* Stream.runCollect((yield* Store).read(run.id));
-    const tells = findCallEvents(trace, 'run');
     const runs = yield* Effect.flatMap(Store, s => s.list({ issue: run.issue }));
     const since = run.eventCursor ?? run.started;
     const events = getEvents(t).filter(m => m.at > since);
     const moves = yield* readHookMoves(graph, w, run, events, trace);
-    const fresh = [...events, ...tells.filter(m => m.at > since)];
-    const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, tells, ...moves }, m, fresh);
+    const fresh = [...events, ...findCallEvents(trace, 'run').filter(m => m.at > since)];
+    const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, ...moves }, m, fresh);
     const taken = fresh.filter(m => take(m));
     const outcome = mergeOutcomes(taken.map(m => take(m)!));
     return outcome && { outcome, at: pickNewest(...taken.map(m => m.at))!, events: taken };
