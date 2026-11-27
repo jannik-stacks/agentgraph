@@ -1,4 +1,4 @@
-import { Duration, Effect, Option, Semaphore, Stream } from 'effect';
+import { Cache, Duration, Effect, Option, Semaphore, Stream } from 'effect';
 import { Tracker, findBranchPull, isAgentBranch } from '../tracker.ts';
 import type { Event, Issue } from '../event.ts';
 import { type Graph } from '../folder.ts';
@@ -33,13 +33,8 @@ const readIssueScan = (
     const listed = yield* listing;
     const fetched = [...listed];
     const readFresh = (n: number) => tracker.issue(n).pipe(Effect.tap(t => Effect.sync(() => fetched.push(t))));
-    const closed = new Map<number, ReturnType<typeof readFresh>>();
-    const read = (n: number) => {
-      if (listed.some(t => t.number === n)) return readFresh(n);
-      const once = closed.get(n) ?? Effect.runSync(Effect.cached(readFresh(n)));
-      closed.set(n, once);
-      return once;
-    };
+    const closed = yield* Cache.make({ lookup: readFresh, capacity: Number.MAX_SAFE_INTEGER });
+    const read = (n: number) => (listed.some(t => t.number === n) ? readFresh(n) : Cache.get(closed, n));
     const all = yield* Effect.flatMap(Store, s => s.list());
     const cursor =
       poll?.cursor ??
@@ -74,15 +69,10 @@ const readIssueScan = (
               : tracker.issues(filter),
           since: at => Stream.fromIterableEffect(at < cursor ? history : latest).pipe(Stream.filter(m => m.at > at)),
           apply: (...args) =>
-            tracker.apply(...args).pipe(
-              Effect.tap(a =>
-                a.ok && ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
-                  ? Effect.andThen(
-                      invalidate,
-                      Effect.sync(() => closed.clear())
-                    )
-                  : Effect.void
-              )
+            Effect.tap(tracker.apply(...args), a =>
+              a.ok && ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
+                ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
+                : Effect.void
             ),
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))

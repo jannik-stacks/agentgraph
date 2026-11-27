@@ -56,11 +56,12 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
     const issue = yield* tracker.issue(run.issue);
     const depth = yield* findIssueDepth(run.issue);
     const open = new Map((yield* tracker.issues({ state: 'open' })).map(t => [t.title.trim().toLowerCase(), t.number]));
+    const keys = children.map((p, i) => getOperationKey(run, run.issue, p, `file:${i}`));
     const cached = yield* Effect.forEach(children, (p, i) =>
       findAppliedBefore(
         run,
         run.issue,
-        getOperationKey(run, run.issue, p, `file:${i}`),
+        keys[i]!,
         isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined
       )
     );
@@ -86,7 +87,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
     const applied: Applied[] = [];
     const numbers: number[] = [];
     for (const [i, p] of children.entries()) {
-      const key = getOperationKey(run, run.issue, p, `file:${i}`);
+      const key = keys[i]!;
       if (cached[i]) {
         const a = cached[i]!;
         applied.push(a);
