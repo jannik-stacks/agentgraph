@@ -8,3 +8,6 @@ rest=$?
 wait $tests
 tested=$?
 [ $rest -eq 0 ] && [ $tested -eq 0 ]
+code=$?
+echo "check: exit $code"
+exit $code
