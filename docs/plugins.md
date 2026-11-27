@@ -54,14 +54,35 @@ Each session gets an authenticated MCP endpoint for its selected tools. Calls an
 Save a PNG or JPEG in sandbox `/tmp`, run `agi file put <path>`, and pass the returned handle to a tool. `ctx.readFile(ref)` consumes it once. Unknown, consumed or cross-session handles fail. Each upload is limited to 10 MiB. A session allows 32 unread handles, 64 MiB held and 256 MiB total. Bytes persist by hash in `data/files/`; unread handles expire at session close. The `box` runner refuses host tools.
 <!-- code: src/tools.ts#makeFiles src/store.ts#fileStore src/tools.ts#startTools src/remote.ts#whyBoxRefused -->
 
-## Status hooks
+## Run hooks
 
-`on.status` receives `{ issue, repo, from, to }` after a status change. Its context supplies settings and tracker search. On GitHub, `tracker.writeField(issue, { project, field, value })` needs `project` scope; `null` clears the field. Hooks run in the order of the `plugins` keys in `settings.yaml`; plugins without settings follow in filename order. Errors are logged without stopping the run. See the [board example](../tests/fixtures/triggers/plugins/board.ts).
-<!-- code: src/plugin.ts#StatusChange src/plugin.ts#HookContext src/run/settle.ts#announce src/run/events.ts#readHooks src/plugin.ts#readPlugins src/tracker.ts#Tracker tests/fixtures/triggers/plugins/board.ts#settings -->
+`on.delivery`, `on.status` and `on.end` see a run from the outside. Each gets the run's `id` as `run`:
+
+| Hook       | Called                                                                                                   | Input                         |
+| ---------- | -------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `delivery` | when a run takes events: the one that starts it, the ones that wake it, queued ones taken during a drive | `issue`, `events`             |
+| `status`   | after the issue's shown status changes                                                                   | `issue`, `repo`, `from`, `to` |
+| `end`      | once, when the run reaches `done` or `stopped`                                                           | `issue`, `status`             |
+
+The context supplies settings, tracker search, `meta.read()`, which returns the plugin's own [`meta`](runs.md#metadata) entry, and `write(issue, proposal)`, which applies a `comment`, `label`, `react` or `field` proposal and adds an `applied` line to the trace. A `field` proposal `{ project, field, value }` sets a board field; `null` clears it, and on GitHub it needs `project` scope. A hook may return `{ meta }`, which replaces the plugin's `meta` entry.
+
+Hooks run one at a time. Repo plugins go first, then host plugins, then shipped ones; within each, the order of the `plugins` keys in `settings.yaml`, then filename order. Each hook has 30 seconds. A throw, a timeout or an invalid result is logged and the run goes on.
+
+The shipped `eyes` plugin puts 👀 on each comment, label or column event a run takes and keeps the latest ones in `meta.eyes.reactions`; `plugins: { eyes: false }` in host settings turns it off. The shipped `board` plugin moves issues on a project board:
+
+```yaml
+plugins:
+  board:
+    project: acme/3
+    fields:
+      Status: { working: In progress, needs-review: In review, done: Done }
+```
+
+<!-- code: src/plugin.ts#makePlugin src/plugin.ts#StatusChange src/plugin.ts#HookContext src/plugin.ts#Patch src/run/events.ts#runHooks src/plugin.ts#readPlugins src/proposal.ts#Proposal src/plugins/eyes.ts#eyes src/plugins/board.ts#board -->
 
 ## Event hooks
 
-`on.event` decides in code what a trusted `comment`, `approved`, `changes_requested` or `merged` event does to a live run. It runs after the workflow's [`on` map](workflows.md#what-a-live-run-hears), in the hook order above.
+`on.event` decides in code what a trusted `comment`, `approved`, `changes_requested` or `merged` event does to a live run. It runs after the workflow's [`on` map](workflows.md#what-a-live-run-hears), in the hook order above, with the same context.
 
 ```ts
 on: {
@@ -70,7 +91,7 @@ on: {
 }
 ```
 
-The hook gets the event, the issue's `number`, `labels` and `author`, the run's `id`, `workflow`, `step` and `status`, and `move`, the outcome so far. It returns `answer`, `back`, `pass`, `stop` or `none`, or `{ move, why, usd }`, or nothing for no opinion. The last hook that returns a value wins. `pass` and `back` apply only at a human wait; elsewhere the earlier outcome stays. Hooks never see commands, bot or untrusted events, comments a router takes, or events of a run paused on limits. <!-- code: src/plugin.ts#EventHook src/run/events.ts#readHookMoves src/verbs.ts#pickEventMove -->
+The hook gets the event, the issue's `number`, `labels` and `author`, the run's `id`, `workflow`, `step` and `status`, and `move`, the outcome so far. It returns `answer`, `back`, `pass`, `stop` or `none`, or `{ move, why, usd }`, or nothing for no opinion. The last hook that returns a value wins, except that a `stop` from any hook stands. `pass` and `back` apply only at a human wait; elsewhere the earlier outcome stays. Hooks never see commands, bot or untrusted events, comments a router takes, or events of a run paused on limits. <!-- code: src/plugin.ts#EventHook src/run/events.ts#readHookMoves src/verbs.ts#pickEventMove -->
 
 The context adds an abort `signal` and `priceUsd(model, tokens)`, which prices a model call with the instance's list prices (`AGENTGRAPH_PRICES`, the bundled table by default). Each hook has 30 seconds. A throw, a timeout or an unknown result leaves the event untaken: the run keeps waiting and the next pass asks again. Later events of that run wait behind it; a stop still applies. <!-- code: src/run/events.ts#readHookMoves src/prices.ts#getListPriceUsd -->
 
@@ -93,7 +114,7 @@ triggers: {
 
 ## Comment syntax
 
-`syntax` turns a trusted tracker event into a verb call and back. `match(event, { workflows })` returns `{ verb, workflow, input }` or nothing; `format(call)` writes a call as comment text. The first plugin whose `match` returns a call wins. The shipped `comments` plugin reads [`/agent` comments](workflows.md#commands); without a syntax plugin, comments are plain text and only the CLI, tells and labels steer runs.
+`syntax` turns a trusted tracker event into a verb call and back. `match(event, { workflows })` returns `{ verb, workflow, input }` or nothing; `format(call)` writes a call as comment text, and the optional `refuse(why)` rewords the reply to a command the engine cannot follow, or returns nothing to post no reply; without it, the reply is the plain reason. The first plugin whose `match` returns a call wins. The shipped `comments` plugin reads [`/agent` comments](workflows.md#commands); without a syntax plugin, comments are plain text and only the CLI, tells and labels steer runs.
 
 ```ts
 syntax: {
@@ -102,7 +123,7 @@ syntax: {
 }
 ```
 
-<!-- code: src/plugin.ts#Syntax src/plugins/comments.ts#comments src/verbs.ts#makeEventWithCall -->
+<!-- code: src/plugin.ts#Syntax src/plugins/comments.ts#comments src/verbs.ts#makeEventWithCall src/verbs.ts#formatRefusal -->
 
 ## Trackers
 

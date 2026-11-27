@@ -482,6 +482,8 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
             if (!lines.includes(`eyes ${id}`)) await appendFile(getIssuePath(dir, n, 'reactions'), `eyes ${id}\n`);
             return { proposal: p, ok: true, id };
           }
+          case 'field':
+            return no('the folder tracker has no project boards');
           case 'ask':
           case 'back':
           case 'run':

@@ -32,12 +32,17 @@ export const defaults = makePlugin({
           (t.project === undefined || t.project === m.column.project))
           ? { verb: 'start', input: {} }
           : m.kind === 'unlabel' && t?.label !== undefined && m.label === t.label
-            ? { verb: 'stop', input: { why: `the ${t.label} label was removed` } }
+            ? {
+                verb: 'stop',
+                input: { why: `the ${t.label} label was removed` },
+              }
             : undefined,
     },
     pull_request: { settingsSchema: IssueTrigger },
     dispatch: { settingsSchema: Schema.Null },
-    feedback: { settingsSchema: Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) })) },
+    feedback: {
+      settingsSchema: Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) })),
+    },
     conflict: { settingsSchema: Schema.Null },
     ...Object.fromEntries(moveKinds.map(kind => [kind, { settingsSchema: Move }])),
   },

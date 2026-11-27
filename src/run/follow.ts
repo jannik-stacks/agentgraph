@@ -5,7 +5,7 @@ import { type Workflow, isRunDone, isHumanWaitStep, formatFailedTryFeedback, get
 import type { Graph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { Tracker } from '../tracker.ts';
-import type { Issue, Applied } from '../event.ts';
+import type { Event, Issue, Applied } from '../event.ts';
 import type { Proposal } from '../proposal.ts';
 import { context, getEvents, formatSqueezed, formatParagraphs } from '../context.ts';
 import { formatRunBranch, readIssueWithPull, writeReceivedEvents } from './events.ts';
@@ -277,7 +277,8 @@ export const runAside = (
   graph: Graph,
   text: string,
   pull: NonNullable<Issue['pull']>,
-  number: number
+  number: number,
+  m: Event
 ) =>
   Effect.gen(function* () {
     const step = w.steps.find(s => s.name === run.step)!;
@@ -311,11 +312,10 @@ export const runAside = (
         ...(kept && { resume: kept, fork: true as const }),
       },
       {
-        aside: {
-          ...(run.eyes && { issue: run.eyes.issue }),
-          ...(run.eyes?.undo.comment !== undefined && { comment: run.eyes.undo.comment }),
-          ...(run.eyes?.undo.review && { review: true as const }),
-        },
+        aside:
+          m.source === undefined && m.comment?.id
+            ? { issue: m.issue, comment: m.comment.id, ...(m.comment.path !== undefined && { review: true as const }) }
+            : {},
         fresh: ask(true),
       }
     );
@@ -338,7 +338,7 @@ export const runAside = (
     if (!back && (problems.length > 0 || proposals.length > 0) && !landed.some(a => a.ok))
       return yield* new SessionStop({ reason: 'provider', detail: 'no aside reply landed' });
     yield* writeAppliedTrace(run.id, step.name, landed);
-    const { eyes: _eyes, ...replied } = removeThreads(run);
+    const replied = removeThreads(run);
     const answered = landed.some(a => a.ok) ? replied : run;
     if (!back || r.id === undefined) return { run: answered };
     const sessions = {

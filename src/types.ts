@@ -1,7 +1,7 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
 import { Applied, PositiveInt, Event, Move, VerbCall, type Issue } from './event.ts';
 import { PluginMetadata } from './meta.ts';
-import { OptionalText, ProposalKind, Proposal } from './proposal.ts';
+import { OptionalText, ProposalKind } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
 
 export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -111,7 +111,6 @@ const RunFields = {
   retried: Flag,
   eventCursor: OptionalText,
   replyTo: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, under: OptionalText })))),
-  eyes: Schema.optionalKey(Schema.Struct({ issue: PositiveInt, undo: Proposal.members[1] })),
   stackBase: Schema.optionalKey(
     Schema.Struct({
       pull: PositiveInt,

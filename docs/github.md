@@ -62,7 +62,7 @@ The listener answers `POST /github` and `GET /health` and 404 to anything else. 
 gh auth refresh -s read:project
 ```
 
-[Board writes](plugins.md#status-hooks) need `project` scope instead. <!-- code: src/plugins/github.ts#readProjectToken -->
+[Board writes](plugins.md#run-hooks) need `project` scope instead. <!-- code: src/plugins/github.ts#readProjectToken -->
 
 ## Start the engine
 

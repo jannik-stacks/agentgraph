@@ -1045,6 +1045,46 @@ export const githubTracker = (
         id: String(c.id),
       }));
 
+    const writeField = (number: number, { project: where, field, value }: Extract<Proposal, { kind: 'field' }>) =>
+      Effect.gen(function* () {
+        const auth = yield* projectToken;
+        const [login, board] = where.split('/');
+        const found = yield* graphql<Board>(auth, boardQuery, {
+          owner,
+          name,
+          issue: number,
+          login,
+          number: Number(board),
+          field,
+        });
+        const project = found.repositoryOwner?.projectV2;
+        if (!project) return yield* new TrackerError({ message: `no project ${where}` });
+        const select = project.field;
+        if (!select || !('options' in select))
+          return yield* new TrackerError({ message: `project ${where} has no single-select ${field} field` });
+        const option = select.options.find(o => o.name === value);
+        if (value !== null && !option)
+          return yield* new TrackerError({
+            message: `project ${where} has no ${field} option ${value}; it has ${select.options.map(o => o.name).join(', ')}`,
+          });
+        const added = yield* graphql<{ addProjectV2ItemById: { item: { id: string } } }>(auth, addItemMutation, {
+          project: project.id,
+          content: found.repository.issue.id,
+        });
+        const item = { project: project.id, item: added.addProjectV2ItemById.item.id, field: select.id };
+        yield* option
+          ? graphql(auth, setFieldMutation, { ...item, option: option.id })
+          : graphql(auth, clearFieldMutation, item);
+      }).pipe(
+        Effect.mapError(e =>
+          /INSUFFICIENT_SCOPES|^no token$/.test(e.message)
+            ? new TrackerError({
+                message: `Writing project fields needs a GitHub token with the project scope: run \`gh auth refresh -s project\`, or set AGENTGRAPH_PROJECT_TOKEN. (${e.message})`,
+              })
+            : e
+        )
+      );
+
     const act = (
       number: number,
       p: Proposal,
@@ -1066,6 +1106,8 @@ export const githubTracker = (
             r => ({ id: String(r.id) })
           );
         }
+        case 'field':
+          return Effect.as(writeField(number, p), {});
         case 'back':
         case 'run':
         case 'tell':
@@ -1214,45 +1256,6 @@ export const githubTracker = (
         ),
       findPost,
       slug: me,
-      writeField: (number, { project: where, field, value }) =>
-        Effect.gen(function* () {
-          const auth = yield* projectToken;
-          const [login, board] = where.split('/');
-          const found = yield* graphql<Board>(auth, boardQuery, {
-            owner,
-            name,
-            issue: number,
-            login,
-            number: Number(board),
-            field,
-          });
-          const project = found.repositoryOwner?.projectV2;
-          if (!project) return yield* new TrackerError({ message: `no project ${where}` });
-          const select = project.field;
-          if (!select || !('options' in select))
-            return yield* new TrackerError({ message: `project ${where} has no single-select ${field} field` });
-          const option = select.options.find(o => o.name === value);
-          if (value !== null && !option)
-            return yield* new TrackerError({
-              message: `project ${where} has no ${field} option ${value}; it has ${select.options.map(o => o.name).join(', ')}`,
-            });
-          const added = yield* graphql<{ addProjectV2ItemById: { item: { id: string } } }>(auth, addItemMutation, {
-            project: project.id,
-            content: found.repository.issue.id,
-          });
-          const item = { project: project.id, item: added.addProjectV2ItemById.item.id, field: select.id };
-          yield* option
-            ? graphql(auth, setFieldMutation, { ...item, option: option.id })
-            : graphql(auth, clearFieldMutation, item);
-        }).pipe(
-          Effect.mapError(e =>
-            /INSUFFICIENT_SCOPES|^no token$/.test(e.message)
-              ? new TrackerError({
-                  message: `Writing project fields needs a GitHub token with the project scope: run \`gh auth refresh -s project\`, or set AGENTGRAPH_PROJECT_TOKEN. (${e.message})`,
-                })
-              : e
-          )
-        ),
       ...(studio && { studio }),
     };
   });

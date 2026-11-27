@@ -41,7 +41,7 @@ Committed graphs containing symlinks or submodules are refused. Each sync reload
 | `milestone` | Title; absent | New-run scope; absent includes every open issue |
 | `commands` | Map to `true`, `false` or logins; each `true` | [Command authorization](workflows.md#commands) within `trust` |
 | `status` | Status-to-name map or `false`; `agent:<status>` | [Tracker status](workflows.md#status-on-the-issue) |
-| `plugins` | Map; absent | [Plugin settings](plugins.md#settings); key order is [hook order](plugins.md#status-hooks) |
+| `plugins` | Map; absent | [Plugin settings](plugins.md#settings); key order is [hook order](plugins.md#run-hooks) |
 | `limits` | Map; below | Resource caps |
 
 <!-- code: src/folder.ts#GraphSettings src/docker.ts#sandboxImage src/workflow.ts#CommandSettings src/verbs.ts#verbTable src/event.ts#issueStatuses src/tracker.ts#makeStatusLabel src/services.ts#pickAuth src/plugin.ts#readPlugins --> <!-- code: src/services.ts#pickAuth -->

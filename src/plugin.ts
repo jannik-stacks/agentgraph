@@ -9,8 +9,10 @@ import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tool as aiTool, asSchema, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
-import type { Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
+import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
+import { type JsonValue, ownerPattern } from './meta.ts';
 import type { TokenCounts } from './prices.ts';
+import type { Proposal } from './proposal.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
 
 registerHooks({
@@ -81,6 +83,7 @@ export type { Event, EventCall, Move, Issue };
 export type Syntax = {
   match: (event: Event, context: { workflows: readonly string[] }) => EventCall | undefined;
   format: (call: Pick<EventCall, 'verb'> & Partial<EventCall>) => string;
+  refuse?: (why: string) => string | undefined;
 };
 export type Trigger<W = unknown> = {
   settingsSchema: Schema.Codec<W, unknown>;
@@ -127,15 +130,16 @@ type AuthMember<S> = (context: PluginContext<S>) => (request: AuthRequest) => Au
 export type StatusChange = { issue: number; repo: string; from?: IssueStatus; to: IssueStatus };
 
 export type HookContext<S = undefined> = Omit<ToolContext<S>, 'readFile' | 'abortSignal'> & {
-  readonly tracker: {
-    readonly writeField?: (
-      issue: number,
-      field: { project: string; field: string; value: string | null }
-    ) => Promise<void>;
-  };
+  readonly meta: { readonly read: () => JsonValue | undefined };
+  readonly write: (
+    issue: number,
+    proposal: Extract<Proposal, { kind: 'comment' | 'label' | 'react' | 'field' }>
+  ) => Promise<Applied>;
 };
 
-type StatusHook<S> = (change: StatusChange, context: HookContext<S>) => unknown;
+export type Patch = { meta?: JsonValue };
+
+type RunHook<I, S> = (input: I & { run: string }, context: HookContext<S>) => Patch | void | Promise<Patch | void>;
 
 type HookMove = Move | ({ move: Move } & Pick<Extract<Trace, { hook: unknown }>['hook'], 'why' | 'usd'>) | undefined;
 
@@ -228,7 +232,12 @@ export const makePlugin = <
       watch?: (settings: S, hosts: H) => readonly string[];
     };
     tools?: Record<string, Tool<Parameters<NonNullable<Tool['execute']>>[0], unknown, ToolContext<S>>>;
-    on?: { status?: StatusHook<S>; event?: EventHook<S> };
+    on?: {
+      event?: EventHook<S>;
+      status?: RunHook<StatusChange, S>;
+      delivery?: RunHook<{ issue: number; events: Event[] }, S>;
+      end?: RunHook<Pick<Run, 'issue' | 'status'>, S>;
+    };
     triggers?: { [K in keyof W]: Trigger<W[K]> };
     watch?: WatchMember<S>;
   } & ([S] extends [undefined]
@@ -249,7 +258,7 @@ const StudioPage = Schema.Struct({
 
 const PluginFile = Schema.Struct({
   name: Schema.String.check(
-    Schema.isPattern(/^[a-z][a-z0-9_-]*$/),
+    Schema.isPattern(ownerPattern),
     Schema.makeFilter(name => name !== 'engine' || 'engine is the engine')
   ),
   settingsSchema: Schema.optional(Codec),
@@ -257,7 +266,13 @@ const PluginFile = Schema.Struct({
   studio: Schema.optional(StudioPage),
   tracker: Schema.optional(Fn<TrackerMember<unknown>>()),
   env: Schema.optional(Schema.Array(Schema.String)),
-  syntax: Schema.optional(Schema.Struct({ match: Fn<Syntax['match']>(), format: Fn<Syntax['format']>() })),
+  syntax: Schema.optional(
+    Schema.Struct({
+      match: Fn<Syntax['match']>(),
+      format: Fn<Syntax['format']>(),
+      refuse: Schema.optionalKey(Fn<NonNullable<Syntax['refuse']>>()),
+    })
+  ),
   runner: Schema.optional(Fn<RunnerMember<unknown>>()),
   auth: Schema.optional(Fn<AuthMember<unknown>>()),
   watch: Schema.optional(Fn<WatchMember<unknown>>()),
@@ -273,8 +288,10 @@ const PluginFile = Schema.Struct({
   ),
   on: Schema.optional(
     Schema.Struct({
-      status: Schema.optional(Fn<StatusHook<unknown>>()),
       event: Schema.optional(Fn<EventHook<unknown>>()),
+      status: Schema.optional(Fn<RunHook<StatusChange, unknown>>()),
+      delivery: Schema.optional(Fn<RunHook<{ issue: number; events: Event[] }, unknown>>()),
+      end: Schema.optional(Fn<RunHook<Pick<Run, 'issue' | 'status'>, unknown>>()),
     })
   ),
   tools: Schema.Record(
@@ -334,9 +351,11 @@ export const readPlugins = async (
   const owners: Record<string, string> = {};
   const tools: Record<string, { tool: Tool; plugin: string; context: (host: PluginHost) => PluginContext<unknown> }> =
     {};
-  const hooks: ({ plugin: string; context: (host: PluginHost) => PluginContext<unknown> } & NonNullable<
-    typeof PluginFile.Type.on
-  >)[] = [];
+  const hooks: ({
+    plugin: string;
+    from: 'shipped' | typeof origin;
+    context: (host: PluginHost) => PluginContext<unknown>;
+  } & NonNullable<typeof PluginFile.Type.on>)[] = [];
   const trackers: Record<string, (host: PluginHost & TrackerHost) => unknown> = {};
   const syntaxes: Syntax[] = [];
   const triggers: Record<string, Trigger & { plugin: string }> = {};
@@ -398,7 +417,7 @@ export const readPlugins = async (
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
     const settings = plugin.settingsSchema && decodeSettings(plugin.settingsSchema, configured ?? {}, name);
     const names = Object.keys(plugin.tools);
-    if (!names.length && !plugin.on?.status && !plugin.on?.event && !members.some(member => plugin[member]))
+    if (!names.length && !Object.values(plugin.on ?? {}).some(Boolean) && !members.some(member => plugin[member]))
       throw new Error(`${file}: plugin has none of tools, hooks, ${members.join(', ')}`);
     const { tracker, env = [], runner, auth, watch } = plugin;
     for (const variable of env) {
@@ -428,7 +447,7 @@ export const readPlugins = async (
     if (watch) watches[name] = h => watch({ ...h, ...context(h) });
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     if (auth) auths[name] = h => auth(context(h));
-    if (plugin.on) hooks.push({ plugin: name, context, ...plugin.on });
+    if (plugin.on) hooks.push({ plugin: name, from, context, ...plugin.on });
     if (plugin.studio) {
       const { title, dataSchema, page, read, watch } = plugin.studio;
       const actual = await realpath(fileURLToPath(page));
@@ -464,8 +483,10 @@ export const readPlugins = async (
     }
   }
   const order = Object.keys(merged);
+  const ranks = ['repo', 'host', 'shipped'];
   const rank = (hook: (typeof hooks)[number]) =>
-    order.includes(hook.plugin) ? order.indexOf(hook.plugin) : order.length;
+    ranks.indexOf(hook.from) * (order.length + 1) +
+    (order.includes(hook.plugin) ? order.indexOf(hook.plugin) : order.length);
   hooks.sort((a, b) => rank(a) - rank(b));
   return {
     tools,

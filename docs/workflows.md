@@ -76,7 +76,7 @@ With `comment: answer`, any trusted comment on the issue or its pull request wak
 
 Column triggers are read on each sync. `project` selects a board; otherwise only the repository owner's boards count. Either `label` or `column` can trigger work; the column also adds the configured label. Leaving the column does not stop work. <!-- code: src/plugins/github.ts#githubTracker src/run/sync.ts#syncIssue --> <!-- code: src/plugins/defaults.ts#defaults --> <!-- code: src/run/sync.ts#syncIssue -->
 
-Missing access is reported; other triggers work. See [credentials](github.md#project-boards) and [board writes](plugins.md#status-hooks). <!-- code: src/plugins/github.ts#readProjectToken --> <!-- code: tests/fixtures/triggers/plugins/board.ts src/plugins/github.ts#githubTracker -->
+Missing access is reported; other triggers work. See [credentials](github.md#project-boards) and [board writes](plugins.md#run-hooks). <!-- code: src/plugins/github.ts#readProjectToken --> <!-- code: src/plugins/board.ts#board src/plugins/github.ts#githubTracker -->
 
 ## Trust and scope
 
@@ -152,7 +152,7 @@ Catch-up errors retry after the base, branch or graph changes. Refused stacked f
 
 ## Status on the issue
 
-Run states are `running`, `waiting`, `done` and `stopped`. Issue status takes the first available: question, review, work, newest ended run. Quiet runs contribute nothing. GitHub shows labels; the folder tracker moves issues into status folders. <!-- code: src/plugins/github.ts#githubTracker src/plugins/folder.ts#folderTracker --> <!-- code: src/context.ts#findIssueStatus src/run/settle.ts#announce -->
+Run states are `running`, `waiting`, `done` and `stopped`. Issue status takes the first available: question, review, work, newest ended run. Quiet runs contribute nothing. GitHub shows labels; the folder tracker moves issues into status folders. <!-- code: src/plugins/github.ts#githubTracker src/plugins/folder.ts#folderTracker --> <!-- code: src/context.ts#findIssueStatus src/run/settle.ts#writeStatus -->
 
 Status headers move from the issue to its pull request and track status changes, preserving other body text. See [spend records](runs.md#runjson). <!-- code: src/context.ts#formatStatusHeader --> <!-- code: src/context.ts#formatStatusHeader src/run/settle.ts#writeStatus src/event.ts#makeBodyWithStatus -->
 

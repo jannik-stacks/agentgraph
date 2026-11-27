@@ -241,7 +241,7 @@ describe('drive', () => {
       join(dir, 'plugins', 'b.ts'),
       hook(
         'b',
-        "(globalThis.statusChanges ??= []).push(change); globalThis.found = await ctx.tracker.searchIssues('hello'); await ctx.tracker.writeField(change.issue, { project: 'acme/3', field: 'Status', value: change.to });"
+        "(globalThis.statusChanges ??= []).push(change); globalThis.found = await ctx.tracker.searchIssues('hello'); await ctx.write(change.issue, { kind: 'field', project: 'acme/3', field: 'Status', value: change.to });"
       )
     );
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
@@ -250,19 +250,45 @@ describe('drive', () => {
     const asked = await run(
       Effect.flatMap(Tracker, f =>
         runSteps(w, fresh(), { ...graph, dir, registry }).pipe(
-          Effect.provideService(Tracker, { ...f, writeField: (...args) => Effect.sync(() => void fields.push(args)) })
+          Effect.provideService(Tracker, {
+            ...f,
+            apply: (n, p, work) =>
+              p.kind === 'field'
+                ? Effect.sync(() => (fields.push([n, p]), { proposal: p, ok: true }))
+                : f.apply(n, p, work),
+          })
         )
       )
     );
     expect(asked).toMatchObject({ status: 'waiting', reason: 'Continue?' });
-    expect(fields.at(-1)).toEqual([7, { project: 'acme/3', field: 'Status', value: 'needs-answer' }]);
+    expect(fields.at(-1)).toEqual([7, { kind: 'field', project: 'acme/3', field: 'Status', value: 'needs-answer' }]);
     expect((globalThis as { statusChanges?: unknown[] }).statusChanges?.at(-1)).toEqual({
+      run: asked.id,
       issue: 7,
       repo: graph.repo,
       from: 'working',
       to: 'needs-answer',
     });
     expect((globalThis as { found?: unknown }).found).toEqual(expect.any(Array));
+  });
+
+  it('calls on.end once when an ended run is shown twice before anything stores it', async () => {
+    const where = world();
+    const dir = join(where.data, 'graph');
+    const plugin = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
+    mkdirSync(join(dir, 'plugins'), { recursive: true });
+    writeFileSync(
+      join(dir, 'plugins', 'ends.ts'),
+      `import { makePlugin } from '${plugin}';\nexport default makePlugin({ name: 'ends', on: { end: async ({ run }) => { (globalThis.ended ??= []).push(run); } } });\n`
+    );
+    const { run } = services(where, []);
+    const { statusUnsynced: _shown, ...running } = fresh();
+    const done = { ...running, status: 'done' as const };
+    const withEnds = { ...graph, dir, registry: await readPlugins(dir) };
+    await run(Effect.flatMap(Store, s => s.put(running)));
+    await run(writeStatus(w, done, withEnds));
+    await run(writeStatus(w, done, withEnds));
+    expect((globalThis as { ended?: unknown[] }).ended).toEqual([running.id]);
   });
 
   it('stamps the image and the harness versions it holds', async () => {

@@ -1,4 +1,6 @@
 import { comments } from '../src/plugins/comments.ts';
+import { defaults } from '../src/plugins/defaults.ts';
+import { eyes } from '../src/plugins/eyes.ts';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect } from 'effect';
@@ -11,7 +13,7 @@ import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import mention from './fixtures/triggers/plugins/mention.ts';
 import { reply, start } from './fixtures.ts';
-import { git, issuePath, makeTestContext, tmp, writeIssueAt } from './kit.ts';
+import { git, issuePath, makeTestHookContext, tmp, writeIssueAt } from './kit.ts';
 import { world, services, say, comment, makeTestEvent, readTrace } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
@@ -280,6 +282,21 @@ describe('syncIssue with an on.event hook', () => {
     ]);
   });
 
+  it('lets a stop from any hook win over a move a later hook says', async () => {
+    const { graph, calls } = await hooked({ a: "return 'stop';", b: "return 'answer';" });
+    const where = world();
+    const { run } = services(where, []);
+    const stored = (await run(
+      Effect.andThen(
+        waiting(where),
+        Effect.flatMap(Store, s => s.get('run-7'))
+      )
+    ))!;
+    const m = comment(7, 'morgan', true, 'rename hello', at(5));
+    const moves = await run(readHookMoves(graph, issue, stored, [m]));
+    expect([calls().map(c => c[3]), [...moves.hooked]]).toEqual([[null, 'stop'], [[m.id, 'stop']]]);
+  });
+
   it.each(['pass', 'back'] as const)('applies a %s said off a human wait once the run waits on a human', async move => {
     const { graph, calls } = await hooked({ late: `return '${move}';` });
     const where = world();
@@ -364,6 +381,103 @@ describe('syncIssue with an on.event hook', () => {
   });
 });
 
+describe('syncIssue with on.delivery and on.end hooks', () => {
+  const plugin = (name: string, delivery: string) => `
+import { appendFileSync } from 'node:fs';
+import { Schema } from 'effect';
+import { makePlugin } from '@jannik-stacks/agi/plugins';
+const settings = Schema.Struct({ log: Schema.String });
+export default makePlugin<typeof settings.Type>({
+  name: '${name}',
+  settingsSchema: settings,
+  on: {
+    delivery: ({ run, issue, events }, { settings, meta }) => {
+      appendFileSync(settings.log, JSON.stringify(['${name}', run, issue, events.map(e => e.comment?.body)]) + '\\n');
+      ${delivery}
+    },
+    end: ({ run, status }, { settings, meta }) => {
+      appendFileSync(settings.log, JSON.stringify(['${name}', run, status]) + '\\n');
+      return { meta: { ...meta.read(), ended: status } };
+    },
+  },
+});
+`;
+
+  const tally = (name: string) =>
+    plugin(
+      name,
+      'return { meta: { delivered: [...(meta.read()?.delivered ?? []), ...events.map(e => e.comment?.body)] } };'
+    );
+
+  const deliverTwice = async (files: Record<string, string>, host: Record<string, unknown> = {}) => {
+    const dir = tmp('delivery-plugins');
+    const log = join(dir, 'log');
+    mkdirSync(join(dir, 'plugins'), { recursive: true });
+    for (const [name, source] of Object.entries(files)) writeFileSync(join(dir, 'plugins', `${name}.ts`), source);
+    const registry = await readPlugins(
+      dir,
+      { ...Object.fromEntries(Object.keys(files).map(name => [name, { log }])), ...host },
+      { builtins: [comments, defaults, eyes] }
+    );
+    const graph = { ...all, dir, registry };
+    const where = open();
+    say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
+    const { run } = services(where, [[start('f'), reply()]]);
+    await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
+    say(where, comment(8, 'morgan', true, '/agent:stop', at(6)));
+    await run(syncIssue(graph, 7));
+    const saved = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    const reactions = issuePath(where.tracker, 8, 'reactions');
+    return {
+      registry,
+      lines: readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .map(l => JSON.parse(l)),
+      status: saved?.status,
+      meta: saved?.meta,
+      reactions: existsSync(reactions) ? readFileSync(reactions, 'utf8') : '',
+    };
+  };
+
+  it('hands each consumed event to every plugin in order, keeps their meta, and goes on past a failing hook', async () => {
+    const { lines, status, meta } = await deliverTwice({
+      broken: plugin('broken', "throw new Error('down');"),
+      tally: tally('tally'),
+    });
+    expect(lines).toEqual([
+      ['broken', 'run-7', 7, ['rename hello']],
+      ['tally', 'run-7', 7, ['rename hello']],
+      ['broken', 'run-7', 7, ['/agent:stop']],
+      ['tally', 'run-7', 7, ['/agent:stop']],
+      ['broken', 'run-7', 'stopped'],
+      ['tally', 'run-7', 'stopped'],
+    ]);
+    expect([status, meta]).toEqual([
+      'stopped',
+      {
+        broken: { ended: 'stopped' },
+        tally: { delivered: ['rename hello', '/agent:stop'], ended: 'stopped' },
+        eyes: { reactions: [{ issue: 8, comment: at(6) }] },
+      },
+    ]);
+  });
+
+  it('stores the meta of a plugin whose name has a hyphen', async () => {
+    const { meta } = await deliverTwice({ 'my-plugin': tally('my-plugin') });
+    expect(meta?.['my-plugin']).toEqual({ delivered: ['rename hello', '/agent:stop'], ended: 'stopped' });
+  });
+
+  it('puts no 👀 with eyes: false in host settings and keeps the shipped triggers and everything else', async () => {
+    const on = await deliverTwice({ tally: tally('tally') });
+    const off = await deliverTwice({ tally: tally('tally') }, { eyes: false });
+    expect([on.reactions !== '', off.reactions]).toEqual([true, '']);
+    expect(off.registry.hooks.map(h => h.plugin)).toEqual(['tally']);
+    expect(Object.keys(off.registry.triggers)).toEqual(Object.keys(on.registry.triggers));
+    expect([off.lines, off.status, off.meta]).toEqual([on.lines, on.status, { tally: on.meta?.tally }]);
+  });
+});
+
 const makeHookInput = (body: string, more = {}) => ({
   event: { ...comment(7, 'morgan', true, body, at(5)), ...more },
   issue: { number: 7, labels: [], author: 'morgan' },
@@ -372,9 +486,7 @@ const makeHookInput = (body: string, more = {}) => ({
 
 describe('the mention plugin', () => {
   const context = {
-    repo: 'acme/app',
-    ...makeTestContext({ words: ['@kit-bot'] }),
-    tracker: { searchIssues: async () => [] },
+    ...makeTestHookContext({ words: ['@kit-bot'] }),
     signal: new AbortController().signal,
     priceUsd: () => undefined,
   } satisfies Parameters<EventHook<{ words: string[] }>>[1];

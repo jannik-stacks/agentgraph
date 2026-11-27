@@ -1,20 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { Effect, Stream, Schedule } from 'effect';
-import { type Workflow, isQuiet } from '../workflow.ts';
+import { type Workflow, isQuiet, isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
 import { currentRunLinkRef, Tracker } from '../tracker.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
 import { Store, readLockedRun } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { LockHeldError } from '../owner.ts';
-import type { StatusChange } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
 import { getSha } from '../hash.ts';
 import { getRunSpend } from '../trace.ts';
-import type { Applied, Event } from '../event.ts';
+import type { Applied } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
-import { readHooks, readIssueWithPull } from './events.ts';
+import { readIssueWithPull, runHooks } from './events.ts';
 import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
 
 export const useRunLink =
@@ -60,9 +59,10 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
       .lock(`status-${run.issue}`)
       .pipe(Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('50 millis') }));
     const tracker = yield* Tracker;
+    const before = yield* store.get(run.id);
     let shown = true;
+    let next = run;
     if (!isQuiet(w)) {
-      const before = yield* store.get(run.id);
       const t = yield* readIssueWithPull(w, run, graph);
       const pulled = (t.pull ?? t.issue.pull) !== undefined;
       const others = (yield* store.list({ issue: run.issue })).filter(r => {
@@ -77,7 +77,12 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
           Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of issue ${run.issue}`, e), false))
         );
       if (to !== from && shown)
-        yield* announce(graph, { issue: run.issue, repo: graph.repo, to, ...(from && { from }) });
+        next = yield* runHooks(graph, next, 'status', {
+          issue: run.issue,
+          repo: graph.repo,
+          to,
+          ...(from && { from }),
+        });
       const posted = yield* Effect.forEach(
         proposeQuestion(before, run, t, [...others, run], tracker.studio, graph.registry.syntaxes[0]?.format),
         p => tracker.apply((t.pull ?? t.issue).number, p)
@@ -105,37 +110,18 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
       }
       yield* writeAppliedTrace(run.id, run.step, posted);
     }
-    if (shown === !run.statusUnsynced) return run;
-    const { statusUnsynced: _statusUnsynced, ...rest } = run;
-    const next = { ...rest, ...(!shown && { statusUnsynced: true as const }) };
-    yield* store.put(next);
-    return next;
+    const ended = isRunDone(run) && !(before && isRunDone(before));
+    if (ended) next = yield* runHooks(graph, next, 'end', { issue: run.issue, status: run.status });
+    if (shown === !next.statusUnsynced && next === run && !ended) return run;
+    const { statusUnsynced: _statusUnsynced, ...rest } = next;
+    const saved = { ...rest, ...(!shown && { statusUnsynced: true as const }) };
+    yield* store.put(saved);
+    return saved;
   }).pipe(
     Effect.scoped,
     useRunLink(run),
     Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of run ${run.id}`, e), run))
   );
-
-export const writeEyes = (run: Run, issue: number, m: Event) =>
-  Effect.gen(function* () {
-    if (m.kind !== 'comment' && m.kind !== 'label' && m.kind !== 'column') return;
-    if (m.kind === 'comment' && !m.comment?.id) return;
-    const react: Extract<Proposal, { kind: 'react' }> = {
-      kind: 'react',
-      ...(m.comment && { comment: m.comment.id, ...(m.comment.path !== undefined && { review: true }) }),
-    };
-    const applied = yield* (yield* Tracker).apply(issue, react);
-    yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
-    return applied.ok ? { issue, undo: react } : undefined;
-  }).pipe(Effect.catchTag('TrackerError', e => Effect.logWarning(`react for run ${run.id}`, e)));
-
-const announce = (graph: Graph, change: StatusChange) =>
-  Effect.gen(function* () {
-    for (const hook of yield* readHooks(graph))
-      yield* Effect.tryPromise(async () => hook.status?.(change, hook.context)).pipe(
-        Effect.catch(e => Effect.logWarning(`status hook of plugin ${hook.plugin}`, e))
-      );
-  });
 
 export const writeMovedStatus = (w: Workflow, current: Run, moved: Run, graph: Graph) => {
   const { waiting: _waiting, retried: _retried, ...rest } = moved;

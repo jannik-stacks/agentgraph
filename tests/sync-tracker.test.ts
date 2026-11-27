@@ -401,12 +401,12 @@ describe('loop drives', () => {
         await loop.status(second!.id),
       ];
       loop.release();
-      await vi.waitFor(async () => expect(await loop.status(second!.id)).toBe('waiting'), { timeout: 20_000 });
-      expect([during, await loop.status(first!.id), loop.opened.length]).toEqual([
-        [1, [first!.id, second!.id].toSorted(), 'running'],
-        'waiting',
-        2,
-      ]);
+      await vi.waitFor(
+        async () =>
+          expect([await loop.status(first!.id), await loop.status(second!.id)]).toEqual(['waiting', 'waiting']),
+        { timeout: 20_000 }
+      );
+      expect([during, loop.opened.length]).toEqual([[1, [first!.id, second!.id].toSorted(), 'running'], 2]);
     } finally {
       loop.release();
       await loop.drives.stop();

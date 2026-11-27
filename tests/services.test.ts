@@ -120,7 +120,7 @@ it('says why a tracker selection cannot work, reading only', async () => {
     'plugins/mine.ts': `import { folder } from ${tracker};
 export default { name: 'mine', tracker: host => folder.tracker({ ...host, dir: '/nowhere' }) };
 `,
-    'plugins/board.ts': `export default { name: 'board', on: { status: async () => {} } };
+    'plugins/notes.ts': `export default { name: 'notes', on: { status: async () => {} } };
 `,
   });
   const problem = async (name: string, fromRepo = false) => {
@@ -130,7 +130,7 @@ export default { name: 'mine', tracker: host => folder.tracker({ ...host, dir: '
   expect(await problem('mine')).toBeUndefined();
   expect(await problem('')).toMatch(/^name a tracker/);
   expect(await problem('github', true)).toBeUndefined();
-  expect(await problem('board')).toBe('plugin board has no tracker');
+  expect(await problem('notes')).toBe('plugin notes has no tracker');
   expect(await problem('mine', true)).toMatch(/^tracker mine is a plugin of a graph read from the repo/);
   expect(await problem('__nope__')).toMatch(/^no tracker plugin __nope__ and no folder .*__nope__; trackers: /);
 });

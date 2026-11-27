@@ -16,6 +16,12 @@ const React = Schema.Struct({
   review: Schema.optionalKey(Schema.Boolean),
 });
 const Label = Schema.Struct({ kind: Schema.Literal('label'), add: Names, remove: Names });
+const Field = Schema.Struct({
+  kind: Schema.Literal('field'),
+  project: Schema.String,
+  field: Schema.String,
+  value: Schema.NullOr(Schema.String),
+});
 const Push = Schema.Struct({
   kind: Schema.Literal('push'),
   branch: Schema.String,
@@ -67,6 +73,7 @@ export const Proposal = Schema.Union([
   Comment,
   React,
   Label,
+  Field,
   Push,
   Rebase,
   PullRequest,

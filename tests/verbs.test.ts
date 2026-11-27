@@ -2,7 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { makePlugin } from '../src/plugin.ts';
+import { makePlugin, type Syntax } from '../src/plugin.ts';
+import { comments } from '../src/plugins/comments.ts';
+import { formatRefusal } from '../src/verbs.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { syncIssue } from '../src/run/sync.ts';
@@ -169,6 +171,17 @@ describe('the comment syntax', () => {
     say(where, comment(7, 'morgan', true, '/agent:stop', said));
     await run(syncIssue({ ...merging, registry: { ...merging.registry, syntaxes: [] } }, 7));
     expect([await stopped(where, run), specs.length]).toEqual([['waiting', []], 0]);
+  });
+
+  it('replies to a refused command with the plain reason unless the syntax rewords or silences it', () => {
+    const m = (body: string) => comment(7, 'morgan', true, body, said);
+    const graph = (syntaxes: Syntax[]) => ({ ...merging, registry: { ...merging.registry, syntaxes } });
+    expect(formatRefusal(graph([comments.syntax!]), m('/agent:stop'), 'no run')).toBe('no run');
+    expect(formatRefusal(graph([bang.syntax!]), m('!stop'), 'no run')).toBe('no run');
+    expect(formatRefusal(graph([{ ...bang.syntax!, refuse: why => `!no: ${why}` }]), m('!stop'), 'no run')).toBe(
+      '!no: no run'
+    );
+    expect(formatRefusal(graph([{ ...bang.syntax!, refuse: () => undefined }]), m('!stop'), 'no run')).toBeUndefined();
   });
 
   it('lives only in src/plugins', () => {
