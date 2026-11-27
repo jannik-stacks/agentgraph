@@ -112,6 +112,7 @@ describe('folder watch', () => {
       readInstances: () => [
         {
           name: 'a',
+          repo: 'o/r',
           every: 5,
           dir,
           files: { read: async () => undefined, write: async () => {} },
