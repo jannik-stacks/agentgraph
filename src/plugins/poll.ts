@@ -10,7 +10,7 @@ export const pollEvery = (
   { gapMs = 60_000, tickMs = 1000 } = {}
 ) => {
   const last = new Map<string, number>();
-  const poked = new Map<string, number>();
+  const poked = new Set<string>();
   const reading = new Map<string, Promise<void>>();
   const stopped = new AbortController();
   const readOnce = async (i: WatchInstance) => {
@@ -36,9 +36,7 @@ export const pollEvery = (
     while (!stopped.signal.aborted) {
       for (const i of context.readInstances()) {
         if (!isDue(i, Date.now())) continue;
-        const left = poked.get(i.name);
-        if (left) poked.set(i.name, left - 1);
-        else poked.delete(i.name);
+        poked.delete(i.name);
         reading.set(
           i.name,
           readOnce(i)
@@ -50,7 +48,7 @@ export const pollEvery = (
     }
   })();
   return {
-    poke: (instance: string) => void poked.set(instance, 1),
+    poke: (instance: string) => void poked.add(instance),
     stop: async () => {
       stopped.abort();
       await loop;
