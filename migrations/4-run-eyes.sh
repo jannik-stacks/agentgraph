@@ -7,7 +7,7 @@ backup=.bak-4-run-eyes
 defs='
 def reaction: {issue: .issue} + (.undo | {comment, review} | with_entries(select(.value != null)));
 def run:
-  if has("eyes") then .meta.defaults.reactions = [.eyes | reaction] | del(.eyes) else . end;
+  if has("eyes") then .meta.eyes.reactions = [.eyes | reaction] | del(.eyes) else . end;
 def line:
   (if (.saved | type) == "object" then .saved |= del(.eyes) else . end)
   | (if (.cleared | type) == "array" then .cleared |= map(select(. != "eyes")) | if .cleared == [] then del(.cleared) else . end else . end);

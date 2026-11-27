@@ -30,7 +30,9 @@ const EngineMetadata = Schema.Struct({
 });
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
-const Owner = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/i));
+export const ownerPattern = /^[a-z][a-z0-9_-]*$/;
+
+const Owner = Schema.String.check(Schema.isPattern(ownerPattern));
 
 export const PluginMetadata = JsonValue.check(
   Schema.makeFilter(value =>

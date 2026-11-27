@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tool as aiTool, asSchema, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
-import type { JsonValue } from './meta.ts';
+import { type JsonValue, ownerPattern } from './meta.ts';
 import type { TokenCounts } from './prices.ts';
 import type { Proposal } from './proposal.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
@@ -258,7 +258,7 @@ const StudioPage = Schema.Struct({
 
 const PluginFile = Schema.Struct({
   name: Schema.String.check(
-    Schema.isPattern(/^[a-z][a-z0-9_-]*$/),
+    Schema.isPattern(ownerPattern),
     Schema.makeFilter(name => name !== 'engine' || 'engine is the engine')
   ),
   settingsSchema: Schema.optional(Codec),

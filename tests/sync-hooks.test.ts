@@ -1,5 +1,6 @@
 import { comments } from '../src/plugins/comments.ts';
 import { defaults } from '../src/plugins/defaults.ts';
+import { eyes } from '../src/plugins/eyes.ts';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect } from 'effect';
@@ -402,33 +403,48 @@ export default makePlugin<typeof settings.Type>({
 });
 `;
 
-  it('hands each consumed event to every plugin in order, keeps their meta, and goes on past a failing hook', async () => {
+  const tally = (name: string) =>
+    plugin(
+      name,
+      'return { meta: { delivered: [...(meta.read()?.delivered ?? []), ...events.map(e => e.comment?.body)] } };'
+    );
+
+  const deliverTwice = async (files: Record<string, string>, host: Record<string, unknown> = {}) => {
     const dir = tmp('delivery-plugins');
     const log = join(dir, 'log');
     mkdirSync(join(dir, 'plugins'), { recursive: true });
-    writeFileSync(join(dir, 'plugins', 'broken.ts'), plugin('broken', "throw new Error('down');"));
-    writeFileSync(
-      join(dir, 'plugins', 'tally.ts'),
-      plugin(
-        'tally',
-        'return { meta: { delivered: [...(meta.read()?.delivered ?? []), ...events.map(e => e.comment?.body)] } };'
-      )
-    );
-    const graph = {
-      ...all,
+    for (const [name, source] of Object.entries(files)) writeFileSync(join(dir, 'plugins', `${name}.ts`), source);
+    const registry = await readPlugins(
       dir,
-      registry: await readPlugins(dir, { broken: { log }, tally: { log } }, { builtins: [comments, defaults] }),
-    };
+      { ...Object.fromEntries(Object.keys(files).map(name => [name, { log }])), ...host },
+      { builtins: [comments, defaults, eyes] }
+    );
+    const graph = { ...all, dir, registry };
     const where = open();
     say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
     const { run } = services(where, [[start('f'), reply()]]);
     await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
     say(where, comment(8, 'morgan', true, '/agent:stop', at(6)));
     await run(syncIssue(graph, 7));
-    const lines = readFileSync(log, 'utf8')
-      .trim()
-      .split('\n')
-      .map(l => JSON.parse(l));
+    const saved = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    const reactions = issuePath(where.tracker, 8, 'reactions');
+    return {
+      registry,
+      lines: readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .map(l => JSON.parse(l)),
+      status: saved?.status,
+      meta: saved?.meta,
+      reactions: existsSync(reactions) ? readFileSync(reactions, 'utf8') : '',
+    };
+  };
+
+  it('hands each consumed event to every plugin in order, keeps their meta, and goes on past a failing hook', async () => {
+    const { lines, status, meta } = await deliverTwice({
+      broken: plugin('broken', "throw new Error('down');"),
+      tally: tally('tally'),
+    });
     expect(lines).toEqual([
       ['broken', 'run-7', 7, ['rename hello']],
       ['tally', 'run-7', 7, ['rename hello']],
@@ -437,21 +453,28 @@ export default makePlugin<typeof settings.Type>({
       ['broken', 'run-7', 'stopped'],
       ['tally', 'run-7', 'stopped'],
     ]);
-    expect(
-      await run(
-        Effect.map(
-          Effect.flatMap(Store, s => s.get('run-7')),
-          r => [r?.status, r?.meta]
-        )
-      )
-    ).toEqual([
+    expect([status, meta]).toEqual([
       'stopped',
       {
         broken: { ended: 'stopped' },
         tally: { delivered: ['rename hello', '/agent:stop'], ended: 'stopped' },
-        defaults: { reactions: [{ issue: 8, comment: at(6) }] },
+        eyes: { reactions: [{ issue: 8, comment: at(6) }] },
       },
     ]);
+  });
+
+  it('stores the meta of a plugin whose name has a hyphen', async () => {
+    const { meta } = await deliverTwice({ 'my-plugin': tally('my-plugin') });
+    expect(meta?.['my-plugin']).toEqual({ delivered: ['rename hello', '/agent:stop'], ended: 'stopped' });
+  });
+
+  it('puts no 👀 with eyes: false in host settings and keeps the shipped triggers and everything else', async () => {
+    const on = await deliverTwice({ tally: tally('tally') });
+    const off = await deliverTwice({ tally: tally('tally') }, { eyes: false });
+    expect([on.reactions !== '', off.reactions]).toEqual([true, '']);
+    expect(off.registry.hooks.map(h => h.plugin)).toEqual(['tally']);
+    expect(Object.keys(off.registry.triggers)).toEqual(Object.keys(on.registry.triggers));
+    expect([off.lines, off.status, off.meta]).toEqual([on.lines, on.status, { tally: on.meta?.tally }]);
   });
 });
 

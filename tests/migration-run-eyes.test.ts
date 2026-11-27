@@ -18,7 +18,7 @@ const newTrace = [
   { at, step: 'implement', saved: { tries: 1 } },
 ];
 
-it('moves the stored 👀 into the defaults plugin meta and drops it from traces, plain and compressed', () => {
+it('moves the stored 👀 into the eyes plugin meta and drops it from traces, plain and compressed', () => {
   const data = tmp('migrate-eyes');
   const runs = {
     'run-7': { ...makeRun({ id: 'run-7' }), eyes: { issue: 8, undo: { kind: 'react', comment: '5', review: true } } },
@@ -42,8 +42,8 @@ it('moves the stored 👀 into the defaults plugin meta and drops it from traces
   expect(files.every(f => existsSync(join(data, `${f}.bak-4-run-eyes`)))).toBe(true);
   const read = (id: string) => JSON.parse(readFileSync(join(data, id, 'run.json'), 'utf8'));
   expect([read('run-7'), read('run-8')]).toEqual([
-    { ...makeRun({ id: 'run-7' }), meta: { defaults: { reactions: [{ issue: 8, comment: '5', review: true }] } } },
-    { ...makeRun({ id: 'run-8' }), meta: { bench: { job: 1 }, defaults: { reactions: [{ issue: 7 }] } } },
+    { ...makeRun({ id: 'run-7' }), meta: { eyes: { reactions: [{ issue: 8, comment: '5', review: true }] } } },
+    { ...makeRun({ id: 'run-8' }), meta: { bench: { job: 1 }, eyes: { reactions: [{ issue: 7 }] } } },
   ]);
   expect(['run-7', 'run-8'].map(id => readTraceSync(data, id))).toEqual([newTrace, newTrace]);
 });

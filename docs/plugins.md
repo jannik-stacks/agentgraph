@@ -68,7 +68,7 @@ The context supplies settings, tracker search, `meta.read()`, which returns the 
 
 Hooks run one at a time. Repo plugins go first, then host plugins, then shipped ones; within each, the order of the `plugins` keys in `settings.yaml`, then filename order. Each hook has 30 seconds. A throw, a timeout or an invalid result is logged and the run goes on.
 
-The shipped `defaults` plugin puts 👀 on each comment, label or column event a run takes and keeps the latest ones in `meta.defaults.reactions`. The shipped `board` plugin moves issues on a project board:
+The shipped `eyes` plugin puts 👀 on each comment, label or column event a run takes and keeps the latest ones in `meta.eyes.reactions`; `plugins: { eyes: false }` in host settings turns it off. The shipped `board` plugin moves issues on a project board:
 
 ```yaml
 plugins:
@@ -78,7 +78,7 @@ plugins:
       Status: { working: In progress, needs-review: In review, done: Done }
 ```
 
-<!-- code: src/plugin.ts#makePlugin src/plugin.ts#StatusChange src/plugin.ts#HookContext src/plugin.ts#Patch src/run/events.ts#runHooks src/plugin.ts#readPlugins src/proposal.ts#Proposal src/plugins/defaults.ts#defaults src/plugins/board.ts#board -->
+<!-- code: src/plugin.ts#makePlugin src/plugin.ts#StatusChange src/plugin.ts#HookContext src/plugin.ts#Patch src/run/events.ts#runHooks src/plugin.ts#readPlugins src/proposal.ts#Proposal src/plugins/eyes.ts#eyes src/plugins/board.ts#board -->
 
 ## Event hooks
 
@@ -114,7 +114,7 @@ triggers: {
 
 ## Comment syntax
 
-`syntax` turns a trusted tracker event into a verb call and back. `match(event, { workflows })` returns `{ verb, workflow, input }` or nothing; `format(call)` writes a call as comment text, and the optional `refuse(why)` words the reply to a command the engine cannot follow; without it, no reply is posted. The first plugin whose `match` returns a call wins. The shipped `comments` plugin reads [`/agent` comments](workflows.md#commands); without a syntax plugin, comments are plain text and only the CLI, tells and labels steer runs.
+`syntax` turns a trusted tracker event into a verb call and back. `match(event, { workflows })` returns `{ verb, workflow, input }` or nothing; `format(call)` writes a call as comment text, and the optional `refuse(why)` rewords the reply to a command the engine cannot follow, or returns nothing to post no reply; without it, the reply is the plain reason. The first plugin whose `match` returns a call wins. The shipped `comments` plugin reads [`/agent` comments](workflows.md#commands); without a syntax plugin, comments are plain text and only the CLI, tells and labels steer runs.
 
 ```ts
 syntax: {

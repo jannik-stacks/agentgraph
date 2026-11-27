@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import { type Event, Move } from '../event.ts';
+import { Move } from '../event.ts';
 import { makePlugin } from '../plugin.ts';
 import { moveKinds } from '../workflow.ts';
 
@@ -18,31 +18,8 @@ const Issues = IssueTrigger.check(
   Schema.makeFilter(t => t?.project === undefined || t.column !== undefined || 'project needs column')
 );
 
-const makeReaction = (m: Event) =>
-  m.kind === 'label' || m.kind === 'column' || (m.kind === 'comment' && m.comment?.id)
-    ? {
-        kind: 'react' as const,
-        ...(m.comment && {
-          comment: m.comment.id,
-          ...(m.comment.path !== undefined && { review: true }),
-        }),
-      }
-    : undefined;
-
 export const defaults = makePlugin({
   name: 'defaults',
-  on: {
-    delivery: async ({ events }, { write }) => {
-      const reactions = [];
-      for (const m of events) {
-        const react = makeReaction(m);
-        if (!react || !(await write(m.issue, react)).ok) continue;
-        const { kind: _kind, ...target } = react;
-        reactions.push({ issue: m.issue, ...target });
-      }
-      return reactions.length ? { meta: { reactions } } : undefined;
-    },
-  },
   triggers: {
     issues: {
       settingsSchema: Issues,
