@@ -90,7 +90,7 @@ Initial saves hold run locks. Readers validate runs, traces and checks against s
 | `limits` | `minutes`, `usd-per-run`, source labels; `timeout` after deadline |
 | `answers` | Human answers with their questions |
 | `replyTo`, `statusUnsynced` | Where people last spoke; status not yet shown |
-| `eventCursor`, `eyes` | Last event intake; eyes reaction removed on reply |
+| `eventCursor` | Last event intake |
 | `stackBase`, `onto` | Stacked parent's pull request; destination after a conflicted follow |
 | `moved` | Catch-up starting commit and target base |
 | `blocked` | Base, head and graph at failed catch-up; changes allow retry |
