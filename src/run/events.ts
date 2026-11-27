@@ -83,6 +83,9 @@ const readWorkedPull = (graph: Graph, issue: Issue) => {
   );
 };
 
+export const findCallEvents = (trace: readonly Trace[], origin?: string) =>
+  trace.flatMap(t => ('call' in t && (!origin || t.call.source.origin === origin) ? [makeCallEvent(t.call)] : []));
+
 export const readIssueWithPull = (
   w: Workflow,
   run: Run,
@@ -100,9 +103,7 @@ export const readIssueWithPull = (
             tracker.issues(isRunDone(run) ? {} : { state: 'open' }),
             issues => findBranchPull(issues, formatRunBranch(w, run, issues))?.number
           );
-    const typed = (yield* Stream.runCollect((yield* Store).read(run.id))).flatMap(t =>
-      'call' in t && t.call.source.origin === 'cli' ? [makeCallEvent(t.call)] : []
-    );
+    const typed = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), 'cli');
     const review = pull !== undefined ? yield* tracker.issue(pull) : undefined;
     const add = (t: Issue & { events: Event[] }) => ({
       ...t,
@@ -130,10 +131,15 @@ export const getEventKey = (m: Event) =>
     ])
   );
 
-export const writeReceivedEvents = (run: Pick<Run, 'id' | 'step'>, events: readonly Event[], since?: string) =>
+export const writeReceivedEvents = (
+  run: Pick<Run, 'id' | 'step'>,
+  events: readonly Event[],
+  since?: string,
+  trace?: readonly Trace[]
+) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const lines = yield* Stream.runCollect(store.read(run.id));
+    const lines = trace ?? (yield* Stream.runCollect(store.read(run.id)));
     const known = new Set(lines.flatMap(t => ('event' in t ? [getEventKey(t.event)] : [])));
     const received = new Map(events.filter(m => m.source === undefined).map(m => [getEventKey(m), m]));
     const at = new Date().toISOString();
@@ -297,7 +303,13 @@ export const runSessionHooks = (graph: Graph, run: Run, input: Pick<Parameters<S
     return { run: current, wait };
   });
 
-export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: readonly Event[]) =>
+export const readHookMoves = (
+  graph: Graph,
+  w: Workflow,
+  run: Run,
+  events: readonly Event[],
+  trace?: readonly Trace[]
+) =>
   Effect.gen(function* () {
     const hooked = new Map<string, Move>();
     const delivered = events
@@ -315,7 +327,7 @@ export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: reado
     const hooks = (yield* readHooks(graph)).filter(hook => hook.event);
     if (hooks.length === 0) return { hooked };
     const store = yield* Store;
-    const lines = (yield* Stream.runCollect(store.read(run.id))).flatMap(t => ('hook' in t ? [t.hook] : []));
+    const lines = (trace ?? (yield* Stream.runCollect(store.read(run.id)))).flatMap(t => ('hook' in t ? [t.hook] : []));
     const pricesPath = yield* readPricesPath.pipe(Effect.orDie);
     let prices: Prices | undefined;
     const priceUsd: Parameters<EventHook>[1]['priceUsd'] = (model, tokens) =>
@@ -369,13 +381,12 @@ export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: reado
 export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWithPull) =>
   Effect.gen(function* () {
     if (isQuiet(w)) return undefined;
-    const tells = (yield* Stream.runCollect((yield* Store).read(run.id))).flatMap(t =>
-      'call' in t && t.call.source.origin === 'run' ? [makeCallEvent(t.call)] : []
-    );
+    const trace = yield* Stream.runCollect((yield* Store).read(run.id));
+    const tells = findCallEvents(trace, 'run');
     const runs = yield* Effect.flatMap(Store, s => s.list({ issue: run.issue }));
     const since = run.eventCursor ?? run.started;
     const events = getEvents(t).filter(m => m.at > since);
-    const moves = yield* readHookMoves(graph, w, run, events);
+    const moves = yield* readHookMoves(graph, w, run, events, trace);
     const fresh = [...events, ...tells.filter(m => m.at > since)];
     const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, tells, ...moves }, m, fresh);
     const taken = fresh.filter(m => take(m));

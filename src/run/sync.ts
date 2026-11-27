@@ -40,6 +40,7 @@ import {
   isDeliveredTo,
   readContinuedRun,
   pickEventOutcome,
+  findCallEvents,
   readHookMoves,
   readNewestBranch,
   writeReceivedEvents,
@@ -231,12 +232,12 @@ export const syncIssue = (
 
           const w = graph.workflows[run.workflow];
           const trace = yield* Stream.runCollect(store.read(run.id));
-          const received = trace.flatMap(t => ('call' in t ? [makeCallEvent(t.call)] : []));
+          const received = findCallEvents(trace);
           const tells = w ? received.filter(m => m.source === 'run') : [];
           const pending = received
             .filter(m => m.source === 'cli' && !events.some(e => e.source === 'cli' && e.id === m.id))
             .map(m => moveTo(m, run.issue));
-          yield* writeReceivedEvents(run, events.filter(m => m.issue === run.issue).map(unmove));
+          yield* writeReceivedEvents(run, events.filter(m => m.issue === run.issue).map(unmove), undefined, trace);
 
           const fresh =
             w && !young(run.issue)
@@ -253,7 +254,8 @@ export const syncIssue = (
                 graph,
                 w,
                 run,
-                fresh.filter(m => !tells.includes(m))
+                fresh.filter(m => !tells.includes(m)),
+                trace
               )
             : {};
           const taken = (m: Event, lined: Event[] = []) => {
