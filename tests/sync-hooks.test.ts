@@ -56,6 +56,15 @@ describe('syncIssue on the on: map of a workflow', () => {
     expect(specs).toHaveLength(1);
   });
 
+  it('tries a failing catch-up once until the base, branch or graph moves', async () => {
+    const where = open();
+    const { run } = services(where, []);
+    await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
+    await run(syncIssue(merging, 7));
+    const failed = readTrace(where.data, 'run-7').filter(t => JSON.stringify(t).includes('Catch-up failed'));
+    expect(failed).toHaveLength(1);
+  });
+
   it.each([
     ['leaves it as context', {}, 0],
     ['leaves it as context', { comment: 'none' as const }, 0],

@@ -574,7 +574,9 @@ export const syncIssue = (
           if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c))) return;
           const sandbox = yield* Sandbox;
           const base = yield* sandbox.readHead(pull.base);
-          if (r.blocked?.base === base && r.blocked.head === pull.head && r.blocked.graph === graph.sha) return;
+          const readBranch = sandbox.readHead(pull.branch).pipe(Effect.orElseSucceed(() => pull.head));
+          const head = yield* readBranch;
+          if (r.blocked?.base === base && r.blocked.head === head && r.blocked.graph === graph.sha) return;
           const { blocked: _, ...ready } = r;
           if (r.blocked) yield* store.put(ready);
           const caught = yield* runCatchUp(w, r, makeRunGraph(graph, r), pull).pipe(
@@ -582,7 +584,7 @@ export const syncIssue = (
               e._tag === 'StoreError'
                 ? Effect.fail(e)
                 : Effect.gen(function* () {
-                    const head = yield* sandbox.readHead(pull.branch).pipe(Effect.orElseSucceed(() => pull.head));
+                    const head = yield* readBranch;
                     yield* traceAsk(r, `Catch-up failed: ${formatFailure(e)}`);
                     const moved = (yield* store.get(r.id))?.moved;
                     return {
