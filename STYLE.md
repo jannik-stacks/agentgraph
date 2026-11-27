@@ -39,7 +39,7 @@ that level first.
    `compile`, `format`, `make`, `get`, `find`, `read`, `write`, `run`, ...).
 8. `is` returns a boolean, `why` returns a reason or undefined: `isAgentBranch`, `whyUnpushable`.
 9. No `Of`, `For` or `From` anywhere in a name: `splitTraceIntoVisitedSteps`, not `visitsOf`; `parseSetupLabels`, not
-    `envOfLabels`. A preposition right after the leading verb is fine: `waitForLock`.
+   `envOfLabels`. A preposition right after the leading verb is fine: `waitForLock`.
 10. Types and components are a qualifier plus a noun: `RunLink`, `DiskCacheEntry`, never `Mark` or `Item`.
 11. Spell words out: no `Repo`, `Dep` or `Cfg` in type names. The allowed abbreviations are
     `Dirs`, `Ms`, `Id`, `Url`, `Json`, `Sha`, `Ast`, `Api`, `Cli`, `Pid` and `Env`.
@@ -120,25 +120,26 @@ that level first.
     oxlint, knip and tsc run in `npm run check:static`; the agentgraph example's script checks run there through
     `sh bin/precommit.sh`; `tests/docs.test.ts` runs with the tests.
 
-    | Rule              | Tool                                    | Fails on                                                                                                    |
-    | ----------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-    | 2                 | `enum-copy`                             | a copied list of a union's values; a number both `src/` and a graph script hold                             |
-    | 6                 | `code-shape`                            | a tagged `Schema.Union` whose members share no tag key                                                      |
-    | 7, 9, 13, 16, 18  | `bin/style.mjs` (oxlint)                | `verb-first`, `no-of-for`, `type-suffix`, `unique-export`, `retired-word` and `no-comment`                  |
-    | 16, 38, 55, 59    | `rules`, over the lines a change adds   | prose bans, unicode diagram arrows, retired terms, a `CLAUDE.md`, a two-dot range to `HEAD`, a force push and an `update-ref` without its old sha |
-    | 19, 20, 21        | `bin/refs.mjs`, `tests/docs.test.ts`    | dead docs links and anchors, uncited user-facing names, an unclosed code block, a code anchor inside one, the plugin example drifting from `tests/fixtures/docs/plugins.ts`, an undocumented `run.json` field |
-    | 20                | `docs-sync`                             | a new schema of a user-written file that no docs page names                                                 |
-    | 20                | `bin/commands.mjs`                      | a documented command, npm script or flag that does not exist                                                |
-    | 24                | `propagation` (warn)                    | a renamed or removed name still used elsewhere                                                              |
-    | 25, 48            | knip, `bin/fields.mjs`, `unused-exports` | unused files, exports and dependencies; a schema field `src/` never reads; an addition nothing wires in    |
-    | 34                | `test-guards`                           | assertions in loops and branches, tests of code still there a change drops without a reason, and assertions that pass whatever the code does |
-    | 35                | oxlint `import/no-cycle` and import bans | an import cycle or an import that goes up a layer                                                          |
-    | 55                | `bin/diagrams.mjs` (warn)               | a misaligned diagram                                                                                        |
-    | 60 to 64          | `bin/ratchets.mjs`                      | a count over its number in `bin/ratchets.json`, or under it until `--write` lowers the number                |
-    | 57                | `bin/commit-msg.mjs`                    | a commit message that is not one conventional subject with a short body                                     |
-    | 58                | `hygiene`                               | a home folder, a private email or a denied word in what the bot publishes                                   |
-    | all code          | `lint`, `types`, oxfmt, tsc             | lint errors on added lines, unformatted files and type errors                                               |
-    | studio            | `code-shape`                            | a component defined inside a function, an eagerly loaded route and the studio UI rules                      |
+    | Rule             | Tool                                     | Fails on                                                                                                                                                                                                      |
+    | ---------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+    | 2                | `enum-copy`                              | a copied list of a union's values; a number both `src/` and a graph script hold                                                                                                                               |
+    | 6                | `code-shape`                             | a tagged `Schema.Union` whose members share no tag key                                                                                                                                                        |
+    | 7, 9, 13, 16, 18 | `bin/style.mjs` (oxlint)                 | `verb-first`, `no-of-for`, `type-suffix`, `unique-export`, `retired-word` and `no-comment`                                                                                                                    |
+    | 16, 38, 55, 59   | `rules`, over the lines a change adds    | prose bans, unicode diagram arrows, retired terms, a `CLAUDE.md`, a two-dot range to `HEAD`, a force push and an `update-ref` without its old sha                                                             |
+    | 19, 20, 21       | `bin/refs.mjs`, `tests/docs.test.ts`     | dead docs links and anchors, uncited user-facing names, an unclosed code block, a code anchor inside one, the plugin example drifting from `tests/fixtures/docs/plugins.ts`, an undocumented `run.json` field |
+    | 20               | `docs-sync`                              | a new schema of a user-written file that no docs page names                                                                                                                                                   |
+    | 20               | `bin/commands.mjs`                       | a documented command, npm script or flag that does not exist                                                                                                                                                  |
+    | 24               | `propagation` (warn)                     | a renamed or removed name still used elsewhere                                                                                                                                                                |
+    | 25, 48           | knip, `bin/fields.mjs`, `unused-exports` | unused files, exports and dependencies; a schema field `src/` never reads; an addition nothing wires in                                                                                                       |
+    | 34               | `test-guards`                            | assertions in loops and branches, tests of code still there a change drops without a reason, and assertions that pass whatever the code does                                                                  |
+    | 35               | oxlint `import/no-cycle` and import bans | an import cycle or an import that goes up a layer                                                                                                                                                             |
+    | 55               | `bin/diagrams.mjs` (warn)                | a misaligned diagram                                                                                                                                                                                          |
+    | 60 to 64         | `bin/ratchets.mjs`                       | a count over its number in `bin/ratchets.json`, or under it until `--write` lowers the number                                                                                                                 |
+    | 65               | oxlint `no-restricted-globals`           | a `fetch` or `globalThis.fetch` in `src/` or `harnesses/` outside the allowlisted files                                                                                                                       |
+    | 57               | `bin/commit-msg.mjs`                     | a commit message that is not one conventional subject with a short body                                                                                                                                       |
+    | 58               | `hygiene`                                | a home folder, a private email or a denied word in what the bot publishes                                                                                                                                     |
+    | all code         | `lint`, `types`, oxfmt, tsc              | lint errors on added lines, unformatted files and type errors                                                                                                                                                 |
+    | studio           | `code-shape`                             | a component defined inside a function, an eagerly loaded route and the studio UI rules                                                                                                                        |
 
 47. Old naming violations sit in `bin/style-baseline.txt`; comments have no baseline. `node bin/style.mjs --write`
     only removes the entries a change fixed. A new exception is a line added by hand, with its reason in
@@ -202,3 +203,6 @@ Each rule here names the check that enforces it. A `bin/ratchets.mjs` count fail
     plain object check (`paragraph-join`, `record-check`).
 64. A number someone writes, in settings, a graph file or a hook result, decodes with `Schema.Finite` or `Schema.Int`
     and a bound, never a bare `Schema.Number` (`bare-number`).
+65. Every network call in the engine has a timeout: `fetch` runs only in the files `.oxlintrc.json` allowlists, inside
+    `Effect.tryPromise` with its signal and `Effect.timeoutOrElse` (oxlint `no-restricted-globals` and
+    `no-restricted-properties`).

@@ -368,6 +368,51 @@
       "rules": {
         "style/no-of-for": "error"
       }
+    },
+    {
+      "files": ["src/**", "harnesses/**"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "a network call without a timeout can hang the loop; call fetch inside Effect.tryPromise with its signal and Effect.timeoutOrElse, and add the file to the fetch allowlist in .oxlintrc.json"
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "Reflect",
+            "property": "apply"
+          },
+          {
+            "object": "Reflect",
+            "property": "get"
+          },
+          {
+            "object": "globalThis",
+            "property": "fetch",
+            "message": "a network call without a timeout can hang the loop; call fetch inside Effect.tryPromise with its signal and Effect.timeoutOrElse, and add the file to the fetch allowlist in .oxlintrc.json"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/plugins/github.ts", "src/plugins/runners/remote.ts", "harnesses/providers.ts"],
+      "rules": {
+        "no-restricted-globals": "off",
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "Reflect",
+            "property": "apply"
+          },
+          {
+            "object": "Reflect",
+            "property": "get"
+          }
+        ]
+      }
     }
   ],
   "ignorePatterns": ["**/node_modules/**", "studio-lab/**", "research/**"]
