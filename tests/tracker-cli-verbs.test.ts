@@ -7,7 +7,7 @@ import type { Proposal } from '../src/proposal.ts';
 import { loadGraph } from '../src/folder.ts';
 import { writeTriggeringIssue } from '../src/main.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
-import { harnesses, reply, start, wrote, makeTell } from './fixtures.ts';
+import { harnesses, reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
 import { makeTrackerWorld as world } from './tracker-cli-fixtures.ts';
@@ -242,5 +242,52 @@ describe('the human verbs on a tracker folder', () => {
     await w.tracker('comment', '1', '/agent:stop wrong issue');
     const stopped = await w.run([]);
     expect(stopped.map(r => [r.step, r.status, r.reason])).toEqual([['router', 'stopped', 'wrong issue']]);
+  });
+
+  it.each([0, 1])('routes review say with %i checkout failures', async failures => {
+    const w = world();
+    await w.tracker('init', w.seed);
+    await w.tracker('issue', 'Add a greeting');
+    await w.tracker('label', '1', 'agent:ready');
+    const [waiting] = await w.run([
+      [
+        start('i'),
+        wrote('hello.txt', 'hello\n'),
+        reply(
+          { kind: 'push', branch: 'agentgraph/1', message: 'feat: hello' },
+          { kind: 'pull_request', branch: 'agentgraph/1', base: 'main', title: 'Hello', body: 'Hello' }
+        ),
+      ],
+      [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
+    ]);
+    await w.tracker('comment', '2', 'This line?', '--line', 'hello.txt:1');
+    const event = readFileSync(issuePath(w.dir, 2, 'events.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l))
+      .at(-1);
+    const routed = await w.run(
+      [[start('cli-router'), reply({ kind: 'comment', body: 'Answer in thread.' }, makeTell(1, 'Please revise it'))]],
+      2,
+      makeCliCall('answer', { issue: 2, input: { text: 'Please explain this line', under: event.comment.id } }),
+      failures
+    );
+    const router = routed.find(r => r.workflow === 'router')!;
+    expect(router.status).toBe('done');
+    const trace = readFileSync(join(w.data, router.id, 'trace.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l));
+    expect(trace.some(t => t.call?.source.origin === 'cli')).toBe(true);
+    expect(trace.find(t => t.prompt)!.prompt.prompt).toContain('hello.txt:1');
+    expect(trace.some(t => t.prompt?.prompt.includes('Please explain this line'))).toBe(true);
+    const timeline = readFileSync(issuePath(w.dir, 2, 'events.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l));
+    expect(
+      timeline.some(m => m.comment?.body.includes('Answer in thread.') && m.comment.under === event.comment.id)
+    ).toBe(true);
+    expect(readFileSync(join(w.data, waiting!.id, 'trace.jsonl'), 'utf8')).toContain('"text":"Please revise it"');
   });
 });

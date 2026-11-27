@@ -54,7 +54,7 @@ const holdLock = async (dir: string) => {
 };
 
 describe('the human verbs on a tracker folder', () => {
-  it('answers on an issue', async () => {
+  it('says on an issue, and rejects an unknown review thread', async () => {
     const w = world();
     await w.tracker('init', w.seed);
     await w.tracker('issue', 'A question');
@@ -65,6 +65,9 @@ describe('the human verbs on a tracker folder', () => {
     );
     expect(run!.status).toBe('done');
     expect(await w.tracker('show', '1')).toContain('Here is the answer.');
+    await expect(
+      w.run([], 1, makeCliCall('answer', { issue: 1, input: { text: 'Explain', under: 'missing' } }))
+    ).rejects.toThrow('no review comment');
   });
 
   it.each([0, 1])('keeps say text in the router prompt with %i checkout failures', async failures => {

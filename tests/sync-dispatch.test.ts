@@ -525,4 +525,15 @@ describe('a tell to a run parked by an engine error', () => {
     expect(stored).toMatchObject({ step: 'implement', status: 'waiting', waiting: { on: 'engine' } });
     expect(specs).toEqual([]);
   });
+
+  it('still accepts on: pull_request and starts nothing for a pull request or a comment on it', async () => {
+    const where = world();
+    pullRequest(where);
+    say(where, comment(8, 'alice', true, '/agent', '2026-10-16T00:00:02.000Z'));
+    const { run, specs } = services(where, []);
+    const review = { ...small.workflows.issue!, name: 'review', on: { pull_request: {} } };
+    expect(await run(syncIssue({ ...small, workflows: { review } }))).toEqual([]);
+    expect(await run(Effect.flatMap(Store, store => store.list()))).toEqual([]);
+    expect(specs).toEqual([]);
+  });
 });

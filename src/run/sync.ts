@@ -144,10 +144,9 @@ export const syncIssue = (
     const cursor = started === undefined ? '' : [started, ...waiting.map(p => p.at)].sort()[0]!;
     const issues = yield* tracker.issues({ state: 'open' });
     const boards = isBoardGraph(graph);
-    const lines = new Map(calls.map(c => [makeCallEvent(c), c]));
     const latest = [
       ...(yield* Stream.runCollect(tracker.since(cursor, boards))).map(m => makeEventWithCall(graph, m)),
-      ...lines.keys(),
+      ...calls.map(c => makeCallEvent(c)),
     ];
     const merged = (yield* Effect.forEach(
       latest.filter(m => m.kind === 'merged' && !issues.some(t => t.number === m.issue)),
@@ -174,12 +173,15 @@ export const syncIssue = (
     const findReplyThreads = (ms: Event[]): NonNullable<Run['replyTo']> => {
       const places = ms.map(m => {
         const c = m.kind === 'comment' ? m.comment : undefined;
-        return { issue: origin.get(m) ?? m.issue, ...(c?.path !== undefined && { under: c.under ?? c.id }) };
+        return {
+          issue: origin.get(m) ?? m.issue,
+          ...((c?.path ?? c?.under) !== undefined && { under: c!.under ?? c!.id }),
+        };
       });
       return places.filter((s, i) => places.findIndex(t => t.issue === s.issue && t.under === s.under) === i);
     };
     const eyes = (run: Run, m: Event): Effect.Effect<Run, StoreError, Tracker | Store> => {
-      const call = lines.get(m);
+      const call = calls.find(c => c.id === m.id);
       if (m.source !== undefined)
         return Effect.gen(function* () {
           const trace = yield* Stream.runCollect(store.read(run.id));

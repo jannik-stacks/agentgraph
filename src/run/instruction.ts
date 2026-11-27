@@ -18,34 +18,27 @@ export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?:
 
 type VerbResult = { ok: true; runs: RunRecord[] } | { ok: false; why: string };
 
-const resumeParkedRuns = (graph: Graph, id?: string) =>
+const resumeRun = (graph: Graph, id: string) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const runs = yield* store.list();
-    const selected = id === undefined ? runs.filter(r => verbTable.resume.apply(r)) : runs.filter(r => r.id === id);
-    if (id !== undefined && !selected.length) return yield* new TrackerError({ message: `no run ${id}` });
-    return yield* Effect.forEach(selected, before =>
-      Effect.gen(function* () {
-        yield* store.lock(before.id);
-        const run = yield* store.get(before.id);
-        const outcome = run && verbTable.resume.apply(run);
-        if (!run || !outcome)
-          return yield* new TrackerError({ message: `run ${before.id} is not parked by an engine error` });
-        const workflow = graph.workflows[run.workflow];
-        if (!workflow?.steps.some(s => s.name === run.step))
-          return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
-        const next = yield* writeMovedStatus(workflow, run, transition(workflow, run, outcome), graph);
-        yield* store.trace(run.id, {
-          at: new Date().toISOString(),
-          step: run.step,
-          outcome,
-          run: { step: next.step, status: next.status, tries: next.tries, rounds: next.rounds },
-        });
-        yield* store.put(next);
-        return next;
-      }).pipe(Effect.scoped)
-    );
-  });
+    yield* store.lock(id);
+    const run = yield* store.get(id);
+    const outcome = run && verbTable.resume.apply(run);
+    if (!run) return yield* new TrackerError({ message: `no run ${id}` });
+    if (!outcome) return yield* new TrackerError({ message: `run ${id} is not parked by an engine error` });
+    const workflow = graph.workflows[run.workflow];
+    if (!workflow?.steps.some(s => s.name === run.step))
+      return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
+    const next = yield* writeMovedStatus(workflow, run, transition(workflow, run, outcome), graph);
+    yield* store.trace(run.id, {
+      at: new Date().toISOString(),
+      step: run.step,
+      outcome,
+      run: { step: next.step, status: next.status, tries: next.tries, rounds: next.rounds },
+    });
+    yield* store.put(next);
+    return next;
+  }).pipe(Effect.scoped);
 
 const findPullOwner = (graph: Graph, issue: number) =>
   Effect.gen(function* () {
@@ -87,19 +80,28 @@ const runVerb = (
   Effect.gen(function* () {
     const supplied = yield* parseRunMeta(meta);
     if (!call.source.trusted) return { ok: false, why: `${call.source.actor} may not ${call.verb}` };
-    if (call.verb === 'resume' && call.issue === undefined)
-      return { ok: true, runs: yield* resumeParkedRuns(graph, call.run) };
+    if (call.verb === 'resume' && call.issue === undefined) {
+      const parked = (yield* Effect.flatMap(Store, s => s.list())).filter(r => verbTable.resume.apply(r));
+      const ids = call.run === undefined ? parked.map(r => r.id) : [call.run];
+      return { ok: true, runs: yield* Effect.forEach(ids, id => resumeRun(graph, id)) };
+    }
     if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
     const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };
     const queued = yield* pickCallRun(graph, owned);
     if ('why' in queued) return { ok: false, why: queued.why };
-    if (queued.run) yield* queueVerbCall(queued.run, { ...call, issue: queued.issue }, supplied.meta);
+    const tracker = yield* Tracker;
+    if (call.input.under !== undefined) {
+      const issue = yield* tracker.issue(call.issue ?? queued.issue);
+      if (!issue.pull || !issue.events.some(m => m.comment?.id === call.input.under && m.comment?.path !== undefined))
+        return { ok: false, why: `no review comment ${call.input.under} on #${issue.number}` };
+    }
+    const placed = { ...call, issue: call.issue ?? queued.issue };
+    if (queued.run) yield* queueVerbCall(queued.run, placed, supplied.meta);
     else if (call.verb !== 'answer' && call.verb !== 'restart')
       return { ok: false, why: `no live run on #${queued.issue} to ${call.verb}` };
-    const tracker = yield* Tracker;
-    const runs = yield* syncIssue(graph, queued.issue, true, 0, supplied.meta, undefined, undefined, [
-      { ...call, issue: queued.issue },
-    ]).pipe(Effect.provideService(Tracker, { ...tracker, since: () => Stream.empty }));
+    const runs = yield* syncIssue(graph, queued.issue, true, 0, supplied.meta, undefined, undefined, [placed]).pipe(
+      Effect.provideService(Tracker, { ...tracker, since: () => Stream.empty })
+    );
     return { ok: true, runs };
   });
 

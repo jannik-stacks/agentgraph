@@ -977,7 +977,7 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
       if (values.once || stopping.signal.aborted) break;
       const woken = new AbortController();
       const signal = AbortSignal.any([stopping.signal, woken.signal]);
-      await Promise.race([
+      await Promise.any([
         sleep(current.every * 60_000, undefined, { signal }),
         ...(setup.waitForEdit ? [setup.waitForEdit(signal)] : []),
       ]).catch(() => {});

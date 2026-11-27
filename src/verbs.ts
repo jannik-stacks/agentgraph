@@ -11,7 +11,7 @@ const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
 
 export const verbTable = {
   start: { input: Schema.Struct({ text: OptionalText, step: Step }) },
-  answer: { input: Schema.Struct({ text: Schema.String }) },
+  answer: { input: Schema.Struct({ text: Schema.String, under: Step }) },
   stop: {
     input: Schema.Struct({ why: OptionalText }),
     apply: (run: Run, { why }: { why?: string }): Outcome | undefined =>
@@ -69,7 +69,13 @@ export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event =>
   trusted: call.source.trusted,
   at: call.at,
   source: call.source.origin,
-  comment: { id: '', author: call.source.actor, body: call.input.text ?? call.input.why ?? '', at: call.at },
+  comment: {
+    id: '',
+    author: call.source.actor,
+    body: call.input.text ?? call.input.why ?? '',
+    at: call.at,
+    ...(call.input.under && { under: call.input.under }),
+  },
   call: { verb: call.verb, ...(call.workflow && { workflow: call.workflow }), input: call.input },
 });
 

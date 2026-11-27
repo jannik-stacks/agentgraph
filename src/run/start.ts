@@ -7,7 +7,7 @@ import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
-import { findRouter, isInScope, isRetro } from './events.ts';
+import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
 import { isCommand, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 
@@ -217,10 +217,17 @@ export const startProposedRun = (
     return undefined;
   });
 
-const findRecipient = (graph: Graph, issue: number, by: string) =>
+const findRecipient = (graph: Graph, issue: number, call: VerbCall) =>
   Effect.flatMap(Store, s =>
     s.list({ issue }).pipe(
-      Effect.map(rs => rs.filter(r => !isRunDone(r) && r.id !== by)),
+      Effect.map(rs =>
+        rs.filter(
+          r =>
+            !isRunDone(r) &&
+            r.id !== call.source.actor &&
+            (call.source.origin === 'run' || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
+        )
+      ),
       Effect.map(rs => rs.find(r => !isRetro(graph, r)) ?? rs[0])
     )
   );
@@ -235,9 +242,7 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
     const event = makeCallEvent(call, issue);
     const target = pickVerbTarget(graph, runs, event, findRouter(graph)?.name, named ?? stored);
     if (target && 'why' in target) return { why: target.why };
-    const run = isCommand(event)
-      ? target?.run
-      : (named ?? stored ?? (yield* findRecipient(graph, issue, call.source.actor)));
+    const run = isCommand(event) ? target?.run : (named ?? stored ?? (yield* findRecipient(graph, issue, call)));
     return run && !isRunDone(run) ? { issue, run } : { issue };
   });
 
