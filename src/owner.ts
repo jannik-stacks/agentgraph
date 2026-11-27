@@ -104,8 +104,8 @@ export const createLock = async (path: string) => {
         if (!exists(e)) throw e;
         const before = await readFile(path, 'utf8').catch(readOrUndefined);
         if (before === undefined) continue;
-        const writtenAt = before ? Date.now() : (await stat(path)).mtimeMs;
-        if (before ? isOwnerRunning(before) : Date.now() - writtenAt < 120_000) throw new LockHeldError(before);
+        if (before ? isOwnerRunning(before) : Date.now() - (await stat(path)).mtimeMs < 120_000)
+          throw new LockHeldError(before);
         if (await succeed(path, before, candidate)) return release(path, holder);
         break;
       }

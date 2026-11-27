@@ -11,7 +11,6 @@ import { readRealPath, writeImportedRun } from './instance.ts';
 import type * as MainModule from './main.ts';
 import type { JsonValue } from './meta.ts';
 import type { Instruction } from './run/instruction.ts';
-import { formatEngineError } from './status.ts';
 import { fileStore, getRecordPath, pruneLogs, readChecksSync, readRunSync, Store } from './store.ts';
 import { Tracker, type TrackerSetup, writeProposal } from './tracker.ts';
 import { formatComment } from './services.ts';
@@ -41,7 +40,7 @@ export type EngineHost = {
   ) => Promise<RunRecord[]>;
 };
 
-const readStoredRun = (data: string, id: string, versions: Record<string, string> = {}): StoredRun | undefined => {
+const readStoredRun = (data: string, id: string, versions: Record<string, string>): StoredRun | undefined => {
   const run = readRunSync(data, id);
   if (!run) return undefined;
   return {
@@ -62,9 +61,10 @@ export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, dat
     Effect.forEach(
       runs.filter(run => run.status === 'waiting' && run.retried),
       run =>
-        Effect.map(Stream.runCollect(store.read(run.id)), trace =>
-          formatEngineError([...trace], getRecordPath(data, run.id, 'trace'))
-        )
+        Effect.map(Stream.runCollect(store.read(run.id)), trace => [
+          `cause    ${trace.flatMap(t => ('outcome' in t && t.outcome.kind === 'ask' ? [t.outcome.question] : [])).at(-1) ?? 'not traced'}`,
+          `trace    ${getRecordPath(data, run.id, 'trace')}`,
+        ])
     ),
     lines => lines.flat()
   );
@@ -227,7 +227,7 @@ export const makeEngineHost = (plugin: string, configs: readonly EngineSettings[
         const { checkout, tracker, change, ...more } = submission.import;
         const id = await writeImportedRun({ checkout, tracker, data }, change, { ...more, ...origin });
         await Effect.runPromise(writeRunLabels(data, id, labels));
-        return [readStoredRun(data, id)!.run];
+        return [readRunSync(data, id)!];
       }
       if (!existsSync(submission.graph)) throw new Error(`no graph at ${submission.graph}`);
       const { start } = await import('./main.ts');

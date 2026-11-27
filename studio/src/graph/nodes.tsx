@@ -10,7 +10,7 @@ import {
 } from '@xyflow/react';
 import { useSetAtom } from 'jotai';
 import type { ReactNode } from 'react';
-import type { WorkflowGraph } from '../../../src/graph.ts';
+import type { WorkflowGraph } from './graph.ts';
 import { formatReason } from '../../../src/types.ts';
 import type { RunDrawnOnWorkflow } from './scenarios.ts';
 import { statusTip } from '../runs/rows.tsx';

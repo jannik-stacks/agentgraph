@@ -26,7 +26,7 @@ Without `returns`, exit 0 passes; output supplies findings. Otherwise, the last 
 
 Judges submit validated `result` calls. The engine requests missing results again and retries crashes once. Without a result, `block` and `stop` park the run; `info` and `warn` record failure. <!-- code: src/run/execute.ts#runJudge src/result.ts#makeResultServer src/result.ts#resultTool src/result.ts#getRecordedResult -->
 
-`each` judges items separately. Failed items, excess items above `max` or slicer errors fail the check. See [sessions](reference.md#sessions). Passed items may be reused while diffs and prompts match. Changed checks, answers and restarts invalidate reuse. Trace readers and custom schemas prevent reuse. <!-- code: src/run/check.ts#passes src/graph.ts#makeWorkflowGraph -->
+`each` judges items separately. Failed items, excess items above `max` or slicer errors fail the check. See [sessions](reference.md#sessions). Passed items may be reused while diffs and prompts match. Changed checks, answers and restarts invalidate reuse. Trace readers and custom schemas prevent reuse. <!-- code: src/run/check.ts#passes studio/src/graph/graph.ts#makeWorkflowGraph -->
 
 ## Script variables
 

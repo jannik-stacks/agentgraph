@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createPrivateKey, sign } from 'node:crypto';
 import { promisify } from 'node:util';
-import { Clock, Config, Effect, Layer, Option, Redacted, Schedule, Stream, Semaphore } from 'effect';
+import { Cache, Clock, Config, Effect, Exit, Layer, Option, Redacted, Schedule, Stream, Semaphore } from 'effect';
 import {
   parseIssueLinks,
   isBotLogin,
@@ -308,7 +308,6 @@ const scopes = {
 type TokenScope = keyof typeof scopes;
 type AppToken = (scope: TokenScope, refused?: string) => Effect.Effect<string, TrackerError>;
 const freshMs = 5_000;
-const roleMs = 600_000;
 
 const appToken = (
   app: { repo: string; id: string; key: Redacted.Redacted },
@@ -393,7 +392,26 @@ export const githubTracker = (
       ),
       Effect.map(({ data }) => data.data!)
     );
-  const roles = new Map<string, { until: number; read: Effect.Effect<boolean, TrackerError> }>();
+  const roles = Effect.runSync(
+    Cache.makeWith(
+      (name: string) =>
+        authed(token, 'read', t =>
+          request<{ permission: string; role_name: string }>(
+            'GET',
+            `/repos/${app.repo}/collaborators/${encodeURIComponent(name)}/permission`,
+            t
+          )
+        ).pipe(
+          Effect.map(({ data }) => writers.has(data.role_name) || writers.has(data.permission)),
+          Effect.catchIf(
+            e => e.status === 404,
+            () => Effect.succeed(false)
+          )
+        ),
+      { capacity: 1024, timeToLive: exit => (Exit.isSuccess(exit) ? '10 minutes' : 0) }
+    )
+  );
+  const may = (user: User) => (isBot(user) ? Effect.succeed(false) : Cache.get(roles, login(user)));
   return Layer.sync(Tracker, () => {
     const listed = (user: User, association = '') => (trust ? trust.includes(login(user)) : members.has(association));
     const repo = `/repos/${app.repo}`;
@@ -660,29 +678,6 @@ export const githubTracker = (
           ...(yield* addBlockedBy(issue, toIssue(issue, self, pull, parent?.number))),
           events: timeline.sort((a, b) => a.at.localeCompare(b.at)),
         };
-      });
-
-    const may = (user: User) =>
-      Effect.suspend(() => {
-        if (isBot(user)) return Effect.succeed(false);
-        const name = login(user);
-        const known = roles.get(name);
-        if (known && known.until > Date.now()) return known.read;
-        const read = Effect.runSync(
-          Effect.cached(
-            missing(
-              gh<{ permission: string; role_name: string }>(
-                'GET',
-                `${repo}/collaborators/${encodeURIComponent(name)}/permission`
-              )
-            ).pipe(
-              Effect.map(found => !!found && (writers.has(found.role_name) || writers.has(found.permission))),
-              Effect.tapError(() => Effect.sync(() => roles.delete(name)))
-            )
-          )
-        );
-        roles.set(name, { until: Date.now() + roleMs, read });
-        return read;
       });
 
     const columns = Effect.runSync(
@@ -1240,16 +1235,12 @@ export const readInstallationReach = (
 ) =>
   Effect.gen(function* () {
     const token = yield* appToken(app, fetch)('repos');
-    const res = yield* Effect.tryPromise(() =>
-      fetch('https://api.github.com/installation/repositories?per_page=100', {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: `Bearer ${token}`,
-          'User-Agent': 'agentgraph',
-        },
-      }).then(r => (r.ok ? r.json() : Promise.reject(new Error(`GET /installation/repositories ${r.status}`))))
+    const { data } = yield* requester(fetch)<{ repositories: { full_name: string }[] }>(
+      'GET',
+      '/installation/repositories?per_page=100',
+      token
     );
-    const repos = (res as { repositories: { full_name: string }[] }).repositories.map(r => r.full_name);
+    const repos = data.repositories.map(r => r.full_name);
     const lines: string[] = [];
     const extra = repos.filter(r => r !== app.repo);
     if (extra.length > 0) {

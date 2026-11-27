@@ -5,6 +5,7 @@ import {
   getBlockText,
   makeCacheCounts,
   makeLineParser,
+  makeToolClassifier,
   makePrefixedToolForms,
   modelTimeouts,
   some,
@@ -46,7 +47,7 @@ const claudeNames: Record<string, string> = {
 
 const claudeTools = (tools: string[]) =>
   makePrefixedToolForms(tools).map(tool => {
-    const [, name = tool, glob] = splitToolPattern(tool);
+    const { name, glob } = splitToolPattern(tool);
     const mapped = claudeNames[name]!;
     return glob === undefined ? mapped : `${mapped}(${glob})`;
   });
@@ -54,15 +55,11 @@ const claudeTools = (tools: string[]) =>
 export const claude = (): Harness => ({
   name: 'claude',
   package: '@anthropic-ai/claude-code',
-  classify: tool => {
-    const name = splitToolPattern(tool)[1] ?? tool;
-    if (!Object.hasOwn(claudeNames, name)) return undefined;
-    return ['edit', 'write', 'bash'].includes(name) ? 'write' : 'read';
-  },
+  classify: makeToolClassifier({ write: ['edit', 'write', 'bash'], read: Object.keys(claudeNames) }),
   key: 'ANTHROPIC_AUTH_TOKEN',
   check: agent =>
     agent.tools.flatMap(tool => {
-      const name = splitToolPattern(tool)[1] ?? tool;
+      const { name } = splitToolPattern(tool);
       return Object.hasOwn(claudeNames, name) ? [] : [`has no ${name} tool`];
     }),
   command: (spec, route) => {

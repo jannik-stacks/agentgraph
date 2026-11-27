@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { makeWorkflowGraph } from '../src/graph.ts';
+import { makeWorkflowGraph } from '../studio/src/graph/graph.ts';
 import { loadGraph } from '../src/folder.ts';
 import { harnesses } from './fixtures.ts';
 

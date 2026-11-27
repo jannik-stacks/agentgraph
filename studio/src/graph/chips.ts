@@ -1,4 +1,4 @@
-import type { WorkflowGraph } from '../../../src/graph.ts';
+import type { WorkflowGraph } from './graph.ts';
 
 export type ChipKind = 'who' | 'checks' | 'writes' | 'how';
 

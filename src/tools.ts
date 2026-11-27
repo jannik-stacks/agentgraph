@@ -25,6 +25,8 @@ export const readRequestBody = async (request: AsyncIterable<Buffer>, limit = 65
   return Buffer.concat(chunks).toString();
 };
 
+const getFamily = (ip: string) => (isIP(ip) === 6 ? 'ipv6' : 'ipv4');
+
 export const startTools = async (
   tools: Awaited<ReturnType<typeof readPlugins>>['tools'],
   context: Omit<ToolContext<unknown>, 'settings' | 'abortSignal' | 'readFile'>,
@@ -37,7 +39,7 @@ export const startTools = async (
   const wildcards = new BlockList();
   wildcards.addAddress('0.0.0.0');
   wildcards.addAddress('::', 'ipv6');
-  if (!isIP(route.host) || wildcards.check(route.host, isIP(route.host) === 6 ? 'ipv6' : 'ipv4'))
+  if (!isIP(route.host) || wildcards.check(route.host, getFamily(route.host)))
     throw new Error('tools need a specific IP listen address');
   const secret = randomBytes(32).toString('hex');
   const bearer = Buffer.from(`Bearer ${secret}`);
@@ -57,7 +59,7 @@ export const startTools = async (
   }, storage.save);
   const peers = new BlockList();
   const [address, prefix] = route.subnet.split('/');
-  peers.addSubnet(address!, Number(prefix), isIP(address!) === 6 ? 'ipv6' : 'ipv4');
+  peers.addSubnet(address!, Number(prefix), getFamily(address!));
   const known = [
     secret,
     ...hidden,
@@ -90,7 +92,7 @@ export const startTools = async (
     const peer = request.socket.remoteAddress ?? '';
     if (
       !isIP(peer) ||
-      !peers.check(peer, isIP(peer) === 6 ? 'ipv6' : 'ipv4') ||
+      !peers.check(peer, getFamily(peer)) ||
       request.headers.host !== new URL(origin).host ||
       (request.headers.origin !== undefined && request.headers.origin !== origin)
     ) {

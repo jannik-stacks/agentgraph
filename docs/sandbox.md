@@ -47,7 +47,7 @@ echo '^api\.example\.com$' >> ~/.agentgraph/egress/allowlist
 docker exec agentgraph-egress-1 sh /etc/tinyproxy/start.sh reload
 ```
 
-`npm run up` names the container `agentgraph-egress-1`; engine startup uses `agentgraph-egress`. `box` uses only the base allowlist. <!-- code: infra/local/egress/start.sh src/docker.ts#ensureDocker -->
+`npm run up` names the container `agentgraph-egress-1`; engine startup uses `agentgraph-egress`. `box` uses only the base allowlist. <!-- code: infra/local/egress/start.sh src/docker.ts#ensureDockerHost -->
 
 `setup` installs dependencies. With `models`, dependencies must already be in the image or environment. Failed setup retries, then parks the run. An answer retries setup and the step. <!-- code: src/run/checkout.ts#runSetup -->
 
@@ -133,7 +133,7 @@ Tests enforce exact Dockerfile ARG pins; source-hash changes rebuild stock image
 
 Providers declare readiness, harnesses, settings and optional login. `setup` explains missing configuration; `whyLogin` explains recovery from rejected logins. A proxy URL overrides direct harness auth. With neither configured, the harness uses its isolated home configuration.
 
-Login recovery uses the provider recorded on the latest login-related stop. Missing provider data gives no provider-specific advice. <!-- code: src/status.ts#findLoginProvider -->
+Login recovery uses the provider recorded on the latest login-related stop. Missing provider data gives no provider-specific advice. <!-- code: bin/status.ts#findLoginProvider -->
 
 | Provider | Harnesses | Readiness |
 | --- | --- | --- |

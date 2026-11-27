@@ -44,15 +44,8 @@ import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, start, writeTriggeringIssue } from '../src/main.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
-import {
-  findLoginProvider,
-  findRunsWaitingOnPeople,
-  formatInstanceFlags,
-  formatIssueList,
-  formatIssueTimeline,
-  formatNextSteps,
-  formatShellWord,
-} from '../src/status.ts';
+import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
+import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
 import { isOnIssue } from '../src/graph.ts';
 import {
   builtins,
@@ -472,7 +465,7 @@ async function runOnInstance(
   const writer = setup.writeAs?.(i.owner, current.trust);
   const startInstruction = async (instruction: Instruction) => {
     const graph = await synced();
-    const { provider } = await prepare(i, graph, 'Nothing was driven.');
+    await prepare(i, graph, 'Nothing was driven.');
     trapInterrupt();
     return start(
       {
@@ -483,7 +476,6 @@ async function runOnInstance(
         ...overrides,
         setup: { ...scope, tracker: trackerSetup },
         instruction,
-        choice: makeHarnessChoice(provider),
       },
       undefined,
       {},
@@ -518,7 +510,7 @@ async function runOnInstance(
       const text = rest.join(' ').trim();
       if (!text) fail(`start takes the issue text\n${usage}`);
       const graph = await synced();
-      const { loaded, provider } = await prepare(i, graph, 'Nothing was filed.');
+      const { loaded } = await prepare(i, graph, 'Nothing was filed.');
       if (values['run-label'] && readLoopHolder(i.checkout))
         fail(
           `a loop drives this repo, so the run is not started here: start without --run-label, then agi label <run id>${selected}`
@@ -532,14 +524,14 @@ async function runOnInstance(
         values.label
       ).catch((e: Error) => fail(e.message));
       console.log(`#${issue} ${text.split('\n')[0]}`);
-      return runIssueInForeground(i, issue, graph, provider);
+      return runIssueInForeground(i, issue, graph);
     }
     case 'say': {
       const tracker = writer ?? fail("comment on the tracker; the App's own comments do not reach runs");
       if (!readText()) fail(`say takes text\n${usage}`);
       const issue = await findPullIssue(tracker, i.data, numbered());
       const graph = await synced();
-      const { provider } = await prepare(i, graph, 'Nothing was posted.');
+      await prepare(i, graph, 'Nothing was posted.');
       if (values.line) {
         const [, path, line] = /^(.+):(\d+)$/.exec(values.line) ?? fail('--line takes <path>:<line>');
         await setup.writePullEvent?.(i, n, {
@@ -555,7 +547,7 @@ async function runOnInstance(
             remove: [],
           })
         );
-      return runIssueInForeground(i, issue, graph, provider);
+      return runIssueInForeground(i, issue, graph);
     }
     case 'review': {
       if (!setup.writePullEvent) fail('review this pull request on the tracker');
@@ -568,7 +560,7 @@ async function runOnInstance(
       const graph = await synced();
       const prepared = verdict === 'changes_requested' && (await prepare(i, graph, 'Nothing was posted.'));
       await act(client => client.review({ issue: n, verdict, text }));
-      if (prepared) return runIssueInForeground(i, issue, graph, prepared.provider);
+      if (prepared) return runIssueInForeground(i, issue, graph);
       console.log(`approved #${n}`);
       return;
     }
@@ -685,7 +677,7 @@ function watchRuns(i: Instance, issue: number) {
   };
 }
 
-async function runIssueInForeground(i: Instance, issue: number, graph: string, provider: string) {
+async function runIssueInForeground(i: Instance, issue: number, graph: string) {
   trapInterrupt();
   if (readLoopHolder(i.checkout)) {
     console.log(`a loop drives this repo and takes #${issue} on its next sync; agi show ${issue}${selected}`);
@@ -701,7 +693,6 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string, p
       instance: i,
       ...overrides,
       setup: { ...scope, tracker: trackerSetup },
-      choice: makeHarnessChoice(provider),
       labels: startLabels,
     },
     undefined,
@@ -937,7 +928,6 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
         instance: i,
         ...overrides,
         setup: { ...scope, tracker: setup },
-        choice: makeHarnessChoice(connection.provider.name),
         slots,
         ...(pool && { pool }),
         ...(poll && { poll }),

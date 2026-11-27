@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeWorkflowGraph } from '../src/graph.ts';
+import { makeWorkflowGraph } from '../studio/src/graph/graph.ts';
 import { begin } from '../src/workflow.ts';
 import { fixture, graphs } from './fixtures.ts';
 import { type Run } from '../src/types.ts';

@@ -4,11 +4,11 @@ import { copyFileSync, existsSync, rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { Duration, Effect, Exit, Layer, Redacted, Schedule, Scope, Semaphore, Stream } from 'effect';
+import { Duration, Effect, Exit, Layer, Schedule, Scope, Semaphore, Stream } from 'effect';
 import { getCachePath, makeToolchainSetupCommands } from './env.ts';
 import { hostGit, indexLock, makeHostEnv } from './git.ts';
 import type { Graph } from './folder.ts';
-import { sandboxPaths, Runner, SandboxError } from './sandbox.ts';
+import { makeSandboxEnv, readSecretValues, sandboxPaths, Runner, SandboxError } from './sandbox.ts';
 import { type SandboxCommand, type CommandExit } from './types.ts';
 
 const exitFrame = '\u0000agentgraph-exit ';
@@ -206,18 +206,8 @@ export const makeBoxRunner = (
                       Schedule.spaced('1 minute')
                     )
                   );
-                  const env: Record<string, string> = {
-                    TMPDIR: sandboxPaths.tmp,
-                    HOME: home?.box ?? sandboxPaths.tmp,
-                    GIT_CONFIG_COUNT: '1',
-                    GIT_CONFIG_KEY_0: 'safe.directory',
-                    GIT_CONFIG_VALUE_0: '*',
-                    ...c.env,
-                    ...(c.graph && { AGENTGRAPH_DIR: sandboxPaths.graph }),
-                  };
-                  const secrets = Object.fromEntries(
-                    Object.entries(c.secrets ?? {}).map(([k, v]) => [k, Redacted.value(v)])
-                  );
+                  const env = makeSandboxEnv(c, home?.box ?? sandboxPaths.tmp);
+                  const secrets = readSecretValues(c.secrets);
                   const argv = [
                     String(c.minutes),
                     c.readonly ? 'ro' : 'rw',
@@ -290,10 +280,7 @@ export const makeBoxRunner = (
             );
             if (graph && !graph.readonly && work.base) {
               const files = yield* hostGit(work.git, ['ls-tree', '--name-only', work.head ?? work.base]);
-              const steps = [
-                ...makeToolchainSetupCommands(files.toString('utf8').split('\n')),
-                ...(graph.toolchain ? [graph.toolchain] : []),
-              ];
+              const steps = makeToolchainSetupCommands(files.toString('utf8').split('\n'), graph.toolchain);
               if (steps.length > 0) {
                 toolchain = {
                   cmd: 'sh',
@@ -321,7 +308,12 @@ const call = (url: string, init: RequestInit, markFresh: (fresh: boolean) => voi
       return response;
     },
     catch: e => infra(`box ${init.method ?? 'GET'} ${url}: ${(e as Error).message}`),
-  });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: '5 minutes',
+      orElse: () => Effect.fail(infra(`box ${init.method ?? 'GET'} ${url} timed out`)),
+    })
+  );
 
 export const boxRunner = (o: { url: string; data: string }): Layer.Layer<Runner> =>
   makeBoxRunner(o.data, (work, graph) =>
@@ -329,7 +321,14 @@ export const boxRunner = (o: { url: string; data: string }): Layer.Layer<Runner>
       const url = `${o.url}/${basename(work.dir)}`;
       let restarted = false;
       const markFresh = (fresh: boolean) => void (restarted ||= fresh);
-      yield* Effect.addFinalizer(() => Effect.ignore(call(url, { method: 'DELETE' }, () => undefined)));
+      yield* Effect.addFinalizer(() =>
+        Effect.ignore(
+          Effect.timeout(
+            call(url, { method: 'DELETE' }, () => undefined),
+            '1 minute'
+          )
+        )
+      );
       return {
         op: (name, args, body) =>
           Effect.gen(function* () {
