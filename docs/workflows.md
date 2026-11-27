@@ -70,7 +70,7 @@ on: { issues: { label: agent:ready }, comment: answer, changes_requested: answer
 
 Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome: a marked comment answers; at a human wait, approval or merge passes and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome src/workflow.ts#moves -->
 
-With `comment: answer`, any trusted comment on the issue or its pull request wakes the run, without `/agent`. The prompt says the comment may be meant for someone else; the agent then proposes nothing. With a router, the comment starts the router instead. An answered review carries its body and line comments. Per issue, per person or by a classifier, [event hooks](plugins.md#event-hooks) decide in code. <!-- code: src/verbs.ts#unmarkedNote src/run/events.ts#isRouted src/run/sync.ts#syncIssue src/run/follow.ts#runAside -->
+With `comment: answer`, any trusted comment on the issue or its pull request wakes the run, without `/agent`. The prompt says the comment may be meant for someone else; the agent then proposes nothing. With a router, the comment starts the router instead. An answered review carries its body and line comments. Per issue, per person or by a classifier, [event hooks](plugins.md#event-hooks) decide in code. <!-- code: src/verbs.ts#unmarkedNote src/run/events.ts#pickEventOutcome src/run/sync.ts#syncIssue src/run/follow.ts#runAside -->
 
 ## Project boards
 
@@ -92,7 +92,7 @@ Optional `step` selects the starting step. Each try allows one `run` proposal. T
 
 ### Routing
 
-An `issue_comment` workflow whose agent has `tell` acts as a router beside work runs. When a router exists, only comment workflows hear `/agent` directly; others receive forwarded text. <!-- code: src/run/events.ts#isRouted -->
+An `issue_comment` workflow whose agent has `tell` acts as a router beside work runs. When a router exists, only comment workflows hear `/agent` directly; others receive forwarded text. <!-- code: src/run/events.ts#pickEventOutcome -->
 
 `tell` delivers maintainer feedback, answers or commands. Work precedes retros; missing recipients fail. The recipient records it as an [`event`](runs.md#the-trace) from the run. <!-- code: src/run/start.ts#findRecipient src/run/attempt.ts#runAttempt src/run/sync.ts#syncIssue -->
 

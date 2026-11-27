@@ -5,7 +5,7 @@ import type { Event, Issue, VerbCall } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
-import { Store } from '../store.ts';
+import { Store, readLockedRun } from '../store.ts';
 import { getSha } from '../hash.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import {
@@ -16,17 +16,9 @@ import {
   type Workflow,
   isHumanWaitStep,
   isIssueTriggered,
-  isQuiet,
   isRunDone,
 } from '../workflow.ts';
-import {
-  getEventOutcome,
-  isCommand,
-  makeCallEvent,
-  makeEventWithCall,
-  mergeOutcomes,
-  pickVerbTarget,
-} from '../verbs.ts';
+import { isCommand, isParked, makeCallEvent, makeEventWithCall, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
 import {
   formatRunBranch,
@@ -38,11 +30,12 @@ import {
   pickNewest,
   isDeliveredTo,
   readContinuedRun,
-  isRouted,
+  pickEventOutcome,
   readHookMoves,
+  readNewestBranch,
   writeReceivedEvents,
 } from './events.ts';
-import { isParked, writeEyes, writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
+import { writeEyes, writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
 import { formatSettled, makeRunId, startRun } from './start.ts';
 import { runAside, runFollow, runCatchUp } from './follow.ts';
 import { runSteps } from './steps.ts';
@@ -71,15 +64,14 @@ const findHold = (graph: Graph, r: Run, open: Issue[]) =>
 
 const isWorkLanded = (w: Workflow, n: number) =>
   Effect.gen(function* () {
-    const tracker = yield* Tracker;
-    const parent = yield* tracker.issue(n);
+    const parent = yield* (yield* Tracker).issue(n);
     if (parent.pull) return parent.state === 'merged';
-    const run = (yield* (yield* Store).list({ issue: n }))
-      .filter(r => r.checkout?.branch)
-      .toSorted((a, b) => a.started.localeCompare(b.started))
-      .at(-1);
-    const branch = formatRunBranch(w, run ?? { issue: n }, [parent]);
-    return branch === undefined || (yield* tracker.issues({ branch })).some(p => p.state === 'merged');
+    const { branch, pulls } = yield* readNewestBranch(
+      n,
+      r => !!r.checkout?.branch,
+      r => formatRunBranch(w, r ?? { issue: n }, [parent])
+    );
+    return branch === undefined || pulls.some(p => p.state === 'merged');
   }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`stack parent #${n}`, e), true)));
 
 export const parseRunMeta = (meta: Run['meta']) =>
@@ -129,12 +121,7 @@ export const syncIssue = (
     const supplied = yield* parseRunMeta(meta);
     const store = yield* Store;
     const traceAsk = (r: Run, question: string) =>
-      store.trace(r.id, {
-        at: new Date().toISOString(),
-        step: r.step,
-        outcome: { kind: 'ask', question },
-        run: { step: r.step, status: r.status, tries: r.tries, rounds: r.rounds },
-      });
+      store.trace(r.id, makeOutcomeLine(r.step, { kind: 'ask', question }, r));
     const tracker = yield* Tracker;
     const mine = (r: { issue: number }) => only === undefined || r.issue === only;
     const all = yield* store.list();
@@ -156,6 +143,12 @@ export const syncIssue = (
           .pipe(Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`#${m.issue}`, e), [])))
     )).flat();
     const origin = new Map<Event, number>();
+    const moveTo = (m: Event, issue: number) => {
+      const moved = { ...m, issue };
+      origin.set(moved, m.issue);
+      return moved;
+    };
+    const unmove = (m: Event) => ({ ...m, issue: origin.get(m) ?? m.issue });
     const onRun = (m: Event): Event => {
       const pulls = m.kind === 'comment' ? issues : [...issues, ...merged];
       const r = all.find(
@@ -165,10 +158,7 @@ export const syncIssue = (
           !isRetro(graph, r) &&
           findBranchPull(pulls, formatRunBranch(graph.workflows[r.workflow], r, pulls))?.number === m.issue
       );
-      if (!r) return m;
-      const moved = { ...m, issue: r.issue };
-      origin.set(moved, m.issue);
-      return moved;
+      return r ? moveTo(m, r.issue) : m;
     };
     const findReplyThreads = (ms: Event[]): NonNullable<Run['replyTo']> => {
       const places = ms.map(m => {
@@ -213,8 +203,7 @@ export const syncIssue = (
       waiting.sort((a, b) => b.run.started.localeCompare(a.run.started));
       for (const waitingRun of waiting)
         yield* Effect.gen(function* () {
-          if (!(yield* Effect.isSuccess(store.lock(waitingRun.run.id)))) return;
-          const run = yield* store.get(waitingRun.run.id);
+          const run = yield* readLockedRun(waitingRun.run.id);
           if (!run || isRunDone(run)) return;
           const at = run.eventCursor ?? run.started;
 
@@ -224,15 +213,8 @@ export const syncIssue = (
           const tells = w ? received.filter(m => m.source === 'run') : [];
           const pending = received
             .filter(m => m.source === 'cli' && !events.some(e => e.source === 'cli' && e.id === m.id))
-            .map(m => {
-              const moved = { ...m, issue: run.issue };
-              origin.set(moved, m.issue);
-              return moved;
-            });
-          yield* writeReceivedEvents(
-            run,
-            events.filter(m => m.issue === run.issue).map(m => ({ ...m, issue: origin.get(m) ?? m.issue }))
-          );
+            .map(m => moveTo(m, run.issue));
+          yield* writeReceivedEvents(run, events.filter(m => m.issue === run.issue).map(unmove));
 
           const fresh =
             w && !young(run.issue)
@@ -244,7 +226,7 @@ export const syncIssue = (
                     !used.has(m)
                 )
               : [];
-          const { hooked, held } = w
+          const moves = w
             ? yield* readHookMoves(
                 graph,
                 w,
@@ -253,20 +235,8 @@ export const syncIssue = (
               )
             : {};
           const taken = (m: Event, lined: Event[] = []) => {
-            const o =
-              w && (tells.includes(m) || (isParked(run) && isQuiet(w)) || !isRouted(graph, w, m))
-                ? getEventOutcome(
-                    w,
-                    run,
-                    m,
-                    lined,
-                    pickVerbTarget(graph, runs, m, router, tells.includes(m) ? run : undefined),
-                    hooked?.get(m.id)
-                  )
-                : undefined;
-            return o && (o.kind === 'stop' || (run.status !== 'running' && (held === undefined || m.at < held)))
-              ? o
-              : undefined;
+            const o = w && pickEventOutcome(graph, w, run, { runs, tells, ...moves }, m, lined);
+            return o && (o.kind === 'stop' || run.status !== 'running') ? o : undefined;
           };
           const answers = fresh.filter(m => taken(m));
           const m =
@@ -306,17 +276,11 @@ export const syncIssue = (
                       yield* Effect.logError(`aside of run ${run.id}`, e);
                       if (e._tag === 'StoreError') return yield* e;
                       yield* traceAsk(run, formatFailure(e));
-                      if (!run.retried)
-                        return {
-                          run: { ...run, ...(woken.eyes && { eyes: woken.eyes }), retried: true as const },
-                          again: true,
-                        };
+                      const retried = { ...woken, waiting: { on: 'engine', error: e._tag }, retried: true } as const;
                       return {
-                        run: yield* writeStatus(
-                          w,
-                          { ...woken, waiting: { on: 'engine', error: e._tag }, retried: true },
-                          graph
-                        ),
+                        run: run.retried
+                          ? yield* writeStatus(w, retried, graph)
+                          : { ...run, ...(woken.eyes && { eyes: woken.eyes }), retried: true as const },
                         again: true,
                       };
                     })
@@ -331,7 +295,7 @@ export const syncIssue = (
               ...transition(w, aside?.run ?? woken, aside?.outcome ?? outcome),
               eventCursor: pickNewest(...took.map(a => a.at))!,
             },
-            took.map(event => ({ ...event, issue: origin.get(event) ?? event.issue }))
+            took.map(unmove)
           );
           yield* record(run, outcome, yield* writeMovedStatus(w, run, moved, graph));
         }).pipe(Effect.scoped);
@@ -340,8 +304,7 @@ export const syncIssue = (
     const wakeParentRuns = Effect.gen(function* () {
       for (const before of runs.filter(r => r.status === 'waiting' && !touched.some(t => t.id === r.id)))
         yield* Effect.gen(function* () {
-          if (!(yield* Effect.isSuccess(store.lock(before.id)))) return;
-          const parent = yield* store.get(before.id);
+          const parent = yield* readLockedRun(before.id);
           if (!parent || parent.status !== 'waiting') return;
           const w = graph.workflows[parent.workflow];
           const waited = parent.waiting?.on === 'run' && parent.waiting.id;
@@ -396,7 +359,7 @@ export const syncIssue = (
           };
           const run = yield* startRun(begun, run =>
             Effect.andThen(
-              writeReceivedEvents(run, m ? [{ ...m, issue: origin.get(m) ?? m.issue }] : [], run.started),
+              writeReceivedEvents(run, m ? [unmove(m)] : [], run.started),
               Effect.flatMap(writeStatus(w, run, graph), r => (m ? eyes(r, m) : Effect.succeed(r)))
             )
           );
@@ -547,8 +510,7 @@ export const syncIssue = (
               .filter(Boolean)
               .join('\n\n'),
           };
-          const received = fresh.map(m => ({ ...m, issue: origin.get(m) ?? m.issue }));
-          if (yield* startRun(begun, r => Effect.as(writeReceivedEvents(r, received, r.started), r)))
+          if (yield* startRun(begun, r => Effect.as(writeReceivedEvents(r, fresh.map(unmove), r.started), r)))
             touched.push(begun);
         }
       }
@@ -594,8 +556,7 @@ export const syncIssue = (
         ![...all, ...touched].some(o => o.issue === r.issue && o.workflow === r.workflow && o.started > r.started);
       for (const before of runs.map(current).filter(r => r.status === 'waiting' || r.status === 'done'))
         yield* Effect.gen(function* () {
-          if (!(yield* Effect.isSuccess(store.lock(before.id)))) return;
-          const r = yield* store.get(before.id);
+          const r = yield* readLockedRun(before.id);
           if (!r || (r.status !== 'waiting' && r.status !== 'done') || r.onto || isParked(r) || !newest(r)) return;
           if (r.waiting?.on === 'limits') return;
           const w = graph.workflows[r.workflow];
@@ -633,11 +594,13 @@ export const syncIssue = (
     });
     yield* catchUpWaitingRuns;
 
-    const forkAll = (runs: Run[], f: (r: Run) => Effect.Effect<Run | undefined, StoreError, Services>) =>
-      Effect.as(
-        Effect.forEach(runs, r => fork!(r.id, f(r).pipe(Effect.catch(logged(r))))),
-        []
-      );
+    const runEach = (runs: Run[], f: (r: Run) => Effect.Effect<Run | undefined, StoreError, Services>) =>
+      fork
+        ? Effect.as(
+            Effect.forEach(runs, r => fork(r.id, f(r).pipe(Effect.catch(logged(r))))),
+            []
+          )
+        : Effect.map(Effect.forEach(runs, f, { concurrency: graph.limits.parallel }), rs => rs.filter(r => !!r));
     const driveRunningRuns = Effect.gen(function* () {
       const live = (yield* store.list({ status: 'running' })).filter(mine).filter(r => graph.workflows[r.workflow]);
       const holds = new Map(
@@ -648,8 +611,7 @@ export const syncIssue = (
         live.filter(r => r.reason !== hold(r)),
         before =>
           Effect.gen(function* () {
-            if (!(yield* Effect.isSuccess(store.lock(before.id)))) return;
-            const r = yield* store.get(before.id);
+            const r = yield* readLockedRun(before.id);
             if (r?.status !== 'running') return;
             const { reason: _, ...rest } = r;
             const why = hold(r);
@@ -659,12 +621,9 @@ export const syncIssue = (
           }).pipe(Effect.scoped)
       );
       const running = live.filter(r => !hold(r)).toSorted((a, b) => a.started.localeCompare(b.started));
-      const drive = (r: Run) => runSteps(graph.workflows[r.workflow]!, r, graph);
-      const driven = fork
-        ? yield* forkAll(running, drive)
-        : yield* Effect.forEach(running, r => drive(r).pipe(Effect.catch(logged(r))), {
-            concurrency: graph.limits.parallel,
-          });
+      const driven = yield* runEach(running, r =>
+        runSteps(graph.workflows[r.workflow]!, r, graph).pipe(Effect.catch(logged(r)))
+      );
       return { running, driven };
     });
     const { running, driven } = yield* driveRunningRuns;
@@ -676,8 +635,7 @@ export const syncIssue = (
         ),
         before =>
           Effect.gen(function* () {
-            if (!(yield* Effect.isSuccess(store.lock(before.id)))) return;
-            const r = yield* store.get(before.id);
+            const r = yield* readLockedRun(before.id);
             if (r?.statusUnsynced) yield* writeStatus(graph.workflows[r.workflow]!, r, graph);
           }).pipe(Effect.scoped)
       );
@@ -685,11 +643,7 @@ export const syncIssue = (
     yield* writeUnsyncedStatus;
     const runPendingEndChecks = Effect.gen(function* () {
       const owing = (yield* store.list()).filter(r => r.pendingChecks && mine(r));
-      return fork
-        ? yield* forkAll(owing, r => runEndChecks(graph, r.id))
-        : (yield* Effect.forEach(owing, r => runEndChecks(graph, r.id), { concurrency: graph.limits.parallel })).filter(
-            r => r !== undefined
-          );
+      return yield* runEach(owing, r => runEndChecks(graph, r.id));
     });
     const ended = yield* runPendingEndChecks;
     const moved = [...touched.filter(r => !driven.some(d => d.id === r.id)), ...driven];

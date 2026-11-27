@@ -6,7 +6,7 @@ import type { Outcome, Run } from './types.ts';
 import { type CommandSettings, isHumanWaitStep, isMoveKind, isRunDone, type Workflow } from './workflow.ts';
 
 const Step = Schema.optionalKey(Schema.NonEmptyString);
-const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
+export const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
   run.status === 'waiting' && run.retried === true && run.waiting?.on === 'engine';
 
 export const verbTable = {

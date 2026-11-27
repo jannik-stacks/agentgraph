@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Effect, Stream, Schedule } from 'effect';
 import { type Workflow, isQuiet } from '../workflow.ts';
+import { isParked } from '../verbs.ts';
 import { currentRunLinkRef, Tracker } from '../tracker.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
-import { Store } from '../store.ts';
+import { Store, readLockedRun } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { LockHeldError } from '../owner.ts';
 import type { StatusChange } from '../plugin.ts';
@@ -25,9 +26,6 @@ export const useRunLink =
         : { run: run.id, step: run.step, ...(session && { session }) }
     );
 
-export const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
-  run.status === 'waiting' && run.retried === true && run.waiting?.on === 'engine';
-
 export const readRunSpend = (id: string) =>
   Effect.flatMap(Store, store =>
     Effect.zipWith(
@@ -40,8 +38,7 @@ export const readRunSpend = (id: string) =>
 export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | undefined, StoreError, Services> =>
   Effect.gen(function* () {
     const store = yield* Store;
-    if (!(yield* Effect.isSuccess(store.lock(id)))) return;
-    const ended = yield* store.get(id);
+    const ended = yield* readLockedRun(id);
     if (!ended?.pendingChecks?.length) return ended;
     let run = ended;
     yield* runChecksOnEndedRun(makeRunGraph(graph, ended), ended, ended.pendingChecks, {
