@@ -12,7 +12,7 @@ import { readDirOrEmpty, readOrUndefined } from './read.ts';
 import { getCachePath } from './mirror.ts';
 import { findBranchPull, Tracker } from './tracker.ts';
 import { gitIdentity, makeHostEnv, readGit } from './git.ts';
-import type { JsonValue } from './meta.ts';
+import type { JsonValue, PluginMetadata } from './meta.ts';
 import { formatShellWord } from './status.ts';
 import { fileStore, Store, writeFileAtomic } from './store.ts';
 import { startRun } from './run/start.ts';
@@ -278,7 +278,15 @@ const commitPatch = async (i: Pick<Instance, 'tracker'>, base: string, patch: st
 export const writeImportedRun = async (
   i: Pick<Instance, 'checkout' | 'tracker' | 'data'>,
   change: string,
-  o: { version: string; from?: string; issue?: string; input?: JsonValue; plugin?: string; job?: string }
+  o: {
+    version: string;
+    from?: string;
+    issue?: string;
+    input?: JsonValue;
+    plugin?: string;
+    job?: string;
+    meta?: PluginMetadata;
+  }
 ) => {
   const at = new Date().toISOString();
   const id = `import-${at.replace(/\D/g, '')}-${randomUUID().slice(0, 4)}`;
@@ -308,6 +316,7 @@ export const writeImportedRun = async (
     started: at,
     ended: at,
     meta: {
+      ...o.meta,
       engine: {
         origin: { plugin: o.plugin ?? 'agi', version: o.version, job: o.job ?? 'import', input: o.input ?? null },
       },

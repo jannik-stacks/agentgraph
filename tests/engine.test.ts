@@ -1,7 +1,7 @@
 import { mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { makeEngineHost } from '../bench/runs.ts';
+import { makeEngineHost, readBenchInput } from '../bench/runs.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import { seeded } from './fixtures.ts';
 import { git } from './kit.ts';
@@ -16,7 +16,7 @@ it('reads only registered stores and submits runs under its own plugin name', as
   mkdirSync(join(root, 'a'));
   symlinkSync(join(root, 'a'), join(root, 'alias'));
   expect(() => makeEngineHost([...configs, { name: 'b', data: join(root, 'alias') }])).toThrow('share the data dir');
-  const origin = { job: 'set', version: 'v', input: { case: 'c' }, labels: { arm: 'human' } };
+  const origin = { job: 'set', version: 'v', input: { case: 'c', arm: 'human', repeat: 1 }, labels: { tag: 'x' } };
   const submission = { import: { checkout: seed, tracker, change: 'HEAD', from: 'HEAD' } };
   await expect(makeEngineHost(configs).submit('a', origin, submission)).rejects.toThrow(
     'bench cannot submit runs from here'
@@ -28,6 +28,7 @@ it('reads only registered stores and submits runs under its own plugin name', as
   expect(() => host.readRuns('b')).toThrow('no config b');
   const [stored] = host.readRuns('a');
   expect(stored!.run.id).toBe(run!.id);
-  expect(stored!.labels).toEqual({ arm: 'human' });
-  expect(getRunOrigin(stored!.run.meta)).toEqual({ plugin: 'bench', version: 'v', job: 'set', input: { case: 'c' } });
+  expect(stored!.labels).toEqual({ tag: 'x' });
+  expect(getRunOrigin(stored!.run.meta)).toEqual({ plugin: 'bench', version: 'v', job: 'set', input: null });
+  expect(readBenchInput(stored!.run)).toEqual({ case: 'c', arm: 'human', repeat: 1 });
 });
