@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Config, ConfigProvider, Effect, Layer, Option, Redacted, Schema, Stream } from 'effect';
 import { type Graph, type HarnessCheck, GraphError, loadGraph } from './folder.ts';
-import { getCachePath } from './env.ts';
+import { isCommittedGraph } from './env.ts';
 import { readDataDir } from './plugin.ts';
 import { Sandbox, type SandboxError } from './sandbox.ts';
 import { getListPriceUsd, type Prices, readPrices } from './prices.ts';
@@ -135,7 +135,7 @@ export const readConfiguredGraph = (
     const { data, host } = yield* Effect.orDie(Config.all({ data: readDataDir, host: readHostPluginSettings }));
     const graph = yield* loadGraph(dir, settings.harnesses, settings.harness, builtins, {
       host,
-      origin: resolve(dir).startsWith(getCachePath(data, 'graphs')) ? 'repo' : 'host',
+      origin: isCommittedGraph({ data }, dir) ? 'repo' : 'host',
     });
     const overrides = { ...(yield* Effect.orDie(readOverrides)), ...flags };
     const resolved = getSettings(graph, instance, undefined, overrides);

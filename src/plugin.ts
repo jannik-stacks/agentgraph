@@ -293,6 +293,14 @@ const PluginFile = Schema.Struct({
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+const mergeSettings = (under: Record<string, unknown>, over: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.keys({ ...under, ...over }).map(name => {
+      const [a, b] = [under[name], over[name]];
+      return [name, isRecord(a) && isRecord(b) ? { ...a, ...b } : b === undefined ? a : b];
+    })
+  );
+
 const decodeSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
   const result = Schema.decodeUnknownResult(schema, { onExcessProperty: 'error' })(value);
   if (Result.isSuccess(result)) return result.success;
@@ -319,7 +327,7 @@ export const readPlugins = async (
   } = {}
 ) => {
   const repo = origin === 'repo' ? listed : {};
-  const host = origin === 'host' ? { ...listed, ...settings } : settings;
+  const merged = mergeSettings(repo, origin === 'host' ? mergeSettings(listed, settings) : settings);
   const files: Record<string, string> = {};
   const origins: Record<string, 'shipped' | typeof origin> = {};
   const owners: Record<string, string> = {};
@@ -374,19 +382,17 @@ export const readPlugins = async (
     if (held !== -1) loaded.splice(held, 1);
     loaded.push({ file, plugin, from });
   }
-  for (const name of Object.keys({ ...repo, ...host })) {
+  for (const name of Object.keys(merged)) {
     if (!loaded.some(l => l.plugin.name === name)) throw new Error(`plugins.${name}: unknown plugin`);
     if (repo[name] === false) throw new Error(`plugins.${name}: only host settings remove a plugin`);
   }
-  for (const { file, plugin, from } of loaded.filter(l => host[l.plugin.name] !== false)) {
+  for (const { file, plugin, from } of loaded.filter(l => merged[l.plugin.name] !== false)) {
     const { name } = plugin;
-    const hostValue = Object.hasOwn(host, name) ? host[name] : undefined;
     const repoValue = Object.hasOwn(repo, name) ? repo[name] : undefined;
     const repoSchema = plugin.repoSettingsSchema ?? (from === 'repo' ? plugin.settingsSchema : undefined);
     if (repoValue !== undefined && !repoSchema) throw new Error(`plugins.${name}: a repo graph cannot set ${name}`);
     if (repoValue !== undefined) decodeSettings(repoSchema!, repoValue, name);
-    const configured =
-      isRecord(repoValue) && isRecord(hostValue) ? { ...repoValue, ...hostValue } : (hostValue ?? repoValue);
+    const configured = merged[name];
     if (!plugin.settingsSchema && configured !== undefined && JSON.stringify(configured) !== '{}')
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
     const settings = plugin.settingsSchema && decodeSettings(plugin.settingsSchema, configured ?? {}, name);
@@ -456,7 +462,7 @@ export const readPlugins = async (
       tools[tool] = { tool: definition, plugin: name, context };
     }
   }
-  const order = Object.keys({ ...repo, ...host });
+  const order = Object.keys(merged);
   const rank = (hook: (typeof hooks)[number]) =>
     order.includes(hook.plugin) ? order.indexOf(hook.plugin) : order.length;
   hooks.sort((a, b) => rank(a) - rank(b));

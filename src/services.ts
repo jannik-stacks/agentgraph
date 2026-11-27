@@ -25,6 +25,7 @@ import {
   type TrackerHost,
   type WatchContext,
 } from './plugin.ts';
+import { isCommittedGraph } from './env.ts';
 import { readOrUndefined } from './read.ts';
 import { plugins as builtins } from './plugins/index.ts';
 
@@ -128,12 +129,12 @@ export const settings = Config.all({
   trackerDir: Config.String('AGENTGRAPH_TRACKER_DIR').pipe(Config.withDefault('')),
 }).pipe(Effect.flatMap(s => Effect.map(passed, p => ({ ...s, passed: p }))));
 
-type PluginGraph = { dir: string; fromRepo: boolean };
+type PluginGraph = { dir: string; fromRepo: boolean; committed?: boolean };
 
 const readHostPlugins = async (graph?: PluginGraph, host: Record<string, unknown> = {}) => {
   const text = graph && (await readFile(join(graph.dir, 'settings.yaml'), 'utf8').catch(readOrUndefined));
   const settings = parseGraphSettings(text, () => {});
-  const origin = graph?.fromRepo ? 'repo' : 'host';
+  const origin = graph?.fromRepo || graph?.committed ? 'repo' : 'host';
   return { ...(await readPlugins(graph?.dir, host, { builtins, origin, listed: settings?.plugins ?? {} })), settings };
 };
 
@@ -147,23 +148,26 @@ const whyUnpicked = (
   kind: keyof typeof whereLoaded,
   name: string,
   members: object,
-  { origins }: Pick<Awaited<ReturnType<typeof readPlugins>>, 'origins'>
+  { origins }: Pick<Awaited<ReturnType<typeof readPlugins>>, 'origins'>,
+  graph?: PluginGraph
 ) => {
   if (!Object.hasOwn(members, name))
     return Object.hasOwn(origins, name)
       ? `plugin ${name} has no ${kind}`
       : `no ${kind} plugin ${name}; ${kind}s: ${Object.keys(members).join(', ')}`;
-  if (origins[name] === 'repo')
+  if (origins[name] === 'repo' && !graph?.committed)
     return `${kind} ${name} is a plugin of a graph read from the repo; ${whereLoaded[kind]}`;
   return undefined;
 };
 
-const findHostGraph = (s: Pick<Settings, 'graph'>) =>
-  isAbsolute(s.graph) && existsSync(s.graph) ? { dir: s.graph, fromRepo: false } : undefined;
+const findHostGraph = (s: Pick<Settings, 'graph' | 'data'>) =>
+  isAbsolute(s.graph) && existsSync(s.graph)
+    ? { dir: s.graph, fromRepo: false, committed: isCommittedGraph(s, s.graph) }
+    : undefined;
 
 const pickRunner = async (name: string, graph?: PluginGraph, host?: Record<string, unknown>) => {
   const registry = await readHostPlugins(graph, host);
-  const problem = whyUnpicked('runner', name, registry.runners, registry);
+  const problem = whyUnpicked('runner', name, registry.runners, registry, graph);
   if (problem) return { problem };
   const plugin = registry.runners[name]!;
   const fail = (detail: string) => new SandboxError({ reason: 'infra', detail });
@@ -249,7 +253,7 @@ export const pickTracker = async (
   if (!name) return { problem: 'name a tracker with AGENTGRAPH_TRACKER or set the App env' };
   const registry = await readHostPlugins(graph, host);
   const trackers = registry.trackers as Record<string, (host: PluginHost & TrackerHost) => TrackerSetup>;
-  const problem = Object.hasOwn(registry.origins, name) && whyUnpicked('tracker', name, trackers, registry);
+  const problem = Object.hasOwn(registry.origins, name) && whyUnpicked('tracker', name, trackers, registry, graph);
   if (problem) return { problem };
   const watch = (plugin: string) =>
     Object.hasOwn(registry.watches, plugin) ? { watch: registry.watches[plugin]! } : {};

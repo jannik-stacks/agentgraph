@@ -54,7 +54,7 @@ The first command creates this file. Unknown fields fail. `checkout`, `graph` an
 | `owner` | First command's `git config user.name`, else OS user; local author and trusted login |
 | `tracker` | `folder`; built-in or graph plugin; stores files in `tracker/`; paths refused |
 | `runner` | `local`; built-in or host graph plugin |
-| `plugins` | None; host plugin settings; each entry replaces the host graph's entry; `false` removes a plugin |
+| `plugins` | None; host plugin settings, merged per key over the host graph's `plugins`; `false` removes a plugin |
 | `provider` | None; saved provider |
 | `exported` | None; last exported refs |
 | `readonly` | Off; `true` prevents repo writes; `--read-only` sets it |

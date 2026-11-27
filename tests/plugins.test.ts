@@ -555,6 +555,26 @@ describe('plugin settings layers', () => {
     );
   });
 
+  it('merges the instance layer over the host graph per key, the same way as host over repo', async () => {
+    const read = (graph: Record<string, unknown>, instance: Record<string, unknown>) =>
+      readPlugins(undefined, instance, { builtins: [limited()], origin: 'host', listed: graph }).then(
+        r => r.hooks[0]!.context(host).settings
+      );
+    expect(await read({ limited: { limit: 2, url: 'http://graph' } }, { limited: { limit: 5 } })).toEqual({
+      limit: 5,
+      url: 'http://graph',
+    });
+    expect(
+      (
+        await readPlugins(
+          undefined,
+          { limited: false },
+          { builtins: [limited()], origin: 'host', listed: { limited: { limit: 2 } } }
+        )
+      ).hooks
+    ).toEqual([]);
+  });
+
   it('gives each env name one owner and a repo plugin no env', async () => {
     const owner = (name: string) => makePlugin({ name, env: ['AGENTGRAPH_X'], on: { status: () => undefined } });
     await expect(readPlugins(undefined, {}, { builtins: [owner('a'), owner('b')] })).rejects.toThrow(

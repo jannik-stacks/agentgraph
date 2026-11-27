@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { Effect, Schema } from 'effect';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { makeHostEnv, readGit } from './git.ts';
 import { isOwnerRunning, ownerId, readStateDir, startHeartbeat, waitForLock } from './owner.ts';
 
@@ -666,6 +666,9 @@ export const writeCheckoutOwner = (dir: string) => {
 };
 
 export const getCachePath = (data: string, ...parts: string[]) => join(data, 'cache', ...parts);
+
+export const isCommittedGraph = (i: { data: string }, graph: string) =>
+  resolve(graph).startsWith(getCachePath(i.data, 'graphs'));
 
 export const getCheckoutPaths = (data: string, id: string) => {
   const dir = getCachePath(data, 'work', id);

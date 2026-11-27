@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { jwtVerify, SignJWT } from 'jose';
 import type { Plugin } from 'vite';
+import type * as EnvModule from '../src/env.ts';
 import type * as HashModule from '../src/hash.ts';
 import type * as InstanceModule from '../src/instance.ts';
 import type * as MainModule from '../src/main.ts';
@@ -22,7 +23,8 @@ const loginSeconds = 12 * 3600;
 const studioVariable = /^(AGENTGRAPH_AUTH|AGENTGRAPH_STUDIO_\w+)$/;
 
 const readStudioAuth = async (served: ServedGraph[]) => {
-  const { readInstance, isCommittedGraph } = await readModule<typeof InstanceModule>('src/instance.ts');
+  const { readInstance } = await readModule<typeof InstanceModule>('src/instance.ts');
+  const { isCommittedGraph } = await readModule<typeof EnvModule>('src/env.ts');
   const { readEnvFile } = await readModule<typeof MainModule>('src/main.ts');
   const { pickAuth } = await readModule<typeof ServicesModule>('src/services.ts');
   const listed: StudioInstances | undefined = JSON.parse(process.env.AGI_STUDIO_INSTANCES ?? 'null') ?? undefined;

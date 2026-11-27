@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -200,4 +201,44 @@ it('reads host settings from the environment, keeping empty values and naming a 
   await expect(readHostSettings({ data: '/data' })).rejects.toThrow('AGENTGRAPH_COMPRESS_DAYS');
   vi.stubEnv('AGENTGRAPH_COMPRESS_DAYS', '');
   expect(await readHostSettings({ data: '/data' })).toMatchObject({ compress: 0 });
+});
+
+it('lets only a host graph shadow a shipped tracker and gives env only to host and shipped plugins', async () => {
+  const data = tmp('data');
+  const folderDir = tmp('instance');
+  const seen = join(tmp('seen'), 'env');
+  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
+  const plugin = (name: string, variable = 'AGENTGRAPH_APP_ID') => ({
+    [`plugins/${name}.ts`]: `import { writeFileSync } from 'node:fs';
+import { Redacted } from 'effect';
+import { folder } from ${tracker};
+export default { name: '${name}', env: ['${variable}'], tracker: host => {
+  writeFileSync(${JSON.stringify(seen)}, JSON.stringify(Object.keys(host.env)));
+  return folder.tracker(host);
+} };
+`,
+  });
+  const host = tmp('graph-host');
+  const committed = join(data, 'cache', 'graphs', 'tree');
+  const committedOwn = join(data, 'cache', 'graphs', 'own');
+  write(host, plugin('github'));
+  write(committed, plugin('github'));
+  write(committedOwn, plugin('mine', 'AGENTGRAPH_MINE_KEY'));
+  const setup = (graph: string, name: string) =>
+    makeTrackerSetup({
+      repo: 'o/r',
+      studio: '',
+      data,
+      pluginEnv: { AGENTGRAPH_APP_ID: '42', AGENTGRAPH_MINE_KEY: 'k' },
+      plugins: {},
+      graph,
+      tracker: name,
+      trackerDir: folderDir,
+    }).then(
+      () => JSON.parse(readFileSync(seen, 'utf8')),
+      (e: Error) => e.message
+    );
+  expect(await setup(host, 'github')).toEqual(['AGENTGRAPH_APP_ID']);
+  expect(await setup(committed, 'github')).toMatch('plugin github already defined in');
+  expect(await setup(committedOwn, 'mine')).toEqual([]);
 });
