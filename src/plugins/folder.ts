@@ -41,7 +41,6 @@ import {
   isAgentBranch,
   isBotLogin,
   isPostedBy,
-  makeCommentWithAgentRequest,
   makeIssueFilter,
   makePostableProposal,
   makePushResult,
@@ -270,12 +269,8 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
         (await readTimeline(n)).map(m => {
           const trusted = m.trusted && (!trust || trust.includes(m.actor));
           if (!m.comment) return { ...m, trusted };
-          if (trusted || m.actor === me) {
-            const comment = makeCommentWithAgentRequest({ ...m.comment, body: removeRunLink(m.comment.body) });
-            return { ...m, trusted, comment };
-          }
-          const { agentRequest: _agentRequest, ...comment } = m.comment;
-          return { ...m, trusted, comment: { ...comment, body: formatWithheldNote(m.actor) } };
+          const body = trusted || m.actor === me ? removeRunLink(m.comment.body) : formatWithheldNote(m.actor);
+          return { ...m, trusted, comment: { ...m.comment, body } };
         });
       const say = (m: Omit<Parameters<typeof writeTimelineEvent>[1], 'actor' | 'trusted'>) =>
         writeTimelineEvent(dir, { ...m, actor: who, trusted: who !== me });

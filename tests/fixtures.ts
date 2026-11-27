@@ -1,3 +1,5 @@
+import type { VerbCall } from '../src/event.ts';
+import { comments } from '../src/plugins/comments.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
@@ -94,7 +96,17 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     ),
     workflows: f.workflows,
     limits: { minutes: 1, usdPerRun: 10, parallel: 2, sessions: 2 },
-    registry: { tools: {}, pages: [], hooks: [], trackers: {}, runners: {}, auths: {}, origins: {}, names: [] },
+    registry: {
+      tools: {},
+      pages: [],
+      hooks: [],
+      trackers: {},
+      syntaxes: [comments.syntax!],
+      runners: {},
+      auths: {},
+      origins: {},
+      names: [],
+    },
   };
 };
 
@@ -189,4 +201,31 @@ export const reply = (...proposals: unknown[]): SessionEvent => ({
   final: `Done.\n\n\`\`\`agentgraph\n${proposals.map(p => JSON.stringify(p)).join('\n')}\n\`\`\``,
   ended: 'stop',
   exit: 0,
+});
+
+export const makeCliCall = (verb: string, fields: Partial<VerbCall> = {}): VerbCall => ({
+  id: `cli-${verb}-${fields.issue ?? fields.run ?? 'all'}-${Math.random().toString(36).slice(2)}`,
+  at: new Date().toISOString(),
+  source: { origin: 'cli', actor: 'cli', trusted: true },
+  verb,
+  input: {},
+  ...fields,
+});
+
+export const makeTell = (issue: number, text: string, workflows = ['plan']) => ({
+  kind: 'tell' as const,
+  issue,
+  ...comments.syntax!.match(
+    {
+      id: 'tell',
+      issue,
+      kind: 'comment',
+      actor: 'run',
+      bot: false,
+      trusted: true,
+      at: '',
+      comment: { id: '', author: 'run', at: '', body: `/agent${text.startsWith(':') ? '' : ' '}${text}` },
+    },
+    { workflows }
+  )!,
 });

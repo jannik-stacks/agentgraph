@@ -1,6 +1,6 @@
 # Plugins
 
-TypeScript files in the graph's `plugins/` folder supply tools, hooks, trackers, runners, auth or pages. Effect Schema validates tool inputs; `tool` delegates to the AI SDK.
+TypeScript files in the graph's `plugins/` folder supply tools, hooks, a comment syntax, trackers, runners, auth or pages. Effect Schema validates tool inputs; `tool` delegates to the AI SDK.
 <!-- code: src/plugin.ts#makePlugin src/plugin.ts#readPlugins src/plugin.ts#tool -->
 
 ```ts
@@ -59,11 +59,23 @@ on: {
 }
 ```
 
-The hook gets the event, the issue's `number`, `labels` and `author`, the run's `id`, `workflow`, `step` and `status`, and `move`, the outcome so far. It returns `answer`, `back`, `pass`, `stop` or `none`, or `{ move, why, usd }`, or nothing for no opinion. The last hook that returns a value wins. `pass` and `back` apply only at a human wait; elsewhere the earlier outcome stays. Hooks never see commands, bot or untrusted events, comments a router takes, or events of a run paused on limits. <!-- code: src/plugin.ts#EventHook src/run/events.ts#readHookMoves src/workflow.ts#pickEventMove -->
+The hook gets the event, the issue's `number`, `labels` and `author`, the run's `id`, `workflow`, `step` and `status`, and `move`, the outcome so far. It returns `answer`, `back`, `pass`, `stop` or `none`, or `{ move, why, usd }`, or nothing for no opinion. The last hook that returns a value wins. `pass` and `back` apply only at a human wait; elsewhere the earlier outcome stays. Hooks never see commands, bot or untrusted events, comments a router takes, or events of a run paused on limits. <!-- code: src/plugin.ts#EventHook src/run/events.ts#readHookMoves src/verbs.ts#pickEventMove -->
 
-The context adds an abort `signal` and `priceUsd(model, tokens)`, which prices a model call with the instance's list prices (`AGENTGRAPH_PRICES`, the bundled table by default). `findRequest(body, marks)` finds a mark outside quotes and code. Each hook has 30 seconds. A throw, a timeout or an unknown result leaves the event untaken: the run keeps waiting and the next pass asks again. Later events of that run wait behind it; a stop still applies. <!-- code: src/run/events.ts#readHookMoves src/event.ts#findRequest src/prices.ts#getListPriceUsd -->
+The context adds an abort `signal` and `priceUsd(model, tokens)`, which prices a model call with the instance's list prices (`AGENTGRAPH_PRICES`, the bundled table by default). Each hook has 30 seconds. A throw, a timeout or an unknown result leaves the event untaken: the run keeps waiting and the next pass asks again. Later events of that run wait behind it; a stop still applies. <!-- code: src/run/events.ts#readHookMoves src/prices.ts#getListPriceUsd -->
 
 The trace keeps one [`hook`](runs.md#the-trace) line per hook and event, so a pass after a failure asks only the hooks that have no line yet. Its `usd` counts toward `usd-per-run`. See the [mention example](../tests/fixtures/triggers/plugins/mention.ts). <!-- code: src/types.ts#Trace src/trace.ts#getRunSpend tests/fixtures/triggers/plugins/mention.ts#settings -->
+
+## Comment syntax
+
+`syntax` turns a trusted tracker event into a verb call and back. `match(event, { workflows })` returns `{ verb, workflow, input }` or nothing; `format(call)` writes a call as comment text. The first plugin whose `match` returns a call wins. The shipped `comments` plugin reads [`/agent` comments](workflows.md#commands); without a syntax plugin, comments are plain text and only the CLI, tells and labels steer runs.
+
+```ts
+syntax: {
+  match: event => (event.comment?.body === '!stop' ? { verb: 'stop', input: { why: 'bang' } } : undefined),
+  format: ({ verb }) => `!${verb}`,
+}
+```
+<!-- code: src/plugin.ts#Syntax src/plugins/comments.ts#comments src/verbs.ts#makeEventWithCall -->
 
 ## Trackers
 

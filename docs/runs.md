@@ -136,11 +136,12 @@ Readers derive `engine`, `image`, `config` and `harnesses` labels from `versions
 | `applied` | Proposal with URL or failure reason |
 | `outcome` | Pass, failure, back, ask, answer or stop; next state |
 | `saved` | Changes; removals in `cleared` |
-| `event` | Command, tracker event, or text another run told this one, with its source |
+| `event` | Tracker event, with the verb call a comment syntax read from it |
+| `call` | Verb call from the CLI or another run's `tell`: `verb`, `workflow`, `input` and `source` |
 | `inputs` | When input recording began |
 | `hook` | What one [event hook](plugins.md#event-hooks) made of one event: `plugin`, `move`, `why`, `usd` |
 
-After `inputs`, `event` records each tracker event once per revision, with its `id` and `bot` flag. <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#getEventKey src/run/sync.ts#syncIssue -->
+After `inputs`, `event` records each tracker event once per revision, with its `id` and `bot` flag. A `call` line is written once per call `id`, so a replayed call changes nothing. <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#getEventKey src/run/sync.ts#syncIssue src/run/start.ts#queueVerbCall src/event.ts#VerbCall -->
 
 Resumed sessions count only new usage and cost. The engine saves cumulative harness totals and subtracts the previous total. See [pricing](sandbox.md#settings). `used` reports peak memory, CPU time and OOM status when available. <!-- code: src/types.ts#Trace src/store.ts#fileStore --> <!-- code: src/types.ts#SessionEvent src/harnesses.ts#priced src/harnesses.ts#subtractUsage harnesses/codex.ts#makeCodexHarness harnesses/claude.ts#claude harnesses/pi.ts#pi --> <!-- code: src/docker.ts#dockerArgs src/types.ts#CommandExit src/remote.ts#makeBoxRunner studio/src/runs/rows.tsx -->
 

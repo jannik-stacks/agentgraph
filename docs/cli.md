@@ -13,7 +13,12 @@ Issue and pull request numbers both work as handles. <!-- code: src/instance.ts#
 | Command | Action |
 | --- | --- |
 | `start "<text>"` | File an issue and drive it. The first line becomes its title. <!-- code: src/main.ts#writeTriggeringIssue --> |
-| `say <n> "<text>"` | Post text and drive the issue. A leading colon selects a [command](workflows.md#commands). <!-- code: src/tracker.ts#formatAgentComment --> |
+| `start ["<text>"] --issue <n>` | Start `--workflow` on issue n with [request text](workflows.md#dispatch). <!-- code: src/run/instruction.ts#runVerb --> |
+| `stop <n> ["<why>"]` | Stop the live run on the issue. |
+| `cancel <n>` | Cancel the running session; the run waits for an answer. |
+| `restart <n> [<step>]` | Stop the run and start its workflow again, at the step when given. |
+| `answer <n> "<text>"` | Answer the run on the issue, or start one when none is live. |
+| `say <n> "<text>"` | Post a comment to the agent and drive the issue. <!-- code: src/services.ts#formatComment --> |
 | `review <n> approve` | Approve pull request. |
 | `review <n> changes "<why>"` | Request changes with prior line comments, then drive the issue. |
 | `merge <n>` | Fast-forward base, close issue, export branch. <!-- code: src/plugins/folder.ts#mergePull --> |
@@ -22,12 +27,11 @@ Issue and pull request numbers both work as handles. <!-- code: src/instance.ts#
 | `show [n]`, `show graph` | Show what needs you, an issue's timeline and diff, or the graph. |
 | `studio` | Start [studio](local.md#the-studio); print URL. |
 | `loop` | Drive issues; poll events. |
-| `stop` | Stop loops and wait for them to release their checkouts. |
-| `restart` | Stop loops; start with `--detach`. |
+| `loop stop` | Stop loops and wait for them to release their checkouts. |
+| `loop restart` | Stop loops; start with `--detach`. |
 | `check` | Validate graph without models or containers. |
 | `check <name>... --runs` | [Check ended runs](checks.md#end-checks). |
 | `resume <run id>`, `resume --parked` | Queue parked runs. |
-| `dispatch <n> ["<text>"]` | Start `--workflow` with [request text](workflows.md#dispatch). |
 | `prune-logs` | Count unreferenced [logs](runs.md#check-logs). |
 | `label <run id> [k=v\|k-]...` | Set or remove [labels](runs.md#run-labels), then print them. <!-- code: src/labels.ts#parseLabelPatch --> |
 | `import <commit>\|<patch> [<issue file>]` | [Import change](runs.md#imported-runs); print ID. |
@@ -54,9 +58,9 @@ Hosted trackers refuse `start`, `say`, `review`, `merge`, `close` and `export`. 
 | `--model <model>` | all | Override every agent's model |
 | `--label <label>` | `start`, `say` | Issue label; repeatable |
 | `--run-label <key>=<value>` | `start` | Run label; repeatable |
-| `--workflow <name>` | `start`, `dispatch`, `check --runs` | Workflow |
-| `--step <step>` | `dispatch` | Starting step |
-| `--issue <n>` | `check --runs` | Issue filter |
+| `--workflow <name>` | `start`, `check --runs` | Workflow |
+| `--step <step>` | `start --issue` | Starting step |
+| `--issue <n>` | `start`, `check --runs` | Issue to start on; issue filter |
 | `--parked` | `resume` | All runs parked by engine errors |
 | `--runs` | `check` | Ended runs |
 | `--line <path>:<line>` | `say` | Pull request line comment |
@@ -65,8 +69,8 @@ Hosted trackers refuse `start`, `say`, `review`, `merge`, `close` and `export`. 
 | `--read-only` | all | Persistently prevent repository writes |
 | `--once` | `loop` | One sync |
 | `--detach` | `loop` | Background; print PID after locking checkouts; logs under `<data root>/logs/` |
-| `--force` | `stop`, `restart` | SIGTERM immediately |
-| `--parallel <n>` | `loop`, `restart` | Cap sandbox commands across instances alongside `limits.parallel`; incompatible with `--once` |
+| `--force` | `loop stop`, `loop restart` | SIGTERM immediately |
+| `--parallel <n>` | `loop`, `loop restart` | Cap sandbox commands across instances alongside `limits.parallel`; incompatible with `--once` |
 | `--apply` | `prune-logs` | Delete logs |
 | `--from <commit>` | `import` | Starting commit; default parent, or `HEAD` for patches |
 | `--meta <file>` | `import` | JSON for `meta.engine.origin.input` |

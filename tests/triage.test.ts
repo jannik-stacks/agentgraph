@@ -1,3 +1,4 @@
+import { plugins } from '../src/plugins/index.ts';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
@@ -17,12 +18,14 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, reply, seeded, start } from './fixtures.ts';
+import { harnesses, reply, seeded, start, makeTell } from './fixtures.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt } from './kit.ts';
 import { type Run, type SessionEvent } from '../src/types.ts';
 import { graph as plain, makeTestEvent } from './world.ts';
 
-const graph = await Effect.runPromise(loadGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses));
+const graph = await Effect.runPromise(
+  loadGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses, undefined, plugins)
+);
 
 const unbounded = { ...graph, checks: { ...graph.checks, sized: { ...graph.checks.sized!, run: 'true' } } };
 
@@ -583,13 +586,13 @@ describe('dispatch', () => {
     };
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(triage)).pipe(Effect.provide(fileStore(where.data))));
     mention(where, '/agent stop the triage, it is not needed');
-    const first = await run(where, [turn({ kind: 'tell', issue: 1, text: ':stop not needed' })], syncIssue(graph));
+    const first = await run(where, [turn(makeTell(1, ':stop not needed'))], syncIssue(graph));
     expect(first.value.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     const trace = await Effect.runPromise(
       Effect.flatMap(Store, s => Stream.runCollect(s.read('triage-1'))).pipe(Effect.provide(fileStore(where.data)))
     );
-    expect(trace.flatMap(t => ('event' in t && t.event.source === 'run' ? [t.event] : []))).toMatchObject([
-      { actor: first.value[0]!.id, comment: { body: ':stop not needed' } },
+    expect(trace.flatMap(t => ('call' in t && t.call.source.origin === 'run' ? [t.call] : []))).toMatchObject([
+      { source: { actor: first.value[0]!.id }, verb: 'stop', input: { why: 'not needed' } },
     ]);
     await run(where, [], syncIssue(graph));
     expect((await runs(where)).find(r => r.id === 'triage-1')).toMatchObject({ status: 'stopped' });
@@ -598,11 +601,7 @@ describe('dispatch', () => {
   it('refuses a tell where no run is live', async () => {
     const where = world();
     mention(where, '/agent tell the triage to stop');
-    const { value } = await run(
-      where,
-      Array(3).fill(turn({ kind: 'tell', issue: 1, text: ':stop' })),
-      syncIssue(graph)
-    );
+    const { value } = await run(where, Array(3).fill(turn(makeTell(1, ':stop'))), syncIssue(graph));
     expect(value[0]!.reason).toContain('no live run on #1 to tell');
   });
 
@@ -670,7 +669,7 @@ describe('dispatch', () => {
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(triage)).pipe(Effect.provide(fileStore(where.data))));
     mention(where, '/agent stop the triage');
     const driven = status === 'running' ? [turn({ kind: 'ask', question: 'Which size?' })] : [];
-    const told = Array(3).fill(turn({ kind: 'tell', issue: 1, text }));
+    const told = Array(3).fill(turn(makeTell(1, text)));
     await run(where, [...driven, ...told], syncIssue({ ...g, commands }));
     const after = await runs(where);
     return [after.find(r => r.workflow === 'router')!.reason, after.find(r => r.id === 'triage-1')!.status];
@@ -678,8 +677,8 @@ describe('dispatch', () => {
 
   it('refuses a tell the commands turn off or keep to logins, to a waiting run and to one driven in the same tick', async () => {
     expect([await tell({ stop: false }, 'waiting'), await tell({ stop: ['morgan'] }, 'running')]).toEqual([
-      ['tell failed: `/agent:stop` is turned off here.', 'waiting'],
-      ['tell failed: Only morgan may use `/agent:stop`.', 'waiting'],
+      ['tell failed: stop is turned off here.', 'waiting'],
+      ['tell failed: Only morgan may use stop.', 'waiting'],
     ]);
   });
 

@@ -652,7 +652,7 @@ layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: re
 })) }; } };`
   );
   await writeIssueFile(w.instance.tracker, { title: 'Repair', author: 'owner', labels: [] }, '');
-  const result = w.run('dispatch', '1', '--workflow', 'repair', '--tracker', 'selected');
+  const result = w.run('start', '--issue', '1', '--workflow', 'repair', '--tracker', 'selected');
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
   expect(JSON.parse(readFileSync(captured, 'utf8'))).toEqual({
     proxy: 'claude=',

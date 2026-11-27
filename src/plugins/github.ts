@@ -3,7 +3,6 @@ import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { promisify } from 'node:util';
 import { Cache, Clock, Config, Effect, Exit, Layer, Option, Redacted, Schedule, Stream, Semaphore } from 'effect';
 import {
-  makeCommentWithAgentRequest,
   parseIssueLinks,
   isBotLogin,
   isAgentBranch,
@@ -232,7 +231,7 @@ const toComment = (c: RestComment, self: string, trusted: boolean): Comment => {
     ...(typeof c.line === 'number' && { line: c.line }),
     ...(c.in_reply_to_id !== undefined && { under: String(c.in_reply_to_id) }),
   };
-  return shown ? makeCommentWithAgentRequest(comment) : comment;
+  return comment;
 };
 
 const toCommitEvent = (

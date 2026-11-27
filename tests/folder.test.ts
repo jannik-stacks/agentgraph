@@ -372,7 +372,7 @@ describe('loadGraph', () => {
     });
     expect(await problems(dir)).toEqual([
       'agents/a.md: says "merge request", which is retired; find a clearer word, for example pull request',
-      'skills/s.md: says "/agentgraph", which is retired; find a clearer word, for example /agent followed by what you want',
+      'skills/s.md: says "/agentgraph", which is retired; find a clearer word, for example a comment to the agent',
       'checks/c.md: says "bots/", which is retired; find a clearer word, for example agents/',
       'workflows/w.md: says "persona", which is retired; find a clearer word, for example agent',
       'workflows/w.md: says "for-each", which is retired; find a clearer word, for example `each:`',
@@ -390,7 +390,7 @@ describe('loadGraph', () => {
     expect([unset.milestone, unset.trust]).toEqual([undefined, undefined]);
   });
 
-  it('reads who may use each command, and refuses a command workflow or an entry no command or comment workflow has', async () => {
+  it('reads who may use each command, and refuses a command workflow or an entry no verb or comment workflow has', async () => {
     const { dir } = fromFixture('kit');
     writeFileSync(join(dir, 'settings.yaml'), 'commands: { restart: [ana], stop: false, plan: true }\n');
     const graph = await Effect.runPromise(loadGraph(dir, harnesses));
@@ -398,8 +398,8 @@ describe('loadGraph', () => {
     writeFileSync(join(dir, 'settings.yaml'), 'commands: { merge: true }\n');
     cpSync(join(dir, 'workflows/plan.md'), join(dir, 'workflows/restart.md'));
     expect(await problems(dir)).toEqual([
-      'workflows/restart.md: restart is the command /agent:restart; rename the workflow',
-      'settings.yaml: commands.merge: no command or comment workflow is named merge',
+      'workflows/restart.md: restart is the verb restart; rename the workflow',
+      'settings.yaml: commands.merge: no verb or comment workflow is named merge',
     ]);
   });
 

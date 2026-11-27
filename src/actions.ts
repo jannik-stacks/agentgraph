@@ -1,8 +1,7 @@
 import { Effect, Layer, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcMiddleware, RpcSerialization } from 'effect/rpc';
-import { PositiveInt, Event, Issue } from './event.ts';
-import { Proposal } from './proposal.ts';
+import { PositiveInt, Event, Issue, VerbCall } from './event.ts';
 import { ResultSheet } from './results.ts';
 import { NonNegativeInt, Run, RunRecord, TimelineLine, Verdict } from './types.ts';
 
@@ -146,18 +145,12 @@ export const Actions = RpcGroup.make(
   Rpc.make('instruct', {
     payload: Schema.Union([
       Schema.Struct({
-        ...Proposal.members[10].fields,
-        kind: Schema.Literal('dispatch'),
-        text: Schema.optionalKey(Schema.String),
-      }),
-      Schema.Struct({
         kind: Schema.Literal('check'),
         checks: Schema.Array(Schema.String),
         workflow: Schema.optionalKey(Schema.String),
         issue: Schema.optionalKey(PositiveInt),
       }),
-      Schema.Struct({ kind: Schema.Literal('resume'), id: Schema.String }),
-      Schema.Struct({ kind: Schema.Literal('resume'), parked: Schema.Literal(true) }),
+      VerbCall,
     ]),
     success: Schema.Array(RunRecord),
     error: ActionError,

@@ -1,5 +1,5 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
-import { Applied, PositiveInt, Event, Move, type Issue } from './event.ts';
+import { Applied, PositiveInt, Event, Move, VerbCall, type Issue } from './event.ts';
 import { PluginMetadata } from './meta.ts';
 import { OptionalText, ProposalKind, Proposal } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
@@ -341,7 +341,8 @@ export const Trace = Schema.Union([
     saved: Run.mapFields(Struct.map(Schema.optionalKey)),
     cleared: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Literals(Struct.keys(Run.fields))))),
   }),
-  Schema.Struct({ ...LineFields, event: Event, meta: RunFields.meta }),
+  Schema.Struct({ ...LineFields, event: Event }),
+  Schema.Struct({ ...LineFields, call: VerbCall, meta: RunFields.meta }),
   Schema.Struct({ ...LineFields, inputs: Schema.Struct({ since: Schema.String }) }),
   Schema.Struct({
     ...LineFields,

@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { Schema, Result, Effect, Option } from 'effect';
 import { AgentProposal, type Proposal } from '../proposal.ts';
 import { type IssueWithPull, formatNews, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
-import { type Step, whyNoChange, type Workflow, formatTemplate, pickCommandTarget } from '../workflow.ts';
+import { type Step, whyNoChange, type Workflow, formatTemplate } from '../workflow.ts';
 import { sandboxPaths, SandboxError } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { getStepReturns } from '../graph.ts';
@@ -15,19 +15,18 @@ import {
   pickNewest,
   readIssueWithPull,
   readEventOutcome,
-  makeCommentEvent,
   readContinuedRun,
   writeReceivedEvents,
   readEarlierBranch,
-  findRouter,
   isDeliveredTo,
   isRetro,
 } from './events.ts';
 import {
   isPart,
   readFiledIssues,
-  findRecipient,
   findUndispatchable,
+  pickCallRun,
+  queueVerbCall,
   type IssueProposal,
   createIssues,
   startProposedRun,
@@ -83,7 +82,7 @@ export const proposalExamples: Record<AgentProposal['kind'], string> = {
   ].join('\n'),
   back: '{"kind":"back","why":"..."}',
   run: '{"kind":"run","workflow":"<name of a agentgraph workflow to start; run a command with your shell tool instead>","issue":1,"step":"<optional: the step to start at>"}',
-  tell: '{"kind":"tell","issue":1,"text":"<what the live run on that issue hears, as if a maintainer said it: feedback or an answer, or stop or cancel>"}',
+  tell: '{"kind":"tell","issue":1,"verb":"answer","input":{"text":"<what the live run on that issue hears, as if a maintainer said it>"}}; other verbs: {"verb":"stop","input":{"why":"..."}}, {"verb":"cancel","input":{}}, {"verb":"restart","input":{"step":"<optional>"}}',
 };
 
 const formatProposalShapeHint = (item: unknown) => {
@@ -588,37 +587,35 @@ export const runAttempt = (
           const key = getOperationKey(tried, p.issue, p, `tell:${i}`);
           const prior = yield* findAppliedBefore(tried, p.issue, key);
           const stored = prior?.id ? yield* store.get(prior.id) : undefined;
-          const others = (yield* store.list({ issue: p.issue })).filter(r => r.id !== run.id);
           const at = new Date().toISOString();
-          const event = makeCommentEvent(
-            { id: `tell-${at}`, issue: p.issue, actor: run.id, at, source: 'run' },
-            p.text
-          );
-          const target = pickCommandTarget(graph, others, event, findRouter(graph)?.name, stored);
-          if (target && 'why' in target) return { p, key, event, to: undefined, why: target.why };
-          return {
-            p,
-            key,
-            event,
-            to: target ? target.run : (stored ?? (yield* findRecipient(graph, p.issue, run.id))),
-          };
+          const { kind: _kind, ...called } = p;
+          const call = {
+            ...called,
+            id: `tell-${at}`,
+            at,
+            source: { origin: 'run', actor: run.id, trusted: true },
+          } as const;
+          return { p, key, call, to: yield* pickCallRun(graph, call, stored) };
         })
     );
     const refused = [
       ...(yield* findUndispatchable(graph, run, runs)),
-      ...tells.flatMap(({ p, to, why }): Applied[] =>
-        to ? [] : [{ proposal: p, ok: false, reason: why ?? `no live run on #${p.issue} to tell` }]
+      ...tells.flatMap(({ p, to }): Applied[] =>
+        'run' in to && to.run
+          ? []
+          : [{ proposal: p, ok: false, reason: 'why' in to ? to.why : `no live run on #${p.issue} to tell` }]
       ),
     ];
     if (refused.length > 0) return done({ kind: 'failed', checks: [], proposals: refused, problems: [] }, tried);
-    const delivered = yield* Effect.forEach(tells, ({ p, key, event, to }) =>
-      writeOnce(
+    const delivered = yield* Effect.forEach(tells, ({ p, key, call, to }) => {
+      const target = (to as { run: Run }).run;
+      return writeOnce(
         tried,
         p.issue,
         key,
-        Effect.as(store.trace(to!.id, { at: event.at, step: to!.step, event }), { proposal: p, ok: true, id: to!.id })
-      )
-    );
+        Effect.as(queueVerbCall(target, call), { proposal: p, ok: true, id: target.id })
+      );
+    });
     const children = world.filter((p): p is IssueProposal => p.kind === 'issue');
     const rest = world.filter(p => p.kind !== 'issue' && p.kind !== 'run' && p.kind !== 'tell');
     const landed = yield* Effect.gen(function* () {

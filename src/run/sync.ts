@@ -1,7 +1,7 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { formatEventLine } from '../context.ts';
 import { Tracker, currentRunLinkRef, findBranchPull } from '../tracker.ts';
-import type { Event, Issue } from '../event.ts';
+import type { Event, Issue, VerbCall } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
@@ -11,8 +11,6 @@ import { makeOutcomeLine } from '../trace.ts';
 import {
   begin,
   findTrustedLabel,
-  mergeOutcomes,
-  getEventOutcome,
   makeRunWithFreshRound,
   transition,
   type Workflow,
@@ -20,9 +18,15 @@ import {
   isIssueTriggered,
   isQuiet,
   isRunDone,
-  getAgentRequest,
-  pickCommandTarget,
 } from '../workflow.ts';
+import {
+  getEventOutcome,
+  isCommand,
+  makeCallEvent,
+  makeEventWithCall,
+  mergeOutcomes,
+  pickVerbTarget,
+} from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
 import {
   formatRunBranch,
@@ -90,14 +94,14 @@ const feedback = (m: Event) =>
     m.kind === 'changes_requested' ||
     m.kind === 'commit' ||
     (m.kind === 'approved' && !!m.comment?.body.trim())) &&
-  (!getAgentRequest(m)?.command || !!getAgentRequest(m)!.text);
+  (!isCommand(m) || !!(m.call?.input.text ?? m.call?.input.why));
 
 export const issueDebounceMs = 30_000;
 
 const logged = (r: Run) => (e: StoreError) => Effect.as(Effect.logError(`run ${r.id}`, e), r);
 
 const findLastMove = (trace: readonly Trace[]) =>
-  trace.findLast(t => ('event' in t ? t.event.source === 'run' : !('inputs' in t)))?.at;
+  trace.findLast(t => ('call' in t ? t.call.source.origin === 'run' : !('event' in t) && !('inputs' in t)))?.at;
 
 const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
 
@@ -118,7 +122,8 @@ export const syncIssue = (
   debounce = 0,
   meta?: Run['meta'],
   fork?: (id: string, effect: Effect.Effect<Run | undefined, never, Services>) => Effect.Effect<void, never, Services>,
-  defer: ((issue: number) => void) | undefined = undefined
+  defer: ((issue: number) => void) | undefined = undefined,
+  calls: readonly VerbCall[] = []
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
     const supplied = yield* parseRunMeta(meta);
@@ -139,7 +144,10 @@ export const syncIssue = (
     const cursor = started === undefined ? '' : [started, ...waiting.map(p => p.at)].sort()[0]!;
     const issues = yield* tracker.issues({ state: 'open' });
     const boards = isBoardGraph(graph);
-    const latest = yield* Stream.runCollect(tracker.since(cursor, boards));
+    const latest = [
+      ...(yield* Stream.runCollect(tracker.since(cursor, boards))).map(m => makeEventWithCall(graph, m)),
+      ...calls.map(c => makeCallEvent(c)),
+    ];
     const merged = (yield* Effect.forEach(
       latest.filter(m => m.kind === 'merged' && !issues.some(t => t.number === m.issue)),
       m =>
@@ -165,17 +173,20 @@ export const syncIssue = (
     const findReplyThreads = (ms: Event[]): NonNullable<Run['replyTo']> => {
       const places = ms.map(m => {
         const c = m.kind === 'comment' ? m.comment : undefined;
-        return { issue: origin.get(m) ?? m.issue, ...(c?.path !== undefined && { under: c.under ?? c.id }) };
+        return {
+          issue: origin.get(m) ?? m.issue,
+          ...((c?.path ?? c?.under) !== undefined && { under: c!.under ?? c!.id }),
+        };
       });
       return places.filter((s, i) => places.findIndex(t => t.issue === s.issue && t.under === s.under) === i);
     };
     const eyes = (run: Run, m: Event): Effect.Effect<Run, StoreError, Tracker | Store> => {
-      if (m.source === 'cli')
+      const call = calls.find(c => c.id === m.id);
+      if (m.source !== undefined)
         return Effect.gen(function* () {
-          const event = { ...m, issue: origin.get(m) ?? m.issue };
           const trace = yield* Stream.runCollect(store.read(run.id));
-          const recorded = trace.some(t => 'event' in t && t.event.source === 'cli' && t.event.id === m.id);
-          if (!recorded) yield* store.trace(run.id, { at: m.at, step: run.step, event, ...supplied });
+          if (call && !trace.some(t => 'call' in t && t.call.id === m.id))
+            yield* store.trace(run.id, { at: m.at, step: run.step, call, ...supplied });
           return run;
         });
       return Effect.map(writeEyes(run, origin.get(m) ?? m.issue, m), eyes => (eyes ? { ...run, eyes } : run));
@@ -209,7 +220,7 @@ export const syncIssue = (
 
           const w = graph.workflows[run.workflow];
           const trace = yield* Stream.runCollect(store.read(run.id));
-          const received = trace.flatMap(t => ('event' in t ? [t.event] : []));
+          const received = trace.flatMap(t => ('call' in t ? [makeCallEvent(t.call)] : []));
           const tells = w ? received.filter(m => m.source === 'run') : [];
           const pending = received
             .filter(m => m.source === 'cli' && !events.some(e => e.source === 'cli' && e.id === m.id))
@@ -249,7 +260,7 @@ export const syncIssue = (
                     run,
                     m,
                     lined,
-                    pickCommandTarget(graph, runs, m, router, tells.includes(m) ? run : undefined),
+                    pickVerbTarget(graph, runs, m, router, tells.includes(m) ? run : undefined),
                     hooked?.get(m.id)
                   )
                 : undefined;
@@ -363,7 +374,7 @@ export const syncIssue = (
             .at(-1);
           const step = w.steps.find(s => s.name === restart);
           const restarts = events.filter(n => {
-            const t = n.issue === issue && pickCommandTarget(graph, runs, n, router);
+            const t = n.issue === issue && pickVerbTarget(graph, runs, n, router);
             return restart !== undefined && !!t && !('why' in t) && t.verb === 'restart';
           });
           const restartedAt = pickNewest(...restarts.map(n => n.at));
@@ -416,23 +427,24 @@ export const syncIssue = (
           Effect.catchTag('TrackerError', e => Effect.logWarning(`reply on #${m.issue}`, e))
         );
       for (const m of events) {
-        const target = pickCommandTarget(graph, runs, m, router);
+        const target = pickVerbTarget(graph, runs, m, router);
         if (target && 'why' in target) {
           if (m.trusted) yield* refuseCommand(m, target.why);
           continue;
         }
-        if (target && (target.verb === 'stop' || target.verb === 'cancel' || (!target.verb && target.run))) continue;
+        if (target && (['stop', 'cancel', 'resume'].includes(target.verb) || (target.verb === 'answer' && target.run)))
+          continue;
         const relabelled = events.some(
           n => n.issue === m.issue && n.label === m.label && n.at > m.at && (n.kind === 'label' || n.kind === 'unlabel')
         );
         const sourced = Object.values(graph.workflows).find(w => isIssueTriggered(w, m));
-        const restart = target?.verb === 'restart' ? (target.step ?? '') : undefined;
+        const restart = target?.verb === 'restart' ? (target.input.step ?? '') : undefined;
         const routed =
           router !== undefined &&
           m.kind === 'comment' &&
           m.trusted &&
           !m.bot &&
-          !m.comment?.agentRequest &&
+          !m.call &&
           runs.some(
             r =>
               r.issue === m.issue &&
@@ -444,7 +456,7 @@ export const syncIssue = (
           m.kind === 'label' && relabelled
             ? undefined
             : (sourced ??
-              (getAgentRequest(m) !== undefined
+              (m.call !== undefined
                 ? (target?.workflow ?? triggered[0])
                 : routed
                   ? graph.workflows[router]
@@ -504,7 +516,7 @@ export const syncIssue = (
         const eventsByIssue = new Map<number, Event[]>();
         for (const m of latest
           .map(onRun)
-          .filter(m => feedback(m) && !('why' in (pickCommandTarget(graph, runs, m, router) ?? {})))) {
+          .filter(m => feedback(m) && !('why' in (pickVerbTarget(graph, runs, m, router) ?? {})))) {
           const issue = yield* workedOn(m);
           if (issue !== undefined && mine({ issue }))
             eventsByIssue.set(issue, [...(eventsByIssue.get(issue) ?? []), m]);

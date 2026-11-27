@@ -32,11 +32,11 @@ describe('agi arguments', () => {
     [['loop'], { verb: 'loop', values: { once: false } }],
     [['export', '3', '--as', 'mine', '--patch', 'p.diff'], { verb: 'export', values: { as: 'mine', patch: 'p.diff' } }],
     [
-      ['dispatch', '3', 'go', '--workflow', 'w', '--step', 's'],
+      ['start', 'go', '--issue', '3', '--workflow', 'w', '--step', 's'],
       {
-        verb: 'dispatch',
-        rest: ['3', 'go'],
-        values: { workflow: 'w', step: 's' },
+        verb: 'start',
+        rest: ['go'],
+        values: { issue: '3', workflow: 'w', step: 's' },
       },
     ],
     [['resume', '--parked'], { verb: 'resume', rest: [], values: { parked: true } }],
@@ -164,7 +164,7 @@ describe('agi arguments', () => {
 
   it.each([
     [['merge', '3', '--once']],
-    [['start', 'x', '--step', 's']],
+    [['start', 'x', '--parked']],
     [['loop', '--apply']],
     [['studio', '--label', 'x']],
     [['show', '--workflow', 'w']],
@@ -215,7 +215,7 @@ describe('the agi command', () => {
 
   it.each([
     [['merge', '3', '--once'], 'Unrecognized flag: --once'],
-    [['start', 'Fix it', '--step', 'x'], 'Unrecognized flag: --step'],
+    [['start', 'Fix it', '--parked'], 'Unrecognized flag: --parked'],
     [['loop', '--apply'], 'Unrecognized flag: --apply'],
     [['prune-logs', '--label', 'x'], 'Unrecognized flag: --label'],
     [['say', '3', 'hi', '--run-label', 'arm=v2'], 'Unrecognized flag: --run-label'],

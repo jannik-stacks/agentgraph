@@ -1,3 +1,4 @@
+import { comments } from '../src/plugins/comments.ts';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect } from 'effect';
@@ -5,8 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { readHookMoves, readEventOutcome, readIssueWithPull } from '../src/run/events.ts';
 import { readRunSpend } from '../src/run/settle.ts';
-import { unmarkedNote } from '../src/workflow.ts';
-import { findRequest } from '../src/event.ts';
+import { unmarkedNote } from '../src/verbs.ts';
 import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import mention from './fixtures/triggers/plugins/mention.ts';
@@ -143,7 +143,9 @@ const hooked = async (files: Record<string, string>) => {
     graph: {
       ...merging,
       dir,
-      registry: await readPlugins(dir, Object.fromEntries(Object.keys(files).map(n => [n, { log }]))),
+      registry: await readPlugins(dir, Object.fromEntries(Object.keys(files).map(n => [n, { log }])), {
+        builtins: [comments],
+      }),
     },
     calls,
     log,
@@ -154,7 +156,11 @@ describe('syncIssue with an on.event hook', () => {
   it('wakes on the mention plugin, stays on none, and asks it once for each event', async () => {
     const dir = tmp('hook-mention');
     cpSync(join(import.meta.dirname, 'fixtures/triggers/plugins/mention.ts'), join(dir, 'plugins/mention.ts'));
-    const graph = { ...merging, dir, registry: await readPlugins(dir, { mention: { words: ['@kit-bot'] } }) };
+    const graph = {
+      ...merging,
+      dir,
+      registry: await readPlugins(dir, { mention: { words: ['@kit-bot'] } }, { builtins: [comments] }),
+    };
     const where = open();
     say(where, comment(8, 'morgan', true, 'thanks all', at(4)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
@@ -337,13 +343,7 @@ describe('syncIssue with an on.event hook', () => {
     const skipped = [
       {
         ...comment(7, 'morgan', true, '/agent:stop', at(5)),
-        comment: {
-          id: 'c',
-          author: 'morgan',
-          body: '/agent:stop',
-          at: at(5),
-          agentRequest: findRequest('/agent:stop')!,
-        },
+        call: { verb: 'stop', input: { why: '' } },
       },
       { ...plain, bot: true },
       { ...plain, trusted: false },

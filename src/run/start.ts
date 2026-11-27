@@ -1,13 +1,14 @@
-import { Effect } from 'effect';
+import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
 import { Tracker, formatIssueLinks } from '../tracker.ts';
 import { type Workflow, begin, isRunDone } from '../workflow.ts';
-import type { Applied } from '../event.ts';
+import type { Applied, VerbCall } from '../event.ts';
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
-import { isInScope, isRetro } from './events.ts';
+import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
+import { isCommand, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 
 export const makeRunId = (w: Pick<Workflow, 'name'>, issue: number, at: string) =>
@@ -216,10 +217,39 @@ export const startProposedRun = (
     return undefined;
   });
 
-export const findRecipient = (graph: Graph, issue: number, by: string) =>
+const findRecipient = (graph: Graph, issue: number, call: VerbCall) =>
   Effect.flatMap(Store, s =>
     s.list({ issue }).pipe(
-      Effect.map(rs => rs.filter(r => !isRunDone(r) && r.id !== by)),
+      Effect.map(rs =>
+        rs.filter(
+          r =>
+            !isRunDone(r) &&
+            r.id !== call.source.actor &&
+            (call.source.origin === 'run' || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
+        )
+      ),
       Effect.map(rs => rs.find(r => !isRetro(graph, r)) ?? rs[0])
     )
   );
+
+export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
+  Effect.gen(function* () {
+    const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(r => r.id !== call.source.actor);
+    const named = call.run === undefined ? undefined : runs.find(r => r.id === call.run);
+    const issue = call.issue ?? named?.issue;
+    if (issue === undefined) return { why: `no run ${call.run}` };
+    if (!call.source.trusted) return { why: `${call.source.actor} may not ${call.verb}` };
+    const event = makeCallEvent(call, issue);
+    const target = pickVerbTarget(graph, runs, event, findRouter(graph)?.name, named ?? stored);
+    if (target && 'why' in target) return { why: target.why };
+    const run = isCommand(event) ? target?.run : (named ?? stored ?? (yield* findRecipient(graph, issue, call)));
+    return run && !isRunDone(run) ? { issue, run } : { issue };
+  });
+
+export const queueVerbCall = (run: Run, call: VerbCall, meta?: Run['meta']) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const trace = yield* Stream.runCollect(store.read(run.id));
+    if (!trace.some(t => 'call' in t && t.call.id === call.id))
+      yield* store.trace(run.id, { at: call.at, step: run.step, call, ...(meta && { meta }) });
+  });

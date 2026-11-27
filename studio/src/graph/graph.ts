@@ -32,7 +32,7 @@ const formatTrigger = (w: Workflow) =>
       typeof t === 'string'
         ? []
         : event === 'issue_comment'
-          ? 'a /agent comment'
+          ? 'a comment to the agent'
           : event === 'dispatch'
             ? 'dispatched'
             : event === 'feedback'

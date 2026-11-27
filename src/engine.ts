@@ -12,7 +12,8 @@ import type * as MainModule from './main.ts';
 import type { JsonValue } from './meta.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, readChecksSync, readRunSync, Store } from './store.ts';
-import { Tracker, type TrackerSetup, writeAgentComment } from './tracker.ts';
+import { Tracker, type TrackerSetup, writeProposal } from './tracker.ts';
+import { formatComment } from './services.ts';
 import { findCheckVerdicts, findLatestChecks } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
@@ -121,7 +122,7 @@ export const makeInstanceHost = (
       }).pipe(Effect.mapError(fail)),
     say: ({ issue, text }) =>
       (!tracker || tracker.writeAs
-        ? provided(writeAgentComment(issue, text))
+        ? provided(writeProposal(issue, { kind: 'comment', body: formatComment(text) }))
         : Effect.fail(new TrackerError({ message: 'comment on the tracker; this host does not post there' }))
       ).pipe(Effect.asVoid, Effect.mapError(fail)),
     log: ({ hash }) =>

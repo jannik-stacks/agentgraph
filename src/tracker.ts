@@ -3,7 +3,6 @@ import { Context, Effect, type Layer } from 'effect';
 import {
   issueStatuses,
   labelPrefix,
-  findRequest,
   makeStudioRunUrl,
   formatRunMark,
   removeRunLink,
@@ -117,13 +116,6 @@ export const parseIssueSearch = (
     return Effect.succeed({ terms, state, limit });
   });
 
-export const makeCommentWithAgentRequest = (c: Comment): Comment => {
-  const agentRequest = findRequest(c.body);
-  return agentRequest ? { ...c, agentRequest } : c;
-};
-
-export const formatAgentComment = (text: string) => (text.startsWith(':') ? `/agent${text}` : `/agent ${text}`);
-
 export const writeProposal = (issue: number, proposal: Proposal) =>
   Effect.flatMap(Tracker, tracker => tracker.apply(issue, proposal)).pipe(
     Effect.filterOrFail(
@@ -131,9 +123,6 @@ export const writeProposal = (issue: number, proposal: Proposal) =>
       applied => new TrackerError({ message: applied.reason ?? `${proposal.kind} was refused` })
     )
   );
-
-export const writeAgentComment = (issue: number, text: string) =>
-  writeProposal(issue, { kind: 'comment', body: formatAgentComment(text) });
 
 export const makeIssueFilter =
   (filter: NonNullable<Parameters<Tracker['Service']['issues']>[0]> = {}) =>

@@ -1,3 +1,4 @@
+import { makeCliCall } from './fixtures.ts';
 import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -299,7 +300,7 @@ it('runs instance actions through the RPC client and refuses foreign requests', 
       await act(actions => actions.label({ id: 'r1', patch: { arm: 'base' } })),
       await act(actions => actions.label({ id: 'r2', patch: { arm: 'x' } })),
       await act(actions => actions.say({ issue, text: 'hi' })),
-      await act(actions => actions.instruct({ kind: 'resume', id: 'r1' })),
+      await act(actions => actions.instruct(makeCliCall('resume', { run: 'r1' }))),
       await post({ 'content-type': 'application/ndjson', 'sec-fetch-site': 'cross-site' }),
       await post({ 'content-type': 'text/plain' }),
       [(await fetch(`${base}/api/actions`)).status, null],

@@ -1,3 +1,4 @@
+import { plugins } from '../src/plugins/index.ts';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
@@ -6,7 +7,7 @@ import type { Proposal } from '../src/proposal.ts';
 import { loadGraph } from '../src/folder.ts';
 import { writeTriggeringIssue } from '../src/main.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
-import { harnesses, reply, start, wrote } from './fixtures.ts';
+import { harnesses, reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
 import { makeTrackerWorld as world } from './tracker-cli-fixtures.ts';
@@ -41,7 +42,7 @@ describe('the human verbs on a tracker folder', () => {
     );
 
     await w.tracker('comment', '2', '/agent say hello world');
-    const routed = await w.run([[start('o'), reply({ kind: 'tell', issue: 1, text: 'say hello world' })]]);
+    const routed = await w.run([[start('o'), reply(makeTell(1, 'say hello world'))]]);
     expect(routed.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     const second = await w.run([
       [start('a'), reply({ kind: 'comment', body: 'On it.' }, { kind: 'back', why: 'say hello world' })],
@@ -109,7 +110,7 @@ describe('the human verbs on a tracker folder', () => {
   it('goes from text to a run to a diff with no GitHub', async () => {
     const w = world();
     await w.tracker('init', w.seed);
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
+    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses, undefined, plugins));
     await expect(
       writeTriggeringIssue(graph, folderTracker(w.dir, 'morgan'), 'Add a greeting', 'morgan', 'router')
     ).rejects.toThrow('name one workflow with a label: --workflow <name>');
@@ -266,35 +267,20 @@ describe('the human verbs on a tracker folder', () => {
       .map(l => JSON.parse(l))
       .at(-1);
     const routed = await w.run(
-      [
-        [
-          start('cli-router'),
-          reply({ kind: 'comment', body: 'Answer in thread.' }, { kind: 'tell', issue: 1, text: 'Please revise it' }),
-        ],
-      ],
+      [[start('cli-router'), reply({ kind: 'comment', body: 'Answer in thread.' }, makeTell(1, 'Please revise it'))]],
       2,
-      { kind: 'say', issue: 2, comment: event.comment.id, text: 'Please explain this line' },
+      makeCliCall('answer', { issue: 2, input: { text: 'Please explain this line', under: event.comment.id } }),
       failures
     );
     const router = routed.find(r => r.workflow === 'router')!;
     expect(router.status).toBe('done');
-    const trace = readFileSync(join(w.data, router.id, 'trace.jsonl'), 'utf8');
-    expect(trace).toContain('"source":"cli"');
-    expect(
-      JSON.parse(
-        trace
-          .trim()
-          .split('\n')
-          .find(l => JSON.parse(l).prompt)!
-      ).prompt.prompt
-    ).toContain('hello.txt:1');
-    expect(
-      trace
-        .trim()
-        .split('\n')
-        .map(l => JSON.parse(l))
-        .some(t => t.prompt?.prompt.includes('Please explain this line'))
-    ).toBe(true);
+    const trace = readFileSync(join(w.data, router.id, 'trace.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l));
+    expect(trace.some(t => t.call?.source.origin === 'cli')).toBe(true);
+    expect(trace.find(t => t.prompt)!.prompt.prompt).toContain('hello.txt:1');
+    expect(trace.some(t => t.prompt?.prompt.includes('Please explain this line'))).toBe(true);
     const timeline = readFileSync(issuePath(w.dir, 2, 'events.jsonl'), 'utf8')
       .trim()
       .split('\n')

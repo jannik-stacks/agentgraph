@@ -1,6 +1,7 @@
 import { none, password, token } from './auths.ts';
+import { comments } from './comments.ts';
 import { folder } from './folder.ts';
 import { github } from './github.ts';
 import { box, local } from './runners.ts';
 
-export const plugins = [github, folder, local, box, none, token, password];
+export const plugins = [github, folder, local, box, none, token, password, comments];

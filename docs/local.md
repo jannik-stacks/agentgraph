@@ -96,12 +96,12 @@ Multi-instance loops and studios ignore shell settings for App credentials, trac
 
 ```sh
 agi loop --detach --instance a --instance b
-agi stop --instance a --instance b
-agi restart --instance a --instance b
+agi loop stop --instance a --instance b
+agi loop restart --instance a --instance b
 ```
 
 Loops run in the foreground. `--detach` starts them in the background and prints the PID and log path. Logs append under `<data root>/logs/`. <!-- code: bin/run.ts#detach -->
 
-`stop` sends SIGINT and waits for lock release; `--force` sends SIGTERM. Name every instance the loop serves. `restart` stops and starts it detached. Without names, commands select the current repo. Outside a repo, `stop` selects all loops; `restart` selects `loop: true` records. <!-- code: bin/run.ts#stopLoops -->
+`loop stop` sends SIGINT and waits for lock release; `--force` sends SIGTERM. Name every instance the loop serves. `loop restart` stops and starts it detached. Without names, commands select the current repo. Outside a repo, `loop stop` selects all loops; `loop restart` selects `loop: true` records. <!-- code: bin/run.ts#stopLoops -->
 
 Each checkout has one loop lock under `AGENTGRAPH_STATE`. Worktrees need separate instances. A second loop prints commands to stop or restart the holder. Locks from dead processes are recovered automatically. <!-- code: src/owner.ts#createLoopLock src/owner.ts#isOwnerRunning src/owner.ts#readStateDir -->

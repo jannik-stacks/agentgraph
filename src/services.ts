@@ -19,6 +19,12 @@ import { parseGraphSettings, type Graph } from './folder.ts';
 import { readPlugins, type RunnerHost, type TrackerHost } from './plugin.ts';
 import { readOrUndefined } from './read.ts';
 import { plugins as builtins } from './plugins/index.ts';
+
+export { builtins };
+
+export const formatComment = (text: string) =>
+  builtins.flatMap(p => ('syntax' in p && p.syntax ? [p.syntax.format({ verb: 'answer', input: { text } })] : []))[0] ??
+  text;
 import { Runner, SandboxError } from './sandbox.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';

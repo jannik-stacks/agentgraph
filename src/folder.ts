@@ -11,7 +11,6 @@ import { formatRetiredAdvice, retiredWords } from './retired.ts';
 import { defaultPass, defaultReturns, whyPassUndecided } from './result.ts';
 import {
   CommandSettings,
-  commandVerbs,
   compileWorkflow,
   findTrustedLabel,
   formatIssues,
@@ -21,6 +20,7 @@ import {
   type Workflow,
 } from './workflow.ts';
 import { Agent, Check, CommandLimits, type Run } from './types.ts';
+import { isVerb } from './verbs.ts';
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
@@ -241,9 +241,11 @@ const compile = (
       if (step.conflict && !['back', 'ask'].includes(step.conflict) && !workflows[step.conflict]?.on.conflict)
         sayer(w.path)(`steps.${step.name}.conflict: back, ask or a workflow on conflict, not ${step.conflict}`);
     }
+  for (const w of Object.values(workflows))
+    if (isVerb(w.name)) sayer(w.path)(`${w.name} is the verb ${w.name}; rename the workflow`);
   for (const name of Object.keys(settings?.commands ?? {}))
-    if (!commandVerbs.includes(name) && !workflows[name]?.on.issue_comment)
-      sayer('settings.yaml')(`commands.${name}: no command or comment workflow is named ${name}`);
+    if (!isVerb(name) && !workflows[name]?.on.issue_comment)
+      sayer('settings.yaml')(`commands.${name}: no verb or comment workflow is named ${name}`);
   if (Object.keys(workflows).length === groups.workflows.length) {
     const steps = Object.values(workflows).flatMap(w => w.steps);
     const usedChecks = new Set([...steps, ...Object.values(workflows)].flatMap(s => s.checks));
@@ -278,7 +280,8 @@ const readDocText = (files: File[], name?: string) => files.find(f => getDocName
 export const loadGraph = (
   dir: string,
   harnesses: readonly HarnessCheck[],
-  harness?: string
+  harness?: string,
+  builtins: readonly unknown[] = []
 ): Effect.Effect<Graph, GraphError> =>
   Effect.gen(function* () {
     const entries = yield* Effect.tryPromise({
@@ -339,6 +342,7 @@ export const loadGraph = (
       ? yield* Effect.tryPromise({
           try: () =>
             readPlugins(dir, settings.plugins, {
+              builtins,
               isReserved: name =>
                 harnesses.some(
                   harness =>
@@ -434,7 +438,7 @@ export const parseIssueLimits = (
     if (value <= 0) return { why: `${label.name} is not a number above 0.` };
     if (value > max)
       return {
-        why: `${label.name} is over the max ${key} of ${max}. Use ${max} or less, or raise limits.max in settings.yaml and reply /agent.`,
+        why: `${label.name} is over the max ${key} of ${max}. Use ${max} or less, or raise limits.max in settings.yaml and answer the run.`,
       };
     return { value, label };
   };
