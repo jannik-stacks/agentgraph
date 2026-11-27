@@ -13,6 +13,7 @@ import { type JsonSchema, Redacted, Schema, SchemaRepresentation } from 'effect'
 import { isRecord, type JsonValue } from './meta.ts';
 import { Proposal } from './proposal.ts';
 import { parseJson } from './read.ts';
+import type { PageHost } from './page.ts';
 
 export const hookKinds = ['event', 'status', 'delivery', 'end', 'session'] as const;
 export const keyLocations = ['settings', 'workflow', 'step', 'agent', 'check'] as const;
@@ -40,6 +41,7 @@ export const PluginManifest = Schema.Struct({
   data: Schema.optionalKey(
     Schema.Struct({ schema: SchemaDocument, reads: Schema.optionalKey(Schema.Array(Schema.String)) })
   ),
+  page: Schema.optionalKey(Schema.Struct({ title: Schema.String, schema: SchemaDocument })),
 });
 export type PluginManifest = typeof PluginManifest.Type;
 
@@ -68,6 +70,9 @@ const Ask = Schema.Union([
     step: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readInstances') }),
+  Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readRuns') }),
+  Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readRun'), run: Schema.String }),
+  Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readEvents'), since: Schema.String }),
   Schema.Struct({
     ask: Schema.Int,
     op: Schema.Literal('deliver'),
@@ -88,7 +93,7 @@ export type ServiceLine = typeof ServiceLine.Encoded;
 
 export type ServedEntry = { manifest: unknown } & ({ spawn: URL; args?: JsonValue } | { url: string; secret?: string });
 type Service = { url: string; secret?: string };
-type CallContext = {
+type CallContext = Partial<PageHost> & {
   readonly settings: unknown;
   readonly env: Readonly<Record<string, Redacted.Redacted>>;
   readonly files: { readonly dir: string };
@@ -191,9 +196,12 @@ const openService = (entry: ServedEntry, context: CallContext) => {
 };
 
 const answer = async (ask: Ask, context: CallContext, issues: Set<number>) => {
-  const { tracker, readInstances, deliver, data, claim, readFile, write } = context;
+  const { tracker, readInstances, readRuns, readRun, readEvents, deliver, data, claim, readFile, write } = context;
   if (ask.op === 'searchIssues' && tracker) return tracker.searchIssues(ask.query, ask.options);
   if (ask.op === 'readInstances' && readInstances) return readInstances();
+  if (ask.op === 'readRuns' && readRuns) return readRuns();
+  if (ask.op === 'readRun' && readRun) return readRun(ask.run);
+  if (ask.op === 'readEvents' && readEvents) return readEvents(ask.since);
   if (ask.op === 'deliver' && deliver) return deliver(ask);
   if (ask.op === 'readClaim' && claim) return claim(ask.at, ask.name, ask.key, ask.step);
   if (ask.op === 'readData' && data) return data.read(ask.owner);

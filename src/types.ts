@@ -411,15 +411,7 @@ export type InstanceHost = {
     issue: (number: number) => Effect.Effect<Issue & { events: Event[] }, TrackerError>;
     readEvents: (cursor: string, columns?: readonly string[]) => Stream.Stream<Event, TrackerError>;
   };
-  readonly readRuns: () => {
-    readonly data: string;
-    readonly run: RunRecord;
-    readonly labels: Readonly<Record<string, string>>;
-    readonly latest: readonly CheckEntry[];
-  }[];
 };
-
-export type InstanceHosts = Readonly<Record<string, InstanceHost | { why: string }>>;
 
 export const formatReason = ({ reason, waiting }: Pick<Run, 'reason' | 'waiting'>) =>
   waiting && 'id' in waiting

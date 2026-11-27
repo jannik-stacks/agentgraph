@@ -29,22 +29,14 @@ const done = (instance: string) => ({ value: [listed(instance, { id: 'issue-1', 
 beforeAll(async () => {
   Object.assign(globalThis, {
     studioServed: [served('live', true), served('bench')],
-    studioPages: [
-      {
-        name: 'count',
-        title: 'Count',
-        href: '/plugins/count',
-        load: async () => ({ default: () => 'the count page' }),
-      },
-      ...['live', 'bench'].map(instance => ({
-        name: 'results',
-        title: 'Results',
-        href: '/results',
-        builtin: true,
-        instance,
-      })),
-    ],
-    location: { pathname: '/plugins/count', search: '', origin: 'http://127.0.0.1' },
+    studioPages: ['live', 'bench'].map(instance => ({
+      name: 'results',
+      title: 'Results',
+      view: 'results',
+      href: '/results',
+      instance,
+    })),
+    location: { pathname: '/runs', search: '', origin: 'http://127.0.0.1' },
     requestIdleCallback: () => 0,
   });
   const { createElement } = await studioDependency<{ createElement: CreateElement }>('react');
@@ -80,12 +72,12 @@ beforeAll(async () => {
   };
 });
 
-it('serves a studio page outside every instance, with the Runs of all instances and no instance tabs', () => {
+it('serves the Runs of all instances outside every instance, with no instance tabs', () => {
   expect({
     hrefs: hrefs(html),
     found: !html.includes('has no page') && !html.includes('serves no instance'),
     api: makeInstanceHref('/api/plugins/count/data'),
-  }).toEqual({ hrefs: ['/runs', '/runs', '/plugins/count'], found: true, api: '/api/plugins/count/data' });
+  }).toEqual({ hrefs: ['/runs', '/runs'], found: true, api: '/api/plugins/count/data' });
   expect(html).not.toContain('<select');
 });
 

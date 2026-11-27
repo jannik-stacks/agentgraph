@@ -8,80 +8,67 @@ import { expect, it, vi } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { createStudioServer, runStudioAction, startStudioServer, studioDir } from './studio.ts';
 import { writeIssueFile } from '../src/plugins/folder.ts';
-import { makeRun } from './kit.ts';
+import { makeRun, readManifest } from './kit.ts';
 
 const sdk = pathToFileURL(join(studioDir, '../src/plugin.ts')).href;
-const nullPage = 'export default () => null;';
 
-const writeConfig = (dir: string, plugins: Record<string, string>, page = nullPage) => {
+const writeConfig = (dir: string, plugins: Record<string, string>) => {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'Page.tsx'), page);
   const names = Object.keys(plugins);
-  names.forEach((name, i) =>
+  const manifests = names.map((name, i) => {
+    const module = join(dir, `p${i}.ts`);
     writeFileSync(
-      join(dir, `p${i}.ts`),
-      `import { makePlugin } from ${JSON.stringify(sdk)};
-import { Effect, Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+      module,
+      `import { makePlugin, PageData } from ${JSON.stringify(sdk)};
+import { Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
 export default makePlugin({ name: '${name}', ${plugins[name]} });
 `
-    )
-  );
+    );
+    return readManifest(pathToFileURL(module));
+  });
   writeFileSync(
     join(dir, 'agentgraph.config.ts'),
     `import config from ${JSON.stringify(join(studioDir, '../agentgraph.config.ts'))};
-${names.map((_, i) => `import p${i} from './p${i}.ts';`).join('\n')}
-export default { ...config, plugins: [...config.plugins, ${names.map((_, i) => `p${i}`).join(', ')}] };
+import { makeRemotePlugin } from ${JSON.stringify(sdk)};
+const served = ${JSON.stringify(manifests)}.map((manifest, i) =>
+  makeRemotePlugin({ manifest, spawn: new URL(\`./p\${i}.ts\`, import.meta.url) })
+);
+export default { ...config, plugins: [...config.plugins, ...served] };
 `
   );
   vi.stubEnv('AGENTGRAPH_CONFIG', join(dir, 'agentgraph.config.ts'));
 };
 
-it('encodes page data, hides reader failures and sends change topics per watch root', async () => {
+const page = (read: string) => `page: { title: 'Page', schema: PageData, read: ${read} }`;
+
+it('serves page data, hides reader failures and sends change topics per watch root', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agentgraph-pages-'));
-  const external = join(dir, 'external');
   const graph = join(dir, 'graph');
-  mkdirSync(external);
   mkdirSync(join(dir, 'data'));
   mkdirSync(graph);
-  writeFileSync(join(external, 'value'), '7');
-  writeFileSync(join(graph, 'settings.yaml'), `plugins: { count: { root: ${JSON.stringify(external)} } }\n`);
-  const member = (dataSchema: string, read: string, more = '') =>
-    `${more} studio: { title: 'page', page: new URL('./Page.tsx', import.meta.url), dataSchema: ${dataSchema}, read: ${read}, ${more ? 'watch: settings => [settings.root],' : ''} }`;
-  writeConfig(
-    join(dir, 'plugins'),
-    {
-      count: member(
-        'Schema.NumberFromString',
-        'settings => Effect.sync(() => Number(readFileSync(join(settings.root, "value"), "utf8")))',
-        'settingsSchema: Schema.Struct({ root: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))) }),'
-      ),
-      bad: member('Schema.String', '() => Effect.fail(new Error("private-token-and-host-path"))'),
-      invalid: member('Schema.String', '() => Effect.succeed({ private: "private-token-and-host-path" })'),
-      big: member('Schema.String', '() => Effect.succeed("x".repeat(16_777_217))'),
-    },
-    `import { usePluginData } from '@jannik-stacks/agi/studio';
-import { Schema } from 'effect';
-export default function Page() { const { value } = usePluginData('count', Schema.NumberFromString); return <p className="text-[27px]">{value}</p>; }`
-  );
+  writeFileSync(join(graph, 'settings.yaml'), 'plugins: { count: { label: runs } }\n');
+  writeConfig(join(dir, 'plugins'), {
+    count: `settingsSchema: Schema.Struct({ label: Schema.String }),
+${page("async ({ settings, readRuns }) => ({ views: [{ view: 'text', text: `${settings.label} ${(await readRuns()).length}` }] })")}`,
+    bad: page('async () => { throw new Error("private-token-and-host-path"); }'),
+    invalid: page('async () => ({ private: "private-token-and-host-path" })'),
+    big: page('async () => ({ views: [{ view: "text", text: "x".repeat(16_777_217) }] })'),
+  });
   vi.stubEnv('VITE_PRIVATE_CANARY', 'FAKE-private-plugin-value');
   vi.stubEnv('AGI_STUDIO_DIR', graph);
   vi.stubEnv('AGI_STUDIO_DATA', join(dir, 'data'));
   const { server, base } = await startStudioServer();
   try {
-    expect(await (await fetch(`${base}/api/plugins/count/data`)).json()).toBe('7');
+    expect(await (await fetch(`${base}/api/plugins/count/data`)).json()).toEqual({
+      views: [{ view: 'text', text: 'runs 0' }],
+    });
     expect(await (await fetch(`${base}/src/runs/RunsPage.tsx`)).text()).not.toContain('FAKE-private-plugin-value');
     const snapshot = await (await fetch(`${base}/api/plugins/results/data`)).json();
     expect(snapshot.kind).toBe('ready');
-    expect(JSON.stringify(snapshot)).not.toContain(external);
     const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
-    expect(manifest).toContain('/@id/__x00__virtual:agentgraph-page/count');
-    expect(manifest).toContain('href:"/results"');
-    expect(manifest).not.toContain(external);
-    expect(manifest).not.toContain(graph);
-    expect((await fetch(`${base}/@fs${realpathSync(join(dir, 'plugins/Page.tsx'))}`)).status).toBe(200);
-    expect(await (await fetch(`${base}/src/styles.css`)).text()).toMatch(/font-size:\s*27px/);
+    expect(manifest).toContain('{"name":"count","title":"Page","view":"data","href":"/plugins/count","instance":""}');
+    expect(manifest).toContain('"href":"/results"');
+    expect(manifest).not.toContain(dir);
     const errors = await Promise.all(
       ['bad', 'invalid', 'big'].map(async name => {
         const response = await fetch(`${base}/api/plugins/${name}/data`);
@@ -93,20 +80,22 @@ export default function Page() { const { value } = usePluginData('count', Schema
     );
     expect((await fetch(`${base}/api/plugins/missing/data`)).status).toBe(404);
     expect((await fetch(`${base}/api/plugins/count/data`, { method: 'POST' })).status).toBe(405);
-    await vi.waitFor(() => expect(server.watcher.getWatched()).toHaveProperty(realpathSync(external)), {
+    await vi.waitFor(() => expect(server.watcher.getWatched()).toHaveProperty(realpathSync(join(dir, 'data'))), {
       timeout: 2000,
     });
     const listeners = server.watcher.listenerCount('all');
     const sent = vi.spyOn(server.ws, 'send');
-    writeFileSync(join(external, 'value'), '8');
-    await vi.waitFor(() => expect(sent).toHaveBeenCalledOnce());
+    mkdirSync(join(dir, 'data', 'r1'));
+    writeFileSync(join(dir, 'data', 'r1', 'run.json'), JSON.stringify(makeRun({ id: 'r1', started: 'now' })));
+    await vi.waitFor(() => expect(sent).toHaveBeenCalled());
     expect(sent.mock.calls[0]![0]).toBe('agi:changed');
-    expect((sent.mock.calls[0]![1] as { topics: string[] }).topics.toSorted()).toEqual(['count']);
-    writeFileSync(join(dir, 'data', 'new'), '');
-    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(2));
-    expect((sent.mock.calls[1]![1] as { topics: string[] }).topics.toSorted()).toEqual(['data', 'results']);
+    expect((sent.mock.calls[0]![1] as { topics: string[] }).topics).toEqual(
+      expect.arrayContaining(['count', 'data', 'results'])
+    );
     expect(server.watcher.listenerCount('all')).toBe(listeners);
-    expect(await (await fetch(`${base}/api/plugins/count/data`)).json()).toBe('8');
+    expect(await (await fetch(`${base}/api/plugins/count/data`)).json()).toEqual({
+      views: [{ view: 'text', text: 'runs 1' }],
+    });
   } finally {
     await server.close();
     vi.unstubAllEnvs();
@@ -148,9 +137,8 @@ it.each([undefined, 'invalid'])('keeps Results available without a valid graph: 
     expect(text).not.toContain(dir);
     expect(text).not.toContain('FAKE-private-results-value');
     const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
-    expect(manifest).toContain('href:"/results"');
+    expect(manifest).toContain('"href":"/results"');
     expect(manifest).not.toContain(dir);
-    expect((await fetch(`${base}/@id/__x00__virtual:agentgraph-page/results`)).status).toBe(200);
   } finally {
     await server.close();
     vi.unstubAllEnvs();
@@ -232,9 +220,7 @@ it('refuses a graph plugin named after the built-in results page', async () => {
   const name = 'results';
   const dir = mkdtempSync(join(tmpdir(), 'agentgraph-builtin-name-'));
   writeFileSync(join(dir, 'settings.yaml'), 'plugins: {}\n');
-  writeConfig(join(dir, '..', `${dir.split('/').at(-1)}-config`), {
-    [name]: `studio: { title: 'Mine', page: new URL('./Page.tsx', import.meta.url), dataSchema: Schema.String, read: () => Effect.succeed('') }`,
-  });
+  writeConfig(join(dir, '..', `${dir.split('/').at(-1)}-config`), { [name]: page('async () => ({ views: [] })') });
   vi.stubEnv('AGI_STUDIO_DIR', dir);
   vi.stubEnv('AGI_STUDIO_DATA', join(dir, 'data'));
   try {
@@ -251,13 +237,15 @@ it.each(['team-dashboard', 'snake_case', 'a1-b_2'])('serves the data route of pl
   mkdirSync(dir);
   writeFileSync(join(dir, 'settings.yaml'), 'plugins: {}\n');
   writeConfig(join(root, 'plugins'), {
-    [name]: `studio: { title: 'Mine', page: new URL('./Page.tsx', import.meta.url), dataSchema: Schema.String, read: () => Effect.succeed('${name}') }`,
+    [name]: page(`async () => ({ views: [{ view: 'text', text: '${name}' }] })`),
   });
   vi.stubEnv('AGI_STUDIO_DIR', dir);
   vi.stubEnv('AGI_STUDIO_DATA', join(root, 'data'));
   const { server, base } = await startStudioServer();
   try {
-    expect(await (await fetch(`${base}/api/plugins/${name}/data`)).json()).toBe(name);
+    expect(await (await fetch(`${base}/api/plugins/${name}/data`)).json()).toEqual({
+      views: [{ view: 'text', text: name }],
+    });
   } finally {
     await server.close();
     vi.unstubAllEnvs();
@@ -323,50 +311,32 @@ it('runs instance actions through the RPC client and refuses foreign requests', 
   }
 });
 
-it('reads ?data= only inside the stores a studio page watches, and reloads with the graph settings', async () => {
+it('reads ?data= only inside the stores a studio page watches', async () => {
   const root = mkdtempSync(join(tmpdir(), 'agentgraph-studio-folder-'));
-  const [graph, own, shared, moved] = ['graph', 'own', 'shared', 'moved'].map(name => join(root, name));
-  for (const store of [own!, shared!, moved!]) {
-    mkdirSync(join(store, 'r1'), { recursive: true });
+  const [graph, own, shared] = ['graph', 'own', 'shared'].map(name => join(root, name));
+  for (const store of [own!, shared!]) {
+    mkdirSync(join(store, 'data', 'r1'), { recursive: true });
     writeFileSync(
-      join(store, 'r1/run.json'),
+      join(store, 'data', 'r1/run.json'),
       JSON.stringify(makeRun({ id: 'r1', workflow: 'w', status: 'done', started: 'now' }))
     );
   }
   mkdirSync(graph!);
-  const settle = (store: string) =>
-    writeFileSync(join(graph!, 'settings.yaml'), `plugins: { shared: { root: ${JSON.stringify(store)} } }\n`);
-  settle(shared!);
-  writeConfig(join(root, 'plugins'), {
-    shared: `settingsSchema: Schema.Struct({ root: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(''))) }),
-studio: { title: 'shared', page: new URL('./Page.tsx', import.meta.url), dataSchema: Schema.String,
-read: settings => Effect.succeed(settings.root.split('/').at(-1)), watch: settings => [settings.root] }`,
-  });
+  writeFileSync(join(graph!, 'settings.yaml'), 'plugins: {}\n');
+  vi.stubEnv('AGI_STUDIO_BENCH_SETS', shared!);
   vi.stubEnv('AGI_STUDIO_DIR', graph);
   vi.stubEnv('AGI_STUDIO_DATA', join(root, 'data'));
   const { server, base } = await startStudioServer();
-  const read = async (path: string) => {
-    const response = await fetch(`${base}${path}`);
-    return [response.status, await response.json()];
-  };
   const listed = (store: string) =>
     runStudioAction(`${base}/api/actions?data=${encodeURIComponent(store)}`, actions => actions.runs()).then(
       runs => [200, runs],
       () => [400]
     );
   try {
-    const before = [await read('/api/plugins/shared/data'), await listed(shared!), await listed(own!)];
-    const sent = vi.spyOn(server.ws, 'send');
-    await vi.waitFor(() => expect(server.watcher.getWatched()).toHaveProperty(realpathSync(graph!)), {
-      timeout: 2000,
-    });
-    settle(moved!);
-    await vi.waitFor(() => expect(sent).toHaveBeenCalledWith({ type: 'full-reload' }));
-    const after = [await read('/api/plugins/shared/data'), (await listed(moved!))[0], (await listed(shared!))[0]];
-    expect({ before, after }).toEqual({
-      before: [[200, 'shared'], [200, [expect.objectContaining({ data: shared })]], [400]],
-      after: [[200, 'moved'], 200, 400],
-    });
+    expect([await listed(join(shared!, 'data')), await listed(join(own!, 'data'))]).toEqual([
+      [200, [expect.objectContaining({ data: join(shared!, 'data') })]],
+      [400],
+    ]);
   } finally {
     await server.close();
     vi.unstubAllEnvs();

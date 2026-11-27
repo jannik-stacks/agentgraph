@@ -70,14 +70,12 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
     issues: read.issues.map(i => i.title),
     labels: read.labels,
     shown: read.shown.issues.map(i => i.events?.map(e => e.comment?.body)),
-    runs: host.readRuns().map(run => run.labels),
     comments: events.flatMap(event => (event.comment ? [event.comment.body] : [])),
   }).toEqual({
     records: ['r1'],
     issues: ['Trend'],
     labels: { arm: 'base' },
     shown: [['/agent go on']],
-    runs: [{ arm: 'base' }],
     comments: ['/agent go on'],
   });
 });

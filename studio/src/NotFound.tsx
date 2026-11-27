@@ -1,15 +1,14 @@
 import { atom, useAtomValue } from 'jotai';
 import { type ReactNode, useMemo } from 'react';
 import { pages } from 'virtual:agentgraph-pages';
-import { instances, locationAtom, makeInstanceHref, runAtom, shown, studioPages } from './state.ts';
+import { instances, locationAtom, makeInstanceHref, runAtom, shown } from './state.ts';
 
 const official = new Set(['graph', 'runs', 'docs']);
 
 const isServed = (path: string, instance: string | undefined, data = false) => {
   const [route, id] = path.split('/').filter(Boolean);
   const href = route === 'plugins' ? `/plugins/${id}` : `/${route}`;
-  if (instance === undefined && instances.length)
-    return (route === 'runs' && (!id || data)) || studioPages.some(page => page.href === href);
+  if (instance === undefined && instances.length) return route === 'runs' && (!id || data);
   return official.has(route ?? '') || pages.some(page => page.instance === (instance ?? '') && page.href === href);
 };
 

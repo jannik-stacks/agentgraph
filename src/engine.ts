@@ -1,31 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type { Instance } from './settings.ts';
 import type { Syntax } from './plugin.ts';
-import { readDirOrEmpty } from './read.ts';
 import { Effect, Layer, Schedule, Stream } from 'effect';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
-import { readRunLabels, writeStoredRunLabels } from './labels.ts';
+import { writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
-import { fileStore, getRecordPath, pruneLogs, readChecksSync, readRunSync, Store } from './store.ts';
+import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
 import { Tracker, type TrackerSetup, writeProposal } from './tracker.ts';
-import { findCheckVerdicts, findLatestChecks } from './trace.ts';
+import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
-
-export const readStoredRuns = ({
-  data,
-  checks = {},
-}: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] }): ReturnType<InstanceHost['readRuns']> => {
-  const versions = Object.fromEntries(Object.entries(checks).map(([check, c]) => [check, c.version]));
-  return readDirOrEmpty(data).flatMap(id => {
-    const run = readRunSync(data, id);
-    if (!run) return [];
-    return [
-      { data, run, labels: readRunLabels(data, id), latest: findLatestChecks(readChecksSync(data, id), versions) },
-    ];
-  });
-};
 
 export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, data: string, runs: readonly Run[]) =>
   Effect.map(
@@ -56,13 +41,6 @@ export const makeInstanceHost = (
     issue: n => provided(Effect.flatMap(Tracker, t => t.issue(n))),
     readEvents: (cursor, columns) =>
       service ? Stream.unwrap(Effect.map(service, t => t.readEvents(cursor, columns))) : Stream.fail(missing),
-  };
-  const host: InstanceHost = {
-    data,
-    ...(config.checks && { checks: config.checks }),
-    store,
-    tracker: reads,
-    readRuns: () => readStoredRuns(config),
   };
   const fail = (e: unknown) => ActionError.make({ message: e instanceof Error ? e.message : String(e) });
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });
@@ -124,7 +102,7 @@ export const makeInstanceHost = (
     prune: ({ apply }) => attempt(() => pruneLogs(data, apply)),
     close: ({ issue }) => own(tracker?.close && (i => tracker.close!(i, issue))),
   });
-  return { ...host, actions };
+  return { data, ...(config.checks && { checks: config.checks }), store, tracker: reads, actions };
 };
 
 const userHeader = 'x-agentgraph-user';

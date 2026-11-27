@@ -3,11 +3,8 @@ import { Effect } from 'effect';
 import { runActions } from '../../src/actions.ts';
 import { getRunLineCount, makeDataHref, mergeLines, type OpenedRun } from './runs/trace.ts';
 import { served } from 'virtual:served';
-import { pages } from 'virtual:agentgraph-pages';
 
 export const instances = served.filter(one => one.name);
-
-export const studioPages = pages.filter(page => page.instance === undefined);
 
 export const shown = instances.length ? instances.find(one => one.name === location.pathname.split('/')[1]) : served[0];
 
@@ -151,11 +148,7 @@ const openOnce = <T>(
   follows = ['data']
 ) => {
   const full = JSON.stringify([instance ?? '', makeDataHref(key, data)]);
-  if (!opened.has(full))
-    opened.set(
-      full,
-      makeLiveJsonAtom<T>(load, data ? studioPages.map(page => page.name) : follows, undefined, instance)
-    );
+  if (!opened.has(full)) opened.set(full, makeLiveJsonAtom<T>(load, data ? [] : follows, undefined, instance));
   return opened.get(full) as ReturnType<typeof makeLiveJsonAtom<T>>;
 };
 

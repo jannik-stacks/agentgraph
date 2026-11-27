@@ -1,20 +1,10 @@
 import { useAtom } from 'jotai';
 import { Schema } from 'effect';
 import { type ReactNode, useMemo } from 'react';
-import {
-  Button,
-  cx,
-  Disclosure,
-  Live,
-  MultiSelect,
-  Muted,
-  queryParam,
-  ResultTable,
-  Select,
-  Tooltip,
-  usePluginData,
-  useScrollFade,
-} from '@jannik-stacks/agi/studio';
+import { Button, cx, Disclosure, Live, MultiSelect, Muted, Select, Tooltip, useScrollFade } from '../ui.tsx';
+import { queryParam } from '../state.ts';
+import { usePluginData } from '../plugins.ts';
+import { ResultTable } from '../results/ResultTable.tsx';
 import { getMean } from '../../../src/stats.ts';
 import { BenchData, type BenchRow as Row } from './data.ts';
 import {

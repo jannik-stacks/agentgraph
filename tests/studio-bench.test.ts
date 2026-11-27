@@ -2,10 +2,10 @@ import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:
 import { Effect } from 'effect';
 import { makeInstanceHost, runLocalActions } from '../src/engine.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { makeStudioPagesPlugin } from '../studio/plugins.ts';
-import type { BenchData, BenchRow } from '../examples/plugins/bench/data.ts';
+import type { BenchData, BenchRow } from '../studio/src/bench/data.ts';
 import { getQuantile } from '../src/stats.ts';
 import { createStudioServer, runStudioAction, startStudioServer, studioDependency } from './studio.ts';
 import { makeRun, tmp } from './kit.ts';
@@ -32,14 +32,7 @@ const serveBench = (out: string, sets: string[]) => {
   const graph = join(out, 'graph');
   mkdirSync(graph, { recursive: true });
   writeFileSync(join(graph, 'settings.yaml'), 'plugins: {}\n');
-  writeFileSync(
-    join(out, 'agentgraph.config.ts'),
-    `import config from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
-import { bench } from ${JSON.stringify(join(import.meta.dirname, '../examples/plugins/bench/bench.ts'))};
-export default { ...config, plugins: [...config.plugins, bench({ sets: ${JSON.stringify(sets)} })] };
-`
-  );
-  vi.stubEnv('AGENTGRAPH_CONFIG', join(out, 'agentgraph.config.ts'));
+  vi.stubEnv('AGI_STUDIO_BENCH_SETS', sets.join(delimiter));
   vi.stubEnv('AGI_STUDIO_DIR', graph);
   vi.stubEnv('AGI_STUDIO_DATA', join(out, 'served'));
 };
@@ -408,7 +401,7 @@ describe('bench spread', () => {
     const server = await createStudioServer();
     vi.stubGlobal('location', new URL('http://studio/bench'));
     const { Forest } = await (server.ssrLoadModule as (id: string) => Promise<{ Forest: unknown }>)(
-      join(import.meta.dirname, '../examples/plugins/bench/Forest.tsx')
+      join(import.meta.dirname, '../studio/src/bench/Forest.tsx')
     );
     const rows = ['floor', 'v2'].map(arm =>
       row({ hidden: 1, labels: { ...row({}).labels, arm }, data: `/b/a/${arm}/data`, run: `run-${arm}` })

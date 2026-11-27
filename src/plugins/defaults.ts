@@ -22,7 +22,11 @@ export const reviewTriggers = {
   approved: {
     settingsSchema: Move,
     move: (m, move) =>
-      m.kind === 'approved' ? (move ?? 'pass') : m.label === 'approved' && m.kind === 'label' && !move ? 'pass' : undefined,
+      m.kind === 'approved'
+        ? (move ?? 'pass')
+        : m.label === 'approved' && m.kind === 'label' && !move
+          ? 'pass'
+          : undefined,
   } satisfies Trigger<Move>,
   changes_requested: moveOn('changes_requested', 'back'),
   merged: moveOn('merged', 'pass'),

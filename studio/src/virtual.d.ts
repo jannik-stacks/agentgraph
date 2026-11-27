@@ -16,9 +16,8 @@ declare module 'virtual:agentgraph-pages' {
   export const pages: {
     name: string;
     title: string;
+    view: 'results' | 'bench' | 'data';
     href: string;
-    builtin: boolean;
-    instance?: string;
-    load: () => Promise<{ default: import('react').ComponentType }>;
+    instance: string;
   }[];
 }

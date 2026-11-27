@@ -33,7 +33,9 @@ const findRequest = (body: string) => {
 export const comments = () =>
   makePlugin({
     name: 'comments',
-    triggers: { issue_comment: { settingsSchema: IssueTrigger }, comment: {
+    triggers: {
+      issue_comment: { settingsSchema: IssueTrigger },
+      comment: {
         settingsSchema: Move,
         move: (m, move) => (m.kind === 'comment' ? (move ?? (m.call && 'answer')) : undefined),
       },

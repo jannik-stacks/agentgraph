@@ -6,7 +6,7 @@ import { readTotal } from '../src/run/totals.ts';
 import { makeNextValue, spendMeasures } from '../src/result.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { readRunSpend } from '../src/run/events.ts';
-import { fileStore } from '../src/store.ts';
+import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import type { SessionEvent } from '../src/types.ts';
 import { fakeDocker, makeTestHook, reply, start, withLimits } from './fixtures.ts';
@@ -15,7 +15,6 @@ import { readPlugins } from '../src/plugin.ts';
 import { readInbox } from '../src/run/inbox.ts';
 import { scanInbox } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
-import { Store } from '../src/store.ts';
 import { issuePath, serveModule, writeIssueAt } from './kit.ts';
 
 const usage = (usd: number): SessionEvent => ({ type: 'usage', input: 1, output: 1, usd });

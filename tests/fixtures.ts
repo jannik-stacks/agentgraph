@@ -159,7 +159,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     keys: [],
     registry: {
       tools: {},
-      pages: [],
+      pages: {},
       hooks,
       keys: claimKey('limits', limits().manifest.key!),
       data: { folder: folder().data!, github: github().data! },

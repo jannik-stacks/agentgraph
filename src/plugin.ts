@@ -1,21 +1,20 @@
 import { readFileUnder, writeFileUnder } from './read.ts';
 import { readFileSync } from 'node:fs';
-import { lstat, realpath } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
 import { registerHooks } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tool as aiTool, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
-import { Config, type Effect, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
+import { Config, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
 import { type KeyClaim, type KeyLocation, makeKeyClaims } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { readPricesPath, type TokenCounts } from './prices.ts';
 import type { Proposal } from './proposal.ts';
 import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
-import type { InstanceHosts, Run, Trace } from './types.ts';
+import type { Run, Trace } from './types.ts';
 import { Watch } from './result.ts';
+import type { PageHost } from './page.ts';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -117,7 +116,7 @@ export type WatchContext<S = undefined> = PluginContext<S> & {
   }) => Promise<{ added: number; dropped: number } | { why: string }>;
 };
 export type WatchMember<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
-export type { InstanceHost, InstanceHosts } from './types.ts';
+export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
 
 export type TrackerHost = { repo: string; studio: string; dir?: string };
@@ -260,25 +259,13 @@ type PluginHooks<S, K> = {
   session?: SessionHook<S, K>;
 };
 
-const members = [
-  'studio',
-  'tracker',
-  'runner',
-  'auth',
-  'syntax',
-  'triggers',
-  'watch',
-  'key',
-  'claims',
-  'data',
-] as const;
+const members = ['tracker', 'runner', 'auth', 'syntax', 'triggers', 'watch', 'key', 'claims', 'data'] as const;
 
 export const makePlugin = <
   S = undefined,
   D = unknown,
   I = D,
   T = unknown,
-  H = InstanceHosts,
   L extends Layer.Layer<never, unknown> = Layer.Layer<never, unknown>,
   W extends Record<string, unknown> = Record<string, unknown>,
   K = undefined,
@@ -294,11 +281,7 @@ export const makePlugin = <
     syntax?: Syntax;
     runner?: RunnerMember<S, L>;
     auth?: AuthMember<S>;
-    studio?: Omit<typeof StudioPage.Type, 'dataSchema' | 'read' | 'watch'> & {
-      dataSchema: Schema.Codec<D, I>;
-      read: (settings: S, hosts: H) => Effect.Effect<D, unknown>;
-      watch?: (settings: S, hosts: H) => readonly string[];
-    };
+    page?: { title: string; schema: Schema.Codec<D, I>; read: (context: PluginContext<S> & PageHost) => Promise<D> };
     tools?: Record<string, Tool<Parameters<NonNullable<Tool['execute']>>[0], unknown, ToolContext<S, K>>>;
     on?: PluginHooks<S, K>;
     triggers?: { [K in keyof W]: Trigger<W[K]> };
@@ -325,14 +308,6 @@ export const makeRemotePlugin = (entry: ServedEntry) => {
 const Fn = <F>() => Schema.declare((value): value is F => typeof value === 'function');
 const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> => Schema.isSchema(value));
 
-const StudioPage = Schema.Struct({
-  title: Schema.Trimmed.check(Schema.isNonEmpty()),
-  page: Schema.URL.check(Schema.makeFilter(url => url.protocol === 'file:' && url.pathname.endsWith('.tsx'))),
-  dataSchema: Codec,
-  read: Fn<(settings: unknown, hosts: unknown) => Effect.Effect<unknown, unknown>>(),
-  watch: Schema.optional(Fn<(settings: unknown, hosts: unknown) => readonly string[]>()),
-});
-
 const PluginFile = Schema.Struct({
   name: Schema.String.check(
     Schema.isPattern(ownerPattern),
@@ -346,7 +321,6 @@ const PluginFile = Schema.Struct({
       reads: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(ownerPattern)))),
     })
   ),
-  studio: Schema.optional(StudioPage),
   tracker: Schema.optional(Fn<TrackerMember<unknown>>()),
   env: Schema.optional(Schema.Array(Schema.String)),
   syntax: Schema.optional(
@@ -408,15 +382,11 @@ export const readPlugins = async (
   const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
   const auths: Record<string, (host: PluginHost) => ReturnType<AuthMember<unknown>>> = {};
   const env: Record<string, readonly string[]> = {};
-  const pages: (Pick<typeof StudioPage.Type, 'title' | 'page' | 'dataSchema'> & {
-    name: string;
-    read: (hosts: InstanceHosts) => ReturnType<(typeof StudioPage.Type)['read']>;
-    watch: (hosts: InstanceHosts) => readonly string[];
-  })[] = [];
+  const pages: Record<string, { title: string; read: (host: PluginHost & PageHost) => Promise<unknown> }> = {};
   const plugins = list.map((definition, i) => {
-    if (isRecord(definition) && ('tools' in definition || 'on' in definition))
+    if (isRecord(definition) && ['tools', 'on', 'page'].some(member => member in definition && !('call' in definition)))
       throw new Error(
-        `plugin ${String(definition.name)}: tools and hooks run in a plugin service; list it with makeRemotePlugin`
+        `plugin ${String(definition.name)}: tools, hooks and pages run in a plugin service; list it with makeRemotePlugin`
       );
     const decoded = Schema.decodeUnknownResult(PluginFile, { onExcessProperty: 'error' })(definition);
     if (Result.isFailure(decoded)) throw new Error(`plugins[${i}]: ${decoded.failure.message}`);
@@ -469,25 +439,12 @@ export const readPlugins = async (
           ])
         ),
       });
-    if (plugin.studio) {
-      const { title, dataSchema, page, read, watch } = plugin.studio;
-      const actual = await realpath(fileURLToPath(page));
-      if (extname(actual) !== '.tsx' || !(await lstat(actual)).isFile())
-        throw new Error(`plugin ${name}: studio page needs a TSX file`);
-      pages.push({
-        name,
-        title,
-        dataSchema,
-        page: pathToFileURL(actual),
-        read: hosts => read(decoded, hosts),
-        watch: hosts => {
-          const roots = watch?.(decoded, hosts) ?? [];
-          if (!Array.isArray(roots) || !roots.every(root => typeof root === 'string'))
-            throw new Error(`plugin ${name}: studio watch needs paths`);
-          return roots;
-        },
-      });
-    }
+    if (call && manifest?.page)
+      pages[name] = {
+        title: manifest.page.title,
+        read: ({ readRuns, readRun, readEvents, ...h }) =>
+          call('page', { ...context(h), readRuns, readRun, readEvents, repo: '' }, { input: {} }),
+      };
     for (const [tool, { description, inputSchema }] of Object.entries(manifest?.tools ?? {})) {
       if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(tool)) throw new Error(`plugin ${name}: invalid tool name ${tool}`);
       if (isReserved(tool)) throw new Error(`plugin ${name}: tool ${tool} is a harness built-in`);

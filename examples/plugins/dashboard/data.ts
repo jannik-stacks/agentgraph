@@ -1,4 +1,4 @@
-import { Effect, Schema, Struct } from 'effect';
+import { Schema } from 'effect';
 
 export const sources = {
   runs: { series: ['running', 'waiting', 'done', 'stopped'], note: 'Current state by start day' },
@@ -13,42 +13,37 @@ export const sources = {
   waiting: { series: ['minutes'], note: 'Time runs waited for a person, by run start day' },
 } as const;
 
-const DashboardWidget = Schema.Struct({
+export const tones = {
+  waiting: 'amber',
+  done: 'emerald',
+  stopped: 'zinc',
+  pass: 'emerald',
+  fail: 'rose',
+  output: 'violet',
+  closed: 'zinc',
+  merged: 'violet',
+} as const;
+
+const widget = {
   title: Schema.String.check(Schema.isNonEmpty()),
   type: Schema.Literals(['counter', 'line', 'bar', 'table']),
-  source: Schema.Literals(Object.keys(sources) as (keyof typeof sources)[]),
   days: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 90 })),
-  workflow: Schema.optionalKey(Schema.String),
-  step: Schema.optionalKey(Schema.String),
-});
+};
+
+const stored = Object.keys(sources).filter(source => source !== 'issues') as Exclude<keyof typeof sources, 'issues'>[];
 
 export const DashboardSettings = Schema.Struct({
-  widgets: Schema.Array(
-    DashboardWidget.check(
-      Schema.makeFilter(widget => widget.source !== 'issues' || (!widget.workflow && !widget.step), {
-        message: 'issues widgets take no workflow or step',
-      })
-    )
-  )
-    .check(Schema.isMaxLength(24))
-    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-});
-
-export const DashboardSnapshot = Schema.Struct({
-  at: Schema.String,
-  widgets: Schema.Array(
-    Schema.Struct({
-      ...Struct.pick(DashboardWidget.fields, ['title', 'type', 'source']),
-      rows: Schema.Array(Schema.Struct({ day: Schema.String, series: Schema.String, value: Schema.Finite })),
-      skipped: Schema.Int,
-      why: Schema.String,
-    })
+  widgets: Schema.optionalKey(
+    Schema.Array(
+      Schema.Union([
+        Schema.Struct({ ...widget, source: Schema.Literal('issues') }),
+        Schema.Struct({
+          ...widget,
+          source: Schema.Literals(stored),
+          workflow: Schema.optionalKey(Schema.String),
+          step: Schema.optionalKey(Schema.String),
+        }),
+      ])
+    ).check(Schema.isMaxLength(24))
   ),
 });
-
-export const DashboardData = Schema.Array(
-  Schema.Union([
-    Schema.Struct({ instance: Schema.String, ...DashboardSnapshot.fields }),
-    Schema.Struct({ instance: Schema.String, why: Schema.String }),
-  ])
-);

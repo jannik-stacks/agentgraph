@@ -33,7 +33,7 @@ See [Local](docs/local.md) for source installation and `agi studio` requirements
 
 ## Examples
 
-[Starter](examples/starter), [sandbox](examples/sandbox), [agentgraph](examples/agentgraph), [Bench graph](examples/bench), [dashboard](examples/dashboard) and [Bench plugin](examples/plugins/bench).
+[Starter](examples/starter), [sandbox](examples/sandbox), [agentgraph](examples/agentgraph), [Bench graph](examples/bench) and [dashboard](examples/dashboard).
 
 Tune is an experimental clone-only tool for proposing graph changes through Bench, with little test coverage and unstable commands and files. Submit a candidate with `node bin/tune.ts propose <tune dir> --from <graph dir> --why <text>`.
 

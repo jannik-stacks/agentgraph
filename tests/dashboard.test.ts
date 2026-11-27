@@ -1,19 +1,19 @@
 import { appendFileSync, cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect, Schema, Stream } from 'effect';
+import { Schema } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startStudioServer } from './studio.ts';
 import { seeded } from './fixtures.ts';
 import { removeAfter } from './world.ts';
 import { ensureInstance } from '../src/instance.ts';
 import { makeInstanceHost } from '../src/engine.ts';
-import { readPlugins } from '../src/plugin.ts';
+import { PageData, readPlugins } from '../src/plugin.ts';
 import { findIssueDir, folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
-import { dashboard } from '../examples/plugins/dashboard/dashboard.ts';
-import { DashboardSettings, DashboardData, DashboardSnapshot } from '../examples/plugins/dashboard/data.ts';
+import { DashboardSettings } from '../examples/plugins/dashboard/data.ts';
 import { readDashboard } from '../examples/plugins/dashboard/read.ts';
-import { makeRun } from './kit.ts';
+import { makePageHost } from '../studio/plugins.ts';
+import { makeRun, serveModule } from './kit.ts';
 import type { RunRecord } from '../src/types.ts';
 
 const folders: string[] = [];
@@ -26,11 +26,15 @@ afterEach(() => folders.splice(0).forEach(dir => rmSync(dir, { recursive: true, 
 
 const now = new Date('2026-11-09T12:00:00Z');
 const examplesConfig = join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts');
+const dashboardModule = new URL('../examples/plugins/dashboard/dashboard.ts', import.meta.url);
 
-const readFirstWidgetRows = (sections: typeof DashboardData.Type) =>
-  sections.map(section =>
-    'why' in section ? section.why : section.widgets[0]!.rows.filter(row => row.value).map(row => row.series)
-  );
+const readWidgets = (data: PageData) => data.views.flatMap(view => (view.view === 'days' ? [view] : []));
+const readFirstWidgetRows = (data: PageData) =>
+  readWidgets(data)[0]!
+    .rows.filter(row => row.value)
+    .map(row => row.series);
+const read = (settings: typeof DashboardSettings.Type, host: Parameters<typeof makePageHost>[0]) =>
+  readDashboard(settings, makePageHost(host), now);
 const makeSettings = () =>
   Schema.decodeUnknownSync(DashboardSettings)({
     widgets: [
@@ -131,23 +135,22 @@ it('aggregates current run cohorts and dated events, with missing cost counted',
     { kind: 'label', at: '2026-11-09T10:00:00Z' },
     { kind: 'comment', at: '2026-11-01T10:00:00Z' },
   ]);
-  const snapshot = await Effect.runPromise(readDashboard(makeSettings(), makeInstanceHost({ data }, tracker), now));
-  expect(Schema.is(DashboardSnapshot)(snapshot)).toBe(true);
+  const snapshot = await read(makeSettings(), makeInstanceHost({ data }, tracker));
+  expect(Schema.is(PageData)(snapshot)).toBe(true);
   expect(
-    snapshot.widgets.map(widget => ({
-      source: widget.source,
+    readWidgets(snapshot).map(widget => ({
+      total: widget.total,
       sum: widget.rows.reduce((sum, row) => sum + row.value, 0),
       skipped: widget.skipped,
-      why: widget.why,
     }))
   ).toEqual([
-    { source: 'runs', sum: 0, skipped: 0, why: '' },
-    { source: 'checks', sum: 2, skipped: 0, why: '' },
-    { source: 'tokens', sum: 42, skipped: 0, why: '' },
-    { source: 'cost', sum: 0.25, skipped: 1, why: 'Usage events without a reported USD cost' },
-    { source: 'issues', sum: 2, skipped: 0, why: '' },
+    { total: 'runs', sum: 0, skipped: undefined },
+    { total: 'checks', sum: 2, skipped: undefined },
+    { total: 'tokens', sum: 42, skipped: undefined },
+    { total: 'cost', sum: 0.25, skipped: { count: 1, why: 'Usage events without a reported USD cost' } },
+    { total: 'issues', sum: 2, skipped: undefined },
   ]);
-  expect(snapshot.widgets[1]!.rows.filter(row => row.value)).toEqual([
+  expect(readWidgets(snapshot)[1]!.rows.filter(row => row.value)).toEqual([
     { day: '2026-11-08', series: 'fail', value: 1 },
     { day: '2026-11-09', series: 'pass', value: 1 },
   ]);
@@ -157,22 +160,20 @@ it('aggregates current run cohorts and dated events, with missing cost counted',
 it('reads the tracker once per window while its last read is fresh', async () => {
   const host = makeInstanceHost({ data: makeData() });
   const cursors: string[] = [];
-  const tracker = { ...host.tracker, readEvents: (cursor: string) => (cursors.push(cursor), Stream.empty) };
-  const read = () => Effect.runPromise(readDashboard(makeSettings(), { store: host.store, tracker }, now));
-  await read();
-  await read();
+  const readEvents = async (cursor: string) => (cursors.push(cursor), []);
+  const readTwice = () => readDashboard(makeSettings(), { ...makePageHost(host), readEvents }, now);
+  await readTwice();
+  await readTwice();
   expect(cursors).toEqual(['2026-11-07T00:00:00.000Z']);
 });
 
-it('registers the example page, reuses settings and reads a changed run', async () => {
+it('serves the example page, reuses settings and reads a changed run', async () => {
   const data = makeData();
-  const hosts = { live: makeInstanceHost({ data }) };
-  const { pages } = await readPlugins([dashboard()], {
+  const host = { ...makePageHost(makeInstanceHost({ data })), data, env: {} };
+  const { pages } = await readPlugins([serveModule(dashboardModule)], {
     dashboard: { widgets: [{ title: 'runs', type: 'table', source: 'runs', days: 2 }] },
   });
-  expect(pages.map(page => ({ name: page.name, watch: page.watch(hosts) }))).toEqual([
-    { name: 'dashboard', watch: [data] },
-  ]);
+  expect(Object.keys(pages)).toEqual(['dashboard']);
   const run = join(data, 'r1');
   mkdirSync(run);
   const writeRun = (status: RunRecord['status']) =>
@@ -181,10 +182,10 @@ it('registers the example page, reuses settings and reads a changed run', async 
       JSON.stringify(makeRun({ id: 'r1', workflow: 'issue', step: 'build', status, started: new Date().toISOString() }))
     );
   writeRun('waiting');
-  const before = (await Effect.runPromise(pages[0]!.read(hosts))) as typeof DashboardData.Type;
+  const before = (await pages.dashboard!.read(host)) as PageData;
   writeRun('done');
-  const after = (await Effect.runPromise(pages[0]!.read(hosts))) as typeof DashboardData.Type;
-  expect([before, after].map(readFirstWidgetRows)).toEqual([[['waiting']], [['done']]]);
+  const after = (await pages.dashboard!.read(host)) as PageData;
+  expect([before, after].map(readFirstWidgetRows)).toEqual([['waiting'], ['done']]);
 });
 
 const atHour = (hour: number) => `2026-11-09T${String(hour).padStart(2, '0')}:00:00.000Z`;
@@ -217,11 +218,12 @@ it('counts what people did during fully recorded runs and how long runs waited f
       { title: 'waits', type: 'table', source: 'waiting', days: 1 },
     ],
   });
-  const snapshot = await Effect.runPromise(
-    readDashboard(settings, makeInstanceHost({ data }, await makeTracker([])), now)
-  );
+  const snapshot = await read(settings, makeInstanceHost({ data }, await makeTracker([])));
   expect(
-    snapshot.widgets.map(w => [w.rows.filter(row => row.value).map(row => [row.series, row.value]), w.skipped])
+    readWidgets(snapshot).map(w => [
+      w.rows.filter(row => row.value).map(row => [row.series, row.value]),
+      w.skipped?.count,
+    ])
   ).toEqual([
     [[['comments', 2]], 1],
     [[['minutes', 600]], 1],
@@ -235,7 +237,7 @@ it.each([
   [{ days: 91 }, 'between 1 and 90\n  at ["widgets"][0]["days"]'],
   [{ days: 1.5 }, 'an integer\n  at ["widgets"][0]["days"]'],
   [{ extra: true }, 'no excess property\n  at ["widgets"][0]["extra"]'],
-  [{ source: 'issues', workflow: 'issue' }, 'issues widgets take no workflow or step'],
+  [{ source: 'issues', workflow: 'issue' }, 'no excess property\n  at ["widgets"][0]["workflow"]'],
 ])('rejects unknown or unbounded widget input: %j', (invalid, why) => {
   expect(() =>
     Schema.decodeUnknownSync(DashboardSettings, { onExcessProperty: 'error' })({
@@ -247,13 +249,15 @@ it.each([
 it('skips a malformed run and issues without a tracker', async () => {
   const data = makeData();
   mkdirSync(join(data, 'r1'));
-  const read = () => Effect.runPromise(readDashboard(makeSettings(), makeInstanceHost({ data }), now));
+  const readNow = () => read(makeSettings(), makeInstanceHost({ data }));
   writeFileSync(join(data, 'r1/run.json'), JSON.stringify(makeRun({ id: 'r1', workflow: 'issue', started: 'x' })));
-  const before = await read();
+  const before = await readNow();
   writeFileSync(join(data, 'r1/run.json'), '{');
-  expect(await read()).toEqual(before);
-  const { skipped, why } = before.widgets.at(-1)!;
-  expect({ skipped, why }).toEqual({ skipped: 1, why: 'Tracker unread: this studio serves no tracker' });
+  expect(await readNow()).toEqual(before);
+  expect(readWidgets(before).at(-1)!.skipped).toEqual({
+    count: 1,
+    why: 'Tracker unread: this studio serves no tracker',
+  });
 });
 
 it('serves the example page and refreshes it through the existing change path', async () => {
@@ -277,22 +281,17 @@ it('serves the example page and refreshes it through the existing change path', 
   try {
     expect(await (await fetch(`${base}/@id/__x00__virtual:served`)).text()).not.toContain('"message"');
     const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
-    expect(manifest).toContain('href:"/plugins/dashboard"');
-    const page = await fetch(
-      `${base}/@fs${join(import.meta.dirname, '../examples/plugins/dashboard/DashboardPage.tsx')}`
-    );
-    expect(page.status).toBe(200);
-    expect(await page.text()).toContain('Days use UTC');
-    const read = async () =>
-      Schema.decodeUnknownSync(DashboardData)(await (await fetch(`${base}/api/plugins/dashboard/data`)).json());
-    const before = await read();
+    expect(manifest).toContain('"title":"Dashboard","view":"data","href":"/plugins/dashboard"');
+    const readPage = async () =>
+      Schema.decodeUnknownSync(PageData)(await (await fetch(`${base}/api/plugins/dashboard/data`)).json());
+    const before = await readPage();
     const sent = vi.spyOn(server.ws, 'send');
     writeRun('done');
     await vi.waitFor(() =>
       expect(sent).toHaveBeenCalledWith('agi:changed', { topics: expect.arrayContaining(['dashboard']) })
     );
-    const after = await read();
-    expect([before, after].map(readFirstWidgetRows)).toEqual([[['waiting']], [['done']]]);
+    const after = await readPage();
+    expect([before, after].map(readFirstWidgetRows)).toEqual([['waiting'], ['done']]);
   } finally {
     await server.close();
     vi.unstubAllEnvs();
@@ -328,31 +327,29 @@ it('serves the example page for each served instance on its own runs', async () 
   vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['live', 'bench'] }));
   vi.stubEnv('AGENTGRAPH_CONFIG', examplesConfig);
   const { server, base } = await startStudioServer();
-  const read = async (query = '') => {
+  const readPage = async (query = '') => {
     const response = await fetch(`${base}/api/plugins/dashboard/data${query}`);
     return response.ok
-      ? readFirstWidgetRows(Schema.decodeUnknownSync(DashboardData)(await response.json()))
+      ? readFirstWidgetRows(Schema.decodeUnknownSync(PageData)(await response.json()))
       : response.status;
   };
   try {
     const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
-    const before = [await read('?instance=live'), await read('?instance=bench')];
+    const before = [await readPage('?instance=live'), await readPage('?instance=bench')];
     const sent = vi.spyOn(server.ws, 'send');
     writeStatusRun(served[1]!.data, 'r1', 'done');
     await vi.waitFor(() =>
       expect(sent).toHaveBeenCalledWith('agi:changed', { topics: expect.arrayContaining(['bench:dashboard']) })
     );
     expect({
-      pages: ['live', 'bench'].map(name =>
-        manifest.includes(`instance:"${name}",load:()=>import("/@id/__x00__virtual:agentgraph-page/${name}/dashboard")`)
-      ),
+      pages: ['live', 'bench'].map(name => manifest.includes(`"href":"/plugins/dashboard","instance":"${name}"`)),
       before,
-      after: [await read('?instance=live'), await read('?instance=bench')],
-      unscoped: await read(),
+      after: [await readPage('?instance=live'), await readPage('?instance=bench')],
+      unscoped: await readPage(),
     }).toEqual({
       pages: [true, true],
-      before: [[['waiting']], [['waiting']]],
-      after: [[['waiting']], [['done']]],
+      before: [['waiting'], ['waiting']],
+      after: [['waiting'], ['done']],
       unscoped: 404,
     });
   } finally {
