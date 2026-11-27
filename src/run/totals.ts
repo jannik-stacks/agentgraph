@@ -2,7 +2,7 @@ import { open } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { Effect, Schema, Semaphore } from 'effect';
 import { getSha } from '../hash.ts';
-import { readOrUndefined, readRecordSync } from '../read.ts';
+import { parseJson, readOrUndefined, readRecordSync } from '../read.ts';
 import { makeNextValue, Measure, type Result } from '../result.ts';
 import { getRecordPath, writeFileAtomic } from '../store.ts';
 import { StoreError } from '../types.ts';
@@ -51,7 +51,12 @@ const addTail = async (runDir: string, total: Total): Promise<Total> => {
     if (!tail) return addTail(runDir, startTotal(runDir, total.measures));
     const whole = tail.subarray(0, tail.lastIndexOf(10) + 1);
     for (const line of whole.toString('utf8').split('\n'))
-      if (line) value = makeNextValue(value, JSON.parse(line), total.measures);
+      if (line)
+        value = makeNextValue(
+          value,
+          parseJson(Schema.Unknown, line, `${file} after byte ${read[record]}`),
+          total.measures
+        );
     read[record] += whole.length;
   }
   return { ...total, read, value };
