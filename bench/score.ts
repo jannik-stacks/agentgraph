@@ -84,7 +84,6 @@ export const getQualitySpread = (scored: readonly { row: { case: string }; y: nu
   return { caseMeans: cases, cases: getSpread(cases), runs: getSpread(scored.map(s => s.y)) };
 };
 
-/** @internal */
 export const bootstrap = (cases: { y: number; x: number }[][], draws = 1000, seed = 1) => {
   const stat = (cs: { y: number; x: number }[][]) => {
     const per = cs.map(rs => [getMean(rs.map(r => r.y))!, getMean(rs.map(r => r.x))!] as const);

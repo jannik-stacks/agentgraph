@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect, Fiber } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { hostGit } from '../src/git.ts';
-import { git, tmp, write } from './kit.ts';
+import { git, isPidRunning, tmp, write } from './kit.ts';
 
 const interruptInEditor = async (editor: string) => {
   const dir = tmp('host-lock');
@@ -30,14 +30,7 @@ const interruptInEditor = async (editor: string) => {
   const locked = existsSync(join(dir, '.git', 'index.lock'));
   await Effect.runPromise(Fiber.interrupt(fiber));
   const editorPid = Number(readFileSync(editing, 'utf8'));
-  const alive = (() => {
-    try {
-      return process.kill(editorPid, 0);
-    } catch {
-      return false;
-    }
-  })();
-  return { locked, lockedAfter: existsSync(join(dir, '.git', 'index.lock')), alive };
+  return { locked, lockedAfter: existsSync(join(dir, '.git', 'index.lock')), alive: isPidRunning(editorPid) };
 };
 
 describe('host git', () => {

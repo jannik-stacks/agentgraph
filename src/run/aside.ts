@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
-import { context, getEvents, formatParagraphs } from '../context.ts';
-import { type Workflow, getStepReturns, removeThreads } from '../workflow.ts';
+import { context, getEvents } from '../context.ts';
+import { type Workflow, getStepReturns, removeThreads, formatParagraphs } from '../workflow.ts';
 import { Sandbox } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import type { Event, Issue } from '../event.ts';

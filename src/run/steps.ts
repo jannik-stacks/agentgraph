@@ -1,12 +1,12 @@
 import { Effect, Option } from 'effect';
-import { type Workflow, formatTemplate, transition, isRunDone, removeThreads } from '../workflow.ts';
+import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import type { Event, Issue } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { Tracker } from '../tracker.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
-import { getEvents, formatParagraphs } from '../context.ts';
+import { getEvents } from '../context.ts';
 import { Sandbox, SandboxError } from '../sandbox.ts';
 import { ensureGraphRef, readGit, commitCheckout, readEngineVersions } from '../git.ts';
 import {
@@ -59,9 +59,9 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       });
     const admit = (issue?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
       Effect.gen(function* () {
-        const asked = yield* runSessionHooks(graph, current, { ...(issue && { issue }), ...(stop && { stop }) });
-        if (JSON.stringify(asked.run) !== JSON.stringify(current)) yield* store.put((current = asked.run));
-        const outcome = asked.wait && verbTable.wait.apply(current, asked.wait, asked.wait);
+        const hookResult = yield* runSessionHooks(graph, current, { ...(issue && { issue }), ...(stop && { stop }) });
+        if (JSON.stringify(hookResult.run) !== JSON.stringify(current)) yield* store.put((current = hookResult.run));
+        const outcome = hookResult.wait && verbTable.wait.apply(current, hookResult.wait, hookResult.wait);
         if (outcome) yield* settle(outcome, transition(w, current, outcome));
         return outcome !== undefined;
       });

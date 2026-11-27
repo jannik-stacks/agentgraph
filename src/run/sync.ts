@@ -1,5 +1,5 @@
 import { Effect, Option, Schema, Stream } from 'effect';
-import { formatEventLine, formatParagraphs } from '../context.ts';
+import { formatEventLine } from '../context.ts';
 import { Tracker, currentRunLinkRef } from '../tracker.ts';
 import type { Event, VerbCall } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
@@ -16,6 +16,7 @@ import {
   type Workflow,
   isHumanWaitStep,
   isRunDone,
+  formatParagraphs,
 } from '../workflow.ts';
 import {
   findTriggerCalls,

@@ -3,16 +3,16 @@ import { join } from 'node:path';
 import { Schema, Result, Effect, Option } from 'effect';
 import { AgentProposal, type Proposal } from '../proposal.ts';
 import { isRecord } from '../meta.ts';
+import { type IssueWithPull, formatNews, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
 import {
-  type IssueWithPull,
-  formatNews,
-  formatSqueezed,
-  formatRequest,
-  context,
-  getEvents,
+  type Step,
+  whyNoChange,
+  type Workflow,
+  formatTemplate,
+  getStepReturns,
+  removeThreads,
   formatParagraphs,
-} from '../context.ts';
-import { type Step, whyNoChange, type Workflow, formatTemplate, getStepReturns, removeThreads } from '../workflow.ts';
+} from '../workflow.ts';
 import { sandboxPaths, SandboxError } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';

@@ -1,6 +1,6 @@
 import { formatSpend, getRunSpend } from './trace.ts';
 import { makeStudioRunUrl, type Event, type Issue, type IssueStatus } from './event.ts';
-import { formatFailedTryFeedback } from './workflow.ts';
+import { formatFailedTryFeedback, formatParagraphs } from './workflow.ts';
 import { isCommand, unmarkedNote } from './verbs.ts';
 import { formatReason, type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
 
@@ -335,8 +335,6 @@ export function transcript(
     ? text
     : `${text.slice(0, budget / 4)}\n\n... cut to ${budget} characters, the newest kept\n\n${text.slice((-budget * 3) / 4)}`;
 }
-
-export const formatParagraphs = (parts: unknown[]) => parts.filter(Boolean).join('\n\n');
 
 export const formatSqueezed = (text: string, max = 1500) =>
   text.length <= max ? text.trim() : `${text.slice(0, max / 2).trim()}\n...\n${text.slice(-max / 2).trim()}`;

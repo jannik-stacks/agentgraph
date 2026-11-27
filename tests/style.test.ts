@@ -89,6 +89,24 @@ describe('style lint', () => {
     ]);
   });
 
+  it('flags a retired word in a local, a parameter, a destructured name and a local type, split on camelCase', () => {
+    const dir = tmp('style');
+    write(dir, {
+      '.oxlintrc.json': config,
+      'src/a.ts': [
+        'export const readItems = (allowed: boolean) => { const askedRun = allowed; return askedRun; };',
+        'export const readKey = ({ said }: { said: string }) => said;',
+        'export function readNext(seenPath: string) { type Heard = string; const next: Heard = seenPath; return next; }',
+      ].join('\n'),
+    });
+    expect(lint(dir)).toEqual([
+      'error style(retired-word) Heard',
+      'error style(retired-word) askedRun',
+      'error style(retired-word) said',
+      'error style(retired-word) seenPath',
+    ]);
+  });
+
   it('allows TSDoc only on the published surface and other comments only when marked UNEXPECTED or a directive', () => {
     const dir = tmp('style');
     write(dir, {

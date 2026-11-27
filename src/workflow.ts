@@ -333,7 +333,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
       case 'answer':
         return {
           ...run,
-          feedback: [run.feedback, o.text].filter(Boolean).join('\n\n'),
+          feedback: formatParagraphs([run.feedback, o.text]),
           answers: [...(run.answers ?? []), { question: '', answer: o.text }],
         };
     }
@@ -346,7 +346,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     return {
       ...rest,
       status: entered(step),
-      ...(text && { feedback: [run.feedback, text].filter(Boolean).join('\n\n') }),
+      ...(text && { feedback: formatParagraphs([run.feedback, text]) }),
     };
   }
   if (run.status === 'waiting' && isHumanWaitStep(step)) {
@@ -363,7 +363,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     const noRoundsLeft = run.tries < step.tries && step.back?.rounds !== undefined && taken >= step.back.rounds;
     const rounds = noRoundsLeft ? { ...run.rounds, [step.name]: taken - 1 } : run.rounds;
     const answers = [...(run.answers ?? []), { question: formatReason(run) ?? '', answer: o.text }];
-    const feedback = run.retried ? [run.feedback, o.text].filter(Boolean).join('\n\n') : o.text;
+    const feedback = run.retried ? formatParagraphs([run.feedback, o.text]) : o.text;
     return { ...fresh(run), status: entered(step), tries, rounds, feedback, answers };
   }
   return run;
@@ -397,3 +397,5 @@ export const CommandSettings = Schema.Record(
   Schema.String,
   Schema.Union([Schema.Boolean, Schema.Array(Schema.String)])
 );
+
+export const formatParagraphs = (parts: unknown[]) => parts.filter(Boolean).join('\n\n');

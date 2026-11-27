@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "import", "unicorn", "oxc"],
+  "plugins": ["typescript", "import", "unicorn", "oxc", "node"],
   "jsPlugins": ["./bin/style.mjs"],
   "categories": {
     "correctness": "error"
@@ -367,6 +367,66 @@
       "files": ["examples/**", "tests/**", "studio/*.ts"],
       "rules": {
         "style/no-of-for": "error"
+      }
+    },
+    {
+      "files": ["src/**", "harnesses/**"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "a network call without a timeout can hang the loop; call fetch inside Effect.tryPromise with its signal and Effect.timeoutOrElse, and add the file to the fetch allowlist in .oxlintrc.json"
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "Reflect",
+            "property": "apply"
+          },
+          {
+            "object": "Reflect",
+            "property": "get"
+          },
+          {
+            "object": "globalThis",
+            "property": "fetch",
+            "message": "a network call without a timeout can hang the loop; call fetch inside Effect.tryPromise with its signal and Effect.timeoutOrElse, and add the file to the fetch allowlist in .oxlintrc.json"
+          }
+        ],
+        "node/no-process-env": "error"
+      }
+    },
+    {
+      "files": ["src/plugins/github.ts", "src/plugins/runners/remote.ts", "harnesses/providers.ts"],
+      "rules": {
+        "no-restricted-globals": "off",
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "Reflect",
+            "property": "apply"
+          },
+          {
+            "object": "Reflect",
+            "property": "get"
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/main.ts",
+        "src/services.ts",
+        "src/git.ts",
+        "src/owner.ts",
+        "src/tools.ts",
+        "src/plugins/runners/disk.ts",
+        "src/plugins/runners/env.ts"
+      ],
+      "rules": {
+        "node/no-process-env": "off"
       }
     }
   ],

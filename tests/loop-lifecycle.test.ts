@@ -8,7 +8,7 @@ import { stringify } from 'yaml';
 import { ensureInstance } from '../src/instance.ts';
 import { createLoopLock, findLoopLock, readLoopHolder } from '../src/owner.ts';
 import { seeded } from './fixtures.ts';
-import { git, tmp } from './kit.ts';
+import { git, isPidRunning, tmp } from './kit.ts';
 import { removeAfter } from './world.ts';
 
 const cli = join(import.meta.dirname, '../bin/run.ts');
@@ -90,14 +90,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
 const stopAfter = (child: ChildProcess) =>
   onTestFinished(() => void (child.exitCode === null && child.signalCode === null && child.kill('SIGKILL')));
 
-const isAlive = (pid: number) => {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-};
-const killAfter = (pid: number) => onTestFinished(() => void (isAlive(pid) && process.kill(pid, 'SIGKILL')));
+const killAfter = (pid: number) => onTestFinished(() => void (isPidRunning(pid) && process.kill(pid, 'SIGKILL')));
 
 it('takes over a lock whose holder exited on this host, even with a fresh heartbeat', async () => {
   const w = await makeLoops(['stale']);
@@ -195,7 +188,7 @@ it('detaches a loop with a default log, restarts it and stops every loop', async
   } finally {
     const stopped = w.agi('loop', 'stop');
     expect([stopped.status, w.instances.map(i => readLoopHolder(i.checkout))]).toEqual([0, [undefined, undefined]]);
-    await vi.waitFor(() => expect(pids.filter(isAlive)).toEqual([]), { timeout: 10_000 });
+    await vi.waitFor(() => expect(pids.filter(isPidRunning)).toEqual([]), { timeout: 10_000 });
   }
   expect(readFileSync(log!, 'utf8')).toContain('left: ');
   const fresh = join(w.root, '..', 'fresh');

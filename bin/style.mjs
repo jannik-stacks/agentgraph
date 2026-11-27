@@ -143,6 +143,33 @@ const makeNameRule = (name, check, message) => ({
   },
 });
 
+const makeLocalNameRule = (name, isBad, message) => ({
+  create: context => {
+    const file = relative(root, context.filename);
+    const check = id => {
+      if (!id) return;
+      if (id.type === 'ObjectPattern') return id.properties.forEach(p => check(p.value ?? p.argument));
+      if (id.type === 'ArrayPattern') return id.elements.forEach(check);
+      if (id.type === 'AssignmentPattern') return check(id.left);
+      if (id.type === 'RestElement') return check(id.argument);
+      if (id.type !== 'Identifier' || !isBad(id.name)) return;
+      if (!baseline.has(`${name} ${file} ${id.name}`)) context.report({ node: id, message: message(id.name) });
+    };
+    const checkFunction = node => [node.id, ...node.params].forEach(check);
+    const checkType = node => check(node.id);
+    return {
+      VariableDeclarator: node => check(node.id),
+      FunctionDeclaration: checkFunction,
+      FunctionExpression: checkFunction,
+      ArrowFunctionExpression: checkFunction,
+      TSTypeAliasDeclaration: checkType,
+      TSInterfaceDeclaration: checkType,
+      TSEnumDeclaration: checkType,
+      ClassDeclaration: checkType,
+    };
+  },
+});
+
 const noComment = {
   create: context => ({
     Program: program => {
@@ -184,34 +211,17 @@ export default {
       n =>
         `${n}: an exported function starts with a verb from docs/patterns.md#names, or is a layer constructor in STYLE.md#exceptions`
     ),
-    'no-of-for': {
-      create: context => {
-        const file = relative(root, context.filename);
-        const check = id => {
-          if (!id) return;
-          if (id.type === 'ObjectPattern') return id.properties.forEach(p => check(p.value ?? p.argument));
-          if (id.type === 'ArrayPattern') return id.elements.forEach(check);
-          if (id.type === 'AssignmentPattern') return check(id.left);
-          if (id.type === 'RestElement') return check(id.argument);
-          if (id.type !== 'Identifier' || !findNameProblems(id.name).includes('no-of-for')) return;
-          if (!baseline.has(`no-of-for ${file} ${id.name}`))
-            context.report({ node: id, message: `${id.name}: name what it does, not what it is of, for or from` });
-        };
-        const checkFunction = node => [node.id, ...node.params].forEach(check);
-        return {
-          VariableDeclarator: node => check(node.id),
-          FunctionDeclaration: checkFunction,
-          FunctionExpression: checkFunction,
-          ArrowFunctionExpression: checkFunction,
-        };
-      },
-    },
+    'no-of-for': makeLocalNameRule(
+      'no-of-for',
+      n => findNameProblems(n).includes('no-of-for'),
+      n => `${n}: name what it does, not what it is of, for or from`
+    ),
     'unique-export': makeNameRule(
       'unique-export',
       (n, _, file) => [...(readExportOwners().get(n) ?? [])].some(f => f !== file),
       n => `${n}: another file exports the same name`
     ),
-    'retired-word': makeNameRule(
+    'retired-word': makeLocalNameRule(
       'retired-word',
       n => findRetiredWordInName(n) !== undefined,
       n => {

@@ -137,7 +137,6 @@ export const readSettings = Config.all({
 
 export type Settings = Config.Success<typeof readSettings>;
 
-/** @internal */
 export const settings = Effect.flatMap(readSettings, s => Effect.map(passed, p => ({ ...s, passed: p })));
 
 type PluginGraph = { dir: string; fromRepo: boolean; committed?: boolean };

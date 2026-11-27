@@ -73,7 +73,6 @@ const auth = (token: string) => ({
   GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
 });
 
-/** @internal */
 export const removeBranch = (
   git: string,
   branch: string,

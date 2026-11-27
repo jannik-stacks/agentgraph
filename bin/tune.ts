@@ -758,7 +758,6 @@ export const run = async (
   if (due(tuneRows(dir).steps)) await checkpoint(dir, o, io);
 };
 
-/** @internal */
 export const status = (dir: string, limits = limitsDefault) => {
   const { tune: t, steps, pending: open } = tuneRows(dir);
   const inc = incumbentOf(steps);

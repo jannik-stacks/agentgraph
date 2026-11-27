@@ -35,6 +35,14 @@ export const makeRun = (run: Partial<RunRecord> & Pick<RunRecord, 'id'>): RunRec
   ...run,
 });
 
+export const isPidRunning = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
 export const tmp = (name: string) => mkdtempSync(join(tmpdir(), `agentgraph-${name}-`));
 
 export const issuePath = (dir: string, n: number, name = 'issue.md') => join(findIssueDir(dir, n), name);

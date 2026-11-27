@@ -97,7 +97,6 @@ const unknownKinds = (body: string, say: (message: string) => void) => {
   }
 };
 
-/** @internal */
 export const retiredIn = (text: string, say: (message: string) => void) => {
   for (const retired of retiredWords) {
     const found = retired.text?.exec(text);
