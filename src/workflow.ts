@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt, Move, type Event, type Issue } from './event.ts';
+import { PositiveInt, type Move, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { type Agent, CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
 
@@ -9,13 +9,17 @@ export type Doc<T> = T & { name: string; path: string; body: string };
 export type Problem = { path: string; message: string };
 
 export type Workflow = Doc<{
-  on: Partial<
-    Record<
-      'issues' | 'issue_comment' | 'pull_request' | 'dispatch' | 'feedback' | 'conflict',
-      { label?: string; column?: string; project?: string; branches?: string[] }
-    > & { feedback: { restarts?: boolean } }
-  > &
-    Omit<typeof On.Type, typeof EventName.Type>;
+  on: Record<string, unknown> &
+    Partial<
+      Record<
+        'issues' | 'issue_comment' | 'pull_request',
+        { label?: string; column?: string; project?: string; branches?: string[] }
+      > &
+        Record<'dispatch' | 'conflict', object> & { feedback: { restarts?: boolean } } & Record<
+          (typeof moveKinds)[number],
+          Move
+        >
+    >;
   branch?: string;
   base?: string;
   concurrency: 'steer' | 'queue' | 'cancel';
@@ -45,33 +49,10 @@ export const getStepReturns = ({ does }: Step, agents: Record<string, Pick<Agent
 export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status === 'stopped';
 
 const Names = Schema.mutable(Schema.Array(Schema.String));
-const Trigger = Schema.NullOr(
-  Schema.Struct({
-    label: Schema.optionalKey(Schema.String),
-    column: Schema.optionalKey(Schema.String),
-    project: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]+\/\d+$/, { message: 'owner/number' }))),
-    branches: Schema.optionalKey(Names),
-  })
-);
-const EventName = Schema.Literals(['issues', 'issue_comment', 'pull_request', 'dispatch', 'feedback', 'conflict']);
-const moves = {
-  comment: Schema.optionalKey(Move),
-  approved: Schema.optionalKey(Move),
-  changes_requested: Schema.optionalKey(Move),
-  merged: Schema.optionalKey(Move),
-};
+export const moveKinds = ['comment', 'approved', 'changes_requested', 'merged'] as const;
 
-const On = Schema.Struct({
-  issues: Schema.optionalKey(Trigger),
-  issue_comment: Schema.optionalKey(Trigger),
-  pull_request: Schema.optionalKey(Trigger),
-  dispatch: Schema.optionalKey(Schema.Null),
-  feedback: Schema.optionalKey(Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) }))),
-  conflict: Schema.optionalKey(Schema.Null),
-  ...moves,
-});
-
-export const isMoveKind = (kind: Event['kind']): kind is Extract<Event['kind'], keyof typeof moves> => kind in moves;
+export const isMoveKind = (kind: Event['kind']): kind is (typeof moveKinds)[number] =>
+  (moveKinds as readonly string[]).includes(kind);
 
 const StepFile = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
@@ -93,7 +74,7 @@ const StepFile = Schema.Struct({
 });
 
 export const WorkflowFrontmatter = Schema.Struct({
-  on: Schema.Union([EventName, On]),
+  on: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown)]),
   branch: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.String),
   concurrency: Schema.optionalKey(Schema.Literals(['steer', 'queue', 'cancel'])),
@@ -118,9 +99,6 @@ export function compileWorkflow(
     failed = true;
     report(`${key}: ${message}`);
   };
-  const trigger = typeof front.on === 'string' ? undefined : front.on.issues;
-  if (trigger?.project !== undefined && trigger.column === undefined) say('on.issues.project', 'project needs column');
-
   if (front.steps && front.agent) say('agent', 'only a workflow without steps names its agent');
   if (!front.steps && !front.agent && names.agents.length !== 1)
     say('agent', 'a workflow without steps names its agent');
@@ -193,9 +171,9 @@ export function compileWorkflow(
   });
   if (failed) return undefined;
 
-  const on = typeof front.on === 'string' ? { [front.on]: {} } : front.on;
+  const on = typeof front.on === 'string' ? { [front.on]: null } : front.on;
   return {
-    on: Object.fromEntries(Object.entries(on).map(([event, trigger]) => [event, trigger ?? {}])),
+    on,
     ...(front.branch !== undefined && { branch: front.branch }),
     ...(front.base !== undefined && { base: front.base }),
     concurrency: front.concurrency ?? 'steer',
@@ -393,21 +371,10 @@ export function makeRunWithFreshRound(w: Workflow, run: Run): Run {
   return { ...run, rounds: { ...run.rounds, [run.step]: taken - 1 } };
 }
 
-const issueSources: Record<string, (trigger: NonNullable<Workflow['on']['issues']>, m: Event) => boolean> = {
-  label: (t, m) => m.kind === 'label' && m.label === t.label && m.trusted,
-  column: (t, m) =>
-    m.kind === 'column' &&
-    m.column?.name === t.column &&
-    (t.project === undefined ? m.trusted : t.project === m.column?.project),
-};
-
 export const findTrustedLabel = (events: readonly Event[], label: string) => {
   const last = events.filter(m => (m.kind === 'label' || m.kind === 'unlabel') && m.label === label).at(-1);
   return last?.kind === 'label' && last.trusted ? last : undefined;
 };
-
-export const isIssueTriggered = (w: Workflow, m: Event) =>
-  w.on.issues !== undefined && Object.values(issueSources).some(matches => matches(w.on.issues!, m));
 
 export const formatTemplate = (template: string, t: Pick<Issue, 'number' | 'parent'>) =>
   template.replaceAll('{issue}', String(t.number)).replaceAll('{parent}', String(t.parent ?? ''));

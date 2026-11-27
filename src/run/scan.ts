@@ -7,7 +7,7 @@ import { Store } from '../store.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
-import { formatRunBranch, isInScope, isBoardGraph, findSettledRuns, pickNewest } from './events.ts';
+import { formatRunBranch, isInScope, findTriggerColumns, findSettledRuns, pickNewest } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
 import { issueDebounceMs, syncIssue } from './sync.ts';
@@ -43,9 +43,9 @@ const readIssueScan = (
             Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - debounce
           ).toISOString()
         : '');
-    const boards = isBoardGraph(graph);
-    const latest = yield* Effect.cached(poll?.latest ?? Stream.runCollect(tracker.since(cursor, boards)));
-    const history = cursor && !poll ? yield* Effect.cached(Stream.runCollect(tracker.since('', boards))) : latest;
+    const columns = findTriggerColumns(graph);
+    const latest = yield* Effect.cached(poll?.latest ?? Stream.runCollect(tracker.since(cursor, columns)));
+    const history = cursor && !poll ? yield* Effect.cached(Stream.runCollect(tracker.since('', columns))) : latest;
     const deferred = new Set<number>();
     const look = (n: number, meta?: Run['meta']) =>
       syncIssue(
@@ -158,12 +158,12 @@ export const scanTrackerEvents = (
 ) =>
   Effect.gen(function* () {
     const tracker = yield* Tracker;
-    const events = yield* Stream.runCollect(tracker.since(cursor, isBoardGraph(graph)));
+    const events = yield* Stream.runCollect(tracker.since(cursor, findTriggerColumns(graph)));
     const trusted = events.filter(m => m.trusted);
     yield* Effect.gen(function* () {
       const lower = [cursor, ...due.values()].toSorted()[0]!;
       const latest =
-        lower === cursor ? Effect.succeed(events) : Stream.runCollect(tracker.since(lower, isBoardGraph(graph)));
+        lower === cursor ? Effect.succeed(events) : Stream.runCollect(tracker.since(lower, findTriggerColumns(graph)));
       const scan = yield* Effect.cached(readIssueScan(graph, issueDebounceMs, fork, { cursor: lower, latest }));
       const issues = new Set([...trusted.map(m => m.issue), ...due.keys()]);
       if (trusted.length) {

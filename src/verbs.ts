@@ -1,6 +1,6 @@
 import { Result, Schema } from 'effect';
 import { labelPrefix, limitLabels, type Event, type EventCall, type Move, type VerbCall } from './event.ts';
-import type { Syntax } from './plugin.ts';
+import type { Syntax, Trigger } from './plugin.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { Outcome, Run } from './types.ts';
 import { type CommandSettings, isHumanWaitStep, isMoveKind, isRunDone, type Workflow } from './workflow.ts';
@@ -64,6 +64,31 @@ export const makeEventWithCall = (
   );
   return call ? { ...m, call } : m;
 };
+
+export const findTriggerCalls = (
+  graph: { registry: { triggers: Record<string, Pick<Trigger, 'match'> & { plugin: string }> } },
+  w: Pick<Workflow, 'on'>,
+  m: Event
+) =>
+  Object.entries(w.on).flatMap(([key, settings]) => {
+    const trigger = graph.registry.triggers[key];
+    try {
+      const call = trigger?.match?.(m, settings);
+      return trigger && call
+        ? [
+            {
+              verb: call.verb,
+              ...(call.workflow !== undefined && { workflow: call.workflow }),
+              input: call.input,
+              source: { origin: trigger.plugin, actor: m.actor, trusted: m.trusted },
+            },
+          ]
+        : [];
+    } catch (e) {
+      console.error(`trigger ${key} skipped event ${m.id}: ${String(e)}`);
+      return [];
+    }
+  });
 
 export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event => ({
   id: call.id,
@@ -154,10 +179,7 @@ export function pickEventMove(w: Workflow, run: Run, m: Event, hooked?: Move): M
   return usable(hooked) ?? usable(kind && w.on[kind]) ?? usable(usual);
 }
 
-const findEventCall = (w: Workflow, run: Run, m: Event): Pick<EventCall, 'verb' | 'input'> | undefined => {
-  const label = w.on.issues?.label;
-  if (m.kind === 'unlabel' && label !== undefined && m.label === label)
-    return { verb: 'stop', input: { why: `the ${label} label was removed` } };
+const findEventCall = (run: Run, m: Event): Pick<EventCall, 'verb' | 'input'> | undefined => {
   if (m.kind === 'closed') return { verb: 'stop', input: { why: 'closed' } };
   if (
     run.waiting?.on === 'limits' &&
@@ -174,10 +196,11 @@ export function getEventOutcome(
   m: Event,
   lined: Event[] = [],
   target?: ReturnType<typeof pickVerbTarget>,
-  hooked?: Move
+  hooked?: Move,
+  triggered: Pick<EventCall, 'verb' | 'input'>[] = []
 ): Outcome | undefined {
   if (!m.trusted || m.issue !== run.issue) return undefined;
-  const implicit = findEventCall(w, run, m);
+  const implicit = triggered.find(c => c.verb !== 'start') ?? findEventCall(run, m);
   if (implicit?.verb === 'answer') return run.status === 'waiting' ? { kind: 'answer', text: '' } : undefined;
   const call = target && !('why' in target) && target.run?.id === run.id ? target : undefined;
   if (isCommand(m) && !call) return undefined;

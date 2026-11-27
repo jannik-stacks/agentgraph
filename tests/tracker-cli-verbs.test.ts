@@ -1,4 +1,3 @@
-import { plugins } from '../src/plugins/index.ts';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
@@ -110,7 +109,7 @@ describe('the human verbs on a tracker folder', () => {
   it('goes from text to a run to a diff with no GitHub', async () => {
     const w = world();
     await w.tracker('init', w.seed);
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses, undefined, plugins));
+    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
     await expect(
       writeTriggeringIssue(graph, folderTracker(w.dir, 'morgan'), 'Add a greeting', 'morgan', 'router')
     ).rejects.toThrow('name one workflow with a label: --workflow <name>');

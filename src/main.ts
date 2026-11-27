@@ -13,14 +13,7 @@ import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
 import type { Graph } from './folder.ts';
-import {
-  builtins,
-  makeProductionLayers,
-  type makeTrackerSetup,
-  readTrackerName,
-  settings,
-  type Settings,
-} from './services.ts';
+import { makeProductionLayers, type makeTrackerSetup, readTrackerName, settings, type Settings } from './services.ts';
 import { Store } from './store.ts';
 import { LockHeldError } from './owner.ts';
 import { parseLabels, writeRunLabels } from './labels.ts';
@@ -185,12 +178,9 @@ export const start = (
 ): Promise<RunRecord[]> => {
   const program = Effect.gen(function* () {
     const scope = one.setup;
-    const graph = yield* readConfiguredGraph(
-      one.graph,
-      one.instance,
-      { ...(one.base !== undefined && { base: one.base }) },
-      builtins
-    ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config));
+    const graph = yield* readConfiguredGraph(one.graph, one.instance, {
+      ...(one.base !== undefined && { base: one.base }),
+    }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config));
     const config = makeEnvProvider({
       AGENTGRAPH_REPO: graph.repo,
       AGENTGRAPH_DIR: one.graph,

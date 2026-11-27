@@ -15,15 +15,22 @@ import {
   transition,
   type Workflow,
   isHumanWaitStep,
-  isIssueTriggered,
   isRunDone,
 } from '../workflow.ts';
-import { isCommand, isParked, makeCallEvent, makeEventWithCall, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
+import {
+  findTriggerCalls,
+  isCommand,
+  isParked,
+  makeCallEvent,
+  makeEventWithCall,
+  mergeOutcomes,
+  pickVerbTarget,
+} from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
 import {
   formatRunBranch,
   isInScope,
-  isBoardGraph,
+  findTriggerColumns,
   isRetro,
   findSettledRuns,
   findRouter,
@@ -131,9 +138,10 @@ export const syncIssue = (
     const started = pickNewest(...runs.map(r => r.started));
     const cursor = started === undefined ? '' : [started, ...waiting.map(p => p.at)].sort()[0]!;
     const issues = yield* tracker.issues({ state: 'open' });
-    const boards = isBoardGraph(graph);
     const latest = [
-      ...(yield* Stream.runCollect(tracker.since(cursor, boards))).map(m => makeEventWithCall(graph, m)),
+      ...(yield* Stream.runCollect(tracker.since(cursor, findTriggerColumns(graph)))).map(m =>
+        makeEventWithCall(graph, m)
+      ),
       ...calls.map(c => makeCallEvent(c)),
     ];
     const merged = (yield* Effect.forEach(
@@ -330,6 +338,8 @@ export const syncIssue = (
       const labelled = Object.values(graph.workflows).filter(w => w.on.issues?.label);
       const assigned = (issue: number) =>
         Effect.map(tracker.issue(issue), t => labelled.find(w => findTrustedLabel(t.events, w.on.issues!.label!)));
+      const isStartedBy = (w: Workflow, m: Event) =>
+        findTriggerCalls(graph, w, m).some(c => c.verb === 'start' && c.source.trusted);
       const start = (w: Workflow, issue: number, at: string, m?: Event, restart?: string) =>
         Effect.gen(function* () {
           const last = all
@@ -367,7 +377,7 @@ export const syncIssue = (
           if (!run) return;
           busy.add(`${w.name}#${issue}`);
           const mark = w.on.issues?.label;
-          if (mark !== undefined && m && m.kind !== 'label' && isIssueTriggered(w, m))
+          if (mark !== undefined && m && m.kind !== 'label' && isStartedBy(w, m))
             yield* tracker.apply(issue, { kind: 'label', add: [mark] }).pipe(
               Effect.flatMap(applied => store.trace(run.id, { at: new Date().toISOString(), step: run.step, applied })),
               Effect.catchTag('TrackerError', e => Effect.logWarning(`label for run ${run.id}`, e))
@@ -401,7 +411,7 @@ export const syncIssue = (
         const relabelled = events.some(
           n => n.issue === m.issue && n.label === m.label && n.at > m.at && (n.kind === 'label' || n.kind === 'unlabel')
         );
-        const sourced = Object.values(graph.workflows).find(w => isIssueTriggered(w, m));
+        const sourced = Object.values(graph.workflows).find(w => isStartedBy(w, m));
         const restart = target?.verb === 'restart' ? (target.input.step ?? '') : undefined;
         const routed =
           router !== undefined &&

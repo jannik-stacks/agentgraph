@@ -194,6 +194,27 @@ export const compileWorkflows = (files: File[], problems: Problem[], names: Para
     return front && compileWorkflow(front, name, names, say);
   });
 
+export const compileTriggers = (
+  workflows: Record<string, Workflow>,
+  triggers: Graph['registry']['triggers'],
+  problems: Problem[]
+) => {
+  for (const w of Object.values(workflows))
+    for (const [key, value] of Object.entries(w.on)) {
+      if (!Object.hasOwn(triggers, key)) {
+        problems.push({ path: w.path, message: `on.${key}: no loaded plugin registers the trigger ${key}` });
+        continue;
+      }
+      const decoded = Schema.decodeUnknownResult(triggers[key]!.settingsSchema, { onExcessProperty: 'error' })(value);
+      if (Result.isSuccess(decoded)) w.on[key] = decoded.success ?? {};
+      else
+        for (const { path, message } of SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: formatLeaf })(
+          decoded.failure.issue
+        ).issues)
+          problems.push({ path: w.path, message: `${['on', key, ...(path ?? [])].join('.')}: ${message}` });
+    }
+};
+
 const compile = (
   settingsText: string | undefined,
   groups: Record<'agents' | 'skills' | 'checks' | 'workflows', File[]>,
@@ -293,8 +314,7 @@ const readDocText = (files: File[], name?: string) => files.find(f => getDocName
 export const loadGraph = (
   dir: string,
   harnesses: readonly HarnessCheck[],
-  harness?: string,
-  builtins: readonly unknown[] = []
+  harness?: string
 ): Effect.Effect<Graph, GraphError> =>
   Effect.gen(function* () {
     const entries = yield* Effect.tryPromise({
@@ -353,9 +373,9 @@ export const loadGraph = (
       });
     const registry = settings
       ? yield* Effect.tryPromise({
-          try: () =>
+          try: async () =>
             readPlugins(dir, settings.plugins, {
-              builtins,
+              builtins: (await import('./plugins/index.ts')).plugins,
               isReserved: name =>
                 harnesses.some(
                   harness =>
@@ -390,6 +410,7 @@ export const loadGraph = (
       for (const message of harness.check?.({ ...agent, tools: checked }) ?? [])
         problems.push({ path: agent.path, message: `harness: ${harness.name} ${message}` });
     }
+    if (registry) compileTriggers(parts.workflows, registry.triggers, problems);
     if (problems.length > 0 || !settings || !registry) return yield* new GraphError({ problems });
     const { auth: _, plugins: _plugins, ...rest } = settings;
     const scripts = read.scripts.map(f => `${f.path}\0${f.text}`).join('\0');

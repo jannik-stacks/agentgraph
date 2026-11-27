@@ -767,7 +767,7 @@ export const githubTracker = (
       )
     );
 
-    const since: Tracker['Service']['since'] = (cursor, read) =>
+    const since: Tracker['Service']['since'] = (cursor, projects) =>
       Stream.fromIterableEffect(
         Effect.gen(function* () {
           const self = yield* me;
@@ -780,7 +780,7 @@ export const githubTracker = (
               all<RestLineComment>(`${repo}/pulls/comments?${window}`),
               all<RestEvent>(`${repo}/issues/events?per_page=100`, page => after(page.at(-1)?.created_at)),
               all<RestPull>(`${repo}/pulls?state=open&per_page=100`),
-              read ? columns : Effect.succeed([]),
+              projects ? columns : Effect.succeed([]),
             ],
             { concurrency: 'unbounded' }
           );
@@ -822,7 +822,11 @@ export const githubTracker = (
                 : undefined;
             if (m) found.push(m);
           }
-          found.push(...board.filter(m => after(m.at)));
+          found.push(
+            ...board
+              .filter(m => after(m.at))
+              .map(m => ({ ...m, trusted: m.trusted || projects!.includes(m.column!.project) }))
+          );
           return found.sort((a, b) => a.at.localeCompare(b.at));
         })
       );

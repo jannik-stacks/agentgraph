@@ -1,4 +1,3 @@
-import { plugins } from '../src/plugins/index.ts';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
@@ -23,9 +22,7 @@ import { appendIssueAt, findStatus, git, issuePath, writeIssueAt } from './kit.t
 import { type Run, type SessionEvent } from '../src/types.ts';
 import { graph as plain, makeTestEvent } from './world.ts';
 
-const graph = await Effect.runPromise(
-  loadGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses, undefined, plugins)
-);
+const graph = await Effect.runPromise(loadGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses));
 
 const unbounded = { ...graph, checks: { ...graph.checks, sized: { ...graph.checks.sized!, run: 'true' } } };
 

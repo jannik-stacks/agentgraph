@@ -170,18 +170,20 @@ const concurrency = {
   cancel: 'A trusted comment stops the session, and the step starts again at once with it as feedback.',
 };
 
-const startsOn = (event: string, t: NonNullable<Workflow['on'][keyof Workflow['on']]>) =>
-  typeof t === 'string'
+const startsOn = (event: string, t: unknown) => {
+  const { label, branches }: { label?: string; branches?: string[] } = typeof t === 'object' && t !== null ? t : {};
+  return typeof t === 'string'
     ? `A trusted ${event.replace('_', ' ')} event reaches a live run as ${t}.`
-    : t.label
-      ? `Adding the ${t.label} label to an issue starts a run.`
+    : label
+      ? `Adding the ${label} label to an issue starts a run.`
       : event === 'dispatch'
         ? 'A run proposal from another workflow starts a run.'
         : event === 'feedback'
           ? 'What a trusted person says or pushes where another run worked starts a retro.'
-          : t.branches
-            ? `${event.replace('_', ' ')} on ${t.branches.join(', ')}: accepted, starts nothing yet.`
+          : branches
+            ? `${event.replace('_', ' ')} on ${branches.join(', ')}: accepted, starts nothing yet.`
             : `Each ${event.replace('_', ' ')} event starts a run.`;
+};
 
 export const WorkflowDetails = ({ workflow }: { workflow: Workflow }) => (
   <div className="space-y-5 p-4 text-xs">
@@ -191,7 +193,7 @@ export const WorkflowDetails = ({ workflow }: { workflow: Workflow }) => (
         {Object.entries(workflow.on).map(([event, t], i) => (
           <span key={event}>
             {i > 0 && ', '}
-            <Term tip={startsOn(event, t ?? {})}>{event.replace('_', ' ')}</Term>
+            <Term tip={startsOn(event, t)}>{event.replace('_', ' ')}</Term>
           </span>
         ))}
       </Field>

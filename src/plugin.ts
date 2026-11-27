@@ -47,6 +47,11 @@ export type Syntax = {
   match: (event: Event, context: { workflows: readonly string[] }) => EventCall | undefined;
   format: (call: Pick<EventCall, 'verb'> & Partial<EventCall>) => string;
 };
+export type Trigger<W = unknown> = {
+  settingsSchema: Schema.Codec<W, unknown>;
+  columns?: (settings: W) => string[] | undefined;
+  match?: (event: Event, settings: W) => EventCall | undefined;
+};
 export type { InstanceHost, InstanceHosts } from './types.ts';
 export { sumHumanInteractions } from './results.ts';
 
@@ -152,7 +157,7 @@ export const tool = <A, I, S = undefined>(definition: {
   });
 };
 
-const members = ['studio', 'tracker', 'runner', 'auth', 'syntax'] as const;
+const members = ['studio', 'tracker', 'runner', 'auth', 'syntax', 'triggers'] as const;
 
 export const makePlugin = <
   S = undefined,
@@ -161,6 +166,7 @@ export const makePlugin = <
   T = unknown,
   H = InstanceHosts,
   L extends Layer.Layer<never, unknown> = Layer.Layer<never, unknown>,
+  W extends Record<string, unknown> = Record<string, unknown>,
 >(
   definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'tools' | 'on' | (typeof members)[number]> & {
     tracker?: (host: TrackerHost) => T;
@@ -174,6 +180,7 @@ export const makePlugin = <
     };
     tools?: Record<string, Tool<Parameters<NonNullable<Tool['execute']>>[0], unknown, ToolContext<S>>>;
     on?: { status?: StatusHook<S>; event?: EventHook<S> };
+    triggers?: { [K in keyof W]: Trigger<W[K]> };
   } & ([S] extends [undefined]
       ? { settingsSchema?: Schema.Codec<S, unknown> }
       : { settingsSchema: Schema.Codec<S, unknown> })
@@ -199,6 +206,16 @@ const PluginFile = Schema.Struct({
   syntax: Schema.optional(Schema.Struct({ match: Fn<Syntax['match']>(), format: Fn<Syntax['format']>() })),
   runner: Schema.optional(Fn<RunnerMember<unknown>>()),
   auth: Schema.optional(Fn<AuthMember<unknown>>()),
+  triggers: Schema.optional(
+    Schema.Record(
+      Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)),
+      Schema.Struct({
+        settingsSchema: Codec,
+        columns: Schema.optionalKey(Fn<NonNullable<Trigger['columns']>>()),
+        match: Schema.optionalKey(Fn<NonNullable<Trigger['match']>>()),
+      })
+    )
+  ),
   on: Schema.optional(
     Schema.Struct({
       status: Schema.optional(Fn<StatusHook<unknown>>()),
@@ -239,6 +256,7 @@ export const readPlugins = async (
   const hooks: ({ plugin: string; settings: unknown } & NonNullable<typeof PluginFile.Type.on>)[] = [];
   const trackers: Record<string, NonNullable<typeof PluginFile.Type.tracker>> = {};
   const syntaxes: Syntax[] = [];
+  const triggers: Record<string, Trigger & { plugin: string }> = {};
   const runners: Record<string, (host: RunnerHost) => Layer.Layer<never, unknown>> = {};
   const auths: Record<string, (host: AuthHost) => ReturnType<AuthMember<unknown>>> = {};
   const pages: (Pick<typeof StudioPage.Type, 'title' | 'page' | 'dataSchema'> & {
@@ -300,6 +318,11 @@ export const readPlugins = async (
           env: Object.fromEntries(env.flatMap(name => (host.env[name] ? [[name, host.env[name]]] : []))),
         });
     if (plugin.syntax) syntaxes.push(plugin.syntax);
+    for (const [key, trigger] of Object.entries(plugin.triggers ?? {})) {
+      if (Object.hasOwn(triggers, key))
+        throw new Error(`${file}: trigger ${key} already defined in ${files[triggers[key]!.plugin]}`);
+      triggers[key] = { ...trigger, plugin: plugin.name };
+    }
     if (runner) runners[plugin.name] = host => runner(host, decoded);
     if (auth) auths[plugin.name] = host => auth(host, decoded);
     if (plugin.on) hooks.push({ plugin: plugin.name, settings: decoded, ...plugin.on });
@@ -344,5 +367,5 @@ export const readPlugins = async (
   const rank = (hook: (typeof hooks)[number]) =>
     order.includes(hook.plugin) ? order.indexOf(hook.plugin) : order.length;
   hooks.sort((a, b) => rank(a) - rank(b));
-  return { tools, pages, hooks, trackers, syntaxes, runners, auths, origins };
+  return { tools, pages, hooks, trackers, syntaxes, triggers, runners, auths, origins };
 };

@@ -1,6 +1,6 @@
 # Running on GitHub
 
-The GitHub App polls without webhooks. See [Workflows](workflows.md#what-starts-a-run) for triggers and [trust](workflows.md#trust-and-scope). <!-- code: src/workflow.ts#isIssueTriggered src/run/sync.ts#syncIssue -->
+The GitHub App polls without webhooks. See [Workflows](workflows.md#what-starts-a-run) for triggers and [trust](workflows.md#trust-and-scope). <!-- code: src/plugins/defaults.ts#defaults src/run/sync.ts#syncIssue -->
 
 ## Create the App
 

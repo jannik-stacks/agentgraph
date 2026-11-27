@@ -724,8 +724,8 @@ describe('githubTracker', () => {
     const events = await Effect.runPromise(
       Effect.flatMap(Tracker, tracker =>
         Effect.andThen(
-          Stream.runCollect(tracker.since('2026-10-16T00:00:00Z', true)),
-          Stream.runCollect(tracker.since('2026-10-16T00:00:00Z', true))
+          Stream.runCollect(tracker.since('2026-10-16T00:00:00Z', [])),
+          Stream.runCollect(tracker.since('2026-10-16T00:00:00Z', []))
         )
       ).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch }, token)), Effect.provide(logger))
     ).then(chunk => [...chunk]);

@@ -1,4 +1,3 @@
-import { plugins } from '../src/plugins/index.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
@@ -179,7 +178,7 @@ await Promise.all(Array.from({ length: 50 }, (_, i) => writeTimelineEvent(proces
     const head = git(w.seed, 'rev-parse', 'HEAD');
     const pr = await writeIssueFile(w.dir, { title: 'Fix it', author: 'agentgraph[bot]', labels: [] }, '');
     writeIssueAt(issuePath(w.dir, pr, 'pull.json'), JSON.stringify({ branch: 'agentgraph/1-2', base: 'main', head }));
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses, undefined, plugins));
+    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
     const run = begin(graph.workflows.issue!, { id: 'issue-1', issue: 1, started: '2026-10-16T00:00:01.000Z' });
     await Effect.runPromise(
       Effect.flatMap(Store, s => s.put({ ...run, checkout: { branch: 'agentgraph/1-2', base: 'main' } })).pipe(
@@ -273,7 +272,7 @@ await runLocked(dir, async () => {
     const w = world();
     await w.tracker('init', w.seed);
     const data = w.data;
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses, undefined, plugins));
+    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
     const run = begin(graph.workflows.triage!, { id: 'triage-1', issue: 1, started: '2026-10-16T00:00:01.000Z' });
     const { issue: _issue, ...imported } = { ...run, id: 'import-1' };
     await Effect.runPromise(
@@ -328,7 +327,7 @@ await runLocked(dir, async () => {
     await w.tracker('init', w.seed);
     await w.tracker('issue', 'A task');
     const data = w.data;
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses, undefined, plugins));
+    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
     const parked = {
       ...begin(graph.workflows.triage!, { id: 'triage-1', issue: 1, started: '2026-10-16T00:00:01.000Z' }),
       status: 'waiting' as const,
@@ -489,7 +488,7 @@ await runLocked(dir, async () => {
       [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
     ]);
     await w.tracker('comment', '2', '/agent explain this line', '--line', 'hello.txt:1');
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses, undefined, plugins));
+    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
     const run = <A, E>(effect: Effect.Effect<A, E, Services>) =>
       Effect.runPromise(
         effect.pipe(
@@ -666,9 +665,7 @@ export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: 
     ['failing tests', { test: 'exit 1' }, 1],
   ] as const)('runs the starter check with %s', async (_name, scripts, code) => {
     const dir = tmp('starter-check');
-    const graph = await Effect.runPromise(
-      loadGraph(join(import.meta.dirname, '..', 'examples', 'starter'), harnesses, undefined, plugins)
-    );
+    const graph = await Effect.runPromise(loadGraph(join(import.meta.dirname, '..', 'examples', 'starter'), harnesses));
     if (scripts !== undefined) writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts }));
     const checked = spawnSync('sh', ['-c', graph.checks.tests!.run!], { cwd: dir, encoding: 'utf8' });
     expect(checked.status, checked.stderr).toBe(code);
@@ -697,7 +694,7 @@ export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: 
     expect((await ensureInstance(root, 'seed', w.seed)).made).toBe(false);
     expect(await ensureBase(i)).toBeUndefined();
     expect(await ensureGraph(i, sandboxGraph)).toBe(sandboxGraph);
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses, undefined, plugins));
+    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
     expect(
       await writeTriggeringIssue(
         { ...graph, trust: [i.owner] },

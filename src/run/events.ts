@@ -7,6 +7,7 @@ import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import { type Workflow, formatTemplate, isRunDone, isQuiet, isMoveKind, getStepReturns } from '../workflow.ts';
 import {
+  findTriggerCalls,
   getEventOutcome,
   isCommand,
   isParked,
@@ -25,7 +26,14 @@ import { type Run, type StoreError, type Trace, type TrackerError } from '../typ
 export const isInScope = (graph: Graph, issue?: Issue) =>
   graph.milestone === undefined || issue?.milestone === graph.milestone;
 
-export const isBoardGraph = (graph: Graph) => Object.values(graph.workflows).some(w => w.on.issues?.column);
+export const findTriggerColumns = (graph: Graph) => {
+  const asked = Object.values(graph.workflows).flatMap(w =>
+    Object.entries(w.on)
+      .map(([key, settings]) => graph.registry.triggers[key]?.columns?.(settings))
+      .filter(columns => columns !== undefined)
+  );
+  return asked.length ? asked.flat() : undefined;
+};
 
 export const formatRunBranch = (
   w: Pick<Workflow, 'branch'> | undefined,
@@ -172,7 +180,7 @@ export const pickEventOutcome = (
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
   const outcome =
     tell || (isParked(run) && isQuiet(w)) || isDeliveredTo(graph, w.name, m) || isCommand(m)
-      ? getEventOutcome(w, run, delivered, lined, target, o.hooked?.get(m.id))
+      ? getEventOutcome(w, run, delivered, lined, target, o.hooked?.get(m.id), findTriggerCalls(graph, w, m))
       : undefined;
   return outcome && (outcome.kind === 'stop' || o.held === undefined || m.at < o.held) ? outcome : undefined;
 };

@@ -4,7 +4,8 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, wr
 import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
 import settings from '../agentgraph.config.ts';
-import { compileWorkflows, type Graph } from '../src/folder.ts';
+import { compileWorkflows, compileTriggers, type Graph } from '../src/folder.ts';
+import { plugins } from '../src/plugins/index.ts';
 import { readInstanceEnv } from '../src/main.ts';
 import type { TrackerSetup } from '../src/tracker.ts';
 import type { Result } from '../src/result.ts';
@@ -52,6 +53,18 @@ const root = join(import.meta.dirname, 'fixtures');
 
 export const graphs = ['agentgraph', 'clarinet', 'kit', 'graph', 'loop'];
 
+export const builtinTriggers: Graph['registry']['triggers'] = Object.fromEntries(
+  plugins.flatMap(p =>
+    Object.entries(('triggers' in p && p.triggers) || {}).map(([key, trigger]) => [key, { ...trigger, plugin: p.name }])
+  )
+);
+
+const compileWithTriggers = (...args: Parameters<typeof compileWorkflows>) => {
+  const workflows = compileWorkflows(...args);
+  compileTriggers(workflows, builtinTriggers, args[1]);
+  return workflows;
+};
+
 export const fixture = (graph: string) => {
   const dir = join(root, graph);
   const file = parse(readFileSync(join(dir, 'settings.yaml'), 'utf8')) as {
@@ -70,7 +83,7 @@ export const fixture = (graph: string) => {
   );
   const problems: Problem[] = [];
   const files = readdirSync(join(dir, 'workflows')).map(name => join(dir, 'workflows', name));
-  const workflows = compileWorkflows(
+  const workflows = compileWithTriggers(
     files.map(path => ({ path, text: readFileSync(path, 'utf8') })),
     problems,
     names
@@ -80,7 +93,7 @@ export const fixture = (graph: string) => {
 
 export const compileWorkflowText = (path: string, text: string, names: Parameters<typeof compileWorkflows>[2]) => {
   const problems: Problem[] = [];
-  return { workflow: Object.values(compileWorkflows([{ path, text }], problems, names))[0], problems };
+  return { workflow: Object.values(compileWithTriggers([{ path, text }], problems, names))[0], problems };
 };
 
 const kinds = ['comment', 'label', 'push', 'pull_request', 'merge', 'issue', 'ask', 'back'] as const;
@@ -114,6 +127,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       hooks: [],
       trackers: {},
       syntaxes: [comments.syntax!],
+      triggers: builtinTriggers,
       runners: {},
       auths: {},
       origins: {},

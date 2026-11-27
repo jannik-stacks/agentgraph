@@ -65,6 +65,21 @@ The context adds an abort `signal` and `priceUsd(model, tokens)`, which prices a
 
 The trace keeps one [`hook`](runs.md#the-trace) line per hook and event, so a pass after a failure asks only the hooks that have no line yet. Its `usd` counts toward `usd-per-run`. See the [mention example](../tests/fixtures/triggers/plugins/mention.ts). <!-- code: src/types.ts#Trace src/trace.ts#getRunSpend tests/fixtures/triggers/plugins/mention.ts#settings -->
 
+## Triggers
+
+`triggers` registers `on` keys. Each key holds a `settingsSchema` that decodes `on.<key>`, an optional `columns(settings)` that names the board projects the tracker read needs, and an optional `match(event, settings)` that returns `{ verb, workflow?, input }` or nothing. The engine stamps the call's source: the origin is the plugin, actor and trust come from the event, and only trusted events start runs. A key that no loaded plugin registers fails the graph load. The shipped `defaults` and `comments` plugins register the keys in [Workflows](reference.md#workflows).
+
+```ts
+triggers: {
+  starred: {
+    settingsSchema: Schema.Struct({ label: Schema.String }),
+    match: (event, { label }) => (event.kind === 'label' && event.label === label ? { verb: 'start', input: {} } : undefined),
+  },
+}
+```
+
+<!-- code: src/plugin.ts#Trigger src/verbs.ts#findTriggerCalls src/folder.ts#compileTriggers src/plugins/defaults.ts#defaults src/run/events.ts#findTriggerColumns -->
+
 ## Comment syntax
 
 `syntax` turns a trusted tracker event into a verb call and back. `match(event, { workflows })` returns `{ verb, workflow, input }` or nothing; `format(call)` writes a call as comment text. The first plugin whose `match` returns a call wins. The shipped `comments` plugin reads [`/agent` comments](workflows.md#commands); without a syntax plugin, comments are plain text and only the CLI, tells and labels steer runs.
@@ -75,6 +90,7 @@ syntax: {
   format: ({ verb }) => `!${verb}`,
 }
 ```
+
 <!-- code: src/plugin.ts#Syntax src/plugins/comments.ts#comments src/verbs.ts#makeEventWithCall -->
 
 ## Trackers

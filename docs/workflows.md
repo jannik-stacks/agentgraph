@@ -38,7 +38,7 @@ Runs also start through human or [agent dispatch](#dispatch), [retros](#retros) 
 
 `/agent` selects the first comment workflow. Unmarked comments supply context unless a workflow [hears them](#what-a-live-run-hears); pull request comments belong to their issue. Taken comments retain eyes reactions.
 
-A label starts its workflow once per issue; restart starts it again. One work run holds the issue. Removing its trigger label stops it. <!-- code: src/workflow.ts#isIssueTriggered --> <!-- code: src/run/instruction.ts#runInstruction --> <!-- code: src/workflow.ts#WorkflowFrontmatter --> <!-- code: src/run/sync.ts#syncIssue -->
+A label starts its workflow once per issue; restart starts it again. An edited comment can answer a waiting run but never starts or restarts one. One work run holds the issue. Removing its trigger label stops it. <!-- code: src/plugins/defaults.ts#defaults --> <!-- code: src/run/instruction.ts#runInstruction --> <!-- code: src/workflow.ts#WorkflowFrontmatter --> <!-- code: src/run/sync.ts#syncIssue -->
 
 ### Commands
 
@@ -46,12 +46,12 @@ Every way to steer a run is a verb call: `start`, `answer`, `stop`, `cancel`, `r
 
 The shipped `comments` [plugin](plugins.md#comment-syntax) reads comments as calls. `/agent <text>` answers; colons join a workflow, a verb and a step:
 
-| Comment | Call |
-| --- | --- |
-| `/agent:stop [why]` | `stop` |
-| `/agent:cancel` | `cancel` |
-| `/agent:restart[:<step>]` | `restart` |
-| `/agent:<workflow> [text]` | `answer`, or start the workflow |
+| Comment                             | Call                            |
+| ----------------------------------- | ------------------------------- |
+| `/agent:stop [why]`                 | `stop`                          |
+| `/agent:cancel`                     | `cancel`                        |
+| `/agent:restart[:<step>]`           | `restart`                       |
+| `/agent:<workflow> [text]`          | `answer`, or start the workflow |
 | `/agent:<workflow>:<verb>[:<step>]` | The verb on that workflow's run |
 
 [`commands`](reference.md#settingsyaml) gates trusted users for each verb and comment workflow, whatever the source. Unknown, disabled or unauthorized calls do nothing, with reasons. <!-- code: src/verbs.ts#pickVerbTarget src/workflow.ts#CommandSettings -->
@@ -68,13 +68,13 @@ A workflow's `on` map can say what a trusted event does to its live runs:
 on: { issues: { label: agent:ready }, comment: answer, changes_requested: answer }
 ```
 
-Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome: a marked comment answers; at a human wait, approval or merge passes and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome src/workflow.ts#moves -->
+Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome: a marked comment answers; at a human wait, approval or merge passes and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome src/workflow.ts#moveKinds -->
 
 With `comment: answer`, any trusted comment on the issue or its pull request wakes the run, without `/agent`. The prompt says the comment may be meant for someone else; the agent then proposes nothing. With a router, the comment starts the router instead. An answered review carries its body and line comments. Per issue, per person or by a classifier, [event hooks](plugins.md#event-hooks) decide in code. <!-- code: src/verbs.ts#unmarkedNote src/run/events.ts#pickEventOutcome src/run/sync.ts#syncIssue src/run/follow.ts#runAside -->
 
 ## Project boards
 
-Column triggers are read on each sync. `project` selects a board; otherwise only the repository owner's boards count. Either `label` or `column` can trigger work; the column also adds the configured label. Leaving the column does not stop work. <!-- code: src/plugins/github.ts#githubTracker src/run/sync.ts#syncIssue --> <!-- code: src/workflow.ts#issueSources --> <!-- code: src/run/sync.ts#syncIssue -->
+Column triggers are read on each sync. `project` selects a board; otherwise only the repository owner's boards count. Either `label` or `column` can trigger work; the column also adds the configured label. Leaving the column does not stop work. <!-- code: src/plugins/github.ts#githubTracker src/run/sync.ts#syncIssue --> <!-- code: src/plugins/defaults.ts#defaults --> <!-- code: src/run/sync.ts#syncIssue -->
 
 Missing access is reported; other triggers work. See [credentials](github.md#project-boards) and [board writes](plugins.md#status-hooks). <!-- code: src/plugins/github.ts#readProjectToken --> <!-- code: tests/fixtures/triggers/plugins/board.ts src/plugins/github.ts#githubTracker -->
 
@@ -158,13 +158,13 @@ Status headers move from the issue to its pull request and track status changes,
 
 [`status` mappings](reference.md#settingsyaml) rename/disable display; hooks still fire. <!-- code: src/folder.ts#GraphSettings src/tracker.ts#makeStatusLabel -->
 
-| Label | Cause |
-| --- | --- |
-| `agent:working` | Step or child running |
-| `agent:needs-review` | Human wait with pull request |
+| Label                | Cause                                             |
+| -------------------- | ------------------------------------------------- |
+| `agent:working`      | Step or child running                             |
+| `agent:needs-review` | Human wait with pull request                      |
 | `agent:needs-answer` | Question, no pull request, limits or engine error |
-| `agent:done` | Latest run finished |
-| `agent:stopped` | Latest run stopped |
+| `agent:done`         | Latest run finished                               |
+| `agent:stopped`      | Latest run stopped                                |
 
 <!-- code: src/event.ts#issueStatuses src/context.ts#findIssueStatus src/run/settle.ts#writeStatus src/tracker.ts#makeStatusLabel --> <!-- code: src/context.ts#proposeQuestion -->
 
