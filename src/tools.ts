@@ -31,21 +31,18 @@ const track = <T>(set: Set<Promise<unknown>>, pending: Promise<T>) => {
   void pending.finally(() => set.delete(pending)).catch(() => {});
   return pending;
 };
+
 const magicBytes = [
   ['image/png', Buffer.from('89504e470d0a1a0a', 'hex')],
   ['image/jpeg', Buffer.from('ffd8ff', 'hex')],
 ] as const;
 
 const makeFiles = (
-  trace: (
-    action: 'put' | 'read',
-    ref: string,
-    bytes: number,
-    hash: string,
-    type: Awaited<ReturnType<ToolContext['readFile']>>['type']
-  ) => Promise<void>,
-  save: (bytes: Uint8Array, signal: AbortSignal) => Promise<string>
+  trace: (event: Extract<SessionEvent, { type: 'tool' }>) => void | Promise<void>,
+  { save, session }: { save: (bytes: Uint8Array, signal: AbortSignal) => Promise<string>; session: string }
 ) => {
+  const note = (action: 'put' | 'read', input: Record<string, unknown>) =>
+    trace({ type: 'tool', id: randomUUID(), name: `file_${action}`, input: { ...input, session }, ok: true });
   const files = new Map<string, Awaited<ReturnType<ToolContext['readFile']>> & { hash: string }>();
   let pending = 0;
   let total = 0;
@@ -55,22 +52,21 @@ const makeFiles = (
     signal.throwIfAborted();
     if (closed) throw new Error(message);
   };
-  const read = async (ref: string, signal: AbortSignal) => {
-    try {
-      signal.throwIfAborted();
-      const file = files.get(ref);
-      if (closed || !file) throw new Error('unknown, expired or outside this session');
-      await trace('read', ref, file.bytes.length, file.hash, file.type);
-      ensureOpen(signal, 'session closed');
-      if (!files.delete(ref)) throw new Error('unknown, expired or outside this session');
-      total -= file.bytes.length;
-      return { type: file.type, bytes: new Uint8Array(file.bytes) };
-    } catch (error) {
-      throw new Error(`File ${ref}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-    }
-  };
   return {
-    read,
+    read: async (ref: string, signal: AbortSignal) => {
+      try {
+        signal.throwIfAborted();
+        const file = files.get(ref);
+        if (closed || !file) throw new Error('unknown, expired or outside this session');
+        await note('read', { ref, bytes: file.bytes.length, type: file.type, hash: file.hash });
+        ensureOpen(signal, 'session closed');
+        if (!files.delete(ref)) throw new Error('unknown, expired or outside this session');
+        total -= file.bytes.length;
+        return { type: file.type, bytes: new Uint8Array(file.bytes) };
+      } catch (error) {
+        throw new Error(`File ${ref}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      }
+    },
     put: async (source: AsyncIterable<Uint8Array>, signal: AbortSignal) => {
       ensureOpen(signal);
       if (pending >= 2) throw new Error('File upload: concurrent upload limit reached');
@@ -97,7 +93,7 @@ const makeFiles = (
         try {
           const hash = await save(bytes, signal);
           ensureOpen(signal);
-          await trace('put', ref, size, hash, type);
+          await note('put', { ref, bytes: size, type, hash });
           ensureOpen(signal);
           files.set(ref, { bytes, type, hash });
           return ref;
@@ -120,8 +116,8 @@ const makeFiles = (
 export const startTools = async (
   tools: Awaited<ReturnType<typeof readPlugins>>['tools'],
   context: Omit<ToolContext<unknown>, 'settings' | 'abortSignal' | 'readFile'>,
-  trace: (event: Extract<SessionEvent, { type: 'tool' }>) => void | Promise<void>,
-  storage: { save: Parameters<typeof makeFiles>[1]; session: string },
+  trace: Parameters<typeof makeFiles>[0],
+  storage: Parameters<typeof makeFiles>[1],
   route = { host: '127.0.0.1', subnet: '127.0.0.0/8' },
   hidden: readonly string[] = [],
   timeout = 30_000
@@ -138,15 +134,7 @@ export const startTools = async (
   const controllers = new Set<AbortController>();
   const running = new Set<Promise<unknown>>();
   const calls = new Set<Promise<unknown>>();
-  const files = makeFiles(async (action, ref, bytes, hash, type) => {
-    await trace({
-      type: 'tool',
-      id: randomUUID(),
-      name: `file_${action}`,
-      input: { ref, bytes, type, hash, session: storage.session },
-      ok: true,
-    });
-  }, storage.save);
+  const files = makeFiles(trace, storage);
   const peers = new BlockList();
   const [address, prefix] = route.subnet.split('/');
   peers.addSubnet(address!, Number(prefix), getFamily(address!));
@@ -185,27 +173,14 @@ export const startTools = async (
       !peers.check(peer, getFamily(peer)) ||
       request.headers.host !== new URL(origin).host ||
       (request.headers.origin !== undefined && request.headers.origin !== origin)
-    ) {
-      response.writeHead(403).end();
-      return;
-    }
-    if (request.url !== path && request.url !== `${path}/files`) {
-      response.writeHead(404).end();
-      return;
-    }
+    )
+      return void response.writeHead(403).end();
+    if (request.url !== path && request.url !== `${path}/files`) return void response.writeHead(404).end();
     const authorization = Buffer.from(request.headers.authorization ?? '');
-    if (authorization.length !== bearer.length || !timingSafeEqual(authorization, bearer)) {
-      response.writeHead(401).end();
-      return;
-    }
-    if (request.method !== 'POST') {
-      response.writeHead(405).end();
-      return;
-    }
-    if (controllers.size >= 4) {
-      response.writeHead(429).end();
-      return;
-    }
+    if (authorization.length !== bearer.length || !timingSafeEqual(authorization, bearer))
+      return void response.writeHead(401).end();
+    if (request.method !== 'POST') return void response.writeHead(405).end();
+    if (controllers.size >= 4) return void response.writeHead(429).end();
     const controller = new AbortController();
     controllers.add(controller);
     let received = false;
@@ -328,10 +303,7 @@ export const startTools = async (
     mcp.setRequestHandler(CallToolRequestSchema, request => track(calls, call(request)));
     try {
       const text = await readRequestBody(request);
-      if (text === undefined) {
-        response.writeHead(413).end();
-        return;
-      }
+      if (text === undefined) return void response.writeHead(413).end();
       received = true;
       controller.signal.throwIfAborted();
       const body: unknown = JSON.parse(text);
