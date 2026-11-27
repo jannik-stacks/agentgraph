@@ -206,3 +206,5 @@ Each rule here names the check that enforces it. A `bin/ratchets.mjs` count fail
 65. Every network call in the engine has a timeout: `fetch` runs only in the files `.oxlintrc.json` allowlists, inside
     `Effect.tryPromise` with its signal and `Effect.timeoutOrElse` (oxlint `no-restricted-globals` and
     `no-restricted-properties`).
+66. Only the files `.oxlintrc.json` lists read `process.env`; other engine code gets settings and secrets from
+    them or from Effect `Config` (oxlint `node/no-process-env`).

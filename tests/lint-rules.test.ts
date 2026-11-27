@@ -14,7 +14,7 @@ const config = {
   overrides: repo.overrides.map((o: { rules: Record<string, unknown> }) => ({ ...o, rules: withoutStyle(o.rules) })),
 };
 
-it('flags fetch outside the allowlisted files', () => {
+it('flags fetch and process.env outside the allowlisted files', () => {
   const dir = tmp('lint-rules');
   write(dir, {
     '.oxlintrc.json': JSON.stringify(config),
@@ -22,7 +22,9 @@ it('flags fetch outside the allowlisted files', () => {
       "export const a = () => fetch('https://example.com');",
       "export const b = () => globalThis.fetch('https://example.com');",
       "export const c = (fetch: typeof globalThis.fetch) => fetch('https://example.com');",
+      'export const e = process.env.HOME;',
     ].join('\n'),
+    'src/owner.ts': 'export const f = process.env.HOME;\n',
     'src/plugins/runners/remote.ts': "export const d = () => fetch('https://example.com');\n",
   });
   const { stdout } = spawnSync(process.execPath, [join(root, 'node_modules/oxlint/bin/oxlint'), '-f', 'json', 'src'], {
@@ -35,5 +37,6 @@ it('flags fetch outside the allowlisted files', () => {
   expect(diagnostics.map(d => `${d.filename}:${d.labels[0]!.span.line} ${d.code}`).sort()).toEqual([
     'src/run/a.ts:1 eslint(no-restricted-globals)',
     'src/run/a.ts:2 eslint(no-restricted-properties)',
+    'src/run/a.ts:4 node(no-process-env)',
   ]);
 });
