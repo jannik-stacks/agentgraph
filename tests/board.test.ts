@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { board } from '../src/plugins/board.ts';
 import type { HookContext } from '../src/plugin.ts';
+import { findShipped } from './fixtures.ts';
 import { makeTestHookContext } from './kit.ts';
+
+const board = findShipped('board');
 
 const settings = {
   project: 'acme/3',

@@ -1,0 +1,44 @@
+{
+  "name": "board",
+  "env": [],
+  "settings": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "working": {
+                "type": "string"
+              },
+              "needs-review": {
+                "type": "string"
+              },
+              "needs-answer": {
+                "type": "string"
+              },
+              "done": {
+                "type": "string"
+              },
+              "stopped": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "definitions": {}
+  },
+  "triggers": {},
+  "tools": {},
+  "hooks": ["status"]
+}

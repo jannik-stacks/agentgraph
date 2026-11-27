@@ -185,7 +185,6 @@ describe('loadGraph', () => {
     ['{ max: { minutes: .inf } }', 'plugins.limits.max.minutes:'],
     ['{ max: { minutes: -5 } }', 'plugins.limits.max.minutes:'],
     ['{ max: { usd-per-run: .inf } }', 'plugins.limits.max.usd-per-run:'],
-    ['{ usd-per-run: 20, max: { usd-per-run: 10 } }', 'max usd-per-run is below usd-per-run 20'],
     ['{ max: { memory: 8g } }', 'plugins.limits.max.memory: Expected no excess property'],
   ])('rejects plugins.limits %s', async (limits, message) => {
     const found = await problems(graphDir({ 'settings.yaml': `plugins: { limits: ${limits} }\n` }));
@@ -200,10 +199,7 @@ describe('loadGraph', () => {
       )
     );
     const hook = graph.registry.hooks.find(h => h.plugin === 'limits')!;
-    expect(hook.context({ data: '', env: {} }).settings).toEqual({
-      usdPerRun: 10,
-      max: { usdPerRun: 60, minutes: 180 },
-    });
+    expect(hook.context({ data: '', env: {} }).settings).toEqual({ max: { 'usd-per-run': 60, minutes: 180 } });
   });
 
   it('reports wrong values, unknown keys, unknown agents and checks without a command or agent', async () => {

@@ -28,3 +28,5 @@ export const board = () =>
       },
     },
   });
+
+export default board;

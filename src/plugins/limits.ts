@@ -104,3 +104,5 @@ export const limits = () =>
       },
     },
   });
+
+export default limits;

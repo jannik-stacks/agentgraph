@@ -1,0 +1,42 @@
+{
+  "name": "limits",
+  "env": [],
+  "settings": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "usd-per-run": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max": {
+          "type": "object",
+          "properties": {
+            "minutes": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "usd-per-run": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "definitions": {}
+  },
+  "triggers": {},
+  "tools": {},
+  "hooks": ["session"]
+}
