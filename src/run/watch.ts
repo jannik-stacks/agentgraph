@@ -11,7 +11,7 @@ export type ServedInstance = Omit<WatchInstance, 'files'> & {
   sweep: () => void;
 };
 
-export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
+export const makeWatchHost = () => {
   const retries = new Map<string, NodeJS.Timeout>();
   const lap = (i: ServedInstance) => {
     i.lap();
@@ -19,7 +19,7 @@ export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
     const retry = setTimeout(() => {
       retries.delete(i.name);
       if (served.get(i.name) === i && readInbox(i.data).pending.length) lap(i);
-    }, retryMs);
+    }, 30_000);
     retry.unref();
     retries.set(i.name, retry);
   };
