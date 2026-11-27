@@ -537,7 +537,7 @@ describe('coworker', () => {
         say(where, comment(8, 'morgan', true, '/agent hello', at()));
         const [again] = yield* syncIssue(small, 7);
         const now = at();
-        review = { ...review, at: now, comment: { ...review.comment!, at: now, id: now } };
+        review = { ...review, at: now, comment: { ...review.comment!, at: now, id: 'r2' } };
         say(where, { ...review, comment: { ...review.comment!, path: 'hello.txt', line: 1 } });
         const [done] = yield* syncIssue(small, 7);
         return [again, done];
@@ -549,7 +549,7 @@ describe('coworker', () => {
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body.split('\n')[0], c.under, c.path])).toEqual([
       ['@morgan Hello or hi?', undefined, undefined],
       ['@morgan And bye?', undefined, undefined],
-      ['Said bye.', review.at, 'hello.txt'],
+      ['Said bye.', 'r2', 'hello.txt'],
     ]);
     expect(readFileSync(issuePath(where.tracker, 8), 'utf8')).toMatch(
       /\n---\n\n<!-- agentgraph status -->\n> ※ Done\n\n<details><summary>Runs<\/summary>\n\n[^]*\| issue \| implement \| done \| \$0\.00 of \$10 \|[^]*<!-- end agentgraph status -->\n\nCloses #7\n/
