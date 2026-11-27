@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
 import { appendInboxEvents, readInbox, removeOldInboxRows, removeStaleInboxEvents } from './inbox.ts';
 
-type ServedInstance = Omit<WatchInstance, 'files'> & {
+export type ServedInstance = Omit<WatchInstance, 'files'> & {
   plugin: string;
   watch?: (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
   data: string;
