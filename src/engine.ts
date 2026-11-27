@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Instance } from './settings.ts';
-import { existsSync, readdirSync } from 'node:fs';
+import { readDirOrEmpty } from './read.ts';
 import { Effect, Layer, Schedule, Stream } from 'effect';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
@@ -13,25 +13,18 @@ import { formatComment } from './services.ts';
 import { findCheckVerdicts, findLatestChecks } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
-type StoredRun = ReturnType<InstanceHost['readRuns']>[number];
-
-const readStoredRun = (data: string, id: string, versions: Record<string, string>): StoredRun | undefined => {
-  const run = readRunSync(data, id);
-  if (!run) return undefined;
-  return {
-    data,
-    run,
-    labels: readRunLabels(data, id),
-    latest: findLatestChecks(readChecksSync(data, id), versions),
-  };
-};
-
 export const readStoredRuns = ({
   data,
   checks = {},
-}: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] }) => {
+}: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] }): ReturnType<InstanceHost['readRuns']> => {
   const versions = Object.fromEntries(Object.entries(checks).map(([check, c]) => [check, c.version]));
-  return (existsSync(data) ? readdirSync(data) : []).flatMap(id => readStoredRun(data, id, versions) ?? []);
+  return readDirOrEmpty(data).flatMap(id => {
+    const run = readRunSync(data, id);
+    if (!run) return [];
+    return [
+      { data, run, labels: readRunLabels(data, id), latest: findLatestChecks(readChecksSync(data, id), versions) },
+    ];
+  });
 };
 
 export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, data: string, runs: readonly Run[]) =>

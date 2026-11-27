@@ -109,12 +109,7 @@ export const readInstanceEnv = async (
     readTrackerName.pipe(Effect.provideService(ConfigProvider.ConfigProvider, makeEnvProvider(env)))
   );
   env.AGENTGRAPH_TRACKER = named || (instance ? 'folder' : '');
-  const names = {
-    config: 'AGENTGRAPH_CONFIG',
-    provider: 'AGENTGRAPH_PROVIDER',
-    harness: 'AGENTGRAPH_HARNESS',
-  } as const;
-  for (const [key, value] of Object.entries(choice)) if (value) env[names[key as keyof typeof names]] = value;
+  for (const [key, value] of Object.entries(choice)) if (value) env[`AGENTGRAPH_${key.toUpperCase()}`] = value;
   return { env, config: makeEnvProvider(env) };
 };
 
