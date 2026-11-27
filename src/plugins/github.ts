@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createPrivateKey, sign } from 'node:crypto';
+import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { promisify } from 'node:util';
 import { Cache, Clock, Config, Effect, Exit, Layer, Option, Redacted, Schedule, Stream, Semaphore } from 'effect';
 import {
@@ -265,7 +265,7 @@ const refPath = (branch: string) =>
     ? Effect.fail(new TrackerError({ status: 422, message: `invalid branch "${branch}"` }))
     : Effect.succeed(`heads/${branch.split('/').map(encodeURIComponent).join('/')}`);
 
-const requester = (fetch: Fetch) => {
+const requester = (fetch: Fetch = (url, init) => globalThis.fetch(url, init)) => {
   const etags = new Map<string, { auth: string; version: string; etag: string; data: unknown; next?: string }>();
   let reset = 0;
   return <T>(method: string, path: string, auth: string, body?: unknown, version = '2022-11-28') =>
@@ -331,7 +331,11 @@ const requester = (fetch: Fetch) => {
       const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') ?? '')?.[1];
       const out = { data, ...(next && { next }) };
       const etag = res.headers.get('etag');
-      if (method === 'GET' && etag) etags.set(url, { auth, version, etag, ...out });
+      if (method === 'GET' && etag) {
+        etags.delete(url);
+        etags.set(url, { auth, version, etag, ...out });
+        if (etags.size > 1000) etags.delete(etags.keys().next().value!);
+      }
       return out;
     });
 };
@@ -352,9 +356,8 @@ const freshMs = 5_000;
 
 const appToken = (
   app: { repo: string; id: string; key: Redacted.Redacted },
-  fetch: Fetch = globalThis.fetch
+  request: ReturnType<typeof requester>
 ): AppToken => {
-  const request = requester(fetch);
   const tokens = new Map<TokenScope, { value: string; expires: number; minted: number }>();
   const minting = Semaphore.makeUnsafe(1);
   return (scope, refused) =>
@@ -412,13 +415,17 @@ const asApp = <T>(
 /** @internal */
 export const githubTracker = (
   app: { repo: string; id: string; key: Redacted.Redacted },
-  fetch: Fetch = globalThis.fetch,
-  token: AppToken = appToken(app, fetch),
-  trust?: readonly string[],
-  studio?: string,
+  options: {
+    fetch?: Fetch;
+    token?: AppToken;
+    trust?: readonly string[] | undefined;
+    studio?: string;
+  } = {},
   projectToken = readProjectToken
 ): Layer.Layer<Tracker> => {
-  const request = requester(fetch);
+  const { trust, studio } = options;
+  const request = requester(options.fetch);
+  const token = options.token ?? appToken(app, request);
   const graphql = <T>(auth: string, query: string, variables: Record<string, unknown>) =>
     request<{ data?: T; errors?: { type?: string; message: string }[] }>('POST', '/graphql', auth, {
       query,
@@ -1234,13 +1241,11 @@ export const githubTracker = (
   });
 };
 
-export const readInstallationReach = (
-  app: { repo: string; id: string; key: Redacted.Redacted },
-  fetch: Fetch = globalThis.fetch
-) =>
+export const readInstallationReach = (app: { repo: string; id: string; key: Redacted.Redacted }, fetch?: Fetch) =>
   Effect.gen(function* () {
-    const token = yield* appToken(app, fetch)('repos');
-    const { data } = yield* requester(fetch)<{ repositories: { full_name: string }[] }>(
+    const request = requester(fetch);
+    const token = yield* appToken(app, request)('repos');
+    const { data } = yield* request<{ repositories: { full_name: string }[] }>(
       'GET',
       '/installation/repositories?per_page=100',
       token
@@ -1256,7 +1261,6 @@ export const readInstallationReach = (
   });
 
 const setups = new Map<string, TrackerSetup>();
-const currentFetch: Fetch = (url, init) => globalThis.fetch(url, init);
 
 export const github = makePlugin({
   name: 'github',
@@ -1265,15 +1269,15 @@ export const github = makePlugin({
     const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;
     if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
     const app = { repo: host.repo, id, key: Redacted.make(key) };
-    const cached = JSON.stringify([app.repo, id, key, host.studio]);
+    const cached = JSON.stringify([app.repo, id, createHash('sha256').update(key).digest('hex'), host.studio]);
     const known = setups.get(cached);
     if (known) return known;
-    const token = appToken(app, currentFetch);
+    const token = appToken(app, requester());
     const layers = new Map<string, Layer.Layer<Tracker>>();
     const setup: TrackerSetup = {
       layer: trust => {
         const key = JSON.stringify(trust) ?? '';
-        const layer = layers.get(key) ?? githubTracker(app, currentFetch, token, trust, host.studio);
+        const layer = layers.get(key) ?? githubTracker(app, { token, trust, studio: host.studio });
         layers.set(key, layer);
         return layer;
       },

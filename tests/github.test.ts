@@ -76,7 +76,7 @@ const writeField = (
 ) =>
   Effect.runPromiseExit(
     Effect.flatMap(Tracker, t => t.writeField!(7, { project: 'acme/3', field, value })).pipe(
-      Effect.provide(githubTracker(app, f.fetch, undefined, undefined, undefined, token))
+      Effect.provide(githubTracker(app, { fetch: f.fetch }, token))
     )
   );
 
@@ -86,7 +86,7 @@ const findMutations = (f: ReturnType<typeof fake>) =>
     .map(c => /mutation[^{]*\{\s*(\w+)/.exec((c.body as { query: string }).query)?.[1]);
 
 const run = <A, E>(f: ReturnType<typeof fake>, effect: Effect.Effect<A, E, Tracker>) =>
-  Effect.runPromise(Effect.provide(effect, githubTracker(app, f.fetch)));
+  Effect.runPromise(Effect.provide(effect, githubTracker(app, { fetch: f.fetch })));
 
 const issue = (n: number, more: object = {}) => ({
   id: 1000 + n,
@@ -438,7 +438,7 @@ describe('githubTracker', () => {
         yield* tracker.issues();
         auth = 'second';
         yield* tracker.issues();
-      }).pipe(Effect.provide(githubTracker(app, f.fetch, () => Effect.sync(() => auth))))
+      }).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch, token: () => Effect.sync(() => auth) })))
     );
     expect(
       f.calls.filter(c => c.path.startsWith('/repos/o/r/issues')).map(c => c.headers.get('if-none-match'))
@@ -470,7 +470,7 @@ describe('githubTracker', () => {
         yield* Fiber.join(pending);
         return [before, reads];
       }).pipe(
-        Effect.provide(githubTracker(app, f.fetch)),
+        Effect.provide(githubTracker(app, { fetch: f.fetch })),
         Effect.provide(TestClock.layer()),
         Effect.provide(Logger.layer([Logger.make(({ message }) => void warnings.push(message))]))
       )
@@ -502,7 +502,7 @@ describe('githubTracker', () => {
         yield* Fiber.join(pending);
         yield* Fiber.join(limited);
         return [before, reads];
-      }).pipe(Effect.provide(githubTracker(app, f.fetch)), Effect.provide(TestClock.layer()))
+      }).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch })), Effect.provide(TestClock.layer()))
     );
     expect(counts).toEqual([2, 4]);
   });
@@ -727,10 +727,7 @@ describe('githubTracker', () => {
           Stream.runCollect(tracker.since('2026-10-16T00:00:00Z', true)),
           Stream.runCollect(tracker.since('2026-10-16T00:00:00Z', true))
         )
-      ).pipe(
-        Effect.provide(githubTracker(app, f.fetch, undefined, undefined, undefined, token)),
-        Effect.provide(logger)
-      )
+      ).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch }, token)), Effect.provide(logger))
     ).then(chunk => [...chunk]);
     expect([
       events.map(m => [m.issue, m.actor, m.trusted, m.column?.project, m.column?.name]),
@@ -856,7 +853,7 @@ describe('githubTracker', () => {
     const t = await Effect.runPromise(
       Effect.provide(
         Effect.flatMap(Tracker, tracker => tracker.issue(8)),
-        githubTracker(app, f.fetch, undefined, ['bob', 'stx-agentgraph[bot]'])
+        githubTracker(app, { fetch: f.fetch, trust: ['bob', 'stx-agentgraph[bot]'] })
       )
     );
     expect(t.title).toBe('Issue 8');
@@ -956,7 +953,7 @@ describe('githubTracker', () => {
     const events = await Effect.runPromise(
       Effect.provide(
         Effect.flatMap(Tracker, tracker => Stream.runCollect(tracker.since(cursor))),
-        githubTracker(app, f.fetch, undefined, ['alice'])
+        githubTracker(app, { fetch: f.fetch, trust: ['alice'] })
       )
     );
     expect([...events].map(m => [m.actor, m.trusted, m.commit?.title])).toEqual([
@@ -1013,7 +1010,7 @@ describe('githubTracker', () => {
       ],
       'GET /repos/o/r/collaborators/ana/permission': { permission: 'write' },
     });
-    const layer = githubTracker(app, f.fetch);
+    const layer = githubTracker(app, { fetch: f.fetch });
     const read = Effect.flatMap(Tracker, tracker => tracker.issue(8));
     const now = vi.spyOn(Date, 'now');
     const initial = Date.now();
@@ -1476,7 +1473,7 @@ describe('githubTracker', () => {
         ([n, p]) => Effect.flatMap(Tracker, tracker => tracker.apply(n, p))
       ).pipe(
         Effect.provideService(currentRunLinkRef, mark),
-        Effect.provide(githubTracker(app, f.fetch, undefined, undefined, 'http://studio:5492/'))
+        Effect.provide(githubTracker(app, { fetch: f.fetch, studio: 'http://studio:5492/' }))
       )
     );
     const at = applied[0]!.at!;
@@ -1721,7 +1718,7 @@ describe('githubTracker', () => {
           });
         };
         const request = Effect.flatMap(Tracker, tracker => tracker.apply(7, { kind: 'comment', body: 'Hello' })).pipe(
-          Effect.provide(githubTracker(app, stalled)),
+          Effect.provide(githubTracker(app, { fetch: stalled })),
           Effect.result
         );
         const fiber = yield* Effect.forkChild(request);
@@ -1745,7 +1742,7 @@ describe('githubTracker', () => {
     const failed = await Effect.runPromise(
       Effect.provide(
         Effect.flatMap(Tracker, tracker => Effect.flip(tracker.apply(7, { kind: 'comment', body: 'x' }))),
-        githubTracker(app, flaky)
+        githubTracker(app, { fetch: flaky })
       )
     );
     expect(failed.status).toBe(503);
