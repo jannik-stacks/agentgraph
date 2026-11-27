@@ -14,7 +14,7 @@ import { findUndispatchable, pickCallRun, queueVerbCall, startProposedRun } from
 import { formatCause, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
-import { formatRunBranch } from './events.ts';
+import { formatRunBranch } from './pull/branch.ts';
 import { parseRunMeta, syncIssue } from './sync.ts';
 
 export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;

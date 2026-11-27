@@ -1,7 +1,7 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { formatEventLine, formatParagraphs } from '../context.ts';
 import { Tracker, currentRunLinkRef, findBranchPull } from '../tracker.ts';
-import type { Event, Issue, VerbCall } from '../event.ts';
+import type { Event, VerbCall } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
@@ -29,7 +29,6 @@ import {
 } from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
 import {
-  formatRunBranch,
   isInScope,
   findTriggerColumns,
   makeColumnTrust,
@@ -42,48 +41,16 @@ import {
   pickEventOutcome,
   findCallEvents,
   readHookMoves,
-  readNewestBranch,
   writeReceivedEvents,
   runHooks,
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
 import { formatSettled, makeRunId, queueVerbCall, startRun } from './start.ts';
-import { runAside, runFollow, runCatchUp } from './follow.ts';
+import { runAside } from './attempt.ts';
+import { runCatchUp, runFollow } from './pull/follow.ts';
+import { findHold, formatRunBranch } from './pull/branch.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, SessionStop, type StoreError, type Trace, TrackerError } from '../types.ts';
-
-const findHold = (graph: Graph, r: Run, open: Issue[]) =>
-  Effect.gen(function* () {
-    const w = graph.workflows[r.workflow]!;
-    const t = open.find(t => t.number === r.issue);
-    if (w.branch === undefined || !t) return undefined;
-    const closes = (t.dependsOn ?? []).filter(n => open.some(o => o.number === n)).map(n => `#${n}`);
-    const on = graph.stacks && !r.checkout ? t.stacksOn : undefined;
-    const parent = open.find(o => o.number === on);
-    const waits = parent && !parent.pull && !findBranchPull(open, formatRunBranch(w, { issue: on! }, open));
-    const dropped = on !== undefined && !parent && !(yield* isWorkLanded(w, on));
-    const until = [
-      closes.length && `${closes.join(', ')} ${closes.length > 1 ? 'close' : 'closes'}`,
-      waits && `#${on} has a pull request`,
-    ].filter(Boolean);
-    const why = [
-      until.length && `until ${until.join(' and ')}`,
-      dropped && `#${on}, which it stacks on, closed without a merged pull request`,
-    ].filter(Boolean);
-    return why.length ? why.join('; ') : undefined;
-  });
-
-const isWorkLanded = (w: Workflow, n: number) =>
-  Effect.gen(function* () {
-    const parent = yield* (yield* Tracker).issue(n);
-    if (parent.pull) return parent.state === 'merged';
-    const { branch, pulls } = yield* readNewestBranch(
-      n,
-      r => !!r.checkout?.branch,
-      r => formatRunBranch(w, r ?? { issue: n }, [parent])
-    );
-    return branch === undefined || pulls.some(p => p.state === 'merged');
-  }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`stack parent #${n}`, e), true)));
 
 export const parseRunMeta = (meta: Run['meta']) =>
   Schema.decodeUnknownEffect(Schema.UndefinedOr(PluginMetadata))(meta).pipe(

@@ -8,14 +8,8 @@ import { Store } from '../store.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
-import {
-  formatRunBranch,
-  isInScope,
-  findTriggerColumns,
-  findSettledRuns,
-  makeColumnTrust,
-  pickNewest,
-} from './events.ts';
+import { formatRunBranch } from './pull/branch.ts';
+import { isInScope, findTriggerColumns, findSettledRuns, makeColumnTrust, pickNewest } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
 import { issueDebounceMs, syncIssue, type DriveFork } from './sync.ts';

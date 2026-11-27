@@ -6,7 +6,7 @@ import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { type Prices, getListPriceUsd, readPrices, readPricesPath } from '../prices.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
-import { type Workflow, formatTemplate, isRunDone, isQuiet, isMoveKind, getStepReturns } from '../workflow.ts';
+import { type Workflow, isRunDone, isQuiet, isMoveKind, getStepReturns } from '../workflow.ts';
 import {
   findTriggerCalls,
   getEventOutcome,
@@ -22,6 +22,7 @@ import { type IssueWithPull, getEvents } from '../context.ts';
 import { Tracker, findBranchPull } from '../tracker.ts';
 import { Store } from '../store.ts';
 import { getRunSpend } from '../trace.ts';
+import { formatRunBranch, readWorkedPull } from './pull/branch.ts';
 import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
 export const isInScope = (graph: Graph, issue?: Issue) =>
@@ -39,48 +40,6 @@ export const findTriggerColumns = (graph: Graph) => {
 export const makeColumnTrust = (graph: Graph) => {
   const named = new Set(findTriggerColumns(graph));
   return (m: Event): Event => (m.column && named.has(m.column.project) ? { ...m, trusted: true } : m);
-};
-
-export const formatRunBranch = (
-  w: Pick<Workflow, 'branch'> | undefined,
-  run: Pick<Run, 'issue' | 'checkout'>,
-  issues: Issue[] = []
-) =>
-  run.checkout?.branch ??
-  (w?.branch === undefined
-    ? undefined
-    : formatTemplate(w.branch, issues.find(t => t.number === run.issue) ?? { number: run.issue }));
-
-export const readNewestBranch = <B extends string | undefined>(
-  issue: number,
-  keep: (r: Run) => boolean,
-  named: (r?: Run) => B
-) =>
-  Effect.gen(function* () {
-    const run = (yield* (yield* Store).list({ issue }))
-      .filter(keep)
-      .toSorted((a, b) => a.started.localeCompare(b.started))
-      .at(-1);
-    const branch = named(run);
-    return { run, branch, pulls: branch === undefined ? [] : yield* (yield* Tracker).issues({ branch }) };
-  });
-
-export const readEarlierBranch = (w: Workflow, run: Run, named: string) =>
-  Effect.map(
-    readNewestBranch(
-      run.issue,
-      r => r.workflow === w.name && r.id !== run.id && r.started < run.started && !!r.checkout?.branch,
-      before => before?.checkout?.branch ?? named
-    ),
-    ({ run: before, branch, pulls }) => ({ before, branch, pull: findBranchPull(pulls, branch) })
-  );
-
-const readWorkedPull = (graph: Graph, issue: Issue) => {
-  const named = (r?: Run) => r && formatRunBranch(graph.workflows[r.workflow], r, [issue]);
-  return Effect.map(
-    readNewestBranch(issue.number, r => named(r) !== undefined, named),
-    ({ branch, pulls }) => findBranchPull(pulls, branch)?.number
-  );
 };
 
 export const findCallEvents = (trace: readonly Trace[], origin?: string) =>

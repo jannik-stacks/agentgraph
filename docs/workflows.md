@@ -56,7 +56,7 @@ The shipped `comments` [plugin](plugins.md#comment-syntax) reads comments as cal
 
 [`commands`](reference.md#settingsyaml) gates trusted users for each verb and comment workflow, whatever the source. Unknown, disabled or unauthorized calls do nothing, with reasons. <!-- code: src/verbs.ts#pickVerbTarget src/workflow.ts#CommandSettings -->
 
-Calls prefer work over routers. Restart retains answers and branch, except closed unmerged pull requests get suffixed branches. Verb names are reserved workflow names. <!-- code: src/verbs.ts#pickVerbTarget src/folder.ts#compile --> <!-- code: src/run/steps.ts#runSteps src/run/events.ts#readEarlierBranch src/run/attempt.ts#pickTryOutcome --> <!-- code: src/run/sync.ts#syncIssue -->
+Calls prefer work over routers. Restart retains answers and branch, except closed unmerged pull requests get suffixed branches. Verb names are reserved workflow names. <!-- code: src/verbs.ts#pickVerbTarget src/folder.ts#compile --> <!-- code: src/run/pull/closed.ts#readOwnBranch src/run/pull/branch.ts#readEarlierBranch src/run/attempt.ts#pickTryOutcome --> <!-- code: src/run/sync.ts#syncIssue -->
 
 An answer-only request needs no code change. Otherwise, a first session granted `push` fails if it changes nothing. <!-- code: src/context.ts#formatRequest src/run/attempt.ts#pickTryOutcome --> <!-- code: src/verbs.ts#getEventOutcome -->
 
@@ -70,7 +70,7 @@ on: { issues: { label: agent:ready }, comment: answer, changes_requested: answer
 
 Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome: a marked comment answers; at a human wait, approval or merge passes and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome src/workflow.ts#moveKinds -->
 
-With `comment: answer`, any trusted comment on the issue or its pull request wakes the run, without `/agent`. The prompt says the comment may be meant for someone else; the agent then proposes nothing. With a router, the comment starts the router instead. An answered review carries its body and line comments. Per issue, per person or by a classifier, [event hooks](plugins.md#event-hooks) decide in code. <!-- code: src/verbs.ts#unmarkedNote src/run/events.ts#pickEventOutcome src/run/sync.ts#syncIssue src/run/follow.ts#runAside -->
+With `comment: answer`, any trusted comment on the issue or its pull request wakes the run, without `/agent`. The prompt says the comment may be meant for someone else; the agent then proposes nothing. With a router, the comment starts the router instead. An answered review carries its body and line comments. Per issue, per person or by a classifier, [event hooks](plugins.md#event-hooks) decide in code. <!-- code: src/verbs.ts#unmarkedNote src/run/events.ts#pickEventOutcome src/run/sync.ts#syncIssue src/run/attempt.ts#runAside -->
 
 ## Project boards
 
@@ -126,7 +126,7 @@ A trusted label change that lifts the limit, or `/agent`, resumes the run with s
 
 ## Asides
 
-At human waits, asides use throwaway checkouts of the pull request head. They fork the `back` target's session or start fresh with the thread. Edits are discarded. Only granted `comment` and `back` proposals apply: `comment` keeps waiting; `back` resumes work; an empty proposal list keeps waiting without a reply. Without an open pull request, feedback returns directly to work. <!-- code: src/run/follow.ts#runAside -->
+At human waits, asides use throwaway checkouts of the pull request head. They fork the `back` target's session or start fresh with the thread. Edits are discarded. Only granted `comment` and `back` proposals apply: `comment` keeps waiting; `back` resumes work; an empty proposal list keeps waiting without a reply. Without an open pull request, feedback returns directly to work. <!-- code: src/run/attempt.ts#runAside -->
 
 ## Comments while it works
 
@@ -140,15 +140,15 @@ At human waits, asides use throwaway checkouts of the pull request head. They fo
 
 ## When the base or the graph moves
 
-Human waits configure [`follow`, `checks`, `conflict`](reference.md#steps). <!-- code: src/workflow.ts#Step src/run/follow.ts#runCatchUp -->
+Human waits configure [`follow`, `checks`, `conflict`](reference.md#steps). <!-- code: src/workflow.ts#Step src/run/pull/follow.ts#runCatchUp -->
 
-Runs at human waits and done runs with open pull requests follow and check. Scripts precede judges. Changed work or graphs use all `back` checks; failures return to work, reopening done runs. Runs waiting on questions only follow; their next session hears what the base gained. [Stacks](proposals.md#stacks-on-and-depends-on) follow parents without checks. Graph hashes cover settings, prompts, scripts and plugins. <!-- code: src/run/sync.ts#syncIssue --> <!-- code: src/run/follow.ts#runFollow src/types.ts#Run --> <!-- code: src/run/follow.ts#runCatchUp src/folder.ts#loadGraph -->
+Runs at human waits and done runs with open pull requests follow and check. Scripts precede judges. Changed work or graphs use all `back` checks; failures return to work, reopening done runs. Runs waiting on questions only follow; their next session hears what the base gained. [Stacks](proposals.md#stacks-on-and-depends-on) follow parents without checks. Graph hashes cover settings, prompts, scripts and plugins. <!-- code: src/run/sync.ts#syncIssue --> <!-- code: src/run/pull/follow.ts#runFollow src/types.ts#Run --> <!-- code: src/run/pull/follow.ts#runCatchUp src/folder.ts#loadGraph -->
 
-The base's gains include commits, the diff, issues and pull requests named as `#N` in merged commits, and issues those pull requests close. Judges receive these with the change's diff; scripts get the old base as `AGENTGRAPH_FROM`. Return feedback includes the gains. The followed range stays until checks decide, so each base head is checked once. <!-- code: src/run/follow.ts#readBaseGain src/run/checkout.ts#findFanOutItems -->
+The base's gains include commits, the diff, issues and pull requests named as `#N` in merged commits, and issues those pull requests close. Judges receive these with the change's diff; scripts get the old base as `AGENTGRAPH_FROM`. Return feedback includes the gains. The followed range stays until checks decide, so each base head is checked once. <!-- code: src/run/pull/follow.ts#readBaseGain src/run/checkout.ts#findFanOutItems -->
 
-On conflict, `back` supplies a checkout with conflict markers; leftover markers fail the try. A named `on: conflict` workflow handles them quietly. `ask` or a second conflict at the same base requests a manual update. <!-- code: src/run/follow.ts#moveCheckoutOnto src/run/steps.ts#runSteps -->
+On conflict, `back` supplies a checkout with conflict markers; leftover markers fail the try. A named `on: conflict` workflow handles them quietly. `ask` or a second conflict at the same base requests a manual update. <!-- code: src/run/pull/follow.ts#moveCheckoutOnto src/run/steps.ts#runSteps -->
 
-Catch-up errors retry after the base, branch or graph changes. Refused stacked follows retry three times, then await a branch tip change. Parked runs and older restarts never catch up. <!-- code: src/run/follow.ts#runCatchUp src/workflow.ts#isQuiet -->
+Catch-up errors retry after the base, branch or graph changes. Refused stacked follows retry three times, then await a branch tip change. Parked runs and older restarts never catch up. <!-- code: src/run/pull/follow.ts#runCatchUp src/workflow.ts#isQuiet -->
 
 ## Status on the issue
 
