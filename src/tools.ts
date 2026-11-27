@@ -10,7 +10,6 @@ import {
   type CallToolRequest,
 } from '@modelcontextprotocol/sdk/types.js';
 import { formatRedactedText } from './context.ts';
-import { makeFiles } from './files.ts';
 import type { readPlugins, ToolContext } from './plugin.ts';
 import { type SessionEvent } from './types.ts';
 
@@ -26,6 +25,97 @@ export const readRequestBody = async (request: AsyncIterable<Buffer>, limit = 65
 };
 
 const getFamily = (ip: string) => (isIP(ip) === 6 ? 'ipv6' : 'ipv4');
+
+const track = <T>(set: Set<Promise<unknown>>, pending: Promise<T>) => {
+  set.add(pending);
+  void pending.finally(() => set.delete(pending)).catch(() => {});
+  return pending;
+};
+const magicBytes = [
+  ['image/png', Buffer.from('89504e470d0a1a0a', 'hex')],
+  ['image/jpeg', Buffer.from('ffd8ff', 'hex')],
+] as const;
+
+const makeFiles = (
+  trace: (
+    action: 'put' | 'read',
+    ref: string,
+    bytes: number,
+    hash: string,
+    type: Awaited<ReturnType<ToolContext['readFile']>>['type']
+  ) => Promise<void>,
+  save: (bytes: Uint8Array, signal: AbortSignal) => Promise<string>
+) => {
+  const files = new Map<string, Awaited<ReturnType<ToolContext['readFile']>> & { hash: string }>();
+  let pending = 0;
+  let total = 0;
+  let received = 0;
+  let closed = false;
+  const ensureOpen = (signal: AbortSignal, message = 'File upload: session closed') => {
+    signal.throwIfAborted();
+    if (closed) throw new Error(message);
+  };
+  const read = async (ref: string, signal: AbortSignal) => {
+    try {
+      signal.throwIfAborted();
+      const file = files.get(ref);
+      if (closed || !file) throw new Error('unknown, expired or outside this session');
+      await trace('read', ref, file.bytes.length, file.hash, file.type);
+      ensureOpen(signal, 'session closed');
+      if (!files.delete(ref)) throw new Error('unknown, expired or outside this session');
+      total -= file.bytes.length;
+      return { type: file.type, bytes: new Uint8Array(file.bytes) };
+    } catch (error) {
+      throw new Error(`File ${ref}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+  };
+  return {
+    read,
+    put: async (source: AsyncIterable<Uint8Array>, signal: AbortSignal) => {
+      ensureOpen(signal);
+      if (pending >= 2) throw new Error('File upload: concurrent upload limit reached');
+      if (files.size + pending >= 32) throw new Error('File upload: held file count limit reached');
+      pending++;
+      try {
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        for await (const chunk of source) {
+          signal.throwIfAborted();
+          size += chunk.length;
+          received += chunk.length;
+          if (size > 10 * 1024 * 1024) throw new Error('File upload: exceeds 10 MiB');
+          if (received > 256 * 1024 * 1024) throw new Error('File upload: session input byte limit reached');
+          chunks.push(new Uint8Array(chunk));
+        }
+        ensureOpen(signal);
+        const bytes = Buffer.concat(chunks);
+        const type = magicBytes.find(([, magic]) => bytes.subarray(0, magic.length).equals(magic))?.[0];
+        if (!type) throw new Error('File upload: expected PNG or JPEG magic bytes');
+        if (total + size > 64 * 1024 * 1024) throw new Error('File upload: held byte limit reached');
+        const ref = `file_${randomBytes(32).toString('hex')}`;
+        total += size;
+        try {
+          const hash = await save(bytes, signal);
+          ensureOpen(signal);
+          await trace('put', ref, size, hash, type);
+          ensureOpen(signal);
+          files.set(ref, { bytes, type, hash });
+          return ref;
+        } catch (error) {
+          if (!closed) total -= size;
+          throw error;
+        }
+      } finally {
+        pending--;
+      }
+    },
+    close: () => {
+      closed = true;
+      files.clear();
+      total = 0;
+    },
+  };
+};
 
 export const startTools = async (
   tools: Awaited<ReturnType<typeof readPlugins>>['tools'],
@@ -119,6 +209,11 @@ export const startTools = async (
     const controller = new AbortController();
     controllers.add(controller);
     let received = false;
+    const release = (reason?: string) => {
+      clearTimeout(timer);
+      controllers.delete(controller);
+      if (reason) controller.abort(new Error(reason));
+    };
     const timer = setTimeout(() => {
       controller.abort(new Error('tool request timed out'));
       if (!received) {
@@ -128,9 +223,7 @@ export const startTools = async (
     }, timeout);
     if (request.url === `${path}/files`) {
       response.once('close', () => {
-        clearTimeout(timer);
-        controllers.delete(controller);
-        controller.abort(new Error('file request closed'));
+        release('file request closed');
         request.destroy();
       });
       const pending = (async () => {
@@ -144,20 +237,16 @@ export const startTools = async (
               .writeHead(400, { 'Content-Type': 'text/plain' })
               .end(formatRedactedText(error instanceof Error ? error.message : String(error), known));
         } finally {
-          clearTimeout(timer);
-          controllers.delete(controller);
+          release();
         }
       })();
-      calls.add(pending);
-      await pending.finally(() => calls.delete(pending));
+      await track(calls, pending);
       return;
     }
     const mcp = new Server({ name: 'agentgraph-tools', version: '1.0.0' }, { capabilities: { tools: {} } });
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     response.once('close', () => {
-      clearTimeout(timer);
-      controllers.delete(controller);
-      controller.abort(new Error('tool request closed'));
+      release('tool request closed');
       void mcp.close();
     });
     mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -192,19 +281,12 @@ export const startTools = async (
             context: {
               ...context,
               settings: entry.settings,
-              readFile: (ref: string) => {
-                const pending = files.read(ref, controller.signal);
-                calls.add(pending);
-                void pending.finally(() => calls.delete(pending)).catch(() => {});
-                return pending;
-              },
+              readFile: (ref: string) => track(calls, files.read(ref, controller.signal)),
             },
           });
         });
-        running.add(execution);
-        void execution.finally(() => running.delete(execution)).catch(() => {});
         const result = await Promise.race([
-          execution,
+          track(running, execution),
           new Promise<never>((_, reject) => {
             controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {
               once: true,
@@ -243,11 +325,7 @@ export const startTools = async (
       }
       return { content: [{ type: 'text' as const, text: output }], isError: !ok };
     };
-    mcp.setRequestHandler(CallToolRequestSchema, request => {
-      const pending = call(request);
-      calls.add(pending);
-      return pending.finally(() => calls.delete(pending));
-    });
+    mcp.setRequestHandler(CallToolRequestSchema, request => track(calls, call(request)));
     try {
       const text = await readRequestBody(request);
       if (text === undefined) {
@@ -262,8 +340,7 @@ export const startTools = async (
     } catch {
       if (!response.headersSent) response.writeHead(400).end();
     } finally {
-      clearTimeout(timer);
-      controllers.delete(controller);
+      release();
     }
   });
   server.maxConnections = 8;

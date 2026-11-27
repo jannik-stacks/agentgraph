@@ -41,7 +41,7 @@ Each session gets an authenticated MCP endpoint for its selected tools. Calls an
 <!-- code: src/tools.ts#startTools -->
 
 Save a PNG or JPEG in sandbox `/tmp`, run `agi file put <path>`, and pass the returned handle to a tool. `ctx.readFile(ref)` consumes it once. Unknown, consumed or cross-session handles fail. Each upload is limited to 10 MiB. A session allows 32 unread handles, 64 MiB held and 256 MiB total. Bytes persist by hash in `data/files/`; unread handles expire at session close. The `box` runner refuses host tools.
-<!-- code: src/files.ts#makeFiles src/store.ts#fileStore src/tools.ts#startTools src/remote.ts#whyBoxRefused -->
+<!-- code: src/tools.ts#makeFiles src/store.ts#fileStore src/tools.ts#startTools src/remote.ts#whyBoxRefused -->
 
 ## Status hooks
 
