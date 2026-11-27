@@ -1,10 +1,9 @@
-import { parseJson, readDirEntriesOrEmpty, readOrUndefined } from '../read.ts';
+import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../read.ts';
 import { makePlugin } from '../plugin.ts';
 import {
   ensureBase,
   findBranchIssue,
   findPull,
-  findPullIssue,
   runRepoGit,
   runTrackerGit,
   isAncestor,
@@ -14,7 +13,7 @@ import {
 } from '../instance.ts';
 import type { Instance } from '../settings.ts';
 import { formatInstanceFlags } from '../status.ts';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, rm, stat, watch, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -33,7 +32,7 @@ import {
 import type { Proposal } from '../proposal.ts';
 import { hostGit, readGit, mergeTreeOnto, commitPublishedTree } from '../git.ts';
 import { waitForLock } from '../owner.ts';
-import { parseJsonlRows, readRecordSync, writeFileAtomic } from '../store.ts';
+import { writeFileAtomic } from '../store.ts';
 import { splitFrontmatter } from '../workflow.ts';
 import { type Checkout, TrackerError } from '../types.ts';
 import {
@@ -98,11 +97,7 @@ const readStatusFolders = (dir: string) => findFolders(readDirEntriesOrEmpty(dir
 
 /** @internal */
 export const findIssueNumbers = (dir: string) => {
-  const entries = readDirEntriesOrEmpty(dir);
-  const old = entries.find(f => /^\d+\.(md|jsonl)$/.test(f.name))?.name;
-  if (old)
-    throw new Error(`${dir} holds ${old} in the old flat layout; move each issue into its folder <n>/ (see runs.md)`);
-  const folders = findFolders(entries);
+  const folders = findFolders(readDirEntriesOrEmpty(dir));
   return [
     ...new Set(
       [...folders, ...folders.filter(isStatusFolder).flatMap(s => findFolders(readDirEntriesOrEmpty(join(dir, s))))]
@@ -142,7 +137,43 @@ export const writeIssueFile = (dir: string, front: IssueFrontmatter, body: strin
 
 const me = 'agentgraph[bot]';
 
-const timelinePath = (dir: string, n: number) => join(findIssueDir(dir, n), 'events.jsonl');
+const getIssuePath = (dir: string, n: number, name = 'issue.md') => join(findIssueDir(dir, n), name);
+
+const readIssueFile = (dir: string, n: number, name: string) =>
+  readFile(getIssuePath(dir, n, name), 'utf8').catch(readOrUndefined);
+
+const readIssue = async (dir: string, n: number): Promise<Issue | undefined> => {
+  const text = await readIssueFile(dir, n, 'issue.md');
+  if (text === undefined) return undefined;
+  const { front, body } = parseIssueFile(text);
+  const [, first = '', rest = ''] = /^#*\s*(.*)\n?([\s\S]*)$/.exec(body.trim()) ?? [];
+  const pull = await readIssueFile(dir, n, 'pull.json');
+  return {
+    number: n,
+    state: 'open',
+    author: '',
+    ...front,
+    title: front.title ?? first,
+    labels: front.labels ?? [],
+    body: (front.title === undefined ? rest : body).trim(),
+    ...(pull !== undefined && {
+      pull: parseJson(Issue.fields.pull.schema, pull, getIssuePath(dir, n, 'pull.json')),
+    }),
+    url: getIssuePath(dir, n),
+  };
+};
+
+const readIssues = async (dir: string) =>
+  (await Promise.all(findIssueNumbers(dir).map(n => readIssue(dir, n)))).filter((t): t is Issue => t !== undefined);
+
+const writePull = (dir: string, number: number, pull?: Issue['pull']) => {
+  if (pull) writeFileAtomic(getIssuePath(dir, number, 'pull.json'), pull);
+};
+
+const writeIssue = (dir: string, { number, body, url: _url, pull, ...front }: Issue) => {
+  writeFileAtomic(getIssuePath(dir, number), formatIssueFile(front, body));
+  writePull(dir, number, pull);
+};
 
 /** @internal */
 export const writeTimelineEvent = async (
@@ -153,7 +184,7 @@ export const writeTimelineEvent = async (
   const id = `${m.issue}-${randomUUID().slice(0, 8)}`;
   const comment = m.comment && { comment: { id, author: m.actor, at, ...m.comment } };
   const event = { id, ...m, bot: isBotLogin(m.actor), at, ...comment };
-  await appendFile(timelinePath(dir, m.issue), `${JSON.stringify(event)}\n`);
+  await appendFile(getIssuePath(dir, m.issue, 'events.jsonl'), `${JSON.stringify(event)}\n`);
   return id;
 };
 
@@ -162,9 +193,6 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
   Layer.effect(
     Tracker,
     Effect.map(Semaphore.make(1), lock => {
-      const md = (n: number) => join(findIssueDir(dir, n), 'issue.md');
-      const readIssueFile = (n: number, name: string) =>
-        readFile(join(findIssueDir(dir, n), name), 'utf8').catch(readOrUndefined);
       const who = as ?? me;
       const git = (work: Checkout, ...args: string[]) =>
         Effect.runPromise(
@@ -193,26 +221,6 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
       const pushed = new Map<string, string>();
       const held = new Map<string, Set<string>>();
 
-      const read = async (n: number): Promise<Issue | undefined> => {
-        const text = await readIssueFile(n, 'issue.md');
-        if (text === undefined) return undefined;
-        const { front, body } = parseIssueFile(text);
-        const [, first = '', rest = ''] = /^#*\s*(.*)\n?([\s\S]*)$/.exec(body.trim()) ?? [];
-        const pull = await readIssueFile(n, 'pull.json');
-        return {
-          number: n,
-          state: 'open',
-          author: '',
-          ...front,
-          title: front.title ?? first,
-          labels: front.labels ?? [],
-          body: (front.title === undefined ? rest : body).trim(),
-          ...(pull !== undefined && {
-            pull: parseJson(Issue.fields.pull.schema, pull, join(findIssueDir(dir, n), 'pull.json')),
-          }),
-          url: md(n),
-        };
-      };
       const shown = (t: Issue): Issue =>
         t.author === me || (trust ? trust.includes(t.author) : !isBotLogin(t.author))
           ? parseIssueLinks({ ...t, body: removeRunLink(t.body) })
@@ -222,22 +230,19 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
               body: formatWithheldNote(t.author, 'issue text'),
               withheld: true,
             };
-      const writePull = async (number: number, pull?: Issue['pull']) => {
-        if (pull) writeFileAtomic(join(findIssueDir(dir, number), 'pull.json'), pull);
-      };
-      const write = async ({ number, body, url: _url, pull, ...front }: Issue) => {
-        writeFileAtomic(md(number), formatIssueFile(front, body));
-        await writePull(number, pull);
-      };
       const readEvents = async (n: number) =>
-        parseJsonlRows(timelinePath(dir, n), (await readIssueFile(n, 'events.jsonl')) ?? '', Event);
-      const seenPath = (n: number) => join(findIssueDir(dir, n), 'labels.json');
+        parseJsonlRows(
+          getIssuePath(dir, n, 'events.jsonl'),
+          (await readIssueFile(dir, n, 'events.jsonl')) ?? '',
+          Event
+        );
+      const seenPath = (n: number) => getIssuePath(dir, n, 'labels.json');
       const adopt = async (n: number) => {
         const [t, file, stored, timeline] = await Promise.all([
-          read(n),
-          stat(md(n)).catch(readOrUndefined),
-          readIssueFile(n, 'labels.json'),
-          stat(timelinePath(dir, n)).catch(readOrUndefined),
+          readIssue(dir, n),
+          stat(getIssuePath(dir, n)).catch(readOrUndefined),
+          readIssueFile(dir, n, 'labels.json'),
+          stat(getIssuePath(dir, n, 'events.jsonl')).catch(readOrUndefined),
         ]);
         if (!t || !file) return;
         if (stored === undefined && timeline) return writeFileAtomic(seenPath(n), t.labels);
@@ -253,7 +258,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
           return { id, issue: n, ...c, actor: t.author, bot, trusted: !bot, at: file.mtime.toISOString() };
         });
         if (t.author && t.author !== me)
-          await appendFile(timelinePath(dir, n), rows.map(m => `${JSON.stringify(m)}\n`).join(''));
+          await appendFile(getIssuePath(dir, n, 'events.jsonl'), rows.map(m => `${JSON.stringify(m)}\n`).join(''));
         writeFileAtomic(seenPath(n), t.labels);
       };
       const readTimeline = async (n: number) => {
@@ -261,13 +266,12 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
         return readEvents(n);
       };
       const readIssueEvents = async (n: number) =>
-        (await readTimeline(n))
-          .map(m => (m.comment ? { ...m, comment: { ...m.comment, body: removeRunLink(m.comment.body) } } : m))
-          .map(m => (trust && !trust.includes(m.actor) ? { ...m, trusted: false } : m))
-          .map(m => {
-            if (!m.comment || m.trusted || m.actor === me) return m;
-            return { ...m, comment: { ...m.comment, body: formatWithheldNote(m.actor) } };
-          });
+        (await readTimeline(n)).map(m => {
+          const trusted = m.trusted && (!trust || trust.includes(m.actor));
+          if (!m.comment) return { ...m, trusted };
+          const body = trusted || m.actor === me ? removeRunLink(m.comment.body) : formatWithheldNote(m.actor);
+          return { ...m, trusted, comment: { ...m.comment, body } };
+        });
       const say = (m: Omit<Parameters<typeof writeTimelineEvent>[1], 'actor' | 'trusted'>) =>
         writeTimelineEvent(dir, { ...m, actor: who, trusted: who !== me });
       const tip = async (work: Checkout, branch: string) => {
@@ -282,28 +286,31 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
       };
       const open = async ({ body, pull, ...front }: Pick<Issue, 'title' | 'body'> & Partial<Issue>) => {
         const number = await fileIssue(dir, { labels: [], author: who, ...front }, body);
-        await writePull(number, pull);
+        writePull(dir, number, pull);
         return number;
       };
       const must = async (n: number) => {
-        const t = await read(n);
+        const t = await readIssue(dir, n);
         if (!t) throw new TrackerError({ status: 404, message: `no issue #${n}` });
         return t;
       };
 
       const writeDiff = async (work: Checkout, k: number, base: string, head: string) =>
-        writeFile(
-          join(findIssueDir(dir, k), 'diff.patch'),
-          await git(work, 'diff', `${await tip(work, base)}...${head}`)
-        );
+        writeFile(getIssuePath(dir, k, 'diff.patch'), await git(work, 'diff', `${await tip(work, base)}...${head}`));
       const moved = async (work: Checkout, branch: string, head: string) => {
-        for (const k of findIssueNumbers(dir)) {
-          const pr = await read(k);
-          if (pr?.pull?.branch !== branch || pr.state !== 'open') continue;
-          await write({ ...pr, pull: { ...pr.pull, head } });
-          await writeDiff(work, k, pr.pull.base, head);
+        for (const pr of await readIssues(dir)) {
+          if (pr.pull?.branch !== branch || pr.state !== 'open') continue;
+          writeIssue(dir, { ...pr, pull: { ...pr.pull, head } });
+          await writeDiff(work, pr.number, pr.pull.base, head);
         }
         return head;
+      };
+      const publish = async (work: Checkout, branch: string, was: string | undefined, head: string, tree: string) => {
+        const lease = `--force-with-lease=refs/heads/${branch}:${was ?? ''}`;
+        await git(work, 'push', '-q', lease, 'origin', `${head}:refs/heads/${branch}`);
+        await Effect.runPromise(commitPublishedTree(work, tree));
+        pushed.set(work.dir, head);
+        return `${branch}@${await moved(work, branch, head)}`;
       };
 
       const apply = async (n: number, p: Proposal, work?: Checkout): Promise<Applied> => {
@@ -321,7 +328,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
             ...(p.milestone !== undefined && { milestone: p.milestone }),
             labels: p.labels ?? [],
           });
-          return { proposal: p, ok: true, url: md(k), id: String(k) };
+          return { proposal: p, ok: true, url: getIssuePath(dir, k), id: String(k) };
         }
         const t = await must(n);
         await adopt(n);
@@ -333,13 +340,13 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
             const { path, line } = parent ?? {};
             const placed = { ...(path && { path }), ...(line && { line }), ...(p.under && { under: p.under }) };
             const id = await say({ issue: n, kind: 'comment', comment: { body: p.body, ...placed } });
-            return { proposal: p, ok: true, id, url: `${md(n)}#${id}` };
+            return { proposal: p, ok: true, id, url: `${getIssuePath(dir, n)}#${id}` };
           }
           case 'label': {
             const added = (p.add ?? []).filter(l => !t.labels.includes(l) && !p.remove?.includes(l));
             const removed = t.labels.filter(l => p.remove?.includes(l));
             const labels = [...t.labels.filter(l => !removed.includes(l)), ...added];
-            await write({ ...t, labels });
+            writeIssue(dir, { ...t, labels });
             for (const label of added) await say({ issue: n, kind: 'label', label });
             for (const label of removed) await say({ issue: n, kind: 'unlabel', label });
             writeFileAtomic(seenPath(n), labels);
@@ -368,14 +375,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
               !onto && tree === from
                 ? parent
                 : await git(work, 'commit-tree', tree, ...parents.flatMap(c => ['-p', c]), '-m', p.message);
-            const lease = `--force-with-lease=refs/heads/${p.branch}:${was ?? ''}`;
-            await git(work, 'push', '-q', lease, 'origin', `${head}:refs/heads/${p.branch}`);
-            await Effect.runPromise(commitPublishedTree(work, tree));
-            pushed.set(work.dir, head);
-            return {
-              proposal: p,
-              ...makePushResult(`${p.branch}@${await moved(work, p.branch, head)}`, left, reported),
-            };
+            return { proposal: p, ...makePushResult(await publish(work, p.branch, was, head, tree), left, reported) };
           }
           case 'rebase': {
             if (!isAgentBranch(p.branch)) return no(`a rebase goes to a ${branchPrefix} branch`);
@@ -417,12 +417,9 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
               await git(work, 'read-tree', '-u', '--reset', tree);
               return { proposal: p, ok: true };
             }
-            const lease = `--force-with-lease=refs/heads/${p.branch}:${was}`;
-            await git(work, 'push', '-q', lease, 'origin', `${head}:refs/heads/${p.branch}`);
+            const url = await publish(work, p.branch, was, head, tree);
             await git(work, 'read-tree', '-u', '--reset', tree);
-            await Effect.runPromise(commitPublishedTree(work, tree));
-            pushed.set(work.dir, head);
-            return { proposal: p, ok: true, url: `${p.branch}@${await moved(work, p.branch, head)}` };
+            return { proposal: p, ok: true, url };
           }
           case 'pull_request': {
             const left = [...(held.get(p.branch) ?? [])];
@@ -432,37 +429,35 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
                 ? `\n\nNot pushed: ${left.map(f => `\`${f}\``).join(', ')}. Files under .github/ need a maintainer.`
                 : '');
             if (!isAgentBranch(p.branch)) return no(`a pull request goes from a ${branchPrefix} branch`);
-            for (const k of findIssueNumbers(dir)) {
-              const pr = await read(k);
-              if (pr?.pull?.branch !== p.branch || pr.state !== 'open') continue;
-              await write({
+            const pr = (await readIssues(dir)).find(t => t.pull?.branch === p.branch && t.state === 'open');
+            if (pr?.pull) {
+              writeIssue(dir, {
                 ...pr,
                 title: p.title,
                 body: makeBodyWithStatus(body, getStatusHeader(pr.body)),
                 pull: { ...pr.pull, base: p.base },
               });
-              if (work && p.base !== pr.pull.base) await writeDiff(work, k, p.base, await tip(work, p.branch));
+              if (work && p.base !== pr.pull.base) await writeDiff(work, pr.number, p.base, await tip(work, p.branch));
               return { proposal: p, ok: true, url: pr.url };
             }
             const head = work ? await tip(work, p.branch).catch(() => '') : '';
             if (!head) return no(`branch ${p.branch} is not pushed`);
             const k = await open({ title: p.title, body, pull: { branch: p.branch, base: p.base, head } });
             if (work) await writeDiff(work, k, p.base, head);
-            return { proposal: p, ok: true, url: md(k) };
+            return { proposal: p, ok: true, url: getIssuePath(dir, k) };
           }
           case 'merge': {
             const pr = await must(p.number);
             if (!pr.pull || pr.state !== 'open') return no(`#${p.number} is not an open pull request`);
             if (pr.pull.head !== p.head) return no(`#${p.number} moved to ${pr.pull.head}`);
-            await write({ ...pr, state: 'merged' });
+            writeIssue(dir, { ...pr, state: 'merged' });
             await say({ issue: p.number, kind: 'merged' });
             return { proposal: p, ok: true, url: pr.url };
           }
           case 'react': {
             const id = p.comment ?? `#${n}`;
-            const lines = ((await readIssueFile(n, 'reactions')) ?? '').split('\n');
-            if (!lines.includes(`eyes ${id}`))
-              await appendFile(join(findIssueDir(dir, n), 'reactions'), `eyes ${id}\n`);
+            const lines = ((await readIssueFile(dir, n, 'reactions')) ?? '').split('\n');
+            if (!lines.includes(`eyes ${id}`)) await appendFile(getIssuePath(dir, n, 'reactions'), `eyes ${id}\n`);
             return { proposal: p, ok: true, id };
           }
           case 'ask':
@@ -485,8 +480,8 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
         searchIssues: (query, options) =>
           Effect.flatMap(parseIssueSearch(query, options), ({ terms, state, limit }) =>
             locked(async () =>
-              (await Promise.all(findIssueNumbers(dir).map(read)))
-                .filter((issue): issue is Issue => issue !== undefined && !issue.pull)
+              (await readIssues(dir))
+                .filter(issue => !issue.pull)
                 .filter(issue => state === 'all' || issue.state === state)
                 .filter(issue =>
                   terms.every(term => `${issue.title}\n${issue.body}`.toLowerCase().includes(term.toLowerCase()))
@@ -499,23 +494,8 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
           Effect.map(out => out.replace(/^refs\/heads\//, '')),
           Effect.mapError(e => new TrackerError({ message: e.detail }))
         ),
-        issues: filter =>
-          locked(async () => {
-            const all = await Promise.all(findIssueNumbers(dir).map(read));
-            return all
-              .filter((t): t is Issue => t !== undefined)
-              .filter(makeIssueFilter(filter))
-              .map(shown);
-          }),
-        issue: n =>
-          locked(async () => ({
-            ...shown(await must(n)),
-            events: (await readIssueEvents(n)).map(m =>
-              m.comment && !m.trusted && m.actor !== me
-                ? { ...m, comment: { ...m.comment, body: formatWithheldNote(m.actor) } }
-                : m
-            ),
-          })),
+        issues: filter => locked(async () => (await readIssues(dir)).filter(makeIssueFilter(filter)).map(shown)),
+        issue: n => locked(async () => ({ ...shown(await must(n)), events: await readIssueEvents(n) })),
         since: cursor =>
           Stream.fromIterableEffect(
             locked(async () =>
@@ -543,29 +523,23 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
           }),
         writeStatusHeader: (n, header) =>
           locked(async () => {
-            const t = await read(n);
-            if (!t) throw new TrackerError({ status: 404, message: `no issue #${n}` });
+            const t = await must(n);
             const body = makeBodyWithStatus(t.body, header);
-            if (body !== t.body) await write({ ...t, body });
+            if (body !== t.body) writeIssue(dir, { ...t, body });
           }),
         findPost: (n, p, operation) =>
           locked(async (): Promise<Applied | undefined> => {
             if (p.kind === 'comment') {
               const c = (await readTimeline(n)).find(m => m.comment && isPostedBy(m.comment.body, operation))?.comment;
-              return c && { proposal: p, ok: true, id: c.id, url: `${md(n)}#${c.id}` };
+              return c && { proposal: p, ok: true, id: c.id, url: `${getIssuePath(dir, n)}#${c.id}` };
             }
             if (p.kind !== 'issue') return undefined;
-            for (const k of findIssueNumbers(dir))
-              if (isPostedBy((await read(k))?.body ?? '', operation))
-                return { proposal: p, ok: true, url: md(k), id: String(k) };
-            return undefined;
+            const t = (await readIssues(dir)).find(t => isPostedBy(t.body, operation));
+            return t && { proposal: p, ok: true, url: t.url, id: String(t.number) };
           }),
       };
     })
   );
-
-const readIssues = (dir: string) =>
-  Effect.runPromise(Effect.flatMap(Tracker, f => f.issues()).pipe(Effect.provide(folderTracker(dir))));
 
 const apply = (dir: string, as: string, n: number, p: Proposal) =>
   Effect.runPromise(writeProposal(n, p).pipe(Effect.provide(folderTracker(dir, as))));
@@ -591,36 +565,11 @@ const writePullEvent = async (
 };
 
 /** @internal */
-export const writeLineComment = (
-  i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
-  n: number,
-  body: string,
-  line: string
-) => {
-  const [, path, at] = /^(.+):(\d+)$/.exec(line) ?? [];
-  if (!path) throw new Error('--line takes <path>:<line>');
-  return writePullEvent(i, n, { kind: 'comment', comment: { body, path, line: Number(at) } });
-};
-
-/** @internal */
-export const writeReview = (
-  i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
-  n: number,
-  verdict: 'approved' | 'changes_requested',
-  text: string
-) => writePullEvent(i, n, { kind: verdict, comment: { body: text } });
-
-/** @internal */
-export const writeLabels = (dir: string, as: string, n: number, add: string[]) =>
-  apply(dir, as, n, { kind: 'label', add, remove: [] });
-
-/** @internal */
 export const writeClosed = (dir: string, as: string, n: number) =>
   runLocked(dir, async () => {
-    const md = join(findIssueDir(dir, n), 'issue.md');
-    if (!existsSync(md)) throw new Error(`no issue #${n}`);
-    const { front, body } = parseIssueFile(readFileSync(md, 'utf8'));
-    writeFileAtomic(md, formatIssueFile({ ...front, state: 'closed' }, body.trim()));
+    const t = await readIssue(dir, n);
+    if (!t) throw new Error(`no issue #${n}`);
+    writeIssue(dir, { ...t, state: 'closed' });
     await writeTrustedEvent(dir, as, { issue: n, kind: 'closed' });
   });
 
@@ -636,20 +585,14 @@ export const mergePull = (i: Pick<Instance, 'tracker' | 'owner' | 'data'>, n: nu
     await runTrackerGit(i, ['update-ref', `refs/heads/${base}`, head, at]);
     await apply(i.tracker, i.owner, pr.number, { kind: 'merge', number: pr.number, head });
     const open = (await readIssues(i.tracker)).filter(t => t.state === 'open');
-    for (const t of open)
-      if (t.pull?.base === branch)
-        writeFileAtomic(join(findIssueDir(i.tracker, t.number), 'pull.json'), { ...t.pull, base });
+    for (const t of open) if (t.pull?.base === branch) writePull(i.tracker, t.number, { ...t.pull, base });
     const issue = await findBranchIssue(i.data, branch);
     if (issue !== undefined && open.some(t => t.number === issue)) await writeClosed(i.tracker, i.owner, issue);
     return pr.pull;
   });
 
 /** @internal */
-export const writePullToRepo = async (
-  i: Instance,
-  n: number,
-  to: { as?: string; patch?: string; auto?: boolean } = {}
-): Promise<{ ref: string; base: string; stat: string } | { why: string } | undefined> => {
+export const writePullToRepo: NonNullable<TrackerSetup['export']> = async (i, n, to = {}) => {
   const pr = await findPull(folderTracker(i.tracker), i.data, n);
   if (!pr) return undefined;
   const { branch, base, head } = pr.pull;
@@ -733,19 +676,14 @@ export const folder = makePlugin({
       ensureBase: i => ensureBase(at(i)),
       readPull: async (data, issue) => {
         const pull = await findPull(folderTracker(dir), data, issue);
-        return (
-          pull && { number: pull.number, diff: readRecordSync(join(findIssueDir(dir, pull.number), 'diff.patch')) }
-        );
+        return pull && { number: pull.number, diff: readRecordSync(getIssuePath(dir, pull.number, 'diff.patch')) };
       },
       writePullEvent: (i, issue, event) => writePullEvent(at(i), issue, event),
       merge: (i, issue) => mergePull(at(i), issue),
       close: async (i, issue) => {
-        const tracker = folderTracker(dir);
         const open = new Set((await readIssues(dir)).filter(t => t.state === 'open').map(t => t.number));
-        const [moved, pull] = await Promise.all([
-          findPullIssue(tracker, i.data, issue),
-          findPull(tracker, i.data, issue),
-        ]);
+        const pull = await findPull(folderTracker(dir), i.data, issue);
+        const moved = (pull && (await findBranchIssue(i.data, pull.pull.branch))) ?? issue;
         const closed = [...new Set([issue, moved, pull?.number ?? issue])].filter(k => open.has(k));
         for (const k of closed) await writeClosed(dir, i.owner, k);
         return closed;

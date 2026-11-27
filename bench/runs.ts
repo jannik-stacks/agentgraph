@@ -7,9 +7,9 @@ import { getListPriceUsd, isModelPriced, readPrices, type TokenCounts } from '..
 import { getRounded, sumSpend } from '../src/stats.ts';
 import { findLatestChecks } from '../src/trace.ts';
 import { findCheckFields, type ResultSheet } from '../src/results.ts';
-import { readChecksSync, readRecordSync, readRunSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
+import { readChecksSync, readRunSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { getSha } from '../src/hash.ts';
-import { readDirOrEmpty } from '../src/read.ts';
+import { readDirOrEmpty, readRecordSync } from '../src/read.ts';
 import { type EngineHost, makeEngineHost } from '../src/engine.ts';
 import { readRealPath } from '../src/instance.ts';
 import { type CheckEntry, type InstanceHosts, type RunRecord } from '../src/types.ts';

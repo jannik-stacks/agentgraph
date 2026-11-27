@@ -29,11 +29,13 @@ describe('workflow base', () => {
     const paths: string[] = [];
     const tracker = githubTracker(
       { repo: 'owner/repository', id: '1', key: Redacted.make('unused') },
-      async url => {
-        paths.push(String(url));
-        return new Response(JSON.stringify({ default_branch: 'develop' }));
-      },
-      () => Effect.succeed('token')
+      {
+        fetch: async url => {
+          paths.push(String(url));
+          return new Response(JSON.stringify({ default_branch: 'develop' }));
+        },
+        token: () => Effect.succeed('token'),
+      }
     );
     const base = await Effect.runPromise(Effect.flatMap(Tracker, f => f.base).pipe(Effect.provide(tracker)));
     expect(base).toBe('develop');
