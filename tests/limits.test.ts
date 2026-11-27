@@ -1,21 +1,24 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { formatLimitRaise, makeRunGraph, parseIssueLimits, type Graph } from '../src/folder.ts';
+import { makeRunGraph, type Graph } from '../src/folder.ts';
+import { formatRaise, limits as plugin, readLimits } from '../src/plugins/limits.ts';
 import type { Event } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
+import type { HookContext } from '../src/plugin.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { SessionStop } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { transition } from '../src/workflow.ts';
-import { getEventOutcome } from '../src/verbs.ts';
-import { fakeDocker, reply, start } from './fixtures.ts';
+import { readHookMoves } from '../src/run/events.ts';
+import { fakeDocker, makeTestHook, reply, start, withPluginSettings } from './fixtures.ts';
 import { driveStored, fresh, graph, makeTestEvent, readTrace, services, w, world } from './world.ts';
 
-const limits: Graph['limits'] = { minutes: 30, usdPerRun: 10, parallel: 2, sessions: 2, max: { usdPerRun: 60 } };
+const base = { usdPerRun: 10, minutes: 30 };
+const max = { usdPerRun: 60, minutes: 30 };
 const labelled = (label: string, actor = 'morgan', trusted = true, kind: Event['kind'] = 'label') =>
   makeTestEvent({ issue: 7, kind, actor, trusted, at: '2026-11-11T10:00:00.000Z', label });
 const issue = (...events: Event[]) => ({
@@ -25,11 +28,11 @@ const issue = (...events: Event[]) => ({
 
 describe('issue limits', () => {
   it('keeps the graph values without labels', () => {
-    expect(parseIssueLimits(limits, issue())).toEqual({ usdPerRun: { value: 10 }, minutes: { value: 30 } });
+    expect(readLimits(base, max, issue())).toEqual({ usdPerRun: { value: 10 }, minutes: { value: 30 } });
   });
 
   it('takes a trusted label up to max, with who set it', () => {
-    expect(parseIssueLimits(limits, issue(labelled('agent:usd-per-run:40'), labelled('agent:minutes:12')))).toEqual({
+    expect(readLimits(base, max, issue(labelled('agent:usd-per-run:40'), labelled('agent:minutes:12')))).toEqual({
       usdPerRun: {
         value: 40,
         label: { name: 'agent:usd-per-run:40', actor: 'morgan', at: '2026-11-11T10:00:00.000Z' },
@@ -46,7 +49,7 @@ describe('issue limits', () => {
     ],
     ['a label set by no event', []],
   ])('ignores %s', (_, events) => {
-    expect(parseIssueLimits(limits, { labels: ['agent:usd-per-run:40'], events })).toMatchObject({
+    expect(readLimits(base, max, { labels: ['agent:usd-per-run:40'], events })).toMatchObject({
       usdPerRun: { value: 10 },
     });
   });
@@ -58,30 +61,26 @@ describe('issue limits', () => {
     ],
     [
       [labelled('agent:usd-per-run:90')],
-      'agent:usd-per-run:90 is over the max usd-per-run of 60. Use 60 or less, or raise limits.max in settings.yaml and answer the run.',
+      'agent:usd-per-run:90 is over the max usd-per-run of 60. Use 60 or less, or raise plugins.limits.max in settings.yaml and answer the run.',
     ],
     [
       [labelled('agent:minutes:45')],
-      'agent:minutes:45 is over the max minutes of 30. Use 30 or less, or raise limits.max in settings.yaml and answer the run.',
+      'agent:minutes:45 is over the max minutes of 30. Use 30 or less, or raise plugins.limits.max in settings.yaml and answer the run.',
     ],
     [[labelled('agent:usd-per-run:lots')], 'agent:usd-per-run:lots is not a number above 0.'],
     [[labelled('agent:minutes:0')], 'agent:minutes:0 is not a number above 0.'],
   ])('refuses %j', (events, why) => {
-    expect(parseIssueLimits(limits, issue(...events))).toEqual({ why });
+    expect(readLimits(base, max, issue(...events))).toEqual({ why });
   });
 
   it('lets a label lower a limit below the graph value, and ignores other agent: labels', () => {
-    const read = parseIssueLimits(limits, issue(labelled('agent:minutes:5'), labelled('agent:ready')));
+    const read = readLimits(base, max, issue(labelled('agent:minutes:5'), labelled('agent:ready')));
     expect('minutes' in read && read.minutes.value).toBe(5);
   });
 
   it('puts the recorded values in the graph a run works with', () => {
-    const graph = { limits } as Graph;
-    expect(makeRunGraph(graph, { limits: { usdPerRun: { value: 40 }, minutes: { value: 12 } } }).limits).toEqual({
-      ...limits,
-      usdPerRun: 40,
-      minutes: 12,
-    });
+    const graph = { limits: { minutes: 30, parallel: 2, sessions: 2 } } as Graph;
+    expect(makeRunGraph(graph, { minutes: 12 }).limits).toEqual({ minutes: 12, parallel: 2, sessions: 2 });
     expect(makeRunGraph(graph, {})).toBe(graph);
   });
 
@@ -99,16 +98,16 @@ describe('issue limits', () => {
     [
       { usdPerRun: { value: 10 }, minutes: { value: 30 } },
       'minutes',
-      'from settings.yaml, the max. Raise limits.max minutes in settings.yaml, then add a higher agent:minutes label to continue.',
+      'from settings.yaml, the max. Raise plugins.limits.max minutes in settings.yaml, then add a higher agent:minutes label to continue.',
     ],
   ] as const)('says how to raise %j %s', (run, key, text) => {
-    expect(formatLimitRaise(limits, run, key)).toBe(text);
+    expect(formatRaise(max, run, key)).toBe(text);
   });
 });
 
 describe('a run at its limits', { timeout: 60_000 }, () => {
   beforeAll(() => fakeDocker().restore);
-  const capped = { ...graph, limits: { ...graph.limits, usdPerRun: 0.4, max: { usdPerRun: 5 } } };
+  const capped = withPluginSettings(graph, plugin, { usdPerRun: 0.4, max: { usdPerRun: 5 } });
   const spent = [
     start('t1'),
     { type: 'usage', input: 1, output: 1, usd: 0.5 } as const,
@@ -128,9 +127,12 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const { specs, run } = services(where, [spent]);
     const waited = await run(runSteps(w, fresh(), capped));
     expect(waited).toMatchObject({ step: 'implement', status: 'waiting', waiting: { on: 'limits', why: over } });
-    expect(waited.limits).toEqual({ usdPerRun: { value: 0.4 }, minutes: { value: 1 } });
+    expect(waited.meta?.limits).toEqual({ usdPerRun: { value: 0.4 }, minutes: { value: 1 } });
+    expect([waited.minutes, waited.costNote]).toEqual([1, 'of $0.4']);
     expect(specs).toHaveLength(1);
-    const saved = readTrace(where.data, 'run-7').flatMap(t => ('saved' in t && t.saved.limits ? [t.saved.limits] : []));
+    const saved = readTrace(where.data, 'run-7').flatMap(t =>
+      'saved' in t && t.saved.meta?.limits ? [t.saved.meta.limits] : []
+    );
     expect(saved).toEqual([{ usdPerRun: { value: 0.4 }, minutes: { value: 1 } }]);
   });
 
@@ -139,20 +141,21 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const { specs, run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
     const waited = await run(runSteps(w, fresh(), capped));
     const raised = await label(where, 'agent:usd-per-run:3');
-    const outcome = getEventOutcome(w, waited, raised)!;
-    expect(outcome).toEqual({ kind: 'answer', text: '' });
+    expect((await run(readHookMoves(capped, w, waited, [raised]))).cleared).toBe(raised.id);
     for (const other of [
       labelled('agent:needs-answer', 'agentgraph[bot]', false),
       labelled('agent:usd-per-run:3', 'outsider', false),
     ])
-      expect(getEventOutcome(w, waited, other)).toBeUndefined();
-    const resumed = transition(w, waited, outcome);
+      expect((await run(readHookMoves(capped, w, waited, [other]))).cleared).toBeUndefined();
+    const resumed = transition(w, waited, { kind: 'answer', text: '' });
     expect(resumed).toMatchObject({ status: 'running', step: 'implement', tries: waited.tries });
     const asked = await run(driveStored(w, resumed, capped));
     expect(asked).toMatchObject({ id: 'run-7', status: 'waiting', reason: 'Done?' });
-    expect(asked.limits?.usdPerRun).toEqual({
-      value: 3,
-      label: { name: 'agent:usd-per-run:3', actor: 'morgan', at: raised.at },
+    expect(asked.meta?.limits).toMatchObject({
+      usdPerRun: {
+        value: 3,
+        label: { name: 'agent:usd-per-run:3', actor: 'morgan', at: raised.at },
+      },
     });
     expect(specs.map(s => s.agent).slice(0, 2)).toEqual(['triager', 'implementor']);
   });
@@ -188,10 +191,10 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       status: 'waiting',
       waiting: {
         on: 'limits',
-        why: 'agent:usd-per-run:9 is over the max usd-per-run of 5. Use 5 or less, or raise limits.max in settings.yaml and answer the run.',
+        why: 'agent:usd-per-run:9 is over the max usd-per-run of 5. Use 5 or less, or raise plugins.limits.max in settings.yaml and answer the run.',
       },
     });
-    expect([specs.length, commands.length, waited.limits]).toEqual([0, 0, undefined]);
+    expect([specs.length, commands.length, waited.meta?.limits]).toEqual([0, 0, undefined]);
   });
 
   it('stops a quiet workflow at its limits', async () => {
@@ -202,27 +205,130 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     expect(stopped).toMatchObject({ status: 'stopped', reason: over });
   });
 
-  it('waits on minutes after a timeout until a higher minutes label', async () => {
-    const where = world();
-    let opened = 0;
+  const timingOut = (where: ReturnType<typeof world>) => {
+    const seen = { opened: 0 };
     const late = Layer.succeed(Session, {
       open: () => {
-        opened++;
+        seen.opened++;
         return Stream.concat(Stream.make(start('t1')), Stream.fail(new SessionStop({ reason: 'timeout' })));
       },
     });
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), hostSandbox(where.origin), late);
     const drive = (r: Parameters<typeof driveStored>[1], h: Graph) =>
       Effect.runPromise(driveStored(w, r, h).pipe(Effect.provide(layer)));
-    const timed: Graph = { ...capped, limits: { ...capped.limits, max: { minutes: 5 } } };
+    return { seen, drive, layer };
+  };
+  const withHook = (h: Graph, hook: { name: string; on: object }): Graph => ({
+    ...h,
+    registry: { ...h.registry, hooks: [makeTestHook(hook, undefined, 'repo'), ...h.registry.hooks] },
+  });
+
+  it('waits on minutes after a timeout until a higher minutes label', async () => {
+    const where = world();
+    const { seen, drive } = timingOut(where);
+    const timed = withPluginSettings(graph, plugin, { usdPerRun: 0.4, max: { minutes: 5 } });
     const waited = await drive(fresh(), timed);
     const why =
       'A command ran past the 1-minute limit, from settings.yaml. Add agent:minutes:2, up to the max of 5, to continue.';
-    expect(waited).toMatchObject({ status: 'waiting', waiting: { on: 'limits', why }, limits: { timeout: true } });
+    expect(waited).toMatchObject({
+      status: 'waiting',
+      waiting: { on: 'limits', why },
+      meta: { limits: { timeout: true } },
+    });
     const again = await drive(transition(w, waited, { kind: 'answer', text: '' }), timed);
-    expect([again.waiting, opened]).toEqual([{ on: 'limits', why }, 1]);
+    expect([again.waiting, seen.opened]).toEqual([{ on: 'limits', why }, 1]);
     await label(where, 'agent:minutes:2');
     const raised = await drive(transition(w, again, { kind: 'answer', text: '' }), timed);
-    expect([raised.limits?.minutes.value, raised.limits?.timeout, opened]).toEqual([2, true, 2]);
+    expect([raised.minutes, raised.meta?.limits, seen.opened]).toEqual([
+      2,
+      expect.objectContaining({ timeout: true }),
+      2,
+    ]);
+  });
+
+  it('waits when plugins.limits.max minutes is below limits.minutes', async () => {
+    const where = world();
+    const { specs, run } = services(where, []);
+    const low = withPluginSettings(graph, plugin, { usdPerRun: 10, max: { minutes: 0.5 } });
+    const waited = await run(runSteps(w, fresh(), low));
+    expect(waited.waiting).toEqual({ on: 'limits', why: 'plugins.limits.max minutes is below limits.minutes 1.' });
+    expect(specs).toHaveLength(0);
+  });
+
+  it('raises nothing when a hook writes a limit label', async () => {
+    const where = world();
+    const writer = {
+      name: 'writer',
+      on: {
+        session: async (_: unknown, { write }: HookContext) =>
+          void (await write(7, { kind: 'label', add: ['agent:usd-per-run:5'] })),
+      },
+    };
+    const { specs, run } = services(where, [spent]);
+    const written = withHook(capped, writer);
+    const waited = await run(runSteps(w, fresh(), written));
+    const again = await run(driveStored(w, transition(w, waited, { kind: 'answer', text: '' }), written));
+    const labels = await run(Effect.flatMap(Tracker, t => t.issue(7)));
+    expect(labels.labels).toContain('agent:usd-per-run:5');
+    expect(again).toMatchObject({ status: 'waiting', waiting: { on: 'limits', why: over } });
+    expect(specs).toHaveLength(1);
+  });
+
+  it('parks the run when a session hook throws', async () => {
+    const where = world();
+    const broken = {
+      name: 'broken',
+      on: {
+        session: () => {
+          throw new Error('boom');
+        },
+      },
+    };
+    const { specs, run } = services(where, [spent]);
+    const waited = await run(runSteps(w, fresh(), withHook(graph, broken)));
+    expect(waited).toMatchObject({
+      status: 'waiting',
+      waiting: { on: 'broken', why: expect.stringMatching(/^the broken plugin failed: .*boom/) },
+    });
+    expect(specs).toHaveLength(0);
+  });
+
+  it('has no spend cap and parks a timeout as an engine error with plugins.limits false', async () => {
+    const off = {
+      ...graph,
+      registry: { ...graph.registry, hooks: graph.registry.hooks.filter(h => h.plugin !== 'limits') },
+    };
+    const where = world();
+    const { run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
+    const asked = await run(runSteps(w, fresh(), off));
+    expect([asked.status, asked.reason, asked.minutes, asked.meta?.limits]).toEqual([
+      'waiting',
+      'Done?',
+      undefined,
+      undefined,
+    ]);
+    const late = world();
+    const { seen, drive } = timingOut(late);
+    const parked = await drive(fresh(), off);
+    expect([parked.waiting, seen.opened]).toEqual([{ on: 'engine', error: 'SessionStop' }, 2]);
+  });
+
+  it('lets no repo plugin clear a wait made by limits or raise its timeout', async () => {
+    const where = world();
+    const { drive, layer } = timingOut(where);
+    const raiser = { name: 'raiser', on: { session: () => ({ minutes: 99 }) } };
+    const timed = withHook(withPluginSettings(graph, plugin, { usdPerRun: 0.4, max: { minutes: 5 } }), raiser);
+    const waited = await drive(fresh(), timed);
+    expect([waited.waiting?.on, waited.minutes]).toEqual(['limits', 1]);
+    const said = makeTestEvent({
+      issue: 7,
+      kind: 'comment',
+      actor: 'morgan',
+      trusted: true,
+      at: '2026-11-11T10:00:00.000Z',
+      comment: { id: '1', author: 'morgan', body: 'go', at: '2026-11-11T10:00:00.000Z' },
+    });
+    const moves = await Effect.runPromise(readHookMoves(timed, w, waited, [said]).pipe(Effect.provide(layer)));
+    expect(moves.cleared).toBeUndefined();
   });
 });

@@ -124,7 +124,7 @@ export function formatNews(t: IssueWithPull, cursor: NewsCursor): { text: string
 
 const findRunStatus = (run: Run, runs: Run[], pulled: boolean): IssueStatus =>
   run.status === 'running' ||
-  runs.some(r => r.parent === run.id && run.waiting?.on === 'run' && run.waiting.id === r.id)
+  runs.some(r => r.parent === run.id && run.waiting && 'id' in run.waiting && run.waiting.id === r.id)
     ? 'working'
     : run.status === 'waiting'
       ? run.reason || run.waiting || !pulled
@@ -167,7 +167,7 @@ export function proposeQuestion(
   const say = (verb: string) => `\`${format ? format({ verb }) : `agi ${verb} ${run.issue}`}\``;
   const reply = format ? 'Reply' : 'Run';
   const hint =
-    run.waiting?.on === 'limits'
+    run.waiting && 'why' in run.waiting
       ? `${reason}\n\n${reply} ${say('stop')} to end the run.`
       : run.waiting
         ? `Paused on an agentgraph problem, not this change. ${reply} ${say('answer')} to retry.`
@@ -208,7 +208,7 @@ export const formatStatusHeader = (
       r.workflow,
       r.step,
       r.status,
-      `${formatSpend(spend(r))}${r.limits ? ` of $${r.limits.usdPerRun.value}` : ''}`,
+      `${formatSpend(spend(r))}${r.costNote ? ` ${r.costNote}` : ''}`,
       (r.checkout && links.pull) ?? '',
       links.studio ? `[${r.id}](${makeStudioRunUrl(links.studio, r.id)})` : r.id,
     ].join(' | ')

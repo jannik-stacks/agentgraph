@@ -316,7 +316,7 @@ export const syncIssue = (
           const parent = yield* readLockedRun(before.id);
           if (!parent || parent.status !== 'waiting') return;
           const w = graph.workflows[parent.workflow];
-          const waited = parent.waiting?.on === 'run' && parent.waiting.id;
+          const waited = parent.waiting && 'id' in parent.waiting && parent.waiting.id;
           const child = all.find(c => c.parent === parent.id && c.id === waited && c.status !== 'running');
           const due = !child && parent.waiting?.on === 'engine' && (yield* isEngineRetryDue(parent.id));
           if (!w || (!child && !due)) return;
@@ -572,7 +572,7 @@ export const syncIssue = (
         yield* Effect.gen(function* () {
           const r = yield* readLockedRun(before.id);
           if (!r || (r.status !== 'waiting' && r.status !== 'done') || r.onto || isParked(r) || !newest(r)) return;
-          if (r.waiting?.on === 'limits') return;
+          if (r.waiting && 'why' in r.waiting) return;
           const w = graph.workflows[r.workflow];
           const pull = w && findBranchPull(issues, formatRunBranch(w, r, issues))?.pull;
           if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c))) return;

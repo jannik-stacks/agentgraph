@@ -56,17 +56,22 @@ Save a PNG or JPEG in sandbox `/tmp`, run `agi file put <path>`, and pass the re
 
 ## Run hooks
 
-`on.delivery`, `on.status` and `on.end` see a run from the outside. Each gets the run's `id` as `run`:
+`on.delivery`, `on.status`, `on.end` and `on.session` see a run from the outside. Each gets the run's `id` as `run`:
 
 | Hook       | Called                                                                                                   | Input                         |
 | ---------- | -------------------------------------------------------------------------------------------------------- | ----------------------------- |
 | `delivery` | when a run takes events: the one that starts it, the ones that wake it, queued ones taken during a drive | `issue`, `events`             |
 | `status`   | after the issue's shown status changes                                                                   | `issue`, `repo`, `from`, `to` |
 | `end`      | once, when the run reaches `done` or `stopped`                                                           | `issue`, `status`             |
+| `session`  | before each session, after a session or command times out, and when events reach a run it made wait    | see below                     |
 
 The context supplies settings, tracker search, `meta.read()`, which returns the plugin's own [`meta`](runs.md#metadata) entry, and `write(issue, proposal)`, which applies a `comment`, `label`, `react` or `field` proposal and adds an `applied` line to the trace. A `field` proposal `{ project, field, value }` sets a board field; `null` clears it, and on GitHub it needs `project` scope. A hook may return `{ meta }`, which replaces the plugin's `meta` entry.
 
-Hooks run one at a time. Repo plugins go first, then host plugins, then shipped ones; within each, the order of the `plugins` keys in `settings.yaml`, then filename order. Each hook has 30 seconds. A throw, a timeout or an invalid result is logged and the run goes on.
+Hooks run one at a time. Repo plugins go first, then host plugins, then shipped ones; within each, the order of the `plugins` keys in `settings.yaml`, then filename order. Each hook has 30 seconds. A throw, a timeout or an invalid result is logged and the run goes on, except for `on.session`.
+
+`on.session` gets the run (`id`, `workflow`, `step`, `status`, `tries`, `rounds`, `waiting`), the `issue` with its `labels` and `events` when the tracker answered, the run's `spend`, `limits.minutes` as `minutes`, and `stop: 'timeout'` after a timeout. It may return `{ meta, minutes, costNote, call }`. `minutes` is the timeout for the run's next sessions and commands; the lowest value wins. `costNote` follows the cost in the status header. `call: { verb: 'wait', input: { why } }` makes the run wait with `waiting: { on: <plugin>, why }`; the last plugin that calls wins. When trusted events reach a run that waits on a plugin, the session hooks run again; when none calls `wait`, the run goes on. A throw or a timeout makes the run wait on that plugin. People cannot call `wait`. <!-- code: src/plugin.ts#SessionHook src/run/events.ts#runSessionHooks src/run/events.ts#readHookMoves src/verbs.ts#verbTable -->
+
+The shipped `limits` plugin holds `usd-per-run`, `max` and the [limit labels](workflows.md#limits-on-an-issue). It keeps the values in force, who set them, and the timeout in `meta.limits`.
 
 The shipped `eyes` plugin puts 👀 on each comment, label or column event a run takes and keeps the latest ones in `meta.eyes.reactions`; `plugins: { eyes: false }` in host settings turns it off. The shipped `board` plugin moves issues on a project board:
 
@@ -78,7 +83,7 @@ plugins:
       Status: { working: In progress, needs-review: In review, done: Done }
 ```
 
-<!-- code: src/plugin.ts#makePlugin src/plugin.ts#StatusChange src/plugin.ts#HookContext src/plugin.ts#Patch src/run/events.ts#runHooks src/plugin.ts#readPlugins src/proposal.ts#Proposal src/plugins/eyes.ts#eyes src/plugins/board.ts#board -->
+<!-- code: src/plugin.ts#makePlugin src/plugin.ts#StatusChange src/plugin.ts#HookContext src/plugin.ts#Patch src/run/events.ts#runHooks src/plugin.ts#readPlugins src/proposal.ts#Proposal src/plugins/eyes.ts#eyes src/plugins/board.ts#board src/plugins/limits.ts#limits -->
 
 ## Event hooks
 
@@ -91,7 +96,7 @@ on: {
 }
 ```
 
-The hook gets the event, the issue's `number`, `labels` and `author`, the run's `id`, `workflow`, `step` and `status`, and `move`, the outcome so far. It returns `answer`, `back`, `pass`, `stop` or `none`, or `{ move, why, usd }`, or nothing for no opinion. The last hook that returns a value wins, except that a `stop` from any hook stands. `pass` and `back` apply only at a human wait; elsewhere the earlier outcome stays. Hooks never see commands, bot or untrusted events, comments a router takes, or events of a run paused on limits. <!-- code: src/plugin.ts#EventHook src/run/events.ts#readHookMoves src/verbs.ts#pickEventMove -->
+The hook gets the event, the issue's `number`, `labels` and `author`, the run's `id`, `workflow`, `step` and `status`, and `move`, the outcome so far. It returns `answer`, `back`, `pass`, `stop` or `none`, or `{ move, why, usd }`, or nothing for no opinion. The last hook that returns a value wins, except that a `stop` from any hook stands. `pass` and `back` apply only at a human wait; elsewhere the earlier outcome stays. Hooks never see commands, bot or untrusted events, comments a router takes, or events of a run that waits on a plugin. <!-- code: src/plugin.ts#EventHook src/run/events.ts#readHookMoves src/verbs.ts#pickEventMove -->
 
 The context adds an abort `signal` and `priceUsd(model, tokens)`, which prices a model call with the instance's list prices (`AGENTGRAPH_PRICES`, the bundled table by default). Each hook has 30 seconds. A throw, a timeout or an unknown result leaves the event untaken: the run keeps waiting and the next pass asks again. Later events of that run wait behind it; a stop still applies. <!-- code: src/run/events.ts#readHookMoves src/prices.ts#getListPriceUsd -->
 

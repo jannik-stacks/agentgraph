@@ -468,7 +468,11 @@ describe('start with one issue', () => {
     });
     const parked = await main({ ...one, setup: await readTestSetup(env) }, doubles);
     expect(parked.map(r => [r.step, r.status, r.tries])).toEqual([['merge', 'waiting', 0]]);
-    expect(parked[0]!.meta).toEqual({ ...one.meta, eyes: { reactions: [{ issue: 7 }] } });
+    expect(parked[0]!.meta).toEqual({
+      ...one.meta,
+      eyes: { reactions: [{ issue: 7 }] },
+      limits: { minutes: { value: 20 }, usdPerRun: { value: 2 } },
+    });
     const started = readRunLabels(where.data, parked[0]!.id);
     await Effect.runPromise(writeRunLabels(where.data, parked[0]!.id, { arm: null, note: 'flaky' }));
     expect(seen[0]).toMatchObject({

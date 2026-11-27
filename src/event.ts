@@ -7,7 +7,6 @@ export const issueStatuses = ['working', 'needs-review', 'needs-answer', 'done',
 export type IssueStatus = (typeof issueStatuses)[number];
 
 export const labelPrefix = 'agent:';
-export const limitLabels = { 'usd-per-run': 'usdPerRun', minutes: 'minutes' } as const;
 
 export const Move = Schema.Literals(['answer', 'back', 'pass', 'stop', 'none']);
 export type Move = typeof Move.Type;

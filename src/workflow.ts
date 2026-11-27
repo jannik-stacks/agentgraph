@@ -186,6 +186,9 @@ export const isHumanWaitStep = (step: Step) => 'wait' in step.does;
 export const isQuiet = (w: Workflow) => w.on.feedback !== undefined || w.on.conflict !== undefined;
 const entered = (step: Step): Run['status'] => (isHumanWaitStep(step) ? 'waiting' : 'running');
 
+export const removeThreads = (run: Run): Run =>
+  run.replyTo ? { ...run, replyTo: run.replyTo.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
+
 const fresh = ({ feedback: _feedback, reason: _reason, waiting: _waiting, retried: _retried, ...run }: Run): Run => run;
 
 export const whyNoChange = (returns: readonly string[], held: boolean) =>
@@ -249,7 +252,9 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
   const ask = (question: string, waiting?: Run['waiting']): Run =>
     isQuiet(w)
       ? stop(question)
-      : { ...fresh(run), status: 'waiting', ...(waiting ? { waiting } : { reason: question }) };
+      : waiting && 'why' in waiting
+        ? { ...removeThreads(run), status: 'waiting', waiting }
+        : { ...fresh(run), status: 'waiting', ...(waiting ? { waiting } : { reason: question }) };
 
   const forward = (): Run => {
     const next = w.steps[i + 1];
@@ -332,7 +337,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
         };
     }
   }
-  if (run.status === 'waiting' && run.waiting?.on === 'limits') {
+  if (run.status === 'waiting' && run.waiting && 'why' in run.waiting) {
     if (o.kind === 'stop') return stop(o.why);
     if (o.kind !== 'answer') return run;
     const { waiting: _waiting, ...rest } = run;
