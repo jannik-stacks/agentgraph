@@ -142,10 +142,10 @@ const whyUnpicked = (
   kind: keyof typeof whereLoaded,
   name: string,
   members: object,
-  { names, origins }: Pick<Awaited<ReturnType<typeof readPlugins>>, 'names' | 'origins'>
+  { origins }: Pick<Awaited<ReturnType<typeof readPlugins>>, 'origins'>
 ) => {
   if (!Object.hasOwn(members, name))
-    return names.includes(name)
+    return Object.hasOwn(origins, name)
       ? `plugin ${name} has no ${kind}`
       : `no ${kind} plugin ${name}; ${kind}s: ${Object.keys(members).join(', ')}`;
   if (origins[name] === 'repo')
@@ -222,7 +222,7 @@ export const pickTracker = async (
   if (!name) return { problem: 'name a tracker with AGENTGRAPH_TRACKER or set the App env' };
   const registry = await readHostPlugins(graph);
   const trackers = registry.trackers as Record<string, (host: TrackerHost) => TrackerSetup>;
-  const problem = registry.names.includes(name) && whyUnpicked('tracker', name, trackers, registry);
+  const problem = Object.hasOwn(registry.origins, name) && whyUnpicked('tracker', name, trackers, registry);
   if (problem) return { problem };
   if (Object.hasOwn(trackers, name)) return { tracker: trackers[name]! };
   const dir = resolve(name);

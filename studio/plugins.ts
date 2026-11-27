@@ -66,8 +66,8 @@ const readFolderPages = async (dir: string | undefined, instances: InstanceHosts
   const settings = parseGraphSettings(text, message => {
     throw new Error(`${dir}/settings.yaml: ${message}`);
   });
-  const { pages, names } = await readPlugins(dir, settings?.plugins);
-  const idle = names.filter(name => !pages.some(page => page.name === name));
+  const { pages, origins } = await readPlugins(dir, settings?.plugins);
+  const idle = Object.keys(origins).filter(name => !pages.some(page => page.name === name));
   if (idle.length) throw new Error(`${dir}: ${idle.join(', ')} serve no studio page, the only member read here`);
   return bindPages(pages, instances);
 };

@@ -109,7 +109,6 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       runners: {},
       auths: {},
       origins: {},
-      names: [],
     },
   };
 };
