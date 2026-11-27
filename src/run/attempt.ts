@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Schema, Result, Effect, Option } from 'effect';
 import { AgentProposal, type Proposal } from '../proposal.ts';
+import { isRecord } from '../meta.ts';
 import {
   type IssueWithPull,
   formatNews,
@@ -125,7 +126,7 @@ export const parseProposals = (
       return { proposals: [], problems: [`${from}: ${(e as Error).message}`] };
     }
   }
-  if (items !== null && typeof items === 'object' && !Array.isArray(items)) items = [items];
+  if (isRecord(items)) items = [items];
   if (!Array.isArray(items)) return { proposals: [], problems: [`${from}: a JSON array of proposals`] };
   const proposals: AgentProposal[] = [];
   const problems: string[] = [];

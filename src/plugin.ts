@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tool as aiTool, asSchema, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
-import { JsonValue, ownerPattern } from './meta.ts';
+import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import type { TokenCounts } from './prices.ts';
 import type { Proposal } from './proposal.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
@@ -334,8 +334,6 @@ const PluginFile = Schema.Struct({
     )
   ).pipe(Schema.withDecodingDefaultType(Effect.succeed({}))),
 });
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const mergeSettings = (under: Record<string, unknown>, over: Record<string, unknown>) =>
   Object.fromEntries(
