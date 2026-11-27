@@ -11,7 +11,7 @@ import { start as main, writeTriggeringIssue } from '../src/main.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, reply, seeded, start, wrote } from './fixtures.ts';
+import { harnesses, reply, seeded, start, wrote, readTestSetup } from './fixtures.ts';
 import { git } from './kit.ts';
 
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
@@ -49,16 +49,18 @@ it('restores an instance from a copy of its folder without the cache', async () 
   Object.assign(process.env, { AGENTGRAPH_TRACKER: i.tracker, AGENTGRAPH_TRUST: i.owner });
   const push = { kind: 'push', branch: 'agentgraph/1', message: 'feat: add hello' };
   const pull = { kind: 'pull_request', branch: 'agentgraph/1', base: 'main', title: 'Add hello', body: '' };
-  const [run] = await main({ graph: dir, issue: 1, data: i.data, marked: true, base: i.base }, s =>
-    Layer.mergeAll(
-      folderTracker(s.tracker as string, undefined, s.trust),
-      fileStore(s.data),
-      hostSandbox(join(s.tracker as string, 'origin.git')),
-      replaySession([
-        [start('i'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
-        [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
-      ])
-    )
+  const [run] = await main(
+    { graph: dir, issue: 1, data: i.data, marked: true, base: i.base, setup: await readTestSetup() },
+    s =>
+      Layer.mergeAll(
+        folderTracker(s.tracker as string, undefined, s.trust),
+        fileStore(s.data),
+        hostSandbox(join(s.tracker as string, 'origin.git')),
+        replaySession([
+          [start('i'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
+          [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
+        ])
+      )
   );
   const ref = `refs/agentgraph/runs/${run!.id}`;
   const head = git(w.root, '--git-dir', join(i.tracker, 'origin.git'), 'rev-parse', ref);

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { issueDebounceMs, syncIssue } from '../src/run/sync.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
-import { readEngineEnv, readEnvFile, readInstanceEnv, start as main, findTemporaryPaths } from '../src/main.ts';
+import { readEngineEnv, readEnvFile, start as main, findTemporaryPaths } from '../src/main.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import { removeRunLink, type Event } from '../src/event.ts';
@@ -18,7 +18,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeTestGraph, reply, start, wrote, readTestSetup } from './fixtures.ts';
 import { findStatus, git, issuePath, writeIssueAt } from './kit.ts';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
 import {
@@ -449,7 +449,7 @@ describe('start with one issue', () => {
       trusted: true,
       at: new Date().toISOString(),
     });
-    const parked = await main(one, doubles, env);
+    const parked = await main({ ...one, setup: await readTestSetup(env) }, doubles);
     expect(parked.map(r => [r.step, r.status, r.tries])).toEqual([['merge', 'waiting', 0]]);
     expect(parked[0]!.meta).toEqual(one.meta);
     const started = readRunLabels(where.data, parked[0]!.id);
@@ -465,7 +465,7 @@ describe('start with one issue', () => {
 
     const later = new Date(Date.now() + 1000).toISOString();
     say(where, { issue: 7, kind: 'merged', actor: 'morgan', trusted: true, at: later });
-    const done = await main(one, doubles, env);
+    const done = await main({ ...one, setup: await readTestSetup(env) }, doubles);
     expect(done.map(r => [r.id, r.status])).toEqual([[parked[0]!.id, 'done']]);
     expect([started, readRunLabels(where.data, parked[0]!.id)]).toEqual([
       one.labels,
@@ -492,13 +492,9 @@ describe('the loop', () => {
         at: new Date().toISOString(),
       });
       const drives = makeDrivePool();
-      const setup = { ...(await readInstanceEnv(undefined, {}, env)), tracker: { debounce: !local } };
+      const setup = await readTestSetup(env, undefined, { debounce: !local });
       try {
-        await main(
-          { graph: sandbox, issue: 'all', data: where.data, pool: drives, setup: setup as never },
-          doubles,
-          env
-        );
+        await main({ graph: sandbox, issue: 'all', data: where.data, pool: drives, setup }, doubles);
         return Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
       } finally {
         await drives.stop();
@@ -520,9 +516,8 @@ describe('the loop', () => {
     const drives = makeDrivePool();
     try {
       const polled = await main(
-        { graph: sandbox, issue: 'all', data: where.data, pool: drives, poll: true },
-        doubles,
-        env
+        { graph: sandbox, issue: 'all', data: where.data, pool: drives, poll: true, setup: await readTestSetup(env) },
+        doubles
       );
       expect([polled, drives.cursor]).toEqual([[], at]);
       await vi.waitFor(async () => {

@@ -24,7 +24,7 @@ import { local } from '../src/runners.ts';
 import { makeServedGraphs } from '../studio/served.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
-import { makeTestGraph, seeded } from './fixtures.ts';
+import { makeTestGraph, seeded, readTestSetup } from './fixtures.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
@@ -241,13 +241,15 @@ export default { harnesses: [{ ...opencode(), name: 'scoped' }, { ...opencode(),
     expect((await reader.read())[0]?.graph?.agents.a?.harness).toBe('other');
     expect(w.run('check').status).toBe(0);
     const instance = readInstance(w.root, 'config')!;
-    const result = await start({ graph: w.graph, issue: 'all', data: instance.data, instance }, s =>
-      Layer.mergeAll(
-        folderTracker(instance.tracker, undefined, s.trust),
-        fileStore(s.data),
-        hostSandbox(join(instance.tracker, 'origin.git')),
-        replaySession([])
-      )
+    const result = await start(
+      { graph: w.graph, issue: 'all', data: instance.data, instance, setup: await readTestSetup({}, instance) },
+      s =>
+        Layer.mergeAll(
+          folderTracker(instance.tracker, undefined, s.trust),
+          fileStore(s.data),
+          hostSandbox(join(instance.tracker, 'origin.git')),
+          replaySession([])
+        )
     );
     expect(result).toEqual([]);
   } finally {

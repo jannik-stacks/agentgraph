@@ -13,7 +13,7 @@ import { Sandbox, SandboxError } from '../src/sandbox.ts';
 import type { Settings } from '../src/services.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { seeded } from './fixtures.ts';
+import { seeded, readTestSetup } from './fixtures.ts';
 import { git, issuePath } from './kit.ts';
 import { type SessionEvent } from '../src/types.ts';
 
@@ -128,7 +128,7 @@ export const makeTrackerWorld = () => {
   };
   Object.assign(process.env, { AGENTGRAPH_TRACKER: dir, AGENTGRAPH_PROXY_KEYS: 'implementor=k1,reviewer=k2' });
   const seen: Settings[] = [];
-  const run = (
+  const run = async (
     turns: SessionEvent[][],
     issue: number | 'all' = 'all',
     instruction?: Instruction,
@@ -158,7 +158,14 @@ export const makeTrackerWorld = () => {
       );
     };
     return main(
-      { graph: sandboxGraph, issue, data, ...(instruction && { instruction }), ...(marked && { marked }) },
+      {
+        graph: sandboxGraph,
+        issue,
+        data,
+        ...(instruction && { instruction }),
+        ...(marked && { marked }),
+        setup: await readTestSetup(),
+      },
       services
     );
   };

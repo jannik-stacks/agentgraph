@@ -35,7 +35,7 @@ import { createLoopLock, findLoopLock, readLoopHolder } from '../src/owner.ts';
 import { type SessionEvent } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, reply, start, wrote, makeCliCall } from './fixtures.ts';
+import { harnesses, reply, start, wrote, makeCliCall, readTestSetup } from './fixtures.ts';
 import type { Services } from '../src/run/execute.ts';
 import { findStatus, git, issuePath, tmp, writeIssueAt } from './kit.ts';
 
@@ -714,8 +714,8 @@ export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: 
     expect(readFileSync(issuePath(i.tracker, 1), 'utf8')).toContain('urgent');
 
     Object.assign(process.env, { AGENTGRAPH_TRACKER: i.tracker, AGENTGRAPH_TRUST: i.owner });
-    const run = (turns: SessionEvent[][], issue: number | 'all' = 1) =>
-      main({ graph: sandboxGraph, issue, data: i.data, marked: true, base: i.base }, s =>
+    const run = async (turns: SessionEvent[][], issue: number | 'all' = 1) =>
+      main({ graph: sandboxGraph, issue, data: i.data, marked: true, base: i.base, setup: await readTestSetup() }, s =>
         Layer.mergeAll(
           folderTracker(s.tracker as string, undefined, s.trust),
           fileStore(s.data),

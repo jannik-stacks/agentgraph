@@ -26,7 +26,7 @@ import { start as main, writeTriggeringIssue } from '../src/main.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { fileStore } from '../src/store.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, reply, seeded, start, wrote } from './fixtures.ts';
+import { harnesses, reply, seeded, start, wrote, readTestSetup } from './fixtures.ts';
 import { git, tmp } from './kit.ts';
 import { type SessionEvent } from '../src/types.ts';
 
@@ -121,8 +121,8 @@ afterAll(() => {
   delete process.env.AGENTGRAPH_PROXY_KEYS;
 });
 
-const drive = (i: { tracker: string; data: string; base: string }, turns: SessionEvent[][]) =>
-  main({ graph: sandboxGraph, issue: 1, data: i.data, marked: true, base: i.base }, s =>
+const drive = async (i: { tracker: string; data: string; base: string }, turns: SessionEvent[][]) =>
+  main({ graph: sandboxGraph, issue: 1, data: i.data, marked: true, base: i.base, setup: await readTestSetup() }, s =>
     Layer.mergeAll(
       folderTracker(s.tracker as string, undefined, s.trust),
       fileStore(s.data),

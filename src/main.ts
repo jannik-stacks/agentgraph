@@ -59,9 +59,10 @@ export const removeShellSettings = (instances: number) => {
 export const readEngineEnv = async (layers: Vars[]): Promise<Record<string, string>> => {
   const expanded: Vars[] = [];
   for (const vars of layers) expanded.push(vars, await readEnvFile(vars.AGENTGRAPH_APP_ENV));
-  const merged: Record<string, string> = {};
-  for (const vars of expanded)
-    for (const [name, value] of Object.entries(vars)) if (value !== undefined) merged[name] = value;
+  const merged: Record<string, string> = Object.assign(
+    {},
+    ...expanded.map(vars => Object.fromEntries(Object.entries(vars).filter(([, value]) => value !== undefined)))
+  );
   for (const name of [...secretSettings, ...splitNames(merged.AGENTGRAPH_SESSION_ENV ?? '')]) {
     const file = expanded.findLast(vars => vars[name] ?? vars[`${name}_FILE`])?.[`${name}_FILE`];
     if (file) merged[name] = await readText(file);
@@ -177,19 +178,18 @@ export const start = (
     marked?: true;
     base?: string;
     instance?: Instance;
-    setup?: Awaited<ReturnType<typeof readInstanceEnv>> & {
+    setup: Awaited<ReturnType<typeof readInstanceEnv>> & {
       tracker: Awaited<ReturnType<typeof makeTrackerSetup>>;
     };
     pool?: ReturnType<typeof makeDrivePool>;
     slots?: typeof slotsRef.Service;
     poll?: true;
   },
-  services: (s: Settings) => Layer.Layer<Services> = makeProductionLayers(one.setup?.tracker),
-  defaults: Record<string, string> = {},
+  services: (s: Settings) => Layer.Layer<Services> = makeProductionLayers(one.setup.tracker),
   signal?: AbortSignal
 ): Promise<RunRecord[]> => {
   const program = Effect.gen(function* () {
-    const scope = one.setup ?? (yield* Effect.tryPromise(() => readInstanceEnv(one.instance, {}, defaults)));
+    const scope = one.setup;
     const graph = yield* readConfiguredGraph(
       one.graph,
       one.instance,
@@ -214,7 +214,7 @@ export const start = (
           : one.issue === 'all'
             ? scanIssuesAndRunningRuns(
                 graph,
-                pool && one.setup?.tracker.debounce ? issueDebounceMs : 0,
+                pool && one.setup.tracker.debounce ? issueDebounceMs : 0,
                 one.meta,
                 fork,
                 pool?.gates

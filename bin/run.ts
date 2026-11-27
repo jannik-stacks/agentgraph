@@ -477,7 +477,6 @@ async function runOnInstance(
         instruction,
       },
       undefined,
-      {},
       stopping.signal
     );
   };
@@ -695,7 +694,6 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string) {
       labels: startLabels,
     },
     undefined,
-    {},
     stopping.signal
   ).catch((e: unknown) => {
     if (!stopping.signal.aborted) throw e;
@@ -932,7 +930,6 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
         ...(poll && { poll }),
       },
       undefined,
-      {},
       halted
     ).catch((e: unknown) => (halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])));
   const polling =
