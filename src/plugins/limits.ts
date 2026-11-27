@@ -1,5 +1,6 @@
 import { Option, Schema } from 'effect';
 import { type Event, type Issue, labelPrefix } from '../event.ts';
+import { findMismatch, spendMeasures } from '../result.ts';
 import { makePlugin } from '../plugin.ts';
 import { formatSpend } from '../trace.ts';
 import { findTrustedLabel } from '../workflow.ts';
@@ -89,14 +90,15 @@ const limits = ({ max = {} }: { max?: Key } = {}) =>
         if ('why' in read) return { ...shown(before), call: wait(read.why) };
         const timeout = stop === 'timeout' || (before?.timeout && read.minutes.value <= before.minutes.value);
         const next: Meta = timeout ? { ...read, timeout: true } : read;
+        const watch = { measures: spendMeasures, pass: { properties: { usd: { maximum: next.usdPerRun.value } } } };
         const call = timeout
           ? wait(`A command ran past the ${next.minutes.value}-minute limit, ${formatRaise(ceiling, next, 'minutes')}`)
-          : spend.usd >= next.usdPerRun.value
+          : findMismatch(watch.pass, spend)
             ? wait(
                 `Spent ${formatSpend(spend)} of the $${next.usdPerRun.value} usd-per-run limit, ${formatRaise(ceiling, next, 'usd-per-run')}`
               )
             : undefined;
-        return { meta: next, ...shown(next), ...(call && { call }) };
+        return { meta: next, ...shown(next), ...(call ? { call } : { watch }) };
       },
     },
   });

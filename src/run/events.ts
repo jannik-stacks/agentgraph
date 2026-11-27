@@ -30,7 +30,8 @@ import { Tracker } from '../tracker.ts';
 import { Store } from '../store.ts';
 import { readClaim, readKey } from '../keys.ts';
 import { makeItemData } from './item.ts';
-import { getRunSpend } from '../trace.ts';
+import { spendMeasures, type Watch } from '../result.ts';
+import { readTotal } from './totals.ts';
 import { findRunPull, readWorkedPull } from './pull/branch.ts';
 import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
@@ -204,11 +205,10 @@ const readHooks = (graph: Graph) =>
 
 export const readRunSpend = (id: string) =>
   Effect.flatMap(Store, store =>
-    Effect.zipWith(
-      Stream.runCollect(Stream.filter(store.read(id), line => 'session' in line || 'hook' in line)),
-      store.readChecks(id),
-      (sessions, checks) => getRunSpend([...sessions, ...checks])
-    )
+    Effect.map(readTotal(store.getRunDir(id), spendMeasures), ({ value: { usd, unpriced } }) => ({
+      usd: Number(usd ?? 0),
+      ...(typeof unpriced === 'string' && { unpriced }),
+    }))
   );
 
 const callHook = <A>(
@@ -267,7 +267,8 @@ export const runSessionHooks = (graph: Graph, run: Run, input: Pick<Parameters<S
     const { minutes: _minutes, costNote: _costNote, ...rest } = run;
     const hookInput = { ...input, spend: yield* readRunSpend(run.id), minutes: graph.limits.minutes, run };
     let current: Run = rest;
-    let wait: { why: string; origin: string } | undefined;
+    let call: (NonNullable<NonNullable<typeof SessionResult.Type>['call']> & { origin: string }) | undefined;
+    const watches: Record<string, Watch> = {};
     for (const hook of yield* readHooks(graph)) {
       if (!hook.session) continue;
       const { patch, run: next } = yield* callHook(hook, current, SessionResult, c => hook.session!(hookInput, c)).pipe(
@@ -283,9 +284,10 @@ export const runSessionHooks = (graph: Graph, run: Run, input: Pick<Parameters<S
         ...(patch?.minutes !== undefined && { minutes: Math.min(patch.minutes, current.minutes ?? Infinity) }),
         ...(patch?.costNote !== undefined && { costNote: patch.costNote }),
       };
-      if (patch?.call) wait = { ...patch.call.input, origin: hook.plugin };
+      if (patch?.call) call = { ...patch.call, origin: hook.plugin };
+      if (patch?.watch) watches[hook.plugin] = patch.watch;
     }
-    return { run: current, wait };
+    return { run: current, call, watches };
   });
 
 export const readHookMoves = (
@@ -306,7 +308,7 @@ export const readHookMoves = (
       const issue = newest && (yield* Effect.option((yield* Tracker).issue(run.issue)));
       if (!issue || Option.isNone(issue)) return { hooked };
       const result = yield* runSessionHooks(graph, run, { issue: issue.value });
-      return result.wait ? { hooked } : { hooked, cleared: newest.id };
+      return result.call ? { hooked } : { hooked, cleared: newest.id };
     }
     if (hookable.length === 0) return { hooked };
     const hooks = (yield* readHooks(graph)).filter(hook => hook.event);

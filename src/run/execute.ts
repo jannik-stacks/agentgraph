@@ -12,6 +12,7 @@ import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getRecordedResult } from '../result.ts';
 import { startTools } from '../tools.ts';
+import { startSessionWatch } from './live.ts';
 import { readPluginHost } from '../plugin.ts';
 import { isRecord } from '../meta.ts';
 import { readKey } from '../keys.ts';
@@ -257,30 +258,33 @@ const openSession = <A, R>(
           server => Effect.promise(() => server.close())
         )
       : undefined;
-    const opened = Stream.suspend(() =>
-      session.open(server ? { ...spec, tools: spec.tools.filter(name => !custom.includes(name)), mcp: server } : spec)
-    ).pipe(
-      Stream.runForEach(event => {
-        if (event.type === 'start') {
-          started = true;
-          Object.assign(latest, { id: event.session, home: event.home });
-        }
-        if (event.type === 'text') latest.text = event.text;
-        if (event.type === 'usage') latest.spend = sumSpend([latest.spend, event]);
-        if (event.type === 'tool' && spec.returns)
-          latest.result = getRecordedResult(spec.returns, event) ?? latest.result;
-        if (event.type === 'end') {
-          latest.final = event.final;
-          end = {
-            ended: event.exit === 0 ? event.ended : 'error',
-            exit: event.exit,
-            ...pickUsed(event),
-          };
-        }
-        return write({ at: new Date().toISOString(), step, sessionEvent: event, key });
-      }),
-      Effect.scoped,
-      Effect.as(undefined)
+    const watching = typeof into === 'string' ? startSessionWatch(graph, into) : Effect.succeed(Effect.void);
+    const opened = Effect.flatMap(watching, watch =>
+      Stream.suspend(() =>
+        session.open(server ? { ...spec, tools: spec.tools.filter(name => !custom.includes(name)), mcp: server } : spec)
+      ).pipe(
+        Stream.runForEach(event => {
+          if (event.type === 'start') {
+            started = true;
+            Object.assign(latest, { id: event.session, home: event.home });
+          }
+          if (event.type === 'text') latest.text = event.text;
+          if (event.type === 'usage') latest.spend = sumSpend([latest.spend, event]);
+          if (event.type === 'tool' && spec.returns)
+            latest.result = getRecordedResult(spec.returns, event) ?? latest.result;
+          if (event.type === 'end') {
+            latest.final = event.final;
+            end = {
+              ended: event.exit === 0 ? event.ended : 'error',
+              exit: event.exit,
+              ...pickUsed(event),
+            };
+          }
+          return Effect.andThen(write({ at: new Date().toISOString(), step, sessionEvent: event, key }), watch);
+        }),
+        Effect.scoped,
+        Effect.as(undefined)
+      )
     );
     const talked = (
       first ? Effect.flatMap(first(dirs.input), a => (a === undefined ? opened : Effect.succeed({ a }))) : opened

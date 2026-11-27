@@ -1,6 +1,7 @@
 import type { VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
 import { eyes, folder, github, limits } from '../src/plugins/index.ts';
+import limitsHook from '../src/plugins/limits.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -126,6 +127,13 @@ export const withPluginSettings = (graph: Graph, plugin: { name: string; on?: ob
     ...graph.registry,
     hooks: graph.registry.hooks.map(h => (h.plugin === plugin.name ? makeTestHook(plugin, settings) : h)),
   },
+});
+
+type LimitsKey = NonNullable<NonNullable<Parameters<typeof limitsHook>[0]>['max']>;
+
+export const withLimits = (graph: Graph, key: LimitsKey, max: LimitsKey = {}): Graph => ({
+  ...withPluginSettings(graph, limitsHook({ max }), undefined),
+  keys: [{ at: 'settings', name: '', path: 'settings.yaml', blocks: { plugins: { limits: key } } }],
 });
 
 export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 'mode'>> = {}): Graph => {

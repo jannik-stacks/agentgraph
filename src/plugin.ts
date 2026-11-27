@@ -15,6 +15,7 @@ import { readPricesPath, type TokenCounts } from './prices.ts';
 import type { Proposal } from './proposal.ts';
 import { makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
+import { Watch } from './result.ts';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -188,10 +189,14 @@ export const SessionResult = Schema.UndefinedOr(
   Schema.Struct({
     ...Patch.fields,
     call: Schema.optionalKey(
-      Schema.Struct({ verb: Schema.Literal('wait'), input: Schema.Struct({ why: Schema.NonEmptyString }) })
+      Schema.Struct({
+        verb: Schema.Literals(['wait', 'stop', 'cancel']),
+        input: Schema.Struct({ why: Schema.NonEmptyString }),
+      })
     ),
     minutes: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
     costNote: Schema.optionalKey(Schema.String),
+    watch: Schema.optionalKey(Watch),
   })
 );
 

@@ -61,7 +61,8 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       Effect.gen(function* () {
         const hookResult = yield* runSessionHooks(graph, current, { ...(issue && { issue }), ...(stop && { stop }) });
         if (JSON.stringify(hookResult.run) !== JSON.stringify(current)) yield* store.put((current = hookResult.run));
-        const outcome = hookResult.wait && verbTable.wait.apply(current, hookResult.wait, hookResult.wait);
+        const { call } = hookResult;
+        const outcome = call && verbTable[call.verb].apply(current, call.input, call);
         if (outcome) yield* settle(outcome, transition(w, current, outcome));
         return outcome !== undefined;
       });
@@ -149,6 +150,8 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: 'Stopped by a person.' }));
       if (e._tag === 'SessionStop' && e.reason === 'login')
         return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: rejected }), 'login');
+      if (e._tag === 'SessionStop' && e.reason === 'budget' && !admitted)
+        return Effect.flatMap(admit(), acted => (acted ? Effect.void : halt(e, true)));
       if ('reason' in e && e.reason === 'timeout' && !admitted)
         return Effect.flatMap(admit(undefined, 'timeout'), waits => (waits ? Effect.void : halt(e, true)));
       const host = e._tag === 'SandboxError' && e.reason === 'host';
