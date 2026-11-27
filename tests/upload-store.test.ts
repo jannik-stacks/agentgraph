@@ -1,13 +1,13 @@
-import type * as FileSystem from 'node:fs/promises';
+import type * as FileSystem from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
-import { rmSync } from 'node:fs';
+import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fileStore, Store } from '../src/store.ts';
 import { tmp } from './kit.ts';
 
-const fs = createRequire(import.meta.url)('node:fs/promises') as typeof FileSystem;
+const fs = createRequire(import.meta.url)('node:fs') as typeof FileSystem;
 
 const directories: string[] = [];
 afterEach(() => {
@@ -20,17 +20,12 @@ it('removes the temporary upload when interrupted after fsync and before rename'
   const dir = tmp('interrupted-upload');
   directories.push(dir);
   const controller = new AbortController();
-  const open = fs.open;
+  const fsync = fs.fsyncSync;
   let synced = false;
-  vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
-    const file = await open(...args);
-    const sync = file.sync.bind(file);
-    vi.spyOn(file, 'sync').mockImplementation(async () => {
-      await sync();
-      synced = true;
-      controller.abort(new Error('interrupted publication'));
-    });
-    return file;
+  vi.spyOn(fs, 'fsyncSync').mockImplementationOnce(fd => {
+    fsync(fd);
+    synced = true;
+    controller.abort(new Error('interrupted publication'));
   });
   syncBuiltinESMExports();
   await expect(
@@ -42,13 +37,15 @@ it('removes the temporary upload when interrupted after fsync and before rename'
     )
   ).rejects.toThrow('interrupted publication');
   expect(synced).toBe(true);
-  expect(await fs.readdir(join(dir, 'files'))).toEqual([]);
+  expect(readdirSync(join(dir, 'files'))).toEqual([]);
 });
 
 it('leaves no final upload when rename fails', async () => {
   const dir = tmp('failed-upload');
   directories.push(dir);
-  vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('publication failed'));
+  vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+    throw new Error('publication failed');
+  });
   syncBuiltinESMExports();
   await expect(
     Effect.runPromise(
@@ -58,5 +55,5 @@ it('leaves no final upload when rename fails', async () => {
       )
     )
   ).rejects.toThrow('publication failed');
-  expect(await fs.readdir(join(dir, 'files'))).toEqual([]);
+  expect(readdirSync(join(dir, 'files'))).toEqual([]);
 });

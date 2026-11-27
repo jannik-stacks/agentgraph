@@ -2,16 +2,9 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach } from 'vitest';
-import { Tracker } from '../src/tracker.ts';
-import {
-  folderTracker,
-  mergePull,
-  writeClosed,
-  writeComment,
-  writeIssueFile,
-  writeLineComment,
-  writeReview,
-} from '../src/plugins/folder.ts';
+import { Tracker, type TrackerSetup } from '../src/tracker.ts';
+import { folder, folderTracker, mergePull, writeClosed, writeComment, writeIssueFile } from '../src/plugins/folder.ts';
+import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { fileStore } from '../src/store.ts';
@@ -25,6 +18,36 @@ import { git, issuePath } from './kit.ts';
 import { type SessionEvent } from '../src/types.ts';
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
+
+const writePullEvent = (
+  i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
+  n: number,
+  event: Parameters<NonNullable<TrackerSetup['writePullEvent']>>[2]
+) => folder.tracker!({ repo: '', studio: '', env: {}, dir: i.tracker }).writePullEvent!(i as Instance, n, event);
+
+export const writeLineComment = (
+  i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
+  n: number,
+  body: string,
+  line: string
+) => {
+  const [, path = '', at] = /^(.+):(\d+)$/.exec(line) ?? [];
+  return writePullEvent(i, n, { kind: 'comment', comment: { body, path, line: Number(at) } });
+};
+
+export const writeReview = (
+  i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
+  n: number,
+  verdict: 'approved' | 'changes_requested',
+  text: string
+) => writePullEvent(i, n, { kind: verdict, comment: { body: text } });
+
+export const writeLabels = (dir: string, as: string, n: number, add: string[]) =>
+  Effect.runPromise(
+    Effect.flatMap(Tracker, f => f.apply(n, { kind: 'label', add, remove: [] })).pipe(
+      Effect.provide(folderTracker(dir, as))
+    )
+  );
 
 export const dirs: string[] = [];
 afterEach(() => {

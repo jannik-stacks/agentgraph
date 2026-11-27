@@ -122,7 +122,7 @@ describe('inventory', () => {
     });
   });
 
-  it('reads sizes from docker system df, and volume sizes only when measuring', async () => {
+  it('reads image and volume sizes from docker system df', async () => {
     const df = readFileSync(join(import.meta.dirname, 'fixtures/docker-df.json'), 'utf8').trim();
     const id = 'sha256:fdecf296d1b113717213c2eefc8bff182d0394d8e206553e4827e41a95fdad6b';
     const env = 'agentgraph-env/acme-token-metadata-api:8955f4891bdf3f555b0dffc9';
@@ -140,13 +140,11 @@ describe('inventory', () => {
         ].join('\\n'),
       },
       async () => {
-        const by = async (measure: boolean) =>
-          Object.fromEntries((await readDiskCacheEntries({ measure })).map(i => [i.refs[0], i.bytes]));
-        expect(await by(true)).toEqual({
+        const by = Object.fromEntries((await readDiskCacheEntries()).map(i => [i.refs[0], i.bytes]));
+        expect(by).toEqual({
           [env]: 418.4e3 + 375220 * 1024,
           'agentgraph-lower-67b09dcfc491777cfdbd7fd2': 281.5e6,
         });
-        expect((await by(false))['agentgraph-lower-67b09dcfc491777cfdbd7fd2']).toBe(0);
       }
     );
   });
@@ -361,8 +359,8 @@ describe('findBuildDirs', () => {
 describe('environment ownership ledger', () => {
   it('rejects unknown recorded refs', () => {
     const dir = tmp('data');
-    write(dir, { '.envs/refs.jsonl': '42\n' });
-    expect(() => readEnvRefs(dir)).toThrow('invalid environment refs');
+    write(dir, { '.envs/refs.jsonl': '"x,dst=/etc"\n' });
+    expect(() => readEnvRefs(dir)).toThrow('refs.jsonl:1');
   });
 
   it('records cache volumes of any name docker accepts, and refuses others before writing', () => {

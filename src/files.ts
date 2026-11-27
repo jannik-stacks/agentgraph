@@ -16,14 +16,17 @@ export const makeFiles = (
   let total = 0;
   let received = 0;
   let closed = false;
+  const ensureOpen = (signal: AbortSignal, message = 'File upload: session closed') => {
+    signal.throwIfAborted();
+    if (closed) throw new Error(message);
+  };
   const read = async (ref: string, signal: AbortSignal) => {
     try {
       signal.throwIfAborted();
       const file = files.get(ref);
       if (closed || !file) throw new Error('unknown, expired or outside this session');
       await trace('read', ref, file.bytes.length, file.hash, file.type);
-      signal.throwIfAborted();
-      if (closed) throw new Error('session closed');
+      ensureOpen(signal, 'session closed');
       if (!files.delete(ref)) throw new Error('unknown, expired or outside this session');
       total -= file.bytes.length;
       return { type: file.type, bytes: new Uint8Array(file.bytes) };
@@ -34,8 +37,7 @@ export const makeFiles = (
   return {
     read,
     put: async (source: AsyncIterable<Uint8Array>, signal: AbortSignal) => {
-      signal.throwIfAborted();
-      if (closed) throw new Error('File upload: session closed');
+      ensureOpen(signal);
       if (pending >= 2) throw new Error('File upload: concurrent upload limit reached');
       if (files.size + pending >= 32) throw new Error('File upload: held file count limit reached');
       pending++;
@@ -50,8 +52,7 @@ export const makeFiles = (
           if (received > 256 * 1024 * 1024) throw new Error('File upload: session input byte limit reached');
           chunks.push(new Uint8Array(chunk));
         }
-        signal.throwIfAborted();
-        if (closed) throw new Error('File upload: session closed');
+        ensureOpen(signal);
         const bytes = Buffer.concat(chunks);
         const type = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
           ? 'image/png'
@@ -64,11 +65,9 @@ export const makeFiles = (
         total += size;
         try {
           const hash = await save(bytes, signal);
-          signal.throwIfAborted();
-          if (closed) throw new Error('File upload: session closed');
+          ensureOpen(signal);
           await trace('put', ref, size, hash, type);
-          signal.throwIfAborted();
-          if (closed) throw new Error('File upload: session closed');
+          ensureOpen(signal);
           files.set(ref, { bytes, type, hash });
           return ref;
         } catch (error) {

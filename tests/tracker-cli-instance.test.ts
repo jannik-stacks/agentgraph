@@ -12,10 +12,7 @@ import {
   writeClosed,
   writeComment,
   writeIssueFile,
-  writeLabels,
-  writeLineComment,
   writePullToRepo,
-  writeReview,
 } from '../src/plugins/folder.ts';
 import type { Proposal } from '../src/proposal.ts';
 import {
@@ -41,7 +38,7 @@ import { harnesses, reply, start, wrote } from './fixtures.ts';
 import type { Services } from '../src/run/execute.ts';
 import { findStatus, git, issuePath, tmp, writeIssueAt } from './kit.ts';
 
-import { dirs, makeTrackerWorld as world } from './tracker-cli-fixtures.ts';
+import { dirs, makeTrackerWorld as world, writeLabels, writeLineComment, writeReview } from './tracker-cli-fixtures.ts';
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 const holdLock = async (dir: string) => {

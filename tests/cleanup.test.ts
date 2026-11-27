@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect, Logger, Semaphore } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { removeBranch } from '../src/disk.ts';
+import { removeBranch } from '../src/mirror.ts';
 import { getCheckoutPaths } from '../src/env.ts';
 import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';

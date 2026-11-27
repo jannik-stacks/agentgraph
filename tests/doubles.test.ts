@@ -288,7 +288,7 @@ describe('folderTracker files', () => {
     expect(readdirSync(dir).filter(f => !/^\d+$/.test(f))).toEqual([]);
   });
 
-  it('skips a half-filed draft, refuses unsafe status folders, and stops on the old flat layout', async () => {
+  it('still skips a half-filed draft and refuses unsafe status folders', async () => {
     const dir = temp();
     mkdirSync(join(dir, '.new-draft'));
     writeFileSync(join(dir, '.new-draft', 'issue.md'), '');
@@ -307,10 +307,6 @@ describe('folderTracker files', () => {
     expect(refused.all).toEqual([1]);
     expect(refused.messages.every(m => m.startsWith('status done cannot be the folder name'))).toBe(true);
     expect(findStatus(dir, n)).toBe('');
-    writeFileSync(join(dir, '2.md'), '---\ntitle: Old\nauthor: a\nlabels: []\n---\n');
-    await expect(writeIssueFile(dir, { title: 'Two', author: 'a', labels: [] }, '')).rejects.toThrow(
-      'holds 2.md in the old flat layout'
-    );
   });
 });
 

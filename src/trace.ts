@@ -27,11 +27,11 @@ export const makeOutcomeLine = (step: string, outcome: Outcome, next: Run, failu
   },
 });
 
-export const findLatestChecks = (entries: CheckEntry[], versions: Record<string, string> = {}, from = '') => {
+export const findLatestChecks = (entries: CheckEntry[], versions: Record<string, string> = {}) => {
   const latest = new Map<string, CheckEntry>();
   const current = (e: CheckEntry) => versions[e.check.check] === undefined || versions[e.check.check] === e.version;
   for (const e of entries.toSorted((a, b) => a.at.localeCompare(b.at))) {
-    if (e.item !== undefined || e.at < from) continue;
+    if (e.item !== undefined) continue;
     const was = latest.get(e.check.check);
     if (!was || current(e) || !current(was)) latest.set(e.check.check, e);
   }

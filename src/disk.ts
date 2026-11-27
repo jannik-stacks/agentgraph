@@ -1,24 +1,20 @@
-import { parseJson, readDirEntriesOrEmpty, readDirOrEmpty } from './read.ts';
+import { parseJson, readDirEntriesOrEmpty, readDirOrEmpty, readJsonlRows } from './read.ts';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { makeHostEnv, hostGit, readGit, readWorktreeAdmin } from './git.ts';
-import { Effect, Schema } from 'effect';
+import { makeHostEnv } from './git.ts';
+import { Schema } from 'effect';
 import {
   appendFileSync,
   existsSync,
   mkdirSync,
-  lstatSync,
-  realpathSync,
   readFileSync,
   rmSync,
   statfsSync,
   statSync,
   writeFileSync,
-  unlinkSync,
 } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, join } from 'node:path';
 import {
-  getCheckoutPaths,
   runDockerCli,
   envVersion,
   isEnvHeld,
@@ -53,20 +49,11 @@ export const parseByteSize = (size: string) => {
   return Number(m[1]) * 1000 ** ' kmgt'.indexOf(m[2]!.toLowerCase() || ' ');
 };
 
-const isEnvRef = (ref: unknown): ref is string =>
-  typeof ref === 'string' && (/^agentgraph-env\/[a-z0-9._-]+:[a-z0-9]+$/.test(ref) || isVolumeName(ref));
+const isEnvRef = (ref: string) => /^agentgraph-env\/[a-z0-9._-]+:[a-z0-9]+$/.test(ref) || isVolumeName(ref);
 
-export const readEnvRefs = (dir: string): string[] => {
-  const file = join(dir, '.envs', 'refs.jsonl');
-  const refs: unknown[] = existsSync(file)
-    ? readFileSync(file, 'utf8')
-        .split('\n')
-        .filter(Boolean)
-        .map(line => JSON.parse(line))
-    : [];
-  if (!refs.every(isEnvRef)) throw new Error(`invalid environment refs in ${file}`);
-  return [...new Set(refs)];
-};
+export const readEnvRefs = (dir: string) => [
+  ...new Set(readJsonlRows(join(dir, '.envs', 'refs.jsonl'), Schema.String.check(Schema.makeFilter(isEnvRef)))),
+];
 
 export const writeEnvRefs = (dir: string, names: string[]) => {
   const bad = names.find(name => !isEnvRef(name));
@@ -141,138 +128,6 @@ const du = (path: string) =>
     )
   );
 
-export const removeBranch = (
-  git: string,
-  branch: string,
-  base: string | undefined,
-  head: string | undefined,
-  data: string
-) =>
-  Effect.gen(function* () {
-    if (!existsSync(git)) return;
-    const env = { GIT_DIR: git };
-    const ref = `refs/heads/${branch}`;
-    if (yield* readGit(env, ['symbolic-ref', '--quiet', ref], { codes: [1] }))
-      return yield* Effect.logWarning(`1 skipped cleanup ${branch}: symbolic ref`);
-    const tip = yield* readGit(env, ['rev-parse', '--verify', '--quiet', ref], { codes: [1] });
-    if (!tip) return;
-    if (base === undefined && tip !== head)
-      return yield* Effect.logWarning(`1 skipped cleanup ${branch}: no exact merged head`);
-    const isLanded = (sha: string) =>
-      Effect.gen(function* () {
-        if (head && (yield* Effect.isSuccess(hostGit(env, ['merge-base', '--is-ancestor', sha, head])))) return true;
-        return (
-          base !== undefined && (yield* Effect.isSuccess(hostGit(env, ['merge-base', '--is-ancestor', sha, base])))
-        );
-      });
-    if (!(yield* isLanded(tip))) return yield* Effect.logWarning(`1 skipped checkout cleanup ${branch}: unlanded`);
-    const trees = (yield* readGit(env, ['worktree', 'list', '--porcelain', '-z']))
-      .split('\0\0')
-      .filter(t => t.split('\0').includes(`branch ${ref}`))
-      .map(t => {
-        const fields = t.split('\0');
-        return { path: fields[0]!.slice('worktree '.length), sha: fields.find(f => f.startsWith('HEAD '))!.slice(5) };
-      });
-    const outside = yield* Effect.try(() => {
-      if (!trees.length) return [];
-      const root = realpathSync(getCheckoutPaths(data, '').dir);
-      return trees.filter(({ path }) => {
-        const at = relative(root, existsSync(path) ? realpathSync(path) : resolve(path));
-        return !at || at === '..' || at.startsWith(`..${sep}`) || isAbsolute(at);
-      });
-    }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped cleanup ${branch}: checkout root`, e), trees)));
-    if (outside.length) {
-      yield* Effect.forEach(outside, ({ path }) =>
-        Effect.logWarning(`1 skipped cleanup ${path} ${branch}: outside engine checkout root`)
-      );
-      return;
-    }
-    for (const { path, sha } of trees) {
-      const inspect = () =>
-        Effect.try(() => {
-          if (!existsSync(path)) return '';
-          const file = join(path, '.git');
-          if (realpathSync(path) !== path) throw new Error('unsafe checkout path');
-          const admin = readWorktreeAdmin(git, path);
-          if (
-            realpathSync(admin) !== admin ||
-            existsSync(join(admin, 'config.worktree')) ||
-            resolve(admin, readFileSync(join(admin, 'commondir'), 'utf8').trim()) !== realpathSync(git) ||
-            !lstatSync(join(admin, 'gitdir')).isFile() ||
-            resolve(admin, readFileSync(join(admin, 'gitdir'), 'utf8').trim()) !== file
-          )
-            throw new Error('redirected checkout metadata');
-          return admin;
-        }).pipe(
-          Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped cleanup ${path} ${branch}: metadata`, e), undefined))
-        );
-      const admin = yield* inspect();
-      if (admin === undefined) return;
-      if (!admin) {
-        yield* Effect.logWarning(`1 skipped checkout ${path}: missing`);
-        continue;
-      }
-      const trusted = {
-        GIT_DIR: admin,
-        GIT_COMMON_DIR: resolve(git),
-        GIT_WORK_TREE: path,
-        GIT_INDEX_FILE: join(admin, 'index'),
-      };
-      const files = (yield* readGit(trusted, ['ls-files', '--stage', '-v', '-z'])).split('\0');
-      if (files.some(f => /^[a-zS]/.test(f)))
-        return yield* Effect.logWarning(`1 skipped checkout ${path}: hidden index flags`);
-      if (files.some(f => f.slice(2).startsWith('160000 ')))
-        return yield* Effect.logWarning(`1 skipped checkout ${path}: submodules`);
-      const args = (yield* readGit(
-        trusted,
-        ['config', '--null', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|process|required)$'],
-        { codes: [1] }
-      ))
-        .split('\0')
-        .filter(Boolean)
-        .flatMap(key => ['-c', `${key}=${key.endsWith('.required') ? 'false' : ''}`]);
-      args.push('-c', 'extensions.worktreeConfig=false');
-      const dirty = (yield* readGit(trusted, [...args, 'status', '--porcelain', '-uall', '-z', '--no-renames']))
-        .split('\0')
-        .filter(Boolean);
-      const links = yield* Effect.try(() =>
-        dirty.filter(
-          f =>
-            f.startsWith('?? ') &&
-            basename(f.slice(3)) === 'node_modules' &&
-            lstatSync(join(path, f.slice(3))).isSymbolicLink()
-        )
-      ).pipe(Effect.orElseSucceed(() => []));
-      if (dirty.length !== links.length || !(yield* isLanded(sha)))
-        return yield* Effect.logWarning(`1 skipped cleanup ${path} ${branch}: dirty or unlanded`);
-      if ((yield* inspect()) !== admin) return yield* Effect.logWarning(`1 skipped removal ${path}: metadata changed`);
-      const removed = yield* Effect.try(() => {
-        for (const link of links) {
-          const file = join(path, link.slice(3));
-          if (!lstatSync(file).isSymbolicLink()) throw new Error('dependency symlink changed');
-          unlinkSync(file);
-        }
-      }).pipe(
-        Effect.andThen(
-          Effect.gen(function* () {
-            const now = yield* readGit(trusted, ['rev-parse', '--verify', 'HEAD']);
-            const named = yield* readGit(trusted, ['symbolic-ref', '--quiet', 'HEAD'], { codes: [1] });
-            if (now !== sha || named !== ref)
-              return yield* Effect.as(Effect.logWarning(`1 skipped removal ${path}: HEAD changed`), false);
-            yield* hostGit(trusted, [...args, 'worktree', 'remove', path]);
-            return true;
-          })
-        ),
-        Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped removal ${path} ${branch}`, e), false))
-      );
-      if (!removed) return;
-      yield* Effect.logInfo(`removed checkout ${path} branch ${branch}`);
-    }
-    yield* hostGit(env, ['worktree', 'prune']);
-    yield* hostGit(env, ['update-ref', '--no-deref', '-d', ref, tip]);
-    yield* Effect.logInfo(`removed local branch ${branch}`);
-  });
-
 const usage = async () => {
   const df = parseJson(
     Schema.Struct({
@@ -291,7 +146,7 @@ const usage = async () => {
 const isData = (labels: Record<string, string>) => Object.keys(labels).some(k => k.startsWith('com.docker.compose.'));
 
 export const readDiskCacheEntries = async (
-  o: { roots?: string[]; measure?: boolean } & Pick<Disk, 'eligible' | 'image'> = {}
+  o: { roots?: string[] } & Pick<Disk, 'eligible' | 'image'> = {}
 ): Promise<DiskCacheEntry[]> => {
   const df = await usage();
   const tagsById = new Map<string, string[]>();
@@ -382,7 +237,6 @@ export const readDiskCacheEntries = async (
       ...(o.image !== undefined && (id === o.image || allTags.includes(o.image)) && { held: 'current run' }),
     });
   }
-  const measured = o.measure ? df.volumes : new Map<string, number>();
   for (const v of vols) {
     const key = v.labels['agentgraph.lower'] ?? '';
     if (!names.has(v.name) || keys.has(key)) continue;
@@ -392,7 +246,7 @@ export const readDiskCacheEntries = async (
     items.push({
       kind: 'lower',
       refs: [v.name],
-      bytes: measured.get(v.name) ?? 0,
+      bytes: df.volumes.get(v.name) ?? 0,
       used: 0,
       always: true,
       ...(why && { held: why }),

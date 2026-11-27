@@ -25,7 +25,7 @@ const row = (i: DiskCacheEntry) =>
 const sum = (items: DiskCacheEntry[]) => gb(items.reduce((n, i) => n + i.bytes, 0));
 
 if (command === 'list') {
-  const items = await readDiskCacheEntries({ roots: values.root, measure: true });
+  const items = await readDiskCacheEntries({ roots: values.root });
   for (const i of items.sort((a, b) => b.bytes - a.bytes)) console.log(row(i));
   console.log(`${items.length} items, ${sum(items)}`);
 } else if (command === 'collect') {
@@ -33,7 +33,6 @@ if (command === 'list') {
   const { removed, items } = await removeStaleCaches({
     dry,
     roots: values.root,
-    measure: true,
     ...(values.cap && { limit: parseByteSize(values.cap) }),
   });
   console.log(`${dry ? 'would remove' : 'removed'} ${removed.length} items, ${sum(removed)}:`);

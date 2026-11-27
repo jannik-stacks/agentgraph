@@ -6,7 +6,8 @@ import { Effect, Schema } from 'effect';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
 import { readBenchRun } from '../bench/runs.ts';
 import { getRunOrigin } from '../src/meta.ts';
-import { readJsonlRows, writeFileAtomic } from '../src/store.ts';
+import { readJsonlRows } from '../src/read.ts';
+import { writeFileAtomic } from '../src/store.ts';
 import {
   getTuneLabel,
   readTuneSteps,

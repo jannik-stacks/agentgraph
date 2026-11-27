@@ -1,5 +1,5 @@
 import { getSha } from './hash.ts';
-import { parseJson, readOrUndefined } from './read.ts';
+import { parseJson, parseJsonlRows, readDirOrEmpty, readJsonlRows, readOrUndefined, whyNotJson } from './read.ts';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -9,13 +9,14 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
-import { open, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { open, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { gunzip, gzip, zstdCompress, zstdDecompress, zstdDecompressSync } from 'node:zlib';
-import { Context, Effect, Result, Layer, Schema, Stream, type Scope, Semaphore } from 'effect';
+import { gunzip, gzip, zstdCompress, zstdDecompress } from 'node:zlib';
+import { Context, Effect, Layer, Schema, Stream, type Scope, Semaphore } from 'effect';
 import { createLock, LockHeldError, waitForLock } from './owner.ts';
 import { isRunDone } from './workflow.ts';
 import { isOnIssue } from './graph.ts';
@@ -35,26 +36,31 @@ const changes = (before: RunRecord | undefined, next: RunRecord): Trace | undefi
   };
 };
 
-const syncDirectory = async (path: string) => {
-  const directory = await open(path, 'r');
+const syncDirectory = (path: string) => {
+  const fd = openSync(path, 'r');
   try {
-    await directory.sync();
-  } finally {
-    await directory.close();
-  }
-};
-
-export const writeFileAtomic = (path: string, v: unknown) => {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  const fd = openSync(tmp, 'w');
-  try {
-    writeFileSync(fd, typeof v === 'string' || v instanceof Uint8Array ? v : `${JSON.stringify(v, null, 2)}\n`);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
-  renameSync(tmp, path);
+};
+
+export const writeFileAtomic = (path: string, v: unknown, o: { mode?: number; signal?: AbortSignal } = {}) => {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  try {
+    const fd = openSync(tmp, 'w', o.mode);
+    try {
+      writeFileSync(fd, typeof v === 'string' || v instanceof Uint8Array ? v : `${JSON.stringify(v, null, 2)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    o.signal?.throwIfAborted();
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 };
 
 export const checkLogs = ['all', 'failed', 'off'] as const;
@@ -73,35 +79,26 @@ export class Store extends Context.Service<
   }
 >()('agentgraph/Store') {}
 
-const absent = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes(String((e as NodeJS.ErrnoException).code));
-
-export const readRecordSync = (path: string) => {
-  if (existsSync(path)) return readFileSync(path, 'utf8');
-  return existsSync(`${path}.zst`) ? zstdDecompressSync(readFileSync(`${path}.zst`)).toString('utf8') : '';
+const readOrAbsent = (e: unknown): undefined => {
+  if ((e as NodeJS.ErrnoException).code !== 'ENOTDIR') readOrUndefined(e);
 };
 
-const catchAbsent = <A>(read: Promise<A>, otherwise: () => Promise<A>) =>
-  read.catch(e => (absent(e) ? otherwise() : Promise.reject(e)));
-
-const readRecord = (path: string): Promise<string> =>
-  catchAbsent(readFile(path, 'utf8'), () =>
-    catchAbsent(
-      readFile(`${path}.zst`).then(async packed => (await promisify(zstdDecompress)(packed)).toString('utf8')),
-      // UNEXPECTED: an append can unpack the record between the plain and the compressed read.
-      () => catchAbsent(readFile(path, 'utf8'), async () => '')
-    )
-  );
+const readRecord = async (path: string) =>
+  (await readFile(path, 'utf8').catch(readOrAbsent)) ??
+  (await readFile(`${path}.zst`)
+    .then(async packed => (await promisify(zstdDecompress)(packed)).toString('utf8'))
+    .catch(readOrAbsent)) ??
+  // UNEXPECTED: an append can unpack the record between the plain and the compressed read.
+  (await readFile(path, 'utf8').catch(readOrAbsent)) ??
+  '';
 
 export const writeIdleRunsCompressed = async (dir: string, days: number) => {
   if (!days) return;
   const before = Date.now() - days * 86_400_000;
-  for (const id of await readdir(dir).catch(e => readOrUndefined(e) ?? [])) {
+  for (const id of readDirOrEmpty(dir)) {
     const idle: string[] = [];
     for (const path of [getRecordPath(dir, id, 'trace'), getRecordPath(dir, id, 'checks')]) {
-      const modified = await stat(path).then(
-        s => s.mtimeMs,
-        e => (absent(e) ? undefined : Promise.reject(e))
-      );
+      const modified = (await stat(path).catch(readOrAbsent))?.mtimeMs;
       if (modified !== undefined && modified <= before) idle.push(path);
     }
     if (idle.length === 0) continue;
@@ -112,26 +109,6 @@ export const writeIdleRunsCompressed = async (dir: string, days: number) => {
     }
   }
 };
-
-export const parseJsonlRows = <S extends Schema.ConstraintDecoder<unknown>>(
-  path: string,
-  text: string,
-  schema: S
-): S['Type'][] =>
-  text.split('\n').flatMap((line, i, lines) => {
-    if (!line) return [];
-    if (i === lines.length - 1)
-      try {
-        JSON.parse(line);
-      } catch (e) {
-        console.error(`${path}: 1 skipped incomplete JSONL row at line ${i + 1}: ${String(e)}`);
-        return [];
-      }
-    return [parseJson(schema, line, `${path}:${i + 1}`)];
-  });
-
-export const readJsonlRows = <S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S) =>
-  parseJsonlRows(path, readRecordSync(path), schema);
 
 const recordFiles = { run: 'run.json', trace: 'trace.jsonl', checks: 'checks.jsonl' } as const;
 
@@ -175,13 +152,7 @@ export const appendJsonlRows = (path: string, lines: unknown[]) => {
                 const content = await file.readFile();
                 const cut = content.lastIndexOf(10) + 1;
                 const tail = content.subarray(cut);
-                let complete = true;
-                try {
-                  JSON.parse(tail.toString('utf8'));
-                } catch {
-                  complete = false;
-                }
-                if (complete) await file.appendFile('\n');
+                if (whyNotJson(tail.toString('utf8')) === undefined) await file.appendFile('\n');
                 else {
                   await writeFile(`${path}.${randomUUID()}.partial`, tail);
                   await file.truncate(cut);
@@ -193,7 +164,7 @@ export const appendJsonlRows = (path: string, lines: unknown[]) => {
           } finally {
             await file.close();
           }
-          await syncDirectory(dirname(path));
+          syncDirectory(dirname(path));
         } finally {
           await release();
         }
@@ -206,17 +177,14 @@ export const appendJsonlRows = (path: string, lines: unknown[]) => {
 export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all'): Layer.Layer<Store> => {
   const io = <A>(path: string, f: () => Promise<A>) =>
     Effect.tryPromise({ try: f, catch: cause => new StoreError({ path, cause }) });
-  const runFile = (id: string) => getRecordPath(dir, id, 'run');
-  const traceFile = (id: string) => getRecordPath(dir, id, 'trace');
-  const checksFile = (id: string) => getRecordPath(dir, id, 'checks');
   const readLines = <S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S) =>
     io(path, async () => parseJsonlRows(path, await readRecord(path), schema));
-  const readRun = (id: string) =>
-    io(runFile(id), () =>
-      readFile(runFile(id), 'utf8').then(text => parseJson(RunRecord, text, runFile(id)), readOrUndefined)
-    );
+  const readRun = (id: string) => {
+    const path = getRecordPath(dir, id, 'run');
+    return io(path, () => readFile(path, 'utf8').then(text => parseJson(RunRecord, text, path), readOrUndefined));
+  };
   const listRecords = (filter: Partial<Pick<Run, 'workflow' | 'issue' | 'status'>> = {}) =>
-    io(dir, () => readdir(dir).catch(e => readOrUndefined(e) ?? [])).pipe(
+    io(dir, async () => readDirOrEmpty(dir)).pipe(
       Effect.flatMap(ids =>
         Effect.forEach(
           ids,
@@ -231,15 +199,16 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
         )
       )
     );
-  const trace = (id: string, ...lines: Trace[]) => appendJsonlRows(traceFile(id), lines);
+  const trace = (id: string, ...lines: Trace[]) => appendJsonlRows(getRecordPath(dir, id, 'trace'), lines);
 
+  const isHash = (hash: string) => /^[0-9a-f]{64}$/.test(hash);
   const logFile = (hash: string) => join(dir, 'logs', `${hash}.gz`);
   const log = (output: string, pass: boolean) => {
     if (!output || logs === 'off' || (logs === 'failed' && pass)) return Effect.succeed(undefined);
     const hash = getSha(output);
     const path = logFile(hash);
     return io(path, async () => {
-      if (!(await stat(path).catch(readOrUndefined))) writeFileAtomic(path, await promisify(gzip)(output));
+      if (!existsSync(path)) writeFileAtomic(path, await promisify(gzip)(output), { mode: 0o600 });
       return { hash, bytes: Buffer.byteLength(output) };
     });
   };
@@ -250,30 +219,14 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
         signal.throwIfAborted();
         const bytes = new Uint8Array(input);
         const hash = getSha(bytes);
-        const folder = join(dir, 'files');
-        const path = join(folder, hash);
-        const temporary = `${path}.${randomUUID()}.tmp`;
-        await mkdir(folder, { recursive: true });
-        try {
-          const file = await open(temporary, 'wx', 0o600);
-          try {
-            await file.writeFile(bytes, { signal });
-            await file.sync();
-          } finally {
-            await file.close();
-          }
-          signal.throwIfAborted();
-          await rename(temporary, path);
-          await syncDirectory(folder);
-          await syncDirectory(dir);
-          return hash;
-        } finally {
-          await rm(temporary, { force: true });
-        }
+        writeFileAtomic(join(dir, 'files', hash), bytes, { mode: 0o600, signal });
+        syncDirectory(join(dir, 'files'));
+        syncDirectory(dir);
+        return hash;
       }),
     readFile: hash =>
       io(join(dir, 'files', hash), async () => {
-        if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('invalid file hash');
+        if (!isHash(hash)) throw new Error('invalid file hash');
         const bytes = await readFile(join(dir, 'files', hash));
         if (getSha(bytes) !== hash) throw new Error('file hash mismatch');
         return bytes;
@@ -285,9 +238,9 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
     put: next =>
       Effect.gen(function* () {
         const before = yield* readRun(next.id);
-        yield* io(runFile(next.id), async () => {
-          if (next.meta !== undefined && Result.isFailure(Schema.decodeUnknownResult(PluginMetadata)(next.meta)))
-            throw new Error('invalid run metadata');
+        const path = getRecordPath(dir, next.id, 'run');
+        yield* io(path, async () => {
+          if (next.meta !== undefined && !Schema.is(PluginMetadata)(next.meta)) throw new Error('invalid run metadata');
           if (before && !isDeepStrictEqual(getRunOrigin(before.meta), getRunOrigin(next.meta)))
             throw new Error('engine origin cannot change after run creation');
         });
@@ -296,13 +249,15 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
         const run: RunRecord = isRunDone(next) ? { ...next, ended } : open;
         const line = changes(before, run);
         if (line) yield* trace(run.id, line);
-        yield* io(runFile(run.id), async () => writeFileAtomic(runFile(run.id), run));
+        yield* io(path, async () => writeFileAtomic(path, run));
       }),
     trace,
     read: (id, from = 0) =>
-      Stream.fromIterableEffect(Effect.map(readLines(traceFile(id), Trace), lines => lines.slice(from))),
-    addChecks: (id, ...entries) => appendJsonlRows(checksFile(id), entries),
-    readChecks: id => readLines(checksFile(id), CheckEntry),
+      Stream.fromIterableEffect(
+        Effect.map(readLines(getRecordPath(dir, id, 'trace'), Trace), lines => lines.slice(from))
+      ),
+    addChecks: (id, ...entries) => appendJsonlRows(getRecordPath(dir, id, 'checks'), entries),
+    readChecks: id => readLines(getRecordPath(dir, id, 'checks'), CheckEntry),
     lock: name => {
       const path = join(dir, '.locks', `${name.replaceAll('/', '_')}.lock`);
       return Effect.asVoid(
@@ -316,7 +271,7 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
     },
     log,
     readLog: hash =>
-      /^[0-9a-f]{64}$/.test(hash)
+      isHash(hash)
         ? io(logFile(hash), () =>
             readFile(logFile(hash)).then(async gz => (await promisify(gunzip)(gz)).toString('utf8'), readOrUndefined)
           )
@@ -350,12 +305,12 @@ export const locate = (input: unknown, store: Pick<Store['Service'], 'list' | 'r
 
 export const pruneLogs = async (dir: string, apply = false) => {
   const named = new Set<string>();
-  for (const id of await readdir(dir).catch(e => readOrUndefined(e) ?? []))
+  for (const id of readDirOrEmpty(dir))
     for (const record of ['trace', 'checks'] as const)
       for (const [hash] of (await readRecord(getRecordPath(dir, id, record))).matchAll(/[0-9a-f]{64}/g))
         named.add(hash);
   const unused = { files: 0, bytes: 0 };
-  for (const name of await readdir(join(dir, 'logs')).catch(e => readOrUndefined(e) ?? [])) {
+  for (const name of readDirOrEmpty(join(dir, 'logs'))) {
     const hash = /^([0-9a-f]{64})\.gz$/.exec(name)?.[1];
     if (!hash || named.has(hash)) continue;
     const path = join(dir, 'logs', name);

@@ -1,10 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
-import { copyFile, mkdir, readFile, rename, rm } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
+import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Effect, Layer, Semaphore, Stream } from 'effect';
 import { findDeadCheckouts, getCachePath, getCheckoutPaths, removeCheckout, writeCheckoutOwner } from './env.ts';
-import { removeBranch } from './disk.ts';
 import { commitCheckout, commitCheckoutOnce, hostGit, readGit, readBranches, readWorktreeAdmin } from './git.ts';
 import { type RunnerCheckout, Runner, Sandbox, SandboxError } from './sandbox.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, type TrackerError } from './types.ts';
@@ -19,6 +18,139 @@ const auth = (token: string) => ({
   GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
   GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
 });
+
+/** @internal */
+export const removeBranch = (
+  git: string,
+  branch: string,
+  base: string | undefined,
+  head: string | undefined,
+  data: string
+) =>
+  Effect.gen(function* () {
+    if (!existsSync(git)) return;
+    const env = { GIT_DIR: git };
+    const ref = `refs/heads/${branch}`;
+    if (yield* readGit(env, ['symbolic-ref', '--quiet', ref], { codes: [1] }))
+      return yield* Effect.logWarning(`1 skipped cleanup ${branch}: symbolic ref`);
+    const tip = yield* readGit(env, ['rev-parse', '--verify', '--quiet', ref], { codes: [1] });
+    if (!tip) return;
+    if (base === undefined && tip !== head)
+      return yield* Effect.logWarning(`1 skipped cleanup ${branch}: no exact merged head`);
+    const isLanded = (sha: string) =>
+      Effect.gen(function* () {
+        if (head && (yield* Effect.isSuccess(hostGit(env, ['merge-base', '--is-ancestor', sha, head])))) return true;
+        return (
+          base !== undefined && (yield* Effect.isSuccess(hostGit(env, ['merge-base', '--is-ancestor', sha, base])))
+        );
+      });
+    if (!(yield* isLanded(tip))) return yield* Effect.logWarning(`1 skipped checkout cleanup ${branch}: unlanded`);
+    const trees = (yield* readGit(env, ['worktree', 'list', '--porcelain', '-z']))
+      .split('\0\0')
+      .filter(t => t.split('\0').includes(`branch ${ref}`))
+      .map(t => {
+        const fields = t.split('\0');
+        return { path: fields[0]!.slice('worktree '.length), sha: fields.find(f => f.startsWith('HEAD '))!.slice(5) };
+      });
+    const outside = yield* Effect.try(() => {
+      if (!trees.length) return [];
+      const root = realpathSync(getCheckoutPaths(data, '').dir);
+      return trees.filter(({ path }) => {
+        const at = relative(root, existsSync(path) ? realpathSync(path) : resolve(path));
+        return !at || at === '..' || at.startsWith(`..${sep}`) || isAbsolute(at);
+      });
+    }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped cleanup ${branch}: checkout root`, e), trees)));
+    if (outside.length) {
+      yield* Effect.forEach(outside, ({ path }) =>
+        Effect.logWarning(`1 skipped cleanup ${path} ${branch}: outside engine checkout root`)
+      );
+      return;
+    }
+    for (const { path, sha } of trees) {
+      const inspect = () =>
+        Effect.try(() => {
+          if (!existsSync(path)) return '';
+          const file = join(path, '.git');
+          if (realpathSync(path) !== path) throw new Error('unsafe checkout path');
+          const admin = readWorktreeAdmin(git, path);
+          if (
+            realpathSync(admin) !== admin ||
+            existsSync(join(admin, 'config.worktree')) ||
+            resolve(admin, readFileSync(join(admin, 'commondir'), 'utf8').trim()) !== realpathSync(git) ||
+            !lstatSync(join(admin, 'gitdir')).isFile() ||
+            resolve(admin, readFileSync(join(admin, 'gitdir'), 'utf8').trim()) !== file
+          )
+            throw new Error('redirected checkout metadata');
+          return admin;
+        }).pipe(
+          Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped cleanup ${path} ${branch}: metadata`, e), undefined))
+        );
+      const admin = yield* inspect();
+      if (admin === undefined) return;
+      if (!admin) {
+        yield* Effect.logWarning(`1 skipped checkout ${path}: missing`);
+        continue;
+      }
+      const trusted = {
+        GIT_DIR: admin,
+        GIT_COMMON_DIR: resolve(git),
+        GIT_WORK_TREE: path,
+        GIT_INDEX_FILE: join(admin, 'index'),
+      };
+      const files = (yield* readGit(trusted, ['ls-files', '--stage', '-v', '-z'])).split('\0');
+      if (files.some(f => /^[a-zS]/.test(f)))
+        return yield* Effect.logWarning(`1 skipped checkout ${path}: hidden index flags`);
+      if (files.some(f => f.slice(2).startsWith('160000 ')))
+        return yield* Effect.logWarning(`1 skipped checkout ${path}: submodules`);
+      const args = (yield* readGit(
+        trusted,
+        ['config', '--null', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|process|required)$'],
+        { codes: [1] }
+      ))
+        .split('\0')
+        .filter(Boolean)
+        .flatMap(key => ['-c', `${key}=${key.endsWith('.required') ? 'false' : ''}`]);
+      args.push('-c', 'extensions.worktreeConfig=false');
+      const dirty = (yield* readGit(trusted, [...args, 'status', '--porcelain', '-uall', '-z', '--no-renames']))
+        .split('\0')
+        .filter(Boolean);
+      const links = yield* Effect.try(() =>
+        dirty.filter(
+          f =>
+            f.startsWith('?? ') &&
+            basename(f.slice(3)) === 'node_modules' &&
+            lstatSync(join(path, f.slice(3))).isSymbolicLink()
+        )
+      ).pipe(Effect.orElseSucceed(() => []));
+      if (dirty.length !== links.length || !(yield* isLanded(sha)))
+        return yield* Effect.logWarning(`1 skipped cleanup ${path} ${branch}: dirty or unlanded`);
+      if ((yield* inspect()) !== admin) return yield* Effect.logWarning(`1 skipped removal ${path}: metadata changed`);
+      const removed = yield* Effect.try(() => {
+        for (const link of links) {
+          const file = join(path, link.slice(3));
+          if (!lstatSync(file).isSymbolicLink()) throw new Error('dependency symlink changed');
+          unlinkSync(file);
+        }
+      }).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            const now = yield* readGit(trusted, ['rev-parse', '--verify', 'HEAD']);
+            const named = yield* readGit(trusted, ['symbolic-ref', '--quiet', 'HEAD'], { codes: [1] });
+            if (now !== sha || named !== ref)
+              return yield* Effect.as(Effect.logWarning(`1 skipped removal ${path}: HEAD changed`), false);
+            yield* hostGit(trusted, [...args, 'worktree', 'remove', path]);
+            return true;
+          })
+        ),
+        Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped removal ${path} ${branch}`, e), false))
+      );
+      if (!removed) return;
+      yield* Effect.logInfo(`removed checkout ${path} branch ${branch}`);
+    }
+    yield* hostGit(env, ['worktree', 'prune']);
+    yield* hostGit(env, ['update-ref', '--no-deref', '-d', ref, tip]);
+    yield* Effect.logInfo(`removed local branch ${branch}`);
+  });
 
 const mirrorLocks = new Map<string, Semaphore.Semaphore>();
 
@@ -36,6 +168,7 @@ export const makeSandbox = (o: {
       let configured = false;
       const lock = mirrorLocks.get(mirror) ?? mirrorLocks.set(mirror, Semaphore.makeUnsafe(1)).get(mirror)!;
       const opened = new Map<string, RunnerCheckout>();
+      const toRef = (name?: string) => (o.mirror && name === 'origin/HEAD' ? 'HEAD' : name);
       const inMirror = (args: string[], env: Record<string, string> = {}) => readGit({ GIT_DIR: mirror, ...env }, args);
 
       const fetch = lock.withPermits(1)(
@@ -54,14 +187,8 @@ export const makeSandbox = (o: {
             configured = true;
             return;
           }
-          const exists = yield* Effect.promise(() =>
-            readFile(join(mirror, 'HEAD')).then(
-              () => true,
-              () => false
-            )
-          );
           const env = o.token ? auth(yield* Effect.mapError(o.token, e => infra(e.message))) : {};
-          if (!exists) {
+          if (!existsSync(join(mirror, 'HEAD'))) {
             yield* Effect.promise(() => mkdir(dirname(mirror), { recursive: true }));
             const part = `${mirror}.${randomBytes(4).toString('hex')}`;
             yield* Effect.asVoid(hostGit({}, ['init', '--bare', '-q', part]));
@@ -72,12 +199,7 @@ export const makeSandbox = (o: {
         })
       );
       const verify = (name: string) =>
-        inMirror([
-          'rev-parse',
-          '--verify',
-          '--quiet',
-          `${o.mirror && name === 'origin/HEAD' ? 'HEAD' : name}^{commit}`,
-        ]).pipe(Effect.orElseSucceed(() => ''));
+        inMirror(['rev-parse', '--verify', '--quiet', `${toRef(name)}^{commit}`]).pipe(Effect.orElseSucceed(() => ''));
       const verifyBranch = (ref: string) =>
         Effect.gen(function* () {
           return (yield* verify(ref)) || (yield* verify(`refs/heads/${ref}`));
@@ -135,12 +257,7 @@ export const makeSandbox = (o: {
           );
         });
 
-      const checkout = (
-        ref: string | undefined,
-        branch?: string,
-        keep?: string,
-        graph?: Parameters<Sandbox['Service']['checkout']>[3]
-      ) =>
+      const checkout: Sandbox['Service']['checkout'] = (ref, branch, keep, graph) =>
         Effect.gen(function* () {
           if (ref === undefined) return yield* empty(graph);
           yield* fetch;
@@ -220,9 +337,7 @@ export const makeSandbox = (o: {
           readBranches(mirror, o.mirror ? undefined : '%(if)%(worktreepath)%(then)%(refname:strip=2)%(end)'),
         readHead,
         removeBranch: (branch, base, head) =>
-          lock.withPermits(1)(
-            removeBranch(mirror, branch, o.mirror && base === 'origin/HEAD' ? 'HEAD' : base, head, o.data)
-          ),
+          lock.withPermits(1)(removeBranch(mirror, branch, toRef(base), head, o.data)),
         checkout,
         lines,
         tools: dir =>
