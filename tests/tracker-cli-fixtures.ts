@@ -157,15 +157,9 @@ export const makeTrackerWorld = () => {
         replaySession(turns)
       );
     };
+    const setup = await readTestSetup();
     return main(
-      {
-        graph: sandboxGraph,
-        issue,
-        data,
-        ...(instruction && { instruction }),
-        ...(marked && { marked }),
-        setup: await readTestSetup(),
-      },
+      { graph: sandboxGraph, issue, data, ...(instruction && { instruction }), ...(marked && { marked }), setup },
       services
     );
   };

@@ -241,15 +241,14 @@ export default { harnesses: [{ ...opencode(), name: 'scoped' }, { ...opencode(),
     expect((await reader.read())[0]?.graph?.agents.a?.harness).toBe('other');
     expect(w.run('check').status).toBe(0);
     const instance = readInstance(w.root, 'config')!;
-    const result = await start(
-      { graph: w.graph, issue: 'all', data: instance.data, instance, setup: await readTestSetup({}, instance) },
-      s =>
-        Layer.mergeAll(
-          folderTracker(instance.tracker, undefined, s.trust),
-          fileStore(s.data),
-          hostSandbox(join(instance.tracker, 'origin.git')),
-          replaySession([])
-        )
+    const setup = await readTestSetup({}, instance);
+    const result = await start({ graph: w.graph, issue: 'all', data: instance.data, instance, setup }, s =>
+      Layer.mergeAll(
+        folderTracker(instance.tracker, undefined, s.trust),
+        fileStore(s.data),
+        hostSandbox(join(instance.tracker, 'origin.git')),
+        replaySession([])
+      )
     );
     expect(result).toEqual([]);
   } finally {
