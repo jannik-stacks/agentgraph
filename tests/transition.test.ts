@@ -9,9 +9,11 @@ import {
   pickVerbTarget as pickCommandTarget,
   unmarkedNote,
 } from '../src/verbs.ts';
-import { fixture } from './fixtures.ts';
+import { builtinTriggers, fixture } from './fixtures.ts';
 import { comments } from '../src/plugins/comments.ts';
 import { type Outcome, type Run } from '../src/types.ts';
+
+const registry = { registry: { triggers: builtinTriggers } };
 
 const w = fixture('kit').workflows.issue!;
 const merge = fixture('kit').workflows.merge!;
@@ -311,39 +313,53 @@ describe('getEventOutcome', () => {
   const asked = at('implement', { status: 'waiting', reason: 'which API?' });
   const kit = fixture('kit');
   const heard = (run: Run, m: Event, commands: Graph['commands'] = {}, runs = [run]) =>
-    getEventOutcome(w, run, m, [], pickCommandTarget({ ...kit, commands }, runs, m, undefined));
+    getEventOutcome(registry, w, run, m, [], pickCommandTarget({ ...kit, commands }, runs, m, undefined));
 
   it('changes requested carries the review body and its line comments', () => {
     const line = (path: string, line: number, body: string) =>
       said('comment', { comment: { id: 'l', author: 'morgan', body, at: '', path, line } });
     const review = said('changes_requested', { comment: { id: 'r', author: 'morgan', body: 'fix these', at: '' } });
     const lined = [line('a.ts', 3, 'rename'), line('b.ts', 9, 'drop')];
-    expect(getEventOutcome(w, waiting, review, lined)).toEqual({
+    expect(getEventOutcome(registry, w, waiting, review, lined)).toEqual({
       kind: 'back',
       why: 'fix these\na.ts:3, id l: rename\nb.ts:9, id l: drop',
     });
   });
 
   it('waiting: merged, approved or the approved label is pass', () => {
-    expect(getEventOutcome(w, waiting, said('merged'))).toEqual({ kind: 'pass' });
-    expect(getEventOutcome(w, waiting, said('approved'))).toEqual({ kind: 'pass' });
-    expect(getEventOutcome(w, waiting, said('label', { label: 'approved' }))).toEqual({ kind: 'pass' });
+    expect(getEventOutcome(registry, w, waiting, said('merged'))).toEqual({ kind: 'pass' });
+    expect(getEventOutcome(registry, w, waiting, said('approved'))).toEqual({ kind: 'pass' });
+    expect(getEventOutcome(registry, w, waiting, said('label', { label: 'approved' }))).toEqual({
+      kind: 'pass',
+    });
   });
 
   it('waiting at a human step: changes requested is back, a mention is an answer for the aside', () => {
-    expect(getEventOutcome(w, waiting, said('changes_requested'))).toEqual({ kind: 'back', why: 'changes requested' });
-    expect(getEventOutcome(w, waiting, comment('/agent rename foo'))).toEqual({ kind: 'answer', text: 'rename foo' });
-    expect(getEventOutcome(w, waiting, comment('@agent rename foo'))).toEqual({ kind: 'answer', text: 'rename foo' });
+    expect(getEventOutcome(registry, w, waiting, said('changes_requested'))).toEqual({
+      kind: 'back',
+      why: 'changes requested',
+    });
+    expect(getEventOutcome(registry, w, waiting, comment('/agent rename foo'))).toEqual({
+      kind: 'answer',
+      text: 'rename foo',
+    });
+    expect(getEventOutcome(registry, w, waiting, comment('@agent rename foo'))).toEqual({
+      kind: 'answer',
+      text: 'rename foo',
+    });
   });
 
   it('waiting: closed is stop', () => {
-    expect(getEventOutcome(w, waiting, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
-    expect(getEventOutcome(w, asked, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
+    expect(getEventOutcome(registry, w, waiting, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
+    expect(getEventOutcome(registry, w, asked, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
   });
 
   it('waiting at an agent step: a mention is the answer, unless it is a command', () => {
-    expect(getEventOutcome(w, asked, comment('/agent use v2'))).toEqual({ kind: 'answer', text: 'use v2' });
-    expect(getEventOutcome(w, asked, comment('/agent stop wrong issue'))).toEqual({
+    expect(getEventOutcome(registry, w, asked, comment('/agent use v2'))).toEqual({
+      kind: 'answer',
+      text: 'use v2',
+    });
+    expect(getEventOutcome(registry, w, asked, comment('/agent stop wrong issue'))).toEqual({
       kind: 'answer',
       text: 'stop wrong issue',
     });
@@ -421,32 +437,37 @@ describe('getEventOutcome', () => {
     ],
   ] as const)('on map: %s', (_, on, run, m, hooked, outcome) => {
     const mapped = { ...w, on: { ...w.on, ...on } };
-    expect(getEventOutcome(mapped, run, m, [], pickCommandTarget(kit, [run], m, undefined), hooked)).toEqual(outcome);
+    expect(getEventOutcome(registry, mapped, run, m, [], pickCommandTarget(kit, [run], m, undefined), hooked)).toEqual(
+      outcome
+    );
   });
 
   it('ignores comments without the command, untrusted authors, other issues and finished runs', () => {
-    expect(getEventOutcome(w, asked, comment('looks good'))).toBeUndefined();
-    expect(getEventOutcome(w, asked, { ...comment('/agent v2'), trusted: false })).toBeUndefined();
-    expect(getEventOutcome(w, asked, { ...comment('/agent v2'), issue: 8 })).toBeUndefined();
-    expect(getEventOutcome(w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();
+    expect(getEventOutcome(registry, w, asked, comment('looks good'))).toBeUndefined();
+    expect(getEventOutcome(registry, w, asked, { ...comment('/agent v2'), trusted: false })).toBeUndefined();
+    expect(getEventOutcome(registry, w, asked, { ...comment('/agent v2'), issue: 8 })).toBeUndefined();
+    expect(getEventOutcome(registry, w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();
   });
 
   it('running: a comment is an answer, cancel parks the run, stop, restart and closing end it', () => {
     const running = at('implement');
-    expect(getEventOutcome(w, running, comment('/agent use v2'))).toEqual({ kind: 'answer', text: 'use v2' });
+    expect(getEventOutcome(registry, w, running, comment('/agent use v2'))).toEqual({
+      kind: 'answer',
+      text: 'use v2',
+    });
     expect(heard(running, comment('/agent:cancel'))).toEqual({
       kind: 'ask',
       question: 'Cancelled. Answer with how to go on from here, or stop the run.',
     });
     expect(heard(running, comment('/agent:stop'))).toEqual({ kind: 'stop', why: 'a human said stop' });
-    expect(getEventOutcome(w, running, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
+    expect(getEventOutcome(registry, w, running, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
     expect(heard(running, comment('/agent:restart'))).toEqual({
       kind: 'stop',
       why: 'a human restarted it',
       restarted: true,
     });
     expect(heard(asked, comment('/agent:cancel'))).toBeUndefined();
-    expect(getEventOutcome(w, running, comment('/agent:stop'))).toBeUndefined();
+    expect(getEventOutcome(registry, w, running, comment('/agent:stop'))).toBeUndefined();
   });
 
   it.each([
@@ -457,7 +478,7 @@ describe('getEventOutcome', () => {
     ['/agent :restart', 'restart'],
     ['@agent stop', 'stop'],
   ])('text after a space is an answer whatever its first word: %s', (body, text) => {
-    expect(getEventOutcome(w, at('implement'), comment(body))).toEqual({ kind: 'answer', text });
+    expect(getEventOutcome(registry, w, at('implement'), comment(body))).toEqual({ kind: 'answer', text });
   });
 
   it.each([

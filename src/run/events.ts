@@ -12,9 +12,8 @@ import { OptionalText, type Proposal } from '../proposal.ts';
 import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
-import { type Workflow, isRunDone, isQuiet, isMoveKind, getStepReturns } from '../workflow.ts';
+import { type Workflow, isRunDone, isQuiet, getStepReturns } from '../workflow.ts';
 import {
-  findTriggerCalls,
   getEventOutcome,
   isCommand,
   isParked,
@@ -162,7 +161,7 @@ export const pickEventOutcome = (
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
   const outcome =
     tell || (isParked(run) && isQuiet(w)) || isDeliveredTo(graph, w.name, m) || isCommand(m)
-      ? (getEventOutcome(w, run, delivered, lined, target, o.hooked?.get(m.id), findTriggerCalls(graph, w, m)) ??
+      ? (getEventOutcome(graph, w, run, delivered, lined, target, o.hooked?.get(m.id)) ??
         (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
       : undefined;
   return outcome && (outcome.kind === 'stop' || o.held === undefined || m.at < o.held) ? outcome : undefined;
@@ -301,7 +300,7 @@ export const readHookMoves = (
     const delivered = events
       .filter(m => m.trusted && !m.bot && m.source !== 'run' && isDeliveredTo(graph, w.name, m))
       .toSorted((a, b) => a.at.localeCompare(b.at));
-    const hookable = delivered.filter(m => isMoveKind(m.kind) && !isCommand(m));
+    const hookable = delivered.filter(m => !!graph.registry.triggers[m.kind]?.move && !isCommand(m));
     if (run.waiting && 'why' in run.waiting) {
       const newest = delivered.at(-1);
       const issue = newest && (yield* Effect.option((yield* Tracker).issue(run.issue)));
@@ -322,7 +321,7 @@ export const readHookMoves = (
           lines.find(l => l.event === m.id && l.plugin === hook.plugin) ??
           (yield* Effect.gen(function* () {
             const { number, labels, author } = (issue ??= yield* (yield* Tracker).issue(run.issue));
-            const move = pickEventMove(w, run, m, last);
+            const move = pickEventMove(graph, w, run, m, last);
             const result = yield* callHook(hook, run, EventHookResult, context =>
               hook.event!(
                 {
@@ -347,7 +346,7 @@ export const readHookMoves = (
             )
           ));
         if (!line) return { hooked, held: m.at };
-        if (line.move && last !== 'stop' && pickEventMove(w, run, m, line.move) === line.move) last = line.move;
+        if (line.move && last !== 'stop' && pickEventMove(graph, w, run, m, line.move) === line.move) last = line.move;
       }
       if (last) hooked.set(m.id, last);
     }

@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Result, Schema } from 'effect';
-import type { Event, EventCall, Move, VerbCall } from './event.ts';
+import type { Event, Move, VerbCall } from './event.ts';
 import type { Syntax, Trigger } from './plugin.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { Outcome, Run } from './types.ts';
-import { type CommandSettings, isHumanWaitStep, isMoveKind, isRunDone, type Workflow } from './workflow.ts';
+import { type CommandSettings, isHumanWaitStep, isRunDone, type Workflow } from './workflow.ts';
 
 const Step = Schema.optionalKey(Schema.NonEmptyString);
 export const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
@@ -78,19 +78,14 @@ export const formatRefusal = (graph: Parameters<typeof findSyntax>[0], m: Event,
   return refuse ? refuse(why) : why;
 };
 
-export const findTriggerCalls = (
-  graph: { registry: { triggers: Record<string, Pick<Trigger, 'match'> & { plugin: string }> } },
-  w: Pick<Workflow, 'on' | 'name'>,
-  m: Event
-) =>
+type Triggers = { registry: { triggers: Record<string, Pick<Trigger, 'match' | 'move'> & { plugin: string }> } };
+
+export const findTriggerCalls = (graph: Triggers, w: Pick<Workflow, 'on' | 'name'>, m: Event) =>
   Object.entries(w.on).flatMap(([key, settings]) => {
     const trigger = graph.registry.triggers[key];
     try {
-      const call = m.trigger
-        ? isDeepStrictEqual(m.trigger, { plugin: trigger?.plugin, workflow: w.name, key })
-          ? { verb: 'start', input: {} }
-          : undefined
-        : trigger?.match?.(m, settings);
+      const named = m.trigger && isDeepStrictEqual(m.trigger, { plugin: trigger?.plugin, workflow: w.name, key });
+      const call = named ? { verb: 'start', input: {} } : m.trigger ? undefined : trigger?.match?.(m, settings);
       return trigger && call
         ? [
             {
@@ -186,33 +181,34 @@ export function pickVerbTarget(
 export const unmarkedNote =
   'This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.';
 
-export function pickEventMove(w: Workflow, run: Run, m: Event, hooked?: Move): Move | undefined {
+export function pickEventMove(graph: Triggers, w: Workflow, run: Run, m: Event, hooked?: Move): Move | undefined {
   const step = w.steps.find(s => s.name === run.step);
   const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
   const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
-  const kind = !m.bot && isMoveKind(m.kind) ? m.kind : undefined;
+  const claimed =
+    !m.bot && Object.hasOwn(w.on, m.kind) ? graph.registry.triggers[m.kind]?.move?.(m, w.on[m.kind]) : undefined;
   const usual =
     m.kind === 'merged' || m.kind === 'approved' || (m.kind === 'label' && m.label === 'approved')
       ? 'pass'
       : m.kind === 'changes_requested'
         ? 'back'
         : m.call && 'answer';
-  return usable(hooked) ?? usable(kind && w.on[kind]) ?? usable(usual);
+  return usable(hooked) ?? usable(claimed) ?? usable(usual);
 }
 
 export function getEventOutcome(
+  graph: Triggers,
   w: Workflow,
   run: Run,
   m: Event,
   lined: Event[] = [],
   target?: ReturnType<typeof pickVerbTarget>,
-  hooked?: Move,
-  triggered: (Pick<EventCall, 'verb' | 'input'> & { source?: { origin: string } })[] = []
+  hooked?: Move
 ): Outcome | undefined {
   if (!m.trusted || m.issue !== run.issue) return undefined;
   const implicit =
-    triggered.find(c => c.verb !== 'start') ??
-    (m.kind === 'closed' ? { verb: 'stop', input: { why: 'closed' } } : undefined);
+    findTriggerCalls(graph, w, m).find(c => c.verb !== 'start') ??
+    (m.kind === 'closed' ? { verb: 'stop', input: { why: 'closed' }, source: { origin: 'engine' } } : undefined);
   if (implicit?.verb === 'answer') return run.status === 'waiting' ? { kind: 'answer', text: '' } : undefined;
   const call = target && !('why' in target) && target.run?.id === run.id ? target : undefined;
   if (isCommand(m) && !call) return undefined;
@@ -220,7 +216,7 @@ export function getEventOutcome(
   const handler = verb && isVerb(verb) ? verbTable[verb] : undefined;
   if (handler && 'apply' in handler)
     return handler.apply(run, (implicit ?? call)!.input as never, implicit?.source ?? { origin: 'engine' });
-  const move = pickEventMove(w, run, m, hooked);
+  const move = pickEventMove(graph, w, run, m, hooked);
   if (move === undefined || move === 'none' || isRunDone(run)) return undefined;
   if (move === 'pass') return { kind: 'pass' };
   const notes = lined.flatMap(l =>

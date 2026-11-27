@@ -8,19 +8,11 @@ type Watch = (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<
 
 export type ServedInstance = Omit<WatchInstance, 'files' | 'on'> & {
   watches: Record<string, Watch>;
-  graph: Pick<Graph, 'workflows'> & { registry: Pick<Graph['registry'], 'triggers'> };
+  graph: Pick<Graph, 'workflows'>;
   data: string;
   lap: () => void;
   sweep: () => void;
 };
-
-const readClaimedOn = (graph: ServedInstance['graph'], plugin: string) =>
-  Object.fromEntries(
-    Object.values(graph.workflows).flatMap(w => {
-      const own = Object.entries(w.on).filter(([key]) => graph.registry.triggers[key]?.plugin === plugin);
-      return own.length ? [[w.name, Object.fromEntries(own)]] : [];
-    })
-  );
 
 export const makeWatchHost = () => {
   const retries = new Map<string, NodeJS.Timeout>();
@@ -53,7 +45,7 @@ export const makeWatchHost = () => {
         .filter(i => Object.hasOwn(i.watches, plugin))
         .map(({ watches: _, graph, lap: _l, sweep: _s, data, ...i }) => ({
           ...i,
-          on: readClaimedOn(graph, plugin),
+          on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
           files: makePluginFiles(data, plugin),
         })),
     deliver: deliver(plugin),

@@ -16,7 +16,6 @@ import { parseJson } from './read.ts';
 
 export const hookKinds = ['event', 'status', 'delivery', 'end', 'session'] as const;
 export const keyLocations = ['settings', 'workflow', 'step', 'agent', 'check'] as const;
-export const claimLocations = [...keyLocations, 'on'] as const;
 
 export const SchemaDocument = Schema.declare(
   (value): value is JsonSchema.Document<'draft-2020-12'> => isRecord(value) && value.dialect === 'draft-2020-12'
@@ -34,7 +33,9 @@ export const PluginManifest = Schema.Struct({
   watch: Schema.optionalKey(Schema.Literal(true)),
   key: Schema.optionalKey(SchemaDocument),
   claims: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ at: Schema.Literals(claimLocations), key: Schema.String, schema: SchemaDocument }))
+    Schema.Array(
+      Schema.Struct({ at: Schema.Literals([...keyLocations, 'on']), key: Schema.String, schema: SchemaDocument })
+    )
   ),
   data: Schema.optionalKey(
     Schema.Struct({ schema: SchemaDocument, reads: Schema.optionalKey(Schema.Array(Schema.String)) })
@@ -67,7 +68,6 @@ const Ask = Schema.Union([
     step: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readInstances') }),
-  Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readEvents'), instance: Schema.String, since: Schema.String }),
   Schema.Struct({
     ask: Schema.Int,
     op: Schema.Literal('deliver'),
@@ -97,10 +97,8 @@ type CallContext = {
   readonly tracker?: {
     searchIssues(query: string, options?: Extract<Ask, { op: 'searchIssues' }>['options']): Promise<unknown>;
   };
-  readonly watching?: {
-    readInstances(): Promise<{ name: string; files: unknown; readEvents(since: string): Promise<unknown> }[]>;
-    deliver(delivery: Omit<Extract<Ask, { op: 'deliver' }>, 'ask' | 'op'>): Promise<unknown>;
-  };
+  readInstances?(): Promise<unknown>;
+  deliver?(delivery: Omit<Extract<Ask, { op: 'deliver' }>, 'ask' | 'op'>): Promise<unknown>;
   write?(issue: number, proposal: Proposal): Promise<unknown>;
   readFile?(ref: string): Promise<{ bytes: Uint8Array; type: string }>;
   readonly data?: { read(owner?: string): Promise<unknown>; write(value: unknown): Promise<void> };
@@ -198,36 +196,20 @@ const openService = (entry: ServedEntry, context: CallContext) => {
 };
 
 const answer = async (ask: Ask, context: CallContext, issues: Set<number>) => {
-  if (ask.op === 'searchIssues') {
-    if (!context.tracker) throw new Error('searchIssues is open to tools and hooks only');
-    return context.tracker.searchIssues(ask.query, ask.options);
-  }
-  if (ask.op === 'readInstances' || ask.op === 'readEvents' || ask.op === 'deliver') {
-    if (!context.watching) throw new Error(`${ask.op} is open to watch only`);
-    if (ask.op === 'deliver') return context.watching.deliver(ask);
-    const instances = await context.watching.readInstances();
-    if (ask.op === 'readInstances') return instances.map(({ files: _, readEvents: _r, ...i }) => i);
-    const i = instances.find(i => i.name === ask.instance);
-    if (!i) throw new Error(`no instance ${ask.instance}`);
-    return i.readEvents(ask.since);
-  }
-  if (ask.op === 'readFile') {
-    if (!context.readFile) throw new Error('readFile is open to tools only');
-    const file = await context.readFile(ask.ref);
-    return { type: file.type, bytes: Buffer.from(file.bytes).toString('base64') };
-  }
-  if (ask.op === 'readClaim') {
-    if (!context.claim) throw new Error('readClaim is open to hooks only');
-    return context.claim(ask.at, ask.name, ask.key, ask.step);
-  }
-  if (ask.op === 'readData' || ask.op === 'writeData') {
-    if (!context.data) throw new Error(`${ask.op} is open to hooks only`);
-    return ask.op === 'readData' ? context.data.read(ask.owner) : context.data.write(ask.value);
-  }
-  if (!context.write || !writable.has(ask.proposal.kind)) throw new Error(`a plugin cannot write ${ask.proposal.kind}`);
+  const { tracker, readInstances, deliver, data, claim, readFile, write } = context;
+  if (ask.op === 'searchIssues' && tracker) return tracker.searchIssues(ask.query, ask.options);
+  if (ask.op === 'readInstances' && readInstances) return readInstances();
+  if (ask.op === 'deliver' && deliver) return deliver(ask);
+  if (ask.op === 'readClaim' && claim) return claim(ask.at, ask.name, ask.key, ask.step);
+  if (ask.op === 'readData' && data) return data.read(ask.owner);
+  if (ask.op === 'writeData' && data) return data.write(ask.value);
+  if (ask.op === 'readFile' && readFile)
+    return readFile(ask.ref).then(file => ({ type: file.type, bytes: Buffer.from(file.bytes).toString('base64') }));
+  if (ask.op !== 'write' || !write) throw new Error(`${ask.op} is not open to this call`);
+  if (!writable.has(ask.proposal.kind)) throw new Error(`a plugin cannot write ${ask.proposal.kind}`);
   if (!issues.has(ask.issue))
     return { proposal: ask.proposal, ok: false, reason: `issue ${ask.issue} is outside this call` };
-  return context.write(ask.issue, ask.proposal);
+  return write(ask.issue, ask.proposal);
 };
 
 const callService = async (
@@ -268,15 +250,27 @@ const callService = async (
 
 export const makeService = (entry: ServedEntry) => {
   const manifest = Schema.decodeUnknownSync(PluginManifest)(entry.manifest);
+  const call = (
+    path: string,
+    context: CallContext,
+    body: { input: unknown; meta?: unknown; key?: unknown },
+    signal?: AbortSignal
+  ) => callService(entry, manifest.name, path, context, body, signal);
+  const watch = async (context: Omit<CallContext, 'repo'>) => {
+    const stop = new AbortController();
+    call('watch', { ...context, repo: '' }, { input: {} }, stop.signal).catch(
+      (e: Error) => stop.signal.aborted || console.error(`${manifest.name}: watch ended: ${e.message}`)
+    );
+    return async () => stop.abort();
+  };
   return {
     manifest,
     settingsSchema: manifest.settings && readSchema(manifest.settings),
+    triggers: Object.fromEntries(
+      (manifest.claims ?? []).flatMap(c => (c.at === 'on' ? [[c.key, { settingsSchema: readSchema(c.schema) }]] : []))
+    ),
     data: manifest.data && { ...manifest.data, schema: readSchema(manifest.data.schema) },
-    call: (
-      path: string,
-      context: CallContext,
-      body: { input: unknown; meta?: unknown; key?: unknown },
-      signal?: AbortSignal
-    ) => callService(entry, manifest.name, path, context, body, signal),
+    call,
+    ...(manifest.watch && { watch }),
   };
 };

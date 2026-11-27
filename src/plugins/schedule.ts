@@ -29,9 +29,9 @@ const schedule = () =>
         const now = Date.now();
         let wake = now + 60_000;
         for (const i of await readInstances())
-          for (const [workflow, on] of Object.entries(i.on)) {
+          for (const [workflow, { schedule: plan }] of Object.entries(i.on) as [string, { schedule?: Schedule }][]) {
+            if (!plan) continue;
             const key = `${i.name}/${workflow}`;
-            const plan = on.schedule as Schedule;
             let [due, slot] = [undefined as number | undefined, findNextSlot(plan, last.get(key) ?? start)];
             while (slot <= now) [due, slot] = [slot, findNextSlot(plan, slot)];
             wake = Math.min(wake, slot);

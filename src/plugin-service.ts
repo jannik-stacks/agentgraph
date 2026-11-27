@@ -11,7 +11,7 @@ import {
   type makePlugin,
   type PluginContext,
   type ToolContext,
-  type WatchContext,
+  type WatchMember,
   type WatchInstance,
 } from './plugin.ts';
 import { makePriceUsd, readPricesPath } from './prices.ts';
@@ -150,10 +150,13 @@ const base: PluginContext<unknown> = {
   files,
   log: message => console.error(`${manifest.name}: ${message}`),
 };
-type Context = ToolContext<unknown, unknown> &
-  HookContext<unknown, unknown> &
-  Pick<WatchContext<unknown>, 'readInstances' | 'deliver'>;
+type Context = ToolContext<unknown, unknown> & HookContext<unknown, unknown> & Parameters<WatchMember<unknown>>[0];
 type Route = (input: unknown, context: Context, call: string) => unknown;
+const watchUntilClosed: Route = async (_, context) => {
+  const stop = await definition.watch!(context);
+  await new Promise(resolve => context.signal.addEventListener('abort', resolve, { once: true }));
+  await stop();
+};
 const routes = new Map<string, Route>([
   ...Object.entries((definition.tools ?? {}) as Record<string, Tool>).map(([name, t]): [string, Route] => [
     `/tools/${name}`,
@@ -167,18 +170,7 @@ const routes = new Map<string, Route>([
     const run = definition.on?.[kind] as Route | undefined;
     return run ? [[`/hooks/${kind}`, run]] : [];
   }),
-  ...(definition.watch
-    ? [
-        [
-          '/watch',
-          async (_: unknown, context: Context) => {
-            const stop = await definition.watch!(context);
-            await new Promise(resolve => context.signal.addEventListener('abort', resolve, { once: true }));
-            await stop();
-          },
-        ] as [string, Route],
-      ]
-    : []),
+  ...(definition.watch ? [['/watch', watchUntilClosed] as const] : []),
 ]);
 
 const server = createServer(async (request, response) => {
@@ -240,10 +232,10 @@ const server = createServer(async (request, response) => {
     tracker: { searchIssues: (query, options) => ask({ op: 'searchIssues', query, ...(options && { options }) }) },
     write: (issue, proposal) => ask({ op: 'write', issue, proposal }),
     readInstances: async () =>
-      ((await ask({ op: 'readInstances' })) as Omit<WatchInstance, 'files' | 'readEvents'>[]).map(i => ({
+      ((await ask({ op: 'readInstances' })) as WatchInstance[]).map(i => ({
         ...i,
         files,
-        readEvents: since => ask({ op: 'readEvents', instance: i.name, since }),
+        readEvents: () => Promise.reject(new Error('readEvents is open to the tracker only')),
       })),
     deliver: delivery => ask({ op: 'deliver', ...delivery }),
     readFile: ref =>

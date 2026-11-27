@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt, type Move, type Event, type Issue } from './event.ts';
+import { PositiveInt, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { isRecord } from './meta.ts';
 import { type Agent, CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
@@ -16,10 +16,7 @@ export type Workflow = Doc<{
         'issues' | 'issue_comment' | 'pull_request',
         { label?: string; column?: string; project?: string; branches?: string[] }
       > &
-        Record<'dispatch' | 'conflict', object> & { feedback: { restarts?: boolean } } & Record<
-          (typeof moveKinds)[number],
-          Move
-        >
+        Record<'dispatch' | 'conflict', object> & { feedback: { restarts?: boolean } }
     >;
   branch?: string;
   base?: string;
@@ -50,11 +47,6 @@ export const getStepReturns = ({ does }: Step, agents: Record<string, Pick<Agent
 export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status === 'stopped';
 
 const Names = Schema.mutable(Schema.Array(Schema.String));
-export const moveKinds = ['comment', 'approved', 'changes_requested', 'merged'] as const;
-
-export const isMoveKind = (kind: Event['kind']): kind is (typeof moveKinds)[number] =>
-  (moveKinds as readonly string[]).includes(kind);
-
 export const StepFile = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   run: Schema.optionalKey(Schema.String),

@@ -13,14 +13,7 @@ import { type KeyClaim, type KeyLocation, makeKeyClaims } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { readPricesPath, type TokenCounts } from './prices.ts';
 import type { Proposal } from './proposal.ts';
-import {
-  type claimLocations,
-  type hookKinds,
-  makeService,
-  readSchema,
-  PluginManifest,
-  type ServedEntry,
-} from './remote-plugin.ts';
+import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
 import { Watch } from './result.ts';
 
@@ -104,6 +97,7 @@ export type Trigger<W = unknown> = {
   settingsSchema: Schema.Codec<W, unknown>;
   columns?: (settings: W) => string[] | undefined;
   match?: (event: Event, settings: W) => EventCall | undefined;
+  move?: (event: Event, settings: W) => Move | undefined;
 };
 export type WatchInstance = {
   name: string;
@@ -294,7 +288,7 @@ export const makePlugin = <
     'settingsSchema' | 'manifest' | 'tools' | 'on' | (typeof members)[number]
   > & {
     key?: Schema.Codec<K, unknown>;
-    claims?: readonly { at: (typeof claimLocations)[number]; key: string; schema: Schema.Top }[];
+    claims?: readonly { at: KeyLocation | 'on'; key: string; schema: Schema.Top }[];
     data?: typeof PluginFile.Type.data;
     tracker?: TrackerMember<S, T>;
     syntax?: Syntax;
@@ -315,12 +309,14 @@ export const makePlugin = <
 ) => definition;
 
 export const makeRemotePlugin = (entry: ServedEntry) => {
-  const { manifest, settingsSchema, data, call } = makeService(entry);
+  const { manifest, settingsSchema, triggers, data, call, watch } = makeService(entry);
   return {
     name: manifest.name,
     manifest,
     call,
     env: manifest.env,
+    triggers,
+    ...(watch && { watch }),
     ...(settingsSchema && { settingsSchema }),
     ...(data && { data }),
   };
@@ -370,6 +366,7 @@ const PluginFile = Schema.Struct({
         settingsSchema: Codec,
         columns: Schema.optionalKey(Fn<NonNullable<Trigger['columns']>>()),
         match: Schema.optionalKey(Fn<NonNullable<Trigger['match']>>()),
+        move: Schema.optionalKey(Fn<NonNullable<Trigger['move']>>()),
       })
     )
   ),
@@ -451,10 +448,7 @@ export const readPlugins = async (
     for (const claim of [...own, ...claimed])
       if (claim.at !== 'on') claims.push({ ...claim, at: claim.at, plugin: name });
     if (plugin.data) data[name] = plugin.data;
-    const served = claimed.flatMap(c =>
-      c.at === 'on' ? [[c.key, { settingsSchema: readSchema(c.schema) }] as const] : []
-    );
-    for (const [key, trigger] of [...Object.entries(plugin.triggers ?? {}), ...served]) {
+    for (const [key, trigger] of Object.entries(plugin.triggers ?? {})) {
       if (Object.hasOwn(triggers, key))
         throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${triggers[key]!.plugin}`);
       triggers[key] = { ...trigger, plugin: name };
@@ -463,18 +457,6 @@ export const readPlugins = async (
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     if (auth) auths[name] = h => auth(context(h));
     const { call, manifest } = plugin;
-    if (call && manifest?.watch)
-      watches[name] = async ({ readInstances, deliver, ...h }) => {
-        const stop = new AbortController();
-        const done = call(
-          'watch',
-          { ...context(h), repo: '', watching: { readInstances, deliver } },
-          { input: {} },
-          stop.signal
-        );
-        done.catch((e: Error) => stop.signal.aborted || console.error(`${name}: watch ended: ${e.message}`));
-        return async () => stop.abort();
-      };
     if (call && manifest?.hooks.length)
       hooks.push({
         plugin: name,
