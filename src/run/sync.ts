@@ -46,7 +46,7 @@ import {
   runHooks,
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
-import { formatSettled, makeRunId, startRun } from './start.ts';
+import { formatSettled, makeRunId, queueVerbCall, startRun } from './start.ts';
 import { runAside, runFollow, runCatchUp } from './follow.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, SessionStop, type StoreError, type Trace, TrackerError } from '../types.ts';
@@ -182,14 +182,10 @@ export const syncIssue = (
       });
       return places.filter((s, i) => places.findIndex(t => t.issue === s.issue && t.under === s.under) === i);
     };
-    const writeCallLine = (run: Run, m: Event) =>
-      Effect.gen(function* () {
-        const call = calls.find(c => c.id === m.id);
-        if (!call) return;
-        const trace = yield* Stream.runCollect(store.read(run.id));
-        if (!trace.some(t => 'call' in t && t.call.id === m.id))
-          yield* store.trace(run.id, { at: m.at, step: run.step, call, ...supplied });
-      });
+    const writeCallLine = (run: Run, m: Event) => {
+      const call = calls.find(c => c.id === m.id);
+      return call ? queueVerbCall(run, call, supplied.meta) : Effect.void;
+    };
     const deliver = (run: Run, ms: Event[]) =>
       runHooks(graph, run, 'delivery', { issue: run.issue, events: ms.map(unmove) });
     const triggered = Object.values(graph.workflows).filter(w => w.on.issue_comment);

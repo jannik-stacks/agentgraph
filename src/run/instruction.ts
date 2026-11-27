@@ -75,13 +75,7 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
         catch: e => new TrackerError({ message: `start file ${path}: ${formatCause(e)}` }),
       })
     );
-    if (text)
-      yield* store.trace(child.id, {
-        at: child.started,
-        step: child.step,
-        call: { ...traced, at: child.started },
-        ...meta,
-      });
+    if (text) yield* queueVerbCall(child, { ...traced, at: child.started }, meta.meta);
     return [child];
   });
 
