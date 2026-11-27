@@ -6,7 +6,7 @@ Sessions, `run` steps, checks and setup use runners. `local` uses throwaway Dock
 
 Containers have read-only roots, your non-root uid, no capabilities, `no-new-privileges`, 512 pids and timeouts. No Docker socket or GitHub token enters them. Sessions receive model credentials and configured tool bearers. <!-- code: src/plugins/runners/docker.ts#dockerArgs -->
 
-Step `limits` cover sessions, scripts and checks. Asides use their `back` target's limits. See [resources](reference.md#settingsyaml). <!-- code: src/run/attempt.ts#runAside src/types.ts#CommandLimits src/run/attempt.ts#runAttempt src/run/execute.ts#runShell src/run/execute.ts#makeAgentSessionSpec -->
+Step `limits` cover sessions, scripts and checks. Asides use their `back` target's limits. See [resources](reference.md#settingsyaml). <!-- code: src/run/aside.ts#runAside src/types.ts#CommandLimits src/run/attempt.ts#runAttempt src/run/execute.ts#runShell src/run/execute.ts#makeAgentSessionSpec -->
 
 | Path | Contents and access |
 | --- | --- |
