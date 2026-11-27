@@ -424,7 +424,7 @@ export const readPlugins = async (
     const { name } = plugin;
     if (Object.hasOwn(env, name)) throw new Error(`plugin ${name} is listed twice`);
     const configured = settings?.[name];
-    if (!plugin.settingsSchema && configured !== undefined && JSON.stringify(configured) !== '{}')
+    if (!(plugin.settingsSchema ?? plugin.manifest?.key) && JSON.stringify(configured ?? {}) !== '{}')
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
     const decoded = settings && plugin.settingsSchema && parseSettings(plugin.settingsSchema, configured ?? {}, name);
     const { tracker, runner, auth, watch } = plugin;

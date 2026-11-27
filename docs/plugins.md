@@ -41,7 +41,7 @@ tools: [read, grep, glob, issues]
 
 Every member gets the same context: `settings`, `env`, `files` and `log`.
 
-- `settings` is `plugins.<name>` in the graph's `settings.yaml`, decoded by `settingsSchema`. A plugin without `settingsSchema` takes only `{}`. A key with no listed plugin fails the load. Every graph decodes every listed plugin, so give required settings a default.
+- `settings` is `plugins.<name>` in the graph's `settings.yaml`, decoded by `settingsSchema`, or by its own key when it has one. A plugin with neither takes only `{}`. A key with no listed plugin fails the load. Every graph decodes every listed plugin, so give required settings a default.
 - `env` holds the variables the plugin lists in `env`, redacted. Two plugins may list the same name. `NAME_FILE` supplies `NAME` from a file.
 - `files` reads and writes plain relative paths under `<data>/plugins/<name>`, at most 1 MiB per file.
 - `log` writes a line prefixed with the plugin name.

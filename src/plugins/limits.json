@@ -1,24 +1,6 @@
 {
   "name": "limits",
   "env": [],
-  "settings": {
-    "dialect": "draft-2020-12",
-    "schema": {
-      "type": "object",
-      "properties": {
-        "usd-per-run": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
-        "minutes": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        }
-      },
-      "additionalProperties": false
-    },
-    "definitions": {}
-  },
   "triggers": {},
   "tools": {},
   "hooks": ["session"],
