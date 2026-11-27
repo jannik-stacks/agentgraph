@@ -33,11 +33,11 @@ The engine validates proposals before applying anything. `ask` skips checks and 
 
 Tracker writes require grants. Replies without `comment` stay in the run. <!-- code: src/workflow.ts#transition -->
 
-Comments reply where a person woke the run, otherwise on its open pull request, otherwise on the issue. `under` selects a review thread by its first comment's ID. <!-- code: src/run/settle.ts#writeProposals -->
+Comments reply where a person woke the run, otherwise on its open pull request, otherwise on the issue. `under` selects a review thread by its first comment's ID, which holds only letters, digits, `_` and `-`. <!-- code: src/run/settle.ts#writeProposals -->
 
 ## Pushes
 
-`push` and `pull_request` require the run's `agentgraph/` branch. A moved branch refuses pushes; only engine rebases force updates. <!-- code: src/run/attempt.ts#pickTryOutcome src/plugins/folder.ts#folderTracker src/plugins/github.ts#githubTracker -->
+`push` and `pull_request` require the run's `agentgraph/` branch. A `pull_request` goes into the base the engine names in the prompt. A stacked run's pull request is moved onto the stack parent's branch whatever base the agent names. Any other run must name the open pull request's base or the workflow base, or the proposal is refused. A moved branch refuses pushes; only engine rebases force updates. <!-- code: src/run/attempt.ts#pickTryOutcome src/plugins/folder.ts#folderTracker src/plugins/github.ts#githubTracker -->
 
 A step granted `pull_request` must propose one if none is open, unless it asks, goes back, splits the issue or only answers comments on a finished run. <!-- code: src/run/attempt.ts#runAttempt -->
 

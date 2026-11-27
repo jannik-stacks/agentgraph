@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Graph } from '../src/folder.ts';
 import type { AgentProposal } from '../src/proposal.ts';
 import type { Step } from '../src/workflow.ts';
-import { pickTryOutcome } from '../src/run/attempt.ts';
+import { parseProposals, pickTryOutcome } from '../src/run/attempt.ts';
 
 const step: Step = { name: 'code', does: { agent: 'coder' }, checks: [], tries: 1 };
 const graph = {
@@ -15,6 +15,7 @@ const facts = {
   graph,
   run: {},
   own: 'agent/1',
+  base: 'main',
   proposals: [push],
   problems: [],
   replying: false,
@@ -71,6 +72,24 @@ describe('pickTryOutcome', () => {
       ["merge #4 is not from this run's branch agent/1"],
     ],
     [
+      'refuses a pull request into another base',
+      {
+        proposals: [
+          { kind: 'pull_request', branch: 'agent/1', base: 'release', title: 't', body: 'b' },
+        ] as AgentProposal[],
+      },
+      ["pull request base release is not this run's base main"],
+    ],
+    [
+      'accepts a pull request into the run base',
+      {
+        proposals: [
+          { kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'b' },
+        ] as AgentProposal[],
+      },
+      [],
+    ],
+    [
       'refuses a push that leaves conflict markers',
       { diff: 'diff --git a/x b/x\n+++ b/x\n+<<<<<<< HEAD' },
       ['conflict markers left in x'],
@@ -104,6 +123,7 @@ describe('pickTryOutcome', () => {
   it('stacks a pull request on the base run and lands a push onto its commit', () => {
     const verdict = pickTryOutcome({
       ...facts,
+      base: 'agent/2',
       run: { stackBase: { branch: 'agent/2', pull: 3, sha: 'def' }, onto: { sha: 'abc' } },
       proposals: [
         push,
@@ -115,6 +135,7 @@ describe('pickTryOutcome', () => {
         { ...push, onto: 'abc' },
         { kind: 'pull_request', base: 'agent/2', body: 'Body\n\nStacks on #3' },
       ],
+      problems: [],
     });
   });
 
@@ -128,6 +149,16 @@ describe('pickTryOutcome', () => {
     expect(verdict).toMatchObject({
       world: [{ kind: 'pull_request', body: 'Body\n\nReplaces #5\n\nStacks on #3' }],
     });
+  });
+
+  it.each([
+    ['a GitHub review comment id', '5', 0],
+    ['a folder tracker comment id', '8-1a2b3c4d', 0],
+    ['a path', '../../../issues/7/comments#', 1],
+    ['an encoded path', '%2e%2e', 1],
+  ])('reads %s as the comment a reply goes under', (_, under, problems) => {
+    const reply = `\`\`\`agentgraph\n${JSON.stringify([{ kind: 'comment', body: 'b', under }])}\n\`\`\``;
+    expect(parseProposals(reply, true).problems).toHaveLength(problems);
   });
 
   it('turns an ask about the runner into a runner problem, not a question', () => {

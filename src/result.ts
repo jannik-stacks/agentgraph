@@ -1,4 +1,4 @@
-import { Option, Schema } from 'effect';
+import { Option, Predicate, Schema } from 'effect';
 
 export const CheckMode = Schema.Literals(['info', 'warn', 'block', 'stop']);
 
@@ -143,14 +143,14 @@ export const makeResultServer = (returns: ResultType) => ({
 
 export const resultTool = 'mcp__agentgraph__result';
 
-const isResult = (value: unknown): value is Result =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 export const getRecordedResult = (
   returns: ResultType,
   { name, input, ok }: { name: string; input: unknown; ok?: boolean }
 ) =>
-  ok && (name === resultTool || name === 'agentgraph_result') && isResult(input) && !findMismatch(returns, input)
+  ok &&
+  (name === resultTool || name === 'agentgraph_result') &&
+  Predicate.isObject(input) &&
+  !findMismatch(returns, input)
     ? input
     : undefined;
 

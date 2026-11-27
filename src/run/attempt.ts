@@ -176,6 +176,7 @@ export const pickTryOutcome = (o: {
   graph: Graph;
   run: Pick<Run, 'onto' | 'stackBase'>;
   own: string | undefined;
+  base: string;
   proposals: AgentProposal[];
   problems: string[];
   replying: boolean;
@@ -195,6 +196,8 @@ export const pickTryOutcome = (o: {
   for (const p of proposals) {
     if ((p.kind === 'push' || p.kind === 'pull_request') && p.branch !== own)
       problems.push(`branch ${p.branch} is not this run's branch ${own ?? '(none)'}`);
+    if (p.kind === 'pull_request' && !run.stackBase && p.base !== o.base)
+      problems.push(`pull request base ${p.base} is not this run's base ${o.base}`);
     if (p.kind === 'merge' && (!own || o.merges[p.number] !== own))
       problems.push(`merge #${p.number} is not from this run's branch ${own ?? '(none)'}`);
   }
@@ -218,7 +221,7 @@ export const pickTryOutcome = (o: {
         o.replaces && `Replaces #${o.replaces}`,
         run.stackBase && `Stacks on #${run.stackBase.pull}`,
       ]);
-      return run.stackBase ? { ...p, base: run.stackBase.branch, body } : { ...p, body };
+      return { ...p, base: o.base, body };
     });
   const commentsOnly = !back && world.every(p => p.kind === 'comment');
   const commented = commentsOnly && world.length > 0;
@@ -376,7 +379,7 @@ export const runAttempt = (
         ending,
       ]);
       const listed: (string | undefined)[] = step.each
-        ? yield* findFanOutItems(step.each, graph, work, minutes).pipe(
+        ? yield* findFanOutItems(step.each, graph, work).pipe(
             Effect.catchTag('EachFailed', e =>
               Effect.fail(new SandboxError({ reason: 'infra', detail: `each failed: ${e.detail}` }))
             )
@@ -495,6 +498,7 @@ export const runAttempt = (
       graph,
       run,
       own,
+      base: run.stackBase?.branch ?? t.issue.pull?.base ?? formatTemplate(w.base, t.issue),
       proposals,
       problems: parsed.flatMap(p => p.problems),
       replying,

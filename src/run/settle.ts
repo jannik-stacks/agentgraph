@@ -13,7 +13,7 @@ import { getSha } from '../hash.ts';
 import { getRunSpend } from '../trace.ts';
 import type { Applied, Event } from '../event.ts';
 import type { Services } from './execute.ts';
-import { runChecksOnEndedRun } from './evaluate.ts';
+import { runChecksOnEndedRun } from './check.ts';
 import { readHooks, readIssueWithPull } from './events.ts';
 import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
 

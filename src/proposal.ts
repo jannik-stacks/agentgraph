@@ -3,7 +3,13 @@ import { Schema, Struct } from 'effect';
 export const OptionalText = Schema.optionalKey(Schema.String);
 const Names = Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String)));
 
-const Comment = Schema.Struct({ kind: Schema.Literal('comment'), body: Schema.String, under: OptionalText });
+export const CommentId = Schema.String.check(Schema.isPattern(/^[\w-]+$/));
+
+const Comment = Schema.Struct({
+  kind: Schema.Literal('comment'),
+  body: Schema.String,
+  under: Schema.optionalKey(CommentId),
+});
 const React = Schema.Struct({
   kind: Schema.Literal('react'),
   comment: OptionalText,

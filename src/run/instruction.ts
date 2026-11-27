@@ -7,7 +7,7 @@ import { makeOutcomeLine } from '../trace.ts';
 import { transition, isRunDone } from '../workflow.ts';
 import { verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
-import { runLaterChecks } from './evaluate.ts';
+import { runLaterChecks } from './check.ts';
 import { writeMovedStatus } from './settle.ts';
 import { findUndispatchable, pickCallRun, queueVerbCall, startProposedRun } from './start.ts';
 import { type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';

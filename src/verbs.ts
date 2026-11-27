@@ -1,7 +1,7 @@
 import { Result, Schema } from 'effect';
 import { labelPrefix, limitLabels, type Event, type EventCall, type Move, type VerbCall } from './event.ts';
 import type { Syntax } from './plugin.ts';
-import { OptionalText } from './proposal.ts';
+import { CommentId, OptionalText } from './proposal.ts';
 import type { Outcome, Run } from './types.ts';
 import { type CommandSettings, isHumanWaitStep, isMoveKind, isRunDone, type Workflow } from './workflow.ts';
 
@@ -14,7 +14,7 @@ export const verbTable = {
   answer: {
     input: Schema.Struct({
       text: Schema.String,
-      under: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w-]+$/))),
+      under: Schema.optionalKey(CommentId),
     }),
   },
   stop: {

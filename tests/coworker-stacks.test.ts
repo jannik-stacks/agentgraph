@@ -39,6 +39,15 @@ const land = (where: ReturnType<typeof world>, head: string, squash: (clone: str
   return git(clone, 'rev-parse', 'HEAD');
 };
 
+const child = (content = 'bye\n', file = 'bye.txt') => [
+  start('a'),
+  wrote(file, content),
+  reply(
+    { kind: 'push', branch: 'agentgraph/9', message: 'Add bye' },
+    { kind: 'pull_request', branch: 'agentgraph/9', base: 'main', title: 'Add bye', body: 'Stacks on #7. Closes #9' }
+  ),
+];
+
 describe('stacks', () => {
   const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });
   const issue = small.workflows.issue!;
@@ -57,14 +66,6 @@ describe('stacks', () => {
   };
   const flow = merging.workflows.issue;
   const run9 = () => begin(flow, { id: 'run-9', issue: 9, started: '2026-10-16T00:00:01.000Z' });
-  const child = (content = 'bye\n', file = 'bye.txt') => [
-    start('a'),
-    wrote(file, content),
-    reply(
-      { kind: 'push', branch: 'agentgraph/9', message: 'Add bye' },
-      { kind: 'pull_request', branch: 'agentgraph/9', base: 'main', title: 'Add bye', body: 'Stacks on #7. Closes #9' }
-    ),
-  ];
 
   const parent = (where: ReturnType<typeof world>) => {
     const clone = join(where.root, 'clone');
