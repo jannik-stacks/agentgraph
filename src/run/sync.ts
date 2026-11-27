@@ -1,6 +1,6 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { formatEventLine, formatParagraphs } from '../context.ts';
-import { Tracker, currentRunLinkRef, findBranchPull } from '../tracker.ts';
+import { Tracker, currentRunLinkRef } from '../tracker.ts';
 import type { Event, VerbCall } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
@@ -517,30 +517,12 @@ const startFeedbackRuns = (s: SyncState) =>
     }
   });
 
-const followMovedBases = ({ graph, runs, current, issues, tracker, traceAsk }: SyncState) =>
+const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState) =>
   Effect.gen(function* () {
     for (const r of runs.map(current).filter(r => !isRunDone(r))) {
       const w = graph.workflows[r.workflow];
-      const base = r.stackBase;
-      if (!base || !w) continue;
-      yield* Effect.gen(function* () {
-        const on = issues.find(t => t.number === base.pull) ?? (yield* tracker.issue(base.pull));
-        const merged = on.state === 'merged';
-        if (!on.pull || (on.state !== 'open' && !merged)) return;
-        const sandbox = yield* Sandbox;
-        const to = merged
-          ? {
-              branch: on.pull.base,
-              sha: yield* sandbox.readHead(on.pull.base),
-              pull: findBranchPull(issues, on.pull.base)?.number,
-            }
-          : { branch: base.branch, sha: on.pull.head, pull: base.pull };
-        const branch = formatRunBranch(w, r, issues);
-        const tip =
-          findBranchPull(issues, branch)?.pull.head ??
-          (branch && (yield* sandbox.readHead(branch).pipe(Effect.orElseSucceed(() => undefined))));
-        yield* runFollow(w, r, to, tip, makeRunGraph(graph, r));
-      }).pipe(
+      if (!w) continue;
+      yield* runFollow(w, r, issues, makeRunGraph(graph, r)).pipe(
         Effect.catch(e =>
           Effect.gen(function* () {
             yield* Effect.logError(`follow run ${r.id}`, e);

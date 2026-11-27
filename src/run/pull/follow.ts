@@ -4,7 +4,7 @@ import { readGit, gitIdentity, writeCheckoutTree, hostGit, mergeTreeOnto } from 
 import { type Workflow, isRunDone, isHumanWaitStep, formatFailedTryFeedback, removeThreads } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { Tracker } from '../../tracker.ts';
+import { Tracker, findBranchPull } from '../../tracker.ts';
 import type { Issue, Applied } from '../../event.ts';
 import type { Proposal } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed, formatParagraphs } from '../../context.ts';
@@ -53,27 +53,38 @@ export const moveSavedWork = (made: Checkout, own: string, run: Run) =>
     };
   });
 
-export const runFollow = (
-  w: Workflow,
-  given: Run,
-  to: Pick<NonNullable<Run['stackBase']>, 'branch' | 'sha'> & { pull: number | undefined },
-  tip: string | undefined,
-  graph: Graph
-) =>
+export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const tracker = yield* Tracker;
+    const sandbox = yield* Sandbox;
+    const stacked = given.stackBase;
+    if (!stacked) return;
+    const on = issues.find(t => t.number === stacked.pull) ?? (yield* tracker.issue(stacked.pull));
+    const merged = on.state === 'merged';
+    if (!on.pull || (on.state !== 'open' && !merged)) return;
+    const to = merged
+      ? {
+          branch: on.pull.base,
+          sha: yield* sandbox.readHead(on.pull.base),
+          pull: findBranchPull(issues, on.pull.base)?.number,
+        }
+      : { branch: stacked.branch, sha: on.pull.head, pull: stacked.pull };
+    const named = formatRunBranch(w, given, issues);
+    const tipSha =
+      findBranchPull(issues, named)?.pull.head ??
+      (named && (yield* sandbox.readHead(named).pipe(Effect.orElseSucceed(() => undefined)))) ??
+      '';
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;
     const run = (yield* store.get(given.id)) ?? given;
     const base = run.stackBase;
     if (isRunDone(run) || !base) return;
-    const tipSha = tip ?? '';
     const landed = to.branch !== base.branch;
     const stuck = `#${base.pull} moved and`;
     const unprompted = base.from !== undefined && run.status === 'waiting' && !run.reason?.includes(stuck);
     if (!landed && !unprompted && base.sha === to.sha && (base.tip ?? '') === tipSha) return;
     const branch = formatRunBranch(w, run, [yield* tracker.issue(run.issue)])!;
-    const work = yield* Effect.flatMap(Sandbox, s => s.checkout(to.branch, branch));
+    const work = yield* sandbox.checkout(to.branch, branch);
     const last = base.from ?? base.sha;
     const fork = (a: string, b: string) => readGit(work.git, ['merge-base', a, b]);
     const common = work.head && (yield* fork(work.head, to.sha));
