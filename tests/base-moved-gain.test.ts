@@ -4,8 +4,7 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
-import { compileWorkflow } from '../src/workflow.ts';
-import { reply, result, start, wrote } from './fixtures.ts';
+import { compileWorkflowText, reply, result, start, wrote } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 import { graph, judged, services, say, comment } from './world.ts';
 import { parked, merging, behind } from './base-moved-fixtures.ts';
@@ -142,9 +141,9 @@ describe('what the base gained', () => {
   it('refuses conflict and each values the engine cannot honor', () => {
     const names = { agents: ['a'], skills: [], checks: [] };
     const text = '---\non: dispatch\nsteps:\n  work: { agent: a, each: merged }\n  merge: { wait: human }\n---\n';
-    expect(compileWorkflow('w.md', text, names).problems[0]?.message).toMatch(/each/);
+    expect(compileWorkflowText('w.md', text, names).problems[0]?.message).toMatch(/each/);
     expect(
-      compileWorkflow('w.md', '---\non: dispatch\nsteps:\n  merge: { wait: human, conflict: back }\n---\n', names)
+      compileWorkflowText('w.md', '---\non: dispatch\nsteps:\n  merge: { wait: human, conflict: back }\n---\n', names)
         .problems[0]?.message
     ).toMatch(/back needs back/);
   });

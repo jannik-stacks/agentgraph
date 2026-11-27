@@ -1,5 +1,4 @@
-import { basename } from 'node:path';
-import { Schema, SchemaIssue } from 'effect';
+import { Schema } from 'effect';
 import { parse } from 'yaml';
 import { PositiveInt, Move, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
@@ -93,7 +92,7 @@ const StepFile = Schema.Struct({
   limits: Schema.optionalKey(CommandLimits),
 });
 
-const WorkflowFrontmatter = Schema.Struct({
+export const WorkflowFrontmatter = Schema.Struct({
   on: Schema.Union([EventName, On]),
   branch: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.String),
@@ -103,45 +102,22 @@ const WorkflowFrontmatter = Schema.Struct({
   checks: Schema.optionalKey(Names),
 });
 
-const decode = Schema.decodeUnknownResult(WorkflowFrontmatter, { onExcessProperty: 'error', errors: 'all' });
-
 export const splitFrontmatter = (text: string): { data: unknown; body: string } => {
   const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(text);
   return m ? { data: parse(m[1] ?? '') ?? {}, body: (m[2] ?? '').trim() } : { data: {}, body: text.trim() };
 };
 
-const formatLeaf: SchemaIssue.LeafHook = issue =>
-  issue._tag === 'UnexpectedKey' && issue.ast._tag === 'Objects'
-    ? `is unexpected, expected: ${issue.ast.propertySignatures.map(p => `"${String(p.name)}"`).join(' | ')}`
-    : SchemaIssue.defaultLeafHook(issue);
-
-export const formatIssues = (issue: SchemaIssue.Issue) => {
-  const known = new Set<string>();
-  return SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: formatLeaf })(issue)
-    .issues.map(({ path, message }) => ({ key: path?.join('.') || 'frontmatter', message }))
-    .filter(({ key }) => !known.has(key) && known.add(key));
-};
-
 export function compileWorkflow(
-  path: string,
-  text: string,
-  names: Record<'agents' | 'skills' | 'checks', string[]> & { judged?: string[]; warned?: string[] }
-): { workflow?: Workflow; problems: Problem[] } {
-  const problems: Problem[] = [];
-  const say = (key: string, message: string) => problems.push({ path, message: `${key}: ${message}` });
-  let file: { data: unknown; body: string };
-  try {
-    file = splitFrontmatter(text);
-  } catch (e) {
-    return { problems: [{ path, message: `frontmatter: ${(e as Error).message}` }] };
-  }
-  const decoded = decode(file.data);
-  if (decoded._tag === 'Failure') {
-    for (const { key, message } of formatIssues(decoded.failure.issue)) say(key, message);
-    return { problems };
-  }
-  const front = decoded.success;
-  const name = basename(path, '.md');
+  front: typeof WorkflowFrontmatter.Type,
+  name: string,
+  names: Record<'agents' | 'skills' | 'checks', string[]> & { judged?: string[]; warned?: string[] },
+  report: (message: string) => void
+): Omit<Workflow, 'name' | 'path' | 'body'> | undefined {
+  let failed = false;
+  const say = (key: string, message: string) => {
+    failed = true;
+    report(`${key}: ${message}`);
+  };
   const trigger = typeof front.on === 'string' ? undefined : front.on.issues;
   if (trigger?.project !== undefined && trigger.column === undefined) say('on.issues.project', 'project needs column');
 
@@ -215,13 +191,10 @@ export function compileWorkflow(
       ...(s.conflict !== undefined && { conflict: s.conflict }),
     };
   });
-  if (problems.length > 0) return { problems };
+  if (failed) return undefined;
 
   const on = typeof front.on === 'string' ? { [front.on]: {} } : front.on;
-  const workflow: Workflow = {
-    name,
-    path,
-    body: file.body,
+  return {
     on: Object.fromEntries(Object.entries(on).map(([event, trigger]) => [event, trigger ?? {}])),
     ...(front.branch !== undefined && { branch: front.branch }),
     ...(front.base !== undefined && { base: front.base }),
@@ -229,7 +202,6 @@ export function compileWorkflow(
     steps,
     checks: front.checks ?? [],
   };
-  return { workflow, problems };
 }
 
 export const isHumanWaitStep = (step: Step) => 'wait' in step.does;

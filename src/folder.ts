@@ -2,7 +2,7 @@ import { getSha } from './hash.ts';
 import { readOrUndefined } from './read.ts';
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
-import { Data, Effect, Result, Schema } from 'effect';
+import { Data, Effect, Result, Schema, SchemaIssue } from 'effect';
 import { parse } from 'yaml';
 import { PositiveInt, issueStatuses, labelPrefix, limitLabels, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
@@ -13,8 +13,8 @@ import {
   CommandSettings,
   compileWorkflow,
   findTrustedLabel,
-  formatIssues,
   splitFrontmatter,
+  WorkflowFrontmatter,
   type Doc,
   type Problem,
   type Workflow,
@@ -123,6 +123,18 @@ export const retiredIn = (text: string, say: (message: string) => void) => {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+const formatLeaf: SchemaIssue.LeafHook = issue =>
+  issue._tag === 'UnexpectedKey' && issue.ast._tag === 'Objects'
+    ? `is unexpected, expected: ${issue.ast.propertySignatures.map(p => `"${String(p.name)}"`).join(' | ')}`
+    : SchemaIssue.defaultLeafHook(issue);
+
+const formatIssues = (issue: SchemaIssue.Issue) => {
+  const known = new Set<string>();
+  return SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: formatLeaf })(issue)
+    .issues.map(({ path, message }) => ({ key: path?.join('.') || 'frontmatter', message }))
+    .filter(({ key }) => !known.has(key) && known.add(key));
+};
+
 const decode = <S extends Schema.ConstraintDecoder<unknown>>(
   schema: S,
   data: unknown,
@@ -154,6 +166,34 @@ const markdown = async (dir: string, sub: string): Promise<File[]> => {
 
 const getDocName = (path: string) => (path.endsWith('/SKILL.md') ? basename(path.slice(0, -9)) : basename(path, '.md'));
 
+const readDocs = <T>(
+  files: File[],
+  problems: Problem[],
+  read: (data: unknown, say: (m: string) => void, name: string) => T | undefined
+) => {
+  const out: Record<string, Doc<T>> = {};
+  for (const file of files) {
+    const say = (message: string) => problems.push({ path: file.path, message });
+    const name = getDocName(file.path);
+    let parsed: ReturnType<typeof splitFrontmatter> | undefined;
+    try {
+      parsed = splitFrontmatter(file.text);
+    } catch (e) {
+      say(`frontmatter: ${(e as Error).message}`);
+    }
+    const value = parsed && read(parsed.data, say, name);
+    if (name in out) say(`${name} is defined twice`);
+    if (value !== undefined) out[name] = { ...value, name, path: file.path, body: parsed!.body };
+  }
+  return out;
+};
+
+export const compileWorkflows = (files: File[], problems: Problem[], names: Parameters<typeof compileWorkflow>[2]) =>
+  readDocs(files, problems, (data, say, name) => {
+    const front = decode(WorkflowFrontmatter, data, say);
+    return front && compileWorkflow(front, name, names, say);
+  });
+
 const compile = (
   settingsText: string | undefined,
   groups: Record<'agents' | 'skills' | 'checks' | 'workflows', File[]>,
@@ -162,30 +202,8 @@ const compile = (
 ) => {
   const problems: Problem[] = [];
   const sayer = (path: string) => (message: string) => problems.push({ path, message });
-  const front = (file: File) => {
-    try {
-      return splitFrontmatter(file.text);
-    } catch (e) {
-      sayer(file.path)(`frontmatter: ${(e as Error).message}`);
-      return undefined;
-    }
-  };
-
   const settings = parseGraphSettings(settingsText, sayer('settings.yaml'));
-
-  const docs = <T>(files: File[], read: (data: unknown, say: (m: string) => void) => T | undefined) => {
-    const out: Record<string, Doc<T>> = {};
-    for (const file of files) {
-      const parsed = front(file);
-      const value = parsed && read(parsed.data, sayer(file.path));
-      const name = getDocName(file.path);
-      if (name in out) sayer(file.path)(`${name} is defined twice`);
-      if (value !== undefined) out[name] = { ...value, name, path: file.path, body: parsed!.body };
-    }
-    return out;
-  };
-
-  const agents = docs(groups.agents, (data, say) => {
+  const agents = readDocs(groups.agents, problems, (data, say) => {
     const decoded = decode(Agent, data, say);
     const agent = decoded && { ...decoded, harness: forced || decoded.harness || (harnesses[0]?.name ?? '') };
     const harness = agent && harnesses.find(h => h.name === agent.harness);
@@ -193,7 +211,7 @@ const compile = (
       say(`harness: ${agent.harness} is not in the config, which has ${harnesses.map(h => h.name).join(', ')}`);
     return agent;
   });
-  const skills = docs(groups.skills, (data, say) => {
+  const skills = readDocs(groups.skills, problems, (data, say) => {
     const { description, uses } = isRecord(data) ? data : {};
     return decode(
       SkillFile,
@@ -206,7 +224,7 @@ const compile = (
   const used = new Set(Object.values(skills).flatMap(s => s.uses ?? []));
   for (const skill of Object.values(skills))
     for (const name of skill.uses ?? []) if (!(name in skills)) sayer(skill.path)(`uses: unknown skill ${name}`);
-  const checks = docs(groups.checks, (data, say): Check | undefined => {
+  const checks = readDocs(groups.checks, problems, (data, say): Check | undefined => {
     const check = decode(Check, data, say);
     if (!check) return;
     if (check.run === undefined && check.agent === undefined) say('name run, agent or both');
@@ -229,12 +247,7 @@ const compile = (
     judged: Object.values(checks).flatMap(c => (c.agent === undefined ? [] : [c.name])),
     warned: Object.values(checks).flatMap(c => (c.mode === 'warn' || c.mode === 'info' ? [c.name] : [])),
   };
-  const workflows: Record<string, Workflow> = {};
-  for (const file of groups.workflows) {
-    const loaded = compileWorkflow(file.path, file.text, names);
-    problems.push(...loaded.problems);
-    if (loaded.workflow) workflows[loaded.workflow.name] = loaded.workflow;
-  }
+  const workflows: Record<string, Workflow> = compileWorkflows(groups.workflows, problems, names);
   for (const w of Object.values(workflows))
     for (const step of w.steps) {
       if ('agent' in step.does && step.does.skill) used.add(step.does.skill);

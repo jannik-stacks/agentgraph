@@ -4,9 +4,9 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, wr
 import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
 import settings from '../agentgraph.config.ts';
-import type { Graph } from '../src/folder.ts';
+import { compileWorkflows, type Graph } from '../src/folder.ts';
 import type { Result } from '../src/result.ts';
-import { compileWorkflow, type Problem, type Workflow } from '../src/workflow.ts';
+import type { Problem } from '../src/workflow.ts';
 import { commit, git, tmp } from './kit.ts';
 import { type Check, type SessionEvent } from '../src/types.ts';
 
@@ -60,15 +60,19 @@ export const fixture = (graph: string) => {
   const checks = Object.fromEntries(
     Object.entries(file.checks).map(([name, check]) => [name, typeof check === 'string' ? { mode: check } : check])
   );
-  const workflows: Record<string, Workflow> = {};
   const problems: Problem[] = [];
-  for (const name of readdirSync(join(dir, 'workflows'))) {
-    const path = join(dir, 'workflows', name);
-    const loaded = compileWorkflow(path, readFileSync(path, 'utf8'), names);
-    problems.push(...loaded.problems);
-    if (loaded.workflow) workflows[loaded.workflow.name] = loaded.workflow;
-  }
+  const files = readdirSync(join(dir, 'workflows')).map(name => join(dir, 'workflows', name));
+  const workflows = compileWorkflows(
+    files.map(path => ({ path, text: readFileSync(path, 'utf8') })),
+    problems,
+    names
+  );
   return { names, checks, workflows, problems };
+};
+
+export const compileWorkflowText = (path: string, text: string, names: Parameters<typeof compileWorkflows>[2]) => {
+  const problems: Problem[] = [];
+  return { workflow: Object.values(compileWorkflows([{ path, text }], problems, names))[0], problems };
 };
 
 const kinds = ['comment', 'label', 'push', 'pull_request', 'merge', 'issue', 'ask', 'back'] as const;

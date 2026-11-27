@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { compileWorkflow } from '../src/workflow.ts';
-import { fixture, graphs } from './fixtures.ts';
+import { compileWorkflowText, fixture, graphs } from './fixtures.ts';
 
 const names = { agents: ['implementor', 'reviewer'], skills: ['implement'], checks: ['types', 'tests'] };
 const file = (front: string, body = 'The prose.') => `---\n${front}\n---\n${body}\n`;
 const messages = (text: string, n = names) =>
-  compileWorkflow('workflows/issue.md', text, n).problems.map(p => p.message);
+  compileWorkflowText('workflows/issue.md', text, n).problems.map(p => p.message);
 
 describe('compileWorkflow', () => {
   it.each(graphs)('loads every workflow of the %s fixture without problems', graph => {
@@ -15,7 +14,7 @@ describe('compileWorkflow', () => {
   });
 
   it('fills the defaults of a workflow and its steps', () => {
-    const { workflow, problems } = compileWorkflow(
+    const { workflow, problems } = compileWorkflowText(
       'workflows/issue.md',
       file(
         [
@@ -55,7 +54,7 @@ describe('compileWorkflow', () => {
 
   it('reads what a live run hears beside what starts it, and rejects an unknown outcome', () => {
     const steps = 'steps:\n  implement: { agent: implementor }';
-    const { workflow } = compileWorkflow(
+    const { workflow } = compileWorkflowText(
       'workflows/issue.md',
       file(`on: { issues: { label: ready }, comment: answer, changes_requested: answer, merged: none }\n${steps}`),
       names
@@ -70,7 +69,7 @@ describe('compileWorkflow', () => {
   });
 
   it.each([true, false])('reads carry: %s on a step', carry => {
-    const { workflow, problems } = compileWorkflow(
+    const { workflow, problems } = compileWorkflowText(
       'workflows/issue.md',
       file(`on: issues\nsteps:\n  implement: { agent: implementor, carry: ${carry} }`),
       names
@@ -83,7 +82,7 @@ describe('compileWorkflow', () => {
     ['feedback:', {}],
     ['feedback: { restarts: true }', { restarts: true }],
   ])('reads on: { %s }', (feedback, trigger) => {
-    const { workflow, problems } = compileWorkflow('workflows/retro.md', file(`on:\n  ${feedback}`), {
+    const { workflow, problems } = compileWorkflowText('workflows/retro.md', file(`on:\n  ${feedback}`), {
       ...names,
       agents: ['helper'],
     });
@@ -105,7 +104,7 @@ describe('compileWorkflow', () => {
   });
 
   it('keeps the returns a script step lists', () => {
-    const { workflow } = compileWorkflow(
+    const { workflow } = compileWorkflowText(
       'workflows/issue.md',
       file('on: issues\nsteps:\n  gate: { run: node gate.mjs, returns: [comment, label] }'),
       names
@@ -127,7 +126,7 @@ describe('compileWorkflow', () => {
   });
 
   it('takes the only agent when a workflow without steps names none', () => {
-    const { workflow } = compileWorkflow('workflows/ask.md', file('on: issues'), { ...names, agents: ['helper'] });
+    const { workflow } = compileWorkflowText('workflows/ask.md', file('on: issues'), { ...names, agents: ['helper'] });
     expect(workflow!.steps[0]!.does).toEqual({ agent: 'helper' });
   });
 
@@ -167,7 +166,7 @@ describe('compileWorkflow', () => {
   });
 
   it('reads traces only on a run step', () => {
-    const run = compileWorkflow(
+    const run = compileWorkflowText(
       'workflows/issue.md',
       file('on: issues\nsteps:\n  a: { run: make, reads: traces }'),
       names
