@@ -198,7 +198,7 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
     const path = getRecordPath(dir, id, 'run');
     return io(path, () => readFile(path, 'utf8').then(text => parseJson(RunRecord, text, path), readOrUndefined));
   };
-  const listRecords = (filter: Partial<Pick<Run, 'workflow' | 'issue' | 'status'>> = {}) =>
+  const listRecords = (filter: Parameters<InstanceHost['store']['list']>[0] = {}) =>
     io(dir, async () => readDirOrEmpty(dir)).pipe(
       Effect.flatMap(ids =>
         Effect.forEach(
