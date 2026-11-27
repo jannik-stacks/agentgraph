@@ -46,10 +46,10 @@ export type PluginContext<S = undefined> = {
 
 export type PluginHost = { data: string; env: Readonly<Record<string, string | undefined>> };
 
-export const makePluginFiles = (root: string): PluginFiles => ({
-  read: path => readFileUnder(root, path),
-  write: (path, text) => writeFileUnder(root, path, text),
-});
+export const makePluginFiles = (data: string, name: string): PluginFiles => {
+  const root = join(data, 'plugins', name);
+  return { read: path => readFileUnder(root, path), write: (path, text) => writeFileUnder(root, path, text) };
+};
 
 export const readPluginEnv = (names: readonly string[]) =>
   Config.all(
@@ -457,7 +457,7 @@ export const readPlugins = async (
           : Object.fromEntries(
               env.flatMap(variable => (h.env[variable] ? [[variable, Redacted.make(h.env[variable])]] : []))
             ),
-      files: makePluginFiles(join(h.data, 'plugins', name)),
+      files: makePluginFiles(h.data, name),
       log: message => console.error(`${name}: ${message}`),
     });
     if (tracker) trackers[name] = h => tracker({ ...h, ...context(h) });

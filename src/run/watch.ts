@@ -1,5 +1,4 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { join } from 'node:path';
 import { Effect } from 'effect';
 import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
 import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
@@ -42,7 +41,7 @@ export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
         .filter(i => i.plugin === plugin)
         .map(({ plugin: _, watch: _w, lap: _l, sweep: _s, data, ...i }) => ({
           ...i,
-          files: makePluginFiles(join(data, 'plugins', plugin)),
+          files: makePluginFiles(data, plugin),
         })),
     deliver: deliver(plugin),
   });
