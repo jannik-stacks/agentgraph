@@ -48,7 +48,7 @@ import { writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
 import { formatSettled, makeRunId, queueVerbCall, startRun } from './start.ts';
 import { runAside } from './attempt.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
-import { findHold, formatRunBranch } from './pull/branch.ts';
+import { findHold, findRunPull, formatRunBranch } from './pull/branch.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, SessionStop, type StoreError, type Trace, TrackerError } from '../types.ts';
 
@@ -145,7 +145,7 @@ const readSync = (
           r.issue !== m.issue &&
           graph.workflows[r.workflow] &&
           !isRetro(graph, r) &&
-          findBranchPull(pulls, formatRunBranch(graph.workflows[r.workflow], r, pulls))?.number === m.issue
+          findRunPull(graph.workflows[r.workflow], r, pulls)?.number === m.issue
       );
       return r ? moveTo(m, r.issue) : m;
     };
@@ -253,7 +253,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             replyTo: s.findReplyThreads([m, ...took.filter(a => a !== m)]),
           });
           const step = w.steps.find(s => s.name === run.step);
-          const pr = findBranchPull(issues, formatRunBranch(w, run, issues));
+          const pr = findRunPull(w, run, issues);
           const aside: { run: Run; outcome?: Outcome; again?: boolean } | undefined =
             outcome.kind !== 'answer' || !step || !isHumanWaitStep(step)
               ? undefined
@@ -562,7 +562,7 @@ const catchUpWaitingRuns = (s: SyncState) =>
           if ((r.status !== 'waiting' && r.status !== 'done') || r.onto || isParked(r) || !newest(r)) return;
           if (r.waiting && 'why' in r.waiting) return;
           const w = graph.workflows[r.workflow];
-          const pull = w && findBranchPull(issues, formatRunBranch(w, r, issues))?.pull;
+          const pull = w && findRunPull(w, r, issues)?.pull;
           if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c))) return;
           const sandbox = yield* Sandbox;
           const base = yield* sandbox.readHead(pull.base);

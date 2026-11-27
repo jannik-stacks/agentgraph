@@ -19,10 +19,10 @@ import {
   pickVerbTarget,
 } from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
-import { Tracker, findBranchPull } from '../tracker.ts';
+import { Tracker } from '../tracker.ts';
 import { Store } from '../store.ts';
 import { getRunSpend } from '../trace.ts';
-import { formatRunBranch, readWorkedPull } from './pull/branch.ts';
+import { findRunPull, readWorkedPull } from './pull/branch.ts';
 import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
 export const isInScope = (graph: Graph, issue?: Issue) =>
@@ -62,7 +62,7 @@ export const readIssueWithPull = (
           (w.on.feedback ? yield* readWorkedPull(graph, issue) : undefined))
         : yield* Effect.map(
             tracker.issues(isRunDone(run) ? {} : { state: 'open' }),
-            issues => findBranchPull(issues, formatRunBranch(w, run, issues))?.number
+            issues => findRunPull(w, run, issues)?.number
           );
     const typed = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), 'cli');
     const review = pull !== undefined ? yield* tracker.issue(pull) : undefined;

@@ -16,6 +16,12 @@ export const formatRunBranch = (
     ? undefined
     : formatTemplate(w.branch, issues.find(t => t.number === run.issue) ?? { number: run.issue }));
 
+export const findRunPull = (
+  w: Pick<Workflow, 'branch'> | undefined,
+  run: Pick<Run, 'issue' | 'checkout'>,
+  issues: Issue[]
+) => findBranchPull(issues, formatRunBranch(w, run, issues));
+
 export const readNewestBranch = <B extends string | undefined>(
   issue: number,
   keep: (r: Run) => boolean,
@@ -50,7 +56,7 @@ export const readWorkedPull = (graph: Graph, issue: Issue) => {
 
 export const findStackBase = (w: Workflow, stacksOn: number, open: Issue[]): Run['stackBase'] => {
   const on = open.find(t => t.number === stacksOn);
-  const pull = on?.pull ? on : findBranchPull(open, formatRunBranch(w, { issue: stacksOn }, open));
+  const pull = on?.pull ? on : findRunPull(w, { issue: stacksOn }, open);
   return pull?.pull && { pull: pull.number, branch: pull.pull.branch, sha: pull.pull.head };
 };
 
@@ -62,7 +68,7 @@ export const findHold = (graph: Graph, r: Run, open: Issue[]) =>
     const closes = (t.dependsOn ?? []).filter(n => open.some(o => o.number === n)).map(n => `#${n}`);
     const on = graph.stacks && !r.checkout ? t.stacksOn : undefined;
     const parent = open.find(o => o.number === on);
-    const waits = parent && !parent.pull && !findBranchPull(open, formatRunBranch(w, { issue: on! }, open));
+    const waits = parent && !parent.pull && !findRunPull(w, { issue: on! }, open);
     const dropped = on !== undefined && !parent && !(yield* isWorkLanded(w, on));
     const until = [
       closes.length && `${closes.join(', ')} ${closes.length > 1 ? 'close' : 'closes'}`,

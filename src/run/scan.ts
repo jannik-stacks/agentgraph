@@ -1,6 +1,6 @@
 import { Cache, Duration, Effect, Option, Semaphore, Stream } from 'effect';
 import { readInbox, writeInboxAcks } from './inbox.ts';
-import { Tracker, findBranchPull, isAgentBranch } from '../tracker.ts';
+import { Tracker, isAgentBranch } from '../tracker.ts';
 import type { Event, Issue } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
@@ -8,7 +8,7 @@ import { Store } from '../store.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
-import { formatRunBranch } from './pull/branch.ts';
+import { findRunPull } from './pull/branch.ts';
 import { isInScope, findTriggerColumns, findSettledRuns, makeColumnTrust, pickNewest } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
@@ -178,7 +178,7 @@ export const scanInbox = (
           { concurrency: graph.limits.parallel }
         );
         for (const r of all) {
-          const pull = findBranchPull(fetched, formatRunBranch(graph.workflows[r.workflow], r, fetched))?.number;
+          const pull = findRunPull(graph.workflows[r.workflow], r, fetched)?.number;
           if (pull === undefined || !issues.has(pull)) continue;
           owners.set(pull, [...(owners.get(pull) ?? []), r.issue]);
           issues.add(r.issue);

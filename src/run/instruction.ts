@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
-import { Tracker, findBranchPull } from '../tracker.ts';
+import { Tracker } from '../tracker.ts';
 import { type Graph } from '../folder.ts';
 import type { VerbCall } from '../event.ts';
 import { Store } from '../store.ts';
@@ -14,7 +14,7 @@ import { findUndispatchable, pickCallRun, queueVerbCall, startProposedRun } from
 import { formatCause, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
-import { formatRunBranch } from './pull/branch.ts';
+import { findRunPull } from './pull/branch.ts';
 import { parseRunMeta, syncIssue } from './sync.ts';
 
 export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
@@ -42,7 +42,7 @@ const findPullOwner = (graph: Graph, issue: number) =>
     const open = yield* Effect.flatMap(Tracker, t => t.issues({ state: 'open' }));
     const owner = runs.find(r => {
       const w = graph.workflows[r.workflow];
-      return w && findBranchPull(open, formatRunBranch(w, r, open))?.number === issue;
+      return w && findRunPull(w, r, open)?.number === issue;
     });
     return owner?.issue ?? issue;
   });
