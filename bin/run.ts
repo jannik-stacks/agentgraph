@@ -939,8 +939,10 @@ async function serveLocked(
         unserve = await watching?.serve({
           name: basename(i.dir),
           repo: current.repo,
-          plugin: setup.plugin ?? '',
-          ...(setup.watch && { watch: setup.watch }),
+          watches: setup.watches ?? {},
+          get graph() {
+            return loaded!;
+          },
           data: i.data,
           get every() {
             return current.every;

@@ -185,17 +185,18 @@ export const pickTracker = async (name: string, config: string) => {
   if (!name) return { problem: 'name a tracker with AGENTGRAPH_TRACKER or set the App env' };
   const registry = await readConfiguredPlugins(config);
   const trackers = registry.trackers as Record<string, (host: PluginHost & TrackerHost) => TrackerSetup>;
-  const watch = (plugin: string) => (Object.hasOwn(registry.watches, plugin) ? registry.watches[plugin] : undefined);
-  if (Object.hasOwn(trackers, name)) return { plugin: name, tracker: trackers[name]!, watch: watch(name) };
+  const watches = (tracker: string) =>
+    Object.entries(registry.watches).filter(([plugin]) => plugin === tracker || !Object.hasOwn(trackers, plugin));
+  if (Object.hasOwn(trackers, name)) return { plugin: name, tracker: trackers[name]!, watches: watches(name) };
   const dir = resolve(name);
   if (!existsSync(dir))
     return { problem: `no tracker plugin ${name} and no folder ${dir}; trackers: ${Object.keys(trackers).join(', ')}` };
-  return { plugin: 'folder', tracker: trackers.folder!, watch: watch('folder'), dir };
+  return { plugin: 'folder', tracker: trackers.folder!, watches: watches('folder'), dir };
 };
 
 export const makeTrackerSetup = async (
   s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'config' | 'tracker' | 'trackerDir'>
-): Promise<TrackerSetup & Partial<Pick<ServedInstance, 'plugin' | 'watch' | 'dir'>>> => {
+): Promise<TrackerSetup & Partial<Pick<ServedInstance, 'watches' | 'dir'>>> => {
   const picked = await pickTracker(s.tracker, s.config);
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = picked.dir ?? s.trackerDir;
@@ -205,11 +206,9 @@ export const makeTrackerSetup = async (
     throw new Error(
       `tracker ${s.tracker} keeps its issues outside ${s.trackerDir}; an instance tracker wraps the folder it is given`
     );
-  const { watch } = picked;
   return {
     ...setup,
-    plugin: picked.plugin,
-    ...(watch && { watch: more => watch({ ...host, ...more }) }),
+    watches: Object.fromEntries(picked.watches.map(([plugin, watch]) => [plugin, more => watch({ ...host, ...more })])),
     ...(dir && { dir }),
   };
 };

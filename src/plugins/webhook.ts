@@ -57,7 +57,7 @@ export const startGithubWebhook = async (
         if (Result.isFailure(payload)) throw new Error('the signed body is not a GitHub delivery');
         const { sender, repository } = payload.success;
         const repo = repository?.full_name.toLowerCase();
-        const mine = readInstances().filter(i => i.repo.toLowerCase() === repo);
+        const mine = (await readInstances()).filter(i => i.repo.toLowerCase() === repo);
         if (mine.length && sender?.login !== `${await readAppLogin()}[bot]`) mine.forEach(i => poke(i.name));
         answer(res, 202);
       } catch (e) {

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Result, Schema } from 'effect';
 import type { Event, EventCall, Move, VerbCall } from './event.ts';
 import type { Syntax, Trigger } from './plugin.ts';
@@ -79,13 +80,17 @@ export const formatRefusal = (graph: Parameters<typeof findSyntax>[0], m: Event,
 
 export const findTriggerCalls = (
   graph: { registry: { triggers: Record<string, Pick<Trigger, 'match'> & { plugin: string }> } },
-  w: Pick<Workflow, 'on'>,
+  w: Pick<Workflow, 'on' | 'name'>,
   m: Event
 ) =>
   Object.entries(w.on).flatMap(([key, settings]) => {
     const trigger = graph.registry.triggers[key];
     try {
-      const call = trigger?.match?.(m, settings);
+      const call = m.trigger
+        ? isDeepStrictEqual(m.trigger, { plugin: trigger?.plugin, workflow: w.name, key })
+          ? { verb: 'start', input: {} }
+          : undefined
+        : trigger?.match?.(m, settings);
       return trigger && call
         ? [
             {

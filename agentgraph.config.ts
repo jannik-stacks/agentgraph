@@ -16,6 +16,7 @@ import {
   local,
   none,
   password,
+  schedule,
   token,
 } from './src/plugins/index.ts';
 
@@ -35,5 +36,6 @@ export default {
     eyes(),
     board(),
     limits(),
+    schedule(),
   ],
 } satisfies HarnessSettings;

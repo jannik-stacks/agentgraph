@@ -1,7 +1,6 @@
 {
   "name": "limits",
   "env": [],
-  "triggers": {},
   "tools": {},
   "hooks": ["session"],
   "key": {

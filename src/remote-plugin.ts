@@ -16,6 +16,7 @@ import { parseJson } from './read.ts';
 
 export const hookKinds = ['event', 'status', 'delivery', 'end', 'session'] as const;
 export const keyLocations = ['settings', 'workflow', 'step', 'agent', 'check'] as const;
+export const claimLocations = [...keyLocations, 'on'] as const;
 
 export const SchemaDocument = Schema.declare(
   (value): value is JsonSchema.Document<'draft-2020-12'> => isRecord(value) && value.dialect === 'draft-2020-12'
@@ -25,15 +26,15 @@ export const PluginManifest = Schema.Struct({
   name: Schema.String,
   env: Schema.Array(Schema.String),
   settings: Schema.optionalKey(SchemaDocument),
-  triggers: Schema.Record(Schema.String, SchemaDocument),
   tools: Schema.Record(
     Schema.String,
     Schema.Struct({ description: Schema.String, inputSchema: Schema.Record(Schema.String, Schema.Unknown) })
   ),
   hooks: Schema.Array(Schema.Literals(hookKinds)),
+  watch: Schema.optionalKey(Schema.Literal(true)),
   key: Schema.optionalKey(SchemaDocument),
   claims: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ at: Schema.Literals(keyLocations), key: Schema.String, schema: SchemaDocument }))
+    Schema.Array(Schema.Struct({ at: Schema.Literals(claimLocations), key: Schema.String, schema: SchemaDocument }))
   ),
   data: Schema.optionalKey(
     Schema.Struct({ schema: SchemaDocument, reads: Schema.optionalKey(Schema.Array(Schema.String)) })
@@ -65,6 +66,15 @@ const Ask = Schema.Union([
     key: Schema.String,
     step: Schema.optionalKey(Schema.String),
   }),
+  Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readInstances') }),
+  Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readEvents'), instance: Schema.String, since: Schema.String }),
+  Schema.Struct({
+    ask: Schema.Int,
+    op: Schema.Literal('deliver'),
+    instance: Schema.String,
+    events: Schema.Array(Schema.Unknown),
+    sweep: Schema.optionalKey(Schema.Literal(true)),
+  }),
 ]);
 type Ask = typeof Ask.Type;
 export type AskFields = { [K in Ask['op']]: Omit<Extract<Ask, { op: K }>, 'ask'> }[Ask['op']];
@@ -84,8 +94,12 @@ type CallContext = {
   readonly files: { readonly dir: string };
   readonly prices?: string | undefined;
   readonly repo: string;
-  readonly tracker: {
+  readonly tracker?: {
     searchIssues(query: string, options?: Extract<Ask, { op: 'searchIssues' }>['options']): Promise<unknown>;
+  };
+  readonly watching?: {
+    readInstances(): Promise<{ name: string; files: unknown; readEvents(since: string): Promise<unknown> }[]>;
+    deliver(delivery: Omit<Extract<Ask, { op: 'deliver' }>, 'ask' | 'op'>): Promise<unknown>;
   };
   write?(issue: number, proposal: Proposal): Promise<unknown>;
   readFile?(ref: string): Promise<{ bytes: Uint8Array; type: string }>;
@@ -184,7 +198,19 @@ const openService = (entry: ServedEntry, context: CallContext) => {
 };
 
 const answer = async (ask: Ask, context: CallContext, issues: Set<number>) => {
-  if (ask.op === 'searchIssues') return context.tracker.searchIssues(ask.query, ask.options);
+  if (ask.op === 'searchIssues') {
+    if (!context.tracker) throw new Error('searchIssues is open to tools and hooks only');
+    return context.tracker.searchIssues(ask.query, ask.options);
+  }
+  if (ask.op === 'readInstances' || ask.op === 'readEvents' || ask.op === 'deliver') {
+    if (!context.watching) throw new Error(`${ask.op} is open to watch only`);
+    if (ask.op === 'deliver') return context.watching.deliver(ask);
+    const instances = await context.watching.readInstances();
+    if (ask.op === 'readInstances') return instances.map(({ files: _, readEvents: _r, ...i }) => i);
+    const i = instances.find(i => i.name === ask.instance);
+    if (!i) throw new Error(`no instance ${ask.instance}`);
+    return i.readEvents(ask.since);
+  }
   if (ask.op === 'readFile') {
     if (!context.readFile) throw new Error('readFile is open to tools only');
     const file = await context.readFile(ask.ref);
@@ -245,9 +271,6 @@ export const makeService = (entry: ServedEntry) => {
   return {
     manifest,
     settingsSchema: manifest.settings && readSchema(manifest.settings),
-    triggers: Object.fromEntries(
-      Object.entries(manifest.triggers).map(([key, document]) => [key, { settingsSchema: readSchema(document) }])
-    ),
     data: manifest.data && { ...manifest.data, schema: readSchema(manifest.data.schema) },
     call: (
       path: string,

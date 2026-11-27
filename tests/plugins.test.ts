@@ -370,7 +370,7 @@ exports.cjsTool = require('ai').tool;
     const stop = await watches.watcher!({
       data,
       env: {},
-      readInstances: () => [],
+      readInstances: async () => [],
       deliver: async () => ({ added: 0, dropped: 0 }),
     });
     await stop();

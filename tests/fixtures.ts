@@ -65,7 +65,7 @@ export const graphs = ['agentgraph', 'clarinet', 'kit', 'graph', 'loop'];
 
 export const builtinTriggers: Graph['registry']['triggers'] = Object.fromEntries(
   settings.plugins.flatMap(p =>
-    Object.entries(p.triggers ?? {}).map(([key, trigger]) => [key, { ...trigger, plugin: p.name }])
+    Object.entries(('triggers' in p && p.triggers) || {}).map(([key, trigger]) => [key, { ...trigger, plugin: p.name }])
   )
 );
 
@@ -129,10 +129,7 @@ export const withLimits = async (graph: Graph, key: Record<string, number>, max:
   ...graph,
   registry: {
     ...graph.registry,
-    hooks: [
-      ...graph.registry.hooks.filter(h => h.plugin !== 'limits'),
-      ...(await readSharedHooks([limits({ max })])),
-    ],
+    hooks: [...graph.registry.hooks.filter(h => h.plugin !== 'limits'), ...(await readSharedHooks([limits({ max })]))],
   },
   keys: [{ at: 'settings', name: '', path: 'settings.yaml', blocks: { plugins: { limits: key } } }],
 });

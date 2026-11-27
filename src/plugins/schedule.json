@@ -1,0 +1,51 @@
+{
+  "name": "schedule",
+  "env": [],
+  "tools": {},
+  "hooks": [],
+  "watch": true,
+  "claims": [
+    {
+      "at": "on",
+      "key": "schedule",
+      "schema": {
+        "dialect": "draft-2020-12",
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "every": {
+                  "type": "string"
+                },
+                "issue": {
+                  "type": "integer",
+                  "maximum": 9007199254740991,
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": ["every", "issue"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "cron": {
+                  "type": "string"
+                },
+                "issue": {
+                  "type": "integer",
+                  "maximum": 9007199254740991,
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": ["cron", "issue"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "definitions": {}
+      }
+    }
+  ]
+}
