@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { ConfigProvider, Effect, identity, Layer, Stream, Struct } from 'effect';
 import { runInstruction, type Instruction } from './run/instruction.ts';
@@ -14,7 +13,7 @@ import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
 import type { Graph } from './folder.ts';
-import { builtins, makeProductionLayers, type makeTrackerSetup, passed, readSettings } from './services.ts';
+import { makeProductionLayers, type makeTrackerSetup, passed, readAllSettings } from './services.ts';
 import { Store } from './store.ts';
 import { LockHeldError } from './owner.ts';
 import { parseLabels, writeRunLabels } from './labels.ts';
@@ -37,7 +36,6 @@ const instanceSettings = [
   'AGENTGRAPH_TRUST',
   'AGENTGRAPH_DIR',
   'AGENTGRAPH_PROVIDER',
-  'AGENTGRAPH_PLUGINS',
 ];
 
 type Vars = Record<string, string | undefined>;
@@ -73,7 +71,6 @@ const readInstanceVars = (i: Partial<Instance>): Vars => ({
   AGENTGRAPH_TRACKER: i.trackerName,
   AGENTGRAPH_RUNNER: i.runner,
   AGENTGRAPH_DIR: i.graph,
-  AGENTGRAPH_PLUGINS: i.plugins && JSON.stringify(i.plugins),
 });
 
 export const readInstanceEnv = async (
@@ -82,9 +79,8 @@ export const readInstanceEnv = async (
   defaults: Record<string, string> = {},
   flags: Record<string, string> = {}
 ) => {
-  const file = instance?.dir && join(dirname(instance.dir), 'config.ts');
   const env = await readEngineEnv([
-    { ...(file && existsSync(file) && { AGENTGRAPH_CONFIG: file }), ...defaults },
+    defaults,
     process.env,
     instance ? readInstanceVars(instance) : {},
     await readEnvFile(instance?.env),
@@ -102,7 +98,7 @@ export const readInstanceEnv = async (
         }),
     });
   for (const [key, value] of Object.entries(choice)) if (value) env[`AGENTGRAPH_${key.toUpperCase()}`] = value;
-  const settings = await readSettings.pipe(
+  const settings = await readAllSettings.pipe(
     Effect.provideService(ConfigProvider.ConfigProvider, makeEnvProvider({ AGENTGRAPH_REPO: '', ...env })),
     Effect.runPromise
   );
@@ -195,13 +191,9 @@ export const start = (
 ): Promise<RunRecord[]> => {
   const program = Effect.gen(function* () {
     const scope = one.setup;
-    const graph = yield* readConfiguredGraph(
-      one.graph,
-      scope.settings,
-      one.instance,
-      { ...(one.base !== undefined && { base: one.base }) },
-      builtins
-    );
+    const graph = yield* readConfiguredGraph(one.graph, scope.settings, one.instance, {
+      ...(one.base !== undefined && { base: one.base }),
+    });
     const config = makeEnvProvider({
       AGENTGRAPH_REPO: graph.repo,
       AGENTGRAPH_DIR: one.graph,

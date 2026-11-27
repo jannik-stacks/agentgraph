@@ -182,17 +182,8 @@ const broken: WatchMember = async () => {
 describe('watch', () => {
   const watcher = makePlugin({ name: 'watcher', watch: async () => async () => {} });
 
-  it('refuses a watch on a repo plugin, fails a serve whose watch throws, starts each watch once and binds deliver to its plugin', async () => {
-    const dir = tmp();
-    mkdirSync(join(dir, 'plugins'));
-    writeFileSync(
-      join(dir, 'plugins', 'w.ts'),
-      "import { makePlugin } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: 'w', watch: async () => async () => {} });\n"
-    );
-    await expect(readPlugins(dir)).rejects.toThrow(
-      'plugins/w.ts: watch runs on the host; a repo plugin cannot have it'
-    );
-    expect(Object.keys((await readPlugins(undefined, {}, { builtins: [watcher] })).watches)).toEqual(['watcher']);
+  it('fails a serve whose watch throws, starts each watch once and binds deliver to its plugin', async () => {
+    expect(Object.keys((await readPlugins([watcher])).watches)).toEqual(['watcher']);
     await expect(makeWatchHost().serve(makeServed('broken', 'a', broken))).rejects.toThrow('no port');
     const contexts: WatchContext[] = [];
     const mine: WatchMember = async c => (contexts.push(c), async () => {});

@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { expect, it } from 'vitest';
-import cloudflareAccess from '../examples/plugins/cloudflare-access.ts';
+import { cloudflareAccess } from '../examples/plugins/cloudflare-access.ts';
 import { readPlugins } from '../src/plugin.ts';
 
 it('lets in verified Cloudflare Access emails on an allowed domain and refuses the rest', async () => {
@@ -13,11 +13,9 @@ it('lets in verified Cloudflare Access emails on an allowed domain and refuses t
   await new Promise<void>(resolve => jwks.listen(0, '127.0.0.1', resolve));
   const team = `http://127.0.0.1:${(jwks.address() as AddressInfo).port}`;
   try {
-    const { auths } = await readPlugins(
-      undefined,
-      { 'cloudflare-access': { team: `${team}/some/path`, audience: 'studio-aud', domains: ['example.test'] } },
-      { builtins: [cloudflareAccess] }
-    );
+    const { auths } = await readPlugins([
+      cloudflareAccess({ team: `${team}/some/path`, audience: 'studio-aud', domains: ['example.test'] }),
+    ]);
     const check = auths['cloudflare-access']!({ data: '/unused', env: {} });
     const sign = (email: string, claims: { audience?: string; key?: CryptoKey } = {}) =>
       new SignJWT({ email })

@@ -10,42 +10,57 @@ import { createStudioServer, runStudioAction, startStudioServer, studioDir } fro
 import { writeIssueFile } from '../src/plugins/folder.ts';
 import { makeRun } from './kit.ts';
 
+const sdk = pathToFileURL(join(studioDir, '../src/plugin.ts')).href;
+const nullPage = 'export default () => null;';
+
+const writeConfig = (dir: string, plugins: Record<string, string>, page = nullPage) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'Page.tsx'), page);
+  const names = Object.keys(plugins);
+  names.forEach((name, i) =>
+    writeFileSync(
+      join(dir, `p${i}.ts`),
+      `import { makePlugin } from ${JSON.stringify(sdk)};
+import { Effect, Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+export default makePlugin({ name: '${name}', ${plugins[name]} });
+`
+    )
+  );
+  writeFileSync(
+    join(dir, 'agentgraph.config.ts'),
+    `import config from ${JSON.stringify(join(studioDir, '../agentgraph.config.ts'))};
+${names.map((_, i) => `import p${i} from './p${i}.ts';`).join('\n')}
+export default { ...config, plugins: [...config.plugins, ${names.map((_, i) => `p${i}`).join(', ')}] };
+`
+  );
+  vi.stubEnv('AGENTGRAPH_CONFIG', join(dir, 'agentgraph.config.ts'));
+};
+
 it('encodes page data, hides reader failures and sends change topics per watch root', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agentgraph-pages-'));
   const external = join(dir, 'external');
   const graph = join(dir, 'graph');
   mkdirSync(external);
   mkdirSync(join(dir, 'data'));
-  mkdirSync(join(graph, 'plugins', 'pages'), { recursive: true });
+  mkdirSync(graph);
   writeFileSync(join(external, 'value'), '7');
   writeFileSync(join(graph, 'settings.yaml'), `plugins: { count: { root: ${JSON.stringify(external)} } }\n`);
-  const sdk = pathToFileURL(join(studioDir, '../src/plugin.ts')).href;
-  for (const [name, dataSchema, read] of [
-    [
-      'count',
-      'Schema.NumberFromString',
-      'settings => Effect.sync(() => Number(readFileSync(join(settings.root, "value"), "utf8")))',
-    ],
-    ['bad', 'Schema.String', '() => Effect.fail(new Error("private-token-and-host-path"))'],
-    ['invalid', 'Schema.String', '() => Effect.succeed({ private: "private-token-and-host-path" })'],
-    ['big', 'Schema.String', '() => Effect.succeed("x".repeat(16_777_217))'],
-  ]) {
-    writeFileSync(
-      join(graph, 'plugins', `${name}.ts`),
-      `
-import { makePlugin } from ${JSON.stringify(sdk)};
-import { Effect, Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-export default makePlugin({ name: '${name}',
-${name === 'count' ? 'settingsSchema: Schema.Struct({ root: Schema.String }),' : ''}
-studio: { title: '${name}', page: new URL('./pages/Page.tsx', import.meta.url),
-dataSchema: ${dataSchema}, read: ${read}, ${name === 'count' ? 'watch: settings => [settings.root],' : ''} } });
-`
-    );
-  }
-  writeFileSync(
-    join(graph, 'plugins/pages/Page.tsx'),
+  const member = (dataSchema: string, read: string, more = '') =>
+    `${more} studio: { title: 'page', page: new URL('./Page.tsx', import.meta.url), dataSchema: ${dataSchema}, read: ${read}, ${more ? 'watch: settings => [settings.root],' : ''} }`;
+  writeConfig(
+    join(dir, 'plugins'),
+    {
+      count: member(
+        'Schema.NumberFromString',
+        'settings => Effect.sync(() => Number(readFileSync(join(settings.root, "value"), "utf8")))',
+        'settingsSchema: Schema.Struct({ root: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))) }),'
+      ),
+      bad: member('Schema.String', '() => Effect.fail(new Error("private-token-and-host-path"))'),
+      invalid: member('Schema.String', '() => Effect.succeed({ private: "private-token-and-host-path" })'),
+      big: member('Schema.String', '() => Effect.succeed("x".repeat(16_777_217))'),
+    },
     `import { usePluginData } from '@jannik-stacks/agi/studio';
 import { Schema } from 'effect';
 export default function Page() { const { value } = usePluginData('count', Schema.NumberFromString); return <p className="text-[27px]">{value}</p>; }`
@@ -65,7 +80,7 @@ export default function Page() { const { value } = usePluginData('count', Schema
     expect(manifest).toContain('href:"/results"');
     expect(manifest).not.toContain(external);
     expect(manifest).not.toContain(graph);
-    expect((await fetch(`${base}/@fs${realpathSync(join(graph, 'plugins/pages/Page.tsx'))}`)).status).toBe(200);
+    expect((await fetch(`${base}/@fs${realpathSync(join(dir, 'plugins/Page.tsx'))}`)).status).toBe(200);
     expect(await (await fetch(`${base}/src/styles.css`)).text()).toMatch(/font-size:\s*27px/);
     const errors = await Promise.all(
       ['bad', 'invalid', 'big'].map(async name => {
@@ -216,17 +231,10 @@ it('serves a check edit to both result endpoints once the graph reloads', async 
 it('refuses a graph plugin named after the built-in results page', async () => {
   const name = 'results';
   const dir = mkdtempSync(join(tmpdir(), 'agentgraph-builtin-name-'));
-  mkdirSync(join(dir, 'plugins', 'pages'), { recursive: true });
   writeFileSync(join(dir, 'settings.yaml'), 'plugins: {}\n');
-  writeFileSync(join(dir, 'plugins/pages/Page.tsx'), 'export default () => null;');
-  writeFileSync(
-    join(dir, 'plugins', `${name}.ts`),
-    `import { makePlugin } from ${JSON.stringify(pathToFileURL(join(studioDir, '../src/plugin.ts')).href)};
-import { Effect, Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
-export default makePlugin({ name: '${name}', studio: { title: 'Mine', page: new URL('./pages/Page.tsx', import.meta.url),
-dataSchema: Schema.String, read: () => Effect.succeed('') } });
-`
-  );
+  writeConfig(join(dir, '..', `${dir.split('/').at(-1)}-config`), {
+    [name]: `studio: { title: 'Mine', page: new URL('./Page.tsx', import.meta.url), dataSchema: Schema.String, read: () => Effect.succeed('') }`,
+  });
   vi.stubEnv('AGI_STUDIO_DIR', dir);
   vi.stubEnv('AGI_STUDIO_DATA', join(dir, 'data'));
   try {
@@ -240,17 +248,11 @@ dataSchema: Schema.String, read: () => Effect.succeed('') } });
 it.each(['team-dashboard', 'snake_case', 'a1-b_2'])('serves the data route of plugin %s', async name => {
   const root = mkdtempSync(join(tmpdir(), 'agentgraph-plugin-name-'));
   const dir = join(root, 'graph');
-  mkdirSync(join(dir, 'plugins', 'pages'), { recursive: true });
+  mkdirSync(dir);
   writeFileSync(join(dir, 'settings.yaml'), 'plugins: {}\n');
-  writeFileSync(join(dir, 'plugins/pages/Page.tsx'), 'export default function Page() { return null; }');
-  writeFileSync(
-    join(dir, 'plugins', `${name}.ts`),
-    `import { makePlugin } from ${JSON.stringify(pathToFileURL(join(studioDir, '../src/plugin.ts')).href)};
-import { Effect, Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
-export default makePlugin({ name: '${name}', studio: { title: 'Mine', page: new URL('./pages/Page.tsx', import.meta.url),
-dataSchema: Schema.String, read: () => Effect.succeed('${name}') } });
-`
-  );
+  writeConfig(join(root, 'plugins'), {
+    [name]: `studio: { title: 'Mine', page: new URL('./Page.tsx', import.meta.url), dataSchema: Schema.String, read: () => Effect.succeed('${name}') }`,
+  });
   vi.stubEnv('AGI_STUDIO_DIR', dir);
   vi.stubEnv('AGI_STUDIO_DATA', join(root, 'data'));
   const { server, base } = await startStudioServer();
@@ -321,28 +323,9 @@ it('runs instance actions through the RPC client and refuses foreign requests', 
   }
 });
 
-const studio = (name: string) => `studio: { title: '${name}', page: new URL('./Page.tsx', import.meta.url),
-dataSchema: Schema.String, read: settings => Effect.succeed(settings.root.split('/').at(-1)),
-watch: settings => [settings.root] }`;
-
-const writePagePlugin = (dir: string, name: string, root: string, member = studio(name)) => {
-  mkdirSync(join(dir, 'plugins'), { recursive: true });
-  writeFileSync(join(dir, 'plugins/Page.tsx'), 'export default () => null;');
-  writeFileSync(join(dir, 'settings.yaml'), `plugins: { ${name}: { root: ${JSON.stringify(root)} } }\n`);
-  writeFileSync(
-    join(dir, 'plugins', `${name}.ts`),
-    `import { makePlugin } from ${JSON.stringify(pathToFileURL(join(studioDir, '../src/plugin.ts')).href)};
-import { Effect, Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
-export default makePlugin({ name: '${name}', settingsSchema: Schema.Struct({ root: Schema.String }), ${member} });
-`
-  );
-};
-
-it('reads ?data= only inside the stores a studio page watches, and reloads with the plugins folder', async () => {
+it('reads ?data= only inside the stores a studio page watches, and reloads with the graph settings', async () => {
   const root = mkdtempSync(join(tmpdir(), 'agentgraph-studio-folder-'));
-  const [graph, folder, own, shared, moved] = ['graph', 'pages', 'own', 'shared', 'moved'].map(name =>
-    join(root, name)
-  );
+  const [graph, own, shared, moved] = ['graph', 'own', 'shared', 'moved'].map(name => join(root, name));
   for (const store of [own!, shared!, moved!]) {
     mkdirSync(join(store, 'r1'), { recursive: true });
     writeFileSync(
@@ -350,11 +333,17 @@ it('reads ?data= only inside the stores a studio page watches, and reloads with 
       JSON.stringify(makeRun({ id: 'r1', workflow: 'w', status: 'done', started: 'now' }))
     );
   }
-  writePagePlugin(graph!, 'count', own!);
-  writePagePlugin(folder!, 'shared', shared!);
+  mkdirSync(graph!);
+  const settle = (store: string) =>
+    writeFileSync(join(graph!, 'settings.yaml'), `plugins: { shared: { root: ${JSON.stringify(store)} } }\n`);
+  settle(shared!);
+  writeConfig(join(root, 'plugins'), {
+    shared: `settingsSchema: Schema.Struct({ root: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(''))) }),
+studio: { title: 'shared', page: new URL('./Page.tsx', import.meta.url), dataSchema: Schema.String,
+read: settings => Effect.succeed(settings.root.split('/').at(-1)), watch: settings => [settings.root] }`,
+  });
   vi.stubEnv('AGI_STUDIO_DIR', graph);
   vi.stubEnv('AGI_STUDIO_DATA', join(root, 'data'));
-  vi.stubEnv('AGI_STUDIO_PLUGINS', folder);
   const { server, base } = await startStudioServer();
   const read = async (path: string) => {
     const response = await fetch(`${base}${path}`);
@@ -368,7 +357,10 @@ it('reads ?data= only inside the stores a studio page watches, and reloads with 
   try {
     const before = [await read('/api/plugins/shared/data'), await listed(shared!), await listed(own!)];
     const sent = vi.spyOn(server.ws, 'send');
-    writePagePlugin(folder!, 'shared', moved!);
+    await vi.waitFor(() => expect(server.watcher.getWatched()).toHaveProperty(realpathSync(graph!)), {
+      timeout: 2000,
+    });
+    settle(moved!);
     await vi.waitFor(() => expect(sent).toHaveBeenCalledWith({ type: 'full-reload' }));
     const after = [await read('/api/plugins/shared/data'), (await listed(moved!))[0], (await listed(shared!))[0]];
     expect({ before, after }).toEqual({
@@ -377,24 +369,6 @@ it('reads ?data= only inside the stores a studio page watches, and reloads with 
     });
   } finally {
     await server.close();
-    vi.unstubAllEnvs();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-it.each([
-  ['count', studio('count'), 'studio page count is defined twice'],
-  ['lonely', 'tracker: () => ({})', 'lonely serve no studio page, the only member read here'],
-])('refuses a plugins folder with %s', async (name, member, error) => {
-  const root = mkdtempSync(join(tmpdir(), 'agentgraph-studio-refused-'));
-  writePagePlugin(join(root, 'graph'), 'count', root);
-  writePagePlugin(join(root, 'pages'), name, root, member);
-  vi.stubEnv('AGI_STUDIO_DIR', join(root, 'graph'));
-  vi.stubEnv('AGI_STUDIO_DATA', join(root, 'data'));
-  vi.stubEnv('AGI_STUDIO_PLUGINS', join(root, 'pages'));
-  try {
-    await expect(createStudioServer()).rejects.toThrow(error);
-  } finally {
     vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   }

@@ -1,20 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { promisify } from 'node:util';
-import {
-  Cache,
-  Clock,
-  Config,
-  Effect,
-  Exit,
-  Layer,
-  Option,
-  Redacted,
-  Schedule,
-  Schema,
-  Stream,
-  Semaphore,
-} from 'effect';
+import { Cache, Clock, Config, Effect, Exit, Layer, Option, Redacted, Schedule, Stream, Semaphore } from 'effect';
 import {
   parseIssueLinks,
   isBotLogin,
@@ -1282,61 +1269,51 @@ export const readInstallationReach = (app: { repo: string; id: string; key: Reda
 
 const setups = new Map<string, TrackerSetup>();
 
-export const github = makePlugin({
-  name: 'github',
-  settingsSchema: Schema.Struct({
-    listen: Schema.optional(
-      Schema.Struct({
-        port: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })),
-        host: Schema.optional(Schema.String),
-      })
-    ),
-  }),
-  watch: async context => {
-    const { listen } = context.settings;
-    const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
-    const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
-    if (listen && !listening)
-      throw new Error(
-        'plugins.github.listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET'
+export const github = ({ listen }: { listen?: { port: number; host?: string } } = {}) =>
+  makePlugin({
+    name: 'github',
+    watch: async context => {
+      const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
+      const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
+      if (listen && !listening)
+        throw new Error('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
+      const poll = pollEvery(context, (i, since) => i.readEvents(since));
+      if (!listening) return poll.stop;
+      const request = requester();
+      let slug: string | undefined;
+      const readAppLogin = async () => (slug ??= await Effect.runPromise(readAppSlug(listening.app, request)));
+      const webhook = await startGithubWebhook(listening, context, { poke: poll.poke, readAppLogin }).catch(
+        async (e: unknown) => {
+          await poll.stop();
+          throw e;
+        }
       );
-    const poll = pollEvery(context, (i, since) => i.readEvents(since));
-    if (!listening) return poll.stop;
-    const request = requester();
-    let slug: string | undefined;
-    const readAppLogin = async () => (slug ??= await Effect.runPromise(readAppSlug(listening.app, request)));
-    const webhook = await startGithubWebhook(listening, context, { poke: poll.poke, readAppLogin }).catch(
-      async (e: unknown) => {
+      return async () => {
+        await webhook.stop();
         await poll.stop();
-        throw e;
-      }
-    );
-    return async () => {
-      await webhook.stop();
-      await poll.stop();
-    };
-  },
-  env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_WEBHOOK_SECRET'],
-  tracker: (host): TrackerSetup => {
-    const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;
-    if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
-    const app = { repo: host.repo, id: Redacted.value(id), key };
-    const hash = createHash('sha256').update(Redacted.value(key)).digest('hex');
-    const cached = JSON.stringify([app.repo, app.id, hash, host.studio]);
-    const known = setups.get(cached);
-    if (known) return known;
-    const token = appToken(app, requester());
-    const layers = new Map<string, Layer.Layer<Tracker>>();
-    const setup: TrackerSetup = {
-      layer: trust => {
-        const key = JSON.stringify(trust) ?? '';
-        const layer = layers.get(key) ?? githubTracker(app, { token, trust, studio: host.studio });
-        layers.set(key, layer);
-        return layer;
-      },
-      origin: { origin: `https://github.com/${app.repo}.git`, token: token('read') },
-    };
-    setups.set(cached, setup);
-    return setup;
-  },
-});
+      };
+    },
+    env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_WEBHOOK_SECRET'],
+    tracker: (host): TrackerSetup => {
+      const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;
+      if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
+      const app = { repo: host.repo, id: Redacted.value(id), key };
+      const hash = createHash('sha256').update(Redacted.value(key)).digest('hex');
+      const cached = JSON.stringify([app.repo, app.id, hash, host.studio]);
+      const known = setups.get(cached);
+      if (known) return known;
+      const token = appToken(app, requester());
+      const layers = new Map<string, Layer.Layer<Tracker>>();
+      const setup: TrackerSetup = {
+        layer: trust => {
+          const key = JSON.stringify(trust) ?? '';
+          const layer = layers.get(key) ?? githubTracker(app, { token, trust, studio: host.studio });
+          layers.set(key, layer);
+          return layer;
+        },
+        origin: { origin: `https://github.com/${app.repo}.git`, token: token('read') },
+      };
+      setups.set(cached, setup);
+      return setup;
+    },
+  });

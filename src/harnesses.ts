@@ -7,7 +7,6 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Config, ConfigProvider, Effect, Layer, Redacted, Stream } from 'effect';
 import { type Graph, type HarnessCheck, GraphError, loadGraph } from './folder.ts';
-import { isCommittedGraph } from './mirror.ts';
 import { Sandbox, type SandboxError } from './sandbox.ts';
 import { getListPriceUsd, type Prices, readPrices } from './prices.ts';
 import { Session } from './session.ts';
@@ -47,7 +46,13 @@ export type Provider = {
   login?: (host: Parameters<Provider['ready']>[0]) => Promise<void>;
 };
 
-export type HarnessSettings = { harnesses: Harness[]; providers?: Provider[]; harness?: string; provider?: string };
+export type HarnessSettings = {
+  harnesses: Harness[];
+  providers?: Provider[];
+  harness?: string;
+  provider?: string;
+  plugins: readonly unknown[];
+};
 
 export const harnessChoice = {
   config: Config.String('AGENTGRAPH_CONFIG').pipe(Config.withDefault('')),
@@ -55,43 +60,57 @@ export const harnessChoice = {
   provider: Config.String('AGENTGRAPH_PROVIDER').pipe(Config.withDefault('')),
 };
 
+const makeConfigError = (file: string) => (e: unknown) =>
+  new GraphError({
+    problems: [{ path: file ? resolve(file) : 'agentgraph.config.ts', message: (e as Error).message }],
+  });
+
+export const readConfigFile = (file: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const settings: HarnessSettings | undefined = (
+        await (file ? import(pathToFileURL(resolve(file)).href) : import('#config'))
+      ).default;
+      if (!Array.isArray(settings?.harnesses)) throw new Error('has no default export with a harnesses list');
+      if (!Array.isArray(settings.plugins)) throw new Error('has no plugins list');
+      return settings;
+    },
+    catch: makeConfigError(file),
+  });
+
 export const readHarnessFile = ({
   config: file,
   harness,
   provider: named,
-}: Record<keyof typeof harnessChoice, string>) => {
-  const path = file ? resolve(file) : 'agentgraph.config.ts';
-  return Effect.tryPromise({
-    try: async () => {
-      const settings: HarnessSettings | undefined = (
-        await (file ? import(pathToFileURL(path).href) : import('#config'))
-      ).default;
-      if (!Array.isArray(settings?.harnesses)) throw new Error('has no default export with a harnesses list');
-      const names = settings.harnesses.map(h => h.name);
-      for (const [kind, listed] of [
-        ['harness', names],
-        ['provider', settings.providers?.map(p => p.name) ?? []],
-      ] as const) {
-        const twice = listed.find((name, i) => listed.indexOf(name) !== i);
-        if (twice) throw new Error(`lists the ${kind} ${twice} twice`);
-      }
-      const chosenHarness = harness || settings.harness;
-      const chosenProvider = named || settings.provider;
-      if (chosenHarness && !names.includes(chosenHarness)) throw new Error(`has no harness ${chosenHarness}`);
-      const provider = chosenProvider ? settings.providers?.find(p => p.name === chosenProvider) : undefined;
-      if (chosenProvider && !provider) throw new Error(`has no provider ${chosenProvider}`);
-      const rank = (name: string) => (provider?.harnesses.indexOf(name) ?? -1) >>> 0;
-      const harnesses = settings.harnesses.toSorted((a, b) => rank(a.name) - rank(b.name));
-      return {
-        ...settings,
-        harnesses,
-        ...(chosenHarness && { harness: chosenHarness }),
-        ...(chosenProvider && { provider: chosenProvider }),
-      };
-    },
-    catch: e => new GraphError({ problems: [{ path, message: (e as Error).message }] }),
-  });
-};
+}: Record<keyof typeof harnessChoice, string>) =>
+  Effect.flatMap(readConfigFile(file), settings =>
+    Effect.try({
+      try: () => {
+        const names = settings.harnesses.map(h => h.name);
+        for (const [kind, listed] of [
+          ['harness', names],
+          ['provider', settings.providers?.map(p => p.name) ?? []],
+        ] as const) {
+          const twice = listed.find((name, i) => listed.indexOf(name) !== i);
+          if (twice) throw new Error(`lists the ${kind} ${twice} twice`);
+        }
+        const chosenHarness = harness || settings.harness;
+        const chosenProvider = named || settings.provider;
+        if (chosenHarness && !names.includes(chosenHarness)) throw new Error(`has no harness ${chosenHarness}`);
+        const provider = chosenProvider ? settings.providers?.find(p => p.name === chosenProvider) : undefined;
+        if (chosenProvider && !provider) throw new Error(`has no provider ${chosenProvider}`);
+        const rank = (name: string) => (provider?.harnesses.indexOf(name) ?? -1) >>> 0;
+        const harnesses = settings.harnesses.toSorted((a, b) => rank(a.name) - rank(b.name));
+        return {
+          ...settings,
+          harnesses,
+          ...(chosenHarness && { harness: chosenHarness }),
+          ...(chosenProvider && { provider: chosenProvider }),
+        };
+      },
+      catch: makeConfigError(file),
+    })
+  );
 
 export const readHarnessSettings = Effect.flatMap(Effect.orDie(Config.all(harnessChoice)), readHarnessFile);
 
@@ -110,18 +129,13 @@ export const getSettings = (
 
 export const readConfiguredGraph = (
   dir: string,
-  s: Record<keyof typeof harnessChoice | 'data', string> &
-    Parameters<typeof getSettings>[3] & { plugins: Record<string, unknown> },
+  s: Record<keyof typeof harnessChoice | 'data', string> & Parameters<typeof getSettings>[3],
   instance: Parameters<typeof getSettings>[1] = {},
-  flags: Parameters<typeof getSettings>[3] = {},
-  builtins: readonly unknown[] = []
+  flags: Parameters<typeof getSettings>[3] = {}
 ) =>
   Effect.gen(function* () {
     const settings = yield* readHarnessFile(s);
-    const graph = yield* loadGraph(dir, settings.harnesses, settings.harness, builtins, {
-      host: s.plugins,
-      origin: isCommittedGraph(s, dir) ? 'repo' : 'host',
-    });
+    const graph = yield* loadGraph(dir, settings.harnesses, settings.harness, settings.plugins);
     const overrides = { ...s, ...flags };
     const resolved = getSettings(graph, instance, undefined, overrides);
     return {

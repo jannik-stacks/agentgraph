@@ -1,8 +1,9 @@
 import { comments } from '../src/plugins/comments.ts';
 import { defaults } from '../src/plugins/defaults.ts';
 import { eyes } from '../src/plugins/eyes.ts';
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { ConfigProvider, Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
@@ -10,7 +11,7 @@ import { readHookMoves, readEventOutcome, readIssueWithPull, readRunSpend } from
 import { unmarkedNote } from '../src/verbs.ts';
 import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
-import mention from './fixtures/triggers/plugins/mention.ts';
+import { mention } from './fixtures/triggers/mention.ts';
 import { reply, start } from './fixtures.ts';
 import { git, issuePath, makeTestHookContext, tmp, writeIssueAt } from './kit.ts';
 import { world, services, say, comment, makeTestEvent, readTrace } from './world.ts';
@@ -136,12 +137,21 @@ export default makePlugin<typeof settings.Type>({
   },
 });
 `;
+const importPlugins = (dir: string, files: Record<string, string>) =>
+  Promise.all(
+    Object.entries(files).map(([name, text]) => {
+      writeFileSync(join(dir, `${name}.ts`), text);
+      return import(pathToFileURL(join(dir, `${name}.ts`)).href).then(m => m.default);
+    })
+  );
+
 const hooked = async (files: Record<string, string>) => {
   const dir = tmp('hook-plugins');
   const log = join(dir, 'log');
-  mkdirSync(join(dir, 'plugins'), { recursive: true });
-  for (const [name, body] of Object.entries(files))
-    writeFileSync(join(dir, 'plugins', `${name}.ts`), source(name, body));
+  const loaded = await importPlugins(
+    dir,
+    Object.fromEntries(Object.entries(files).map(([name, body]) => [name, source(name, body)]))
+  );
   const calls = () =>
     existsSync(log)
       ? readFileSync(log, 'utf8')
@@ -153,9 +163,10 @@ const hooked = async (files: Record<string, string>) => {
     graph: {
       ...merging,
       dir,
-      registry: await readPlugins(dir, Object.fromEntries(Object.keys(files).map(n => [n, { log }])), {
-        builtins: [comments],
-      }),
+      registry: await readPlugins(
+        [comments(), ...loaded],
+        Object.fromEntries(Object.keys(files).map(n => [n, { log }]))
+      ),
     },
     calls,
     log,
@@ -164,12 +175,9 @@ const hooked = async (files: Record<string, string>) => {
 
 describe('syncIssue with an on.event hook', () => {
   it('wakes on the mention plugin, stays on none, and asks it once for each event', async () => {
-    const dir = tmp('hook-mention');
-    cpSync(join(import.meta.dirname, 'fixtures/triggers/plugins/mention.ts'), join(dir, 'plugins/mention.ts'));
     const graph = {
       ...merging,
-      dir,
-      registry: await readPlugins(dir, { mention: { words: ['@kit-bot'] } }, { builtins: [comments] }),
+      registry: await readPlugins([comments(), mention()], { mention: { words: ['@kit-bot'] } }),
     };
     const where = open();
     say(where, comment(8, 'morgan', true, 'thanks all', at(4)));
@@ -409,15 +417,12 @@ export default makePlugin<typeof settings.Type>({
       'return { meta: { delivered: [...(meta.read()?.delivered ?? []), ...events.map(e => e.comment?.body)] } };'
     );
 
-  const deliverTwice = async (files: Record<string, string>, host: Record<string, unknown> = {}) => {
+  const deliverTwice = async (files: Record<string, string>, shipped = [comments(), defaults(), eyes()]) => {
     const dir = tmp('delivery-plugins');
     const log = join(dir, 'log');
-    mkdirSync(join(dir, 'plugins'), { recursive: true });
-    for (const [name, source] of Object.entries(files)) writeFileSync(join(dir, 'plugins', `${name}.ts`), source);
     const registry = await readPlugins(
-      dir,
-      { ...Object.fromEntries(Object.keys(files).map(name => [name, { log }])), ...host },
-      { builtins: [comments, defaults, eyes] }
+      [...shipped, ...(await importPlugins(dir, files))],
+      Object.fromEntries(Object.keys(files).map(name => [name, { log }]))
     );
     const graph = { ...all, dir, registry };
     const where = open();
@@ -468,9 +473,9 @@ export default makePlugin<typeof settings.Type>({
     expect(meta?.['my-plugin']).toEqual({ delivered: ['rename hello', '/agent:stop'], ended: 'stopped' });
   });
 
-  it('puts no 👀 with eyes: false in host settings and keeps the shipped triggers and everything else', async () => {
+  it('puts no 👀 without eyes in the list and keeps the shipped triggers and everything else', async () => {
     const on = await deliverTwice({ tally: tally('tally') });
-    const off = await deliverTwice({ tally: tally('tally') }, { eyes: false });
+    const off = await deliverTwice({ tally: tally('tally') }, [comments(), defaults()]);
     expect([on.reactions !== '', off.reactions]).toEqual([true, '']);
     expect(off.registry.hooks.map(h => h.plugin)).toEqual(['tally']);
     expect(Object.keys(off.registry.triggers)).toEqual(Object.keys(on.registry.triggers));
@@ -496,6 +501,6 @@ describe('the mention plugin', () => {
     ['> @kit-bot rename it', {}, 'none'],
     ['merged', { kind: 'merged' }, undefined],
   ])('hears %s as %s', (body, more, move) => {
-    expect(mention.on!.event!(makeHookInput(body, more), context)).toBe(move);
+    expect(mention().on!.event!(makeHookInput(body, more), context)).toBe(move);
   });
 });

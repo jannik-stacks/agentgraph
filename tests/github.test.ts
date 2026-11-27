@@ -328,7 +328,7 @@ describe('githubTracker', () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init));
     try {
       const make = makeProductionLayers();
-      const configured = Effect.runSync(
+      const configured = await Effect.runPromise(
         settings.pipe(
           Effect.provideService(
             ConfigProvider.ConfigProvider,

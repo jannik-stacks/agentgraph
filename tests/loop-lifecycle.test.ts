@@ -28,23 +28,24 @@ const makeLoops = async (names: string[], shared = false) => {
   const root = join(world.root, 'instances');
   const env = join(world.root, 'model.env');
   writeFileSync(env, 'ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_EVERY=60\n');
+  const config = join(world.root, 'agentgraph.config.ts');
+  writeFileSync(
+    config,
+    `import { writeFileSync } from 'node:fs';
+import config from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
+const ready = { name: 'ready', tracker: host => { const setup = folder().tracker(host); return { ...setup,
+layer: (trust, as) => { writeFileSync(\`\${host.data}.ready\`, 'ready'); return setup.layer(trust, as); } }; } };
+export default { ...config, plugins: [...config.plugins, ready] };
+`
+  );
   const instances = [];
   for (const [n, name] of names.entries()) {
     const checkout = shared || n === 0 ? world.seed : join(world.root, `checkout-${name}`);
     if (checkout !== world.seed) git(world.root, 'clone', '-q', world.seed, checkout);
     const graph = join(world.root, `graph-${name}`);
-    const ready = join(world.root, `ready-${name}`);
-    mkdirSync(join(graph, 'plugins'), { recursive: true });
+    mkdirSync(graph, { recursive: true });
     writeFileSync(join(graph, 'settings.yaml'), '{}');
-    writeFileSync(
-      join(graph, 'plugins/ready.ts'),
-      `
-import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
-export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
-layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
-}; } };`
-    );
     const instance = await ensureInstance(root, name, checkout);
     writeFileSync(
       join(instance.dir, 'instance.yaml'),
@@ -60,7 +61,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
         tracker: 'ready',
       })
     );
-    instances.push({ ...instance, ready });
+    instances.push({ ...instance, ready: `${instance.data}.ready` });
   }
   const options = {
     cwd: world.root,
@@ -68,6 +69,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
       PATH: process.env.PATH,
       NODE_OPTIONS: '',
       AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+      AGENTGRAPH_CONFIG: config,
       AGENTGRAPH_RUNNER: 'box',
       AGENTGRAPH_SANDBOX_URL: 'http://unused',
     },

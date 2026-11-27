@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { Effect, Exit, Fiber, Layer, Redacted, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
@@ -34,7 +33,7 @@ import {
 } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { readEngineVersion } from '../src/git.ts';
-import { readPlugins } from '../src/plugin.ts';
+import { makePlugin, readPlugins } from '../src/plugin.ts';
 import { writeStatus } from '../src/run/settle.ts';
 import { type Checkout, type SandboxCommand, type Run, type SessionEvent } from '../src/types.ts';
 
@@ -231,25 +230,30 @@ describe('drive', () => {
 
   it('tells status hooks about the label change, and a failing hook does not stop the run', async () => {
     const where = world();
-    const dir = join(where.data, 'graph');
-    const plugin = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
-    const hook = (name: string, body: string) =>
-      `import { makePlugin } from '${plugin}';\nexport default makePlugin({ name: '${name}', on: { status: async (change, ctx) => { ${body} } } });\n`;
-    mkdirSync(join(dir, 'plugins'), { recursive: true });
-    writeFileSync(join(dir, 'plugins', 'a.ts'), hook('a', "throw new Error('board down');"));
-    writeFileSync(
-      join(dir, 'plugins', 'b.ts'),
-      hook(
-        'b',
-        "(globalThis.statusChanges ??= []).push(change); globalThis.found = await ctx.tracker.searchIssues('hello'); await ctx.write(change.issue, { kind: 'field', project: 'acme/3', field: 'Status', value: change.to });"
-      )
-    );
+    const b = makePlugin({
+      name: 'b',
+      on: {
+        status: async (change, ctx) => {
+          ((globalThis as { statusChanges?: unknown[] }).statusChanges ??= []).push(change);
+          (globalThis as { found?: unknown }).found = await ctx.tracker!.searchIssues('hello');
+          await ctx.write!(change.issue, { kind: 'field', project: 'acme/3', field: 'Status', value: change.to });
+        },
+      },
+    });
+    const a = makePlugin({
+      name: 'a',
+      on: {
+        status: async () => {
+          throw new Error('board down');
+        },
+      },
+    });
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
-    const registry = await readPlugins(dir);
+    const registry = await readPlugins([a, b]);
     const asked = await run(
       Effect.flatMap(Tracker, f =>
-        runSteps(w, fresh(), { ...graph, dir, registry }).pipe(
+        runSteps(w, fresh(), { ...graph, registry }).pipe(
           Effect.provideService(Tracker, {
             ...f,
             apply: (n, p, work) =>
@@ -274,17 +278,14 @@ describe('drive', () => {
 
   it('calls on.end once when an ended run is shown twice before anything stores it', async () => {
     const where = world();
-    const dir = join(where.data, 'graph');
-    const plugin = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
-    mkdirSync(join(dir, 'plugins'), { recursive: true });
-    writeFileSync(
-      join(dir, 'plugins', 'ends.ts'),
-      `import { makePlugin } from '${plugin}';\nexport default makePlugin({ name: 'ends', on: { end: async ({ run }) => { (globalThis.ended ??= []).push(run); } } });\n`
-    );
+    const ends = makePlugin({
+      name: 'ends',
+      on: { end: async ({ run }) => void ((globalThis as { ended?: unknown[] }).ended ??= []).push(run) },
+    });
     const { run } = services(where, []);
     const { statusUnsynced: _shown, ...running } = fresh();
     const done = { ...running, status: 'done' as const };
-    const withEnds = { ...graph, dir, registry: await readPlugins(dir) };
+    const withEnds = { ...graph, registry: await readPlugins([ends]) };
     await run(Effect.flatMap(Store, s => s.put(running)));
     await run(writeStatus(w, done, withEnds));
     await run(writeStatus(w, done, withEnds));

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Instance } from './settings.ts';
+import type { Syntax } from './plugin.ts';
 import { readDirOrEmpty } from './read.ts';
 import { Effect, Layer, Schedule, Stream } from 'effect';
 import { HttpRouter } from 'effect/http';
@@ -9,7 +10,6 @@ import { readRunLabels, writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, readChecksSync, readRunSync, Store } from './store.ts';
 import { Tracker, type TrackerSetup, writeProposal } from './tracker.ts';
-import { formatComment } from './services.ts';
 import { findCheckVerdicts, findLatestChecks } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
@@ -41,7 +41,7 @@ export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, dat
   );
 
 export const makeInstanceHost = (
-  config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] },
+  config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks']; format?: Syntax['format'] },
   tracker?: Omit<TrackerSetup, 'layer'> & { layer: Layer.Layer<Tracker> },
   local?: { instance: Instance; drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
@@ -93,7 +93,12 @@ export const makeInstanceHost = (
       }).pipe(Effect.mapError(fail)),
     say: ({ issue, text }) =>
       (!tracker || tracker.writeAs
-        ? provided(writeProposal(issue, { kind: 'comment', body: formatComment(text) }))
+        ? provided(
+            writeProposal(issue, {
+              kind: 'comment',
+              body: config.format?.({ verb: 'answer', input: { text } }) ?? text,
+            })
+          )
         : Effect.fail(new TrackerError({ message: 'comment on the tracker; this host does not post there' }))
       ).pipe(Effect.asVoid, Effect.mapError(fail)),
     log: ({ hash }) =>

@@ -1,11 +1,9 @@
-import { none, password, token } from './auths.ts';
-import { board } from './board.ts';
-import { comments } from './comments.ts';
-import { defaults } from './defaults.ts';
-import { eyes } from './eyes.ts';
-import { folder } from './folder.ts';
-import { github } from './github.ts';
-import { limits } from './limits.ts';
-import { box, local } from './runners.ts';
-
-export const plugins = [github, folder, local, box, none, token, password, comments, defaults, eyes, board, limits];
+export { none, password, token } from './auths.ts';
+export { board } from './board.ts';
+export { comments } from './comments.ts';
+export { defaults } from './defaults.ts';
+export { eyes } from './eyes.ts';
+export { folder } from './folder.ts';
+export { github } from './github.ts';
+export { limits } from './limits.ts';
+export { box, local } from './runners.ts';

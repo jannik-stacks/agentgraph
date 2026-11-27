@@ -71,6 +71,7 @@ const makeInstance = async (name: string) => {
         PATH: process.env.PATH,
         NODE_OPTIONS: '',
         AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+        AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
         AGENTGRAPH_RUNNER: 'box',
         AGENTGRAPH_SANDBOX_URL: 'http://unused',
         ...env,
@@ -79,23 +80,50 @@ const makeInstance = async (name: string) => {
   return { ...world, root, instance, graph, save, run: (...args: string[]) => runWithEnv({}, ...args), runWithEnv };
 };
 
+const rootConfig = JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'));
+const trackers = JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href);
+const writeConfig = (w: { root: string }, plugins: Record<string, string>) => {
+  const dir = join(w.root, '..', 'config');
+  mkdirSync(dir, { recursive: true });
+  const names = Object.keys(plugins);
+  names.forEach((name, i) => writeFileSync(join(dir, `p${i}.ts`), plugins[name]!));
+  const config = join(dir, 'agentgraph.config.ts');
+  writeFileSync(
+    config,
+    `import config from ${rootConfig};
+${names.map((_, i) => `import p${i} from './p${i}.ts';`).join('\n')}
+export default { ...config, plugins: [...config.plugins, ${names.map((_, i) => `p${i}`).join(', ')}] };
+`
+  );
+  vi.stubEnv('AGENTGRAPH_CONFIG', config);
+  return config;
+};
+const spyTracker = (name: string, layer: string, imports = '') => `import { writeFileSync } from 'node:fs';
+${imports}
+import { folder } from ${trackers};
+export default { name: '${name}', tracker: host => { const setup = folder().tracker(host); return { ...setup,
+layer: (trust, as) => ${layer} }; } };
+`;
+const settingsImports = `import { Effect, Layer, Option, Redacted } from ${JSON.stringify(import.meta.resolve('effect'))};
+import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
+import { readHarnessSettings } from ${JSON.stringify(new URL('../src/harnesses.ts', import.meta.url).href)};`;
+const writeReady = (w: { root: string }) =>
+  writeConfig(w, {
+    ready: spyTracker('ready', "{ writeFileSync(`${host.data}.ready`, 'ready'); return setup.layer(trust, as); }"),
+  });
+
 it('keeps named instance data and trust under tracker and App overrides', async () => {
   const w = await makeInstance('bench');
   const file = join(w.root, 'keys.env');
   writeFileSync(file, 'AGENTGRAPH_PROXY_KEYS=*=only-in-file\nAGENTGRAPH_APP_ID=42\nAGENTGRAPH_TRACKER=selected\n');
   w.save({ env: file, provider: 'litellm', trust: ['only-owner'] });
-  const plugin = join(w.graph, 'plugins');
-  mkdirSync(plugin);
   const trust = join(w.root, 'trust.json');
-  writeFileSync(
-    join(plugin, 'selected.ts'),
-    `import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
-export default { name: 'selected', tracker: host => {
-  const setup = folder.tracker(host);
-  return { ...setup, layer: (trust, as) => { writeFileSync(${JSON.stringify(trust)}, JSON.stringify(trust)); return setup.layer(trust, as); } };
-} };`
-  );
+  writeConfig(w, {
+    selected: spyTracker(
+      'selected',
+      `{ writeFileSync(${JSON.stringify(trust)}, JSON.stringify(trust)); return setup.layer(trust, as); }`
+    ),
+  });
   const result = w.run('loop', '--once', '--tracker', 'selected');
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
   expect(JSON.parse(readFileSync(trust, 'utf8'))).toEqual(['only-owner']);
@@ -209,7 +237,8 @@ it('shares scoped provider and config across check, studio reloads and execution
   writeFileSync(
     config,
     `import { opencode } from ${JSON.stringify(new URL('../harnesses/opencode.ts', import.meta.url).href)};
-export default { harnesses: [{ ...opencode(), name: 'scoped' }, { ...opencode(), name: 'other' }], providers: [{ name: 'scoped', harnesses: ['scoped'], ready: () => true }, { name: 'other', harnesses: ['other'], ready: () => true }] };`
+import root from ${rootConfig};
+export default { harnesses: [{ ...opencode(), name: 'scoped' }, { ...opencode(), name: 'other' }], providers: [{ name: 'scoped', harnesses: ['scoped'], ready: () => true }, { name: 'other', harnesses: ['other'], ready: () => true }], plugins: root.plugins };`
   );
   const env = join(w.root, 'keys.env');
   writeFileSync(env, `AGENTGRAPH_CONFIG=${config}\nAGENTGRAPH_PROVIDER=scoped\n`);
@@ -298,7 +327,7 @@ it('checks model readiness of the local model hosts', async () => {
   process.env.PATH = `${bin}:${path ?? ''}`;
   try {
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(Layer.build(local.runner!({ ...makeTestContext(), data: w.root, direct: ['missing-model'] })))
+      Effect.scoped(Layer.build(local().runner!({ ...makeTestContext(), data: w.root, direct: ['missing-model'] })))
     );
     expect(JSON.stringify(exit)).toContain('Nothing answers to missing-model');
   } finally {
@@ -307,61 +336,28 @@ it('checks model readiness of the local model hosts', async () => {
   }
 });
 
-it('selects the committed graph before discovering tracker and execution plugins', async () => {
+it('drives the committed graph, not the working one', async () => {
   const w = await makeInstance('snapshot');
   const graph = join(w.seed, '.agentgraph');
   cpSync(w.graph, graph, { recursive: true });
-  mkdirSync(join(graph, 'plugins'));
-  const selected = join(w.root, 'selected');
   const driven = join(w.root, 'driven');
-  writeFileSync(
-    join(graph, 'plugins/selected.ts'),
-    `
-import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
-export default { name: 'selected', tracker: host => {
-  writeFileSync(${JSON.stringify(selected)}, import.meta.dirname);
-  return folder.tracker(host);
-} };`
-  );
   const config = join(w.root, 'config.ts');
   writeFileSync(
     config,
     `import { writeFileSync } from 'node:fs';
 import { opencode } from ${JSON.stringify(new URL('../harnesses/opencode.ts', import.meta.url).href)};
-export default { harnesses: [opencode()], providers: [{ name: 'scoped', harnesses: ['opencode'], ready: () => true,
+import root from ${rootConfig};
+export default { harnesses: [opencode()], plugins: root.plugins, providers: [{ name: 'scoped', harnesses: ['opencode'], ready: () => true,
   settings: ({ env }) => { writeFileSync(${JSON.stringify(driven)}, env.AGENTGRAPH_DIR); return {}; } }] };`
   );
   git(w.seed, 'add', '.agentgraph');
   git(w.seed, 'commit', '-qm', 'graph');
-  const leaked = join(w.root, 'leaked');
-  writeFileSync(
-    join(graph, 'plugins/uncommitted.ts'),
-    `import { writeFileSync } from 'node:fs';
-writeFileSync(${JSON.stringify(leaked)}, 'leaked'); throw new Error('uncommitted plugin');`
-  );
-  w.save({ graph: undefined, tracker: 'selected', provider: 'scoped' });
+  writeFileSync(join(graph, 'uncommitted.md'), 'uncommitted');
+  w.save({ graph: undefined, provider: 'scoped' });
   const result = w.runWithEnv({ AGENTGRAPH_CONFIG: config }, 'loop', '--once');
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
-  expect(existsSync(leaked)).toBe(false);
-  expect(readFileSync(selected, 'utf8')).toBe(realpathSync(join(readFileSync(driven, 'utf8'), 'plugins')));
+  expect(existsSync(join(readFileSync(driven, 'utf8'), 'uncommitted.md'))).toBe(false);
   expect(readFileSync(driven, 'utf8')).not.toBe(graph);
-});
-
-it('does not discover graph plugins for stored-data commands', async () => {
-  const w = await makeInstance('stored');
-  w.save({ tracker: 'unreviewed' });
-  const marker = join(w.root, 'imported');
-  mkdirSync(join(w.graph, 'plugins'));
-  writeFileSync(
-    join(w.graph, 'plugins/unreviewed.ts'),
-    `import { writeFileSync } from 'node:fs';
-writeFileSync(${JSON.stringify(marker)}, 'imported'); throw new Error('unexpected import');`
-  );
-  const shown = w.run('show');
-  const pruned = w.run('prune-logs');
-  expect([shown.status, pruned.status]).toEqual([0, 0]);
-  expect(existsSync(marker)).toBe(false);
 });
 
 const PREFLIGHT = ['local', 'remote'] as const;
@@ -407,19 +403,13 @@ it.each(LOG_OVERRIDES)('--logs %s overrides environment value %s through executi
   writeFileSync(file, `ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_CHECK_LOGS=${env}\n`);
   w.save({ env: file, provider: 'anthropic' });
   const saved = join(w.root, 'log-choice');
-  mkdirSync(join(w.graph, 'plugins'));
-  writeFileSync(
-    join(w.graph, 'plugins/logs.ts'),
-    `
-import { writeFileSync } from 'node:fs';
-import { Effect, Layer } from ${JSON.stringify(import.meta.resolve('effect'))};
-import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
-import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
-export default { name: 'logs', tracker: host => { const setup = folder.tracker(host); return { ...setup,
-layer: (trust, as) => Layer.unwrap(Effect.map(settings, s => {
-  writeFileSync(${JSON.stringify(saved)}, s.checkLogs); return setup.layer(trust, as);
-})) }; } };`
-  );
+  writeConfig(w, {
+    logs: spyTracker(
+      'logs',
+      `Layer.unwrap(Effect.map(settings, s => { writeFileSync(${JSON.stringify(saved)}, s.checkLogs); return setup.layer(trust, as); }))`,
+      settingsImports
+    ),
+  });
   const result = w.runWithEnv({ AGENTGRAPH_CHECK_LOGS: env }, 'loop', '--once', '--tracker', 'logs', '--logs', flag);
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
   expect(readFileSync(saved, 'utf8')).toBe(flag);
@@ -519,20 +509,13 @@ it.each(STUDIO_PATHS)(
   15_000
 );
 
-it('does not import working graph plugins for an origin-less GitHub instance', async () => {
+it('checks the committed graph of an origin-less GitHub instance', async () => {
   const w = await makeInstance('remote-snapshot');
   const graph = join(w.seed, '.agentgraph');
   mkdirSync(graph);
   writeFileSync(join(graph, 'settings.yaml'), '{}');
   git(w.seed, 'add', '.agentgraph');
   git(w.seed, 'commit', '-qm', 'graph');
-  const marker = join(w.root, 'uncommitted');
-  mkdirSync(join(graph, 'plugins'));
-  writeFileSync(
-    join(graph, 'plugins/unreviewed.ts'),
-    `import { writeFileSync } from 'node:fs';
-writeFileSync(${JSON.stringify(marker)}, 'imported'); throw new Error('unreviewed plugin');`
-  );
   const env = join(w.root, 'app.env');
   writeFileSync(env, 'AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\n');
   w.save({ graph: undefined, tracker: 'github', env });
@@ -543,7 +526,6 @@ writeFileSync(${JSON.stringify(marker)}, 'imported'); throw new Error('unreviewe
     'ok',
     expect.stringContaining('committed version on main'),
   ]);
-  expect(existsSync(marker)).toBe(false);
   symlinkSync('../README.md', join(graph, 'leak.md'));
   git(w.seed, 'add', '.agentgraph/leak.md');
   git(w.seed, 'commit', '-qm', 'link');
@@ -551,7 +533,6 @@ writeFileSync(${JSON.stringify(marker)}, 'imported'); throw new Error('unreviewe
   expect([rejected.status, rejected.stderr]).toEqual([1, expect.stringContaining('links or submodules')]);
   w.save({ graph: undefined, tracker: 'github', env, base: 'absent' });
   expect(w.run('check').status).toBe(1);
-  expect(existsSync(marker)).toBe(false);
 });
 
 it('prints the startup banner for an origin-less instance with a committed graph', async () => {
@@ -638,21 +619,16 @@ it('prepares the selected provider before CLI dispatch', async () => {
   mkdirSync(join(w.graph, 'workflows'));
   writeFileSync(join(w.graph, 'workflows/repair.md'), '---\non: issues\nagent: a\n---\n');
   const captured = join(w.root, 'provider-settings');
-  mkdirSync(join(w.graph, 'plugins'));
-  writeFileSync(
-    join(w.graph, 'plugins/selected.ts'),
-    `
-import { writeFileSync } from 'node:fs';
-import { Effect, Layer, Redacted } from ${JSON.stringify(import.meta.resolve('effect'))};
-import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
-import { readHarnessSettings } from ${JSON.stringify(new URL('../src/harnesses.ts', import.meta.url).href)};
-import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
-export default { name: 'selected', tracker: host => { const setup = folder.tracker(host); return { ...setup,
-layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
+  writeConfig(w, {
+    selected: spyTracker(
+      'selected',
+      `Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
   writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ proxy: s.proxy.url, key: s.passed.ANTHROPIC_API_KEY ? Redacted.value(s.passed.ANTHROPIC_API_KEY) : undefined, provider: harness.provider }));
   return setup.layer(trust, as);
-})) }; } };`
-  );
+}))`,
+      settingsImports
+    ),
+  });
   await writeIssueFile(w.instance.tracker, { title: 'Repair', author: 'owner', labels: [] }, '');
   const result = w.run('start', '--issue', '1', '--workflow', 'repair', '--tracker', 'selected');
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
@@ -668,17 +644,8 @@ it('releases the loop lock on SIGTERM before a replacement starts', async () => 
   const env = join(w.root, 'model.env');
   writeFileSync(env, 'ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_EVERY=60\n');
   w.save({ env, provider: 'anthropic' });
-  const ready = join(w.root, 'loop-ready');
-  mkdirSync(join(w.graph, 'plugins'));
-  writeFileSync(
-    join(w.graph, 'plugins/ready.ts'),
-    `
-import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
-export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
-layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
-}; } };`
-  );
+  const ready = `${w.instance.data}.ready`;
+  writeReady(w);
   const child = spawn(
     process.execPath,
     [cli, 'loop', '--instance', 'terminate', '--data', w.root, '--tracker', 'ready'],
@@ -689,6 +656,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
         PATH: process.env.PATH,
         NODE_OPTIONS: '',
         AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+        AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
         AGENTGRAPH_RUNNER: 'box',
         AGENTGRAPH_SANDBOX_URL: 'http://unused',
       },
@@ -715,17 +683,8 @@ it('keeps the last settings when the instance env vanishes between syncs, then s
   const env = join(w.root, 'model.env');
   writeFileSync(env, 'ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_EVERY=0.002\n');
   w.save({ env, provider: 'anthropic' });
-  const ready = join(w.root, 'loop-ready');
-  mkdirSync(join(w.graph, 'plugins'));
-  writeFileSync(
-    join(w.graph, 'plugins/ready.ts'),
-    `
-import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
-export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
-layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
-}; } };`
-  );
+  const ready = `${w.instance.data}.ready`;
+  writeReady(w);
   const child = spawn(process.execPath, [cli, 'loop', '--instance', 'rotate', '--data', w.root, '--tracker', 'ready'], {
     cwd: w.root,
     stdio: 'pipe',
@@ -733,6 +692,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
       PATH: process.env.PATH,
       NODE_OPTIONS: '',
       AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+      AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
       AGENTGRAPH_RUNNER: 'box',
       AGENTGRAPH_SANDBOX_URL: 'http://unused',
     },
@@ -760,23 +720,14 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
 
 const makeInstances = async (names: string[]) => {
   const w = await makeInstance(names[0]!);
+  writeReady(w);
   const env = join(w.root, 'model.env');
   writeFileSync(env, 'ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_EVERY=60\n');
   const graphs = await Promise.all(
     names.map(async name => {
       const graph = join(w.root, `graph-${name}`);
-      const ready = join(w.root, `ready-${name}`);
-      mkdirSync(join(graph, 'plugins'), { recursive: true });
+      mkdirSync(graph, { recursive: true });
       writeFileSync(join(graph, 'settings.yaml'), '{}');
-      writeFileSync(
-        join(graph, 'plugins/ready.ts'),
-        `
-import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
-export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
-layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
-}; } };`
-      );
       const checkout = name === names[0] ? w.seed : join(w.root, '..', `checkout-${name}`);
       if (checkout !== w.seed) git(w.root, 'clone', '-q', w.seed, checkout);
       const instance = await ensureInstance(w.root, name, checkout);
@@ -794,7 +745,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
           tracker: 'ready',
         })
       );
-      return { name, graph, ready, data: instance.data, checkout: instance.checkout };
+      return { name, graph, ready: `${instance.data}.ready`, data: instance.data, checkout: instance.checkout };
     })
   );
   const spawnLoop = (...args: string[]) =>
@@ -805,6 +756,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
         PATH: process.env.PATH,
         NODE_OPTIONS: '',
         AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+        AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
         AGENTGRAPH_RUNNER: 'box',
         AGENTGRAPH_SANDBOX_URL: 'http://unused',
       },
@@ -822,6 +774,7 @@ it('serves every loop instance in one process and keeps going when one fails to 
       PATH: process.env.PATH,
       NODE_OPTIONS: '',
       AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+      AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
       AGENTGRAPH_RUNNER: 'box',
       AGENTGRAPH_SANDBOX_URL: 'http://unused',
     },
@@ -879,21 +832,17 @@ it('resolves each loop instance from its own files, whatever the shell sets', as
         tracker: 'ready',
       })
     );
-    writeFileSync(
-      join(graph, 'plugins/ready.ts'),
-      `
-import { writeFileSync } from 'node:fs';
-import { Effect, Layer, Option } from ${JSON.stringify(import.meta.resolve('effect'))};
-import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
-import { readHarnessSettings } from ${JSON.stringify(new URL('../src/harnesses.ts', import.meta.url).href)};
-import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
-export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
-layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
-  writeFileSync(${JSON.stringify(join(w.root, `captured-${name}`))}, JSON.stringify({ studio: s.studio, app: s.pluginEnv.AGENTGRAPH_APP_ID, provider: harness.provider }));
-  return setup.layer(trust, as);
-})) }; } };`
-    );
   }
+  writeConfig(w, {
+    ready: spyTracker(
+      'ready',
+      `Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
+  writeFileSync(\`\${host.data}.captured\`, JSON.stringify({ studio: s.studio, app: s.pluginEnv.AGENTGRAPH_APP_ID, provider: harness.provider }));
+  return setup.layer(trust, as);
+}))`,
+      settingsImports
+    ),
+  });
   const result = spawnSync(
     process.execPath,
     [cli, 'loop', '--once', '--data', w.root, '--instance', 'left', '--instance', 'right'],
@@ -904,6 +853,7 @@ layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: re
         PATH: process.env.PATH,
         NODE_OPTIONS: '',
         AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+        AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
         AGENTGRAPH_RUNNER: 'box',
         AGENTGRAPH_SANDBOX_URL: 'http://unused',
         AGENTGRAPH_APP_ID: 'shell-app',
@@ -917,7 +867,7 @@ layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: re
     0,
     expect.stringContaining('ignoring AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY, AGENTGRAPH_PROVIDER from the shell'),
   ]);
-  expect(w.graphs.map(g => JSON.parse(readFileSync(join(w.root, `captured-${g.name}`), 'utf8')))).toEqual([
+  expect(w.graphs.map(g => JSON.parse(readFileSync(`${g.data}.captured`, 'utf8')))).toEqual([
     { studio: 'http://left.example/left', app: 'left-app', provider: 'anthropic' },
     { studio: 'http://shell.example/right', provider: 'anthropic' },
   ]);
@@ -940,28 +890,23 @@ it('releases the lock of every served instance on SIGTERM', async () => {
   }
 });
 
-it('invalidates loaded virtual pages when switching graphs and removing a plugin', async () => {
+it('reloads loaded virtual pages when switching graphs', async () => {
   const w = await makeInstance('pages');
   const other = join(w.root, 'other-pages');
   mkdirSync(other);
-  writeFileSync(join(other, 'settings.yaml'), '{}');
-  const sdk = JSON.stringify(new URL('../src/plugin.ts', import.meta.url).href);
   for (const [graph, name] of [
     [w.graph, 'A'],
     [other, 'B'],
-  ]) {
-    mkdirSync(join(graph!, 'plugins/pages'), { recursive: true });
-    writeFileSync(join(graph!, 'plugins/pages', `${name}.tsx`), 'export default function Page() { return null; }');
-    writeFileSync(
-      join(graph!, 'plugins/count.ts'),
-      `
-import { makePlugin } from ${sdk};
+  ])
+    writeFileSync(join(graph!, 'settings.yaml'), `plugins: { count: { name: ${name} } }\n`);
+  const config = writeConfig(w, {
+    count: `import { makePlugin } from ${JSON.stringify(new URL('../src/plugin.ts', import.meta.url).href)};
 import { Effect, Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
-export default makePlugin({ name: 'count', studio: { title: 'Count',
-  page: new URL('./pages/${name}.tsx', import.meta.url), dataSchema: Schema.String,
-  read: () => Effect.succeed('${name}') } });`
-    );
-  }
+export default makePlugin({ name: 'count', settingsSchema: Schema.Struct({ name: Schema.String }),
+  studio: { title: 'Count', page: new URL('./Page.tsx', import.meta.url), dataSchema: Schema.String,
+  read: settings => Effect.succeed(settings.name) } });`,
+  });
+  writeFileSync(join(config, '..', 'Page.tsx'), 'export default function Page() { return null; }');
   vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root: w.root, names: ['pages'] }));
   const { createServer } = await import(pathToFileURL(join(studioDir, 'node_modules/vite/dist/node/index.js')).href);
   const server = await createServer({
@@ -977,17 +922,12 @@ export default makePlugin({ name: 'count', studio: { title: 'Count',
   server.ws.send = (...args: unknown[]) => void sent.push(args);
   const page = 'virtual:agentgraph-page/pages/count';
   try {
-    expect((await server.transformRequest(page))?.code).toContain('/A.tsx');
+    expect((await server.transformRequest(page))?.code).toContain('/Page.tsx');
     w.save({ graph: other });
     server.watcher.emit('all', 'change', realpathSync(join(w.instance.dir, 'instance.yaml')));
     await vi.waitFor(() => expect(sent).toContainEqual([{ type: 'full-reload' }]), { timeout: 5000 });
-    expect((await server.transformRequest(page))?.code).toContain('/B.tsx');
-    sent.length = 0;
-    rmSync(join(other, 'plugins/count.ts'));
-    server.watcher.emit('all', 'unlink', realpathSync(other) + '/plugins/count.ts');
-    await vi.waitFor(() => expect(sent).toContainEqual([{ type: 'full-reload' }]), { timeout: 5000 });
     expect(server.moduleGraph.getModuleById('\0virtual:agentgraph-page/pages/count')?.transformResult).toBeNull();
-    await expect(server.transformRequest(page)).rejects.toThrow();
+    expect((await server.transformRequest(page))?.code).toContain('/Page.tsx');
   } finally {
     await server.close();
     vi.unstubAllEnvs();

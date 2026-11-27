@@ -12,10 +12,7 @@ import type { Instance } from '../src/settings.ts';
 import { Tracker } from '../src/tracker.ts';
 
 it('starts, says and closes on a third tracker plugin that core does not know', async () => {
-  const picked = await pickTracker('memo', {
-    dir: join(import.meta.dirname, 'fixtures', 'memo-tracker'),
-    fromRepo: false,
-  });
+  const picked = await pickTracker('memo', join(import.meta.dirname, 'fixtures/memo-tracker/agentgraph.config.ts'));
   if ('problem' in picked) throw new Error(picked.problem);
   const setup = picked.tracker({ repo: 'o/r', studio: '', data: '/unused', env: {} });
   const writer = setup.writeAs!('morgan');

@@ -196,7 +196,6 @@ const writeIssue = (dir: string, { number, body, url: _url, pull, ...front }: Is
   writePull(dir, number, pull);
 };
 
-/** @internal */
 export const writeTimelineEvent = async (
   dir: string,
   m: Omit<Event, 'id' | 'bot' | 'at' | 'comment'> & { comment?: Pick<Comment, 'body' | 'path' | 'line' | 'under'> }
@@ -712,8 +711,9 @@ export const makeFolderSetup = (dir: string | undefined): TrackerSetup => {
   };
 };
 
-export const folder = makePlugin({
-  name: 'folder',
-  watch: watchTrackerEdits,
-  tracker: ({ dir }) => makeFolderSetup(dir),
-});
+export const folder = () =>
+  makePlugin({
+    name: 'folder',
+    watch: watchTrackerEdits,
+    tracker: ({ dir }) => makeFolderSetup(dir),
+  });

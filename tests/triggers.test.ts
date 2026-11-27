@@ -98,7 +98,7 @@ const stars = makePlugin({
 });
 
 const starredGraph = async () => {
-  const { triggers } = await readPlugins(undefined, {}, { builtins: [stars] });
+  const { triggers } = await readPlugins([stars]);
   const star = { ...w, name: 'star', on: { starred: { label: 'star' } } };
   return { ...graph, workflows: { star }, registry: { ...graph.registry, triggers } };
 };
@@ -109,7 +109,7 @@ const starred = (actor: string, trusted: boolean): Event =>
 describe('plugin triggers', () => {
   it('fails the graph load on an on key no loaded plugin registers', async () => {
     const dir = await makeGraphDir({ 'workflows/w.md': '---\non: { stars: {} }\nsteps:\n  a: { run: make }\n---\n' });
-    await expect(Effect.runPromise(loadGraph(dir, []))).rejects.toThrow(
+    await expect(Effect.runPromise(loadGraph(dir, [], undefined, []))).rejects.toThrow(
       'workflows/w.md: on.stars: no loaded plugin registers the trigger stars'
     );
   });

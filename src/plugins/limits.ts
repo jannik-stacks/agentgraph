@@ -75,30 +75,32 @@ export const formatRaise = (max: Values, run: Meta, key: keyof typeof keys) => {
 
 const wait = (why: string) => ({ verb: 'wait' as const, input: { why } });
 
-export const limits = makePlugin<typeof settings.Type>({
-  name: 'limits',
-  settingsSchema: settings,
-  repoSettingsSchema: settings,
-  on: {
-    session: ({ issue, spend, minutes, stop }, { settings: s, meta }) => {
-      const before = Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(meta.read()));
-      const shown = (m?: Meta) => m && { minutes: m.minutes.value, costNote: `of $${m.usdPerRun.value}` };
-      const max = { usdPerRun: s.max?.usdPerRun ?? s.usdPerRun, minutes: s.max?.minutes ?? minutes };
-      if (max.minutes < minutes)
-        return { ...shown(before), call: wait(`plugins.limits.max minutes is below limits.minutes ${minutes}.`) };
-      const base = { usdPerRun: s.usdPerRun, minutes };
-      const read = issue ? readLimits(base, max, issue) : (before ?? readLimits(base, max, { labels: [], events: [] }));
-      if ('why' in read) return { ...shown(before), call: wait(read.why) };
-      const timeout = stop === 'timeout' || (before?.timeout && read.minutes.value <= before.minutes.value);
-      const next: Meta = timeout ? { ...read, timeout: true } : read;
-      const call = timeout
-        ? wait(`A command ran past the ${next.minutes.value}-minute limit, ${formatRaise(max, next, 'minutes')}`)
-        : spend.usd >= next.usdPerRun.value
-          ? wait(
-              `Spent ${formatSpend(spend)} of the $${next.usdPerRun.value} usd-per-run limit, ${formatRaise(max, next, 'usd-per-run')}`
-            )
-          : undefined;
-      return { meta: next, ...shown(next), ...(call && { call }) };
+export const limits = () =>
+  makePlugin<typeof settings.Type>({
+    name: 'limits',
+    settingsSchema: settings,
+    on: {
+      session: ({ issue, spend, minutes, stop }, { settings: s, meta }) => {
+        const before = Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(meta.read()));
+        const shown = (m?: Meta) => m && { minutes: m.minutes.value, costNote: `of $${m.usdPerRun.value}` };
+        const max = { usdPerRun: s.max?.usdPerRun ?? s.usdPerRun, minutes: s.max?.minutes ?? minutes };
+        if (max.minutes < minutes)
+          return { ...shown(before), call: wait(`plugins.limits.max minutes is below limits.minutes ${minutes}.`) };
+        const base = { usdPerRun: s.usdPerRun, minutes };
+        const read = issue
+          ? readLimits(base, max, issue)
+          : (before ?? readLimits(base, max, { labels: [], events: [] }));
+        if ('why' in read) return { ...shown(before), call: wait(read.why) };
+        const timeout = stop === 'timeout' || (before?.timeout && read.minutes.value <= before.minutes.value);
+        const next: Meta = timeout ? { ...read, timeout: true } : read;
+        const call = timeout
+          ? wait(`A command ran past the ${next.minutes.value}-minute limit, ${formatRaise(max, next, 'minutes')}`)
+          : spend.usd >= next.usdPerRun.value
+            ? wait(
+                `Spent ${formatSpend(spend)} of the $${next.usdPerRun.value} usd-per-run limit, ${formatRaise(max, next, 'usd-per-run')}`
+              )
+            : undefined;
+        return { meta: next, ...shown(next), ...(call && { call }) };
+      },
     },
-  },
-});
+  });

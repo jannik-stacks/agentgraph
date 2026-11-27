@@ -107,7 +107,7 @@ describe('folder watch', () => {
   it('sleeps through lock files and wakes on an issue edit after them', async () => {
     const dir = tmp('tracker-watch');
     const sweeps: unknown[] = [];
-    const stop = await folder.watch!({
+    const stop = await folder().watch!({
       ...makeTestContext(),
       readInstances: () => [
         {

@@ -41,7 +41,7 @@ export default defineConfig({
   envPrefix: [],
   cacheDir: `node_modules/.vite-${server.port}`,
   plugins: [
-    makeStudioAuthPlugin(served),
+    makeStudioAuthPlugin(),
     noNodeInBrowser(),
     pages,
     makeStudioDevApiPlugin(served, pages.readStores),

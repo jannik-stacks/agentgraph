@@ -3,7 +3,7 @@ import { request } from 'node:http';
 import { connect, createServer, type Socket } from 'node:net';
 import { Redacted } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readPlugins, type WatchInstance } from '../src/plugin.ts';
+import { type WatchInstance } from '../src/plugin.ts';
 import { github } from '../src/plugins/github.ts';
 import { startGithubWebhook } from '../src/plugins/webhook.ts';
 import { makeTestContext } from './kit.ts';
@@ -221,33 +221,23 @@ describe('github webhook', () => {
 });
 
 describe('github watch', () => {
-  const watchContext = (settings: { listen?: { port: number } }, env: Record<string, string>) => ({
-    ...makeTestContext(settings),
+  const watchContext = (env: Record<string, string>) => ({
+    ...makeTestContext(),
     env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
     readInstances: () => [],
     deliver: async () => ({ added: 0, dropped: 0 }),
   });
   const env = { AGENTGRAPH_APP_ID: '1', AGENTGRAPH_APP_KEY: 'key', AGENTGRAPH_APP_WEBHOOK_SECRET: secret };
 
-  it('takes listen from host settings only', async () => {
-    const listed = { github: { listen: { port: 5188 } } };
-    await expect(readPlugins(undefined, {}, { builtins: [github], origin: 'repo', listed })).rejects.toThrow(
-      'plugins.github: a repo graph cannot set github'
-    );
-    await expect(readPlugins(undefined, listed, { builtins: [github], origin: 'host' })).resolves.toBeDefined();
-  });
-
   it('polls without a listener when listen is unset', async () => {
-    const stop = await github.watch!(watchContext({}, {}));
+    const stop = await github().watch!(watchContext({}));
     await stop();
   });
 
   it('fails to start a listener without the webhook secret', async () => {
     await expect(
-      github.watch!(watchContext({ listen: { port: 0 } }, { AGENTGRAPH_APP_ID: '1', AGENTGRAPH_APP_KEY: 'key' }))
-    ).rejects.toThrow(
-      'plugins.github.listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET'
-    );
+      github({ listen: { port: 0 } }).watch!(watchContext({ AGENTGRAPH_APP_ID: '1', AGENTGRAPH_APP_KEY: 'key' }))
+    ).rejects.toThrow('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
   });
 
   it('fails to start when the port is taken', async () => {
@@ -255,6 +245,6 @@ describe('github watch', () => {
     await new Promise<void>(resolve => taken.listen(0, '127.0.0.1', resolve));
     stops.push(() => new Promise(resolve => taken.close(resolve)));
     const port = (taken.address() as { port: number }).port;
-    await expect(github.watch!(watchContext({ listen: { port } }, env))).rejects.toThrow('EADDRINUSE');
+    await expect(github({ listen: { port } }).watch!(watchContext(env))).rejects.toThrow('EADDRINUSE');
   });
 });

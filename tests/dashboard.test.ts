@@ -1,7 +1,6 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { Effect, Schema, Stream } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startStudioServer } from './studio.ts';
@@ -11,8 +10,9 @@ import { ensureInstance } from '../src/instance.ts';
 import { makeInstanceHost } from '../src/engine.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { findIssueDir, folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
-import { DashboardSettings, DashboardData, DashboardSnapshot } from '../examples/dashboard/plugins/dashboard/data.ts';
-import { readDashboard } from '../examples/dashboard/plugins/dashboard/read.ts';
+import { dashboard } from '../examples/plugins/dashboard/dashboard.ts';
+import { DashboardSettings, DashboardData, DashboardSnapshot } from '../examples/plugins/dashboard/data.ts';
+import { readDashboard } from '../examples/plugins/dashboard/read.ts';
 import { makeRun } from './kit.ts';
 import type { RunRecord } from '../src/types.ts';
 
@@ -25,6 +25,7 @@ const makeData = () => {
 afterEach(() => folders.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true })));
 
 const now = new Date('2026-11-09T12:00:00Z');
+const examplesConfig = join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts');
 
 const readFirstWidgetRows = (sections: typeof DashboardData.Type) =>
   sections.map(section =>
@@ -166,7 +167,7 @@ it('reads the tracker once per window while its last read is fresh', async () =>
 it('registers the example page, reuses settings and reads a changed run', async () => {
   const data = makeData();
   const hosts = { live: makeInstanceHost({ data }) };
-  const { pages } = await readPlugins(join(import.meta.dirname, '../examples/dashboard'), {
+  const { pages } = await readPlugins([dashboard()], {
     dashboard: { widgets: [{ title: 'runs', type: 'table', source: 'runs', days: 2 }] },
   });
   expect(pages.map(page => ({ name: page.name, watch: page.watch(hosts) }))).toEqual([
@@ -258,10 +259,7 @@ it('skips a malformed run and issues without a tracker', async () => {
 it('serves the example page and refreshes it through the existing change path', async () => {
   const graph = makeData();
   const data = makeData();
-  mkdirSync(join(graph, 'plugins'));
   mkdirSync(join(data, 'r1'), { recursive: true });
-  const source = pathToFileURL(join(import.meta.dirname, '../examples/dashboard/plugins/dashboard.ts')).href;
-  writeFileSync(join(graph, 'plugins/dashboard.ts'), `export { default } from ${JSON.stringify(source)};`);
   writeFileSync(
     join(graph, 'settings.yaml'),
     JSON.stringify({ plugins: { dashboard: { widgets: [{ title: 'runs', type: 'table', source: 'runs', days: 2 }] } } })
@@ -274,13 +272,14 @@ it('serves the example page and refreshes it through the existing change path', 
   writeRun('waiting');
   vi.stubEnv('AGI_STUDIO_DIR', graph);
   vi.stubEnv('AGI_STUDIO_DATA', data);
+  vi.stubEnv('AGENTGRAPH_CONFIG', examplesConfig);
   const { server, base } = await startStudioServer();
   try {
     expect(await (await fetch(`${base}/@id/__x00__virtual:served`)).text()).not.toContain('"message"');
     const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
     expect(manifest).toContain('href:"/plugins/dashboard"');
     const page = await fetch(
-      `${base}/@fs${join(import.meta.dirname, '../examples/dashboard/plugins/dashboard/DashboardPage.tsx')}`
+      `${base}/@fs${join(import.meta.dirname, '../examples/plugins/dashboard/DashboardPage.tsx')}`
     );
     expect(page.status).toBe(200);
     expect(await page.text()).toContain('Days use UTC');
@@ -308,45 +307,53 @@ const writeStatusRun = (data: string, id: string, status: RunRecord['status']) =
   );
 };
 
-it('serves the example as one studio page over every served instance', async () => {
+it('serves the example page for each served instance on its own runs', async () => {
   const { root: dir, seed } = seeded('studio-dashboard', { 'README.md': 'hello' });
   removeAfter(dir);
   const root = join(dir, 'instances');
+  const graph = join(dir, 'graph');
+  cpSync(join(import.meta.dirname, '../examples/starter'), graph, { recursive: true });
+  appendFileSync(
+    join(graph, 'settings.yaml'),
+    '  dashboard:\n    widgets: [{ title: runs, type: table, source: runs, days: 2 }]\n'
+  );
   const served = await Promise.all(['live', 'bench'].map(name => ensureInstance(root, name, seed)));
   for (const i of served) {
     writeFileSync(
       join(i.dir, 'instance.yaml'),
-      `checkout: ${seed}\nbase: main\nowner: o\nexported: {}\ngraph: ${join(import.meta.dirname, '../examples/starter')}\n`
+      `checkout: ${seed}\nbase: main\nowner: o\nexported: {}\ngraph: ${graph}\n`
     );
     writeStatusRun(i.data, 'r1', 'waiting');
   }
-  vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['live', 'bench', 'gone'] }));
-  vi.stubEnv('AGI_STUDIO_PLUGINS', join(import.meta.dirname, '../examples/dashboard'));
+  vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['live', 'bench'] }));
+  vi.stubEnv('AGENTGRAPH_CONFIG', examplesConfig);
   const { server, base } = await startStudioServer();
   const read = async (query = '') => {
     const response = await fetch(`${base}/api/plugins/dashboard/data${query}`);
-    return response.ok ? Schema.decodeUnknownSync(DashboardData)(await response.json()) : response.status;
+    return response.ok
+      ? readFirstWidgetRows(Schema.decodeUnknownSync(DashboardData)(await response.json()))
+      : response.status;
   };
-  const count = (snapshot: Awaited<ReturnType<typeof read>>) =>
-    typeof snapshot === 'number' ? snapshot : readFirstWidgetRows(snapshot);
   try {
     const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
-    const before = await read();
+    const before = [await read('?instance=live'), await read('?instance=bench')];
     const sent = vi.spyOn(server.ws, 'send');
     writeStatusRun(served[1]!.data, 'r1', 'done');
     await vi.waitFor(() =>
-      expect(sent).toHaveBeenCalledWith('agi:changed', { topics: expect.arrayContaining(['dashboard']) })
+      expect(sent).toHaveBeenCalledWith('agi:changed', { topics: expect.arrayContaining(['bench:dashboard']) })
     );
     expect({
-      page: manifest.includes('href:"/plugins/dashboard",builtin:false,instance:undefined'),
-      before: count(before),
-      after: count(await read()),
-      scoped: await read('?instance=live'),
+      pages: ['live', 'bench'].map(name =>
+        manifest.includes(`instance:"${name}",load:()=>import("/@id/__x00__virtual:agentgraph-page/${name}/dashboard")`)
+      ),
+      before,
+      after: [await read('?instance=live'), await read('?instance=bench')],
+      unscoped: await read(),
     }).toEqual({
-      page: true,
-      before: [['waiting'], ['waiting'], `there is no instance gone under ${root}`],
-      after: [['waiting'], ['done'], `there is no instance gone under ${root}`],
-      scoped: 404,
+      pages: [true, true],
+      before: [[['waiting']], [['waiting']]],
+      after: [[['waiting']], [['done']]],
+      unscoped: 404,
     });
   } finally {
     await server.close();

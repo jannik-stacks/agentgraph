@@ -12,18 +12,19 @@ const makeReaction = (m: Event) =>
       }
     : undefined;
 
-export const eyes = makePlugin({
-  name: 'eyes',
-  on: {
-    delivery: async ({ events }, { write }) => {
-      const reactions = [];
-      for (const m of events) {
-        const react = makeReaction(m);
-        if (!react || !(await write(m.issue, react)).ok) continue;
-        const { kind: _kind, ...target } = react;
-        reactions.push({ issue: m.issue, ...target });
-      }
-      return reactions.length ? { meta: { reactions } } : undefined;
+export const eyes = () =>
+  makePlugin({
+    name: 'eyes',
+    on: {
+      delivery: async ({ events }, { write }) => {
+        const reactions = [];
+        for (const m of events) {
+          const react = makeReaction(m);
+          if (!react || !(await write(m.issue, react)).ok) continue;
+          const { kind: _kind, ...target } = react;
+          reactions.push({ issue: m.issue, ...target });
+        }
+        return reactions.length ? { meta: { reactions } } : undefined;
+      },
     },
-  },
-});
+  });

@@ -5,7 +5,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { makeStudioPagesPlugin } from '../studio/plugins.ts';
-import type { BenchData, BenchRow } from '../examples/plugins/bench/plugins/bench/data.ts';
+import type { BenchData, BenchRow } from '../examples/plugins/bench/data.ts';
 import { getQuantile } from '../src/stats.ts';
 import { createStudioServer, runStudioAction, startStudioServer, studioDependency } from './studio.ts';
 import { makeRun, tmp } from './kit.ts';
@@ -28,7 +28,21 @@ import {
 import { type Trace } from '../src/types.ts';
 
 type Row = BenchRow;
-const bench = join(import.meta.dirname, '../examples/plugins/bench/plugins/bench.ts');
+const serveBench = (out: string, sets: string[]) => {
+  const graph = join(out, 'graph');
+  mkdirSync(graph, { recursive: true });
+  writeFileSync(join(graph, 'settings.yaml'), 'plugins: {}\n');
+  writeFileSync(
+    join(out, 'agentgraph.config.ts'),
+    `import config from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
+import { bench } from ${JSON.stringify(join(import.meta.dirname, '../examples/plugins/bench/bench.ts'))};
+export default { ...config, plugins: [...config.plugins, bench({ sets: ${JSON.stringify(sets)} })] };
+`
+  );
+  vi.stubEnv('AGENTGRAPH_CONFIG', join(out, 'agentgraph.config.ts'));
+  vi.stubEnv('AGI_STUDIO_DIR', graph);
+  vi.stubEnv('AGI_STUDIO_DATA', join(out, 'served'));
+};
 const at = '2026-10-16T05:00:00.000Z';
 
 const row = (over: Partial<Row>): Row => ({
@@ -326,12 +340,7 @@ describe('the bench page data', () => {
     const run = makeRun({ id: 'issue-1', started: at, workflow: 'issue', meta: { engine: { origin } }, versions });
     writeFileSync(join(data, 'issue-1', 'run.json'), '{');
     writeFileSync(join(data, 'issue-1', 'labels.jsonl'), '{"key":"engine","value":"written"}\n');
-    const folder = join(out, 'pages');
-    mkdirSync(join(folder, 'plugins'), { recursive: true });
-    writeFileSync(join(folder, 'plugins/bench.ts'), `export { default } from ${JSON.stringify(bench)};`);
-    writeFileSync(join(folder, 'settings.yaml'), `plugins:\n  bench:\n    sets: [${JSON.stringify(out)}]\n`);
-    vi.stubEnv('AGI_STUDIO_DIR', undefined);
-    vi.stubEnv('AGI_STUDIO_PLUGINS', folder);
+    serveBench(out, [out]);
     const routes: Record<string, (req: unknown, res: unknown) => void> = {};
     const plugin = makeStudioPagesPlugin().configureServer as (server: unknown) => Promise<void>;
     await plugin({
@@ -393,7 +402,7 @@ describe('bench spread', () => {
     const server = await createStudioServer();
     vi.stubGlobal('location', new URL('http://studio/bench'));
     const { Forest } = await (server.ssrLoadModule as (id: string) => Promise<{ Forest: unknown }>)(
-      join(import.meta.dirname, '../examples/plugins/bench/plugins/bench/Forest.tsx')
+      join(import.meta.dirname, '../examples/plugins/bench/Forest.tsx')
     );
     const rows = ['floor', 'v2'].map(arm =>
       row({ hidden: 1, labels: { ...row({}).labels, arm }, data: `/b/a/${arm}/data`, run: `run-${arm}` })
@@ -444,16 +453,7 @@ describe('a bench data dir', () => {
     renameSync(join(data, 'issue-2'), join(elsewhere, 'issue-2'));
     symlinkSync(join(elsewhere, 'issue-2'), join(data, 'issue-2'));
     symlinkSync(elsewhere, join(out, 'linked'));
-    vi.stubEnv('AGI_STUDIO_DIR', undefined);
-    vi.stubEnv('AGI_STUDIO_DATA', undefined);
-    const folder = join(out, 'pages');
-    mkdirSync(join(folder, 'plugins'), { recursive: true });
-    writeFileSync(join(folder, 'plugins/bench.ts'), `export { default } from ${JSON.stringify(bench)};`);
-    writeFileSync(
-      join(folder, 'settings.yaml'),
-      `plugins:\n  bench:\n    sets: [${JSON.stringify(join(out, 'c', 'v2'))}]\n`
-    );
-    vi.stubEnv('AGI_STUDIO_PLUGINS', folder);
+    serveBench(out, [join(out, 'c', 'v2')]);
     const q = (dir: string) => `?data=${encodeURIComponent(dir)}`;
     const { server, base } = await startStudioServer();
     try {

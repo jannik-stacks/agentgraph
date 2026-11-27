@@ -50,7 +50,6 @@ const own = {
   parked: flag('parked'),
   label: many(Flag.String('label')),
   'run-label': many(Flag.String('run-label').pipe(Flag.withDescription('<key>=<value>'))),
-  plugins: text(Flag.String('plugins').pipe(Flag.withDescription('<dir>'))),
 };
 const table: [verb: string, args: string | undefined, flags: (keyof typeof own)[], what: string][] = [
   [
@@ -78,7 +77,7 @@ const table: [verb: string, args: string | undefined, flags: (keyof typeof own)[
   ['close', 'n', [], 'closes issue n'],
   ['check', 'check', ['runs', 'issue', 'workflow'], 'validates the graph, or runs checks again on ended runs'],
   ['resume', 'run', ['parked'], 'resumes runs parked by engine errors'],
-  ['studio', undefined, ['plugins'], 'starts the studio for this repo and prints its URL'],
+  ['studio', undefined, [], 'starts the studio for this repo and prints its URL'],
   ['prune-logs', undefined, ['apply'], 'counts the check logs no run names, or deletes them'],
   ['import', 'commit|patch issue-file', ['from', 'meta'], 'records a change as an ended run, for check --runs'],
 ];

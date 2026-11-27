@@ -38,7 +38,7 @@ const on = (pull?: Issue, events = [spoke('maintainer'), spoke('bot[bot]')]): Is
   ...(pull && { pull: { ...pull, events: [] } }),
 });
 const bodies = (before: Run | undefined, now: Run, t = on(), runs: Run[] = []) =>
-  proposeQuestion(before, now, t, runs, 'http://studio:5492/', comments.syntax!.format).map(p => p.body);
+  proposeQuestion(before, now, t, runs, 'http://studio:5492/', comments().syntax!.format).map(p => p.body);
 
 describe('the issue status', () => {
   it('comes from the runs on the issue', () => {

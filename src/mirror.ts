@@ -53,7 +53,7 @@ export const findDeadCheckouts = (data: string) => {
   });
 };
 
-export const removeCheckout = (data: string, id: string) =>
+const removeCheckout = (data: string, id: string) =>
   Promise.all(
     Object.values(getCheckoutPaths(data, id)).map(p =>
       rm(p, { recursive: true, force: true }).catch(e => {

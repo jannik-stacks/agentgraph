@@ -16,16 +16,18 @@ const makeSecretCheck =
     };
   };
 
-export const none = makePlugin({ name: 'none', auth: () => () => ({ kind: 'user', user: 'anyone' }) });
+export const none = () => makePlugin({ name: 'none', auth: () => () => ({ kind: 'user', user: 'anyone' }) });
 
-export const token = makePlugin({
-  name: 'token',
-  env: ['AGENTGRAPH_STUDIO_TOKEN'],
-  auth: makeSecretCheck('token', 'AGENTGRAPH_STUDIO_TOKEN', true),
-});
+export const token = () =>
+  makePlugin({
+    name: 'token',
+    env: ['AGENTGRAPH_STUDIO_TOKEN'],
+    auth: makeSecretCheck('token', 'AGENTGRAPH_STUDIO_TOKEN', true),
+  });
 
-export const password = makePlugin({
-  name: 'password',
-  env: ['AGENTGRAPH_STUDIO_PASSWORD'],
-  auth: makeSecretCheck('password', 'AGENTGRAPH_STUDIO_PASSWORD', false),
-});
+export const password = () =>
+  makePlugin({
+    name: 'password',
+    env: ['AGENTGRAPH_STUDIO_PASSWORD'],
+    auth: makeSecretCheck('password', 'AGENTGRAPH_STUDIO_PASSWORD', false),
+  });

@@ -99,11 +99,11 @@ const events = async (s: SessionSpec, lines: string[], exit = 0) => {
 };
 
 const BAD_SETTINGS = [
-  ["export default { harnesses: [], provider: 'missing', providers: [] };\n", 'has no provider missing'],
-  ["export default { harnesses: [], harness: 'missing' };\n", 'has no harness missing'],
-  ["export default { harnesses: [{ name: 'pi' }, { name: 'pi' }] };\n", 'lists the harness pi twice'],
+  ["export default { plugins: [], harnesses: [], provider: 'missing', providers: [] };\n", 'has no provider missing'],
+  ["export default { plugins: [], harnesses: [], harness: 'missing' };\n", 'has no harness missing'],
+  ["export default { plugins: [], harnesses: [{ name: 'pi' }, { name: 'pi' }] };\n", 'lists the harness pi twice'],
   [
-    "export default { harnesses: [], providers: [{ name: 'local' }, { name: 'local' }] };\n",
+    "export default { plugins: [], harnesses: [], providers: [{ name: 'local' }, { name: 'local' }] };\n",
     'lists the provider local twice',
   ],
   ['export const harnesses = [];\n', 'has no default export with a harnesses list'],
@@ -207,7 +207,7 @@ describe('the session loop', () => {
         command: (_spec, route) => ({ cmd: 'custom', args: [], input: '', readonly: false, env: { CUSTOM_AUTH: route.auth ?? '' } }),
         parse: () => () => []
       };
-      export default { harnesses: [{ ...harness, name: 'other' }, harness], harness: 'custom', provider: 'custom-provider', providers: [{ name: 'custom-provider', harnesses: ['custom'], ready: () => true, auth: 'custom-native' }, { name: 'other-provider', harnesses: ['other'], ready: () => true }] };
+      export default { plugins: [], harnesses: [{ ...harness, name: 'other' }, harness], harness: 'custom', provider: 'custom-provider', providers: [{ name: 'custom-provider', harnesses: ['custom'], ready: () => true, auth: 'custom-native' }, { name: 'other-provider', harnesses: ['other'], ready: () => true }] };
     `
     );
     const provider = ConfigProvider.fromEnv({

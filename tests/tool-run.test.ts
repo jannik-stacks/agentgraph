@@ -1,7 +1,8 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { join } from 'node:path';
-import { ConfigProvider, Effect, Layer, Stream } from 'effect';
+import { ConfigProvider, Effect, Layer, Schema, Stream } from 'effect';
+import { makePlugin, tool } from '../src/plugin.ts';
 import { describe, expect, it } from 'vitest';
 import { runSteps } from '../src/run/steps.ts';
 
@@ -24,25 +25,22 @@ describe('custom tools in a run', () => {
       'settings.yaml': '{}',
       'agents/triager.md': '---\nharness: test\ntools: [issues]\n---\nSearch before commenting.\n',
       'workflows/triage.md': '---\non: issues\nagent: triager\n---\nFind related issues.\n',
-      'plugins/issues.ts': `import { makePlugin, tool } from '${new URL('../src/plugin.ts', import.meta.url).href}';
-import { Schema } from '${import.meta.resolve('effect')}';
-const search = tool({
-  description: 'Search this repository',
-  inputSchema: Schema.Struct({ query: Schema.String }),
-  execute: async ({ query }, ctx) => ({
-    repo: ctx.repo,
-    issues: (await ctx.tracker.searchIssues(query, { state: 'all' })).map(issue => issue.number),
-  }),
-});
-export default makePlugin({ name: 'search', tools: { issues: search, private: search } });
-`,
     });
+    const search = tool({
+      description: 'Search this repository',
+      inputSchema: Schema.Struct({ query: Schema.String }),
+      execute: async ({ query }, ctx) => ({
+        repo: ctx.repo,
+        issues: (await ctx.tracker.searchIssues(query, { state: 'all' })).map(issue => issue.number),
+      }),
+    });
+    const plugin = makePlugin({ name: 'search', tools: { issues: search, private: search } });
     write(join(where.root, 'other-tracker'), {
       '99/issue.md':
         '---\ntitle: Another greeting\nstate: open\nauthor: morgan\nlabels: []\n---\nOutside the selected tracker.\n',
     });
     const graph = await Effect.runPromise(
-      loadShippedGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }]).pipe(
+      loadShippedGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }], undefined, [plugin]).pipe(
         Effect.map(graph => ({ ...graph, repo: 'owner/repository' })),
         Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
       )

@@ -48,7 +48,7 @@ it('serves each named instance under its own name, with no run crossing over', a
   vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['live', 'bench'] }));
   vi.stubEnv('AGI_STUDIO_DIR', undefined);
   vi.stubEnv('AGI_STUDIO_DATA', undefined);
-  vi.stubEnv('AGI_STUDIO_PLUGINS', join(import.meta.dirname, '../examples/plugins/bench'));
+  vi.stubEnv('AGENTGRAPH_CONFIG', join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts'));
   const { server, base } = await startStudioServer();
   const get = async (path: string) => {
     const response = await fetch(`${base}${path}`);
@@ -72,20 +72,24 @@ it('serves each named instance under its own name, with no run crossing over', a
     expect((await fetch(`${base}/api/plugins/results/data`)).status).toBe(404);
     const [, results] = await get('/api/plugins/results/data?instance=bench');
     expect(results.sheet.runs.map((r: { key: string }) => r.key)).toEqual(['run-bench']);
-    const [, benched] = await get('/api/plugins/bench/data');
-    expect(
-      benched.rows.map((r: { instance: string; run: string; labels: Record<string, string> }) => [
-        r.instance,
-        r.run,
-        r.labels.instance,
-        r.labels.variant,
-      ])
-    ).toEqual([
-      ['live', 'run-live', 'live', 'a'],
-      ['bench', 'run-bench', 'bench', undefined],
-    ]);
-    expect(benched.fields).toEqual([{ check: 'quality', field: 'score', type: 'number' }]);
-    expect((await get('/api/plugins/bench/data?instance=live'))[0]).toBe(404);
+    expect((await fetch(`${base}/api/plugins/bench/data`)).status).toBe(404);
+    const benched = async (instance: string) => {
+      const [, data] = await get(`/api/plugins/bench/data?instance=${instance}`);
+      return {
+        rows: data.rows.map((r: { instance: string; run: string; labels: Record<string, string> }) => [
+          r.instance,
+          r.run,
+          r.labels.instance,
+          r.labels.variant,
+        ]),
+        fields: data.fields,
+      };
+    };
+    expect(await benched('live')).toEqual({
+      rows: [['live', 'run-live', 'live', 'a']],
+      fields: [{ check: 'quality', field: 'score', type: 'number' }],
+    });
+    expect((await benched('bench')).rows).toEqual([['bench', 'run-bench', 'bench', undefined]]);
     const served = await (await fetch(`${base}/@id/__x00__virtual:served`)).text();
     expect(served).toContain('"name":"live","title":"live","problems":[],"local":true');
     expect(served).toContain('"name":"bench"');
@@ -100,7 +104,7 @@ it('serves each named instance under its own name, with no run crossing over', a
     writeRun(bench!.data, 'run-later');
     await vi.waitFor(() =>
       expect(sent).toHaveBeenCalledWith('agi:changed', {
-        topics: expect.arrayContaining(['bench:data', 'bench:data:run-later', 'bench:results', 'bench']),
+        topics: expect.arrayContaining(['bench:data', 'bench:data:run-later', 'bench:results', 'bench:bench']),
       })
     );
   } finally {
