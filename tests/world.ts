@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Layer } from 'effect';
+import { ConfigProvider, Effect, Layer } from 'effect';
 import { onTestFinished } from 'vitest';
 import { Tracker, currentRunLinkRef } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
@@ -122,7 +122,15 @@ export const services = (
   ).pipe(Layer.provide(folderTracker(where.tracker)));
   const layer = Layer.mergeAll(named, fileStore(where.data), sandbox, recording);
   const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Store | Session | Sandbox>) =>
-    Effect.runPromise(effect.pipe(Effect.provide(layer)));
+    Effect.runPromise(
+      effect.pipe(
+        Effect.provide(layer),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({ env: { ...process.env, AGENTGRAPH_DATA: where.data } })
+        )
+      )
+    );
   return { specs, commands, order, marks, run };
 };
 

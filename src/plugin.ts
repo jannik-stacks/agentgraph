@@ -32,6 +32,7 @@ registerHooks({
 });
 
 export type PluginFiles = {
+  dir: string;
   read: (path: string) => Promise<string | undefined>;
   write: (path: string, text: string) => Promise<void>;
 };
@@ -47,7 +48,11 @@ export type PluginHost = { data: string; env: Readonly<Record<string, string | u
 
 export const makePluginFiles = (data: string, name: string): PluginFiles => {
   const root = join(data, 'plugins', name);
-  return { read: path => readFileUnder(root, path), write: (path, text) => writeFileUnder(root, path, text) };
+  return {
+    dir: root,
+    read: path => readFileUnder(root, path),
+    write: (path, text) => writeFileUnder(root, path, text),
+  };
 };
 
 export const readPluginEnv = (names: readonly string[]) =>
@@ -130,6 +135,7 @@ export type StatusChange = { issue: number; repo: string; from?: IssueStatus; to
 
 export type HookContext<S = undefined> = Omit<ToolContext<S>, 'readFile' | 'abortSignal'> & {
   readonly meta: { readonly read: () => JsonValue | undefined };
+  readonly signal: AbortSignal;
   readonly write: (
     issue: number,
     proposal: Extract<Proposal, { kind: 'comment' | 'label' | 'react' | 'field' }>
@@ -151,7 +157,6 @@ export type EventHook<S = undefined> = (
     move?: Move;
   },
   context: HookContext<S> & {
-    readonly signal: AbortSignal;
     readonly priceUsd: (model: string, tokens: Partial<TokenCounts>) => number | undefined;
   }
 ) => HookMove | Promise<HookMove>;

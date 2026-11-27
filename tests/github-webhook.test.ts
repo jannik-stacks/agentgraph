@@ -16,7 +16,7 @@ const makeInstance = (name: string, repo: string): WatchInstance => ({
   name,
   repo,
   every: 5,
-  files: { read: async () => undefined, write: async path => void writes.push(path) },
+  files: { dir: '', read: async () => undefined, write: async path => void writes.push(path) },
   readEvents: async () => [],
 });
 

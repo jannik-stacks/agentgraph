@@ -198,6 +198,21 @@ See [dashboard widgets](../examples/dashboard/README.md). [Results](checks.md#th
 [Bench](../examples/plugins/bench/README.md) is an example plugin in the examples config.
 <!-- code: studio/plugins.ts#makeResultsPlugin studio/src/results/data.ts#ResultsData studio/src/results/ResultsPage.tsx#ResultsPage examples/plugins/bench/bench.ts#bench -->
 
+## Plugin service
+
+Tools and hooks run in a plugin service, a separate process. The engine never imports them. It reads the plugin's manifest as data: name, env names, settings and trigger schemas as JSON Schema, tool schemas and hook kinds. `node src/plugin-service.ts <module> --manifest` prints it. Trackers, runners, auth, syntax, pages, watch and triggers with `match` or `columns` still load in the engine. A plugin that mixes both kinds fails validation.
+
+The engine starts the service with only the plugin's declared env, and its folder as the working directory. The service reads its own setup from env:
+
+| Variable | Meaning |
+|---|---|
+| `AGENTGRAPH_PLUGIN_SETTINGS` | The plugin's settings as JSON |
+| `AGENTGRAPH_PLUGIN_SECRET` | Bearer token every request must carry |
+| `AGENTGRAPH_PLUGIN_PORT` | Listen on this port on all interfaces; unset, it listens on a free local port and exits when stdin closes |
+
+A call streams JSON lines back. Tracker search, file reads and writes go back to the engine as asks. The engine allows writes only to the issues named in that call. `examples/deploy/plugin/compose.yaml` runs a service in its own container.
+<!-- code: src/remote-plugin.ts#PluginManifest src/remote-plugin.ts#makeRemotePlugin src/remote-plugin.ts#readManifest src/plugin-service.ts -->
+
 ## Engine access
 
 `makeEngineHost(configs)` in `bench/runs.ts` lists allowed stores, reads runs with labels and latest checks, and submits started or imported runs. Submission validates labels and records `bench` as the origin plugin.

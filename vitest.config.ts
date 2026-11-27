@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { configDefaults, defineConfig } from 'vitest/config';
 
 for (const name of ['BASE', 'DIR', 'ISSUE', 'PROPOSALS', 'CONTEXT', 'REPLY', 'TRACES', 'RUN_TRACE', 'ITEM', 'FROM'])
@@ -128,7 +130,12 @@ export default defineConfig({
   test: {
     globalSetup: ['tests/setup/global.ts'],
     setupFiles: ['tests/setup/processes.ts'],
-    env: { AGENTGRAPH_CACHE_VOLUME: '', AGENTGRAPH_MIN_FREE_GB: '0', AGENTGRAPH_AUTH: 'none' },
+    env: {
+      AGENTGRAPH_CACHE_VOLUME: '',
+      AGENTGRAPH_MIN_FREE_GB: '0',
+      AGENTGRAPH_AUTH: 'none',
+      AGENTGRAPH_DATA: join(tmpdir(), 'agentgraph-test-data'),
+    },
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts', 'harnesses/*.ts'],

@@ -399,7 +399,12 @@
       }
     },
     {
-      "files": ["src/plugins/github.ts", "src/plugins/runners/remote.ts", "harnesses/providers.ts"],
+      "files": [
+        "src/plugins/github.ts",
+        "src/plugins/runners/remote.ts",
+        "src/remote-plugin.ts",
+        "harnesses/providers.ts"
+      ],
       "rules": {
         "no-restricted-globals": "off",
         "no-restricted-properties": [
@@ -422,6 +427,8 @@
         "src/git.ts",
         "src/owner.ts",
         "src/tools.ts",
+        "src/plugin-service.ts",
+        "src/remote-plugin.ts",
         "src/plugins/runners/disk.ts",
         "src/plugins/runners/env.ts"
       ],

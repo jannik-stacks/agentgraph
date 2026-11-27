@@ -41,7 +41,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsdown bin/run.ts && tsdown src/plugin.ts src/trackers.ts src/runners.ts --dts --no-clean",
+    "build": "tsdown bin/run.ts && tsdown src/plugin.ts src/trackers.ts src/runners.ts --dts --no-clean && tsdown src/plugin-service.ts --no-clean && tsdown src/plugins/limits.ts src/plugins/eyes.ts src/plugins/board.ts --no-clean",
     "up": "docker compose -p agentgraph -f infra/local/docker-compose.yml --profile sandbox up -d --wait",
     "down": "docker compose -p agentgraph -f infra/local/docker-compose.yml --profile '*' down",
     "keys": "bash infra/local/keys.sh",

@@ -9,7 +9,7 @@ import type { RunRecord } from '../src/types.ts';
 export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> => ({
   settings: settings as S,
   env: {},
-  files: { read: async () => undefined, write: async () => {} },
+  files: { dir: tmpdir(), read: async () => undefined, write: async () => {} },
   log: () => {},
 });
 
@@ -21,6 +21,7 @@ export const makeTestHookContext = <S = undefined>(
   repo: 'acme/app',
   tracker: { searchIssues: async () => [] },
   meta: { read: () => undefined },
+  signal: new AbortController().signal,
   write,
 });
 
