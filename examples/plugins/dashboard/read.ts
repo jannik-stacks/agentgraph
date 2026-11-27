@@ -1,25 +1,29 @@
-import { type Event, type PageData, type PageHost, sumHumanInteractions } from '@jannik-stacks/agi/plugins';
+import {
+  type Event,
+  type PageData,
+  type PageHost,
+  sumHumanInteractions,
+} from '@jannik-stacks/agi/plugins';
 import { type DashboardSettings, sources, tones } from './data.ts';
 
 const findDayStart = (today: number, daysBack: number) => today - daysBack * 86_400_000;
 
 const formatDay = (time: number | string | Date) => new Date(time).toISOString().slice(0, 10);
 
-const eventReads = new WeakMap<PageHost['readEvents'], Map<string, { at: number; read: Promise<Event[]> }>>();
+const reads = new Map<string, { at: number; read: Promise<Event[]> }>();
 
-const readCachedEvents = (readEvents: PageHost['readEvents'], cursor: string) => {
-  const reads = eventReads.get(readEvents) ?? new Map<string, { at: number; read: Promise<Event[]> }>();
-  eventReads.set(readEvents, reads);
-  const known = reads.get(cursor);
+const readCachedEvents = (readEvents: PageHost['readEvents'], dir: string, cursor: string) => {
+  const key = `${dir}\n${cursor}`;
+  const known = reads.get(key);
   if (known && Date.now() - known.at < 60_000) return known.read;
   const read = readEvents(cursor);
-  reads.set(cursor, { at: Date.now(), read });
+  reads.set(key, { at: Date.now(), read });
   return read;
 };
 
 export const readDashboard = async (
   settings: typeof DashboardSettings.Type,
-  { readRuns, readRun, readEvents }: PageHost,
+  { readRuns, readRun, readEvents, files }: PageHost & { files: { dir: string } },
   now = new Date()
 ): Promise<PageData> => {
   const all = settings.widgets ?? [];
@@ -43,7 +47,7 @@ export const readDashboard = async (
       )
     ),
     issueDays
-      ? readCachedEvents(readEvents, new Date(findDayStart(today, issueDays)).toISOString()).then(
+      ? readCachedEvents(readEvents, files.dir, new Date(findDayStart(today, issueDays)).toISOString()).then(
           events => ({ events }),
           (e: Error) => ({ events: [], failure: e.message })
         )

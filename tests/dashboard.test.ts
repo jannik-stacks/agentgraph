@@ -33,8 +33,8 @@ const readFirstWidgetRows = (data: PageData) =>
   readWidgets(data)[0]!
     .rows.filter(row => row.value)
     .map(row => row.series);
-const read = (settings: typeof DashboardSettings.Type, host: Parameters<typeof makePageHost>[0]) =>
-  readDashboard(settings, makePageHost(host), now);
+const read = (settings: typeof DashboardSettings.Type, host: Parameters<typeof makePageHost>[0] & { data: string }) =>
+  readDashboard(settings, { ...makePageHost(host), files: { dir: host.data } }, now);
 const makeSettings = () =>
   Schema.decodeUnknownSync(DashboardSettings)({
     widgets: [
@@ -161,7 +161,8 @@ it('reads the tracker once per window while its last read is fresh', async () =>
   const host = makeInstanceHost({ data: makeData() });
   const cursors: string[] = [];
   const readEvents = async (cursor: string) => (cursors.push(cursor), []);
-  const readTwice = () => readDashboard(makeSettings(), { ...makePageHost(host), readEvents }, now);
+  const readTwice = () =>
+    readDashboard(makeSettings(), { ...makePageHost(host), readEvents, files: { dir: host.data } }, now);
   await readTwice();
   await readTwice();
   expect(cursors).toEqual(['2026-11-07T00:00:00.000Z']);
