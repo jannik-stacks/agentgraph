@@ -68,7 +68,7 @@ export const findHold = (graph: Graph, r: Run, open: Issue[]) =>
     const closes = (t.dependsOn ?? []).filter(n => open.some(o => o.number === n)).map(n => `#${n}`);
     const on = graph.stacks && !r.checkout ? t.stacksOn : undefined;
     const parent = open.find(o => o.number === on);
-    const waits = parent && !parent.pull && !findRunPull(w, { issue: on! }, open);
+    const waits = parent && !findStackBase(w, on!, open);
     const dropped = on !== undefined && !parent && !(yield* isWorkLanded(w, on));
     const until = [
       closes.length && `${closes.join(', ')} ${closes.length > 1 ? 'close' : 'closes'}`,
