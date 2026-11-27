@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { ConfigProvider, Config, Effect } from 'effect';
@@ -15,6 +15,7 @@ it('names two independent instances of one checkout within an explicit root', as
   const live = await ensureInstance(data, 'live', seed);
   const bench = await ensureInstance(data, 'bench', seed);
   expect([live.dir, bench.dir]).toEqual([join(data, 'live'), join(data, 'bench')]);
+  expect(statSync(live.data).mode & 0o777).toBe(0o700);
   expect(findInstances(data).map(i => i.checkout)).toEqual([live.checkout, live.checkout]);
   expect(findInstances(join(root, 'other'))).toEqual([]);
   expect((await ensureInstance(data, 'live', seed)).made).toBe(false);

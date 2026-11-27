@@ -171,7 +171,7 @@ export const ensureInstance = async (
         loop: false,
         ...(readonly && { readonly }),
       };
-  await mkdir(i.data, { recursive: true });
+  await mkdir(i.data, { recursive: true, mode: 0o700 });
   paths.forEach(assertOutside);
   if (!found) await runGit({}, ['init', '-q', '--bare', '-b', i.base, origin(i)]);
   if (existsSync(origin(i))) await runTrackerGit(i, ['symbolic-ref', 'HEAD', `refs/heads/${i.base}`]);
