@@ -1,13 +1,20 @@
 import { Effect, Option, Stream } from 'effect';
 import { Sandbox } from '../../sandbox.ts';
 import { readGit, gitIdentity, writeCheckoutTree, hostGit, mergeTreeOnto } from '../../git.ts';
-import { type Workflow, isRunDone, isHumanWaitStep, formatFailedTryFeedback, removeThreads } from '../../workflow.ts';
+import {
+  type Workflow,
+  isRunDone,
+  isHumanWaitStep,
+  formatFailedTryFeedback,
+  removeThreads,
+  formatParagraphs,
+} from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
 import { Tracker, findBranchPull } from '../../tracker.ts';
 import type { Issue, Applied } from '../../event.ts';
 import type { Proposal } from '../../proposal.ts';
-import { context, getEvents, formatSqueezed, formatParagraphs } from '../../context.ts';
+import { context, getEvents, formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
 import { writeAppliedTrace, writeStatus, useRunLink } from '../settle.ts';
 import { startProposedRun } from '../start.ts';

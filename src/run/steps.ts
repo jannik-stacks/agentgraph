@@ -1,12 +1,12 @@
 import { Effect, Option } from 'effect';
-import { type Workflow, formatTemplate, transition, isRunDone, removeThreads } from '../workflow.ts';
+import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import type { Event, Issue } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { Tracker } from '../tracker.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
-import { getEvents, formatParagraphs } from '../context.ts';
+import { getEvents } from '../context.ts';
 import { Sandbox, SandboxError } from '../sandbox.ts';
 import { ensureGraphRef, readGit, commitCheckout, readEngineVersions } from '../git.ts';
 import {

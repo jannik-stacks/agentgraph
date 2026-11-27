@@ -134,7 +134,7 @@ that level first.
     | 34                | `test-guards`                           | assertions in loops and branches, tests of code still there a change drops without a reason, and assertions that pass whatever the code does |
     | 35                | oxlint `import/no-cycle` and import bans | an import cycle or an import that goes up a layer                                                          |
     | 55                | `bin/diagrams.mjs` (warn)               | a misaligned diagram                                                                                        |
-    | 60 to 62          | `bin/ratchets.mjs`                      | a count over its number in `bin/ratchets.json`, or under it until `--write` lowers the number                |
+    | 60 to 63          | `bin/ratchets.mjs`                      | a count over its number in `bin/ratchets.json`, or under it until `--write` lowers the number                |
     | 57                | `bin/commit-msg.mjs`                    | a commit message that is not one conventional subject with a short body                                     |
     | 58                | `hygiene`                               | a home folder, a private email or a denied word in what the bot publishes                                   |
     | all code          | `lint`, `types`, oxfmt, tsc             | lint errors on added lines, unformatted files and type errors                                               |
@@ -198,3 +198,5 @@ Each rule here names the check that enforces it. A `bin/ratchets.mjs` count fail
 61. The engine does not grow: its line count stays at or under the committed number (`engine-lines`).
 62. Exports serve production code and tests go through them; knip's `@internal` tag, which keeps a test-only
     export alive, only goes down (`internal-tags`).
+63. Shared helpers are imported, not written again: `formatParagraphs` for joining paragraphs and `isRecord` for a
+    plain object check (`paragraph-join`, `record-check`).

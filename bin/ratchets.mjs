@@ -40,6 +40,19 @@ const ratchets = {
     },
     fix: 'delete or merge as many engine lines as you add, or move the code into a plugin',
   },
+  'paragraph-join': {
+    count: () =>
+      findHits(readPaths(code), /^(?!export const formatParagraphs\b).*\.filter\(Boolean\)\.join\('\\n\\n'\)/),
+    fix: 'call formatParagraphs from src/workflow.ts',
+  },
+  'record-check': {
+    count: () =>
+      findHits(
+        readPaths(code).filter(path => path !== 'src/meta.ts'),
+        /typeof (\w+) === 'object' && \1 !== null && !Array\.isArray\(\1\)/
+      ),
+    fix: 'call isRecord from src/meta.ts',
+  },
 };
 
 const compareRatchet = (name, { n, examples }, limit, fix) => {

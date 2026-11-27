@@ -1,9 +1,8 @@
 import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
 import { Tracker, formatIssueLinks } from '../tracker.ts';
-import { type Workflow, begin, isRunDone } from '../workflow.ts';
+import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
 import type { Applied, VerbCall } from '../event.ts';
-import { formatParagraphs } from '../context.ts';
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
