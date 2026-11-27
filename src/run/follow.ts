@@ -7,7 +7,7 @@ import { Store } from '../store.ts';
 import { Tracker } from '../tracker.ts';
 import type { Issue, Applied } from '../event.ts';
 import type { Proposal } from '../proposal.ts';
-import { context, getEvents, formatSqueezed } from '../context.ts';
+import { context, getEvents, formatSqueezed, formatParagraphs } from '../context.ts';
 import { getStepReturns } from '../graph.ts';
 import { formatRunBranch, readIssueWithPull, writeReceivedEvents } from './events.ts';
 import { writeAppliedTrace, writeStatus, removeThreads, writeProposals, useRunLink } from './settle.ts';
@@ -97,7 +97,7 @@ export const runFollow = (
       !landed &&
       run.status === 'waiting' &&
       `${stuck} ${branch} could not follow: ${failed.reason}. Rebase it by hand, or say what to do.`;
-    const text = [question, body].filter(Boolean).join('\n\n');
+    const text = formatParagraphs([question, body]);
     const next = landed
       ? to.pull !== undefined && { pull: to.pull, branch: to.branch, sha: to.sha }
       : {
@@ -212,7 +212,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       }
       if (!applied.ok) {
         const body = `${branch} no longer ${verb} ${pull.base}: ${applied.reason}. Update it by hand.`;
-        const reason = waits ? body : [current.reason, body].filter(Boolean).join('\n\n');
+        const reason = waits ? body : formatParagraphs([current.reason, body]);
         return { run: yield* writeStatus(w, { ...current, reason }, graph) };
       }
       since = run.moved?.from ?? from;
@@ -250,12 +250,10 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
     const later = own ? step.checks.filter(judged) : [];
     let { outcome, judges } = yield* runStepChecks(own ? { ...step, checks: scripts } : to, left, graph);
     if (outcome.kind === 'pass' && later.length > 0) {
-      const reply = [
+      const reply = formatParagraphs([
         `The base ${pull.base} moved from ${from.slice(0, 7)} to ${onto.slice(0, 7)}; the change stays the same.`,
         scripts.length > 0 && `These checks passed on the updated branch: ${scripts.join(', ')}.`,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
+      ]);
       const second = yield* runStepChecks({ ...step, checks: later }, { ...left, reply }, graph);
       outcome = second.outcome;
       judges = { ...judges, ...second.judges };
@@ -266,7 +264,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
           run: kept(reopened),
           outcome: {
             kind: 'back',
-            why: [formatFailedTryFeedback(outcome), moved?.text].filter(Boolean).join('\n\n'),
+            why: formatParagraphs([formatFailedTryFeedback(outcome), moved?.text]),
           } as const,
         }
       : outcome.kind === 'pass'
@@ -293,7 +291,7 @@ export const runAside = (
     const t = yield* readIssueWithPull(w, run, graph);
     if (!kept) yield* writeReceivedEvents(run, getEvents(t));
     const ask = (whole: boolean) =>
-      [
+      formatParagraphs([
         whole && [w.body, context(t)].join('\n\n'),
         `A human said this on the pull request while it waits at ${step.name}:\n\n${text}`,
         'This checkout is the pull request head; anything you change here is thrown away.',
@@ -301,9 +299,7 @@ export const runAside = (
           ? 'Answer with a comment. When it asks for a change, or you find one is needed, also propose back with why.'
           : 'When it asks for a change, or you find one is needed, propose back with why.',
         `End your reply with a fenced agentgraph block holding a JSON array of proposals:\n${[...(comments ? [proposalExamples.comment] : []), proposalExamples.back].join('\n')}`,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
+      ]);
     const harness = graph.agents[to.does.agent]!.harness;
     const r = yield* runSession(
       graph,

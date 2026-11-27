@@ -340,5 +340,7 @@ export function transcript(
     : `${text.slice(0, budget / 4)}\n\n... cut to ${budget} characters, the newest kept\n\n${text.slice((-budget * 3) / 4)}`;
 }
 
+export const formatParagraphs = (parts: unknown[]) => parts.filter(Boolean).join('\n\n');
+
 export const formatSqueezed = (text: string, max = 1500) =>
   text.length <= max ? text.trim() : `${text.slice(0, max / 2).trim()}\n...\n${text.slice(-max / 2).trim()}`;

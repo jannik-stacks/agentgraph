@@ -1,5 +1,5 @@
 import { Effect, Option, Schema, Stream } from 'effect';
-import { formatEventLine } from '../context.ts';
+import { formatEventLine, formatParagraphs } from '../context.ts';
 import { Tracker, currentRunLinkRef, findBranchPull } from '../tracker.ts';
 import type { Event, Issue, VerbCall } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
@@ -502,13 +502,11 @@ export const syncIssue = (
           const at = pickNewest(...fresh.map(m => m.at), ...ended.map(r => r.ended))!;
           const begun: Run = {
             ...begin(w, { id: makeRunId(w, issue, at), issue, started: at }),
-            feedback: [
+            feedback: formatParagraphs([
               fresh.length > 0 && `## What a person said or pushed\n\n${fresh.map(formatEventLine).join('\n\n')}`,
               ended.length > 0 &&
                 `## How the runs ended\n\n${ended.map(r => `${r.id}: ${formatSettled(r)}`).join('\n\n')}`,
-            ]
-              .filter(Boolean)
-              .join('\n\n'),
+            ]),
           };
           if (yield* startRun(begun, r => Effect.as(writeReceivedEvents(r, fresh.map(unmove), r.started), r)))
             touched.push(begun);

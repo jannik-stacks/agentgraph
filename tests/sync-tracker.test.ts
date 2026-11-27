@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Layer, Stream } from 'effect';
+import { Effect, FiberMap, Layer, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
 import { scanIssuesAndRunningRuns, scanTrackerEvents } from '../src/run/scan.ts';
@@ -380,7 +380,11 @@ describe('loop drives', () => {
       loop.ask();
       const [second] = await loop.pass();
       await loop.pass();
-      const during = [loop.opened.length, [...loop.drives.driving].toSorted(), await loop.status(second!.id)];
+      const during = [
+        loop.opened.length,
+        [...loop.drives.drives].map(([id]) => id).toSorted(),
+        await loop.status(second!.id),
+      ];
       loop.release();
       await vi.waitFor(async () => expect(await loop.status(second!.id)).toBe('waiting'), { timeout: 20_000 });
       expect([during, await loop.status(first!.id), loop.opened.length]).toEqual([
@@ -468,7 +472,7 @@ describe('loop drives', () => {
       });
       say(loop.where, comment(9, 'morgan', true, '/agent:stop', '2026-10-16T00:03:00.000Z'));
       loop.release();
-      await vi.waitFor(() => expect(loop.drives.driving.size).toBe(0), { timeout: 20_000 });
+      await vi.waitFor(() => expect(Effect.runSync(FiberMap.size(loop.drives.drives))).toBe(0), { timeout: 20_000 });
       expect([await loop.status(second!.id), loop.opened.length]).toEqual(['stopped', 1]);
     } finally {
       loop.release();
@@ -498,10 +502,10 @@ describe('loop drives', () => {
       loop.release();
       loop.ask();
       const [, second] = await loop.pass();
-      await vi.waitFor(() => expect(loop.drives.driving.size).toBe(0), { timeout: 20_000 });
+      await vi.waitFor(() => expect(Effect.runSync(FiberMap.size(loop.drives.drives))).toBe(0), { timeout: 20_000 });
       say(loop.where, comment(9, 'morgan', true, '/agent:stop', '2026-10-16T00:03:00.000Z'));
       await loop.pass(later);
-      await vi.waitFor(() => expect(loop.drives.driving.size).toBe(0), { timeout: 20_000 });
+      await vi.waitFor(() => expect(Effect.runSync(FiberMap.size(loop.drives.drives))).toBe(0), { timeout: 20_000 });
       expect([
         (await loop.read(second!.id))?.pendingChecks,
         readChecks(loop.where.data, second!.id).map(e => [e.check.check, e.version]),
@@ -517,12 +521,12 @@ describe('loop drives', () => {
     await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
     const held = locks(loop.where.data);
     await loop.drives.stop();
-    expect([held, locks(loop.where.data), await loop.status(first!.id), loop.drives.driving.size]).toEqual([
-      [`${first!.id}.lock`],
-      [],
-      'running',
-      0,
-    ]);
+    expect([
+      held,
+      locks(loop.where.data),
+      await loop.status(first!.id),
+      Effect.runSync(FiberMap.size(loop.drives.drives)),
+    ]).toEqual([[`${first!.id}.lock`], [], 'running', 0]);
   });
 
   it.each([

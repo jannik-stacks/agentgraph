@@ -3,6 +3,7 @@ import type { AgentProposal, Proposal } from '../proposal.ts';
 import { Tracker, formatIssueLinks } from '../tracker.ts';
 import { type Workflow, begin, isRunDone } from '../workflow.ts';
 import type { Applied, VerbCall } from '../event.ts';
+import { formatParagraphs } from '../context.ts';
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
@@ -108,7 +109,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
       const filed: Proposal = {
         kind: 'issue',
         title: p.title,
-        body: [p.body, links].filter(Boolean).join('\n\n'),
+        body: formatParagraphs([p.body, links]),
         ...(isPart(p) ? { parent: run.issue, labels: [`size/${p.size}`] } : { labels: [p.relation] }),
       };
       const a = yield* writeOnce(run, run.issue, key, tracker.apply(run.issue, filed), filed);

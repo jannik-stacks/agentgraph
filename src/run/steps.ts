@@ -5,7 +5,7 @@ import { type Graph, formatLimitRaise, makeRunGraph, parseIssueLimits } from '..
 import { Store } from '../store.ts';
 import { Tracker, findBranchPull } from '../tracker.ts';
 import { formatSpend, makeOutcomeLine } from '../trace.ts';
-import { context, getEvents } from '../context.ts';
+import { context, getEvents, formatParagraphs } from '../context.ts';
 import { Sandbox, SandboxError } from '../sandbox.ts';
 import { ensureGraphRef, readGit, writeCheckoutTree, commitCheckout, readEngineVersions } from '../git.ts';
 import {
@@ -28,13 +28,7 @@ import { type Outcome, type Run, type SessionStop, type StoreError, type Tracker
 const findStackBase = (w: Workflow, stacksOn: number, open: Issue[]): Run['stackBase'] => {
   const on = open.find(t => t.number === stacksOn);
   const pull = on?.pull ? on : findBranchPull(open, formatRunBranch(w, { issue: stacksOn }, open));
-  return (
-    pull?.pull && {
-      pull: pull.number,
-      branch: pull.pull.branch,
-      sha: pull.pull.head,
-    }
-  );
+  return pull?.pull && { pull: pull.number, branch: pull.pull.branch, sha: pull.pull.head };
 };
 
 const findFreeBranch = (named: string) =>
@@ -57,14 +51,12 @@ const formatClosedAttempt = (
 ) =>
   Effect.gen(function* () {
     const pull = yield* (yield* Tracker).issue(earlier.pull.number);
-    return [
+    return formatParagraphs([
       `## The earlier attempt\n\nPull request #${pull.number} from ${earlier.branch} was closed without merging: ${pull.url}. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.`,
       earlier.before && `Its run: ${formatSettled(earlier.before)}.`,
       context({ issue: pull }),
       feedback,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    ]);
   });
 
 const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
@@ -126,16 +118,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
     const walk = Effect.gen(function* () {
       const base = w.base ?? (yield* tracker.base);
       const issue = yield* tracker.issue(run.issue);
-      current = yield* writeStatus(
-        w,
-        {
-          ...current,
-          title: issue.title,
-          body: issue.body,
-          graph: graph.sha,
-        },
-        graph
-      );
+      current = yield* writeStatus(w, { ...current, title: issue.title, body: issue.body, graph: graph.sha }, graph);
       yield* store.put(current);
       const stacked =
         graph.stacks &&
@@ -186,13 +169,11 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
           if (!applied.ok)
             current = {
               ...current,
-              feedback: [
+              feedback: formatParagraphs([
                 current.feedback,
                 `${own} moved: ${applied.reason}.`,
                 'Resolve each conflict so both sides keep working, remove every marker, and push.',
-              ]
-                .filter(Boolean)
-                .join('\n\n'),
+              ]),
             };
         }
       }
@@ -200,7 +181,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       if (current.moved) {
         const { moved, ...rest } = current;
         const gain = yield* readBaseGain(made.git, ref, moved.from, moved.onto);
-        yield* store.put((current = { ...rest, feedback: [rest.feedback, gain].filter(Boolean).join('\n\n') }));
+        yield* store.put((current = { ...rest, feedback: formatParagraphs([rest.feedback, gain]) }));
       }
       if (!w.on.feedback && !readonly) yield* runSetup(makeRunGraph(graph, current), made, current);
       const onto = current.onto?.sha ?? (made.saved && !made.head ? current.stackBase?.sha : undefined);
