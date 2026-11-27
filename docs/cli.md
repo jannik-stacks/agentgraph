@@ -1,6 +1,6 @@
 # CLI
 
-See [installation](local.md). `agi <verb> --help` lists flags; `--version` prints the version. Unknown or misplaced flags fail with exit code 2. <!-- code: src/cli.ts#readArgs -->
+See [installation](local.md). `agi <verb> --help` lists flags; `--version` prints the version. Unknown or misplaced flags fail with exit code 2. <!-- code: bin/cli.ts#readArgs -->
 
 [Select an instance](local.md#named-instances-and-settings). <!-- code: src/instance.ts#readPickedInstance -->
 
@@ -76,7 +76,7 @@ Hosted trackers refuse `start`, `say`, `review`, `merge`, `close` and `export`. 
 | `--meta <file>` | `import` | JSON for `meta.engine.origin.input` |
 | `--plugins <dir>` | `studio` | Add [pages](plugins.md#studio-pages) across instances |
 
-Printed commands include `--repo`, `--data`, `--instance`. Inside repositories, `check --dir` validates against the saved provider. <!-- code: src/cli.ts#readArgs src/status.ts#formatInstanceFlags bin/run.ts#checkGraph -->
+Printed commands include `--repo`, `--data`, `--instance`. Inside repositories, `check --dir` validates against the saved provider. <!-- code: bin/cli.ts#readArgs src/status.ts#formatInstanceFlags bin/run.ts#checkGraph -->
 
 ## Picking a provider
 

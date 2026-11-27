@@ -182,18 +182,19 @@ const userFacing = () => {
     'src/context.ts',
     strings(balanced(context, context.indexOf('{', context.indexOf('const statuses'))))
   );
-  const cli = readUsage(root, 'src/cli.ts');
+  const cli = readUsage(root, 'bin/cli.ts');
   add(
     'CLI flag',
-    'src/cli.ts',
+    'bin/cli.ts',
     [...cli.flags].map(flag => `--${flag}`)
   );
-  add('CLI command', 'src/cli.ts', [...cli.words]);
+  add('CLI command', 'bin/cli.ts', [...cli.words]);
   for (const file of [
     ...readdirSync(join(root, 'src'), { recursive: true })
       .filter(f => f.endsWith('.ts'))
       .map(f => `src/${f}`),
     'bin/run.ts',
+    'bin/cli.ts',
   ])
     add(
       'env var',
