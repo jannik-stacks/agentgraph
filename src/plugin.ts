@@ -137,7 +137,8 @@ export type HookContext<S = undefined> = Omit<ToolContext<S>, 'readFile' | 'abor
   ) => Promise<Applied>;
 };
 
-export type Patch = { meta?: JsonValue };
+export const Patch = Schema.Struct({ meta: Schema.optionalKey(JsonValue) });
+export type Patch = typeof Patch.Type;
 
 type RunHook<I, S> = (input: I & { run: string }, context: HookContext<S>) => Patch | void | Promise<Patch | void>;
 
@@ -168,7 +169,7 @@ export type SessionHook<S = undefined> = (
 ) => typeof SessionResult.Encoded | void | Promise<typeof SessionResult.Encoded | void>;
 export const SessionResult = Schema.UndefinedOr(
   Schema.Struct({
-    meta: Schema.optionalKey(JsonValue),
+    ...Patch.fields,
     call: Schema.optionalKey(
       Schema.Struct({ verb: Schema.Literal('wait'), input: Schema.Struct({ why: Schema.NonEmptyString }) })
     ),

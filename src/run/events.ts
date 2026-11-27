@@ -1,8 +1,8 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, Move } from '../event.ts';
-import { type EventHook, type HookContext, type SessionHook, SessionResult, readPluginHost } from '../plugin.ts';
+import { type EventHook, type HookContext, Patch, type SessionHook, SessionResult, readPluginHost } from '../plugin.ts';
 import { OptionalText, type Proposal } from '../proposal.ts';
-import { JsonValue, PluginMetadata, makeContinuedMeta } from '../meta.ts';
+import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { type Prices, getListPriceUsd, readPrices, readPricesPath } from '../prices.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
@@ -227,26 +227,28 @@ export const readRunSpend = (id: string) =>
     )
   );
 
-const callHook = <A extends { meta?: JsonValue } | undefined>(
-  hook: { plugin: string; context: (run: Run) => HookContext<unknown> },
+const callHook = <A>(
+  hook: { context: (run: Run) => HookContext<unknown> },
   run: Run,
   result: Schema.Codec<A, unknown>,
-  call: (context: HookContext<unknown>) => unknown
+  call: (context: HookContext<unknown>, signal: AbortSignal) => unknown
 ) =>
-  Effect.tryPromise({ try: async () => call(hook.context(run)), catch: e => e }).pipe(
+  Effect.tryPromise({ try: async signal => call(hook.context(run), signal), catch: e => e }).pipe(
     Effect.timeout('30 seconds'),
-    Effect.flatMap(Schema.decodeUnknownEffect(result, { onExcessProperty: 'error' })),
-    Effect.flatMap(patch =>
-      patch?.meta === undefined
-        ? Effect.succeed({ patch, run })
-        : Effect.map(Schema.decodeUnknownEffect(PluginMetadata)({ ...run.meta, [hook.plugin]: patch.meta }), meta => ({
-            patch,
-            run: { ...run, meta },
-          }))
-    )
+    Effect.flatMap(Schema.decodeUnknownEffect(result, { onExcessProperty: 'error' }))
   );
 
-const HookResult = Schema.UndefinedOr(Schema.Struct({ meta: Schema.optionalKey(JsonValue) }));
+const applyPatch = (plugin: string, run: Run, patch: Patch | undefined) =>
+  patch?.meta === undefined
+    ? Effect.succeed(run)
+    : Effect.map(Schema.decodeUnknownEffect(PluginMetadata)({ ...run.meta, [plugin]: patch.meta }), meta => ({
+        ...run,
+        meta,
+      }));
+
+const EventHookResult = Schema.UndefinedOr(
+  Schema.Union([Move, Schema.Struct({ move: Move, why: OptionalText, usd: Schema.optionalKey(Schema.Finite) })])
+);
 
 export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
   graph: Graph,
@@ -259,8 +261,8 @@ export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
     for (const hook of yield* readHooks(graph)) {
       const call = hook[key] as ((input: unknown, context: HookContext<unknown>) => unknown) | undefined;
       if (!call) continue;
-      current = yield* callHook(hook, current, HookResult, c => call({ ...input, run: run.id }, c)).pipe(
-        Effect.map(done => done.run),
+      current = yield* callHook(hook, current, Schema.UndefinedOr(Patch), c => call({ ...input, run: run.id }, c)).pipe(
+        Effect.flatMap(patch => applyPatch(hook.plugin, current, patch)),
         Effect.catch(e =>
           Effect.as(Effect.logWarning(`${key} hook of plugin ${hook.plugin} for run ${run.id}`, e), current)
         )
@@ -278,6 +280,7 @@ export const runSessionHooks = (graph: Graph, run: Run, input: Pick<Parameters<S
     for (const hook of yield* readHooks(graph)) {
       if (!hook.session) continue;
       const { patch, run: next } = yield* callHook(hook, current, SessionResult, c => hook.session!(asked, c)).pipe(
+        Effect.flatMap(patch => Effect.map(applyPatch(hook.plugin, current, patch), run => ({ patch, run }))),
         Effect.catch(e => {
           const why = `the ${hook.plugin} plugin failed: ${formatCause(e)}`;
           const failed: typeof SessionResult.Type = { call: { verb: 'wait', input: { why } } };
@@ -332,7 +335,7 @@ export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: reado
           (yield* Effect.gen(function* () {
             const { number, labels, author } = (issue ??= yield* (yield* Tracker).issue(run.issue));
             const move = pickEventMove(w, run, m, last);
-            const result = yield* Effect.tryPromise(async signal =>
+            const result = yield* callHook(hook, run, EventHookResult, (context, signal) =>
               hook.event!(
                 {
                   event: m,
@@ -340,20 +343,7 @@ export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: reado
                   run: { id: run.id, workflow: run.workflow, step: run.step, status: run.status },
                   ...(move && { move }),
                 },
-                { ...hook.context(run), signal, priceUsd }
-              )
-            ).pipe(
-              Effect.timeout('30 seconds'),
-              Effect.flatMap(
-                Schema.decodeUnknownEffect(
-                  Schema.UndefinedOr(
-                    Schema.Union([
-                      Move,
-                      Schema.Struct({ move: Move, why: OptionalText, usd: Schema.optionalKey(Schema.Finite) }),
-                    ])
-                  ),
-                  { onExcessProperty: 'error' }
-                )
+                { ...context, signal, priceUsd }
               )
             );
             const line = {
