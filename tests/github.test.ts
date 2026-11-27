@@ -42,6 +42,7 @@ const fake = (routes: Record<string, Route>) => {
     'GET /repos/o/r': { node_id: 'R_test' },
     'POST /app/installations/9/access_tokens': { token: 'tok', expires_at: '2999-01-01T00:00:00Z' },
     'GET /app': { slug: 'helper' },
+    'GET /repos/o/r/collaborators/alice/permission': { permission: 'admin' },
     ...routes,
   };
   const fetch = async (url: string, init: RequestInit = {}) => {
@@ -75,7 +76,7 @@ const writeField = (
 ) =>
   Effect.runPromiseExit(
     Effect.flatMap(Tracker, t => t.writeField!(7, { project: 'acme/3', field, value })).pipe(
-      Effect.provide(githubTracker(app, f.fetch, undefined, undefined, undefined, token))
+      Effect.provide(githubTracker(app, { fetch: f.fetch }, token))
     )
   );
 
@@ -85,7 +86,7 @@ const findMutations = (f: ReturnType<typeof fake>) =>
     .map(c => /mutation[^{]*\{\s*(\w+)/.exec((c.body as { query: string }).query)?.[1]);
 
 const run = <A, E>(f: ReturnType<typeof fake>, effect: Effect.Effect<A, E, Tracker>) =>
-  Effect.runPromise(Effect.provide(effect, githubTracker(app, f.fetch)));
+  Effect.runPromise(Effect.provide(effect, githubTracker(app, { fetch: f.fetch })));
 
 const issue = (n: number, more: object = {}) => ({
   id: 1000 + n,
@@ -117,6 +118,11 @@ const comment = (id: number, login: string, association: string, body: string, m
   ...more,
 });
 
+const restCommit = (sha: string, login: string) => ({
+  sha,
+  author: { login },
+  commit: { message: `Change by ${login}`, committer: { date: '2026-10-16T10:00:00Z' } },
+});
 const projectItem = (owner: string, number: number, name: string, updatedAt: string) => ({
   project: { number, owner: { login: owner } },
   fieldValueByName: { name, updatedAt },
@@ -432,7 +438,7 @@ describe('githubTracker', () => {
         yield* tracker.issues();
         auth = 'second';
         yield* tracker.issues();
-      }).pipe(Effect.provide(githubTracker(app, f.fetch, () => Effect.sync(() => auth))))
+      }).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch, token: () => Effect.sync(() => auth) })))
     );
     expect(
       f.calls.filter(c => c.path.startsWith('/repos/o/r/issues')).map(c => c.headers.get('if-none-match'))
@@ -464,7 +470,7 @@ describe('githubTracker', () => {
         yield* Fiber.join(pending);
         return [before, reads];
       }).pipe(
-        Effect.provide(githubTracker(app, f.fetch)),
+        Effect.provide(githubTracker(app, { fetch: f.fetch })),
         Effect.provide(TestClock.layer()),
         Effect.provide(Logger.layer([Logger.make(({ message }) => void warnings.push(message))]))
       )
@@ -496,7 +502,7 @@ describe('githubTracker', () => {
         yield* Fiber.join(pending);
         yield* Fiber.join(limited);
         return [before, reads];
-      }).pipe(Effect.provide(githubTracker(app, f.fetch)), Effect.provide(TestClock.layer()))
+      }).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch })), Effect.provide(TestClock.layer()))
     );
     expect(counts).toEqual([2, 4]);
   });
@@ -639,6 +645,7 @@ describe('githubTracker', () => {
       'GET /repos/o/r/collaborators/carol/permission': { permission: 'admin' },
       'GET /repos/o/r/collaborators/dave/permission': { permission: 'read' },
       'GET /repos/o/r/collaborators/ana/permission': { permission: 'write' },
+      'GET /repos/o/r/collaborators/bob/permission': { permission: 'write' },
       'GET /repos/o/r/commits/abc/check-runs': {
         check_runs: [
           {
@@ -720,10 +727,7 @@ describe('githubTracker', () => {
           Stream.runCollect(tracker.since('2026-10-16T00:00:00Z', true)),
           Stream.runCollect(tracker.since('2026-10-16T00:00:00Z', true))
         )
-      ).pipe(
-        Effect.provide(githubTracker(app, f.fetch, undefined, undefined, undefined, token)),
-        Effect.provide(logger)
-      )
+      ).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch }, token)), Effect.provide(logger))
     ).then(chunk => [...chunk]);
     expect([
       events.map(m => [m.issue, m.actor, m.trusted, m.column?.project, m.column?.name]),
@@ -849,7 +853,7 @@ describe('githubTracker', () => {
     const t = await Effect.runPromise(
       Effect.provide(
         Effect.flatMap(Tracker, tracker => tracker.issue(8)),
-        githubTracker(app, f.fetch, undefined, ['bob', 'stx-agentgraph[bot]'])
+        githubTracker(app, { fetch: f.fetch, trust: ['bob', 'stx-agentgraph[bot]'] })
       )
     );
     expect(t.title).toBe('Issue 8');
@@ -889,6 +893,107 @@ describe('githubTracker', () => {
     ]);
   });
 
+  it('trusts and shows the text of a member on one issue only when they may write', async () => {
+    const f = fake({
+      'GET /repos/o/r/issues/8': issue(8, {
+        pull_request: {},
+        user: { login: 'erin' },
+        author_association: 'MEMBER',
+      }),
+      'GET /repos/o/r/pulls/8': pull(8),
+      'GET /repos/o/r/issues/8/comments': [
+        comment(1, 'erin', 'MEMBER', '/agent stop'),
+        comment(2, 'alice', 'OWNER', 'hello'),
+      ],
+      'GET /repos/o/r/pulls/8/comments': [],
+      'GET /repos/o/r/pulls/8/reviews': [
+        {
+          id: 3,
+          state: 'CHANGES_REQUESTED',
+          body: 'redo it',
+          user: { login: 'erin' },
+          author_association: 'COLLABORATOR',
+          submitted_at: '2026-10-16T11:00:00Z',
+        },
+      ],
+      'GET /repos/o/r/pulls/8/commits': [],
+      'GET /repos/o/r/issues/8/events': [],
+      'GET /repos/o/r/collaborators/erin/permission': { permission: 'read' },
+      'GET /repos/o/r/collaborators/alice/permission': { permission: 'admin' },
+    });
+    const t = await run(
+      f,
+      Effect.flatMap(Tracker, tracker => tracker.issue(8))
+    );
+    expect([t.title, t.body, t.withheld]).toEqual([
+      '(title by @erin withheld: not a collaborator)',
+      '(issue text by @erin withheld: not a collaborator)',
+      true,
+    ]);
+    expect(t.events.map(m => [m.kind, m.actor, m.trusted, m.comment?.body])).toEqual([
+      ['comment', 'erin', false, '(comment by @erin withheld: not a collaborator)'],
+      ['comment', 'alice', true, 'hello'],
+      ['changes_requested', 'erin', false, '(comment by @erin withheld: not a collaborator)'],
+    ]);
+  });
+
+  it('applies the trust list to commits since a cursor and withholds the titles it does not trust', async () => {
+    const cursor = '2026-10-16T09:00:00Z';
+    const window = `since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=100`;
+    const f = fake({
+      [`GET /repos/o/r/issues/comments?${window}`]: [],
+      [`GET /repos/o/r/pulls/comments?${window}`]: [],
+      'GET /repos/o/r/issues/events?per_page=100': [],
+      'GET /repos/o/r/pulls?state=open&per_page=100': [pull(8)],
+      'GET /repos/o/r/pulls/8/reviews?per_page=100': [],
+      'GET /repos/o/r/pulls/8/commits?per_page=100': [restCommit('c1', 'alice'), restCommit('c2', 'bob')],
+      'GET /repos/o/r/collaborators/alice/permission': { permission: 'write' },
+      'GET /repos/o/r/collaborators/bob/permission': { permission: 'write' },
+    });
+    const events = await Effect.runPromise(
+      Effect.provide(
+        Effect.flatMap(Tracker, tracker => Stream.runCollect(tracker.since(cursor))),
+        githubTracker(app, { fetch: f.fetch, trust: ['alice'] })
+      )
+    );
+    expect([...events].map(m => [m.actor, m.trusted, m.commit?.title])).toEqual([
+      ['alice', true, 'Change by alice'],
+      ['bob', false, '(commit title by @bob withheld: not a collaborator)'],
+    ]);
+  });
+
+  it('hears a comment edited after the cursor though it was written before, dated by its edit in both reads', async () => {
+    const cursor = '2026-10-16T09:00:00Z';
+    const window = `since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=100`;
+    const said = [
+      comment(1, 'alice', 'OWNER', '/agent go', {
+        created_at: '2026-10-16T08:00:00Z',
+        updated_at: '2026-10-16T10:00:00Z',
+      }),
+      comment(2, 'alice', 'OWNER', 'old', { created_at: '2026-10-16T08:00:00Z', updated_at: '2026-10-16T08:00:00Z' }),
+    ];
+    const f = fake({
+      'GET /repos/o/r/issues/7': issue(7),
+      'GET /repos/o/r/issues/7/comments': said,
+      'GET /repos/o/r/issues/7/events': [],
+      [`GET /repos/o/r/issues/comments?${window}`]: said,
+      [`GET /repos/o/r/pulls/comments?${window}`]: [],
+      'GET /repos/o/r/issues/events?per_page=100': [],
+      'GET /repos/o/r/pulls?state=open&per_page=100': [],
+    });
+    const [one, events] = await run(
+      f,
+      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(7), Stream.runCollect(tracker.since(cursor))]))
+    );
+    const edited = ['comment-1', '2026-10-16T10:00:00Z', true, '2026-10-16T08:00:00Z', '2026-10-16T10:00:00Z'];
+    const dated = (m: (typeof one.events)[number]) => [m.id, m.at, m.trusted, m.comment?.at, m.comment?.edited];
+    expect([...events].map(dated)).toEqual([edited]);
+    expect(one.events.map(dated)).toEqual([
+      ['comment-2', '2026-10-16T08:00:00Z', true, '2026-10-16T08:00:00Z', undefined],
+      edited,
+    ]);
+  });
+
   it('asks for the permission of a login once per ten minutes, across concurrent reads and passes', async () => {
     const at = '2026-10-16T10:00:00Z';
     const f = fake({
@@ -905,7 +1010,7 @@ describe('githubTracker', () => {
       ],
       'GET /repos/o/r/collaborators/ana/permission': { permission: 'write' },
     });
-    const layer = githubTracker(app, f.fetch);
+    const layer = githubTracker(app, { fetch: f.fetch });
     const read = Effect.flatMap(Tracker, tracker => tracker.issue(8));
     const now = vi.spyOn(Date, 'now');
     const initial = Date.now();
@@ -1068,7 +1173,7 @@ describe('githubTracker', () => {
       [7, 'comment', 'alice', true, 'thanks fix the typo'],
       [7, 'comment', 'mallory', false, '(comment by @mallory withheld: not a collaborator)'],
       [7, 'comment', 'bob', true, '> /agent quoted\nplain words'],
-      [7, 'comment', 'erin', false, 'go'],
+      [7, 'comment', 'erin', false, '(comment by @erin withheld: not a collaborator)'],
       [8, 'changes_requested', 'bob', true, 'split it'],
       [8, 'approved', 'bob', true, ''],
       [8, 'commit', 'bob', true, "Fix the bot's typo"],
@@ -1368,7 +1473,7 @@ describe('githubTracker', () => {
         ([n, p]) => Effect.flatMap(Tracker, tracker => tracker.apply(n, p))
       ).pipe(
         Effect.provideService(currentRunLinkRef, mark),
-        Effect.provide(githubTracker(app, f.fetch, undefined, undefined, 'http://studio:5492/'))
+        Effect.provide(githubTracker(app, { fetch: f.fetch, studio: 'http://studio:5492/' }))
       )
     );
     const at = applied[0]!.at!;
@@ -1511,7 +1616,7 @@ describe('githubTracker', () => {
       const f = fake({
         ...chained,
         'POST /repos/o/r/pulls': () => ({ status: 422, body: { message: 'A pull request already exists' } }),
-        'GET /repos/o/r/pulls?state=open&head=o:agentgraph/12': [
+        'GET /repos/o/r/pulls?state=open&head=o%3Aagentgraph%2F12': [
           { number: 12, body: '<!-- agentgraph status -->\n※ done\n<!-- end agentgraph status -->\n\nOld.' },
         ],
         'PATCH /repos/o/r/pulls/12': { number: 12, html_url: 'https://github.com/o/r/pull/12' },
@@ -1613,7 +1718,7 @@ describe('githubTracker', () => {
           });
         };
         const request = Effect.flatMap(Tracker, tracker => tracker.apply(7, { kind: 'comment', body: 'Hello' })).pipe(
-          Effect.provide(githubTracker(app, stalled)),
+          Effect.provide(githubTracker(app, { fetch: stalled })),
           Effect.result
         );
         const fiber = yield* Effect.forkChild(request);
@@ -1637,7 +1742,7 @@ describe('githubTracker', () => {
     const failed = await Effect.runPromise(
       Effect.provide(
         Effect.flatMap(Tracker, tracker => Effect.flip(tracker.apply(7, { kind: 'comment', body: 'x' }))),
-        githubTracker(app, flaky)
+        githubTracker(app, { fetch: flaky })
       )
     );
     expect(failed.status).toBe(503);
