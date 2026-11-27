@@ -72,7 +72,7 @@ const makeInstance = async (name: string) => {
         NODE_OPTIONS: '',
         AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
         AGENTGRAPH_RUNNER: 'box',
-        AGENTGRAPH_SANDBOX_URL: 'http://unused',
+        AGENTGRAPH_SANDBOX_URL: 'https://unused',
         ...env,
       },
     });
@@ -370,7 +370,7 @@ it.each(PREFLIGHT)('uses scoped provider and %s runner settings in CLI preflight
   const file = join(w.root, 'keys.env');
   writeFileSync(
     file,
-    `ANTHROPIC_API_KEY=only-in-file\n${sandbox === 'remote' ? 'AGENTGRAPH_RUNNER=box\nAGENTGRAPH_SANDBOX_URL=http://unused\n' : ''}`
+    `ANTHROPIC_API_KEY=only-in-file\n${sandbox === 'remote' ? 'AGENTGRAPH_RUNNER=box\nAGENTGRAPH_SANDBOX_URL=https://unused\n' : ''}`
   );
   w.save({ env: file, provider: 'anthropic' });
   writeFileSync(join(w.graph, 'settings.yaml'), 'image: sandbox:scoped\n');
@@ -609,7 +609,7 @@ exec "$NODE_EXECUTABLE" "$@" --once
     AGENTGRAPH_DATA: w.root,
     AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
     AGENTGRAPH_RUNNER: 'box',
-    AGENTGRAPH_SANDBOX_URL: 'http://unused',
+    AGENTGRAPH_SANDBOX_URL: 'https://unused',
   };
   const result = spawnSync('sh', [join(entry, 'start.sh')], { encoding: 'utf8', env: environment });
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
@@ -690,7 +690,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
         NODE_OPTIONS: '',
         AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
         AGENTGRAPH_RUNNER: 'box',
-        AGENTGRAPH_SANDBOX_URL: 'http://unused',
+        AGENTGRAPH_SANDBOX_URL: 'https://unused',
       },
     }
   );
@@ -734,7 +734,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
       NODE_OPTIONS: '',
       AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
       AGENTGRAPH_RUNNER: 'box',
-      AGENTGRAPH_SANDBOX_URL: 'http://unused',
+      AGENTGRAPH_SANDBOX_URL: 'https://unused',
     },
   });
   let output = '';
@@ -806,7 +806,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
         NODE_OPTIONS: '',
         AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
         AGENTGRAPH_RUNNER: 'box',
-        AGENTGRAPH_SANDBOX_URL: 'http://unused',
+        AGENTGRAPH_SANDBOX_URL: 'https://unused',
       },
     });
   return { ...w, graphs, spawnLoop };
@@ -823,7 +823,7 @@ it('serves every loop instance in one process and keeps going when one fails to 
       NODE_OPTIONS: '',
       AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
       AGENTGRAPH_RUNNER: 'box',
-      AGENTGRAPH_SANDBOX_URL: 'http://unused',
+      AGENTGRAPH_SANDBOX_URL: 'https://unused',
     },
   });
   expect([
@@ -905,7 +905,7 @@ layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: re
         NODE_OPTIONS: '',
         AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
         AGENTGRAPH_RUNNER: 'box',
-        AGENTGRAPH_SANDBOX_URL: 'http://unused',
+        AGENTGRAPH_SANDBOX_URL: 'https://unused',
         AGENTGRAPH_APP_ID: 'shell-app',
         AGENTGRAPH_APP_KEY: 'shell-key',
         AGENTGRAPH_PROVIDER: 'litellm',

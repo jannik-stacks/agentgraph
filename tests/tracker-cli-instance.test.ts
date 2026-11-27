@@ -336,7 +336,7 @@ await runLocked(dir, async () => {
       AGENTGRAPH_PROVIDER: 'litellm',
       AGENTGRAPH_PROXY_KEYS: '*=test',
       AGENTGRAPH_RUNNER: 'box',
-      AGENTGRAPH_SANDBOX_URL: 'http://unused',
+      AGENTGRAPH_SANDBOX_URL: 'https://unused',
     };
     const resumed = spawnSync(process.execPath, [runTs, 'resume', 'triage-1', ...flags], {
       encoding: 'utf8',
@@ -395,7 +395,7 @@ await runLocked(dir, async () => {
           AGENTGRAPH_PROVIDER: 'litellm',
           AGENTGRAPH_PROXY_KEYS: '*=test',
           AGENTGRAPH_RUNNER: 'box',
-          AGENTGRAPH_SANDBOX_URL: 'http://unused',
+          AGENTGRAPH_SANDBOX_URL: 'https://unused',
         },
       }
     );
@@ -448,7 +448,7 @@ await runLocked(dir, async () => {
           AGENTGRAPH_PROVIDER: 'litellm',
           AGENTGRAPH_PROXY_KEYS: '*=test',
           AGENTGRAPH_RUNNER: 'box',
-          AGENTGRAPH_SANDBOX_URL: 'http://unused',
+          AGENTGRAPH_SANDBOX_URL: 'https://unused',
         },
       }
     );
@@ -934,7 +934,7 @@ describe('the CLI flags', () => {
           AGENTGRAPH_APP_ENV: '',
           AGENTGRAPH_PROXY_KEYS: 'implementor=test,reviewer=test',
           AGENTGRAPH_RUNNER: 'box',
-          AGENTGRAPH_SANDBOX_URL: 'http://unused.invalid',
+          AGENTGRAPH_SANDBOX_URL: 'https://unused.invalid',
         },
       }
     );
@@ -1003,7 +1003,7 @@ describe('the CLI flags', () => {
           AGENTGRAPH_APP_ENV: '',
           AGENTGRAPH_PROXY_KEYS: 'implementor=test,reviewer=test',
           AGENTGRAPH_RUNNER: 'box',
-          AGENTGRAPH_SANDBOX_URL: 'http://unused.invalid',
+          AGENTGRAPH_SANDBOX_URL: 'https://unused.invalid',
         },
         encoding: 'utf8',
         timeout: 10_000,

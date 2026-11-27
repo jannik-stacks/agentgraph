@@ -64,7 +64,7 @@ export default { ...folder, name: 'mine' };
               AGENTGRAPH_TRUST: 'alice',
               AGENTGRAPH_DIR: graph,
               AGENTGRAPH_RUNNER: 'box',
-              AGENTGRAPH_SANDBOX_URL: 'http://unused',
+              AGENTGRAPH_SANDBOX_URL: 'https://unused',
               ...vars,
             },
           })
