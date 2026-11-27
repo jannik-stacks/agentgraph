@@ -35,6 +35,11 @@ export const findTriggerColumns = (graph: Graph) => {
   return asked.length ? asked.flat() : undefined;
 };
 
+export const makeColumnTrust = (graph: Graph) => {
+  const named = new Set(findTriggerColumns(graph));
+  return (m: Event): Event => (m.column && named.has(m.column.project) ? { ...m, trusted: true } : m);
+};
+
 export const formatRunBranch = (
   w: Pick<Workflow, 'branch'> | undefined,
   run: Pick<Run, 'issue' | 'checkout'>,

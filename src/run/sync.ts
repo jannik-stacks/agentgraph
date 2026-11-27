@@ -31,6 +31,7 @@ import {
   formatRunBranch,
   isInScope,
   findTriggerColumns,
+  makeColumnTrust,
   isRetro,
   findSettledRuns,
   findRouter,
@@ -139,9 +140,9 @@ export const syncIssue = (
     const cursor = started === undefined ? '' : [started, ...waiting.map(p => p.at)].sort()[0]!;
     const issues = yield* tracker.issues({ state: 'open' });
     const latest = [
-      ...(yield* Stream.runCollect(tracker.readEvents(cursor, findTriggerColumns(graph)))).map(m =>
-        makeEventWithCall(graph, m)
-      ),
+      ...(yield* Stream.runCollect(tracker.readEvents(cursor, findTriggerColumns(graph))))
+        .map(makeColumnTrust(graph))
+        .map(m => makeEventWithCall(graph, m)),
       ...calls.map(c => makeCallEvent(c)),
     ];
     const merged = (yield* Effect.forEach(

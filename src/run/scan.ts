@@ -8,7 +8,14 @@ import { Store } from '../store.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
-import { formatRunBranch, isInScope, findTriggerColumns, findSettledRuns, pickNewest } from './events.ts';
+import {
+  formatRunBranch,
+  isInScope,
+  findTriggerColumns,
+  findSettledRuns,
+  makeColumnTrust,
+  pickNewest,
+} from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
 import { issueDebounceMs, syncIssue } from './sync.ts';
@@ -159,7 +166,8 @@ export const scanInbox = (
 ) =>
   Effect.gen(function* () {
     const { pending } = readInbox(data);
-    const events = pending.map(p => p.event).toSorted((a, b) => a.at.localeCompare(b.at));
+    const trust = makeColumnTrust(graph);
+    const events = pending.map(p => trust(p.event)).toSorted((a, b) => a.at.localeCompare(b.at));
     if (!events.length) return;
     const trusted = events.filter(m => m.trusted);
     const issues = new Set(trusted.map(m => m.issue));
@@ -201,7 +209,10 @@ export const scanInbox = (
     yield* writeInboxAcks(
       data,
       pending
-        .filter(({ event: m }) => !m.trusted || [m.issue, ...(owners.get(m.issue) ?? [])].every(n => done.has(n)))
+        .filter(
+          ({ event }) =>
+            !trust(event).trusted || [event.issue, ...(owners.get(event.issue) ?? [])].every(n => done.has(n))
+        )
         .map(p => p.key)
     );
   });

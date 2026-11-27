@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Layer, Redacted, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { issueDebounceMs, syncIssue } from '../src/run/sync.ts';
-import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
 import { readEngineEnv, readEnvFile, start as main, findTemporaryPaths } from '../src/main.ts';
@@ -64,6 +64,22 @@ describe('syncIssue', () => {
     await run(syncIssue({ ...small, workflows: { board } }, 7));
     const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
     expect(runs.map(r => r.workflow)).toEqual(started);
+  });
+
+  it('starts a column workflow from an inbox card on the named outside board', async () => {
+    const where = world();
+    const board = {
+      ...small.workflows.issue!,
+      name: 'board',
+      on: { issues: { column: 'Agent Ready', project: 'ops/2' } },
+    };
+    const moved = card('ops/2', 'Agent Ready', false);
+    say(where, moved);
+    await Effect.runPromise(appendInboxEvents(where.data, [moved]));
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
+    await run(scanInbox({ ...small, workflows: { board } }, where.data, undefined, new Map()));
+    const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
+    expect([runs.map(r => r.workflow), readInbox(where.data).pending]).toEqual([['board'], []]);
   });
 
   it('holds a new run until its 👀 is saved, so a worker racing the reaction cannot stop it', async () => {

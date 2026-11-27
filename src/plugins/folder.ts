@@ -518,13 +518,12 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
         ),
         issues: filter => locked(async () => (await readIssues(dir)).filter(makeIssueFilter(filter)).map(shown)),
         issue: n => locked(async () => ({ ...shown(await must(n)), events: await readIssueEvents(n) })),
-        readEvents: (cursor, columns) =>
+        readEvents: cursor =>
           Stream.fromIterableEffect(
             locked(async () =>
               (await Promise.all(findIssueNumbers(dir).map(readIssueEvents)))
                 .flat()
                 .filter(m => m.at > cursor)
-                .map(m => (m.column && columns?.includes(m.column.project) ? { ...m, trusted: true } : m))
                 .sort((a, b) => a.at.localeCompare(b.at))
             )
           ),
