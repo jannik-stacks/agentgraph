@@ -1,6 +1,6 @@
 # Proposals
 
-End replies with a fenced `agentgraph` block containing a JSON array, one object, or one object per line. A session may instead write the same JSON to `/output/result.json`; it wins over the block, and a linked, oversized or unparsable file fails the try. See [Sandbox](sandbox.md#the-sandbox) for credential isolation. <!-- code: src/run/attempt.ts#parseProposals -->
+End replies with a fenced `agentgraph` block containing a JSON array, one object, or one object per line. A session may instead write the same JSON to `/output/result.json` (not on the `box` runner); it wins over the block, and a linked, oversized or unparsable file fails the try. See [Sandbox](sandbox.md#the-sandbox) for credential isolation. <!-- code: src/run/attempt.ts#parseProposals -->
 
 ```agentgraph
 [{"kind": "push", "branch": "agentgraph/42", "message": "Fix fee rounding"},
