@@ -445,8 +445,7 @@ export const readPlugins = async (
     if (plugin.syntax) syntaxes.push(plugin.syntax);
     const { key, claims: claimed = [] } = plugin.manifest ?? {};
     const own = key ? (['settings', 'workflow', 'step'] as const).map(at => ({ at, key: name, schema: key })) : [];
-    for (const claim of [...own, ...claimed])
-      if (claim.at !== 'on') claims.push({ ...claim, at: claim.at, plugin: name });
+    claims.push(...[...own, ...claimed].flatMap(c => (c.at === 'on' ? [] : [{ ...c, at: c.at, plugin: name }])));
     if (plugin.data) data[name] = plugin.data;
     for (const [key, trigger] of Object.entries(plugin.triggers ?? {})) {
       if (Object.hasOwn(triggers, key))

@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -111,30 +112,18 @@ const args = process.env.AGENTGRAPH_PLUGIN_ARGS;
 const exported = (await import(module.includes(':') ? module : pathToFileURL(module).href)).default as
   | Definition
   | ((args: unknown) => Definition);
-const definition =
-  typeof exported === 'function'
-    ? exported(args && parseJson(Schema.Unknown, args, 'AGENTGRAPH_PLUGIN_ARGS'))
-    : exported;
+const definition = typeof exported === 'function' ? exported(args && JSON.parse(args)) : exported;
 const manifest = await describePlugin(definition);
 if (mode === '--manifest') {
   process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`);
   process.exit(0);
 }
 
-const settings = parseJson(
-  Schema.Unknown,
-  process.env.AGENTGRAPH_PLUGIN_SETTINGS ?? '{}',
-  'AGENTGRAPH_PLUGIN_SETTINGS'
-);
+const settings: unknown = JSON.parse(process.env.AGENTGRAPH_PLUGIN_SETTINGS ?? '{}');
 const secret = process.env.AGENTGRAPH_PLUGIN_SECRET;
 const priceUsd = makePriceUsd(Effect.runSync(Effect.orDie(readPricesPath)));
-for (const name of [
-  'AGENTGRAPH_PLUGIN_SETTINGS',
-  'AGENTGRAPH_PLUGIN_ARGS',
-  'AGENTGRAPH_PLUGIN_SECRET',
-  'AGENTGRAPH_PRICES',
-])
-  delete process.env[name];
+for (const name of ['PLUGIN_SETTINGS', 'PLUGIN_ARGS', 'PLUGIN_SECRET', 'PRICES'])
+  delete process.env[`AGENTGRAPH_${name}`];
 const dir = process.cwd();
 const env = Effect.runSync(Effect.orDie(readPluginEnv(manifest.env)));
 const files = {
@@ -152,11 +141,8 @@ const base: PluginContext<unknown> = {
 };
 type Context = ToolContext<unknown, unknown> & HookContext<unknown, unknown> & Parameters<WatchMember<unknown>>[0];
 type Route = (input: unknown, context: Context, call: string) => unknown;
-const watchUntilClosed: Route = async (_, context) => {
-  const stop = await definition.watch!(context);
-  await new Promise(resolve => context.signal.addEventListener('abort', resolve, { once: true }));
-  await stop();
-};
+const watchUntilClosed: Route = (_, context) =>
+  definition.watch!(context).then(stop => once(context.signal, 'abort').then(stop));
 const routes = new Map<string, Route>([
   ...Object.entries((definition.tools ?? {}) as Record<string, Tool>).map(([name, t]): [string, Route] => [
     `/tools/${name}`,
@@ -180,13 +166,9 @@ const server = createServer(async (request, response) => {
     return void response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(manifest));
   const text = request.method === 'POST' ? await readRequestBody(request, 16 * 1024 * 1024) : undefined;
   if (text === undefined) return void response.writeHead(400).end();
-  const body = (() => {
-    try {
-      return parseJson(Body, text, path);
-    } catch {
-      return undefined;
-    }
-  })();
+  const body = await Promise.resolve(text)
+    .then(t => parseJson(Body, t, path))
+    .catch(() => undefined);
   if (!body) return void response.writeHead(400).end();
   if (path === '/answers') {
     const waiting = pending.get(`${body.call}/${body.ask}`);

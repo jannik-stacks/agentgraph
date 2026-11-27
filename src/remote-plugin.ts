@@ -150,18 +150,11 @@ const startService = async (
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stderr = '';
-  child.stderr.on('data', (chunk: Buffer) => {
-    stderr += chunk;
-    process.stderr.write(chunk);
-  });
+  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk)).pipe(process.stderr, { end: false });
   const [line] = await Promise.race([
     once(createInterface({ input: child.stdout }), 'line'),
     once(child, 'exit').then(([code]) => {
-      const error = stderr
-        .split('\n')
-        .find(line => /^\w*Error: /.test(line))
-        ?.replace(/^\w*Error: /, '');
-      throw new Error(error ?? `plugin service ${module.href} exited ${code}`);
+      throw new Error(/^\w*Error: (.*)$/m.exec(stderr)?.[1] ?? `plugin service ${module.href} exited ${code}`);
     }),
   ]);
   child.unref();
@@ -170,9 +163,11 @@ const startService = async (
   return { url: `http://127.0.0.1:${port}`, secret };
 };
 
+const readAuth = (service: Service) => (service.secret ? { authorization: `Bearer ${service.secret}` } : {});
+
 const checkManifest = async (service: Service, manifest: unknown) => {
   const response = await fetch(`${service.url}/manifest`, {
-    headers: service.secret ? { authorization: `Bearer ${service.secret}` } : {},
+    headers: readAuth(service),
     signal: AbortSignal.timeout(10_000),
   });
   if (!isDeepStrictEqual(await response.json(), manifest))
@@ -212,50 +207,38 @@ const answer = async (ask: Ask, context: CallContext, issues: Set<number>) => {
   return write(ask.issue, ask.proposal);
 };
 
-const callService = async (
-  entry: ServedEntry,
-  name: string,
-  path: string,
-  context: CallContext,
-  body: { input: unknown; meta?: unknown; key?: unknown },
-  signal?: AbortSignal
-) => {
-  const service = await openService(entry, context);
-  const call = randomUUID();
-  const post = (route: string, payload: object) =>
-    fetch(`${service.url}/${route}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(service.secret && { authorization: `Bearer ${service.secret}` }),
-      },
-      body: JSON.stringify(payload),
-      ...(signal && { signal }),
-    });
-  const response = await post(path, { call, repo: context.repo, ...body });
-  if (!response.ok || !response.body) throw new Error(`plugin ${name}: ${path} answered ${response.status}`);
-  const issues = new Set(listIssues(body.input));
-  for await (const text of createInterface({ input: Readable.fromWeb(response.body as ReadableStream) })) {
-    const line = parseJson(ServiceLine, text, `plugin ${name}`);
-    if ('error' in line) throw new Error(`plugin ${name}: ${line.error}`);
-    if ('done' in line) return line.result;
-    const reply = await answer(line, context, issues).then(
-      value => ({ value }),
-      (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })
-    );
-    await post('answers', { call, ask: line.ask, ...reply });
-  }
-  throw new Error(`plugin ${name}: ${path} ended without a result`);
-};
-
 export const makeService = (entry: ServedEntry) => {
   const manifest = Schema.decodeUnknownSync(PluginManifest)(entry.manifest);
-  const call = (
+  const call = async (
     path: string,
     context: CallContext,
     body: { input: unknown; meta?: unknown; key?: unknown },
     signal?: AbortSignal
-  ) => callService(entry, manifest.name, path, context, body, signal);
+  ) => {
+    const service = await openService(entry, context);
+    const id = randomUUID();
+    const post = (route: string, payload: object) =>
+      fetch(`${service.url}/${route}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...readAuth(service) },
+        body: JSON.stringify(payload),
+        ...(signal && { signal }),
+      });
+    const response = await post(path, { call: id, repo: context.repo, ...body });
+    if (!response.ok || !response.body) throw new Error(`plugin ${manifest.name}: ${path} answered ${response.status}`);
+    const issues = new Set(listIssues(body.input));
+    for await (const text of createInterface({ input: Readable.fromWeb(response.body as ReadableStream) })) {
+      const line = parseJson(ServiceLine, text, `plugin ${manifest.name}`);
+      if ('error' in line) throw new Error(`plugin ${manifest.name}: ${line.error}`);
+      if ('done' in line) return line.result;
+      const reply = await answer(line, context, issues).then(
+        value => ({ value }),
+        (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })
+      );
+      await post('answers', { call: id, ask: line.ask, ...reply });
+    }
+    throw new Error(`plugin ${manifest.name}: ${path} ended without a result`);
+  };
   const watch = async (context: Omit<CallContext, 'repo'>) => {
     const stop = new AbortController();
     call('watch', { ...context, repo: '' }, { input: {} }, stop.signal).catch(
