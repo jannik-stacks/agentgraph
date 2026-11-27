@@ -5,10 +5,11 @@ import { findCheckFields, sumHumanInteractions } from '../src/results.ts';
 import { makeVersionLabels } from '../src/labels.ts';
 import type { RunResults } from '../studio/src/results/result.ts';
 import { readTraceSync } from '../src/store.ts';
+import { isRunDone } from '../src/workflow.ts';
 import { type RunRecord, type Trace, isOnIssue } from '../src/types.ts';
 
 const findDeadReason = (run: RunRecord, trace: Trace[]) =>
-  run.status === 'done' || run.status === 'stopped'
+  isRunDone(run)
     ? trace.some(
         t => ('sessionEvent' in t && t.sessionEvent.type === 'start') || ('outcome' in t && t.outcome.kind === 'pass')
       )
