@@ -15,7 +15,7 @@ import {
   usePluginData,
   useScrollFade,
 } from '@jannik-stacks/agi/studio';
-import { getMean } from '../../../../../src/stats.ts';
+import { getMean } from '../../../src/stats.ts';
 import { BenchData, type BenchRow as Row } from './data.ts';
 import {
   cost,
@@ -34,7 +34,7 @@ import {
   summarise,
   isBenchMatch,
   readBenchRowResults,
-} from '../../../../../bench/score.ts';
+} from '../../../bench/score.ts';
 import { Forest, BenchRunLink, BenchExcludeButton } from './Forest.tsx';
 import { Scatter } from './Scatter.tsx';
 

@@ -13,7 +13,7 @@ services:
     environment:
       AGENTGRAPH_APP_KEY_FILE: /run/secrets/app_key
       AGENTGRAPH_APP_WEBHOOK_SECRET_FILE: /run/secrets/webhook_secret
-      AGENTGRAPH_PLUGINS: '{"github":{"listen":{"port":5188,"host":"0.0.0.0"}}}'
+      AGENTGRAPH_CONFIG: /app/examples/deploy/vps/agentgraph.config.ts
     ports: ["127.0.0.1:5188:5188"]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5188/health"]
