@@ -3,6 +3,7 @@ import type { AgentProposal, Proposal } from '../proposal.ts';
 import { Tracker, formatIssueLinks } from '../tracker.ts';
 import { type Workflow, begin, isRunDone } from '../workflow.ts';
 import type { Applied, VerbCall } from '../event.ts';
+import { formatParagraphs } from '../context.ts';
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
@@ -55,11 +56,12 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
     const issue = yield* tracker.issue(run.issue);
     const depth = yield* findIssueDepth(run.issue);
     const open = new Map((yield* tracker.issues({ state: 'open' })).map(t => [t.title.trim().toLowerCase(), t.number]));
+    const keys = children.map((p, i) => getOperationKey(run, run.issue, p, `file:${i}`));
     const cached = yield* Effect.forEach(children, (p, i) =>
       findAppliedBefore(
         run,
         run.issue,
-        getOperationKey(run, run.issue, p, `file:${i}`),
+        keys[i]!,
         isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined
       )
     );
@@ -85,7 +87,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
     const applied: Applied[] = [];
     const numbers: number[] = [];
     for (const [i, p] of children.entries()) {
-      const key = getOperationKey(run, run.issue, p, `file:${i}`);
+      const key = keys[i]!;
       if (cached[i]) {
         const a = cached[i]!;
         applied.push(a);
@@ -108,7 +110,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
       const filed: Proposal = {
         kind: 'issue',
         title: p.title,
-        body: [p.body, links].filter(Boolean).join('\n\n'),
+        body: formatParagraphs([p.body, links]),
         ...(isPart(p) ? { parent: run.issue, labels: [`size/${p.size}`] } : { labels: [p.relation] }),
       };
       const a = yield* writeOnce(run, run.issue, key, tracker.apply(run.issue, filed), filed);

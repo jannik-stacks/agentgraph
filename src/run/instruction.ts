@@ -3,6 +3,7 @@ import { Tracker, findBranchPull } from '../tracker.ts';
 import { type Graph } from '../folder.ts';
 import type { VerbCall } from '../event.ts';
 import { Store } from '../store.ts';
+import { makeOutcomeLine } from '../trace.ts';
 import { transition, isRunDone } from '../workflow.ts';
 import { verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
@@ -30,12 +31,7 @@ const resumeRun = (graph: Graph, id: string) =>
     if (!workflow?.steps.some(s => s.name === run.step))
       return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
     const next = yield* writeMovedStatus(workflow, run, transition(workflow, run, outcome), graph);
-    yield* store.trace(run.id, {
-      at: new Date().toISOString(),
-      step: run.step,
-      outcome,
-      run: { step: next.step, status: next.status, tries: next.tries, rounds: next.rounds },
-    });
+    yield* store.trace(run.id, makeOutcomeLine(run.step, outcome, next));
     yield* store.put(next);
     return next;
   }).pipe(Effect.scoped);

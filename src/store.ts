@@ -87,6 +87,12 @@ export class Store extends Context.Service<
   }
 >()('agentgraph/Store') {}
 
+export const readLockedRun = (id: string) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    return (yield* Effect.isSuccess(store.lock(id))) ? yield* store.get(id) : undefined;
+  });
+
 const readOrAbsent = (e: unknown): undefined => {
   if ((e as NodeJS.ErrnoException).code !== 'ENOTDIR') readOrUndefined(e);
 };

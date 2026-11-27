@@ -6,12 +6,17 @@ import type { Outcome, Run } from './types.ts';
 import { type CommandSettings, isHumanWaitStep, isMoveKind, isRunDone, type Workflow } from './workflow.ts';
 
 const Step = Schema.optionalKey(Schema.NonEmptyString);
-const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
+export const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
   run.status === 'waiting' && run.retried === true && run.waiting?.on === 'engine';
 
 export const verbTable = {
   start: { input: Schema.Struct({ text: OptionalText, step: Step }) },
-  answer: { input: Schema.Struct({ text: Schema.String, under: Step }) },
+  answer: {
+    input: Schema.Struct({
+      text: Schema.String,
+      under: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w-]+$/))),
+    }),
+  },
   stop: {
     input: Schema.Struct({ why: OptionalText }),
     apply: (run: Run, { why }: { why?: string }): Outcome | undefined =>

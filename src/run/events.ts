@@ -9,6 +9,7 @@ import { type Workflow, formatTemplate, isRunDone, isQuiet, isMoveKind, getStepR
 import {
   getEventOutcome,
   isCommand,
+  isParked,
   makeCallEvent,
   makeEventWithCall,
   mergeOutcomes,
@@ -36,30 +37,37 @@ export const formatRunBranch = (
     ? undefined
     : formatTemplate(w.branch, issues.find(t => t.number === run.issue) ?? { number: run.issue }));
 
-export const readEarlierBranch = (w: Workflow, run: Run, named: string) =>
+export const readNewestBranch = <B extends string | undefined>(
+  issue: number,
+  keep: (r: Run) => boolean,
+  named: (r?: Run) => B
+) =>
   Effect.gen(function* () {
-    const before = (yield* (yield* Store).list({ issue: run.issue }))
-      .filter(r => r.workflow === w.name && r.id !== run.id && r.started < run.started && r.checkout?.branch)
+    const run = (yield* (yield* Store).list({ issue }))
+      .filter(keep)
       .toSorted((a, b) => a.started.localeCompare(b.started))
       .at(-1);
-    const branch = before?.checkout?.branch ?? named;
-    const pull = findBranchPull(yield* (yield* Tracker).issues({ branch }), branch);
-    return { before, branch, pull };
+    const branch = named(run);
+    return { run, branch, pulls: branch === undefined ? [] : yield* (yield* Tracker).issues({ branch }) };
   });
 
-const readWorkedPull = (graph: Graph, issue: Issue) =>
-  Effect.gen(function* () {
-    const branch = (yield* (yield* Store).list({ issue: issue.number }))
-      .flatMap(r => {
-        const branch = formatRunBranch(graph.workflows[r.workflow], r, [issue]);
-        return branch === undefined ? [] : [{ started: r.started, branch }];
-      })
-      .toSorted((a, b) => a.started.localeCompare(b.started))
-      .at(-1)?.branch;
-    return branch === undefined
-      ? undefined
-      : findBranchPull(yield* (yield* Tracker).issues({ branch }), branch)?.number;
-  });
+export const readEarlierBranch = (w: Workflow, run: Run, named: string) =>
+  Effect.map(
+    readNewestBranch(
+      run.issue,
+      r => r.workflow === w.name && r.id !== run.id && r.started < run.started && !!r.checkout?.branch,
+      before => before?.checkout?.branch ?? named
+    ),
+    ({ run: before, branch, pulls }) => ({ before, branch, pull: findBranchPull(pulls, branch) })
+  );
+
+const readWorkedPull = (graph: Graph, issue: Issue) => {
+  const named = (r?: Run) => r && formatRunBranch(graph.workflows[r.workflow], r, [issue]);
+  return Effect.map(
+    readNewestBranch(issue.number, r => named(r) !== undefined, named),
+    ({ branch, pulls }) => findBranchPull(pulls, branch)?.number
+  );
+};
 
 export const readIssueWithPull = (
   w: Workflow,
@@ -151,7 +159,23 @@ export const findRouter = (graph: Graph) =>
 export const isDeliveredTo = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>
   m.kind !== 'comment' || !findRouter(graph) || !!graph.workflows[name]?.on.issue_comment;
 
-export const isRouted = (graph: Graph, w: Workflow, m: Event) => !isDeliveredTo(graph, w.name, m) && !isCommand(m);
+export const pickEventOutcome = (
+  graph: Graph,
+  w: Workflow,
+  run: Run,
+  o: { runs: Run[]; tells: Event[]; hooked?: Map<string, Move>; held?: string },
+  m: Event,
+  lined: Event[]
+) => {
+  const tell = o.tells.includes(m);
+  const delivered = { ...m, issue: run.issue };
+  const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
+  const outcome =
+    tell || (isParked(run) && isQuiet(w)) || isDeliveredTo(graph, w.name, m) || isCommand(m)
+      ? getEventOutcome(w, run, delivered, lined, target, o.hooked?.get(m.id))
+      : undefined;
+  return outcome && (outcome.kind === 'stop' || o.held === undefined || m.at < o.held) ? outcome : undefined;
+};
 
 export const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
@@ -250,32 +274,18 @@ export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: reado
 export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWithPull) =>
   Effect.gen(function* () {
     if (isQuiet(w)) return undefined;
-    const router = findRouter(graph)?.name;
     const tells = (yield* Stream.runCollect((yield* Store).read(run.id))).flatMap(t =>
       'call' in t && t.call.source.origin === 'run' ? [makeCallEvent(t.call)] : []
     );
     const runs = yield* Effect.flatMap(Store, s => s.list({ issue: run.issue }));
     const since = run.eventCursor ?? run.started;
     const events = getEvents(t).filter(m => m.at > since);
-    const { hooked, held } = yield* readHookMoves(graph, w, run, events);
+    const moves = yield* readHookMoves(graph, w, run, events);
     const fresh = [...events, ...tells.filter(m => m.at > since)];
-    const taken = fresh.flatMap(m => {
-      const delivered = { ...m, issue: run.issue };
-      const o =
-        tells.includes(m) || !isRouted(graph, w, m)
-          ? getEventOutcome(
-              w,
-              run,
-              delivered,
-              fresh,
-              pickVerbTarget(graph, runs, delivered, router, tells.includes(m) ? run : undefined),
-              hooked.get(m.id)
-            )
-          : undefined;
-      return o && (o.kind === 'stop' || held === undefined || m.at < held) ? [{ o, at: m.at, event: m }] : [];
-    });
-    const outcome = mergeOutcomes(taken.map(s => s.o));
-    return outcome && { outcome, at: pickNewest(...taken.map(s => s.at))!, events: taken.map(s => s.event) };
+    const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, tells, ...moves }, m, fresh);
+    const taken = fresh.filter(m => take(m));
+    const outcome = mergeOutcomes(taken.map(m => take(m)!));
+    return outcome && { outcome, at: pickNewest(...taken.map(m => m.at))!, events: taken };
   });
 
 export const isRetro = (graph: Graph, r: Pick<Run, 'workflow'>) => !!graph.workflows[r.workflow]?.on.feedback;

@@ -570,6 +570,14 @@ describe('getEventOutcome', () => {
 
   const told = (body: string) => ({ ...comment(body), actor: 'router-1' });
 
+  it('refuses an answer told under a comment id that is not a plain id', () => {
+    const m = {
+      ...told('/agent fix it'),
+      call: { verb: 'answer', input: { text: 'x', under: '../../issues/7/comments#' } },
+    };
+    expect(pickCommandTarget(kit, [], m, undefined, at('implement'))).toEqual({ why: 'answer takes text and under.' });
+  });
+
   it('refuses a command naming a workflow that is told to a run of another one', () => {
     const live = at('implement', { status: 'waiting', reason: 'which API?' });
     expect(
