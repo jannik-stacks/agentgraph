@@ -180,6 +180,11 @@ describe('loadGraph', () => {
   it.each([
     ['{ usd-per-run: 0 }', 'plugins.limits.usd-per-run:'],
     ['{ usd-per-run: .nan }', 'plugins.limits.usd-per-run:'],
+    ['{ usd-per-run: .inf }', 'plugins.limits.usd-per-run:'],
+    ['{ usd-per-run: -1 }', 'plugins.limits.usd-per-run:'],
+    ['{ max: { minutes: .inf } }', 'plugins.limits.max.minutes:'],
+    ['{ max: { minutes: -5 } }', 'plugins.limits.max.minutes:'],
+    ['{ max: { usd-per-run: .inf } }', 'plugins.limits.max.usd-per-run:'],
     ['{ usd-per-run: 20, max: { usd-per-run: 10 } }', 'max usd-per-run is below usd-per-run 20'],
     ['{ max: { memory: 8g } }', 'plugins.limits.max.memory: Expected no excess property'],
   ])('rejects plugins.limits %s', async (limits, message) => {
