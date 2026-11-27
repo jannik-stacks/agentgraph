@@ -164,7 +164,8 @@ export const splitNames = (text: string) => text.split(/[\s,]+/).filter(Boolean)
 export const parseModelUrls = (url: string): Record<string, string> =>
   /^[\w*-]+=/.test(url) ? parseNamePairs(url) : { '*': url };
 
-const priced = (prices: Prices, models: string[], u: Extract<HarnessStreamPart, { type: 'usage' }>) => {
+type Usage = Extract<HarnessStreamPart, { type: 'usage' }>;
+const priced = (prices: Prices, models: string[], u: Usage) => {
   const [cacheRead, cacheWrite] = [u.cacheRead ?? 0, u.cacheWrite ?? 0];
   const usd = getListPriceUsd(prices, models, {
     input: u.input - cacheRead - cacheWrite,
@@ -175,7 +176,6 @@ const priced = (prices: Prices, models: string[], u: Extract<HarnessStreamPart, 
   return usd === undefined ? { ...u, unpriced: models[0] ?? 'unknown' } : { ...u, usd };
 };
 
-type Usage = Extract<HarnessStreamPart, { type: 'usage' }>;
 const counts = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
 type Counts = Partial<Pick<Usage, (typeof counts)[number]>>;
 
