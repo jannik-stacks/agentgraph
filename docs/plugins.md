@@ -40,7 +40,7 @@ Every member gets the same context: `settings`, `env`, `files` and `log`. `setti
 <!-- code: src/plugin.ts#PluginContext src/plugin.ts#readPluginEnv src/plugin.ts#makePluginFiles src/plugin.ts#readPlugins -->
 
 Settings come in two layers. The host layer is `plugins` in a host graph's `settings.yaml` with `instance.yaml` `plugins` merged over it per key; the repo layer is `plugins` in the committed graph or a graph read from the repo. The host wins per key. The repo layer is checked by `repoSettingsSchema`, so a plugin without one takes no repo settings; a repo plugin's own settings use `settingsSchema`. Keep trust, listen addresses, URLs and paths out of `repoSettingsSchema`. `false` in the host layer removes a plugin; the repo layer cannot remove one. A plugin without `settingsSchema` takes only `{}`.
-<!-- code: src/plugin.ts#readPlugins src/services.ts#readHostPlugins src/harnesses.ts#readHostPluginSettings src/harnesses.ts#readConfiguredGraph -->
+<!-- code: src/plugin.ts#readPlugins src/services.ts#readHostPlugins src/services.ts#hostSettings src/harnesses.ts#readConfiguredGraph -->
 
 Plugin names are lowercase letters, digits, `-` and `_`, starting with a letter; `engine` is reserved. A plugin from a host graph replaces a shipped plugin of the same name; any other duplicate, including one from the committed graph, fails the load. The engine still picks a tracker or runner from the committed graph by its own name.
 <!-- code: src/plugin.ts#readPlugins -->
