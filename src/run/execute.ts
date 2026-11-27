@@ -323,13 +323,13 @@ export const runJudge = (
             detail: `session gave no result, final: ${formatSqueezed(final, 200)}`,
           })
     ),
-    Effect.catchTag('SessionStop', e =>
-      Effect.fail(
-        new SessionStop({
-          reason: e.reason,
-          detail: `check ${spec.agent} could not be judged: ${e.detail ?? e.reason}`,
-        })
-      )
+    Effect.mapError(e =>
+      e._tag === 'SessionStop'
+        ? new SessionStop({
+            reason: e.reason,
+            detail: `check ${spec.agent} could not be judged: ${e.detail ?? e.reason}`,
+          })
+        : e
     )
   );
 };

@@ -18,19 +18,14 @@ import { proposalExamples, parseProposals, findUngranted } from './attempt.ts';
 import { makeAgentSessionSpec, runSession } from './execute.ts';
 import { type Checkout, type Run, SessionStop } from '../types.ts';
 
+export const writeSavedWork = (git: Checkout['git'], tree: string, parent: string) =>
+  readGit(git, [...gitIdentity, 'commit-tree', tree, '-p', parent, '-m', 'Saved work']);
+
 export const moveCheckoutOnto = (work: Checkout, onto: string, first: boolean) =>
   Effect.gen(function* () {
     const tip = work.head ?? work.base;
     if (first && (yield* readGit(work.git, ['merge-base', onto, tip])) !== onto) {
-      const head = yield* readGit(work.git, [
-        ...gitIdentity,
-        'commit-tree',
-        yield* writeCheckoutTree(work),
-        '-p',
-        tip,
-        '-m',
-        'Saved work',
-      ]);
+      const head = yield* writeSavedWork(work.git, yield* writeCheckoutTree(work), tip);
       yield* hostGit(work.git, ['read-tree', '-u', '--reset', (yield* mergeTreeOnto(work, onto, head)).tree]);
     }
     work.base = onto;

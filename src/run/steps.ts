@@ -7,7 +7,7 @@ import { Tracker, findBranchPull } from '../tracker.ts';
 import { formatSpend, makeOutcomeLine } from '../trace.ts';
 import { context, getEvents } from '../context.ts';
 import { Sandbox, SandboxError } from '../sandbox.ts';
-import { ensureGraphRef, readGit, writeCheckoutTree, gitIdentity, commitCheckout, readEngineVersions } from '../git.ts';
+import { ensureGraphRef, readGit, writeCheckoutTree, commitCheckout, readEngineVersions } from '../git.ts';
 import {
   formatRunBranch,
   readIssueWithPull,
@@ -20,7 +20,7 @@ import {
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { formatSettled } from './start.ts';
 import { removeThreads, writeEyes, writeStatus, readRunSpend, runEndChecks } from './settle.ts';
-import { moveCheckoutOnto, readBaseGain } from './follow.ts';
+import { moveCheckoutOnto, readBaseGain, writeSavedWork } from './follow.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
 import { type Outcome, type Run, type SessionStop, type StoreError, type TrackerError, formatCause } from '../types.ts';
@@ -180,7 +180,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         const onto = made.head ?? made.base;
         const tree = yield* writeCheckoutTree(made);
         if (from !== onto && tree !== (yield* readGit(made.git, ['rev-parse', `${onto}^{tree}`]))) {
-          const head = yield* readGit(made.git, [...gitIdentity, 'commit-tree', tree, '-p', from, '-m', 'Saved work']);
+          const head = yield* writeSavedWork(made.git, tree, from);
           const applied = yield* tracker.apply(run.issue, { kind: 'rebase', branch: own, from, onto, head }, made);
           yield* store.trace(run.id, { at: new Date().toISOString(), step: current.step, applied });
           if (!applied.ok)

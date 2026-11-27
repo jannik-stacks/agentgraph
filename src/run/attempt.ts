@@ -10,7 +10,7 @@ import { pickUsed } from '../trace.ts';
 import { Tracker } from '../tracker.ts';
 import { Store } from '../store.ts';
 import { writeCheckoutTree, readGit } from '../git.ts';
-import type { Applied } from '../event.ts';
+import type { Applied, Event } from '../event.ts';
 import {
   pickNewest,
   readIssueWithPull,
@@ -274,18 +274,19 @@ export const runAttempt = (
     const before = replying ? yield* writeCheckoutTree(work) : undefined;
     const t = yield* readIssueWithPull(w, run, graph);
     yield* writeReceivedEvents(run, getEvents(t));
-    if ('wait' in step.does) {
-      const open = w.branch === undefined || t.issue.pull !== undefined || t.pull !== undefined;
+    const pulled = w.branch === undefined || t.issue.pull !== undefined || t.pull !== undefined;
+    if ('wait' in step.does)
       return done({
         kind: 'ask',
-        question: open
+        question: pulled
           ? `${step.name} waits for a human`
           : `No pull request is open for branch ${own ?? formatTemplate(w.branch!, t.issue)}. Open one, or say what to do.`,
       });
-    }
 
     const replies: string[] = [];
     let tried = run;
+    const takeCut = (cut: { outcome: Outcome; at: string; events: Event[] }) =>
+      Effect.map(readContinuedRun({ ...tried, eventCursor: cut.at }, cut.events), next => done(cut.outcome, next));
     let spoke: string | undefined;
     const readInterrupt = (by: Run, cursor: NewsCursor) =>
       Effect.gen(function* () {
@@ -306,11 +307,8 @@ export const runAttempt = (
         Effect.repeat({ until: cut => cut !== undefined }),
         Effect.map(cut => cut!)
       );
-    const held =
-      w.branch === undefined ||
-      t.issue.pull !== undefined ||
-      t.pull !== undefined ||
-      (yield* store.list({ issue: run.issue })).some(r => r.workflow === w.name && r.status === 'done');
+    const siblings = yield* store.list({ issue: run.issue });
+    const held = pulled || siblings.some(r => r.workflow === w.name && r.status === 'done');
     const answering = replying && held;
     if ('run' in step.does) {
       const started = Date.now();
@@ -361,7 +359,7 @@ export const runAttempt = (
         `People may comment while you work: ${sandboxPaths.news}/news.md holds what is new, refreshed every minute. Read it before you finish.`,
         agent.reads && tracesPrompt,
       ];
-      const looked = (yield* store.list({ issue: run.issue })).filter(
+      const looked = siblings.filter(
         r => r.started < run.started && !isRetro(graph, r) && isDeliveredTo(graph, r.workflow, { kind: 'comment' })
       );
       const change = diff && `## The change on the branch\n\n\`\`\`\`diff\n${formatSqueezed(diff, 20_000)}\n\`\`\`\``;
@@ -469,22 +467,19 @@ export const runAttempt = (
           resume,
           item
         );
-        if (r.cut)
-          return done(r.cut.outcome, yield* readContinuedRun({ ...tried, eventCursor: r.cut.at }, r.cut.events));
+        if (r.cut) return yield* takeCut(r.cut);
         replies.push(r.final);
       }
       const session = step.each === undefined ? tried.sessions[step.name] : undefined;
       const now = session && Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run, graph)));
       if (now) yield* writeReceivedEvents(run, getEvents(now));
       const late = now ? yield* readEventOutcome(graph, w, tried, now) : undefined;
-      if (late && late.outcome.kind !== 'answer')
-        return done(late.outcome, yield* readContinuedRun({ ...tried, eventCursor: late.at }, late.events));
+      if (late && late.outcome.kind !== 'answer') return yield* takeCut(late);
       if (now && late && w.concurrency === 'steer') {
         const since = formatNews(now, caught.newsCursor);
         const steer = `${since.text}\n\nTake this into account, then end your reply with the whole agentgraph block again.`;
         const r = yield* talk(steer, `${prompt}\n\n${steer}`, since.newsCursor, session);
-        if (r.cut)
-          return done(r.cut.outcome, yield* readContinuedRun({ ...tried, eventCursor: r.cut.at }, r.cut.events));
+        if (r.cut) return yield* takeCut(r.cut);
         replies.splice(0, replies.length, r.final);
         tried = yield* readContinuedRun(
           { ...tried, eventCursor: pickNewest(tried.eventCursor, late.at, pickLastReceived(now))! },
@@ -527,7 +522,7 @@ export const runAttempt = (
       problems: parsed.flatMap(p => p.problems),
       replying,
       held,
-      needsPull: w.branch !== undefined && t.issue.pull === undefined && t.pull === undefined,
+      needsPull: !pulled,
       merges,
       diff,
       untouched: tree === before,
@@ -561,11 +556,7 @@ export const runAttempt = (
           Effect.map(watch(tried, { at: tried.eventCursor ?? run.started }), cut => ({ cut }))
         );
     if (!answered && step.checks.length > 0) tree = yield* writeCheckoutTree(work);
-    if ('cut' in checked)
-      return done(
-        checked.cut.outcome,
-        yield* readContinuedRun({ ...tried, eventCursor: checked.cut.at }, checked.cut.events)
-      );
+    if ('cut' in checked) return yield* takeCut(checked.cut);
     const { outcome: gated } = checked;
     if ('judges' in checked && checked.judges) tried = { ...tried, judges: { ...tried.judges, ...checked.judges } };
     if (gated.kind === 'failed' || (gated.kind === 'pass' && problems.length > 0))
