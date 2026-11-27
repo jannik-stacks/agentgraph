@@ -49,7 +49,7 @@ describe('triggers', () => {
     };
     await run(Effect.flatMap(Store, s => s.put(waiting)));
     say(where, edited('/agent use hi', '2026-10-16T00:00:05.000Z'));
-    const [answered] = await run(syncIssue(graph, 7));
+    const [answered] = await run(syncIssue(graph, { issue: 7 }));
     expect(answered).toMatchObject({
       id: waiting.id,
       eventCursor: '2026-10-16T00:00:05.000Z',
@@ -69,7 +69,7 @@ describe('triggers', () => {
       )
     );
     say(where, edited(body, '2026-10-16T00:00:05.000Z'));
-    expect(await run(syncIssue(graph, 7, true))).toEqual([]);
+    expect(await run(syncIssue(graph, { issue: 7, marked: true }))).toEqual([]);
     expect(await run(Effect.flatMap(Store, s => s.list({ issue: 7 })))).toHaveLength(1);
     expect(specs).toEqual([]);
   });
@@ -118,7 +118,7 @@ describe('plugin triggers', () => {
     const where = world();
     say(where, starred('morgan', true));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    const [begun] = await run(syncIssue(await starredGraph(), 7, true));
+    const [begun] = await run(syncIssue(await starredGraph(), { issue: 7, marked: true }));
     expect(begun).toMatchObject({ workflow: 'star', issue: 7, status: 'waiting' });
   });
 
@@ -130,7 +130,7 @@ describe('plugin triggers', () => {
     ]);
     say(where, starred('mallory', false));
     const { specs, run } = services(where, []);
-    expect(await run(syncIssue(g, 7, true))).toEqual([]);
+    expect(await run(syncIssue(g, { issue: 7, marked: true }))).toEqual([]);
     expect(specs).toEqual([]);
   });
 });

@@ -261,22 +261,28 @@ describe('watch', () => {
   });
 
   it('laps again while pending rows wait, and stops once they are taken', async () => {
-    const data = tmp();
-    await Effect.runPromise(appendInboxEvents(data, [commit(new Date().toISOString(), 1)]));
-    let laps = 0;
-    const watching = makeWatchHost({ retryMs: 10 });
-    await watching.serve({ ...makeServed('github', 'a'), data, lap: () => void laps++ });
-    await vi.waitFor(() => expect(laps).toBeGreaterThan(2));
-    await Effect.runPromise(
-      writeInboxAcks(
-        data,
-        readInbox(data).pending.map(p => p.key)
-      )
-    );
-    await new Promise(resolve => setTimeout(resolve, 30));
-    const settled = laps;
-    await new Promise(resolve => setTimeout(resolve, 60));
-    await watching.stop();
-    expect(laps).toBe(settled);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const data = tmp();
+      await Effect.runPromise(appendInboxEvents(data, [commit(new Date().toISOString(), 1)]));
+      let laps = 0;
+      const watching = makeWatchHost();
+      await watching.serve({ ...makeServed('github', 'a'), data, lap: () => void laps++ });
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(laps).toBeGreaterThan(2);
+      await Effect.runPromise(
+        writeInboxAcks(
+          data,
+          readInbox(data).pending.map(p => p.key)
+        )
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+      const settled = laps;
+      await vi.advanceTimersByTimeAsync(60_000);
+      await watching.stop();
+      expect(laps).toBe(settled);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

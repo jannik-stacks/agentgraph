@@ -259,7 +259,7 @@ describe('a run branch that moved', () => {
     appendFileSync(join(where.data, 'run-7', 'trace.jsonl'), '{"at":"unfinished');
     where.human('/agent this one', '2026-10-16T00:00:05.000Z');
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Follow up?' })]]);
-    await run(syncIssue(small, 7));
+    await run(syncIssue(small, { issue: 7 }));
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
       status: 'waiting',
       reason: 'Follow up?',

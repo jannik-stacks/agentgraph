@@ -1,10 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { join } from 'node:path';
 import { Effect } from 'effect';
 import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
-import { appendInboxEvents, readInbox, removeOldInboxRows, removeStaleInboxEvents } from './inbox.ts';
+import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
 
-type ServedInstance = Omit<WatchInstance, 'files'> & {
+export type ServedInstance = Omit<WatchInstance, 'files'> & {
   plugin: string;
   watch?: (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
   data: string;
@@ -12,7 +11,7 @@ type ServedInstance = Omit<WatchInstance, 'files'> & {
   sweep: () => void;
 };
 
-export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
+export const makeWatchHost = () => {
   const retries = new Map<string, NodeJS.Timeout>();
   const lap = (i: ServedInstance) => {
     i.lap();
@@ -20,7 +19,7 @@ export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
     const retry = setTimeout(() => {
       retries.delete(i.name);
       if (served.get(i.name) === i && readInbox(i.data).pending.length) lap(i);
-    }, retryMs);
+    }, 30_000);
     retry.unref();
     retries.set(i.name, retry);
   };
@@ -42,7 +41,7 @@ export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
         .filter(i => i.plugin === plugin)
         .map(({ plugin: _, watch: _w, lap: _l, sweep: _s, data, ...i }) => ({
           ...i,
-          files: makePluginFiles(join(data, 'plugins', plugin)),
+          files: makePluginFiles(data, plugin),
         })),
     deliver: deliver(plugin),
   });
@@ -50,8 +49,7 @@ export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
     serve: async (i: ServedInstance) => {
       served.set(i.name, i);
       if (i.watch && !stops.has(i.plugin)) stops.set(i.plugin, await i.watch(makeContext(i.plugin)));
-      await Effect.runPromise(removeOldInboxRows(i.data));
-      const stale = await Effect.runPromise(removeStaleInboxEvents(i.data, i.every * 60_000));
+      const stale = await Effect.runPromise(removeOldInboxEvents(i.data, i.every * 60_000));
       if (stale)
         await i
           .readEvents(new Date(Date.parse(stale) - 300_000).toISOString())

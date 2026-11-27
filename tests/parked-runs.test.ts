@@ -90,7 +90,7 @@ describe('resume', () => {
       if (via === 'cli') await next.run(runInstruction(combined, makeCliCall('resume')));
       else {
         where.human('/agent retry', new Date(Date.now() + 1).toISOString());
-        await next.run(syncIssue(combined, 7));
+        await next.run(syncIssue(combined, { issue: 7 }));
       }
       const after = await next.run(Effect.flatMap(Tracker, f => f.issue(7)));
       expect(bodies(after)).toEqual(['/agent', ...(via === 'reply' ? ['/agent retry'] : [])]);

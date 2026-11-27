@@ -1,7 +1,7 @@
 import { Deferred, Effect, Exit, FiberMap, FiberSet, Scope, type Semaphore } from 'effect';
 import { type Run } from '../types.ts';
 
-import type { syncIssue } from './sync.ts';
+import type { DriveFork } from './sync.ts';
 
 export const makeDrivePool = () => {
   const scope = Scope.makeUnsafe();
@@ -16,7 +16,7 @@ export const makeDrivePool = () => {
 
 export const syncTracker = <A, E, R>(
   pool: ReturnType<typeof makeDrivePool>,
-  sync: (fork: NonNullable<Parameters<typeof syncIssue>[5]>) => Effect.Effect<A, E, R | Scope.Scope>
+  sync: (fork: DriveFork) => Effect.Effect<A, E, R | Scope.Scope>
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope>> =>
   Effect.gen(function* () {
     const decided = yield* Deferred.make<A, E>();

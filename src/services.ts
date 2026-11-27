@@ -23,7 +23,6 @@ import {
   readPlugins,
   type RunnerHost,
   type TrackerHost,
-  type WatchContext,
 } from './plugin.ts';
 import { isCommittedGraph } from './env.ts';
 import { readOrUndefined } from './read.ts';
@@ -38,6 +37,7 @@ import { Runner, SandboxError } from './sandbox.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
 import type { Services } from './run/execute.ts';
+import type { ServedInstance } from './run/watch.ts';
 
 export type Settings = Effect.Success<typeof settings>;
 
@@ -235,44 +235,23 @@ export const whyRunnerRefuses = (
         Effect.catch(e => Effect.succeed('detail' in e ? e.detail : e.message))
       );
 
-type Registry = Awaited<ReturnType<typeof readHostPlugins>>;
-
-export const pickTracker = async (
-  name: string,
-  graph?: PluginGraph,
-  host?: Record<string, unknown>
-): Promise<
-  | {
-      plugin: string;
-      tracker: (host: PluginHost & TrackerHost) => TrackerSetup;
-      watch?: Registry['watches'][string];
-      dir?: string;
-    }
-  | { problem: string }
-> => {
+export const pickTracker = async (name: string, graph?: PluginGraph, host?: Record<string, unknown>) => {
   if (!name) return { problem: 'name a tracker with AGENTGRAPH_TRACKER or set the App env' };
   const registry = await readHostPlugins(graph, host);
   const trackers = registry.trackers as Record<string, (host: PluginHost & TrackerHost) => TrackerSetup>;
   const problem = Object.hasOwn(registry.origins, name) && whyUnpicked('tracker', name, trackers, registry, graph);
   if (problem) return { problem };
-  const watch = (plugin: string) =>
-    Object.hasOwn(registry.watches, plugin) ? { watch: registry.watches[plugin]! } : {};
-  if (Object.hasOwn(trackers, name)) return { plugin: name, tracker: trackers[name]!, ...watch(name) };
+  const watch = (plugin: string) => (Object.hasOwn(registry.watches, plugin) ? registry.watches[plugin] : undefined);
+  if (Object.hasOwn(trackers, name)) return { plugin: name, tracker: trackers[name]!, watch: watch(name) };
   const dir = resolve(name);
   if (!existsSync(dir))
     return { problem: `no tracker plugin ${name} and no folder ${dir}; trackers: ${Object.keys(trackers).join(', ')}` };
-  return { plugin: 'folder', tracker: trackers.folder!, ...watch('folder'), dir };
+  return { plugin: 'folder', tracker: trackers.folder!, watch: watch('folder'), dir };
 };
 
 export const makeTrackerSetup = async (
   s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'plugins' | 'graph' | 'tracker' | 'trackerDir'>
-): Promise<
-  TrackerSetup & {
-    plugin?: string;
-    watch?: (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
-    dir?: string;
-  }
-> => {
+): Promise<TrackerSetup & Partial<Pick<ServedInstance, 'plugin' | 'watch' | 'dir'>>> => {
   const picked = await pickTracker(s.tracker, findHostGraph(s), s.plugins);
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = picked.dir ?? s.trackerDir;

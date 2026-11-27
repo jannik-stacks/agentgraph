@@ -40,13 +40,14 @@ import {
   isDeliveredTo,
   readContinuedRun,
   pickEventOutcome,
+  findCallEvents,
   readHookMoves,
   readNewestBranch,
   writeReceivedEvents,
   runHooks,
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
-import { formatSettled, makeRunId, startRun } from './start.ts';
+import { formatSettled, makeRunId, queueVerbCall, startRun } from './start.ts';
 import { runAside, runFollow, runCatchUp } from './follow.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, SessionStop, type StoreError, type Trace, TrackerError } from '../types.ts';
@@ -118,15 +119,30 @@ const isEngineRetryDue = (id: string) =>
     }
   );
 
+export type DriveFork = (
+  id: string,
+  effect: Effect.Effect<Run | undefined, never, Services>
+) => Effect.Effect<void, never, Services>;
+
 export const syncIssue = (
   graph: Graph,
-  only?: number,
-  marked = false,
-  debounce = 0,
-  meta?: Run['meta'],
-  fork?: (id: string, effect: Effect.Effect<Run | undefined, never, Services>) => Effect.Effect<void, never, Services>,
-  defer: ((issue: number) => void) | undefined = undefined,
-  calls: readonly VerbCall[] = []
+  {
+    issue: only,
+    marked = false,
+    debounce = 0,
+    meta,
+    fork,
+    defer,
+    calls = [],
+  }: {
+    issue?: number;
+    marked?: boolean | undefined;
+    debounce?: number;
+    meta?: Run['meta'];
+    fork?: DriveFork | undefined;
+    defer?: (issue: number) => void;
+    calls?: readonly VerbCall[];
+  } = {}
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
     const supplied = yield* parseRunMeta(meta);
@@ -182,14 +198,10 @@ export const syncIssue = (
       });
       return places.filter((s, i) => places.findIndex(t => t.issue === s.issue && t.under === s.under) === i);
     };
-    const writeCallLine = (run: Run, m: Event) =>
-      Effect.gen(function* () {
-        const call = calls.find(c => c.id === m.id);
-        if (!call) return;
-        const trace = yield* Stream.runCollect(store.read(run.id));
-        if (!trace.some(t => 'call' in t && t.call.id === m.id))
-          yield* store.trace(run.id, { at: m.at, step: run.step, call, ...supplied });
-      });
+    const writeCallLine = (run: Run, m: Event) => {
+      const call = calls.find(c => c.id === m.id);
+      return call ? queueVerbCall(run, call, supplied.meta) : Effect.void;
+    };
     const deliver = (run: Run, ms: Event[]) =>
       runHooks(graph, run, 'delivery', { issue: run.issue, events: ms.map(unmove) });
     const triggered = Object.values(graph.workflows).filter(w => w.on.issue_comment);
@@ -220,12 +232,12 @@ export const syncIssue = (
 
           const w = graph.workflows[run.workflow];
           const trace = yield* Stream.runCollect(store.read(run.id));
-          const received = trace.flatMap(t => ('call' in t ? [makeCallEvent(t.call)] : []));
+          const received = findCallEvents(trace);
           const tells = w ? received.filter(m => m.source === 'run') : [];
           const pending = received
             .filter(m => m.source === 'cli' && !events.some(e => e.source === 'cli' && e.id === m.id))
             .map(m => moveTo(m, run.issue));
-          yield* writeReceivedEvents(run, events.filter(m => m.issue === run.issue).map(unmove));
+          yield* writeReceivedEvents(run, events.filter(m => m.issue === run.issue).map(unmove), undefined, trace);
 
           const fresh =
             w && !young(run.issue)
@@ -242,7 +254,8 @@ export const syncIssue = (
                 graph,
                 w,
                 run,
-                fresh.filter(m => !tells.includes(m))
+                fresh.filter(m => !tells.includes(m)),
+                trace
               )
             : {};
           const taken = (m: Event, lined: Event[] = []) => {

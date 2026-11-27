@@ -18,7 +18,7 @@ import {
 } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
-import { issueDebounceMs, syncIssue } from './sync.ts';
+import { issueDebounceMs, syncIssue, type DriveFork } from './sync.ts';
 
 const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) => {
   const gate = gates.get(n) ?? Semaphore.makeUnsafe(1);
@@ -29,7 +29,7 @@ const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) => {
 const readIssueScan = (
   graph: Graph,
   debounce: number,
-  fork?: Parameters<typeof syncIssue>[5],
+  fork?: DriveFork,
   poll: { cursor: string; latest: Effect.Effect<Event[], TrackerError> } | undefined = undefined
 ) =>
   Effect.gen(function* () {
@@ -56,15 +56,14 @@ const readIssueScan = (
     const history = cursor && !poll ? yield* Effect.cached(Stream.runCollect(tracker.readEvents('', columns))) : latest;
     const deferred = new Set<number>();
     const look = (n: number, meta?: Run['meta']) =>
-      syncIssue(
-        graph,
-        n,
-        true,
+      syncIssue(graph, {
+        issue: n,
+        marked: true,
         debounce,
         meta,
-        fork && ((id, effect) => fork(id, Effect.provideService(effect, Tracker, tracker))),
-        n => deferred.add(n)
-      ).pipe(
+        fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Tracker, tracker))),
+        defer: n => deferred.add(n),
+      }).pipe(
         Effect.provideService(Tracker, {
           ...tracker,
           issue: read,
@@ -93,7 +92,7 @@ export const scanIssuesAndRunningRuns = (
   graph: Graph,
   debounce = 0,
   meta?: Run['meta'],
-  fork?: Parameters<typeof syncIssue>[5],
+  fork?: DriveFork,
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
@@ -161,7 +160,7 @@ export const scanIssuesAndRunningRuns = (
 export const scanInbox = (
   graph: Graph,
   data: string,
-  fork: Parameters<typeof syncIssue>[5],
+  fork: DriveFork | undefined,
   gates: NonNullable<Parameters<typeof scanIssuesAndRunningRuns>[4]>
 ) =>
   Effect.gen(function* () {

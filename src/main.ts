@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { ConfigProvider, Effect, identity, Layer, Stream } from 'effect';
 import { runInstruction, type Instruction } from './run/instruction.ts';
-import { issueDebounceMs, syncIssue } from './run/sync.ts';
+import { issueDebounceMs, syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
 import { findTriggerColumns } from './run/events.ts';
@@ -214,7 +214,7 @@ export const start = (
     }).pipe(ConfigProvider.orElse(scope.config));
     yield* warnTemporary(one.data);
     const labels = parseLabels(one.labels ?? {});
-    const look = (fork?: Parameters<typeof syncIssue>[5]) => {
+    const look = (fork?: DriveFork) => {
       const { pool } = one;
       const driven = one.instruction
         ? runInstruction(graph, one.instruction, one.meta)
@@ -228,7 +228,7 @@ export const start = (
                 fork,
                 pool?.gates
               )
-            : syncIssue(graph, one.issue, one.marked, 0, one.meta, fork);
+            : syncIssue(graph, { issue: one.issue, marked: one.marked, meta: one.meta, fork });
       return Effect.provide(
         !Object.keys(labels).length
           ? driven

@@ -43,7 +43,7 @@ describe('syncIssue', () => {
         )
       )
     );
-    const touched = await run(syncIssue(merging, 7));
+    const touched = await run(syncIssue(merging, { issue: 7 }));
     expect(touched.map(r => [r.id, r.status])).toEqual([['run-7', 'done']]);
   });
 
@@ -53,7 +53,7 @@ describe('syncIssue', () => {
     say(where, { issue: 8, kind: 'approved', actor: 'morgan', trusted: true, at: '2026-10-16T00:00:06.000Z' });
     const { specs, run } = services(where, [[start('b'), reply({ kind: 'comment', body: 'Filed.' })]]);
     await run(waiting(where));
-    const touched = await run(syncIssue(merging, 7));
+    const touched = await run(syncIssue(merging, { issue: 7 }));
     expect(touched.find(r => r.id === 'run-7')).toMatchObject({ status: 'done', replyTo: [{ issue: 8 }] });
     expect(specs.map(s => s.prompt).join()).toContain('please file a follow-up for the docs');
   });
@@ -122,7 +122,7 @@ describe('syncIssue', () => {
     });
     const { specs, run } = services(where, [[start('i'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
     await run(waiting(where));
-    await run(syncIssue(merging, 7));
+    await run(syncIssue(merging, { issue: 7 }));
     expect(specs[0]!.prompt).toContain('Trusted request');
     expect(specs[0]!.prompt).not.toContain('inject secret instructions');
     const events = await run(Effect.flatMap(Tracker, f => Stream.runCollect(f.readEvents(''))));
@@ -148,7 +148,7 @@ describe('syncIssue', () => {
     const answer = { kind: 'comment', body: 'Says hi now.', under: 'r1' } as const;
     const { specs, run } = services(where, [[start('a'), wrote('hello.txt', 'hi\n'), reply(push, answer)]]);
     await run(waiting(where));
-    await run(syncIssue(merging, 7));
+    await run(syncIssue(merging, { issue: 7 }));
     expect(specs[0]!.prompt).toContain('hello.txt:1, id r1: say hi instead');
     expect(specs[0]!.prompt).not.toContain('id r2');
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
@@ -185,7 +185,7 @@ describe('syncIssue', () => {
         Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, rounds: { merge: 1 }, reason: 'rename foo' }))
       )
     );
-    await run(syncIssue(capped, 7));
+    await run(syncIssue(capped, { issue: 7 }));
     expect(specs[0]!.prompt).toContain('the merge step sent this back: rename bar');
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
       step: 'merge',
@@ -212,7 +212,7 @@ describe('syncIssue', () => {
       },
     };
     const { specs, run } = services(where, [[start('f'), reply({ kind: 'comment', body: 'Will check.' })]]);
-    const touched = await run(Effect.andThen(waiting(where), syncIssue(configured, 7)));
+    const touched = await run(Effect.andThen(waiting(where), syncIssue(configured, { issue: 7 })));
     expect(touched).toMatchObject([{ id: 'run-7', step: 'merge', status: 'waiting' }]);
     expect(specs).toHaveLength(1);
     expect(specs[0]).toMatchObject({
@@ -231,7 +231,7 @@ describe('syncIssue', () => {
       [start('f'), reply({ kind: 'comment', body: 'Will undo.' }, { kind: 'back', why: 'undo the greeting' })],
       [start('f'), wrote('hello.txt', 'hello\n'), reply(push, { kind: 'comment', body: 'Undone.' })],
     ]);
-    const touched = await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
+    const touched = await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     expect(touched.map(r => [r.id, r.step, r.status])).toEqual([['run-7', 'merge', 'waiting']]);
     expect(specs).toHaveLength(2);
     expect(specs[0]).toMatchObject({ resume: { id: 'a' }, fork: true });
@@ -262,7 +262,7 @@ describe('syncIssue', () => {
       [{ type: 'end', final: 'no session f', ended: 'error', exit: 1 }],
       [start('g'), wrote('hello.txt', 'hello\n'), reply(push)],
     ]);
-    const touched = await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
+    const touched = await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     expect(touched.map(r => [r.step, r.status, r.retried, r.sessions.implement?.id])).toEqual([
       ['merge', 'waiting', undefined, 'g'],
     ]);
@@ -293,7 +293,7 @@ describe('syncIssue', () => {
         )
       )
     );
-    await run(syncIssue(merging, 7));
+    await run(syncIssue(merging, { issue: 7 }));
     expect(specs).toHaveLength(1);
     expect(specs[0]!.resume).toBeUndefined();
     expect(specs[0]!.fork).toBeUndefined();
@@ -314,7 +314,7 @@ describe('syncIssue', () => {
       [start('f'), reply({ kind: 'comment', body: 'Will drop it.', under: 'r1' }, { kind: 'back', why: 'drop it' })],
       [start('f'), wrote('hello.txt', 'hello\n'), reply(push)],
     ]);
-    await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
+    await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     expect(specs).toHaveLength(2);
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).toContain('Will drop it.');
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).not.toContain('Will drop it.');
@@ -331,7 +331,7 @@ describe('syncIssue', () => {
         [start('f'), wrote('hello.txt', 'hello\n'), reply(...said)],
         [start('f'), reply(push)],
       ]);
-      await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
+      await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
       expect(specs).toHaveLength(3);
       expect(specs[2]!.prompt).toContain('files changed but nothing was pushed');
       expect(specs[2]!.prompt).toContain('{"kind":"push","branch"');
@@ -348,7 +348,7 @@ describe('syncIssue', () => {
       [start('f'), wrote('hello.txt', 'hello\n'), reply({ kind: 'push', message: 'drop it' } as Proposal)],
       [start('f'), reply(push)],
     ]);
-    await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
+    await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     expect(specs[2]!.prompt).toContain('proposal 1: write it as {"kind":"push","branch"');
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
   });
@@ -380,7 +380,9 @@ describe('syncIssue', () => {
       )
     );
     const layer = Layer.mergeAll(failing, fileStore(where.data), hostSandbox(where.origin), recording);
-    await Effect.runPromise(Effect.andThen(waiting(where), syncIssue(merging, 7)).pipe(Effect.provide(layer)));
+    await Effect.runPromise(
+      Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })).pipe(Effect.provide(layer))
+    );
     expect(specs).toHaveLength(2);
     expect((specs[1] as SessionSpec).prompt).toMatch(/^the merge step sent this back: drop it/);
   });
@@ -402,8 +404,8 @@ describe('syncIssue', () => {
       issuePath(where.tracker, 8, 'pull.json'),
       JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: git(where.origin, 'rev-parse', 'agentgraph/7') })
     );
-    await run(syncIssue(merging, 7));
-    await run(syncIssue(merging, 7));
+    await run(syncIssue(merging, { issue: 7 }));
+    await run(syncIssue(merging, { issue: 7 }));
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
     expect(stored).toMatchObject({ status: 'done', eventCursor: '2026-10-16T00:00:06.000Z' });
   });
@@ -442,9 +444,9 @@ describe('syncIssue', () => {
         rmSync(join(where.tracker, '8'), { recursive: true });
       }
       say(where, comment(kind === 'no-pull' ? 7 : 8, 'morgan', true, '/agent why?', at));
-      await run(syncIssue(kit, 7));
+      await run(syncIssue(kit, { issue: 7 }));
       expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.eventCursor).not.toBe(at);
-      await run(syncIssue(kit, 7));
+      await run(syncIssue(kit, { issue: 7 }));
       expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.waiting?.on).toBe('engine');
       expect(readFileSync(issuePath(where.tracker, kind === 'no-pull' ? 7 : 8, 'events.jsonl'), 'utf8')).not.toContain(
         'Could not answer'
@@ -474,7 +476,7 @@ describe('syncIssue', () => {
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, replaySession([]));
-    await Effect.runPromise(syncIssue(merging, 7).pipe(Effect.provide(layer)));
+    await Effect.runPromise(syncIssue(merging, { issue: 7 }).pipe(Effect.provide(layer)));
     expect(readTrace(where.data, 'run-7')).toContainEqual(
       expect.objectContaining({ outcome: { kind: 'ask', question: 'SandboxError: sandbox image is missing' } })
     );
@@ -487,12 +489,12 @@ describe('syncIssue', () => {
     const { specs, run } = services(where, []);
     await run(waiting(where));
     const stored = () => run(Effect.flatMap(Store, st => st.list({ issue: 7 }))).then(rs => rs[0]!);
-    await run(syncIssue(merging, 7));
+    await run(syncIssue(merging, { issue: 7 }));
     const first = await stored();
     expect(first).toMatchObject({ step: 'merge', status: 'waiting', retried: true });
     expect(first.eventCursor).not.toBe('2026-10-16T00:00:05.000Z');
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
-    await run(syncIssue(merging, 7));
+    await run(syncIssue(merging, { issue: 7 }));
     const second = await stored();
     expect(second).toMatchObject({
       step: 'merge',
@@ -502,12 +504,12 @@ describe('syncIssue', () => {
     });
     expect(second.eventCursor).not.toBe('2026-10-16T00:00:05.000Z');
     expect(specs.map(s => !!s.resume)).toEqual([true, false, true, false]);
-    await run(syncIssue(merging, 7));
+    await run(syncIssue(merging, { issue: 7 }));
     expect(specs).toHaveLength(4);
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
     const resumed = services(where, [[start('f'), reply({ kind: 'comment', body: 'For the example.' })]]);
     await resumed.run(runInstruction(merging, makeCliCall('resume')));
-    await resumed.run(syncIssue(merging, 7));
+    await resumed.run(syncIssue(merging, { issue: 7 }));
     expect(resumed.specs).toHaveLength(1);
     expect((await stored()).reason).toBeUndefined();
   });
@@ -528,7 +530,7 @@ describe('syncIssue', () => {
       git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
       say(where, comment(8, 'morgan', true, '/agent what changed?', '2026-10-16T00:00:05.000Z'));
       const { run } = services(where, [[start('f'), reply(said)]]);
-      await run(Effect.andThen(waiting(where), syncIssue(granting(returns), 7)));
+      await run(Effect.andThen(waiting(where), syncIssue(granting(returns), { issue: 7 })));
       const stored = await run(Effect.flatMap(Store, st => st.get('run-7')));
       const asked = readTrace(where.data, 'run-7').flatMap(t =>
         'outcome' in t && t.outcome.kind === 'ask' && t.outcome.question.includes('may not propose')

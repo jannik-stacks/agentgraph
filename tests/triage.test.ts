@@ -335,13 +335,13 @@ describe('triage', () => {
       [4, 'morgan', 3],
     ]);
     where.label(4);
-    const { value } = await run(where, Array(3).fill(turn(part('a part', 'S'))), syncIssue(unbounded, 4));
+    const { value } = await run(where, Array(3).fill(turn(part('a part', 'S'))), syncIssue(unbounded, { issue: 4 }));
     expect(value[0]).toMatchObject({ issue: 4, status: 'waiting' });
     expect(value[0]!.reason).toContain('#4 sits 3 issues deep');
     expect((await issues(where)).map(t => t.number)).toEqual([1, 2, 3, 4]);
 
     where.label(3);
-    await run(where, [turn(part('a big part', 'XL'))], syncIssue(unbounded, 3));
+    await run(where, [turn(part('a big part', 'XL'))], syncIssue(unbounded, { issue: 3 }));
     expect((await issues(where)).filter(t => t.parent === 3).map(t => [t.number, t.labels])).toEqual([
       [4, []],
       [5, ['size/XL']],
@@ -355,7 +355,7 @@ describe('triage', () => {
       [2, 'morgan'],
     ]);
     where.label(1);
-    const { value } = await run(where, Array(3).fill(turn(part('spam', 'S'))), syncIssue(graph, 1));
+    const { value } = await run(where, Array(3).fill(turn(part('spam', 'S'))), syncIssue(graph, { issue: 1 }));
     expect(value[0]!.reason).toContain('#1 is withheld text from an outsider');
     expect(await issue(where, 1)).toMatchObject({
       body: '(issue text by @mallory[bot] withheld: not a collaborator)',
@@ -363,7 +363,11 @@ describe('triage', () => {
     });
 
     where.label(2);
-    const late = await run(where, Array(3).fill(turn(part('one', 'S', { stacks_on: 1 }))), syncIssue(graph, 2));
+    const late = await run(
+      where,
+      Array(3).fill(turn(part('one', 'S', { stacks_on: 1 }))),
+      syncIssue(graph, { issue: 2 })
+    );
     expect(late.value[0]!.reason).toContain('one: stacks_on and depends_on name an earlier issue here by position');
     expect((await issues(where)).map(t => t.number)).toEqual([1, 2]);
   });
@@ -379,7 +383,7 @@ describe('ordering', () => {
     const implement = graph.workflows.issue!;
     const waiting = begin(implement, { id: 'issue-2', issue: 2, started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
-    const { value } = await run(where, [], syncIssue(graph, 2, true));
+    const { value } = await run(where, [], syncIssue(graph, { issue: 2, marked: true }));
     expect(value).toEqual([]);
     expect((await runs(where)).map(r => [r.id, r.step, r.status, r.reason, r.tries])).toEqual([
       ['issue-2', 'implement', 'running', 'until #1 has a pull request', 0],
@@ -387,7 +391,7 @@ describe('ordering', () => {
     expect((await issue(where, 2)).events.filter(m => m.actor.endsWith('[bot]'))).toEqual([]);
 
     writeIssueAt(issuePath(where.tracker, 1), '---\ntitle: Issue 1\nstate: closed\nauthor: morgan\n---\n\nDone.\n');
-    const after = await run(where, [], syncIssue(graph, 2, true));
+    const after = await run(where, [], syncIssue(graph, { issue: 2, marked: true }));
     expect(after.value).toEqual([]);
     expect((await runs(where)).map(r => [r.status, r.reason, r.checkout])).toEqual([
       ['running', '#1, which it stacks on, closed without a merged pull request', undefined],
@@ -412,7 +416,7 @@ describe('ordering', () => {
     const waiting = begin(graph.workflows.issue!, { id: 'issue-2', issue: 2, started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const question = 'Which implementation should I use?';
-    const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue(graph, 2, true));
+    const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue(graph, { issue: 2, marked: true }));
     expect(value.map(r => [r.status, r.reason, r.checkout?.base])).toEqual([['waiting', question, 'main']]);
   });
 
@@ -428,7 +432,7 @@ describe('ordering', () => {
     const { value } = await run(
       where,
       [turn({ kind: 'ask', question })],
-      syncIssue({ ...graph, stacks: false }, 2, true)
+      syncIssue({ ...graph, stacks: false }, { issue: 2, marked: true })
     );
     expect(value.map(r => [r.id, r.status, r.reason, r.checkout?.base])).toEqual([
       ['issue-2', 'waiting', question, 'main'],
@@ -445,7 +449,7 @@ describe('ordering', () => {
     const waiting = begin(graph.workflows.issue!, { id: 'issue-1', issue: 1, started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const question = 'Which implementation should I use?';
-    const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue(graph, 1, true));
+    const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue(graph, { issue: 1, marked: true }));
     expect(value.map(r => [r.status, r.stackBase, r.checkout?.base])).toEqual([['waiting', undefined, 'main']]);
   });
 
@@ -466,7 +470,7 @@ describe('ordering', () => {
     const implement = graph.workflows.issue!;
     const waiting = begin(implement, { id: 'issue-2', issue: 2, started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
-    const { value } = await run(where, [], syncIssue(graph, 2, true));
+    const { value } = await run(where, [], syncIssue(graph, { issue: 2, marked: true }));
     expect(value).toEqual([]);
     expect((await runs(where)).map(r => r.reason)).toEqual(['until #1 closes']);
   });

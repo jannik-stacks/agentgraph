@@ -70,7 +70,9 @@ describe('syncIssue', () => {
                 return Effect.gen(function* () {
                   if (source === 'event') where.human('/agent:stop', '2026-10-16T00:00:05.000Z');
                   const incoming =
-                    source === 'cli' ? runInstruction(kit, makeCliCall('stop', { issue: 7 })) : syncIssue(kit, 7);
+                    source === 'cli'
+                      ? runInstruction(kit, makeCliCall('stop', { issue: 7 }))
+                      : syncIssue(kit, { issue: 7 });
                   yield* incoming.pipe(
                     Effect.provideService(Tracker, f),
                     Effect.provideService(Store, store),
@@ -103,7 +105,7 @@ describe('syncIssue', () => {
     expect(readTrace(where.data, begun!.id)[0]).toMatchObject({ saved: { meta } });
     const other = world();
     const direct = services(other, [[start('b'), reply({ kind: 'ask', question: 'Continue?' })]]);
-    const [ticked] = await direct.run(syncIssue(small, 7, false, 0, meta));
+    const [ticked] = await direct.run(syncIssue(small, { issue: 7, meta }));
     expect(readTrace(other.data, ticked!.id)[0]).toMatchObject({ saved: { meta } });
   });
 
@@ -135,14 +137,14 @@ describe('syncIssue', () => {
     );
     const before = await run(Effect.flatMap(Store, store => store.get('run-7')));
     expect(before!.meta).toEqual({ engine: { origin } });
-    await run(syncIssue(small, 7));
+    await run(syncIssue(small, { issue: 7 }));
     const after = await run(Effect.flatMap(Store, store => store.get('run-7')));
     expect(after!.meta).toEqual({
       engine: { origin, continued: { ...caller, at } },
       tune: { candidate: 'next' },
       limits: { minutes: { value: 1 }, usdPerRun: { value: 10 } },
     });
-    expect(await run(syncIssue(small, 7))).toEqual([]);
+    expect(await run(syncIssue(small, { issue: 7 }))).toEqual([]);
   });
 
   it('rejects invalid metadata before dispatch records anything', async () => {
@@ -161,7 +163,7 @@ describe('syncIssue', () => {
     const header = () => readFileSync(issuePath(where.tracker, 8), 'utf8').match(/\n> ※ .*/)?.[0];
     expect(header()).toBe('\n> ※ Done');
     where.human('/agent once more', '2026-10-17T00:00:00.000Z');
-    const [picked] = await run(syncIssue(small, undefined, false, 0, undefined, () => Effect.void));
+    const [picked] = await run(syncIssue(small, { fork: () => Effect.void }));
     expect(picked).toMatchObject({ status: 'running', step: 'implement' });
     expect(header()).toBe('\n> ※ Working on implement');
     await run(Effect.flatMap(Tracker, f => f.apply(7, { kind: 'react', comment: '2026-10-17T00:00:00.000Z' })));
@@ -328,7 +330,7 @@ describe('syncIssue', () => {
     ]);
     expect(tells(id)).toEqual([]);
     const resumed = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which page?' })]]);
-    await resumed.run(syncIssue(kit, 7));
+    await resumed.run(syncIssue(kit, { issue: 7 }));
     expect(await run(Effect.flatMap(Store, s => s.get(id)))).toEqual({ ...before, statusUnsynced: undefined });
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
       step: 'implement',
@@ -464,9 +466,9 @@ describe('syncIssue', () => {
           issuePath(where.tracker, 8, 'pull.json'),
           JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: git(where.origin, 'rev-parse', 'agentgraph/7') })
         );
-        yield* syncIssue(kit, 7);
+        yield* syncIssue(kit, { issue: 7 });
         expect((yield* Effect.flatMap(Store, store => store.get('run-7')))?.status).toBe('waiting');
-        yield* syncIssue(kit, 7);
+        yield* syncIssue(kit, { issue: 7 });
         return yield* Effect.flatMap(Store, store => store.get('run-7'));
       }).pipe(Effect.provide(Layer.mergeAll(base, session)))
     );
@@ -513,7 +515,7 @@ describe('a tell to a run parked by an engine error', () => {
         )
       )
     );
-    await run(syncIssue(small, 7));
+    await run(syncIssue(small, { issue: 7 }));
     return { stored: await run(Effect.flatMap(Store, s => s.get('run-7'))), specs };
   };
 

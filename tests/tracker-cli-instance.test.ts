@@ -517,7 +517,7 @@ await runLocked(dir, async () => {
         )
       )
     );
-    expect(await run(syncIssue(graph, undefined, false, 30_000))).toEqual([]);
+    expect(await run(syncIssue(graph, { debounce: 30_000 }))).toEqual([]);
     const recovered = await run(scanIssuesAndRunningRuns(graph));
     expect(recovered.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     expect(await w.tracker('show', '2')).toContain('Here is why.');

@@ -35,7 +35,7 @@ describe('a base that moved', () => {
     git(mover, 'commit', '-qm', 'Upstream');
     git(mover, 'push', '-q', 'origin', 'HEAD:main');
     const { run } = services(where, []);
-    await run(syncIssue(graph, 7));
+    await run(syncIssue(graph, { issue: 7 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/7')).toBe(tip);
     expect(git(where.origin, 'show', 'agentgraph/7:resolution.txt')).toBe('merge-only');
     expect(rebases(where)).toContain(false);
@@ -62,7 +62,7 @@ describe('a base that moved', () => {
     git(mover, 'commit', '-qm', 'Upstream');
     git(mover, 'push', '-q', 'origin', 'HEAD:main');
     const { run } = services(where, []);
-    await run(syncIssue(graph, 7));
+    await run(syncIssue(graph, { issue: 7 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/7')).toBe(tip);
     expect(rebases(where)).toContain(false);
   });

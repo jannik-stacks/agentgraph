@@ -46,10 +46,10 @@ export type PluginContext<S = undefined> = {
 
 export type PluginHost = { data: string; env: Readonly<Record<string, string | undefined>> };
 
-export const makePluginFiles = (root: string): PluginFiles => ({
-  read: path => readFileUnder(root, path),
-  write: (path, text) => writeFileUnder(root, path, text),
-});
+export const makePluginFiles = (data: string, name: string): PluginFiles => {
+  const root = join(data, 'plugins', name);
+  return { read: path => readFileUnder(root, path), write: (path, text) => writeFileUnder(root, path, text) };
+};
 
 export const readPluginEnv = (names: readonly string[]) =>
   Config.all(
@@ -137,7 +137,8 @@ export type HookContext<S = undefined> = Omit<ToolContext<S>, 'readFile' | 'abor
   ) => Promise<Applied>;
 };
 
-export type Patch = { meta?: JsonValue };
+export const Patch = Schema.Struct({ meta: Schema.optionalKey(JsonValue) });
+export type Patch = typeof Patch.Type;
 
 type RunHook<I, S> = (input: I & { run: string }, context: HookContext<S>) => Patch | void | Promise<Patch | void>;
 
@@ -168,7 +169,7 @@ export type SessionHook<S = undefined> = (
 ) => typeof SessionResult.Encoded | void | Promise<typeof SessionResult.Encoded | void>;
 export const SessionResult = Schema.UndefinedOr(
   Schema.Struct({
-    meta: Schema.optionalKey(JsonValue),
+    ...Patch.fields,
     call: Schema.optionalKey(
       Schema.Struct({ verb: Schema.Literal('wait'), input: Schema.Struct({ why: Schema.NonEmptyString }) })
     ),
@@ -227,6 +228,14 @@ export const tool = <A, I, S = undefined>(definition: {
   });
 };
 
+type PluginHooks<S> = {
+  event?: EventHook<S>;
+  status?: RunHook<StatusChange, S>;
+  delivery?: RunHook<{ issue: number; events: Event[] }, S>;
+  end?: RunHook<Pick<Run, 'issue' | 'status'>, S>;
+  session?: SessionHook<S>;
+};
+
 const members = ['studio', 'tracker', 'runner', 'auth', 'syntax', 'triggers', 'watch'] as const;
 
 export const makePlugin = <
@@ -253,13 +262,7 @@ export const makePlugin = <
       watch?: (settings: S, hosts: H) => readonly string[];
     };
     tools?: Record<string, Tool<Parameters<NonNullable<Tool['execute']>>[0], unknown, ToolContext<S>>>;
-    on?: {
-      event?: EventHook<S>;
-      status?: RunHook<StatusChange, S>;
-      delivery?: RunHook<{ issue: number; events: Event[] }, S>;
-      end?: RunHook<Pick<Run, 'issue' | 'status'>, S>;
-      session?: SessionHook<S>;
-    };
+    on?: PluginHooks<S>;
     triggers?: { [K in keyof W]: Trigger<W[K]> };
     watch?: WatchMember<S>;
   } & ([S] extends [undefined]
@@ -310,11 +313,11 @@ const PluginFile = Schema.Struct({
   ),
   on: Schema.optional(
     Schema.Struct({
-      event: Schema.optional(Fn<EventHook<unknown>>()),
-      status: Schema.optional(Fn<RunHook<StatusChange, unknown>>()),
-      delivery: Schema.optional(Fn<RunHook<{ issue: number; events: Event[] }, unknown>>()),
-      end: Schema.optional(Fn<RunHook<Pick<Run, 'issue' | 'status'>, unknown>>()),
-      session: Schema.optional(Fn<SessionHook<unknown>>()),
+      event: Schema.optional(Fn<NonNullable<PluginHooks<unknown>['event']>>()),
+      status: Schema.optional(Fn<NonNullable<PluginHooks<unknown>['status']>>()),
+      delivery: Schema.optional(Fn<NonNullable<PluginHooks<unknown>['delivery']>>()),
+      end: Schema.optional(Fn<NonNullable<PluginHooks<unknown>['end']>>()),
+      session: Schema.optional(Fn<NonNullable<PluginHooks<unknown>['session']>>()),
     })
   ),
   tools: Schema.Record(
@@ -456,7 +459,7 @@ export const readPlugins = async (
           : Object.fromEntries(
               env.flatMap(variable => (h.env[variable] ? [[variable, Redacted.make(h.env[variable])]] : []))
             ),
-      files: makePluginFiles(join(h.data, 'plugins', name)),
+      files: makePluginFiles(h.data, name),
       log: message => console.error(`${name}: ${message}`),
     });
     if (tracker) trackers[name] = h => tracker({ ...h, ...context(h) });

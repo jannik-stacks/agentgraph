@@ -381,8 +381,8 @@ describe('end checks', () => {
         s.put({ ...fresh(), status: 'done', step: 'merge', pendingChecks: ['lines'], startCommit })
       )
     );
-    await run(syncIssue(h, 7, true));
-    await run(syncIssue(h, 7, true));
+    await run(syncIssue(h, { issue: 7, marked: true }));
+    await run(syncIssue(h, { issue: 7, marked: true }));
     expect(commands.filter(c => c.args.some(a => a.startsWith('echo'))).map(c => c.args.at(-1))).toEqual([
       measure('echo 3').run,
     ]);
@@ -401,7 +401,7 @@ describe('end checks', () => {
         s.put({ ...fresh(), status: 'stopped', step: 'merge', pendingChecks: ['gone', 'lines'] })
       )
     );
-    await run(syncIssue(h, 7, true));
+    await run(syncIssue(h, { issue: 7, marked: true }));
     expect(results(where.data)).toEqual([
       expect.objectContaining({
         check: 'gone',

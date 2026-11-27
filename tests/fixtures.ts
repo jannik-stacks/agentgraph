@@ -112,7 +112,7 @@ export const makeTestHook = (
 ): Graph['registry']['hooks'][number] => ({
   plugin: plugin.name,
   from,
-  context: h => ({ settings, env: {}, files: makePluginFiles(join(h.data, 'plugins', plugin.name)), log: () => {} }),
+  context: h => ({ settings, env: {}, files: makePluginFiles(h.data, plugin.name), log: () => {} }),
   ...plugin.on,
 });
 
