@@ -17,7 +17,7 @@ Step `limits` cover sessions, scripts and checks. Asides use their `back` target
 | `/graph` | Read-only `AGENTGRAPH_DIR`; scripts and setup only |
 | `/cache` | Repository toolchain overlay |
 | `/input` | Read-only session input: `issue.md`, `news.md`, start `files/`, traces |
-| `/output` | Writable session output; `result.json` and other files stay under the run |
+| `/output` | Writable session output; `result.json` and other regular files stay under the run, up to 64 MiB in all; links, pipes and devices are dropped |
 | mirror | Read-only git objects |
 
 <!-- code: src/sandbox.ts#sandboxPaths src/plugins/runners/docker.ts#dockerArgs src/mirror.ts#getCheckoutPaths src/mirror.ts#removeCheckout src/run/execute.ts#openSession -->

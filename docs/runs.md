@@ -14,7 +14,7 @@
     <id>/trace.jsonl        or .zst
     <id>/labels.jsonl
     <id>/files/             start files, copied to each session's /input/files
-    <id>/<session>/output/  session output, kept when not empty
+    <id>/<session>/output/  session output, kept when not empty; regular files only, 64 MiB in all
     mirror.git
     .envs/refs.jsonl
     files/<sha256>
