@@ -6,8 +6,8 @@ import {
   type DiskCacheEntry,
   pin,
   unpin,
-} from '../src/disk.ts';
-import { removeOrphanedVolumes } from '../src/env.ts';
+} from '../src/plugins/runners/disk.ts';
+import { removeOrphanedVolumes } from '../src/plugins/runners/env.ts';
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,

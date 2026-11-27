@@ -1,12 +1,11 @@
-import { getSha } from './hash.ts';
-import { parseJson, readDirOrEmpty, readOrUndefined } from './read.ts';
+import { getSha } from '../../hash.ts';
+import { parseJson, readDirOrEmpty } from '../../read.ts';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { existsSync, mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { Effect, Schema } from 'effect';
-import { basename, dirname, join, resolve } from 'node:path';
-import { makeHostEnv, readGit } from './git.ts';
-import { isOwnerRunning, ownerId, readStateDir, startHeartbeat, waitForLock } from './owner.ts';
+import { basename, dirname, join } from 'node:path';
+import { makeHostEnv, readGit } from '../../git.ts';
+import { isOwnerRunning, ownerId, readStateDir, startHeartbeat, waitForLock } from '../../owner.ts';
 
 type SandboxSetup = {
   image: string;
@@ -659,50 +658,6 @@ export const removeSharedMounts = (sharedMounts: SharedMount[], timeout?: number
         () => undefined
       )
     : Promise.resolve();
-
-export const writeCheckoutOwner = (dir: string) => {
-  mkdirSync(dirname(dir), { recursive: true });
-  writeFileSync(`${dir}.owner`, startHeartbeat());
-};
-
-export const getCachePath = (data: string, ...parts: string[]) => join(data, 'cache', ...parts);
-
-export const isCommittedGraph = (i: { data: string }, graph: string) =>
-  resolve(graph).startsWith(getCachePath(i.data, 'graphs'));
-
-export const getCheckoutPaths = (data: string, id: string) => {
-  const dir = getCachePath(data, 'work', id);
-  return {
-    dir,
-    owner: `${dir}.owner`,
-    index: getCachePath(data, 'index', id),
-    input: getCachePath(data, 'input', id),
-    scratch: getCachePath(data, 'scratch', id),
-  };
-};
-
-export const findDeadCheckouts = (data: string) => {
-  const work = getCachePath(data, 'work');
-  const ids = readDirOrEmpty(work).filter(n => !n.endsWith('.owner') && !n.endsWith('.failed'));
-  return ids.filter(id => {
-    if (existsSync(join(work, `${id}.failed`))) return false;
-    const owner = join(work, `${id}.owner`);
-    try {
-      return !isOwnerRunning(readFileSync(owner, 'utf8').trim(), statSync(owner).mtimeMs);
-    } catch (e) {
-      return readOrUndefined(e) ?? true;
-    }
-  });
-};
-
-export const removeCheckout = (data: string, id: string) =>
-  Promise.all(
-    Object.values(getCheckoutPaths(data, id)).map(p =>
-      rm(p, { recursive: true, force: true }).catch(e => {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOTDIR') throw e;
-      })
-    )
-  );
 
 const volumes = async (label: string, timeout?: number) =>
   (

@@ -24,7 +24,7 @@
     cache/                 graphs/, work/, index/, input/, scratch/, sync/
 ```
 
-Keep data outside the repo. Update `checkout` when moving a checkout. Local trackers require `tracker/origin.git`. Homes support resumes and forks; caches can be rebuilt. <!-- code: src/instance.ts#readInstance --> <!-- code: src/disk.ts#readEnvRefs src/disk.ts#writeEnvRefs src/mirror.ts#makeSandbox src/services.ts#hostSettings src/env.ts#getCachePath src/env.ts#getCheckoutPaths --> <!-- code: src/instance.ts#ensureInstance -->
+Keep data outside the repo. Update `checkout` when moving a checkout. Local trackers require `tracker/origin.git`. Homes support resumes and forks; caches can be rebuilt. <!-- code: src/instance.ts#readInstance --> <!-- code: src/plugins/runners/disk.ts#readEnvRefs src/plugins/runners/disk.ts#writeEnvRefs src/mirror.ts#makeSandbox src/services.ts#hostSettings src/mirror.ts#getCachePath src/mirror.ts#getCheckoutPaths --> <!-- code: src/instance.ts#ensureInstance -->
 
 `AGENTGRAPH_COMPRESS_DAYS` sets the idle days before ended runs' traces and checks compress: 14 by default, 0 to disable. Readers handle compression; appending unpacks first. <!-- code: src/store.ts#writeIdleRunsCompressed src/store.ts#readRecord -->
 
@@ -146,7 +146,7 @@ Readers derive `engine`, `image`, `config` and `harnesses` labels from `versions
 
 After `inputs`, `event` records each tracker event once per revision, with its `id` and `bot` flag. A `call` line is written once per call `id`, so a replayed call changes nothing. <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#getEventKey src/run/sync.ts#syncIssue src/run/start.ts#queueVerbCall src/event.ts#VerbCall -->
 
-Resumed sessions count only new usage and cost. The engine saves cumulative harness totals and subtracts the previous total. See [pricing](sandbox.md#settings). `used` reports peak memory, CPU time and OOM status when available. <!-- code: src/types.ts#Trace src/store.ts#fileStore --> <!-- code: src/types.ts#SessionEvent src/harnesses.ts#priced src/harnesses.ts#subtractUsage harnesses/codex.ts#makeCodexHarness harnesses/claude.ts#claude harnesses/pi.ts#pi --> <!-- code: src/docker.ts#dockerArgs src/types.ts#CommandExit src/remote.ts#makeBoxRunner studio/src/runs/rows.tsx -->
+Resumed sessions count only new usage and cost. The engine saves cumulative harness totals and subtracts the previous total. See [pricing](sandbox.md#settings). `used` reports peak memory, CPU time and OOM status when available. <!-- code: src/types.ts#Trace src/store.ts#fileStore --> <!-- code: src/types.ts#SessionEvent src/harnesses.ts#priced src/harnesses.ts#subtractUsage harnesses/codex.ts#makeCodexHarness harnesses/claude.ts#claude harnesses/pi.ts#pi --> <!-- code: src/plugins/runners/docker.ts#dockerArgs src/types.ts#CommandExit src/plugins/runners/remote.ts#makeBoxRunner studio/src/runs/rows.tsx -->
 
 ## The check record
 
@@ -164,7 +164,7 @@ Full check output is gzipped by content in `logs/`. `AGENTGRAPH_CHECK_LOGS` sele
 
 ## Checkouts
 
-Worktrees in `cache/work/` use the local tracker's `origin.git` or hosted tracker's `mirror.git`. Refs retain run files at `refs/agentgraph/runs/<id>`, every attempt including failures, and the starting `graphTree`. <!-- code: src/types.ts#Checkout --> <!-- code: src/git.ts#ensureGraphRef --> <!-- code: src/mirror.ts#makeSandbox src/run/steps.ts#runSteps src/git.ts#commitCheckout src/git.ts#commitCheckoutOnce src/env.ts#findDeadCheckouts src/env.ts#removeCheckout -->
+Worktrees in `cache/work/` use the local tracker's `origin.git` or hosted tracker's `mirror.git`. Refs retain run files at `refs/agentgraph/runs/<id>`, every attempt including failures, and the starting `graphTree`. <!-- code: src/types.ts#Checkout --> <!-- code: src/git.ts#ensureGraphRef --> <!-- code: src/mirror.ts#makeSandbox src/run/steps.ts#runSteps src/git.ts#commitCheckout src/git.ts#commitCheckoutOnce src/mirror.ts#findDeadCheckouts src/mirror.ts#removeCheckout -->
 
 Startup saves dead owners' checkouts at `refs/agentgraph/reaped/<id>` before removal. Failed saves warn and retain checkouts. Cleanup uses recorded branches and bases. Live runs, pending checks, dirty files, unmerged commits and worktrees outside the engine root retain branches. Run data and attempt refs remain. <!-- code: src/types.ts#Run src/run/steps.ts#runSteps src/git.ts#readBranches src/mirror.ts#makeSandbox src/run/scan.ts#scanIssuesAndRunningRuns src/tracker.ts#makeIssueFilter src/plugins/github.ts#githubTracker -->
 

@@ -126,7 +126,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(workflow|verbs|trace|git|folder|context|graph|env|disk|tracker|store|session|sandbox|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(workflow|verbs|trace|git|folder|context|graph|tracker|store|session|sandbox|mirror|runners|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
                 "message": "values import values only"
               }
             ]
@@ -151,7 +151,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(git|env|disk|tracker|store|session|sandbox|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(git|tracker|store|session|sandbox|mirror|runners|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
                 "message": "logic imports values and logic only"
               }
             ]
@@ -160,14 +160,14 @@
       }
     },
     {
-      "files": ["src/env.ts", "src/disk.ts", "src/git.ts"],
+      "files": ["src/git.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "regex": "^\\./(tracker|store|session|sandbox|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(tracker|store|session|sandbox|mirror|runners|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
                 "message": "libs import logic and below"
               }
             ]
@@ -183,7 +183,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(mirror|runners|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
                 "message": "ports import libs and below"
               }
             ]
@@ -193,9 +193,7 @@
     },
     {
       "files": [
-        "src/docker.ts",
         "src/mirror.ts",
-        "src/remote.ts",
         "src/harnesses.ts",
         "src/trackers.ts",
         "src/runners.ts"
@@ -223,7 +221,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\.\\./(run/\\w+|services|main)\\.ts$",
+                "regex": "^(\\.\\./)+(run/\\w+|services|main)\\.ts$",
                 "message": "plugins import ports and below"
               }
             ]
@@ -240,7 +238,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\.\\./(docker|mirror|runners|remote|github|harnesses|services|main|instance|status)\\.ts$",
+                "regex": "^\\.\\./(mirror|runners|github|harnesses|services|main|instance|status)\\.ts$",
                 "message": "engine imports ports and below, never adapters"
               }
             ]
@@ -310,7 +308,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(git|env|disk|tracker|store|session|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(git|tracker|store|session|mirror|runners|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
                 "message": "logic imports values and logic only"
               }
             ]
@@ -326,7 +324,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(tracker|store|session|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(tracker|store|session|mirror|runners|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
                 "message": "libs import logic and below"
               }
             ]

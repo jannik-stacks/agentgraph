@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Config, ConfigProvider, Effect, Layer, Option, Redacted, Schema, Stream } from 'effect';
 import { type Graph, type HarnessCheck, GraphError, loadGraph } from './folder.ts';
-import { isCommittedGraph } from './env.ts';
+import { isCommittedGraph } from './mirror.ts';
 import { readDataDir } from './plugin.ts';
 import { Sandbox, type SandboxError } from './sandbox.ts';
 import { getListPriceUsd, type Prices, readPrices } from './prices.ts';

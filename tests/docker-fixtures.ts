@@ -1,9 +1,8 @@
 import { beforeAll, afterAll } from 'vitest';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { Effect, Layer, Stream } from 'effect';
-import { dockerRunner } from '../src/docker.ts';
-import { makeSandbox } from '../src/mirror.ts';
-import { getCheckoutPaths } from '../src/env.ts';
+import { dockerRunner } from '../src/plugins/runners/docker.ts';
+import { getCheckoutPaths, makeSandbox } from '../src/mirror.ts';
 import { delimiter, join } from 'node:path';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import { git, tmp } from './kit.ts';

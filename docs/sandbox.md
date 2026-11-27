@@ -2,9 +2,9 @@
 
 ## The sandbox
 
-Sessions, `run` steps, checks and setup use runners. `local` uses throwaway Docker containers without pulling images. Missing Docker or required networks are engine errors. <!-- code: src/docker.ts#dockerArgs src/remote.ts#boxRunner -->
+Sessions, `run` steps, checks and setup use runners. `local` uses throwaway Docker containers without pulling images. Missing Docker or required networks are engine errors. <!-- code: src/plugins/runners/docker.ts#dockerArgs src/plugins/runners/remote.ts#boxRunner -->
 
-Containers have read-only roots, your non-root uid, no capabilities, `no-new-privileges`, 512 pids and timeouts. No Docker socket or GitHub token enters them. Sessions receive model credentials and configured tool bearers. <!-- code: src/docker.ts#dockerArgs -->
+Containers have read-only roots, your non-root uid, no capabilities, `no-new-privileges`, 512 pids and timeouts. No Docker socket or GitHub token enters them. Sessions receive model credentials and configured tool bearers. <!-- code: src/plugins/runners/docker.ts#dockerArgs -->
 
 Step `limits` cover sessions, scripts and checks. Asides use their `back` target's limits. See [resources](reference.md#settingsyaml). <!-- code: src/run/follow.ts#runAside src/types.ts#CommandLimits src/run/attempt.ts#runAttempt src/run/execute.ts#runShell src/run/execute.ts#makeAgentSessionSpec -->
 
@@ -20,17 +20,17 @@ Step `limits` cover sessions, scripts and checks. Asides use their `back` target
 | `/output` | Writable session output; `result.json` and other files stay under the run |
 | mirror | Read-only git objects |
 
-<!-- code: src/sandbox.ts#sandboxPaths src/docker.ts#dockerArgs src/env.ts#getCheckoutPaths src/env.ts#removeCheckout src/run/execute.ts#openSession -->
+<!-- code: src/sandbox.ts#sandboxPaths src/plugins/runners/docker.ts#dockerArgs src/mirror.ts#getCheckoutPaths src/mirror.ts#removeCheckout src/run/execute.ts#openSession -->
 
 Prompts and file variables use sandbox paths. <!-- code: src/sandbox.ts#sandboxPaths src/run/attempt.ts#runAttempt -->
 
-Read-only sessions protect git and dependencies. `box` uses a separate user and clears writable processes. <!-- code: src/harnesses.ts#harnessSession src/remote.ts#makeBoxRunner -->
+Read-only sessions protect git and dependencies. `box` uses a separate user and clears writable processes. <!-- code: src/harnesses.ts#harnessSession src/plugins/runners/remote.ts#makeBoxRunner -->
 
 ### Runners
 
-The engine owns git, checkouts and publishing. `local` checks Docker, builds stock images and creates networks; `box` uses HTTP at `AGENTGRAPH_SANDBOX_URL`. See [Hosting](hosting.md#cloudflare) and [runner plugins](plugins.md#runners). <!-- code: src/sandbox.ts#Runner src/mirror.ts#makeSandbox src/plugins/runners.ts#local src/docker.ts#ensureDockerHost src/services.ts#makeRunner src/plugins/runners.ts#box src/remote.ts#boxRunner src/plugin.ts#RunnerHost examples/plugins/modal/modal.ts#makeModalRunner -->
+The engine owns git, checkouts and publishing. `local` checks Docker, builds stock images and creates networks; `box` uses HTTP at `AGENTGRAPH_SANDBOX_URL`. See [Hosting](hosting.md#cloudflare) and [runner plugins](plugins.md#runners). <!-- code: src/sandbox.ts#Runner src/mirror.ts#makeSandbox src/plugins/runners.ts#local src/plugins/runners/docker.ts#ensureDockerHost src/services.ts#makeRunner src/plugins/runners.ts#box src/plugins/runners/remote.ts#boxRunner src/plugin.ts#RunnerHost examples/plugins/modal/modal.ts#makeModalRunner -->
 
-`--runner` or [instance settings](local.md#named-instances-and-settings) select the runner. `agi check` and loops reject unsupported graphs. Runners preserve network and read-only restrictions; `box` refuses custom images, resource overrides and host tools. <!-- code: src/main.ts#readInstanceEnv src/services.ts#hostSettings src/services.ts#whyRunnerRefuses bin/run.ts#loadServedGraph src/remote.ts#whyBoxRefused src/sandbox.ts#Runner -->
+`--runner` or [instance settings](local.md#named-instances-and-settings) select the runner. `agi check` and loops reject unsupported graphs. Runners preserve network and read-only restrictions; `box` refuses custom images, resource overrides and host tools. <!-- code: src/main.ts#readInstanceEnv src/services.ts#hostSettings src/services.ts#whyRunnerRefuses bin/run.ts#loadServedGraph src/plugins/runners/remote.ts#whyBoxRefused src/sandbox.ts#Runner -->
 
 ## The network
 
@@ -48,23 +48,23 @@ echo '^api\.example\.com$' >> ~/.agentgraph/egress/allowlist
 docker exec agentgraph-egress-1 sh /etc/tinyproxy/start.sh reload
 ```
 
-`npm run up` names the container `agentgraph-egress-1`; engine startup uses `agentgraph-egress`. `box` uses only the base allowlist. <!-- code: infra/local/egress/start.sh src/docker.ts#ensureDockerHost -->
+`npm run up` names the container `agentgraph-egress-1`; engine startup uses `agentgraph-egress`. `box` uses only the base allowlist. <!-- code: infra/local/egress/start.sh src/plugins/runners/docker.ts#ensureDockerHost -->
 
 `setup` installs dependencies. With `models`, dependencies must already be in the image or environment. Failed setup retries, then parks the run. An answer retries setup and the step. <!-- code: src/run/checkout.ts#runSetup -->
 
 ## Environments
 
-Environments cache ignored dependency folders using the base commit's manifests, lockfiles, `setup` and `toolchain`. Bases differing only in source can share an environment; repositories cannot. <!-- code: src/env.ts#readSandboxSetup src/env.ts#readDependencySkeleton src/env.ts#makeSetupVolumeName -->
+Environments cache ignored dependency folders using the base commit's manifests, lockfiles, `setup` and `toolchain`. Bases differing only in source can share an environment; repositories cannot. <!-- code: src/plugins/runners/env.ts#readSandboxSetup src/plugins/runners/env.ts#readDependencySkeleton src/plugins/runners/env.ts#makeSetupVolumeName -->
 
-Checkouts write private overlays. Setup reading `AGENTGRAPH_DIR` runs per checkout. <!-- code: src/env.ts#createSharedMounts src/docker.ts#dockerRunner -->
+Checkouts write private overlays. Setup reading `AGENTGRAPH_DIR` runs per checkout. <!-- code: src/plugins/runners/env.ts#createSharedMounts src/plugins/runners/docker.ts#dockerRunner -->
 
-Runs with only read-only agents skip environments, caches and setup. Their scripts and checks have no installed dependencies. <!-- code: src/folder.ts#loadGraph src/run/steps.ts#runSteps src/docker.ts#dockerRunner -->
+Runs with only read-only agents skip environments, caches and setup. Their scripts and checks have no installed dependencies. <!-- code: src/folder.ts#loadGraph src/run/steps.ts#runSteps src/plugins/runners/docker.ts#dockerRunner -->
 
 `AGENTGRAPH_STATE` (`~/.cache/agentgraph`) holds heartbeats and build locks. Hosts sharing Docker must share it. <!-- code: src/owner.ts#readStateDir src/owner.ts#waitForLock src/owner.ts#isOwnerRunning -->
 
 ### Disk
 
-`bin/env.ts` manages cached environments. Collection preserves live-process holds (`AGENTGRAPH_ENV_HOLD_HOURS`, default 2 hours), pins and layers needed by retained environments. It removes least recently used data to meet `AGENTGRAPH_ENV_CAP` (60g). <!-- code: src/disk.ts#removeStaleCaches -->
+`bin/env.ts` manages cached environments. Collection preserves live-process holds (`AGENTGRAPH_ENV_HOLD_HOURS`, default 2 hours), pins and layers needed by retained environments. It removes least recently used data to meet `AGENTGRAPH_ENV_CAP` (60g). <!-- code: src/plugins/runners/disk.ts#removeStaleCaches -->
 
 ```sh
 node bin/env.ts list [--root <dir>]...
@@ -74,19 +74,19 @@ node bin/env.ts unpin <name>
 node bin/env.ts sweep
 ```
 
-Before setup builds, free space below `AGENTGRAPH_MIN_FREE_GB` (40 GB) triggers collection using only references recorded in the instance or case. The current image is protected. If space remains insufficient, one `disk low` warning reports free space and the minimum; work continues. `AGENTGRAPH_DISK_LOW=block` makes work wait; `AGENTGRAPH_MIN_FREE_GB=0` disables checking. Global collection is explicit. `sweep` removes dead processes' orphaned volumes. <!-- code: src/disk.ts#ensureFreeDisk src/env.ts#removeOrphanedVolumes -->
+Before setup builds, free space below `AGENTGRAPH_MIN_FREE_GB` (40 GB) triggers collection using only references recorded in the instance or case. The current image is protected. If space remains insufficient, one `disk low` warning reports free space and the minimum; work continues. `AGENTGRAPH_DISK_LOW=block` makes work wait; `AGENTGRAPH_MIN_FREE_GB=0` disables checking. Global collection is explicit. `sweep` removes dead processes' orphaned volumes. <!-- code: src/plugins/runners/disk.ts#ensureFreeDisk src/plugins/runners/env.ts#removeOrphanedVolumes -->
 
 ### Toolchains
 
-`/cache` reuses downloads by repository, image ID and `toolchain` commands. Trusted builds write under a lock. Untrusted builds and builds overlapping active checkouts use private overlays. Failed installation is an engine error. `AGENTGRAPH_CACHE_VOLUME` sets the prefix; an empty value disables caches and environments. Image or toolchain changes create another cache; [collection](#disk) removes old ones. <!-- code: src/env.ts#makeToolchainSetupCommands src/env.ts#readSandboxSetup src/env.ts#makeLayerVolumeName src/env.ts#readCacheWriteCount src/services.ts#settings -->
+`/cache` reuses downloads by repository, image ID and `toolchain` commands. Trusted builds write under a lock. Untrusted builds and builds overlapping active checkouts use private overlays. Failed installation is an engine error. `AGENTGRAPH_CACHE_VOLUME` sets the prefix; an empty value disables caches and environments. Image or toolchain changes create another cache; [collection](#disk) removes old ones. <!-- code: src/plugins/runners/env.ts#makeToolchainSetupCommands src/plugins/runners/env.ts#readSandboxSetup src/plugins/runners/env.ts#makeLayerVolumeName src/plugins/runners/env.ts#readCacheWriteCount src/services.ts#settings -->
 
 ## A graph's own image
 
 Graph `image` selects the command and environment image; [instance settings](local.md#named-instances-and-settings) can override it. Custom images must include harnesses and `agi`, and execute commands directly.
 
-The local runner pins each checkout's image ID, even without caches. Missing stock images build from `infra/local/sandbox`; missing custom tags or unreachable Docker fail visibly. <!-- code: src/docker.ts#readImage src/docker.ts#ensureImage -->
+The local runner pins each checkout's image ID, even without caches. Missing stock images build from `infra/local/sandbox`; missing custom tags or unreachable Docker fail visibly. <!-- code: src/plugins/runners/docker.ts#readImage src/plugins/runners/docker.ts#ensureImage -->
 
-Bench uses the same resolver. <!-- code: src/docker.ts#readImage -->
+Bench uses the same resolver. <!-- code: src/plugins/runners/docker.ts#readImage -->
 
 ```sh
 docker build -t agentgraph-sandbox:node22 infra/local/sandbox/node22
@@ -122,7 +122,7 @@ Trace-reading agents need file-reading tools. Sessions find their saved homes by
 
 ### Harness versions
 
-Tests enforce exact Dockerfile ARG pins; source-hash changes rebuild stock images at local startup. <!-- code: tests/dockerfile-pins.test.ts src/docker.ts#ensureImage -->
+Tests enforce exact Dockerfile ARG pins; source-hash changes rebuild stock images at local startup. <!-- code: tests/dockerfile-pins.test.ts src/plugins/runners/docker.ts#ensureImage -->
 
 `node bin/pins.mjs` lists pins and current npm versions. `node bin/pins.mjs --set OPENCODE_VERSION=1.20.0` updates matching ARGs and requires an exact version. Rebuild derived images separately. <!-- code: bin/pins.mjs -->
 
@@ -185,6 +185,6 @@ Selected tools use authenticated Streamable HTTP; `AGENTGRAPH_TOOL_SECRET` holds
 
 Session output and transcripts redact known credentials and common credential patterns before storage. This cannot detect every secret. <!-- code: src/context.ts#formatRedactedText src/harnesses.ts#harnessSession src/services.ts#settings -->
 
-Per-session network relays forward one host-listener port, hold no bearer and close with sessions. <!-- code: src/docker.ts#dockerRunner src/sandbox.ts#Sandbox src/harnesses.ts#harnessSession -->
+Per-session network relays forward one host-listener port, hold no bearer and close with sessions. <!-- code: src/plugins/runners/docker.ts#dockerRunner src/sandbox.ts#Sandbox src/harnesses.ts#harnessSession -->
 
-Uploads connect to `AGENTGRAPH_TOOL_URL` using the session bearer. See [uploads](plugins.md) for commands and runner requirements. <!-- code: src/tools.ts#startTools infra/local/sandbox/file.ts#runFile src/remote.ts#whyBoxRefused src/mirror.ts#makeSandbox -->
+Uploads connect to `AGENTGRAPH_TOOL_URL` using the session bearer. See [uploads](plugins.md) for commands and runner requirements. <!-- code: src/tools.ts#startTools infra/local/sandbox/file.ts#runFile src/plugins/runners/remote.ts#whyBoxRefused src/mirror.ts#makeSandbox -->

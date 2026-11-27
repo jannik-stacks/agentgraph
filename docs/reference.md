@@ -44,9 +44,9 @@ Committed graphs containing symlinks or submodules are refused. Each sync reload
 | `plugins` | Map; absent | [Plugin settings](plugins.md#settings); key order is [hook order](plugins.md#run-hooks) |
 | `limits` | Map; below | Resource caps |
 
-<!-- code: src/folder.ts#GraphSettings src/docker.ts#sandboxImage src/workflow.ts#CommandSettings src/verbs.ts#verbTable src/event.ts#issueStatuses src/tracker.ts#makeStatusLabel src/services.ts#pickAuth src/plugin.ts#readPlugins --> <!-- code: src/services.ts#pickAuth -->
+<!-- code: src/folder.ts#GraphSettings src/sandbox.ts#sandboxImage src/workflow.ts#CommandSettings src/verbs.ts#verbTable src/event.ts#issueStatuses src/tracker.ts#makeStatusLabel src/services.ts#pickAuth src/plugin.ts#readPlugins --> <!-- code: src/services.ts#pickAuth -->
 
-`limits`: <!-- code: src/folder.ts#Limits src/types.ts#CommandLimits src/docker.ts#limits -->
+`limits`: <!-- code: src/folder.ts#Limits src/types.ts#CommandLimits src/plugins/runners/docker.ts#limits -->
 
 | Field | Type; default | Range or scope |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ Committed graphs containing symlinks or submodules are refused. Each sync reload
 | `usd-per-run` | Number; 10 | Above 0, per run |
 | `max` | Map; absent | Issue-label ceilings for `minutes` and `usd-per-run`; each defaults to its limit |
 
-Step `limits` override the specified `memory` and `cpus` fields. See [shared slots](workflows.md#order-and-limits) and [`box` restrictions](sandbox.md#runners). <!-- code: src/types.ts#CommandLimits src/remote.ts#whyBoxRefused src/run/check.ts#runStepChecks --> <!-- code: src/run/execute.ts#runShell src/run/execute.ts#runSession src/run/execute.ts#slotsRef src/run/check.ts#runStepChecks -->
+Step `limits` override the specified `memory` and `cpus` fields. See [shared slots](workflows.md#order-and-limits) and [`box` restrictions](sandbox.md#runners). <!-- code: src/types.ts#CommandLimits src/plugins/runners/remote.ts#whyBoxRefused src/run/check.ts#runStepChecks --> <!-- code: src/run/execute.ts#runShell src/run/execute.ts#runSession src/run/execute.ts#slotsRef src/run/check.ts#runStepChecks -->
 
 ## Workflows
 

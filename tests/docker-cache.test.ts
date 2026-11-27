@@ -2,9 +2,9 @@ import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, 
 import { delimiter, join } from 'node:path';
 import { Effect, Exit, type Layer, type Scope, Stream } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { readSandboxSetup, makeToolchainSetupCommands } from '../src/env.ts';
+import { readSandboxSetup, makeToolchainSetupCommands } from '../src/plugins/runners/env.ts';
 import { startHeartbeat } from '../src/owner.ts';
-import { readEnvRefs } from '../src/disk.ts';
+import { readEnvRefs } from '../src/plugins/runners/disk.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { git, tmp, write } from './kit.ts';
 

@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { type Disk, ensureFreeDisk } from '../src/disk.ts';
+import { type Disk, ensureFreeDisk } from '../src/plugins/runners/disk.ts';
 import { parseModelUrls } from '../src/harnesses.ts';
 import { isLockedByOtherProcess } from '../src/owner.ts';
 import { readRecordSync } from '../src/read.ts';

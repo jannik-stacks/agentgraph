@@ -56,7 +56,7 @@ Seed the R2 bucket `agentgraph-data` with `data.tar.gz` containing `live/instanc
 
 See [box capabilities](sandbox.md#runners).
 
-Restarts restore files and toolchains without rerunning `setup`. <!-- code: src/remote.ts#whyBoxRefused -->
+Restarts restore files and toolchains without rerunning `setup`. <!-- code: src/plugins/runners/remote.ts#whyBoxRefused -->
 
 R2 checkpoints run every five minutes and on stop. A crash can lose changes since the last checkpoint. A failed restore stops startup. The recipe does not serve the studio.
 

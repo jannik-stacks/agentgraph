@@ -52,7 +52,7 @@ Each session gets an authenticated MCP endpoint for its selected tools. Calls an
 <!-- code: src/tools.ts#startTools -->
 
 Save a PNG or JPEG in sandbox `/tmp`, run `agi file put <path>`, and pass the returned handle to a tool. `ctx.readFile(ref)` consumes it once. Unknown, consumed or cross-session handles fail. Each upload is limited to 10 MiB. A session allows 32 unread handles, 64 MiB held and 256 MiB total. Bytes persist by hash in `data/files/`; unread handles expire at session close. The `box` runner refuses host tools.
-<!-- code: src/tools.ts#makeFiles src/store.ts#fileStore src/tools.ts#startTools src/remote.ts#whyBoxRefused -->
+<!-- code: src/tools.ts#makeFiles src/store.ts#fileStore src/tools.ts#startTools src/plugins/runners/remote.ts#whyBoxRefused -->
 
 ## Run hooks
 
@@ -153,7 +153,7 @@ Wrap `folder` or `github` from `@jannik-stacks/agi/trackers`; see the [example](
 ## Runners
 
 `runner` receives the plugin context and `RunnerHost` (`{ data, image, cache, direct }`), then returns a `Runner` layer. `open` starts a box for a checkout; `whyRefused` explains unsupported settings. `@jannik-stacks/agi/runners` exports `makeBoxRunner({ op, run })`: `op` handles box operations and `run` executes commands. Preserve read-only access and network restrictions. See [runner selection and validation](sandbox.md#runners) and [Modal](../examples/plugins/modal/modal.ts).
-<!-- code: src/plugin.ts#makePlugin src/plugin.ts#RunnerHost src/sandbox.ts#Runner src/services.ts#pickRunner src/plugins/runners.ts#local src/plugins/runners.ts#box src/remote.ts#makeBoxRunner src/services.ts#whyRunnerRefuses examples/plugins/modal/modal.ts#makeModalRunner -->
+<!-- code: src/plugin.ts#makePlugin src/plugin.ts#RunnerHost src/sandbox.ts#Runner src/services.ts#pickRunner src/plugins/runners.ts#local src/plugins/runners.ts#box src/plugins/runners/remote.ts#makeBoxRunner src/services.ts#whyRunnerRefuses examples/plugins/modal/modal.ts#makeModalRunner -->
 
 ## Auth
 

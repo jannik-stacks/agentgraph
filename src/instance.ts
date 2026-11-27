@@ -9,7 +9,7 @@ import { Effect, type Layer, Schema } from 'effect';
 import { parse, stringify } from 'yaml';
 import { InstanceFile, type Instance } from './settings.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
-import { getCachePath, isCommittedGraph } from './env.ts';
+import { getCachePath, isCommittedGraph } from './mirror.ts';
 import { findBranchPull, Tracker } from './tracker.ts';
 import { gitIdentity, makeHostEnv, readGit } from './git.ts';
 import type { JsonValue } from './meta.ts';

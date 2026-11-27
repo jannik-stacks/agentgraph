@@ -1,7 +1,7 @@
-import { parseJson, readDirEntriesOrEmpty, readDirOrEmpty, readJsonlRows } from './read.ts';
+import { parseJson, readDirEntriesOrEmpty, readDirOrEmpty, readJsonlRows } from '../../read.ts';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { makeHostEnv } from './git.ts';
+import { makeHostEnv } from '../../git.ts';
 import { Schema } from 'effect';
 import {
   appendFileSync,
@@ -28,7 +28,7 @@ import {
   dockerRunArgs,
   getEnvUseDir,
 } from './env.ts';
-import { isLockedByOtherProcess, readStateDir } from './owner.ts';
+import { isLockedByOtherProcess, readStateDir } from '../../owner.ts';
 
 type CacheKind = 'env' | 'lower' | 'cache' | 'tree';
 
