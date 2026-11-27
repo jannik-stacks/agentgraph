@@ -61,7 +61,7 @@ describe('syncIssue', () => {
     const board = { ...small.workflows.issue!, name: 'board', on: { issues: { column: 'Agent Ready', ...project } } };
     say(where, moved);
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
-    await run(syncIssue({ ...small, workflows: { board } }, 7));
+    await run(syncIssue({ ...small, workflows: { board } }, { issue: 7 }));
     const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
     expect(runs.map(r => r.workflow)).toEqual(started);
   });
@@ -104,7 +104,7 @@ describe('syncIssue', () => {
           f.apply(n, p, work)
         ),
     }));
-    const [asked] = await run(syncIssue(small, 7).pipe(Effect.provideServiceEffect(Tracker, racing)));
+    const [asked] = await run(syncIssue(small, { issue: 7 }).pipe(Effect.provideServiceEffect(Tracker, racing)));
     expect([stopped, asked!.status, reactions(where.data, asked!.id)]).toEqual([[], 'waiting', [true]]);
   });
 
@@ -126,10 +126,12 @@ describe('syncIssue', () => {
       get: (id: string) =>
         failures-- > 0 ? Effect.fail(new StoreError({ path: id, cause: new Error('busy') })) : s.get(id),
     }));
-    await expect(run(syncIssue(hold, 7).pipe(Effect.provideServiceEffect(Store, flaky)))).rejects.toThrow('busy');
+    await expect(run(syncIssue(hold, { issue: 7 }).pipe(Effect.provideServiceEffect(Store, flaky)))).rejects.toThrow(
+      'busy'
+    );
     expect(findStatus(where.tracker, 7)).toBe('');
-    await run(syncIssue(hold, 7));
-    await run(syncIssue(hold, 7));
+    await run(syncIssue(hold, { issue: 7 }));
+    await run(syncIssue(hold, { issue: 7 }));
     const [saved] = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
     expect([saved!.status, saved!.statusUnsynced, findStatus(where.tracker, 7)]).toEqual([
       'waiting',
@@ -144,8 +146,8 @@ describe('syncIssue', () => {
     say(where, card('acme/1', 'Agent Ready', true));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
     const graph = { ...small, workflows: { issue } };
-    await run(syncIssue(graph, 7));
-    await run(syncIssue(graph, 7));
+    await run(syncIssue(graph, { issue: 7 }));
+    await run(syncIssue(graph, { issue: 7 }));
     const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
     const labels = (await run(Effect.flatMap(Tracker, f => f.issue(7)))).labels;
     expect([runs.map(r => r.workflow), labels.filter(l => l === 'agent:ready')]).toEqual([['issue'], ['agent:ready']]);
@@ -168,7 +170,7 @@ describe('syncIssue', () => {
         })
       )
     );
-    const touched = await run(syncIssue(both, 7));
+    const touched = await run(syncIssue(both, { issue: 7 }));
     expect(touched.map(r => r.id)).toEqual(['triage-7']);
     expect((await run(Effect.flatMap(Store, s => s.list({ issue: 7 })))).map(r => r.workflow)).toEqual(['triage']);
     expect(specs.map(s => s.prompt).join('\n')).toContain('the second one');
@@ -185,7 +187,7 @@ describe('syncIssue', () => {
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Short how?' })]]);
     const asked = { ...begin(triage, { id: 'triage-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }) };
     await run(Effect.flatMap(Store, s => s.put({ ...asked, status: 'waiting', reason: 'Which one?' })));
-    await run(syncIssue(all, 7));
+    await run(syncIssue(all, { issue: 7 }));
     expect((await run(Effect.flatMap(Store, s => s.list({ issue: 7 })))).map(r => r.workflow)).toEqual(['triage']);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('the second one\n\nand keep it short');
@@ -196,7 +198,7 @@ describe('syncIssue', () => {
     const { specs, run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
     const said = new Date().toISOString();
     where.human('/agent hello', said);
-    expect(await run(syncIssue(small, undefined, false, issueDebounceMs))).toEqual([]);
+    expect(await run(syncIssue(small, { debounce: issueDebounceMs }))).toEqual([]);
     const [done] = await run(syncIssue(small));
     expect(done!.eventCursor).toBe(said);
     expect(await run(syncIssue(small))).toEqual([]);
@@ -219,7 +221,7 @@ describe('syncIssue', () => {
         reply({ kind: 'comment', body: 'No, README.md only says demo.' }),
       ],
     ]);
-    const touched = await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
+    const touched = await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     expect(touched).toMatchObject([{ id: 'run-7', step: 'merge', status: 'waiting' }]);
     expect(touched[0]!.sessions).toEqual({ implement: { id: 'a', home: '/homes/a' } });
     expect(specs).toHaveLength(1);
@@ -242,7 +244,7 @@ describe('syncIssue', () => {
     say(where, line('r1', '/agent why hello?', '2026-10-16T00:00:05.000Z'));
     say(where, line('r2', '/agent and CHAT.md?', '2026-10-16T00:00:06.000Z'));
     const { run } = services(where, [[start('f'), reply({ kind: 'comment', body: 'Both asked for.' })]]);
-    const [answered] = await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
+    const [answered] = await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([
       ['Both asked for.', 'r2'],
@@ -299,9 +301,9 @@ describe('syncIssue', () => {
     say(where, comment(8, 'mallory', false, '/agent undo everything', '2026-10-16T00:00:05.000Z'));
     say(where, comment(8, 'agentgraph[bot]', false, '/agent undo everything', '2026-10-16T00:00:06.000Z'));
     const { specs, run } = services(where, []);
-    expect(await run(Effect.andThen(waiting(where), syncIssue(merging, 7)))).toEqual([]);
+    expect(await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })))).toEqual([]);
     where.human('/agent:stop not needed', '2026-10-16T00:00:07.000Z');
-    const stopped = await run(syncIssue(merging, 7));
+    const stopped = await run(syncIssue(merging, { issue: 7 }));
     expect(stopped.map(r => [r.id, r.status, r.reason])).toEqual([['run-7', 'stopped', 'not needed']]);
     expect(specs).toHaveLength(0);
   });

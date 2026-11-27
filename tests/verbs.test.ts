@@ -26,7 +26,7 @@ const stopAt = '2026-10-16T00:00:05.000Z';
 
 const replayStop = Effect.gen(function* () {
   const tracker = yield* Tracker;
-  return yield* syncIssue(small, 7).pipe(
+  return yield* syncIssue(small, { issue: 7 }).pipe(
     Effect.provideService(Tracker, {
       ...tracker,
       readEvents: () => Stream.filter(tracker.readEvents(''), m => m.at === stopAt),
@@ -66,11 +66,11 @@ describe('verbs', () => {
       if (now) replayed.push(spec.prompt);
       return now;
     });
-    await run(syncIssue(small, 7));
+    await run(syncIssue(small, { issue: 7 }));
     where.human('/agent:stop', stopAt);
-    await run(syncIssue(small, 7));
+    await run(syncIssue(small, { issue: 7 }));
     where.human('/agent go again', '2026-10-16T00:00:10.000Z');
-    await run(syncIssue(small, 7));
+    await run(syncIssue(small, { issue: 7 }));
     if (mode === 'sync') await run(replayStop);
     const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
     const [first, second] = runs.toSorted((a, b) => a.started.localeCompare(b.started));
@@ -108,7 +108,7 @@ describe('the stop paths', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     say(where, { issue: 7, kind: 'unlabel', label: 'agent', actor: 'morgan', trusted: true, at: said });
-    await run(syncIssue(labelled, 7));
+    await run(syncIssue(labelled, { issue: 7 }));
     expect(await stopped(where, run)).toEqual(['stopped', ['the agent label was removed']]);
   });
 
@@ -117,7 +117,7 @@ describe('the stop paths', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     say(where, comment(7, 'morgan', true, '/agent:stop not needed', said));
-    await run(syncIssue(merging, 7));
+    await run(syncIssue(merging, { issue: 7 }));
     expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
   });
 
@@ -141,7 +141,7 @@ describe('the stop paths', () => {
     const { run } = services(where, [[start('router'), reply(makeTell(7, ':stop not needed', ['issue', 'router']))]]);
     await run(waiting(where));
     await run(runSteps(router, begin(router, { id: 'router-7', issue: 7, started: fresh().started }), kit));
-    await run(syncIssue(kit, 7));
+    await run(syncIssue(kit, { issue: 7 }));
     expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
   });
 });
@@ -160,7 +160,7 @@ describe('the comment syntax', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     say(where, comment(7, 'morgan', true, '!stop', said));
-    await run(syncIssue({ ...merging, registry: { ...merging.registry, syntaxes: [bang.syntax!] } }, 7));
+    await run(syncIssue({ ...merging, registry: { ...merging.registry, syntaxes: [bang.syntax!] } }, { issue: 7 }));
     expect(await stopped(where, run)).toEqual(['stopped', ['bang']]);
   });
 
@@ -169,7 +169,7 @@ describe('the comment syntax', () => {
     const { run, specs } = services(where, []);
     await run(waiting(where));
     say(where, comment(7, 'morgan', true, '/agent:stop', said));
-    await run(syncIssue({ ...merging, registry: { ...merging.registry, syntaxes: [] } }, 7));
+    await run(syncIssue({ ...merging, registry: { ...merging.registry, syntaxes: [] } }, { issue: 7 }));
     expect([await stopped(where, run), specs.length]).toEqual([['waiting', []], 0]);
   });
 

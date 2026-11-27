@@ -118,15 +118,30 @@ const isEngineRetryDue = (id: string) =>
     }
   );
 
+export type DriveFork = (
+  id: string,
+  effect: Effect.Effect<Run | undefined, never, Services>
+) => Effect.Effect<void, never, Services>;
+
 export const syncIssue = (
   graph: Graph,
-  only?: number,
-  marked = false,
-  debounce = 0,
-  meta?: Run['meta'],
-  fork?: (id: string, effect: Effect.Effect<Run | undefined, never, Services>) => Effect.Effect<void, never, Services>,
-  defer: ((issue: number) => void) | undefined = undefined,
-  calls: readonly VerbCall[] = []
+  {
+    issue: only,
+    marked = false,
+    debounce = 0,
+    meta,
+    fork,
+    defer,
+    calls = [],
+  }: {
+    issue?: number;
+    marked?: boolean | undefined;
+    debounce?: number;
+    meta?: Run['meta'];
+    fork?: DriveFork | undefined;
+    defer?: (issue: number) => void;
+    calls?: readonly VerbCall[];
+  } = {}
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
     const supplied = yield* parseRunMeta(meta);

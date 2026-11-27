@@ -292,9 +292,9 @@ describe('coworker', () => {
     say(where, labelled('mallory', false, 'unlabel', '2026-10-16T00:00:02.000Z'));
     say(where, labelled('mallory', false, 'label', '2026-10-16T00:00:03.000Z'));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect(await run(syncIssue(assigned, 7, true))).toEqual([]);
+    expect(await run(syncIssue(assigned, { issue: 7, marked: true }))).toEqual([]);
     say(where, labelled('morgan', true, 'label', '2026-10-16T00:00:04.000Z'));
-    expect((await run(syncIssue(assigned, 7, true))).map(r => r.status)).toEqual(['waiting']);
+    expect((await run(syncIssue(assigned, { issue: 7, marked: true }))).map(r => r.status)).toEqual(['waiting']);
   });
 
   const ready = {
@@ -455,7 +455,9 @@ describe('coworker', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     await run(runSteps(flow, begun(), small));
     where.human('/agent hi', new Date().toISOString());
-    await services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]).run(syncIssue(small, 7));
+    await services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]).run(
+      syncIssue(small, { issue: 7 })
+    );
     expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual([
       '/agent',
       `@morgan Hello or hi?\n\n${replyHint}`,
@@ -536,11 +538,11 @@ describe('coworker', () => {
       Effect.gen(function* () {
         yield* runSteps(flow, begun(), small);
         say(where, comment(8, 'morgan', true, '/agent hello', at()));
-        const [again] = yield* syncIssue(small, 7);
+        const [again] = yield* syncIssue(small, { issue: 7 });
         const now = at();
         review = { ...review, at: now, comment: { ...review.comment!, at: now, id: 'r2' } };
         say(where, { ...review, comment: { ...review.comment!, path: 'hello.txt', line: 1 } });
-        const [done] = yield* syncIssue(small, 7);
+        const [done] = yield* syncIssue(small, { issue: 7 });
         return [again, done];
       })
     );

@@ -46,22 +46,22 @@ describe('syncIssue on the on: map of a workflow', () => {
     say(where, comment(8, 'morgan', true, 'rename hello to greet', at(5)));
     say(where, comment(8, 'morgan', true, 'and keep the tests', at(6)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
-    const touched = await run(Effect.andThen(waiting(where), syncIssue(all, 7)));
+    const touched = await run(Effect.andThen(waiting(where), syncIssue(all, { issue: 7 })));
     expect(touched.map(r => [r.id, r.step, r.status])).toEqual([['run-7', 'merge', 'waiting']]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('rename hello to greet');
     expect(specs[0]!.prompt).toContain('and keep the tests');
     expect(specs[0]!.prompt).toContain(unmarkedNote);
     expect(specs[0]!.prompt).not.toContain('rewrite everything');
-    expect(await run(syncIssue(all, 7))).toEqual([]);
+    expect(await run(syncIssue(all, { issue: 7 }))).toEqual([]);
     expect(specs).toHaveLength(1);
   });
 
   it('tries a failing catch-up once until the base, branch or graph moves', async () => {
     const where = open();
     const { run } = services(where, []);
-    await run(Effect.andThen(waiting(where), syncIssue(merging, 7)));
-    await run(syncIssue(merging, 7));
+    await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
+    await run(syncIssue(merging, { issue: 7 }));
     const failed = readTrace(where.data, 'run-7').filter(t => JSON.stringify(t).includes('Catch-up failed'));
     expect(failed).toHaveLength(1);
   });
@@ -73,7 +73,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     const where = open();
     say(where, comment(8, 'morgan', true, 'rename hello to greet', at(5)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(hears(on), 7)));
+    await run(Effect.andThen(waiting(where), syncIssue(hears(on), { issue: 7 })));
     expect(specs).toHaveLength(sessions);
   });
 
@@ -86,7 +86,7 @@ describe('syncIssue on the on: map of a workflow', () => {
       makeTestEvent({ issue: 8, kind: 'changes_requested', actor: 'morgan', trusted: true, at: at(5), id: 'r1' })
     );
     const { specs, run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(hears({ changes_requested: 'answer' }), 7)));
+    await run(Effect.andThen(waiting(where), syncIssue(hears({ changes_requested: 'answer' }), { issue: 7 })));
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('changes requested\nhello.txt:1');
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge', eventCursor: at(5) });
@@ -174,12 +174,12 @@ describe('syncIssue with an on.event hook', () => {
     const where = open();
     say(where, comment(8, 'morgan', true, 'thanks all', at(4)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
-    await run(syncIssue(graph, 7));
+    await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
+    await run(syncIssue(graph, { issue: 7 }));
     expect(specs).toHaveLength(0);
     expect(readHookLines(where)).toEqual([{ event: at(4), plugin: 'mention', move: 'none' }]);
     say(where, comment(8, 'morgan', true, '@kit-bot rename hello to greet', at(5)));
-    await run(syncIssue(graph, 7));
+    await run(syncIssue(graph, { issue: 7 }));
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('rename hello to greet');
     expect(readHookLines(where).map(h => h.move)).toEqual(['none', 'answer']);
@@ -195,8 +195,8 @@ describe('syncIssue with an on.event hook', () => {
     say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
     const withMap = { ...graph, workflows: all.workflows };
-    await run(Effect.andThen(waiting(where), syncIssue(withMap, 7)));
-    await run(syncIssue(withMap, 7));
+    await run(Effect.andThen(waiting(where), syncIssue(withMap, { issue: 7 })));
+    await run(syncIssue(withMap, { issue: 7 }));
     expect(specs).toHaveLength(0);
     expect(calls()).toEqual([['rename hello', ['quiet'], 'merge', 'answer']]);
     expect(readHookLines(where)).toEqual([
@@ -213,10 +213,10 @@ describe('syncIssue with an on.event hook', () => {
     const where = open();
     say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
+    await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
     expect([specs.length, readHookLines(where), await seen(run)]).toEqual([0, [], ['waiting', undefined]]);
     writeFileSync(`${log}.up`, '');
-    await run(syncIssue(graph, 7));
+    await run(syncIssue(graph, { issue: 7 }));
     expect([specs.length, calls().length]).toEqual([1, 2]);
   });
 
@@ -228,11 +228,11 @@ describe('syncIssue with an on.event hook', () => {
     say(where, comment(8, 'morgan', true, 'first', at(4)));
     say(where, comment(8, 'morgan', true, 'second', at(5)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
+    await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
     expect([specs.length, await seen(run)]).toEqual([0, ['waiting', undefined]]);
     expect(calls().map(c => c[0])).toEqual(['first']);
     say(where, comment(8, 'morgan', true, '/agent:stop', at(6)));
-    await run(syncIssue(graph, 7));
+    await run(syncIssue(graph, { issue: 7 }));
     expect((await seen(run))[0]).toBe('stopped');
   });
 
@@ -244,12 +244,12 @@ describe('syncIssue with an on.event hook', () => {
     const where = open();
     say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
+    await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
     expect([specs.length, await seen(run)]).toEqual([0, ['waiting', undefined]]);
     expect(readHookLines(where)).toEqual([{ event: at(5), plugin: 'paid', move: 'none', usd: 0.25 }]);
     expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.25 });
     writeFileSync(`${log}.up`, '');
-    await run(syncIssue(graph, 7));
+    await run(syncIssue(graph, { issue: 7 }));
     expect(calls().map(c => c[3])).toEqual([null, 'none', 'none']);
     expect(readHookLines(where)).toEqual([
       { event: at(5), plugin: 'paid', move: 'none', usd: 0.25 },
@@ -422,9 +422,9 @@ export default makePlugin<typeof settings.Type>({
     const where = open();
     say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
     const { run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
+    await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
     say(where, comment(8, 'morgan', true, '/agent:stop', at(6)));
-    await run(syncIssue(graph, 7));
+    await run(syncIssue(graph, { issue: 7 }));
     const saved = await run(Effect.flatMap(Store, s => s.get('run-7')));
     const reactions = issuePath(where.tracker, 8, 'reactions');
     return {

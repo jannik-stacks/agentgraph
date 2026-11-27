@@ -152,7 +152,7 @@ describe('stacks', () => {
     const next = services(where, [
       [start('a'), reply({ kind: 'push', branch: 'agentgraph/9', message: 'Pending work' })],
     ]);
-    await next.run(syncIssue(merging, 9));
+    await next.run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'show', 'refs/agentgraph/runs/run-9:pending.txt')).toBe('pending');
     await next.run(driveStored(flow, { ...parked, status: 'running' }, merging));
     expect(git(where.origin, 'show', 'agentgraph/9:pending.txt')).toBe('pending');
@@ -165,7 +165,7 @@ describe('stacks', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     await run(runSteps(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(readTrace(where.data, 'run-9').some(t => 'applied' in t && t.applied.proposal.kind === 'rebase')).toBe(
       false
     );
@@ -182,7 +182,7 @@ describe('stacks', () => {
     const { run } = services(where, [child()]);
     await run(runSteps(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
     expect(git(where.origin, 'log', '--format=%s', 'agentgraph/7..agentgraph/9')).toBe('Add bye');
     expect(saved(where)).toMatchObject({ status: 'waiting', stackBase: { sha: moved } });
@@ -190,7 +190,7 @@ describe('stacks', () => {
     expect(pr.pull.head).toBe(git(where.origin, 'rev-parse', 'agentgraph/9'));
     expect(pr.diff).not.toContain('more.txt');
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
   });
 
@@ -212,7 +212,7 @@ describe('stacks', () => {
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, replaySession([]));
-    await Effect.runPromise(syncIssue(merging, 9).pipe(Effect.provide(layer)));
+    await Effect.runPromise(syncIssue(merging, { issue: 9 }).pipe(Effect.provide(layer)));
     expect(readTrace(where.data, 'run-9')).toContainEqual(
       expect.objectContaining({ outcome: { kind: 'ask', question: 'SandboxError: sandbox image is missing' } })
     );
@@ -242,10 +242,10 @@ describe('stacks', () => {
     await run(Effect.flatMap(Store, s => s.put({ ...saved(where), reason: 'Which one?' })));
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
     const moved = move('more.txt', 'more\n');
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
     expect(saved(where).reason).toMatch(/^Which one\?\n\n#8 moved and agentgraph\/9 could not follow/);
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9^')).toBe(moved);
     expect(saved(where).reason).toBe('Which one?');
     expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(9)))).join('\n')).not.toContain('could not follow');
@@ -269,7 +269,7 @@ describe('stacks', () => {
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runSteps(flow, run9(), merging));
     move('more.txt', 'more\n');
-    for (let i = 0; i < 6; i++) await run(syncIssue(merging, 9));
+    for (let i = 0; i < 6; i++) await run(syncIssue(merging, { issue: 9 }));
     expect(
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
     ).toHaveLength(3);
@@ -282,12 +282,12 @@ describe('stacks', () => {
     await run(runSteps(flow, run9(), merging));
     const moved = move('hello.txt', 'hi\n');
     const pull = pr10(where).pull;
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(saved(where).stackBase?.tip).toBe(pull.head);
     const tip = git(where.origin, 'commit-tree', `${pull.head}^{tree}`, '-p', pull.head, '-m', 'Move branch tip');
     git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', tip, pull.head);
     writeIssueAt(issuePath(where.tracker, 10, 'pull.json'), JSON.stringify({ ...pull, head: tip }));
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
     ).toHaveLength(2);
@@ -301,7 +301,7 @@ describe('stacks', () => {
     await run(runSteps(flow, run9(), merging));
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
     const moved = move('hello.txt', 'hi\n');
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
     expect(readFileSync(issuePath(where.tracker, 10, 'events.jsonl'), 'utf8')).toContain(
       '@morgan #8 moved and agentgraph/9 could not follow'
@@ -317,16 +317,16 @@ describe('stacks', () => {
     const conflicted = move('hello.txt', 'hi\n');
     const rebases = () =>
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase');
-    await run(syncIssue(merging, 9));
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(rebases()).toHaveLength(1);
     expect(saved(where).stackBase).toMatchObject({
       sha: conflicted,
       tip: git(where.origin, 'rev-parse', 'agentgraph/9'),
     });
     const moved = move('more.txt', 'more\n');
-    await run(syncIssue(merging, 9));
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(rebases()).toHaveLength(2);
     expect(saved(where).stackBase?.sha).toBe(moved);
   });
@@ -342,7 +342,7 @@ describe('stacks', () => {
       runSteps(flow, begin(flow, { id: 'run-9b', issue: 9, started: '2026-10-16T00:00:02.000Z' }), merging)
     );
     expect(again).toMatchObject({ checkout: { branch: 'agentgraph/9' }, stackBase: { sha: moved } });
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
     expect(git(where.origin, 'log', '--format=%s', 'agentgraph/7..agentgraph/9')).toBe('Add bye');
   });
@@ -354,7 +354,7 @@ describe('stacks', () => {
     const parked = await run(runSteps(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
     await run(Effect.flatMap(Store, s => s.put({ ...parked, stackBase: { ...parked.stackBase!, sha: moved } })));
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
     expect(saved(where)).toMatchObject({ step: 'merge', status: 'waiting', stackBase: { sha: moved } });
     expect(saved(where).stackBase?.from).toBeUndefined();
@@ -366,13 +366,13 @@ describe('stacks', () => {
     const { run } = services(where, [child('hello and bye\n', 'hello.txt')]);
     await run(runSteps(flow, run9(), merging));
     const moved = move('hello.txt', 'hi\n');
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(saved(where).reason).toContain('could not follow');
     const pull = pr10(where).pull;
     const tip = git(where.origin, 'commit-tree', `${pull.head}^{tree}`, '-p', moved, '-m', 'Add bye');
     git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', tip, pull.head);
     writeIssueAt(issuePath(where.tracker, 10, 'pull.json'), JSON.stringify({ ...pull, head: tip }));
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(saved(where).stackBase).toEqual({ pull: 8, branch: 'agentgraph/7', sha: moved, tip });
     expect(saved(where).reason).toBeUndefined();
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(tip);
@@ -386,10 +386,10 @@ describe('stacks', () => {
     move('hello.txt', 'hi\n');
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     await run(Effect.flatMap(Store, s => s.put({ ...parked, step: 'implement', status: 'running' })));
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(saved(where)).toMatchObject({ status: 'waiting', reason: 'Continue?' });
-    await run(syncIssue(merging, 9));
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(saved(where).reason).toMatch(/^Continue\?\n\n#8 moved and agentgraph\/9 could not follow/);
     expect(
       readFileSync(issuePath(where.tracker, 10, 'events.jsonl'), 'utf8').match(/#8 moved and agentgraph\/9 could not/g)
@@ -402,12 +402,12 @@ describe('stacks', () => {
     const { run } = services(where, [child()]);
     await run(runSteps(flow, run9(), merging));
     const head = move('more.txt', 'more\n');
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     const main = land(where, head, clone => {
       writeFileSync(join(clone, 'hello.txt'), 'hello\n');
       writeFileSync(join(clone, 'more.txt'), 'more\n');
     });
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(main);
     expect(git(where.origin, 'log', '--format=%s', 'main..agentgraph/9')).toBe('Add bye');
     const pr = pr10(where);
@@ -440,11 +440,11 @@ describe('stacks', () => {
     await run(runSteps(flow, run9(), merging));
     rejected = false;
     const main = land(where, head, clone => writeFileSync(join(clone, 'hello.txt'), 'hello\n'));
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(main);
     expect(pr10(where).pull.base).toBe('agentgraph/7');
     expect(saved(where).stackBase).toMatchObject({ pull: 8, branch: 'agentgraph/7' });
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(pr10(where).pull.base).toBe('main');
     expect(saved(where).stackBase).toBeUndefined();
     expect(
@@ -462,14 +462,14 @@ describe('stacks', () => {
     await run(runSteps(flow, run9(), merging));
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
     land(where, head, clone => writeFileSync(join(clone, 'hello.txt'), 'hi\n'));
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
     expect(pr10(where).pull.base).toBe('main');
     expect(saved(where).stackBase).toBeUndefined();
     expect(readTrace(where.data, 'run-9').some(t => 'applied' in t && t.applied.proposal.kind === 'rebase')).toBe(
       false
     );
-    await run(syncIssue(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(readTrace(where.data, 'run-9')).toContainEqual(
       expect.objectContaining({ outcome: expect.objectContaining({ kind: 'back' }) })
     );
