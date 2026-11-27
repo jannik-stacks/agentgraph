@@ -173,12 +173,15 @@ describe('the comment syntax', () => {
     expect([await stopped(where, run), specs.length]).toEqual([['waiting', []], 0]);
   });
 
-  it('words a refusal through the syntax that read the command, and a syntax without refuse posts none, a call no syntax read keeps the plain reason', () => {
+  it('replies to a refused command with the plain reason unless the syntax rewords or silences it', () => {
     const m = (body: string) => comment(7, 'morgan', true, body, said);
     const graph = (syntaxes: Syntax[]) => ({ ...merging, registry: { ...merging.registry, syntaxes } });
     expect(formatRefusal(graph([comments.syntax!]), m('/agent:stop'), 'no run')).toBe('no run');
-    expect(formatRefusal(graph([bang.syntax!]), m('!stop'), 'no run')).toBeUndefined();
-    expect(formatRefusal(graph([]), m('/agent:stop'), 'no run')).toBe('no run');
+    expect(formatRefusal(graph([bang.syntax!]), m('!stop'), 'no run')).toBe('no run');
+    expect(formatRefusal(graph([{ ...bang.syntax!, refuse: why => `!no: ${why}` }]), m('!stop'), 'no run')).toBe(
+      '!no: no run'
+    );
+    expect(formatRefusal(graph([{ ...bang.syntax!, refuse: () => undefined }]), m('!stop'), 'no run')).toBeUndefined();
   });
 
   it('lives only in src/plugins', () => {

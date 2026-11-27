@@ -68,8 +68,8 @@ export const makeEventWithCall = (graph: Parameters<typeof findSyntax>[0], m: Ev
 };
 
 export const formatRefusal = (graph: Parameters<typeof findSyntax>[0], m: Event, why: string) => {
-  const found = findSyntax(graph, m);
-  return found ? found.syntax.refuse?.(why) : why;
+  const refuse = findSyntax(graph, m)?.syntax.refuse;
+  return refuse ? refuse(why) : why;
 };
 
 export const findTriggerCalls = (
