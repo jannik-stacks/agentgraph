@@ -86,7 +86,7 @@ Bots start nothing except engine-filed `XL` parts restarting triage. `milestone`
 
 ## Dispatch
 
-Human [`start --issue`](cli.md#verbs) needs an open, in-scope issue without live runs. Text becomes the request, recorded as a [`call`](runs.md#the-trace). Agents granted `run` need `on: dispatch`. <!-- code: src/run/instruction.ts#runVerb src/context.ts#formatRequest -->
+Human [`start --issue`](cli.md#verbs) needs an open, in-scope issue without live runs. Text becomes the request, recorded as a [`call`](runs.md#the-trace). A `start` call may carry `files`, plain relative paths up to 1 MiB in total; sessions read them under `/input/files`. Agents granted `run` need `on: dispatch`. <!-- code: src/run/instruction.ts#runVerb src/run/instruction.ts#startVerbRun src/context.ts#formatRequest -->
 
 Optional `step` selects the starting step. Each try allows one `run` proposal. The parent waits until the child asks, awaits review, finishes or stops, then receives its outcome as an answer. <!-- code: src/run/start.ts#findUndispatchable src/run/start.ts#startProposedRun src/run/start.ts#formatSettled -->
 
@@ -100,7 +100,7 @@ An `issue_comment` workflow whose agent has `tell` acts as a router beside work 
 
 Prompts combine agent instructions, skills, workflow text, issue and pull request context, feedback, checks and grants. Fresh steps with `back` also receive the branch diff. <!-- code: src/context.ts#context -->
 
-Issue news updates `/news/news.md` every minute. Resumes receive feedback, changed context and its path. <!-- code: src/context.ts#formatNews src/sandbox.ts#sandboxPaths -->
+Each session gets its own `/input` and `/output`. `/input/issue.md` holds the issue and `/input/news.md` updates every minute. Resumes receive feedback, changed context and its path. <!-- code: src/context.ts#formatNews src/sandbox.ts#sandboxPaths src/run/execute.ts#openSession -->
 
 ## Tries and going back
 

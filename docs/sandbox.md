@@ -16,10 +16,11 @@ Step `limits` cover sessions, scripts and checks. Asides use their `back` target
 | `/home/agent` | Writable session home |
 | `/graph` | Read-only `AGENTGRAPH_DIR`; scripts and setup only |
 | `/cache` | Repository toolchain overlay |
-| `/news` | Read-only news, inputs, traces |
+| `/input` | Read-only session input: `issue.md`, `news.md`, start `files/`, traces |
+| `/output` | Writable session output; `result.json` and other files stay under the run |
 | mirror | Read-only git objects |
 
-<!-- code: src/sandbox.ts#sandboxPaths src/docker.ts#dockerArgs src/env.ts#getCheckoutPaths src/env.ts#removeCheckout -->
+<!-- code: src/sandbox.ts#sandboxPaths src/docker.ts#dockerArgs src/env.ts#getCheckoutPaths src/env.ts#removeCheckout src/run/execute.ts#openSession -->
 
 Prompts and file variables use sandbox paths. <!-- code: src/sandbox.ts#sandboxPaths src/run/attempt.ts#runAttempt -->
 
