@@ -516,6 +516,7 @@ it('checks the committed graph of an origin-less GitHub instance', async () => {
   writeFileSync(join(graph, 'settings.yaml'), '{}');
   git(w.seed, 'add', '.agentgraph');
   git(w.seed, 'commit', '-qm', 'graph');
+  writeFileSync(join(graph, 'uncommitted.md'), 'uncommitted');
   const env = join(w.root, 'app.env');
   writeFileSync(env, 'AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\n');
   w.save({ graph: undefined, tracker: 'github', env });
