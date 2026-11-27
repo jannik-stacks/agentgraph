@@ -22,7 +22,7 @@ export const findRunPull = (
   issues: Issue[]
 ) => findBranchPull(issues, formatRunBranch(w, run, issues));
 
-export const readNewestBranch = <B extends string | undefined>(
+const readNewestBranch = <B extends string | undefined>(
   issue: number,
   keep: (r: Run) => boolean,
   named: (r?: Run) => B
