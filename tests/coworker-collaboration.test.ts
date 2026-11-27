@@ -233,8 +233,9 @@ describe('coworker', () => {
   it('still puts 👀 on a queued comment taken during a drive', async () => {
     const where = world();
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
-    await during(where, bye, [asks, greet]).go({ ...flow, concurrency: 'queue' });
-    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toContain(`eyes ${later(1)}`);
+    const done = await during(where, bye, [asks, greet]).go({ ...flow, concurrency: 'queue' });
+    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe(`eyes ${later(1)}\n`);
+    expect(reactions(where.data, done.id)).toEqual([true]);
   });
 
   it('cancel: a comment cuts the session short and the step starts again at once with it, in the same session', async () => {
