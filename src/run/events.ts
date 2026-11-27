@@ -108,7 +108,7 @@ export const readIssueWithPull = (
     return { issue: add(issue), ...(review && { pull: add(review) }) };
   });
 
-const getEventKey = (m: Event) =>
+export const getEventKey = (m: Event) =>
   getSha(
     JSON.stringify([
       m.issue,

@@ -95,7 +95,7 @@ syntax: {
 
 ## Trackers
 
-`tracker({ repo, studio, env, dir })` returns `layer(trust)`, which provides `Tracker`, plus the git remote `origin`. `env` holds only the variables the plugin names in its `env` list; a shipped tracker whose listed variables are set becomes the default. A tracker that keeps its repo on the host sets `origin.mirror` and adds the operations the CLI and Studio call on it: `writeAs`, `writePullEvent`, `merge`, `close`, `export`, `readPull`, `ensureBase` and `waitForEdit`. Without them those commands point at the tracker. Optional `status(n, to, names)` displays status names. `searchIssues` searches only the repository and applies text trust rules.
+`tracker({ repo, studio, env, dir })` returns `layer(trust)`, which provides `Tracker`, plus the git remote `origin`. `env` holds only the variables the plugin names in its `env` list; a shipped tracker whose listed variables are set becomes the default. A tracker that keeps its repo on the host sets `origin.mirror` and adds the operations the CLI and Studio call on it: `writeAs`, `writePullEvent`, `merge`, `close`, `export`, `readPull` and `ensureBase`. Without them those commands point at the tracker. Optional `status(n, to, names)` displays status names. `searchIssues` searches only the repository and applies text trust rules.
 <!-- code: src/tracker.ts#Tracker src/tracker.ts#TrackerSetup src/tracker.ts#parseIssueSearch src/plugins/folder.ts#folderTracker src/plugins/github.ts#githubTracker -->
 
 Select a plugin name or built-in tracker folder with `--tracker` or [instance and environment settings](local.md#named-instances-and-settings). Tracker plugins require a graph read by the host. Unknown or incompatible selections fail `agi check`.
@@ -105,6 +105,13 @@ Select a plugin name or built-in tracker folder with `--tracker` or [instance an
 
 Wrap `folder` or `github` from `@jannik-stacks/agi/trackers`; see the [example](../examples/plugins/trackers/my-folder.ts). Preserve the instance's supplied `origin.git` for merge and export. Local CLI writes go directly to the folder. `status: false` disables status display.
 <!-- code: src/plugin.ts#TrackerHost src/services.ts#pickTracker src/services.ts#makeTrackerSetup src/plugins/folder.ts#folder src/plugins/folder.ts#folderTracker src/trackers.ts examples/plugins/trackers/my-folder.ts -->
+
+### Watch
+
+`watch(context)` runs once per loop process, from the first instance that uses the plugin's tracker, and returns a stop function. `context.readInstances()` lists the instances it serves, each with `name`, `every`, the tracker `dir`, `files` (a folder under the instance data for cursors; plain relative paths only, no symlinks, at most 1 MiB per file) and `readEvents(since)`. `context.deliver({ instance, events, sweep })` appends events to the instance inbox and answers `{ added, dropped }`. It drops events with a CLI or run source, a call, a missing field, a bad date or a date more than 5 minutes ahead, and adds an event already delivered only once. `sweep: true` wakes a sleeping loop. A repo plugin cannot have `watch`.
+
+`pollEvery(context, read)` from `@jannik-stacks/agi/trackers` reads each instance every `every` minutes, from its stored cursor minus 5 minutes, and delivers the events sorted in chunks of 500. The cursor never passes the time the read started. The shipped `github` plugin polls this way; `folder` watches its folder and asks for a sweep on an edit.
+<!-- code: src/plugin.ts#WatchMember src/plugin.ts#WatchContext src/run/watch.ts#makeWatchHost src/run/inbox.ts#appendInboxEvents src/plugins/poll.ts#pollEvery src/read.ts#findPathUnder -->
 
 ## Runners
 

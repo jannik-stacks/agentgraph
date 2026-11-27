@@ -6,6 +6,7 @@ import { ConfigProvider, Deferred, Effect, Layer, Redacted, Stream } from 'effec
 import { describe, expect, it, vi } from 'vitest';
 import { issueDebounceMs, syncIssue } from '../src/run/sync.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
 import { readEngineEnv, readEnvFile, start as main, findTemporaryPaths } from '../src/main.ts';
 import { Tracker } from '../src/tracker.ts';
@@ -504,7 +505,7 @@ describe('the loop', () => {
     expect((await pass(true)).length).toBe(1);
   });
 
-  it('polls tracker events with the drives cursor and drives the issues they name', async () => {
+  it('replays events delivered before a crash, drives their issue once and takes a second delivery as nothing', async () => {
     const where = world();
     const sandbox = join(import.meta.dirname, '..', 'examples', 'sandbox');
     const env = { AGENTGRAPH_REPO: 'acme/sandbox', AGENTGRAPH_PROXY_KEYS: '*=k', AGENTGRAPH_DIR: sandbox };
@@ -512,20 +513,23 @@ describe('the loop', () => {
       Layer.mergeAll(folderTracker(where.tracker), fileStore(s.data), hostSandbox(where.origin), replaySession([]));
     const at = new Date(Date.now() - issueDebounceMs - 1000).toISOString();
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
-    say(where, { issue: 7, kind: 'label', label: 'triage', actor: 'morgan', trusted: true, at });
+    const event = makeTestEvent({ issue: 7, kind: 'label', label: 'triage', actor: 'morgan', trusted: true, at });
+    say(where, event);
+    await Effect.runPromise(appendInboxEvents(where.data, [event]));
     const drives = makeDrivePool();
     try {
       const polled = await main(
         { graph: sandbox, issue: 'all', data: where.data, pool: drives, poll: true, setup: await readTestSetup(env) },
         doubles
       );
-      expect([polled, drives.cursor]).toEqual([[], at]);
+      expect([polled, readInbox(where.data).pending.length]).toEqual([[], 0]);
       await vi.waitFor(async () => {
         const runs = await Effect.runPromise(
           Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data)))
         );
         expect(runs.map(r => [r.issue, r.workflow])).toEqual([[7, 'triage']]);
       });
+      expect(await Effect.runPromise(appendInboxEvents(where.data, [event]))).toEqual({ added: 0, dropped: 0 });
     } finally {
       await drives.stop();
     }

@@ -42,7 +42,8 @@ import {
 } from '../src/instance.ts';
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
-import { removeShellSettings, readInstanceEnv, start, writeTriggeringIssue } from '../src/main.ts';
+import { removeShellSettings, readInstanceEnv, readTrackerEvents, start, writeTriggeringIssue } from '../src/main.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
@@ -795,16 +796,21 @@ async function loop(instances: Instance[]) {
   trapInterrupt(() => (stopping.abort(), Promise.allSettled(served).then(() => {})));
   const several = instances.length > 1;
   removeShellSettings(instances.length);
+  const watching = values.once ? undefined : makeWatchHost();
   let failed = 0;
-  await Promise.all(
-    instances.map(i =>
-      serve(i, several ? `${basename(i.dir)}: ` : '', shared, served).catch((e: unknown) => {
-        if (!several) throw e;
-        failed++;
-        console.error(`${basename(i.dir)}: stopped: ${e instanceof Error ? e.message : String(e)}`);
-      })
-    )
-  );
+  try {
+    await Promise.all(
+      instances.map(i =>
+        serve(i, several ? `${basename(i.dir)}: ` : '', shared, served, watching).catch((e: unknown) => {
+          if (!several) throw e;
+          failed++;
+          console.error(`${basename(i.dir)}: stopped: ${e instanceof Error ? e.message : String(e)}`);
+        })
+      )
+    );
+  } finally {
+    await watching?.stop();
+  }
   if (failed) process.exit(1);
 }
 
@@ -864,7 +870,8 @@ async function serve(
   instance: Instance,
   tag: string,
   shared: ReturnType<typeof makeSlots> | undefined,
-  served: Promise<void>[]
+  served: Promise<void>[],
+  watching?: ReturnType<typeof makeWatchHost>
 ) {
   const lock = await createLoopLock(
     instance.checkout,
@@ -886,14 +893,19 @@ async function serve(
   const ended = Promise.withResolvers<void>();
   served.push(ended.promise);
   try {
-    await serveLocked(instance, tag, shared);
+    await serveLocked(instance, tag, shared, watching);
   } finally {
     await lock.release();
     ended.resolve();
   }
 }
 
-async function serveLocked(instance: Instance, tag: string, shared: ReturnType<typeof makeSlots> | undefined) {
+async function serveLocked(
+  instance: Instance,
+  tag: string,
+  shared: ReturnType<typeof makeSlots> | undefined,
+  watching?: ReturnType<typeof makeWatchHost>
+) {
   let scope = await readInstanceEnv(instance, makeHarnessChoice(values.provider), defaults, commandEnv);
   scope.env.AGENTGRAPH_DIR = await ensureInstanceGraph(instance, values.dir ?? scope.env.AGENTGRAPH_DIR);
   const opened = await openTracker(instance, scope);
@@ -927,15 +939,21 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
       undefined,
       halted
     ).catch((e: unknown) => (halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])));
-  const polling =
-    pool &&
-    !setup.waitForEdit &&
-    (async () => {
-      while (!halted.aborted) {
-        await sleep(current.every * 60_000, undefined, { signal: halted }).catch(() => {});
-        if (!why && !halted.aborted) await sync(true);
+  let lapping: Promise<void> | undefined;
+  let again = false;
+  const lap = () => {
+    again = true;
+    lapping ??= (async () => {
+      while (again && !halted.aborted) {
+        again = false;
+        if (!why) await sync(true);
       }
+      lapping = undefined;
     })();
+  };
+  let woken: AbortController | undefined;
+  let loaded: Graph | undefined;
+  let unserve: (() => unknown) | undefined;
   try {
     while (!stopping.signal.aborted) {
       const graph = scope.env.AGENTGRAPH_DIR!;
@@ -946,9 +964,23 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
         console.error(`${tag}compressing idle runs failed: ${e.message}`)
       );
       why ||= await loadServedGraph(connection, graph, i, scope).then(
-        () => '',
+        g => ((loaded = g), ''),
         (e: Error) => e.message
       );
+      if (pool && loaded && !unserve)
+        unserve = await watching?.serve({
+          name: basename(i.dir),
+          plugin: setup.plugin ?? '',
+          ...(setup.watch && { watch: setup.watch }),
+          data: i.data,
+          get every() {
+            return current.every;
+          },
+          ...(setup.dir !== undefined && { dir: setup.dir }),
+          readEvents: since => readTrackerEvents(setup, loaded!, scope.config, since),
+          lap,
+          sweep: () => woken?.abort(),
+        });
       if (why) console.error(tag + why);
       else {
         const decided: RunRecord[] = await sync();
@@ -966,13 +998,11 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
         }
       }
       if (values.once || stopping.signal.aborted) break;
-      const woken = new AbortController();
-      const signal = AbortSignal.any([stopping.signal, woken.signal]);
-      await Promise.any([
-        sleep(current.every * 60_000, undefined, { signal }),
-        ...(setup.waitForEdit ? [setup.waitForEdit(signal)] : []),
-      ]).catch(() => {});
-      woken.abort();
+      woken = new AbortController();
+      await sleep(current.every * 60_000, undefined, {
+        signal: AbortSignal.any([stopping.signal, woken.signal]),
+      }).catch(() => {});
+      woken = undefined;
       if (stopping.signal.aborted) break;
       const last = scope;
       try {
@@ -996,8 +1026,9 @@ async function serveLocked(instance: Instance, tag: string, shared: ReturnType<t
       }
     }
   } finally {
+    unserve?.();
     done.abort();
-    await polling;
+    await lapping;
     await pool?.stop();
   }
 }

@@ -29,6 +29,7 @@ import {
   type Issue,
 } from '../event.ts';
 import { makePlugin } from '../plugin.ts';
+import { pollEvery } from './poll.ts';
 import type { Proposal } from '../proposal.ts';
 import type { SandboxError } from '../sandbox.ts';
 import { type Checkout, TrackerError } from '../types.ts';
@@ -1267,6 +1268,7 @@ const setups = new Map<string, TrackerSetup>();
 
 export const github = makePlugin({
   name: 'github',
+  watch: async context => pollEvery(context, (i, since) => i.readEvents(since)).stop,
   env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_KEY_FILE'],
   tracker: (host): TrackerSetup => {
     const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;

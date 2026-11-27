@@ -97,14 +97,14 @@ it('loads the tracker example, which wraps a built-in by its package path, under
       '--eval',
       `
 import { readPlugins } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href)};
-const { trackers } = await readPlugins(${JSON.stringify(dir)}, {});
+const { trackers, watches } = await readPlugins(${JSON.stringify(dir)}, {}, { origin: 'host' });
 const { github } = await import('@jannik-stacks/agi/trackers');
-console.log(trackers['my-folder']({ dir: '/t' }).origin.origin, github.name);
+console.log(trackers['my-folder']({ dir: '/t' }).origin.origin, github.name, Object.keys(watches));
 `,
     ],
     { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } }
   );
-  expect(picked.trim()).toBe('/t/origin.git github');
+  expect(picked.trim()).toBe("/t/origin.git github [ 'my-folder' ]");
 });
 
 const readExternalPlugin = (dir: string) =>

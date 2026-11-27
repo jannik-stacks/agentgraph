@@ -1,4 +1,5 @@
 import { Cache, Duration, Effect, Option, Semaphore, Stream } from 'effect';
+import { readInbox, writeInboxAcks } from './inbox.ts';
 import { Tracker, findBranchPull, isAgentBranch } from '../tracker.ts';
 import type { Event, Issue } from '../event.ts';
 import { type Graph } from '../folder.ts';
@@ -149,23 +150,24 @@ export const scanIssuesAndRunningRuns = (
     return changed;
   });
 
-export const scanTrackerEvents = (
+export const scanInbox = (
   graph: Graph,
-  cursor: string,
+  data: string,
   fork: Parameters<typeof syncIssue>[5],
-  gates: NonNullable<Parameters<typeof scanIssuesAndRunningRuns>[4]>,
-  due: Map<number, string>
+  gates: NonNullable<Parameters<typeof scanIssuesAndRunningRuns>[4]>
 ) =>
   Effect.gen(function* () {
-    const tracker = yield* Tracker;
-    const events = yield* Stream.runCollect(tracker.since(cursor, findTriggerColumns(graph)));
+    const { pending } = readInbox(data);
+    const events = pending.map(p => p.event).toSorted((a, b) => a.at.localeCompare(b.at));
+    if (!events.length) return;
     const trusted = events.filter(m => m.trusted);
+    const issues = new Set(trusted.map(m => m.issue));
+    const owners = new Map<number, number[]>();
+    const done = new Set<number>();
     yield* Effect.gen(function* () {
-      const lower = [cursor, ...due.values()].toSorted()[0]!;
-      const latest =
-        lower === cursor ? Effect.succeed(events) : Stream.runCollect(tracker.since(lower, findTriggerColumns(graph)));
-      const scan = yield* Effect.cached(readIssueScan(graph, issueDebounceMs, fork, { cursor: lower, latest }));
-      const issues = new Set([...trusted.map(m => m.issue), ...due.keys()]);
+      const scan = yield* Effect.cached(
+        readIssueScan(graph, issueDebounceMs, fork, { cursor: events[0]!.at, latest: Effect.succeed(events) })
+      );
       if (trusted.length) {
         const { all, listed, fetched, read } = yield* scan;
         yield* Effect.forEach(
@@ -174,9 +176,10 @@ export const scanTrackerEvents = (
           { concurrency: graph.limits.parallel }
         );
         for (const r of all) {
-          const w = graph.workflows[r.workflow];
-          const pull = findBranchPull(fetched, formatRunBranch(w, r, fetched))?.number;
-          if (pull !== undefined && issues.has(pull)) issues.add(r.issue);
+          const pull = findBranchPull(fetched, formatRunBranch(graph.workflows[r.workflow], r, fetched))?.number;
+          if (pull === undefined || !issues.has(pull)) continue;
+          owners.set(pull, [...(owners.get(pull) ?? []), r.issue]);
+          issues.add(r.issue);
         }
       }
       yield* Effect.forEach(
@@ -190,16 +193,14 @@ export const scanTrackerEvents = (
                 return deferred.has(n);
               })
             )
-            .pipe(
-              Effect.tap(result =>
-                Effect.sync(() => {
-                  if (Option.isSome(result) && !result.value) due.delete(n);
-                  else due.set(n, due.get(n) ?? cursor);
-                })
-              )
-            ),
+            .pipe(Effect.tap(result => Effect.sync(() => Option.isSome(result) && !result.value && done.add(n)))),
         { concurrency: graph.limits.parallel }
       );
     }).pipe(Effect.catchTag('TrackerError', e => Effect.logError(e)));
-    return pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
+    yield* writeInboxAcks(
+      data,
+      pending
+        .filter(({ event: m }) => !m.trusted || [m.issue, ...(owners.get(m.issue) ?? [])].every(n => done.has(n)))
+        .map(p => p.key)
+    );
   });

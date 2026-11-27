@@ -2,9 +2,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { findBranchPull, Tracker } from '../src/tracker.ts';
-import { folderTracker, waitForTrackerEdit, writeIssueFile } from '../src/plugins/folder.ts';
+import { folder, folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
 import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
 import { waitForLock } from '../src/owner.ts';
@@ -14,15 +14,6 @@ const readOpenNumbers = (dir: string) =>
   Effect.runPromise(
     Effect.flatMap(Tracker, tracker => tracker.issues({ state: 'open' })).pipe(Effect.provide(folderTracker(dir)))
   ).then(issues => issues.map(issue => issue.number));
-
-const settle = (wait: Promise<void>) =>
-  Promise.race([
-    wait.then(
-      () => 'woke',
-      () => 'aborted'
-    ),
-    sleep(1000).then(() => 'asleep'),
-  ]);
 
 describe('folder tracker', () => {
   it('ignores a numbered folder without issue.md even when its pull.json cannot be read', async () => {
@@ -112,30 +103,33 @@ describe('branch pulls', () => {
   });
 });
 
-describe('waitForTrackerEdit', () => {
+describe('folder watch', () => {
   it('sleeps through lock files and wakes on an issue edit after them', async () => {
     const dir = tmp('tracker-watch');
-    const stop = new AbortController();
-    const wait = waitForTrackerEdit(dir, stop.signal);
-    await sleep(200);
-    const release = await waitForLock('.tracker', dir);
-    await release();
-    const afterLocks = await settle(wait);
-    writeFileSync(join(dir, 'edit.md'), 'changed');
-    const afterEdit = await settle(wait);
-    stop.abort();
-    expect([afterLocks, afterEdit]).toEqual(['asleep', 'woke']);
-  });
-
-  it('ends on abort while only lock files change', async () => {
-    const dir = tmp('tracker-watch-abort');
-    const stop = new AbortController();
-    const wait = waitForTrackerEdit(dir, stop.signal);
-    await sleep(200);
-    const release = await waitForLock('.tracker', dir);
-    await release();
-    await sleep(300);
-    stop.abort();
-    expect(await settle(wait)).toBe('aborted');
+    const sweeps: unknown[] = [];
+    const stop = await folder.watch!({
+      readInstances: () => [
+        {
+          name: 'a',
+          every: 5,
+          dir,
+          files: { read: async () => undefined, write: async () => {} },
+          readEvents: async () => [],
+        },
+      ],
+      deliver: async delivery => (sweeps.push(delivery), { added: 0, dropped: 0 }),
+    });
+    try {
+      await sleep(200);
+      const release = await waitForLock('.tracker', dir);
+      await release();
+      await sleep(300);
+      const afterLocks = sweeps.length;
+      writeFileSync(join(dir, 'edit.md'), 'changed');
+      await vi.waitFor(() => expect(sweeps.length).toBeGreaterThan(0));
+      expect([afterLocks, sweeps[0]]).toEqual([0, { instance: 'a', events: [], sweep: true }]);
+    } finally {
+      await stop();
+    }
   });
 });

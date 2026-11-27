@@ -1,5 +1,5 @@
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../read.ts';
-import { makePlugin } from '../plugin.ts';
+import { makePlugin, type WatchMember } from '../plugin.ts';
 import {
   ensureBase,
   findBranchIssue,
@@ -13,8 +13,8 @@ import {
 } from '../instance.ts';
 import type { Instance } from '../settings.ts';
 import { formatInstanceFlags } from '../status.ts';
-import { existsSync } from 'node:fs';
-import { appendFile, mkdir, readFile, rename, rm, stat, watch, writeFile } from 'node:fs/promises';
+import { existsSync, type FSWatcher, watch as watchFolder } from 'node:fs';
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -77,9 +77,31 @@ export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A>
 };
 
 /** @internal */
-export const waitForTrackerEdit = async (dir: string, signal: AbortSignal) => {
-  for await (const { filename } of watch(dir, { signal, recursive: true }))
-    if (filename !== basename(dir) && !filename?.startsWith('.tracker.lock')) return;
+const watchTrackerEdits: WatchMember = async context => {
+  const watchers = new Map<string, FSWatcher>();
+  const update = () => {
+    const live = new Map(context.readInstances().flatMap(i => (i.dir ? [[i.name, i.dir] as const] : [])));
+    for (const [name, watcher] of watchers)
+      if (!live.has(name)) {
+        watcher.close();
+        watchers.delete(name);
+      }
+    for (const [name, dir] of live)
+      if (!watchers.has(name))
+        watchers.set(
+          name,
+          watchFolder(dir, { recursive: true }, (_, file) => {
+            if (file !== basename(dir) && !file?.startsWith('.tracker.lock'))
+              void context.deliver({ instance: name, events: [], sweep: true });
+          })
+        );
+  };
+  update();
+  const timer = setInterval(update, 1000);
+  return async () => {
+    clearInterval(timer);
+    for (const watcher of watchers.values()) watcher.close();
+  };
 };
 
 type IssueFrontmatter = Pick<Issue, 'title' | 'author' | 'labels'> &
@@ -665,6 +687,7 @@ const sendPack = async (i: Instance, list: string) => {
 
 export const folder = makePlugin({
   name: 'folder',
+  watch: watchTrackerEdits,
   tracker: ({ dir }): TrackerSetup => {
     if (!dir) throw new Error('the folder tracker needs a folder: --tracker <dir>');
     const at = <I extends Instance>(i: I): I => ({ ...i, tracker: dir });
@@ -673,7 +696,6 @@ export const folder = makePlugin({
       layer: trust => folderTracker(dir, undefined, trust),
       writeAs: (as, trust) => folderTracker(dir, as, trust),
       origin: { origin: mirror, mirror },
-      waitForEdit: signal => waitForTrackerEdit(dir, signal),
       ensureBase: i => ensureBase(at(i)),
       readPull: async (data, issue) => {
         const pull = await findPull(folderTracker(dir), data, issue);

@@ -16,7 +16,7 @@ import {
   readHarnessSettings,
 } from './harnesses.ts';
 import { parseGraphSettings, type Graph } from './folder.ts';
-import { readPlugins, type RunnerHost, type TrackerHost } from './plugin.ts';
+import { readPlugins, type RunnerHost, type TrackerHost, type WatchMember } from './plugin.ts';
 import { readOrUndefined } from './read.ts';
 import { plugins as builtins } from './plugins/index.ts';
 
@@ -218,22 +218,27 @@ export const whyRunnerRefuses = (
 export const pickTracker = async (
   name: string,
   graph?: PluginGraph
-): Promise<{ tracker: (host: TrackerHost) => TrackerSetup; dir?: string } | { problem: string }> => {
+): Promise<
+  | { plugin: string; tracker: (host: TrackerHost) => TrackerSetup; watch?: WatchMember; dir?: string }
+  | { problem: string }
+> => {
   if (!name) return { problem: 'name a tracker with AGENTGRAPH_TRACKER or set the App env' };
   const registry = await readHostPlugins(graph);
   const trackers = registry.trackers as Record<string, (host: TrackerHost) => TrackerSetup>;
   const problem = Object.hasOwn(registry.origins, name) && whyUnpicked('tracker', name, trackers, registry);
   if (problem) return { problem };
-  if (Object.hasOwn(trackers, name)) return { tracker: trackers[name]! };
+  const watch = (plugin: string) =>
+    Object.hasOwn(registry.watches, plugin) ? { watch: registry.watches[plugin]! } : {};
+  if (Object.hasOwn(trackers, name)) return { plugin: name, tracker: trackers[name]!, ...watch(name) };
   const dir = resolve(name);
   if (!existsSync(dir))
     return { problem: `no tracker plugin ${name} and no folder ${dir}; trackers: ${Object.keys(trackers).join(', ')}` };
-  return { tracker: trackers.folder!, dir };
+  return { plugin: 'folder', tracker: trackers.folder!, ...watch('folder'), dir };
 };
 
 export const makeTrackerSetup = async (
   s: Pick<Settings, 'repo' | 'studio' | 'trackerEnv' | 'graph' | 'tracker' | 'trackerDir'>
-) => {
+): Promise<TrackerSetup & { plugin?: string; watch?: WatchMember; dir?: string }> => {
   const picked = await pickTracker(s.tracker, findHostGraph(s));
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = picked.dir ?? s.trackerDir;
@@ -242,7 +247,7 @@ export const makeTrackerSetup = async (
     throw new Error(
       `tracker ${s.tracker} keeps its issues outside ${s.trackerDir}; an instance tracker wraps the folder it is given`
     );
-  return setup;
+  return { ...setup, plugin: picked.plugin, ...(picked.watch && { watch: picked.watch }), ...(dir && { dir }) };
 };
 
 const findLocalModelHosts = (url: string) =>
