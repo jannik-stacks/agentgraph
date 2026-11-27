@@ -149,7 +149,7 @@ Resumed sessions count only new usage and cost. The engine saves cumulative harn
 
 ## The check record
 
-`checks.jsonl` records version, result, findings, `value` or `share`, `empty` and n/a flags, cost, and optional exit, resource use and output log. `later` marks `check --runs` results. Versions hash the check, judge, harness, model and graph scripts. Session and check costs stay separate; run spend includes both. <!-- code: src/run/events.ts#readRunSpend src/trace.ts#getRunSpend --> See [result selection](checks.md#the-results-tab). <!-- code: src/types.ts#CheckEntry src/store.ts#fileStore --> <!-- code: src/folder.ts#loadGraph src/trace.ts#findLatestChecks -->
+`checks.jsonl` records version, result, findings, `value` or `share`, `empty` and n/a flags, cost, and optional exit, resource use and output log. `later` marks `check --runs` results. Versions hash the check, judge, harness, model and graph scripts. Session and check costs stay separate; run spend includes both. <!-- code: src/run/events.ts#readRunSpend --> See [result selection](checks.md#the-results-tab). <!-- code: src/types.ts#CheckEntry src/store.ts#fileStore --> <!-- code: src/folder.ts#loadGraph src/trace.ts#findLatestChecks -->
 
 ## Run links
 

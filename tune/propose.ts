@@ -23,6 +23,7 @@ import {
 } from '../bench/runs.ts';
 import { parseJsonl, readFileOrEmpty } from '../bin/resume.ts';
 import { transcript } from '../src/context.ts';
+import { getRunSpend } from '../src/trace.ts';
 import { readConfiguredGraph } from '../src/harnesses.ts';
 import { readInstanceEnv } from '../src/main.ts';
 import type { Graph } from '../src/folder.ts';
@@ -135,7 +136,8 @@ const readTraces = (row: Pick<BenchRow, 'data' | 'run'>, run: Run | null) => {
   if (!run) return () => '';
   const lines = readTraceSync(row.data, row.run);
   const checks = readChecksSync(row.data, row.run);
-  return (budget: number) => transcript(run.issue ?? 1, [{ run, lines, checks }], budget);
+  const spend = getRunSpend([...lines, ...checks]);
+  return (budget: number) => transcript(run.issue ?? 1, [{ run, lines, checks, spend }], budget);
 };
 
 export const readVariantRows = (tune: string, variant: string) =>

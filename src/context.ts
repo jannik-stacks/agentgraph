@@ -1,4 +1,4 @@
-import { formatSpend, getRunSpend } from './trace.ts';
+import { formatSpend } from './trace.ts';
 import { makeStudioRunUrl, type Event, type Issue, type IssueStatus } from './event.ts';
 import { formatFailedTryFeedback, formatParagraphs } from './workflow.ts';
 import { isCommand, unmarkedNote } from './verbs.ts';
@@ -184,7 +184,7 @@ export const formatStatusHeader = (
   runs: Run[],
   pulled: boolean,
   steps: (run: Run) => string[],
-  spend: (run: Run) => ReturnType<typeof getRunSpend>,
+  spend: (run: Run) => Parameters<typeof formatSpend>[0],
   links: { pull?: string; studio?: string } = {}
 ) => {
   const status = findIssueStatus(runs, pulled);
@@ -298,11 +298,11 @@ const shorten = (entries: string[], max = 8000) => {
 
 export function transcript(
   issue: number,
-  runs: { run: Run; lines: Trace[]; checks: CheckEntry[] }[],
+  runs: { run: Run; lines: Trace[]; checks: CheckEntry[]; spend: Parameters<typeof formatSpend>[0] }[],
   budget = 60_000
 ): string {
   const agents = new Map<string, string>();
-  const rendered = runs.map(({ run, lines, checks }) => {
+  const rendered = runs.map(({ run, lines, checks, spend }) => {
     const sections = [{ head: '', entries: [] as string[] }];
     lines.forEach((t, n) => {
       if ('prompt' in t) {
@@ -315,7 +315,7 @@ export function transcript(
       if (line) sections.at(-1)!.entries.push(`${n + 1} ${line}`);
     });
     if (checks.length > 0) sections.push({ head: '### Checks', entries: checks.map(checked) });
-    const head = `## Run ${run.id} (${run.workflow}, ${run.status}, ${formatSpend(getRunSpend([...lines, ...checks]))})`;
+    const head = `## Run ${run.id} (${run.workflow}, ${run.status}, ${formatSpend(spend)})`;
     const ends = sections.flatMap(s => s.entries.filter(e => /^\d+ (session|outcome)/.test(e)));
     return {
       full: [head, ...sections.flatMap(s => [s.head, shorten(s.entries).join('\n')].filter(Boolean))].join('\n\n'),
