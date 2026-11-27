@@ -506,16 +506,14 @@ export const githubTracker = (
       Effect.map(missing(gh<{ object: { sha: string } }>('GET', `${repo}/git/ref/${ref}`)), r => r?.object.sha);
 
     const all = <T>(path: string, more: (page: T[]) => boolean = () => true) =>
-      Effect.gen(function* () {
-        const items: T[] = [];
-        let url: string | undefined = path;
-        while (url) {
-          const page: { data: T[]; next?: string } = yield* authed(token, 'read', t => request<T[]>('GET', url!, t));
-          items.push(...page.data);
-          url = more(page.data) ? page.next : undefined;
-        }
-        return items;
-      });
+      Stream.runCollect(
+        Stream.paginate(path, url =>
+          Effect.map(
+            authed(token, 'read', t => request<T[]>('GET', url, t)),
+            page => [page.data, Option.fromNullishOr(more(page.data) ? page.next : undefined)] as const
+          )
+        )
+      );
 
     const toIssue = (i: RestIssue, self: string, trusted: boolean, pull?: RestPull, parent?: number): Issue => {
       const own = pull?.head.repo?.full_name === app.repo;
