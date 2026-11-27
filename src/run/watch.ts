@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
+import type { Event } from '../event.ts';
 import type { Graph } from '../folder.ts';
 import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
 import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
@@ -8,10 +9,18 @@ type Watch = (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<
 
 export type ServedInstance = Omit<WatchInstance, 'files' | 'on'> & {
   watches: Record<string, Watch>;
-  graph: Pick<Graph, 'workflows'>;
+  tracker: string;
+  graph: Pick<Graph, 'workflows'> & { registry: Pick<Graph['registry'], 'triggers'> };
   data: string;
   lap: () => void;
   sweep: () => void;
+};
+
+const whyRefused = (i: ServedInstance, plugin: string, m: Event) => {
+  if (m.kind !== 'trigger')
+    return plugin === i.tracker ? undefined : `a ${m.kind} event comes only from the tracker ${i.tracker}`;
+  const key = m.trigger?.key ?? '';
+  return i.graph.registry.triggers[key]?.plugin === plugin ? undefined : `it does not claim the on key ${key}`;
 };
 
 export const makeWatchHost = () => {
@@ -33,7 +42,9 @@ export const makeWatchHost = () => {
     async ({ instance, events, sweep }) => {
       const i = served.get(instance);
       if (!i || !Object.hasOwn(i.watches, plugin)) return { why: `plugin ${plugin} does not serve ${instance}` };
-      const stamped = events.map(m => (m.trigger ? { ...m, trusted: true, trigger: { ...m.trigger, plugin } } : m));
+      const why = events.map(m => whyRefused(i, plugin, m)).find(Boolean);
+      if (why) return { why: `plugin ${plugin}: ${why}` };
+      const stamped = events.map(m => ({ ...m, plugin, ...(m.trigger && { trusted: true }) }));
       const { pending, ...result } = await Effect.runPromise(appendInboxEvents(i.data, stamped));
       if (sweep) i.sweep();
       if (pending) lap(i);
@@ -43,7 +54,7 @@ export const makeWatchHost = () => {
     readInstances: async () =>
       [...served.values()]
         .filter(i => Object.hasOwn(i.watches, plugin))
-        .map(({ watches: _, graph, lap: _l, sweep: _s, data, ...i }) => ({
+        .map(({ watches: _, tracker: _t, graph, lap: _l, sweep: _s, data, ...i }) => ({
           ...i,
           on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
           files: makePluginFiles(data, plugin),

@@ -84,7 +84,8 @@ export const findTriggerCalls = (graph: Triggers, w: Pick<Workflow, 'on' | 'name
   Object.entries(w.on).flatMap(([key, settings]) => {
     const trigger = graph.registry.triggers[key];
     try {
-      const named = m.trigger && isDeepStrictEqual(m.trigger, { plugin: trigger?.plugin, workflow: w.name, key });
+      const named =
+        m.trigger && m.plugin === trigger?.plugin && isDeepStrictEqual(m.trigger, { workflow: w.name, key });
       const call = named ? { verb: 'start', input: {} } : m.trigger ? undefined : trigger?.match?.(m, settings);
       return trigger && call
         ? [

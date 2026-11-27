@@ -31,6 +31,7 @@ const makePluginFiles = async (data: string) => {
     every: 5,
     data,
     graph,
+    tracker: 'p',
     readEvents: async () => [],
     lap: () => {},
     sweep: () => {},
@@ -176,6 +177,7 @@ const makeServed = (plugin: string, name: string, watch?: WatchMember) => ({
   every: 5,
   data: tmp(),
   graph,
+  tracker: plugin,
   readEvents: async () => [],
   lap: () => {},
   sweep: () => {},
@@ -209,6 +211,54 @@ describe('watch', () => {
     await watching.stop();
   });
 
+  it('stamps each delivered event with its plugin and refuses events the plugin may not send', async () => {
+    const contexts: Record<string, WatchContext> = {};
+    const keep: (name: string) => WatchMember = name => async c => ((contexts[name] = c), async () => {});
+    const served = {
+      ...makeServed('github', 'a', keep('github')),
+      watches: {},
+      graph: { workflows: {}, registry: { triggers: { schedule: { plugin: 'schedule' } } as never } },
+    };
+    served.watches = Object.fromEntries(
+      ['github', 'schedule'].map(name => [
+        name,
+        (more: WatchHostContext) => keep(name)({ ...makeTestContext(), ...more }),
+      ])
+    );
+    const watching = makeWatchHost();
+    await watching.serve(served);
+    const at = new Date().toISOString();
+    const trigger = (key: string) =>
+      makeTestEvent({
+        id: key,
+        issue: 7,
+        kind: 'trigger',
+        actor: 'clock',
+        trusted: false,
+        at,
+        trigger: { workflow: 'w', key },
+      });
+    expect([
+      await contexts.schedule!.deliver({ instance: 'a', events: [commit(at, 1)] }),
+      await contexts.schedule!.deliver({ instance: 'a', events: [trigger('stars')] }),
+      await contexts.github!.deliver({ instance: 'a', events: [trigger('schedule')] }),
+      await contexts.schedule!.deliver({ instance: 'a', events: [trigger('schedule')] }),
+      await contexts.github!.deliver({ instance: 'a', events: [commit(at, 2)] }),
+      readInbox(served.data).pending.map(p => [p.event.id, p.event.plugin, p.event.trusted]),
+    ]).toEqual([
+      { why: 'plugin schedule: a commit event comes only from the tracker github' },
+      { why: 'plugin schedule: it does not claim the on key stars' },
+      { why: 'plugin github: it does not claim the on key schedule' },
+      { added: 1, dropped: 0 },
+      { added: 1, dropped: 0 },
+      [
+        ['schedule', 'schedule', true],
+        ['c2', 'github', true],
+      ],
+    ]);
+    await watching.stop();
+  });
+
   it('reads stale pending rows again with a fresh verdict and replays young ones when an instance is served', async () => {
     const data = tmp();
     const old = commit('2026-10-16T00:00:00.000Z', 1);
@@ -222,6 +272,7 @@ describe('watch', () => {
       repo: 'o/r',
       watches: {},
       graph,
+      tracker: 'github',
       every: 5,
       data,
       readEvents: async (at: string) => (since.push(at), [{ ...old, trusted: false }]),
