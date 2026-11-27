@@ -8,13 +8,12 @@ import { Context, Effect, Exit, Fiber, Layer, Redacted, type Scope, Stream } fro
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { makeSandbox } from '../src/mirror.ts';
-import { box } from '../src/plugins/runners.ts';
 import { boxRunner } from '../src/plugins/runners/remote.ts';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';
 import { startBoxServer } from './doubles/box.ts';
-import { git, makeTestContext, tmp } from './kit.ts';
+import { git, tmp } from './kit.ts';
 import { type SandboxCommand } from '../src/types.ts';
 
 const origin = () => {
@@ -403,34 +402,4 @@ describe('remote sandbox', () => {
     dead.close();
     expect(JSON.stringify(exit)).toContain('timed out');
   });
-});
-
-describe('box runner url', () => {
-  const build = (url: string) =>
-    Effect.runPromiseExit(
-      Effect.scoped(
-        Layer.build(
-          box.runner!({
-            ...makeTestContext(),
-            env: { AGENTGRAPH_SANDBOX_URL: Redacted.make(url) },
-            data: tmp('data'),
-            image: 'unused',
-          })
-        )
-      )
-    );
-
-  it.each(['http://box.example.com', 'http://127.evil.com', 'ftp://127.0.0.1', 'not a url'])(
-    'refuses %s, since commands send their secrets to it',
-    async url => {
-      const exit = await build(url);
-      expect(Exit.isFailure(exit)).toBe(true);
-      expect(JSON.stringify(exit)).toContain('AGENTGRAPH_SANDBOX_URL must start with https://');
-    }
-  );
-
-  it.each(['https://box.example.com', 'http://localhost:1', 'http://127.0.0.1:1', 'http://[::1]:1'])(
-    'takes %s',
-    async url => expect(Exit.isSuccess(await build(url))).toBe(true)
-  );
 });

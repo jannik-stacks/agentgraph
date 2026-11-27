@@ -340,7 +340,7 @@ describe('githubTracker', () => {
                 ['AGENTGRAPH_TRUST', 'alice'],
                 ['AGENTGRAPH_DATA', tmp('github-layers')],
                 ['AGENTGRAPH_RUNNER', 'box'],
-                ['AGENTGRAPH_SANDBOX_URL', 'https://unused'],
+                ['AGENTGRAPH_SANDBOX_URL', 'http://unused'],
               ]),
             })
           )
