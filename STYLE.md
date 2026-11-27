@@ -134,6 +134,7 @@ that level first.
     | 34                | `test-guards`                           | assertions in loops and branches, tests of code still there a change drops without a reason, and assertions that pass whatever the code does |
     | 35                | oxlint `import/no-cycle` and import bans | an import cycle or an import that goes up a layer                                                          |
     | 55                | `bin/diagrams.mjs` (warn)               | a misaligned diagram                                                                                        |
+    | 60, 61            | `bin/ratchets.mjs`                      | a count over its number in `bin/ratchets.json`, or under it until `--write` lowers the number                |
     | 57                | `bin/commit-msg.mjs`                    | a commit message that is not one conventional subject with a short body                                     |
     | 58                | `hygiene`                               | a home folder, a private email or a denied word in what the bot publishes                                   |
     | all code          | `lint`, `types`, oxfmt, tsc             | lint errors on added lines, unformatted files and type errors                                               |
@@ -186,3 +187,12 @@ one without that check.
     patches) uses the sha recorded when the work settled, never a merge-base or tip recomputed against a
     live branch. An engine ref update names the old sha it expects: `update-ref <ref> <new> <old>`,
     `--force-with-lease=<ref>:<sha>`.
+
+## Checked limits
+
+Each rule here names the check that enforces it. A `bin/ratchets.mjs` count fails above its number in
+`bin/ratchets.json` and below it until `node bin/ratchets.mjs --write` lowers the number, so the limit follows the tree down.
+
+60. Tracker words (GitHub, pull request, Octokit) belong in tracker plugins; their count in the engine, `src/`
+    outside `src/plugins/`, only goes down (`tracker-words`).
+61. The engine does not grow: its line count stays at or under the committed number (`engine-lines`).
