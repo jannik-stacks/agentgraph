@@ -4,9 +4,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { readLocalHttp } from './doubles/http.ts';
 import { afterEach, expect, it, vi } from 'vitest';
+import { loadShippedGraph } from './fixtures.ts';
 import { rmSync } from 'node:fs';
 import { Effect } from 'effect';
-import { loadGraph } from '../src/folder.ts';
+
 import { tmp, write } from './kit.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { startTools } from '../src/tools.ts';
@@ -39,7 +40,9 @@ const startRegistered = async (
     'plugins/tools.ts': `import { makePlugin, tool } from '${new URL('../src/plugin.ts', import.meta.url).href}'; import { Schema } from '${import.meta.resolve('effect')}'; export default makePlugin({ name: 'fixture', tools: { ${records} } });`,
   });
   const graph = await Effect.runPromise(
-    loadGraph(dir, [{ name: 'fixture', package: 'fixture', classify: name => (name === 'read' ? 'read' : undefined) }])
+    loadShippedGraph(dir, [
+      { name: 'fixture', package: 'fixture', classify: name => (name === 'read' ? 'read' : undefined) },
+    ])
   );
   const selected = Object.fromEntries(
     Object.keys(graph.registry.tools)

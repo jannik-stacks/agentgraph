@@ -5,8 +5,8 @@ import { ConfigProvider, Effect, Result } from 'effect';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { readConfiguredGraph } from '../src/harnesses.ts';
-import { loadGraph } from '../src/folder.ts';
-import { harnesses } from './fixtures.ts';
+
+import { harnesses, loadShippedGraph } from './fixtures.ts';
 
 const graphDir = (files: Record<string, string>) => {
   const dir = mkdtempSync(join(tmpdir(), 'agentgraph-graph-'));
@@ -45,7 +45,7 @@ const fromFixture = (name: string) => {
 };
 
 const problems = async (dir: string) => {
-  const result = await Effect.runPromise(Effect.result(loadGraph(dir, harnesses)));
+  const result = await Effect.runPromise(Effect.result(loadShippedGraph(dir, harnesses)));
   if (Result.isSuccess(result)) throw new Error('expected problems');
   return result.failure.message.split('\n');
 };
@@ -53,7 +53,7 @@ const problems = async (dir: string) => {
 describe('graph directory errors', () => {
   it('reports unreadable graph sections instead of dropping them', async () => {
     const dir = graphDir({ 'settings.yaml': '{}', agents: 'unreadable directory' });
-    const result = await Effect.runPromise(Effect.result(loadGraph(dir, harnesses)));
+    const result = await Effect.runPromise(Effect.result(loadShippedGraph(dir, harnesses)));
     expect(Result.isFailure(result) && result.failure.problems).toEqual(
       expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('ENOTDIR') })])
     );
@@ -69,13 +69,13 @@ describe('loadGraph', () => {
   });
 
   it('still allows an existing empty graph folder', async () => {
-    const graph = await Effect.runPromise(loadGraph(graphDir({}), harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(graphDir({}), harnesses));
     expect(graph.workflows).toEqual({});
   });
 
   it.each(['agentgraph', 'clarinet', 'kit', 'graph', 'loop'])('loads a graph around the %s fixture', async name => {
     const { dir, names } = fromFixture(name);
-    const graph = await Effect.runPromise(loadGraph(dir, harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(dir, harnesses));
     expect(Object.keys(graph.agents).sort()).toEqual([...names.agents].sort());
     expect(Object.keys(graph.skills).sort()).toEqual([...names.skills].sort());
     expect(Object.keys(graph.checks).sort()).toEqual(Object.keys(names.checks).sort());
@@ -84,7 +84,7 @@ describe('loadGraph', () => {
 
   it('fills the defaults and keeps each file as a doc', async () => {
     const { dir } = fromFixture('kit');
-    const graph = await Effect.runPromise(loadGraph(dir, harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(dir, harnesses));
     expect(graph.repo).toBe('');
     expect(graph.limits).toEqual({ minutes: 20, usdPerRun: 10, parallel: 2, sessions: 2 });
     expect(graph.agents.implementor).toEqual({
@@ -101,12 +101,12 @@ describe('loadGraph', () => {
     expect(graph.checks.safety).toMatchObject({ mode: 'stop', run: 'make safety', body: '' });
     expect(graph.workflows.issue!.path).toBe('workflows/issue.md');
     expect(graph.sha).toMatch(/^[0-9a-f]{64}$/);
-    expect((await Effect.runPromise(loadGraph(dir, harnesses))).sha).toBe(graph.sha);
+    expect((await Effect.runPromise(loadShippedGraph(dir, harnesses))).sha).toBe(graph.sha);
   });
 
   it('loads graph resource limits and a step override', async () => {
     const graph = await Effect.runPromise(
-      loadGraph(
+      loadShippedGraph(
         graphDir({
           'settings.yaml': 'limits: { memory: 6g, cpus: 2 }',
           'workflows/w.md': "---\non: issues\nsteps:\n  x: { run: 'true', limits: { memory: 8g } }\n---\n",
@@ -122,7 +122,7 @@ describe('loadGraph', () => {
     'accepts Docker memory size %s',
     async memory => {
       const graph = await Effect.runPromise(
-        loadGraph(
+        loadShippedGraph(
           graphDir({
             'settings.yaml': `limits: { memory: '${memory}', cpus: 64 }`,
           }),
@@ -189,7 +189,7 @@ describe('loadGraph', () => {
 
   it('reads limits.max with the keys labels may raise', async () => {
     const graph = await Effect.runPromise(
-      loadGraph(graphDir({ 'settings.yaml': 'limits: { max: { usd-per-run: 60, minutes: 180 } }\n' }), harnesses)
+      loadShippedGraph(graphDir({ 'settings.yaml': 'limits: { max: { usd-per-run: 60, minutes: 180 } }\n' }), harnesses)
     );
     expect(graph.limits.max).toEqual({ usdPerRun: 60, minutes: 180 });
   });
@@ -244,15 +244,15 @@ describe('loadGraph', () => {
       'agents/a.md': '---\nmodel: smart\n---\n',
       'workflows/w.md': '---\non: issues\nsteps:\n  x: { agent: a }\n---\n',
     });
-    const first = await Effect.runPromise(loadGraph(dir, harnesses));
+    const first = await Effect.runPromise(loadShippedGraph(dir, harnesses));
     expect(first.agents.a!.harness).toBe('opencode');
-    const second = await Effect.runPromise(loadGraph(dir, harnesses.toReversed()));
+    const second = await Effect.runPromise(loadShippedGraph(dir, harnesses.toReversed()));
     expect(second.agents.a!.harness).toBe('codex');
     const named = graphDir({
       'agents/a.md': '---\nharness: claude\n---\n',
       'workflows/w.md': '---\non: issues\nsteps:\n  x: { agent: a }\n---\n',
     });
-    expect((await Effect.runPromise(loadGraph(named, harnesses, 'pi'))).agents.a!.harness).toBe('pi');
+    expect((await Effect.runPromise(loadShippedGraph(named, harnesses, 'pi'))).agents.a!.harness).toBe('pi');
   });
 
   it('lets the harness validate its own file-reading tools', async () => {
@@ -263,7 +263,7 @@ describe('loadGraph', () => {
     const harness = harnesses.find(h => h.name === 'opencode')!;
     const error = await Effect.runPromise(
       Effect.flip(
-        loadGraph(dir, [
+        loadShippedGraph(dir, [
           {
             ...harness,
             check: agent => (agent.reads && !agent.tools.includes('read') ? ['traces need a file reader'] : []),
@@ -299,7 +299,7 @@ describe('loadGraph', () => {
       'checks/gate.md': '---\nmode: block\nrun: "true"\n---\n',
       'workflows/w.md': '---\non: issues\nsteps:\n  x: { agent: a, checks: [gate] }\nchecks: [lines]\n---\n',
     };
-    const graph = await Effect.runPromise(loadGraph(graphDir(files), harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(graphDir(files), harnesses));
     expect(graph.workflows.w!.checks).toEqual(['lines']);
     expect(graph.checks.lines!.returns).toEqual({
       type: 'object',
@@ -386,14 +386,14 @@ describe('loadGraph', () => {
     expect(set.status).toBe(false);
     expect(set.milestone).toBe('v1');
     expect(set.trust).toEqual(['ana', 'bob']);
-    const unset = await Effect.runPromise(loadGraph(graphDir({ 'settings.yaml': '{}' }), harnesses));
+    const unset = await Effect.runPromise(loadShippedGraph(graphDir({ 'settings.yaml': '{}' }), harnesses));
     expect([unset.milestone, unset.trust]).toEqual([undefined, undefined]);
   });
 
   it('reads who may use each command, and refuses a command workflow or an entry no verb or comment workflow has', async () => {
     const { dir } = fromFixture('kit');
     writeFileSync(join(dir, 'settings.yaml'), 'commands: { restart: [ana], stop: false, plan: true }\n');
-    const graph = await Effect.runPromise(loadGraph(dir, harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(dir, harnesses));
     expect(graph.commands).toEqual({ restart: ['ana'], stop: false, plan: true });
     writeFileSync(join(dir, 'settings.yaml'), 'commands: { merge: true }\n');
     cpSync(join(dir, 'workflows/plan.md'), join(dir, 'workflows/restart.md'));
@@ -421,7 +421,7 @@ describe('loadGraph', () => {
 
   it('reads the image and network every command of a run gets, and refuses an image that reads as a flag', async () => {
     const graph = await Effect.runPromise(
-      loadGraph(
+      loadShippedGraph(
         graphDir({ 'settings.yaml': 'image: acme-rust:1\nnetwork: models\ntoolchain: cargo install cargo-nextest\n' }),
         harnesses
       )

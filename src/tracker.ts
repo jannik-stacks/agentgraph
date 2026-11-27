@@ -82,7 +82,6 @@ export type TrackerSetup = {
   origin: { origin: string; mirror?: string; token?: Effect.Effect<string, TrackerError> };
   debounce?: boolean;
   writeAs?: (as: string | undefined, trust?: readonly string[]) => Layer.Layer<Tracker>;
-  waitForEdit?: (signal: AbortSignal) => Promise<void>;
   ensureBase?: (i: Instance) => Promise<string | undefined>;
   readPull?: (data: string, issue: number) => Promise<{ number: number; diff: string } | undefined>;
   writePullEvent?: (

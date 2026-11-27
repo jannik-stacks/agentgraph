@@ -1,4 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { constants, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { Result, Schema } from 'effect';
 
@@ -60,3 +62,30 @@ export const parseJsonlRows = <S extends Schema.ConstraintDecoder<unknown>>(
 
 export const readJsonlRows = <S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S) =>
   parseJsonlRows(path, readRecordSync(path), schema);
+
+export const maxPluginFileBytes = 1_048_576;
+
+export const findPathUnder = async (root: string, path: string) => {
+  const parts = path.split('/');
+  if (isAbsolute(path) || parts.some(p => ['', '.', '..'].includes(p) || p.includes('\\')))
+    throw new Error(`${path}: not a plain relative path`);
+  let at = root;
+  for (const part of ['', ...parts]) {
+    at = join(at, part);
+    if ((await lstat(at).catch(readOrUndefined))?.isSymbolicLink()) throw new Error(`${path}: ${at} is a symlink`);
+  }
+  return at;
+};
+
+export const readFileUnder = async (root: string, path: string) => {
+  const file = await open(await findPathUnder(root, path), constants.O_RDONLY | constants.O_NOFOLLOW).catch(
+    readOrUndefined
+  );
+  if (!file) return undefined;
+  try {
+    if ((await file.stat()).size > maxPluginFileBytes) throw new Error(`${path}: over ${maxPluginFileBytes} bytes`);
+    return await file.readFile('utf8');
+  } finally {
+    await file.close();
+  }
+};

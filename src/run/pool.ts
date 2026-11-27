@@ -9,8 +9,6 @@ export const makeDrivePool = () => {
     syncs: Effect.runSync(Scope.provide(FiberSet.make(), scope)),
     drives: Effect.runSync(Scope.provide(FiberMap.make<string>(), scope)),
     gates: new Map<number, Semaphore.Semaphore>(),
-    due: new Map<number, string>(),
-    cursor: new Date(Date.now() - 300_000).toISOString(),
     settled: [] as Run[],
     stop: () => Effect.runPromise(Scope.close(scope, Exit.void)),
   };

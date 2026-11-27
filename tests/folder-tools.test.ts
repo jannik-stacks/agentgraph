@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ConfigProvider, Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { loadGraph } from '../src/folder.ts';
+import { loadShippedGraph } from './fixtures.ts';
 
 const pluginSource = (names = ['issues', 'other']) => `
 import { makePlugin, tool } from '${pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href}';
@@ -29,16 +29,16 @@ const files = (tools: string[]) => ({
   'plugins/search.ts': pluginSource(),
 });
 
-const readGraph = (dir: string, harnesses: Parameters<typeof loadGraph>[1]) =>
+const readGraph = (dir: string, harnesses: Parameters<typeof loadShippedGraph>[1]) =>
   Effect.runPromise(
-    loadGraph(dir, harnesses).pipe(
+    loadShippedGraph(dir, harnesses).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
     )
   );
 
 describe('agent tools', () => {
   it('still resolves custom tools separately for each agent and checks only harness tools', async () => {
-    const check = vi.fn<NonNullable<Parameters<typeof loadGraph>[1][number]['check']>>(() => []);
+    const check = vi.fn<NonNullable<Parameters<typeof loadShippedGraph>[1][number]['check']>>(() => []);
     const dir = await makeGraphDir({
       ...files(['read', 'issues']),
       'agents/b.md': '---\nharness: custom\ntools: [grep, other]\n---\n',
@@ -110,7 +110,7 @@ describe('agent package', () => {
   ])('follows the harness override %s to %s', async (harness, expected) => {
     const dir = await makeGraphDir(files(['issues']));
     const graph = await Effect.runPromise(
-      loadGraph(
+      loadShippedGraph(
         dir,
         [
           { name: 'custom', package: 'custom-cli', classify: () => undefined },

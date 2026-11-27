@@ -6,12 +6,12 @@ import { Effect, Layer, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 import { folderTracker } from '../src/plugins/folder.ts';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
-import { loadGraph } from '../src/folder.ts';
+
 import { start as main, writeTriggeringIssue } from '../src/main.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, reply, seeded, start, wrote, readTestSetup } from './fixtures.ts';
+import { harnesses, reply, seeded, start, wrote, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import { git } from './kit.ts';
 
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
@@ -38,7 +38,7 @@ it('restores an instance from a copy of its folder without the cache', async () 
   const i = await ensureInstance(root, 'test', w.seed);
   await ensureBase(i);
   const dir = await ensureGraph(i);
-  const graph = await Effect.runPromise(loadGraph(dir, harnesses));
+  const graph = await Effect.runPromise(loadShippedGraph(dir, harnesses));
   await writeTriggeringIssue(
     { ...graph, trust: [i.owner] },
     folderTracker(i.tracker, i.owner),

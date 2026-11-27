@@ -77,7 +77,7 @@ Step `limits` override the specified `memory` and `cpus` fields. See [shared slo
 | `steps` | Ordered step map; one agent step named after file |
 | `checks` | Check-name list; none ([end checks](checks.md#end-checks)) |
 
-The `issues`, `issue_comment` and `pull_request` triggers hold: <!-- code: src/workflow.ts#Trigger -->
+The `issues`, `issue_comment` and `pull_request` triggers hold: <!-- code: src/plugins/defaults.ts#IssueTrigger -->
 
 | Field | Type; meaning |
 | --- | --- |
@@ -92,7 +92,7 @@ See [Project boards](workflows.md#project-boards).
 
 `feedback` starts [retros](workflows.md#retros). Optional `restarts: true` includes runs stopped by restart; it defaults to `false`. <!-- code: src/run/sync.ts#feedback src/run/events.ts#findSettledRuns src/workflow.ts#WorkflowFrontmatter -->
 
-`comment`, `approved`, `changes_requested` and `merged` start nothing. Each names what that trusted event does to a live run: `answer`, `back`, `pass`, `stop` or `none`. Absent keys keep the [usual outcome](workflows.md#what-a-live-run-hears). <!-- code: src/workflow.ts#moves src/event.ts#Move src/verbs.ts#pickEventMove -->
+`comment`, `approved`, `changes_requested` and `merged` start nothing. Each names what that trusted event does to a live run: `answer`, `back`, `pass`, `stop` or `none`. Absent keys keep the [usual outcome](workflows.md#what-a-live-run-hears). <!-- code: src/workflow.ts#moveKinds src/event.ts#Move src/verbs.ts#pickEventMove -->
 
 ## Steps
 

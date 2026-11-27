@@ -230,6 +230,13 @@ describe('coworker', () => {
     expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
   });
 
+  it('still puts 👀 on a queued comment taken during a drive', async () => {
+    const where = world();
+    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    await during(where, bye, [asks, greet]).go({ ...flow, concurrency: 'queue' });
+    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toContain(`eyes ${later(1)}`);
+  });
+
   it('cancel: a comment cuts the session short and the step starts again at once with it, in the same session', async () => {
     const where = world();
     const { specs, go } = during(where, bye, [greet], true);

@@ -458,7 +458,7 @@ describe('drive', () => {
     ]);
 
     where.human('/agent it is fine, ship it', '2026-10-17T00:00:00.000Z');
-    const said = await run(Effect.flatMap(Tracker, f => Stream.runCollect(f.since('2026-10-16T23:00:00.000Z'))));
+    const said = await run(Effect.flatMap(Tracker, f => Stream.runCollect(f.readEvents('2026-10-16T23:00:00.000Z'))));
     const answer = said.flatMap(m => getEventOutcome(w, asked, makeEventWithCall(graph, m)) ?? [])[0]!;
     expect(answer).toEqual({ kind: 'answer', text: 'it is fine, ship it' });
     const waiting = await run(driveStored(w, transition(w, asked, answer), graph));

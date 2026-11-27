@@ -1,5 +1,6 @@
 import type { EventCall } from '../event.ts';
 import { makePlugin } from '../plugin.ts';
+import { IssueTrigger } from './defaults.ts';
 
 const marks = ['/agent', '@agent'];
 const mark = new RegExp(`(?<![\\w./-])(?:${marks.map(RegExp.escape).join('|')})(?![\\w/-])`, 'i');
@@ -30,6 +31,7 @@ const findRequest = (body: string) => {
 
 export const comments = makePlugin({
   name: 'comments',
+  triggers: { issue_comment: { settingsSchema: IssueTrigger } },
   syntax: {
     match: (event, { workflows }) => {
       const request = event.kind === 'comment' && event.comment ? findRequest(event.comment.body) : undefined;

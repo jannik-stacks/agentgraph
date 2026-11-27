@@ -3,14 +3,14 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, wr
 import { dirname, join } from 'node:path';
 import { Effect, Result } from 'effect';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { loadGraph } from '../src/folder.ts';
+
 import { claudeUsed, fitting, propose, type Proposer } from '../tune/propose.ts';
 import { writeVariantDecision, writeVariantRun } from '../tune/runs.ts';
 import { git, tmp } from './kit.ts';
 import { makeBenchAttempt } from '../bench/runs.ts';
 import { writeAttemptImport } from '../bin/bench.ts';
 import { writeRunLabels } from '../src/labels.ts';
-import { harnesses } from './fixtures.ts';
+import { harnesses, loadShippedGraph } from './fixtures.ts';
 
 const root = join(import.meta.dirname, '..');
 const save = (path: string, text: string) => {
@@ -185,7 +185,8 @@ const removeProposeFixture = () => {
 
 const run = (proposer: Proposer, id = `i1-${proposer}`) =>
   propose({ tune, id, proposer, from: join(dir, 'graph'), variant: 'inc', iteration: 2 });
-const graphOk = (graph: string) => Effect.runPromise(Effect.result(loadGraph(graph, harnesses))).then(Result.isSuccess);
+const graphOk = (graph: string) =>
+  Effect.runPromise(Effect.result(loadShippedGraph(graph, harnesses))).then(Result.isSuccess);
 
 describe('propose', () => {
   beforeEach(writeProposeFixture);
@@ -278,7 +279,7 @@ describe('propose', () => {
   });
 
   it('offers only the structure edits that can change the graph', async () => {
-    const graph = await Effect.runPromise(loadGraph(join(dir, 'graph'), harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(join(dir, 'graph'), harnesses));
     expect(fitting(graph)).toEqual(['drop', 'tries', 'scout']);
   });
 

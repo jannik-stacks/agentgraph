@@ -1,4 +1,3 @@
-import { plugins } from '../src/plugins/index.ts';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
@@ -11,20 +10,20 @@ import { folderTracker } from '../src/plugins/folder.ts';
 
 import type { Event } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { type Graph, loadGraph } from '../src/folder.ts';
+import { type Graph } from '../src/folder.ts';
 import type { Sandbox } from '../src/sandbox.ts';
 import type { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, reply, seeded, start, makeTell } from './fixtures.ts';
+import { harnesses, reply, seeded, start, makeTell, loadShippedGraph } from './fixtures.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt } from './kit.ts';
 import { type Run, type SessionEvent } from '../src/types.ts';
 import { graph as plain, makeTestEvent } from './world.ts';
 
 const graph = await Effect.runPromise(
-  loadGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses, undefined, plugins)
+  loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)
 );
 
 const unbounded = { ...graph, checks: { ...graph.checks, sized: { ...graph.checks.sized!, run: 'true' } } };
@@ -905,9 +904,9 @@ describe('a pass', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        since: (cursor: string) =>
+        readEvents: (cursor: string) =>
           cursor
-            ? f.since(cursor)
+            ? f.readEvents(cursor)
             : Stream.concat(Stream.fromEffectDrain(Deferred.succeed(slowLook, undefined)), Stream.never),
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));

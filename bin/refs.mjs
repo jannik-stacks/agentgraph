@@ -162,7 +162,6 @@ const userFacing = () => {
         for (const lit of piece.matchAll(/Schema\.Literals?\(([^)]*)\)/g)) add('value', file, strings(lit[1]));
       }
     }
-    for (const lit of text.matchAll(/EventName = Schema\.Literals?\(([^)]*)\)/g)) add('value', file, strings(lit[1]));
   }
   const literals = ast =>
     ast._tag === 'Literal' ? [ast.literal] : ast._tag === 'Union' ? ast.types.flatMap(literals) : [];

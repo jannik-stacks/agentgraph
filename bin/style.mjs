@@ -22,6 +22,7 @@ const exempt = new Set([
   'pi',
   'some',
   'tool',
+  'pollEvery',
 ]);
 const marked = /^\s*UNEXPECTED: /;
 const directive = /^\s*(oxlint-|eslint-|@ts-|@vite-ignore\s*$|\*?\s*@(internal|public)\s*$)/;

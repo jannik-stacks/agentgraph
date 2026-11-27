@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { Effect, FiberMap, Layer, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
-import { scanIssuesAndRunningRuns, scanTrackerEvents } from '../src/run/scan.ts';
+import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
+import { pickNewest } from '../src/run/events.ts';
 import { makeSlots, slotRankRef, slotsRef, waitForSlot } from '../src/run/execute.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { Tracker } from '../src/tracker.ts';
@@ -57,9 +59,9 @@ const setup = (sessions: number, holdSweep = false) => {
     Tracker,
     Effect.map(Tracker, t => ({
       ...t,
-      since: (cursor, columns) => {
+      readEvents: (cursor, columns) => {
         cursors.push(cursor);
-        return t.since(cursor, columns);
+        return t.readEvents(cursor, columns);
       },
       issues: filter =>
         Effect.suspend(() => {
@@ -105,14 +107,26 @@ const setup = (sessions: number, holdSweep = false) => {
     );
   let cursor = '2026-10-16T00:00:00.000Z';
   const poll = async () => {
-    cursor = await Effect.runPromise(
-      syncTracker(drives, fork => scanTrackerEvents(graph, cursor, fork, drives.gates, drives.due)).pipe(
+    const events = await Effect.runPromise(
+      Effect.flatMap(Tracker, t => Stream.runCollect(t.readEvents(cursor))).pipe(Effect.provide(layer))
+    );
+    await Effect.runPromise(appendInboxEvents(where.data, events));
+    cursor = pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
+    await Effect.runPromise(
+      syncTracker(drives, fork => scanInbox(graph, where.data, fork, drives.gates)).pipe(
         Effect.provide(layer),
         Effect.provideService(slotsRef, slots)
       )
     );
     return cursor;
   };
+  const due = () => [
+    ...new Set(
+      readInbox(where.data)
+        .pending.filter(p => p.event.trusted)
+        .map(p => p.event.issue)
+    ),
+  ];
   const read = (id: string) => Effect.runPromise(Effect.flatMap(Store, s => s.get(id)).pipe(Effect.provide(layer)));
   const status = (id: string) => read(id).then(r => r?.status);
   const ask = (kind: 'comment' | 'label' = 'comment') => {
@@ -142,6 +156,7 @@ const setup = (sessions: number, holdSweep = false) => {
     drives,
     pass,
     poll,
+    due,
     read,
     status,
     ask,
@@ -238,21 +253,21 @@ describe('loop drives', () => {
         );
       loop.where.human('/agent', '2026-10-16T00:01:00.000Z');
       expect(await loop.poll()).toBe('2026-10-16T00:01:00.000Z');
-      expect([[...loop.drives.due.keys()], ticks]).toEqual([[7], []]);
-      const counts = [loop.listings(), loop.reads()];
+      expect([loop.due(), ticks]).toEqual([[7], []]);
+      const looked = loop.looked.length;
       await loop.poll();
-      expect([loop.listings(), loop.reads()]).toEqual(counts);
+      expect([loop.looked.length, loop.due(), ticks]).toEqual([looked, [7], []]);
       loop.ask();
       say(loop.where, comment(9, 'morgan', true, '/agent', '2026-10-16T00:02:00.000Z'));
       const before = loop.cursors.length;
       await loop.poll();
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
-      expect([loop.cursors[before], [...loop.drives.due.keys()], ticks]).toEqual(['2026-10-16T00:01:00.000Z', [7], []]);
+      expect([loop.cursors[before], loop.due(), ticks]).toEqual(['2026-10-16T00:01:00.000Z', [7], []]);
       loop.releaseSweep();
       await sweep;
       await loop.poll();
       await loop.poll();
-      expect([[...loop.drives.due.keys()], ticks]).toEqual([[], [7]]);
+      expect([loop.due(), ticks]).toEqual([[], [7]]);
     } finally {
       loop.releaseSweep();
       loop.release();
@@ -324,11 +339,11 @@ describe('loop drives', () => {
     try {
       loop.ask();
       await loop.poll();
-      expect([loop.opened.length, [...loop.drives.due.keys()]]).toEqual([0, [9]]);
+      expect([loop.opened.length, loop.due()]).toEqual([0, [9]]);
       now.mockReturnValue(Date.parse('2026-10-16T00:01:31.000Z'));
       await loop.poll();
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
-      expect([[...loop.drives.due.keys()], loop.cursors.includes('')]).toEqual([[], false]);
+      expect([loop.due(), loop.cursors.includes('')]).toEqual([[], false]);
     } finally {
       now.mockRestore();
       loop.release();

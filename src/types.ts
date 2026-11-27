@@ -411,7 +411,7 @@ export type InstanceHost = {
       filter?: Partial<Pick<Issue, 'state' | 'labels' | 'parent'>> & Partial<Pick<NonNullable<Issue['pull']>, 'branch'>>
     ) => Effect.Effect<Issue[], TrackerError>;
     issue: (number: number) => Effect.Effect<Issue & { events: Event[] }, TrackerError>;
-    since: (cursor: string, columns?: boolean) => Stream.Stream<Event, TrackerError>;
+    readEvents: (cursor: string, columns?: readonly string[]) => Stream.Stream<Event, TrackerError>;
   };
   readonly readRuns: () => {
     readonly data: string;

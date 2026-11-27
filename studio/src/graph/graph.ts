@@ -36,7 +36,7 @@ const formatTrigger = (w: Workflow) =>
             ? 'dispatched'
             : event === 'feedback'
               ? "a person's review, comment or push, or a run that ends"
-              : `${event.replace('_', ' ')}${t?.branches ? ` on ${t.branches.join(', ')}` : ''}`
+              : `${event.replace('_', ' ')}${(event === 'issues' || event === 'pull_request') && w.on[event]?.branches ? ` on ${w.on[event].branches.join(', ')}` : ''}`
     )
     .join(', ');
 

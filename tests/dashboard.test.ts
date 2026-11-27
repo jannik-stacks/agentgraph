@@ -156,7 +156,7 @@ it('aggregates current run cohorts and dated events, with missing cost counted',
 it('reads the tracker once per window while its last read is fresh', async () => {
   const host = makeInstanceHost({ data: makeData() });
   const cursors: string[] = [];
-  const tracker = { ...host.tracker, since: (cursor: string) => (cursors.push(cursor), Stream.empty) };
+  const tracker = { ...host.tracker, readEvents: (cursor: string) => (cursors.push(cursor), Stream.empty) };
   const read = () => Effect.runPromise(readDashboard(makeSettings(), { store: host.store, tracker }, now));
   await read();
   await read();

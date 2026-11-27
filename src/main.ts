@@ -3,11 +3,12 @@ import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
-import { ConfigProvider, Effect, identity, Layer } from 'effect';
+import { ConfigProvider, Effect, identity, Layer, Stream } from 'effect';
 import { runInstruction, type Instruction } from './run/instruction.ts';
 import { issueDebounceMs, syncIssue } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
-import { scanIssuesAndRunningRuns, scanTrackerEvents } from './run/scan.ts';
+import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
+import { findTriggerColumns } from './run/events.ts';
 import { Tracker, isBotLogin } from './tracker.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
@@ -162,6 +163,19 @@ const failLoopLock = (error: unknown): never => {
   throw cause instanceof LockHeldError ? cause : error;
 };
 
+export const readTrackerEvents = (
+  setup: Awaited<ReturnType<typeof makeTrackerSetup>>,
+  graph: Graph,
+  config: ConfigProvider.ConfigProvider,
+  since: string
+) =>
+  Effect.runPromise(
+    Stream.runCollect(Stream.unwrap(Effect.map(Tracker, t => t.readEvents(since, findTriggerColumns(graph))))).pipe(
+      Effect.provide(setup.layer(graph.trust)),
+      Effect.provideService(ConfigProvider.ConfigProvider, config)
+    )
+  );
+
 export const start = (
   one: {
     graph: string;
@@ -203,9 +217,7 @@ export const start = (
       const driven = one.instruction
         ? runInstruction(graph, one.instruction, one.meta)
         : one.poll && pool
-          ? scanTrackerEvents(graph, pool.cursor, fork, pool.gates, pool.due).pipe(
-              Effect.map(next => ((pool.cursor = next), []))
-            )
+          ? Effect.as(scanInbox(graph, one.data, fork, pool.gates), [])
           : one.issue === 'all'
             ? scanIssuesAndRunningRuns(
                 graph,

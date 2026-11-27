@@ -17,12 +17,12 @@ import { basename, dirname, join } from 'node:path';
 import { ConfigProvider, Effect, Exit, Layer, Redacted, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { makeCodexHarness } from '../harnesses/codex.ts';
-import { loadGraph } from '../src/folder.ts';
+
 import { type Harness, type Provider, harnessSession, readHarnessSettings, parseModelUrls } from '../src/harnesses.ts';
 import { getListPriceUsd, isModelPriced, readPrices } from '../src/prices.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
-import { harnesses } from './fixtures.ts';
+import { harnesses, loadShippedGraph } from './fixtures.ts';
 import { type SandboxCommand, type SessionEvent, type SessionSpec } from '../src/types.ts';
 
 const sample = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8').split('\n');
@@ -261,7 +261,7 @@ describe('the session loop', () => {
       join(dir, 'agents', 'a.md'),
       '---\nharness: custom\nreads: traces\ntools: [inspect, apply_patch]\n---\n'
     );
-    await expect(Effect.runPromise(loadGraph(dir, settings.harnesses))).resolves.toMatchObject({
+    await expect(Effect.runPromise(loadShippedGraph(dir, settings.harnesses))).resolves.toMatchObject({
       agents: { a: { harness: 'custom', reads: 'traces' } },
     });
     expect((await session({ ...spec, harness: 'custom', tools: ['inspect'] }, [], settings)).command.readonly).toBe(
@@ -271,7 +271,7 @@ describe('the session loop', () => {
       false
     );
     writeFileSync(join(dir, 'agents', 'a.md'), '---\nharness: custom\ntools: [unknown]\n---\n');
-    const error = await Effect.runPromise(Effect.flip(loadGraph(dir, settings.harnesses)));
+    const error = await Effect.runPromise(Effect.flip(loadShippedGraph(dir, settings.harnesses)));
     expect(error.message).toContain('tools: unknown tool unknown');
     const rejected = await session({ ...spec, harness: 'custom', tools: ['unknown'] }, [], settings);
     expect(Exit.isFailure(rejected.exit)).toBe(true);

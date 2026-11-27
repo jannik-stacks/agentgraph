@@ -29,6 +29,7 @@ import {
   type Issue,
 } from '../event.ts';
 import { makePlugin } from '../plugin.ts';
+import { pollEvery } from './poll.ts';
 import type { Proposal } from '../proposal.ts';
 import type { SandboxError } from '../sandbox.ts';
 import { type Checkout, TrackerError } from '../types.ts';
@@ -767,7 +768,7 @@ export const githubTracker = (
       )
     );
 
-    const since: Tracker['Service']['since'] = (cursor, read) =>
+    const readEvents: Tracker['Service']['readEvents'] = (cursor, projects) =>
       Stream.fromIterableEffect(
         Effect.gen(function* () {
           const self = yield* me;
@@ -780,7 +781,7 @@ export const githubTracker = (
               all<RestLineComment>(`${repo}/pulls/comments?${window}`),
               all<RestEvent>(`${repo}/issues/events?per_page=100`, page => after(page.at(-1)?.created_at)),
               all<RestPull>(`${repo}/pulls?state=open&per_page=100`),
-              read ? columns : Effect.succeed([]),
+              projects ? columns : Effect.succeed([]),
             ],
             { concurrency: 'unbounded' }
           );
@@ -822,7 +823,11 @@ export const githubTracker = (
                 : undefined;
             if (m) found.push(m);
           }
-          found.push(...board.filter(m => after(m.at)));
+          found.push(
+            ...board
+              .filter(m => after(m.at))
+              .map(m => ({ ...m, trusted: m.trusted || projects!.includes(m.column!.project) }))
+          );
           return found.sort((a, b) => a.at.localeCompare(b.at));
         })
       );
@@ -1176,7 +1181,7 @@ export const githubTracker = (
       issues,
       searchIssues,
       issue,
-      since,
+      readEvents,
       apply,
       status: (number, to, names) => Effect.asVoid(act(number, makeStatusLabel(to, names))),
       writeStatusHeader: (number, header) =>
@@ -1263,6 +1268,7 @@ const setups = new Map<string, TrackerSetup>();
 
 export const github = makePlugin({
   name: 'github',
+  watch: async context => pollEvery(context, (i, since) => i.readEvents(since)).stop,
   env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_KEY_FILE'],
   tracker: (host): TrackerSetup => {
     const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;

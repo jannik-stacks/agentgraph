@@ -63,7 +63,7 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
       shown: client.show({ issue }),
     })
   );
-  const events = await Effect.runPromise(Stream.runCollect(host.tracker.since('')));
+  const events = await Effect.runPromise(Stream.runCollect(host.tracker.readEvents('')));
   expect({
     records: read.records.map(run => run.id),
     issues: read.issues.map(i => i.title),

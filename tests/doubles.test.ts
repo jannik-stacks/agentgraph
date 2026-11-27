@@ -210,7 +210,7 @@ describe('folderTracker', () => {
           child: child.ok,
           merge: merge.reason,
           missing: missing._tag === 'Failure' && missing.failure.status,
-          events: (yield* Stream.runCollect(tracker.since(''))).map(m => [m.kind, m.label, m.trusted]),
+          events: (yield* Stream.runCollect(tracker.readEvents(''))).map(m => [m.kind, m.label, m.trusted]),
         };
       }).pipe(Effect.provide(folderTracker(dir)))
     );
@@ -250,7 +250,7 @@ describe('folderTracker files', () => {
         const moved = findStatus(dir, n);
         yield* tracker.status!(n, 'done', { stopped: 'halted' });
         const refused = yield* Effect.flip(tracker.status!(n, 'done', { done: '../out' }));
-        const events = yield* Stream.runCollect(tracker.since(''));
+        const events = yield* Stream.runCollect(tracker.readEvents(''));
         return { moved, refused: refused.message, bodies: events.map(m => m.comment?.body) };
       }).pipe(Effect.provide(folderTracker(dir)))
     );

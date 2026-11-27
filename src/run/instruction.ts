@@ -96,7 +96,7 @@ const runVerb = (
     else if (call.verb !== 'answer' && call.verb !== 'restart')
       return { ok: false, why: `no live run on #${queued.issue} to ${call.verb}` };
     const runs = yield* syncIssue(graph, queued.issue, true, 0, supplied.meta, undefined, undefined, [placed]).pipe(
-      Effect.provideService(Tracker, { ...tracker, since: () => Stream.empty })
+      Effect.provideService(Tracker, { ...tracker, readEvents: () => Stream.empty })
     );
     return { ok: true, runs };
   });
