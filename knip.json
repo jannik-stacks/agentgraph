@@ -7,7 +7,7 @@
     "tests/**/*.test.ts",
     "tests/setup/*.ts",
     "examples/*/scripts/**/*.mjs",
-    "examples/plugins/bench/plugins/bench.ts!",
+    "examples/plugins/agentgraph.config.ts!",
     "studio/dev.ts!",
     "studio/watch.ts!",
     "studio/src/main.tsx!",
@@ -25,6 +25,7 @@
     "examples/*/scripts/**"
   ],
   "vitest": false,
+  "ignoreExportsUsedInFile": true,
   "ignoreBinaries": ["continue", "codex", "du", "mkfifo"],
   "ignoreDependencies": [
     "@changesets/cli",
