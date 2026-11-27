@@ -12,7 +12,7 @@ import {
   writeLineComment,
   writeReview,
 } from '../src/plugins/folder.ts';
-import { formatIssueList, formatIssueTimeline } from '../src/status.ts';
+import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { fileStore } from '../src/store.ts';
 import { start as main } from '../src/main.ts';

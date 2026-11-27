@@ -133,7 +133,7 @@ Tests enforce exact Dockerfile ARG pins; source-hash changes rebuild stock image
 
 Providers declare readiness, harnesses, settings and optional login. `setup` explains missing configuration; `whyLogin` explains recovery from rejected logins. A proxy URL overrides direct harness auth. With neither configured, the harness uses its isolated home configuration.
 
-Login recovery uses the provider recorded on the latest login-related stop. Missing provider data gives no provider-specific advice. <!-- code: src/status.ts#findLoginProvider -->
+Login recovery uses the provider recorded on the latest login-related stop. Missing provider data gives no provider-specific advice. <!-- code: bin/status.ts#findLoginProvider -->
 
 | Provider | Harnesses | Readiness |
 | --- | --- | --- |

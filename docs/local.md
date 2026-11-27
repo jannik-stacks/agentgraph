@@ -46,7 +46,7 @@ See [graph selection](reference.md#which-graph-runs) and [CLI](cli.md). Keep dur
 
 `start`, `say` and `review changes` drive until the issue waits or ends. If a loop holds the checkout, they only post. See [several instances](#one-loop-for-several-instances). <!-- code: src/owner.ts#createLoopLock src/owner.ts#readLoopHolder -->
 
-The CLI prints next commands. `show` includes errors and trace paths. Ctrl-C interrupts; the next drive resumes. <!-- code: src/status.ts#formatEngineError src/main.ts#start -->
+The CLI prints next commands. `show` includes errors and trace paths. Ctrl-C interrupts; the next drive resumes. <!-- code: src/engine.ts#readEngineErrors src/main.ts#start -->
 
 ## Where the result lands
 

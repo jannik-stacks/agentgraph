@@ -73,21 +73,6 @@ export const findCheckFields = (
   return [...byKey.values()];
 };
 
-export const mergeCheckFields = (lists: readonly CheckField[][]) => {
-  const byKey = new Map<string, CheckField>();
-  const conflicts = new Set<string>();
-  for (const f of lists.flat()) {
-    const key = `${f.check} ${f.field}`;
-    const was = byKey.get(key);
-    if (!was) byKey.set(key, f);
-    else if (was.type !== f.type || was.unit !== f.unit) conflicts.add(key);
-  }
-  return {
-    fields: [...byKey].flatMap(([key, f]) => (conflicts.has(key) ? [] : [f])),
-    conflicts: [...conflicts].map(key => `${key.replace(' ', ' field ')} has different types or units across configs`),
-  };
-};
-
 const findInputCoverage = (run: Pick<RunRecord, 'started'>, trace: readonly Trace[]) => {
   const since = trace.flatMap(t => ('inputs' in t ? [t.inputs.since] : []))[0];
   return since === undefined ? 'missing' : since > run.started ? 'partial' : 'complete';

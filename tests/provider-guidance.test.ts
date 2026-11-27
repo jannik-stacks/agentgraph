@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { findLoginProvider } from '../src/status.ts';
+import { findLoginProvider } from '../bin/status.ts';
 import { git, tmp, write } from './kit.ts';
 import { type Trace } from '../src/types.ts';
 

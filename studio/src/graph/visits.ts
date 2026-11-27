@@ -1,4 +1,4 @@
-import type { WorkflowGraph } from '../../../src/graph.ts';
+import type { WorkflowGraph } from './graph.ts';
 import { getStepDoerKind } from './chips.ts';
 import { makeTrailOutcome, type RunDrawnOnWorkflow } from './scenarios.ts';
 import type { Trail } from '../../../src/actions.ts';

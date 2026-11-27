@@ -93,7 +93,7 @@ describe('findAgentUses', () => {
 
 describe('a live run trail', async () => {
   const engine = await import('../src/workflow.ts');
-  const { makeWorkflowGraph } = await import('../src/graph.ts');
+  const { makeWorkflowGraph } = await import('../studio/src/graph/graph.ts');
   const { fixture } = await import('./fixtures.ts');
   const { simulate } = await studioModule<{
     simulate: (w: unknown, next: () => unknown, e: unknown) => { trace: unknown[]; run: { reason?: string } };

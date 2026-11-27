@@ -2,10 +2,11 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect, Redacted } from 'effect';
+import { Effect, Redacted, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { readInstallationReach } from '../src/plugins/github.ts';
-import { findRunsWaitingOnPeople, formatNextSteps, formatEngineError } from '../src/status.ts';
+import { readEngineErrors } from '../src/engine.ts';
+import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { type Run } from '../src/types.ts';
 import { makeRun } from './kit.ts';
@@ -111,15 +112,15 @@ const askedEngineError = (question: string) => ({
   run: { step: 'implement', status: 'waiting' as const, tries: 0, rounds: {} },
 });
 
-it('names the last question an engine error asked and the trace file', () => {
-  expect(
-    formatEngineError(
-      [
-        askedEngineError('SessionStop: first'),
-        { at: 'x', step: 'implement', setup: { ms: 1, exit: 0 } },
-        askedEngineError('SandboxError: root'),
-      ],
-      '/d/r/trace.jsonl'
-    )
-  ).toEqual(['cause    SandboxError: root', 'trace    /d/r/trace.jsonl']);
+it('names the last question an engine error asked and the trace file', async () => {
+  const trace = [
+    askedEngineError('SessionStop: first'),
+    { at: 'x', step: 'implement', setup: { ms: 1, exit: 0 } },
+    askedEngineError('SandboxError: root'),
+  ];
+  const runs = [{ ...makeRun({ id: 'r', status: 'waiting', retried: true }), issue: 1 }];
+  expect(await Effect.runPromise(readEngineErrors({ read: () => Stream.fromIterable(trace) }, '/d', runs))).toEqual([
+    'cause    SandboxError: root',
+    'trace    /d/r/trace.jsonl',
+  ]);
 });
