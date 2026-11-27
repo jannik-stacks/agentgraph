@@ -1,5 +1,5 @@
 import { constants, existsSync, readdirSync, readFileSync } from 'node:fs';
-import { lstat, mkdir, open, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { Result, Schema } from 'effect';
@@ -94,6 +94,17 @@ export const readFileUnder = async (root: string, path: string) => {
   } finally {
     await file.close();
   }
+};
+
+export const removeNonFilesUnder = async (root: string): Promise<number> => {
+  let bytes = 0;
+  for (const entry of (await readdir(root, { withFileTypes: true }).catch(readOrUndefined)) ?? []) {
+    const path = join(root, entry.name);
+    if (entry.isDirectory()) bytes += await removeNonFilesUnder(path);
+    else if (entry.isFile()) bytes += (await lstat(path)).size;
+    else await rm(path, { force: true });
+  }
+  return bytes;
 };
 
 export const writeFileUnder = async (root: string, path: string, text: string) => {

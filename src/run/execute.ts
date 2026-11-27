@@ -13,7 +13,7 @@ import { sumSpend } from '../stats.ts';
 import { getRecordedResult } from '../result.ts';
 import { startTools } from '../tools.ts';
 import { readPluginHost } from '../plugin.ts';
-import { readFileUnder } from '../read.ts';
+import { removeNonFilesUnder, readFileUnder } from '../read.ts';
 import { formatRedactedText, formatSqueezed } from '../context.ts';
 import { type Checkout, formatCause, type SessionSpec, SessionStop, type Trace, type TrackerError } from '../types.ts';
 
@@ -195,6 +195,7 @@ const openSession = <A, R>(
       () =>
         Effect.promise(() =>
           rm(dirs.input, { recursive: true, force: true })
+            .then(() => isOutputKept(dirs.output))
             .then(() => rmdir(dirs.output))
             .then(() => rmdir(dirname(dirs.output)))
             .catch(() => undefined)
@@ -304,12 +305,7 @@ const openSession = <A, R>(
     if (!cut && end.ended !== 'stop' && /Failed to authenticate|Invalid API key|\b401\b/.test(final))
       end = { ...end, ended: 'login' };
     yield* ended(end);
-    const output = yield* Effect.promise(() =>
-      readFileUnder(dirs.output, 'result.json').then(
-        text => (text === undefined ? undefined : Result.succeed(text)),
-        (e: unknown) => Result.fail(formatCause(e))
-      )
-    );
+    const output = yield* Effect.promise(() => readOutput(dirs.output));
     const unstarted = droppable && !started && !cut && end.ended !== 'stop' && end.ended !== 'login';
     return {
       id: latest.id,
@@ -322,6 +318,26 @@ const openSession = <A, R>(
       ...(unstarted && { lost: formatSqueezed(final || end.ended, 200) }),
     };
   }).pipe(Effect.scoped);
+
+const maxOutputMiB = 64;
+
+const isOutputKept = async (dir: string) => {
+  if ((await removeNonFilesUnder(dir)) <= maxOutputMiB * 1_048_576) return true;
+  await rm(dir, { recursive: true, force: true });
+  return false;
+};
+
+const readOutput = async (dir: string) => {
+  const read = await readFileUnder(dir, 'result.json').then(
+    text => (text === undefined ? undefined : Result.succeed(text)),
+    (e: unknown) => Result.fail(formatCause(e))
+  );
+  if (await isOutputKept(dir)) return read;
+  await mkdir(dir);
+  return Result.fail(
+    `/output held over ${maxOutputMiB} MiB, so the engine dropped it; keep session output under ${maxOutputMiB} MiB`
+  );
+};
 
 const parseResultFile = (output: Result.Result<string, string>) => {
   if (Result.isFailure(output)) return output.failure;

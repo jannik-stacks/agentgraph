@@ -17,7 +17,7 @@ Step `limits` cover sessions, scripts and checks. Asides use their `back` target
 | `/graph` | Read-only `AGENTGRAPH_DIR`; scripts and setup only |
 | `/cache` | Repository toolchain overlay |
 | `/input` | Read-only session input: `issue.md`, `news.md`, start `files/`, traces |
-| `/output` | Writable session output; `result.json` and other files stay under the run |
+| `/output` | Writable session output; `result.json` and other regular files stay under the run, up to 64 MiB in all; links, pipes and devices are dropped |
 | mirror | Read-only git objects |
 
 <!-- code: src/sandbox.ts#sandboxPaths src/plugins/runners/docker.ts#dockerArgs src/mirror.ts#getCheckoutPaths src/mirror.ts#removeCheckout src/run/execute.ts#openSession -->
@@ -30,7 +30,7 @@ Read-only sessions protect git and dependencies. `box` uses a separate user and 
 
 The engine owns git, checkouts and publishing. `local` checks Docker, builds stock images and creates networks; `box` uses HTTP at `AGENTGRAPH_SANDBOX_URL`. See [Hosting](hosting.md#cloudflare) and [runner plugins](plugins.md#runners). <!-- code: src/sandbox.ts#Runner src/mirror.ts#makeSandbox src/plugins/runners.ts#local src/plugins/runners/docker.ts#ensureDockerHost src/services.ts#makeRunner src/plugins/runners.ts#box src/plugins/runners/remote.ts#boxRunner src/plugin.ts#RunnerHost examples/plugins/modal/modal.ts#makeModalRunner -->
 
-`--runner` or [instance settings](local.md#named-instances-and-settings) select the runner. `agi check` and loops reject unsupported graphs. Runners preserve network and read-only restrictions; `box` refuses custom images, resource overrides and host tools. <!-- code: src/main.ts#readInstanceEnv src/services.ts#hostSettings src/services.ts#whyRunnerRefuses bin/run.ts#loadServedGraph src/plugins/runners/remote.ts#whyBoxRefused src/sandbox.ts#Runner -->
+`--runner` or [instance settings](local.md#named-instances-and-settings) select the runner. `agi check` and loops reject unsupported graphs. Runners preserve network and read-only restrictions; `box` refuses custom images, resource overrides and host tools. `box` does not bring `/output` back, so the engine never sees `result.json` there; sessions on `box` answer with the `agentgraph` block or the `result` call. On `box`, `/input` is writable and shared by the sessions of one checkout. <!-- code: src/main.ts#readInstanceEnv src/services.ts#hostSettings src/services.ts#whyRunnerRefuses bin/run.ts#loadServedGraph src/plugins/runners/remote.ts#whyBoxRefused src/sandbox.ts#Runner -->
 
 ## The network
 

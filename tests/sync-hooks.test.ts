@@ -208,6 +208,7 @@ describe('syncIssue with an on.event hook', () => {
   it.each([
     ['a throw', "if (!existsSync(settings.log + '.up')) throw new Error('down'); return 'answer';"],
     ['an unknown word', "return existsSync(settings.log + '.up') ? 'answer' : 'maybe';"],
+    ['a negative usd', "return existsSync(settings.log + '.up') ? 'answer' : { move: 'answer', usd: -5 };"],
   ])('leaves the event untaken on %s and asks again on the next pass', async (_, body) => {
     const { graph, calls, log } = await hooked({ flaky: body });
     const where = open();

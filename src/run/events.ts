@@ -255,7 +255,14 @@ const applyPatch = (plugin: string, run: Run, patch: Patch | undefined) =>
       }));
 
 const EventHookResult = Schema.UndefinedOr(
-  Schema.Union([Move, Schema.Struct({ move: Move, why: OptionalText, usd: Schema.optionalKey(Schema.Finite) })])
+  Schema.Union([
+    Move,
+    Schema.Struct({
+      move: Move,
+      why: OptionalText,
+      usd: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+    }),
+  ])
 );
 
 export const runHooks = <K extends 'status' | 'delivery' | 'end'>(

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -106,6 +106,48 @@ describe('session input and output', () => {
       'outcome' in t && t.outcome.kind === 'failed' ? t.outcome.problems : []
     );
     expect(failed).toEqual([expect.stringMatching(problem)]);
+  });
+
+  it('keeps only regular files and directories of a session output', async () => {
+    const where = world();
+    const outputs: string[] = [];
+    const { run } = services(
+      where,
+      [[start('t1'), reply(ask('Done?'))]],
+      undefined,
+      plantOnce(output => {
+        outputs.push(output);
+        mkdirSync(join(output, 'notes'));
+        writeFileSync(join(output, 'notes', 'a.txt'), 'kept\n');
+        symlinkSync(join(where.root, 'outside.txt'), join(output, 'notes', 'link'));
+        symlinkSync(where.root, join(output, 'dir-link'));
+        execFileSync('mkfifo', [join(output, 'pipe')]);
+      })
+    );
+    expect(await run(runSteps(w, fresh(), graph))).toMatchObject({ status: 'waiting', reason: 'Done?' });
+    expect(readdirSync(outputs[0]!, { recursive: true }).sort()).toEqual(['notes', 'notes/a.txt']);
+  });
+
+  it('drops a session output over 64 MiB and fails the try with the reason', async () => {
+    const where = world();
+    const outputs: string[] = [];
+    const { run } = services(
+      where,
+      [[start('t1'), reply(ask('Ignored'))]],
+      undefined,
+      plantOnce(output => {
+        outputs.push(output);
+        writeFileSync(join(output, 'result.json'), JSON.stringify([ask('From the file?')]));
+        writeFileSync(join(output, 'big'), '');
+        truncateSync(join(output, 'big'), 64 * 1_048_576 + 1);
+      })
+    );
+    const problem = '/output held over 64 MiB, so the engine dropped it; keep session output under 64 MiB';
+    expect(await run(runSteps(w, fresh(), graph))).toMatchObject({
+      status: 'waiting',
+      reason: expect.stringContaining(problem),
+    });
+    expect(existsSync(outputs[0]!)).toBe(false);
   });
 
   it('takes a judge value from result.json over the result tool, and reads a bad file as unreadable', async () => {
