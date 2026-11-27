@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runSteps } from '../src/run/steps.ts';
-import { loadGraph } from '../src/folder.ts';
+
 import { folderTracker } from '../src/plugins/folder.ts';
 import { Session } from '../src/session.ts';
 import { fileStore } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
-import { reply, start } from './fixtures.ts';
+import { reply, start, loadShippedGraph } from './fixtures.ts';
 import { write } from './kit.ts';
 import { readTrace, world } from './world.ts';
 import { type SessionSpec } from '../src/types.ts';
@@ -42,7 +42,7 @@ export default makePlugin({ name: 'search', tools: { issues: search, private: se
         '---\ntitle: Another greeting\nstate: open\nauthor: morgan\nlabels: []\n---\nOutside the selected tracker.\n',
     });
     const graph = await Effect.runPromise(
-      loadGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }]).pipe(
+      loadShippedGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }]).pipe(
         Effect.map(graph => ({ ...graph, repo: 'owner/repository' })),
         Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
       )

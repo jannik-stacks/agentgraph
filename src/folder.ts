@@ -314,7 +314,8 @@ const readDocText = (files: File[], name?: string) => files.find(f => getDocName
 export const loadGraph = (
   dir: string,
   harnesses: readonly HarnessCheck[],
-  harness?: string
+  harness?: string,
+  builtins: readonly unknown[] = []
 ): Effect.Effect<Graph, GraphError> =>
   Effect.gen(function* () {
     const entries = yield* Effect.tryPromise({
@@ -373,9 +374,9 @@ export const loadGraph = (
       });
     const registry = settings
       ? yield* Effect.tryPromise({
-          try: async () =>
+          try: () =>
             readPlugins(dir, settings.plugins, {
-              builtins: (await import('./plugins/index.ts')).plugins,
+              builtins,
               isReserved: name =>
                 harnesses.some(
                   harness =>

@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { Effect } from 'effect';
-import { loadGraph, retiredIn } from '../src/folder.ts';
-import { harnesses } from './fixtures.ts';
+import { retiredIn } from '../src/folder.ts';
+import { harnesses, loadShippedGraph } from './fixtures.ts';
 import { tmp } from './kit.ts';
 
 const examples = join(import.meta.dirname, '..', 'examples');
@@ -15,11 +15,11 @@ const graphDirs = readdirSync(examples)
   .filter(dir => existsSync(join(dir, 'settings.yaml')))
   .concat(join(import.meta.dirname, 'fixtures', 'triggers'));
 const readGraphAgents = async (dir: string) =>
-  Object.values((await Effect.runPromise(loadGraph(dir, harnesses))).agents);
+  Object.values((await Effect.runPromise(loadShippedGraph(dir, harnesses))).agents);
 
 describe('example graphs', () => {
   it.each(graphDirs)('%s loads with no problems', async dir => {
-    await expect(Effect.runPromise(loadGraph(dir, harnesses))).resolves.toMatchObject({
+    await expect(Effect.runPromise(loadShippedGraph(dir, harnesses))).resolves.toMatchObject({
       workflows: expect.any(Object),
     });
   });

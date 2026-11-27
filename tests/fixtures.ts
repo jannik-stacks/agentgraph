@@ -4,7 +4,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, wr
 import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
 import settings from '../agentgraph.config.ts';
-import { compileWorkflows, compileTriggers, type Graph } from '../src/folder.ts';
+import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src/folder.ts';
 import { plugins } from '../src/plugins/index.ts';
 import { readInstanceEnv } from '../src/main.ts';
 import type { TrackerSetup } from '../src/tracker.ts';
@@ -50,6 +50,9 @@ export const plant = (dir: string, admin?: string) => {
 };
 
 const root = join(import.meta.dirname, 'fixtures');
+
+export const loadShippedGraph = (dir: string, checks: Parameters<typeof loadGraph>[1], harness?: string) =>
+  loadGraph(dir, checks, harness, plugins);
 
 export const graphs = ['agentgraph', 'clarinet', 'kit', 'graph', 'loop'];
 

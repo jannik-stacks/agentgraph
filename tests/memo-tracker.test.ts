@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { makeInstanceHost, runLocalActions } from '../src/engine.ts';
-import { loadGraph } from '../src/folder.ts';
-import { harnesses } from './fixtures.ts';
+
+import { harnesses, loadShippedGraph } from './fixtures.ts';
 import { writeTriggeringIssue } from '../src/main.ts';
 import { pickTracker } from '../src/services.ts';
 import type { Instance } from '../src/settings.ts';
@@ -19,7 +19,9 @@ it('starts, says and closes on a third tracker plugin that core does not know', 
   if ('problem' in picked) throw new Error(picked.problem);
   const setup = picked.tracker({ repo: 'o/r', studio: '', env: {} });
   const writer = setup.writeAs!('morgan');
-  const graph = await Effect.runPromise(loadGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses));
+  const graph = await Effect.runPromise(
+    loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)
+  );
   const issue = await writeTriggeringIssue({ ...graph, trust: ['morgan'] }, writer, 'Fix it', 'morgan', 'issue');
   const data = mkdtempSync(join(tmpdir(), 'agentgraph-memo-'));
   const host = makeInstanceHost(

@@ -120,11 +120,12 @@ export const getSettings = (
 export const readConfiguredGraph = (
   dir: string,
   instance: Parameters<typeof getSettings>[1] = {},
-  flags: Parameters<typeof getSettings>[3] = {}
+  flags: Parameters<typeof getSettings>[3] = {},
+  builtins: readonly unknown[] = []
 ) =>
   Effect.gen(function* () {
     const settings = yield* readHarnessSettings;
-    const graph = yield* loadGraph(dir, settings.harnesses, settings.harness);
+    const graph = yield* loadGraph(dir, settings.harnesses, settings.harness, builtins);
     const overrides = { ...(yield* Effect.orDie(readOverrides)), ...flags };
     const resolved = getSettings(graph, instance, undefined, overrides);
     return {

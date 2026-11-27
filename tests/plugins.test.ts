@@ -1,3 +1,4 @@
+import { plugins } from '../src/plugins/index.ts';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { access, mkdtemp, mkdir, writeFile, symlink, realpath } from 'node:fs/promises';
@@ -333,14 +334,19 @@ exports.cjsTool = require('ai').tool;
       'workflows/search.md': '---\non: issues\nagent: reader\n---\n',
     });
     const graph = await Effect.runPromise(
-      loadGraph(dir, [
-        {
-          name: 'custom',
-          package: 'custom',
-          classify: name => (name === 'read' ? 'read' : undefined),
-          check: agent => (agent.tools.includes('issues') ? ['plugin tool reached harness check'] : []),
-        },
-      ])
+      loadGraph(
+        dir,
+        [
+          {
+            name: 'custom',
+            package: 'custom',
+            classify: name => (name === 'read' ? 'read' : undefined),
+            check: agent => (agent.tools.includes('issues') ? ['plugin tool reached harness check'] : []),
+          },
+        ],
+        undefined,
+        plugins
+      )
     );
     expect(graph.agents.reader!.tools).toEqual(['read', 'issues']);
   });

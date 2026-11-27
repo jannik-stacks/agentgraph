@@ -21,12 +21,12 @@ import { findDeadCheckouts } from '../src/env.ts';
 import { folderTracker, mergePull, writePullToRepo } from '../src/plugins/folder.ts';
 import { writeReview } from './tracker-cli-fixtures.ts';
 import { ensureBase, ensureGraph, ensureInstance, formatGraphName, whyGraphUncommitted } from '../src/instance.ts';
-import { loadGraph } from '../src/folder.ts';
+
 import { start as main, writeTriggeringIssue } from '../src/main.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { fileStore } from '../src/store.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, reply, seeded, start, wrote, readTestSetup } from './fixtures.ts';
+import { harnesses, reply, seeded, start, wrote, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import { git, tmp } from './kit.ts';
 import { type SessionEvent } from '../src/types.ts';
 
@@ -152,7 +152,7 @@ describe("the user's repo", () => {
     const graph = await ensureGraph(i);
     expect(await whyGraphUncommitted(i, graph)).toBeUndefined();
     expect(await formatGraphName(i, graph)).toMatch(/^\.agentgraph\/ at main [0-9a-f]{7}$/);
-    const loaded = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
+    const loaded = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     expect(
       await writeTriggeringIssue(
         { ...loaded, trust: [i.owner] },
@@ -227,7 +227,7 @@ describe("the user's repo", () => {
     expect((await ensureInstance(data, 'test', seed)).readonly).toBe(true);
     expect(await ensureBase(i)).toBeUndefined();
     expect(await whyGraphUncommitted(i, await ensureGraph(i))).toBeUndefined();
-    const loaded = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
+    const loaded = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     await writeTriggeringIssue(
       { ...loaded, trust: [i.owner] },
       folderTracker(i.tracker, i.owner),

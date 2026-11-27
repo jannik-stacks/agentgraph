@@ -54,9 +54,12 @@ const loadGraph = async (
 ) => {
   const { ConfigProvider, Effect, Result } = await import('effect');
   const { readConfiguredGraph } = await readModule<typeof HarnessesModule>('src/harnesses.ts');
+  const { builtins } = await readModule<typeof ServicesModule>('src/services.ts');
   const loaded = await Effect.runPromise(
     Effect.result(
-      readConfiguredGraph(dir, instance).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
+      readConfiguredGraph(dir, instance, {}, builtins).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, scope.config)
+      )
     )
   );
   return Result.isSuccess(loaded) ? { graph: loaded.success, problems: [] } : { problems: loaded.failure.problems };

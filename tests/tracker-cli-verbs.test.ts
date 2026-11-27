@@ -3,10 +3,10 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Proposal } from '../src/proposal.ts';
-import { loadGraph } from '../src/folder.ts';
+
 import { writeTriggeringIssue } from '../src/main.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
-import { harnesses, reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
+import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
 import { makeTrackerWorld as world } from './tracker-cli-fixtures.ts';
@@ -109,7 +109,7 @@ describe('the human verbs on a tracker folder', () => {
   it('goes from text to a run to a diff with no GitHub', async () => {
     const w = world();
     await w.tracker('init', w.seed);
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     await expect(
       writeTriggeringIssue(graph, folderTracker(w.dir, 'morgan'), 'Add a greeting', 'morgan', 'router')
     ).rejects.toThrow('name one workflow with a label: --workflow <name>');

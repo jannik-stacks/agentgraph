@@ -48,6 +48,7 @@ import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
 import {
+  builtins,
   formatComment,
   makeTrackerSetup,
   pickTracker,
@@ -131,7 +132,11 @@ const checkGraph = async (graph: string, i: Instance | undefined) => {
   const host = { dir: graph, fromRepo: !!dir && !isAbsolute(dir) };
   const picked = selection && existsSync(graph) && (await pickTracker(selection, host));
   const problems = await Effect.runPromise(
-    Effect.all([readHarnessSettings, readConfiguredGraph(graph, i, overrides), Config.all(hostSettings)]).pipe(
+    Effect.all([
+      readHarnessSettings,
+      readConfiguredGraph(graph, i, overrides, builtins),
+      Config.all(hostSettings),
+    ]).pipe(
       Effect.flatMap(([{ providers = [], provider: named }, loaded, s]) => {
         const provider = providers.find(p => p.name === named);
         return Effect.map(whyRunnerRefuses(s, host, loaded), refused => [
@@ -231,7 +236,7 @@ const connect = async (i: Instance, graph: string, after: string, first: Instanc
   const runner = await Effect.runPromise(
     Effect.gen(function* () {
       const s = yield* settings;
-      const { image = s.image } = yield* readConfiguredGraph(graph, i, overrides);
+      const { image = s.image } = yield* readConfiguredGraph(graph, i, overrides, builtins);
       return yield* makeRunner({ ...s, image });
     }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
   ).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
@@ -249,7 +254,7 @@ const loadServedGraph = async (
   scope: InstanceEnv
 ) => {
   const loaded = await Effect.runPromise(
-    readConfiguredGraph(graph, instance, overrides).pipe(
+    readConfiguredGraph(graph, instance, overrides, builtins).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, scope.config)
     )
   );
