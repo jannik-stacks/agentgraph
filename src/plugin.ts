@@ -448,9 +448,10 @@ export const readPlugins = async (
     claims.push(...[...own, ...claimed].flatMap(c => (c.at === 'on' ? [] : [{ ...c, at: c.at, plugin: name }])));
     if (plugin.data) data[name] = plugin.data;
     for (const [key, trigger] of Object.entries(plugin.triggers ?? {})) {
-      if (Object.hasOwn(triggers, key))
-        throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${triggers[key]!.plugin}`);
-      triggers[key] = { ...trigger, plugin: name };
+      const known = triggers[key];
+      if (known && !(['settingsSchema', 'columns', 'match', 'move'] as const).every(k => known[k] === trigger[k]))
+        throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${known.plugin}`);
+      triggers[key] ??= { ...trigger, plugin: name };
     }
     if (watch) watches[name] = h => watch({ ...h, ...context(h) });
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });

@@ -10,11 +10,13 @@ import eyesManifest from './eyes.json' with { type: 'json' };
 import limitsManifest from './limits.json' with { type: 'json' };
 import scheduleManifest from './schedule.json' with { type: 'json' };
 
+import { comments } from './comments.ts';
+import { defaults } from './defaults.ts';
+import { folder } from './folder.ts';
+import { github } from './github.ts';
+
 export { none, password, token } from './auths.ts';
-export { comments } from './comments.ts';
-export { defaults } from './defaults.ts';
-export { folder } from './folder.ts';
-export { github } from './github.ts';
+export { comments, defaults, folder, github };
 export { box, local } from './runners.ts';
 
 const serveShipped =
@@ -30,3 +32,8 @@ export const board = serveShipped<typeof boardPlugin>(boardManifest);
 export const eyes = serveShipped<typeof eyesPlugin>(eyesManifest);
 export const limits = serveShipped<typeof limitsPlugin>(limitsManifest);
 export const schedule = serveShipped<typeof schedulePlugin>(scheduleManifest);
+
+export const findShippedClaims = (key: string) =>
+  [github(), folder(), comments(), defaults(), schedule()].flatMap(p =>
+    Object.hasOwn(p.triggers ?? {}, key) ? [p.name] : []
+  );

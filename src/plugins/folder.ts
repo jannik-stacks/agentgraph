@@ -1,5 +1,6 @@
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../read.ts';
 import { makePlugin, type WatchMember } from '../plugin.ts';
+import { reviewTriggers } from './defaults.ts';
 import {
   ensureBase,
   findBranchIssue,
@@ -730,6 +731,7 @@ export const folder = () =>
   makePlugin({
     name: 'folder',
     data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
+    triggers: reviewTriggers,
     watch: watchTrackerEdits,
     tracker: ({ dir }) => makeFolderSetup(dir),
   });

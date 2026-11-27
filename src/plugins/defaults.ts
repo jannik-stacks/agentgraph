@@ -15,6 +15,8 @@ export const IssueTrigger = Schema.NullOr(
 
 export const moveTrigger: Trigger<Move> = { settingsSchema: Move, move: (_, move) => move };
 
+export const reviewTriggers = { approved: moveTrigger, changes_requested: moveTrigger, merged: moveTrigger };
+
 const Issues = IssueTrigger.check(
   Schema.makeFilter(t => t?.project === undefined || t.column !== undefined || 'project needs column')
 );
