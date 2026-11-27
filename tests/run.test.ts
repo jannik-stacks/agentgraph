@@ -876,10 +876,10 @@ describe('drive', () => {
     const seen = stopped.reason!.slice('safety: '.length, stopped.reason!.indexOf('issue 7'));
     expect(specs[1]!.prompt).toContain(seen.trim());
     expect(commands.find(c => c.env.AGENTGRAPH_CONTEXT)?.env).toMatchObject({
-      AGENTGRAPH_CONTEXT: '/news/context.md',
-      AGENTGRAPH_REPLY: '/news/reply.md',
+      AGENTGRAPH_CONTEXT: '/input/context.md',
+      AGENTGRAPH_REPLY: '/input/reply.md',
     });
-    expect(JSON.stringify([specs, commands.map(c => [c.args, c.env])])).not.toContain('agentgraph-news-');
+    expect(JSON.stringify([specs, commands.map(c => [c.args, c.env])])).not.toContain('agentgraph-input-');
   });
 
   it('prompts a step with its skill, then the skills it uses, in order', async () => {
@@ -896,9 +896,9 @@ describe('drive', () => {
       })
     );
     expect(specs[0]!.prompt).toContain('You are triage.\n\nKeep it small.\n\nYou are implement.');
-    expect(specs[0]!.prompt).toContain('People may comment while you work: /news/news.md holds what is new');
+    expect(specs[0]!.prompt).toContain('People may comment while you work: /input/news.md holds what is new');
     expect(specs[0]!.prompt).toContain('Use /scratch for large temporary files');
-    expect(specs[0]!.read).toEqual(['/news']);
+    expect(specs[0]!.read).toEqual(['/input', '/output']);
   });
 
   it('fails an implementing try that changed nothing, with feedback, instead of passing it on', async () => {

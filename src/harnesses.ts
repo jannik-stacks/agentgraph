@@ -384,6 +384,8 @@ export const harnessSession = (
                 ...wrapped(cmd, args),
                 dir: spec.dir,
                 home,
+                ...(spec.input && { input: spec.input }),
+                ...(spec.output && { output: spec.output }),
                 readonly: !!readonly || classes.every(value => value === 'read'),
                 env: {
                   ...env,

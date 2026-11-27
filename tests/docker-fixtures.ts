@@ -3,6 +3,7 @@ import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { Effect, Layer, Stream } from 'effect';
 import { dockerRunner } from '../src/docker.ts';
 import { makeSandbox } from '../src/mirror.ts';
+import { getCheckoutPaths } from '../src/env.ts';
 import { delimiter, join } from 'node:path';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import { git, tmp } from './kit.ts';
@@ -15,7 +16,12 @@ export const dockerSandbox = (o: Parameters<typeof makeSandbox>[0] & Parameters<
       const sandbox = yield* Sandbox;
       const runner = yield* Runner;
       const dirs = new Set<string>();
-      const stray = { dir: '', base: '', git: { GIT_DIR: '', GIT_WORK_TREE: '' }, news: '' };
+      const stray = {
+        dir: '',
+        base: '',
+        git: { GIT_DIR: '', GIT_WORK_TREE: '' },
+        input: getCheckoutPaths(o.data, '').input,
+      };
       const lines = (c: SandboxCommand) =>
         dirs.has(c.dir) ? sandbox.lines(c) : Stream.unwrap(Effect.map(runner.open(stray), box => box.lines(c)));
       return {

@@ -89,6 +89,7 @@ export const VerbCall = Schema.Struct({
   issue: Schema.optionalKey(PositiveInt),
   run: OptionalText,
   source: Schema.Struct({ origin: Schema.Literals(['cli', 'run']), actor: Schema.String, trusted: Schema.Boolean }),
+  files: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 export type VerbCall = typeof VerbCall.Type;
 

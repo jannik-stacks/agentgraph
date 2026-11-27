@@ -275,6 +275,21 @@ describe('docker with a stand-in docker client', () => {
     expect(args(false).filter(a => a.endsWith(',readonly'))).toEqual(['type=bind,src=/m,dst=/m,readonly']);
   });
 
+  it('mounts a session input read-only over the checkout input, and its output writable even for a read-only command', () => {
+    const box = { mounts: [{ src: '/checkout-input', dst: '/input', readonly: true }] };
+    const binds = (io: { input?: string; output?: string }) =>
+      dockerArgs(command('/w', { readonly: true, ...io }), 'img', 'n', box).filter(a => a.startsWith('type='));
+    expect(binds({ input: '/run/k/input', output: '/run/k/output' })).toEqual([
+      'type=bind,src=/w,dst=/work,readonly',
+      'type=bind,src=/run/k/input,dst=/input,readonly',
+      'type=bind,src=/run/k/output,dst=/output',
+    ]);
+    expect(binds({})).toEqual([
+      'type=bind,src=/w,dst=/work,readonly',
+      'type=bind,src=/checkout-input,dst=/input,readonly',
+    ]);
+  });
+
   it('has no network without the proxy and returns any exit code', async () => {
     const exit = await use(layer, s => s.exec(command(tmp('work'), { args: ['-c', 'fail'] })));
     expect(Exit.isSuccess(exit) && exit.value.code).toBe(3);
@@ -347,7 +362,7 @@ describe('docker with a stand-in docker client', () => {
     expect(binds).toHaveLength(5);
     expect(binds[1]).toMatch(new RegExp(`^type=bind,src=(/private)?${mirror},dst=.*,readonly$`));
     expect(binds[2]).toMatch(new RegExp(`^type=bind,src=(/private)?${mirror}/worktrees/\\w+,dst=`));
-    expect(binds[3]).toMatch(new RegExp(`^type=bind,src=${data}/cache/news/\\w+,dst=/news,readonly$`));
+    expect(binds[3]).toMatch(new RegExp(`^type=bind,src=${data}/cache/input/\\w+,dst=/input,readonly$`));
   });
 
   it.each([

@@ -1,4 +1,5 @@
 import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Schema, Result, Effect, Option } from 'effect';
 import { AgentProposal, type Proposal } from '../proposal.ts';
 import {
@@ -101,9 +102,12 @@ const block = /^(`{3,}|~{3,})[ \t]*agentgraph[ \t]*\r?\n([\s\S]*?)^\1[ \t]*$/gm;
 
 export const parseProposals = (
   reply: string,
-  required: boolean
+  required: boolean,
+  output?: Result.Result<string, string>
 ): { proposals: AgentProposal[]; problems: string[] } => {
-  const source = [...reply.matchAll(block)].at(-1)?.[2]?.trim();
+  if (output && Result.isFailure(output)) return { proposals: [], problems: [output.failure] };
+  const source = output ? output.success : [...reply.matchAll(block)].at(-1)?.[2]?.trim();
+  const from = output ? 'result.json' : 'agentgraph block';
   if (source === undefined)
     return {
       proposals: [],
@@ -119,11 +123,11 @@ export const parseProposals = (
         .filter(line => line.trim())
         .map(line => JSON.parse(line));
     } catch {
-      return { proposals: [], problems: [`agentgraph block: ${(e as Error).message}`] };
+      return { proposals: [], problems: [`${from}: ${(e as Error).message}`] };
     }
   }
   if (items !== null && typeof items === 'object' && !Array.isArray(items)) items = [items];
-  if (!Array.isArray(items)) return { proposals: [], problems: ['agentgraph block: a JSON array of proposals'] };
+  if (!Array.isArray(items)) return { proposals: [], problems: [`${from}: a JSON array of proposals`] };
   const proposals: AgentProposal[] = [];
   const problems: string[] = [];
   items.forEach((item, i) =>
@@ -148,10 +152,13 @@ const findMarkedFiles = (diff: string) => {
   return [...files];
 };
 
-const writeNews = (run: Run, work: Checkout, cursor: NewsCursor, t: IssueWithPull) =>
-  Effect.tryPromise(() => writeFile(work.news, `${formatNews(t, cursor).text || 'Nothing new yet.'}\n`)).pipe(
-    Effect.catch(e => Effect.logWarning(`news for run ${run.id}`, e))
+const writeInput = (run: Run, path: string, text: string) =>
+  Effect.tryPromise(() => writeFile(path, text)).pipe(
+    Effect.catch(e => Effect.logWarning(`input for run ${run.id}`, e))
   );
+
+const writeNews = (run: Run, input: string, cursor: NewsCursor, t: IssueWithPull) =>
+  writeInput(run, join(input, 'news.md'), `${formatNews(t, cursor).text || 'Nothing new yet.'}\n`);
 
 export const findUngranted = (
   step: Step,
@@ -273,6 +280,7 @@ export const runAttempt = (
     const before = replying ? yield* writeCheckoutTree(work) : undefined;
     const t = yield* readIssueWithPull(w, run, graph);
     yield* writeReceivedEvents(run, getEvents(t));
+    yield* writeInput(run, join(work.input, 'issue.md'), context(t));
     const pulled = w.branch === undefined || t.issue.pull !== undefined || t.pull !== undefined;
     if ('wait' in step.does)
       return done({
@@ -283,15 +291,16 @@ export const runAttempt = (
       });
 
     const replies: string[] = [];
+    const outputs: (Result.Result<string, string> | undefined)[] = [];
     let tried = run;
     const takeCut = (cut: { outcome: Outcome; at: string; events: Event[] }) =>
       Effect.map(readContinuedRun({ ...tried, eventCursor: cut.at }, cut.events), next => done(cut.outcome, next));
     let spoke: string | undefined;
-    const readInterrupt = (by: Run, cursor: NewsCursor) =>
+    const readInterrupt = (by: Run, cursor: NewsCursor, input: string) =>
       Effect.gen(function* () {
         const now = yield* Effect.result(readIssueWithPull(w, run, graph));
         if (Result.isFailure(now)) return yield* Effect.logWarning(`news for run ${run.id}`, now.failure);
-        yield* writeNews(run, work, cursor, now.success);
+        yield* writeNews(run, input, cursor, now.success);
         yield* writeReceivedEvents(run, getEvents(now.success)).pipe(
           Effect.catch(e => Effect.logWarning(`received events for run ${run.id}`, e))
         );
@@ -300,8 +309,8 @@ export const runAttempt = (
         );
         return cut && (cut.outcome.kind !== 'answer' || w.concurrency === 'cancel') ? cut : undefined;
       });
-    const watch = (by: Run, cursor: NewsCursor) =>
-      readInterrupt(by, cursor).pipe(
+    const watch = (by: Run, cursor: NewsCursor, input: string) =>
+      readInterrupt(by, cursor, input).pipe(
         Effect.delay('1 minute'),
         Effect.repeat({ until: cut => cut !== undefined }),
         Effect.map(cut => cut!)
@@ -313,7 +322,7 @@ export const runAttempt = (
       const started = Date.now();
       const reads = step.does.reads === 'traces';
       if (reads) yield* writeTraces(graph, run.issue, run.id, work);
-      const env = { ...makeScriptEnv(work, run.issue), ...(reads && getTraceFiles(sandboxPaths.news)) };
+      const env = { ...makeScriptEnv(work, run.issue), ...(reads && getTraceFiles(sandboxPaths.input)) };
       const out = yield* runShell(step.does.run, graph, work.dir, env, minutes);
       const result: CheckResult = {
         check: step.name,
@@ -349,7 +358,7 @@ export const runAttempt = (
         ...kinds.map(k => proposalExamples[k as keyof typeof proposalExamples]),
       ].join('\n');
       const outside = [
-        `People may comment while you work: ${sandboxPaths.news}/news.md holds what is new, refreshed every minute. Read it before you finish.`,
+        `People may comment while you work: ${sandboxPaths.input}/news.md holds what is new, refreshed every minute. Read it before you finish.`,
         agent.reads && tracesPrompt,
       ];
       const looked = siblings.filter(
@@ -403,10 +412,16 @@ export const runAttempt = (
             {
               ...makeAgentSessionSpec(graph, name, work),
               prompt,
-              read: [sandboxPaths.news],
+              read: [sandboxPaths.input],
               ...(resume && { resume }),
             },
-            { item, until: watch(tried, cursor), first: readInterrupt(tried, cursor), fresh }
+            {
+              item,
+              from: work.input,
+              until: input => watch(tried, cursor, input),
+              first: input => Effect.andThen(writeNews(run, input, cursor, t), readInterrupt(tried, cursor, input)),
+              fresh,
+            }
           );
           spoke = r.id ?? spoke;
           tried = yield* readContinuedRun(
@@ -437,7 +452,6 @@ export const runAttempt = (
           return r;
         });
       for (const [i, item] of items.entries()) {
-        yield* writeNews(run, work, caught.newsCursor, t);
         const first = item === undefined ? prompt : `${prompt}\n\n## Item\n\n${item}`;
         const resume = keeps ? tried.sessions[step.name] : undefined;
         const turn = [
@@ -449,6 +463,7 @@ export const runAttempt = (
         const r = yield* talk(resume ? formatParagraphs(turn) : first, first, caught.newsCursor, resume, item);
         if (r.cut) return yield* takeCut(r.cut);
         replies.push(r.final);
+        outputs.push(r.output);
       }
       const session = step.each === undefined ? tried.sessions[step.name] : undefined;
       const now = session && Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run, graph)));
@@ -461,6 +476,7 @@ export const runAttempt = (
         const r = yield* talk(steer, `${prompt}\n\n${steer}`, since.newsCursor, session);
         if (r.cut) return yield* takeCut(r.cut);
         replies.splice(0, replies.length, r.final);
+        outputs.splice(0, outputs.length, r.output);
         tried = yield* readContinuedRun(
           { ...tried, eventCursor: pickNewest(tried.eventCursor, late.at, pickLastReceived(now))! },
           late.events
@@ -468,7 +484,7 @@ export const runAttempt = (
       }
     }
 
-    const parsed = replies.map(reply => parseProposals(reply, !('run' in step.does)));
+    const parsed = replies.map((reply, i) => parseProposals(reply, !('run' in step.does), outputs[i]));
     const proposals = parsed.flatMap(p => p.proposals);
     const merging = own ? proposals.flatMap(p => (p.kind === 'merge' ? [p.number] : [])) : [];
     const merges = yield* Effect.all(
@@ -534,7 +550,7 @@ export const runAttempt = (
             },
             graph
           ),
-          Effect.map(watch(tried, { at: tried.eventCursor ?? run.started }), cut => ({ cut }))
+          Effect.map(watch(tried, { at: tried.eventCursor ?? run.started }, work.input), cut => ({ cut }))
         );
     if (!answered && step.checks.length > 0) tree = yield* writeCheckoutTree(work);
     if ('cut' in checked) return yield* takeCut(checked.cut);

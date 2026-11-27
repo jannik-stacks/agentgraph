@@ -12,7 +12,7 @@ export const makeFakeModal = (dir: string) => {
   const makeBox = (box: (typeof boxes)[number]) => ({
     exec: async (argv: string[], o: { env: Record<string, string> }) => {
       const [cmd = 'sh', ...args] = argv.map(arg =>
-        arg.replace(/^(\w+=)(\/(homes|graph|news)(\/.*)?)$/s, `$1${box.root}$2`)
+        arg.replace(/^(\w+=)(\/(homes|graph|input|output)(\/.*)?)$/s, `$1${box.root}$2`)
       );
       const child = spawn(cmd, args, {
         env: { ...process.env, ...o.env, AGENTGRAPH_BOX_ROOT: box.root },

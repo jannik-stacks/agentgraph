@@ -13,13 +13,15 @@
     <id>/checks.jsonl       or .zst
     <id>/trace.jsonl        or .zst
     <id>/labels.jsonl
+    <id>/files/             start files, copied to each session's /input/files
+    <id>/<session>/output/  session output, kept when not empty
     mirror.git
     .envs/refs.jsonl
     files/<sha256>
     homes/<id>/
     logs/<sha256>.gz
     .locks/
-    cache/                 graphs/, work/, index/, news/, scratch/, sync/
+    cache/                 graphs/, work/, index/, input/, scratch/, sync/
 ```
 
 Keep data outside the repo. Update `checkout` when moving a checkout. Local trackers require `tracker/origin.git`. Homes support resumes and forks; caches can be rebuilt. <!-- code: src/instance.ts#readInstance --> <!-- code: src/disk.ts#readEnvRefs src/disk.ts#writeEnvRefs src/mirror.ts#makeSandbox src/services.ts#hostSettings src/env.ts#getCachePath src/env.ts#getCheckoutPaths --> <!-- code: src/instance.ts#ensureInstance -->

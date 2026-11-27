@@ -1,4 +1,4 @@
-import { join, dirname } from 'node:path';
+import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { Effect, Stream, Result } from 'effect';
 import { type Result as ResultValue, defaultReturns, findMismatch, defaultPass, readScriptResult } from '../result.ts';
@@ -64,7 +64,7 @@ export const writeTraces = (graph: Graph, issue: number, run: string, work: Chec
       }))
     );
     const own = yield* Stream.runCollect(store.read(run));
-    const files = getTraceFiles(dirname(work.news));
+    const files = getTraceFiles(work.input);
     yield* Effect.promise(() =>
       Promise.all([
         writeFile(files.AGENTGRAPH_TRACES, transcript(issue, read)),
@@ -73,7 +73,7 @@ export const writeTraces = (graph: Graph, issue: number, run: string, work: Chec
     );
   });
 
-export const tracesPrompt = `The traces of the runs on this issue are in \`${getTraceFiles(sandboxPaths.news).AGENTGRAPH_TRACES}\`, an absolute path outside the checkout: open it exactly as written. Per session they hold the prompt, thinking, tool calls and replies, then checks, proposals and moves. Read it in pages and grep it; cite entries by run and line.`;
+export const tracesPrompt = `The traces of the runs on this issue are in \`${getTraceFiles(sandboxPaths.input).AGENTGRAPH_TRACES}\`, an absolute path outside the checkout: open it exactly as written. Per session they hold the prompt, thinking, tool calls and replies, then checks, proposals and moves. Read it in pages and grep it; cite entries by run and line.`;
 
 type AttemptOutput = Checkout & {
   run: string;
@@ -127,7 +127,7 @@ const makeCheckEntry = (
 
 const writeCheckFiles = (graph: Graph, left: AttemptOutput, traces: boolean) =>
   Effect.gen(function* () {
-    const files = getCheckFiles(dirname(left.news));
+    const files = getCheckFiles(left.input);
     yield* Effect.promise(() =>
       Promise.all([
         writeFile(files.AGENTGRAPH_PROPOSALS, JSON.stringify(left.proposals)),
@@ -150,7 +150,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const info = check.mode === 'info';
     const started = Date.now();
     const minutes = graph.limits.minutes;
-    const base = { ...makeScriptEnv(work, work.issue), ...getCheckFiles(sandboxPaths.news) };
+    const base = { ...makeScriptEnv(work, work.issue), ...getCheckFiles(sandboxPaths.input) };
     const listed = check.each
       ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
       : [undefined];
@@ -172,14 +172,19 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     let judge = earlier;
     const settle = (
       item: string | undefined,
-      value: ResultValue | undefined,
+      value: ResultValue | string | undefined,
       exit?: number,
       output?: string,
       spend = sumSpend([])
     ): CheckItemResult => {
       const exited = exit !== undefined && { exit };
-      const unread = value === undefined ? 'its last line is no JSON object' : findMismatch(returns, value);
-      if (unread || !value)
+      const unread =
+        value === undefined
+          ? 'its last line is no JSON object'
+          : typeof value === 'string'
+            ? value
+            : findMismatch(returns, value);
+      if (unread || typeof value !== 'object')
         return {
           item,
           pass: info,
@@ -241,7 +246,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
         const cost = () => sumSpend(lines.flatMap(line => ('session' in line ? [line.session] : [])));
         const judged = yield* runJudge(
           graph,
-          lines,
+          { run, lines },
           step,
           {
             ...makeAgentSessionSpec(graph, check.agent, work),
@@ -249,9 +254,9 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
             returns,
             prompt: judge && judge === earlier ? `${again}\n\n${prompt}` : prompt,
             ...(judge && { resume: judge }),
-            ...(reads && { read: [sandboxPaths.news] }),
+            ...(reads && { read: [sandboxPaths.input] }),
           },
-          item,
+          { item, from: work.input },
           prompt
         ).pipe(
           Effect.catchTag('SessionStop', e =>

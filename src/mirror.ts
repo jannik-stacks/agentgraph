@@ -240,21 +240,18 @@ export const makeSandbox = (o: {
       const empty = (graph: Parameters<Sandbox['Service']['checkout']>[3]) =>
         Effect.gen(function* () {
           const id = randomBytes(6).toString('hex');
-          const { dir, news, scratch } = getCheckoutPaths(o.data, id);
+          const { dir, input, scratch } = getCheckoutPaths(o.data, id);
           yield* Effect.acquireRelease(
             Effect.tryPromise({
               try: async () => {
                 writeCheckoutOwner(dir);
-                await Promise.all([dir, news, scratch].map(p => mkdir(p, { recursive: true })));
+                await Promise.all([dir, input, scratch].map(p => mkdir(p, { recursive: true })));
               },
               catch: e => infra((e as Error).message),
             }).pipe(Effect.onError(() => Effect.promise(() => removeCheckout(o.data, id)))),
             () => Effect.promise(() => removeCheckout(o.data, id))
           );
-          return yield* open(
-            { dir, base: '', git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir }, news: join(news, 'news.md') },
-            graph
-          );
+          return yield* open({ dir, base: '', git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir }, input }, graph);
         });
 
       const checkout: Sandbox['Service']['checkout'] = (ref, branch, keep, graph) =>
@@ -269,14 +266,14 @@ export const makeSandbox = (o: {
           const base = onto ? yield* inMirror(['merge-base', rev, onto]) : rev;
           const id = randomBytes(6).toString('hex');
           const paths = getCheckoutPaths(o.data, id);
-          const { dir, index, news, scratch } = paths;
+          const { dir, index, input, scratch } = paths;
           const work: Checkout = {
             dir,
             base,
             ...(base !== rev && { head: rev }),
             ...(saved && { saved }),
             git: checkoutGit(paths),
-            news: join(news, 'news.md'),
+            input,
           };
           const save = (name: string) =>
             commitCheckout(
@@ -308,7 +305,7 @@ export const makeSandbox = (o: {
             yield* Effect.tryPromise({
               try: async () => {
                 await mkdir(dirname(index), { recursive: true });
-                await mkdir(news, { recursive: true });
+                await mkdir(input, { recursive: true });
                 await mkdir(scratch, { recursive: true });
                 await copyFile(join(admin, 'index'), index);
               },

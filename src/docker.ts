@@ -84,7 +84,13 @@ const getMounts = (c: SandboxCommand, mounts: Mount[]): Mount[] => [
   { src: c.dir, dst: sandboxPaths.work, readonly: !!c.readonly },
   ...(c.home ? [{ src: c.home, dst: sandboxPaths.home }] : []),
   ...(c.graph ? [{ src: c.graph, dst: sandboxPaths.graph, readonly: true }] : []),
-  ...mounts.map(m => ({ ...m, readonly: !!(m.readonly || (c.readonly && m.dst !== sandboxPaths.scratch)) })),
+  ...(c.input ? [{ src: c.input, dst: sandboxPaths.input, readonly: true }] : []),
+  ...(c.output ? [{ src: c.output, dst: sandboxPaths.output }] : []),
+  ...mounts.flatMap(m =>
+    c.input && m.dst === sandboxPaths.input
+      ? []
+      : [{ ...m, readonly: !!(m.readonly || (c.readonly && m.dst !== sandboxPaths.scratch)) }]
+  ),
 ];
 
 export const dockerArgs = (
@@ -583,7 +589,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
         Effect.gen(function* () {
           const found = yield* readImage(graph, image);
           const box = found.id;
-          const { news, scratch } = getCheckoutPaths(o.data, basename(work.dir));
+          const { scratch } = getCheckoutPaths(o.data, basename(work.dir));
           const base = work.base;
           const prepared = base
             ? yield* Effect.gen(function* () {
@@ -670,7 +676,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
                 sharedMounts: prepared?.sharedMounts ?? [],
                 mounts: [
                   ...(prepared?.mounts ?? []),
-                  { src: news, dst: sandboxPaths.news, readonly: true },
+                  { src: work.input, dst: sandboxPaths.input, readonly: true },
                   { src: scratch, dst: sandboxPaths.scratch },
                 ],
               })

@@ -84,6 +84,7 @@ export class Store extends Context.Service<
     log: (output: string, pass: boolean) => Effect.Effect<StoredLog | undefined, StoreError>;
     putFile: (bytes: Uint8Array, signal: AbortSignal) => Effect.Effect<string, StoreError>;
     readFile: (hash: string) => Effect.Effect<Uint8Array, StoreError>;
+    getRunDir: (id: string) => string;
   }
 >()('agentgraph/Store') {}
 
@@ -246,6 +247,7 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
         return bytes;
       }),
     getRecord: readRun,
+    getRunDir: id => join(dir, id),
     get: id => readRun(id).pipe(Effect.map(run => (run && isOnIssue(run) ? run : undefined))),
     listRecords,
     list: filter => listRecords(filter).pipe(Effect.map(runs => runs.filter(isOnIssue))),

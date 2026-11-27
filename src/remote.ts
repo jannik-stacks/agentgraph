@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { Duration, Effect, Exit, Layer, Schedule, Scope, Semaphore, Stream } from 'effect';
 import { getCachePath, makeToolchainSetupCommands } from './env.ts';
@@ -188,8 +188,6 @@ export const makeBoxRunner = (
                 })
               );
 
-            const news = put(dirname(work.news), sandboxPaths.news);
-
             const lines = (c: SandboxCommand): Stream.Stream<string | Pick<CommandExit, 'code'>, SandboxError> =>
               Stream.unwrap(
                 Effect.gen(function* () {
@@ -199,10 +197,11 @@ export const makeBoxRunner = (
                   const bounded = { duration: Duration.minutes(c.minutes), orElse: () => Effect.failSync(late) };
                   yield* Effect.timeoutOrElse(before(c, home), bounded);
                   if (c !== toolchain) yield* provision;
-                  yield* Effect.timeoutOrElse(news, bounded);
+                  const input = put(c.input ?? work.input, sandboxPaths.input);
+                  yield* Effect.timeoutOrElse(input, bounded);
                   yield* Effect.forkScoped(
                     Effect.repeat(
-                      news.pipe(Effect.catch(e => Effect.logWarning('box news refresh failed', e))),
+                      input.pipe(Effect.catch(e => Effect.logWarning('box input refresh failed', e))),
                       Schedule.spaced('1 minute')
                     )
                   );

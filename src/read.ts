@@ -1,6 +1,6 @@
 import { constants, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { lstat, mkdir, open, rename, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { Result, Schema } from 'effect';
 
@@ -65,26 +65,32 @@ export const readJsonlRows = <S extends Schema.ConstraintDecoder<unknown>>(path:
 
 export const maxPluginFileBytes = 1_048_576;
 
+export const isPlainPath = (path: string) =>
+  !isAbsolute(path) && path.split('/').every(p => !['', '.', '..'].includes(p) && !p.includes('\\'));
+
 export const findPathUnder = async (root: string, path: string) => {
-  const parts = path.split('/');
-  if (isAbsolute(path) || parts.some(p => ['', '.', '..'].includes(p) || p.includes('\\')))
-    throw new Error(`${path}: not a plain relative path`);
+  if (!isPlainPath(path)) throw new Error(`${path}: not a plain relative path`);
   let at = root;
-  for (const part of ['', ...parts]) {
+  for (const part of ['', ...path.split('/')]) {
     at = join(at, part);
-    if ((await lstat(at).catch(readOrUndefined))?.isSymbolicLink()) throw new Error(`${path}: ${at} is a symlink`);
+    if ((await lstat(at).catch(readOrUndefined))?.isSymbolicLink())
+      throw new Error(`${path}: ${relative(root, at) || '.'} is a symlink`);
   }
   return at;
 };
 
 export const readFileUnder = async (root: string, path: string) => {
-  const file = await open(await findPathUnder(root, path), constants.O_RDONLY | constants.O_NOFOLLOW).catch(
-    readOrUndefined
-  );
+  const file = await open(
+    await findPathUnder(root, path),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  ).catch(readOrUndefined);
   if (!file) return undefined;
   try {
-    if ((await file.stat()).size > maxPluginFileBytes) throw new Error(`${path}: over ${maxPluginFileBytes} bytes`);
-    return await file.readFile('utf8');
+    const stat = await file.stat();
+    if (!stat.isFile()) throw new Error(`${path}: not a regular file`);
+    const bytes = stat.size <= maxPluginFileBytes ? await file.readFile() : undefined;
+    if (!bytes || bytes.byteLength > maxPluginFileBytes) throw new Error(`${path}: over ${maxPluginFileBytes} bytes`);
+    return bytes.toString('utf8');
   } finally {
     await file.close();
   }

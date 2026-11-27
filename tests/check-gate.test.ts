@@ -17,7 +17,7 @@ const measureChecks = async (sessions: number, judged = false) => {
   removeAfter(root);
   const work = join(root, 'work');
   mkdirSync(work);
-  mkdirSync(join(root, 'news'));
+  mkdirSync(join(root, 'input'));
   git(work, 'init', '-q');
   git(work, 'commit', '-q', '--allow-empty', '-m', 'base');
   const base = makeTestGraph('graph');
@@ -99,7 +99,7 @@ const measureChecks = async (sessions: number, judged = false) => {
             dir: work,
             base: 'HEAD',
             git: { GIT_DIR: join(work, '.git'), GIT_WORK_TREE: work },
-            news: join(root, 'news', `${run}.md`),
+            input: join(root, 'input'),
           },
           small
         );

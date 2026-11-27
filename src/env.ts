@@ -676,7 +676,7 @@ export const getCheckoutPaths = (data: string, id: string) => {
     dir,
     owner: `${dir}.owner`,
     index: getCachePath(data, 'index', id),
-    news: getCachePath(data, 'news', id),
+    input: getCachePath(data, 'input', id),
     scratch: getCachePath(data, 'scratch', id),
   };
 };
