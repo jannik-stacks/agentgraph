@@ -11,7 +11,12 @@ export const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
 
 export const verbTable = {
   start: { input: Schema.Struct({ text: OptionalText, step: Step }) },
-  answer: { input: Schema.Struct({ text: Schema.String, under: Step }) },
+  answer: {
+    input: Schema.Struct({
+      text: Schema.String,
+      under: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w-]+$/))),
+    }),
+  },
   stop: {
     input: Schema.Struct({ why: OptionalText }),
     apply: (run: Run, { why }: { why?: string }): Outcome | undefined =>
