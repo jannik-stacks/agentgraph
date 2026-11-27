@@ -97,7 +97,7 @@ export type Trigger<W = unknown> = {
   settingsSchema: Schema.Codec<W, unknown>;
   columns?: (settings: W) => string[] | undefined;
   match?: (event: Event, settings: W) => EventCall | undefined;
-  move?: (event: Event, settings: W) => Move | undefined;
+  move?: (event: Event, settings?: W) => Move | undefined;
 };
 export type WatchInstance = {
   name: string;

@@ -186,15 +186,9 @@ export function pickEventMove(graph: Triggers, w: Workflow, run: Run, m: Event, 
   const step = w.steps.find(s => s.name === run.step);
   const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
   const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
-  const claimed =
-    !m.bot && Object.hasOwn(w.on, m.kind) ? graph.registry.triggers[m.kind]?.move?.(m, w.on[m.kind]) : undefined;
-  const usual =
-    m.kind === 'merged' || m.kind === 'approved' || (m.kind === 'label' && m.label === 'approved')
-      ? 'pass'
-      : m.kind === 'changes_requested'
-        ? 'back'
-        : m.call && 'answer';
-  return usable(hooked) ?? usable(claimed) ?? usable(usual);
+  const triggers = Object.entries(graph.registry.triggers);
+  const listed = triggers.map(([key, t]) => (!m.bot && Object.hasOwn(w.on, key) ? t.move?.(m, w.on[key]) : undefined));
+  return [hooked, ...listed, ...triggers.map(([, t]) => t.move?.(m))].map(usable).find(Boolean);
 }
 
 export function getEventOutcome(
