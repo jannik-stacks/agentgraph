@@ -399,9 +399,7 @@ export type InstanceHost = {
   readonly store: {
     getRecord: (id: string) => Effect.Effect<RunRecord | undefined, StoreError>;
     list: (filter?: Partial<Pick<Run, 'workflow' | 'issue' | 'status'>>) => Effect.Effect<Run[], StoreError>;
-    listRecords: (
-      filter?: Partial<Pick<Run, 'workflow' | 'issue' | 'status'>>
-    ) => Effect.Effect<RunRecord[], StoreError>;
+    listRecords: (filter?: Parameters<InstanceHost['store']['list']>[0]) => Effect.Effect<RunRecord[], StoreError>;
     read: (id: string, from?: number) => Stream.Stream<Trace, StoreError>;
     readChecks: (id: string) => Effect.Effect<CheckEntry[], StoreError>;
     readLog: (hash: string) => Effect.Effect<string | undefined, StoreError>;
