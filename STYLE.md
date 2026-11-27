@@ -209,3 +209,7 @@ Each rule here names the check that enforces it. A `bin/ratchets.mjs` count fail
     `no-restricted-properties`).
 66. Only the files `.oxlintrc.json` lists read `process.env`; other engine code gets settings and secrets from
     them or from Effect `Config` (oxlint `node/no-process-env`).
+67. A test stays well under its timeout: `npm run check` lists every test at half its timeout or more and fails at
+    80 percent; a slow test gets faster, split, or a place in the `tools` project (`bin/slow-tests.mjs`).
+68. `npm run check` ends with `check: exit N`, its real exit code, so a piped run still shows the result
+    (`bin/check.sh`).
