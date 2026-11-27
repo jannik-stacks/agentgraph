@@ -86,35 +86,28 @@ export const appendInboxEvents = (data: string, events: readonly unknown[], now 
     })
   );
 
-export const writeInboxAcks = (data: string, keys: readonly string[], drop = false) =>
+export const writeInboxAcks = (data: string, keys: readonly string[]) =>
   keys.length
     ? writeInbox(
         data,
         appendJsonlRows(
           getInboxPath(data),
-          keys.map(ack => ({ ack, ...(drop && { drop }) }))
+          keys.map(ack => ({ ack }))
         )
       )
     : Effect.void;
 
-export const removeStaleInboxEvents = (data: string, maxAgeMs: number, now = Date.now()) =>
-  Effect.gen(function* () {
-    const stale = readInbox(data).pending.filter(p => now - Date.parse(p.event.at) > maxAgeMs);
-    yield* writeInboxAcks(
-      data,
-      stale.map(p => p.key),
-      true
-    );
-    return stale.map(p => p.event.at).toSorted()[0];
-  });
-
-export const removeOldInboxRows = (data: string, keepMs = 86_400_000, now = Date.now()) =>
+export const removeOldInboxEvents = (data: string, staleMs: number, now = Date.now()) =>
   writeInbox(
     data,
     Effect.sync(() => {
-      const rows = [...readInboxKeys(data)].flatMap(([key, { event, acked }]) =>
-        !acked ? [{ key, event }] : now - Date.parse(event.at) <= keepMs ? [{ key, event }, { ack: key }] : []
+      const age = (m: Event) => now - Date.parse(m.at);
+      const keys = [...readInboxKeys(data)];
+      const stale = keys.flatMap(([, { event, acked }]) => (!acked && age(event) > staleMs ? [event.at] : []));
+      const rows = keys.flatMap(([key, { event, acked }]) =>
+        age(event) > (acked ? 86_400_000 : staleMs) ? [] : [{ key, event }, ...(acked ? [{ ack: key }] : [])]
       );
       writeFileAtomic(getInboxPath(data), rows.map(row => `${JSON.stringify(row)}\n`).join(''));
+      return stale.toSorted()[0];
     })
   );

@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
-import { appendInboxEvents, readInbox, removeOldInboxRows, removeStaleInboxEvents } from './inbox.ts';
+import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
 
 export type ServedInstance = Omit<WatchInstance, 'files'> & {
   plugin: string;
@@ -50,8 +50,7 @@ export const makeWatchHost = ({ retryMs = 30_000 } = {}) => {
     serve: async (i: ServedInstance) => {
       served.set(i.name, i);
       if (i.watch && !stops.has(i.plugin)) stops.set(i.plugin, await i.watch(makeContext(i.plugin)));
-      await Effect.runPromise(removeOldInboxRows(i.data));
-      const stale = await Effect.runPromise(removeStaleInboxEvents(i.data, i.every * 60_000));
+      const stale = await Effect.runPromise(removeOldInboxEvents(i.data, i.every * 60_000));
       if (stale)
         await i
           .readEvents(new Date(Date.parse(stale) - 300_000).toISOString())

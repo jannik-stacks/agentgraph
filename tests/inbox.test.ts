@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { appendInboxEvents, readInbox, removeStaleInboxEvents, writeInboxAcks } from '../src/run/inbox.ts';
+import { appendInboxEvents, readInbox, removeOldInboxEvents, writeInboxAcks } from '../src/run/inbox.ts';
 import { makeTestEvent } from './world.ts';
 
 const now = Date.parse('2026-10-16T00:10:00.000Z');
@@ -66,7 +66,7 @@ describe('inbox', () => {
     const old = said('2026-10-16T00:01:00.000Z');
     const young = said('2026-10-16T00:08:00.000Z');
     await deliver(dir, [old, young]);
-    expect(await Effect.runPromise(removeStaleInboxEvents(dir, 5 * 60_000, now))).toBe(old.at);
+    expect(await Effect.runPromise(removeOldInboxEvents(dir, 5 * 60_000, now))).toBe(old.at);
     expect(readInbox(dir).pending.map(p => p.event)).toEqual([young]);
     expect(await deliver(dir, [old, young])).toEqual({ added: 1, dropped: 0 });
   });
