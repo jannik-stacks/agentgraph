@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { Tracker, findBranchPull } from '../tracker.ts';
 import { type Graph } from '../folder.ts';
@@ -10,7 +11,8 @@ import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeMovedStatus } from './settle.ts';
 import { findUndispatchable, pickCallRun, queueVerbCall, startProposedRun } from './start.ts';
-import { type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
+import { formatCause, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
+import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
 import { formatRunBranch } from './events.ts';
 import { parseRunMeta, syncIssue } from './sync.ts';
@@ -51,6 +53,11 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
   Effect.gen(function* () {
     if (call.workflow === undefined || call.issue === undefined)
       return { ok: false as const, why: 'start takes a workflow and an issue' };
+    const { files = {}, ...traced } = call;
+    const bad = Object.keys(files).find(path => !isPlainPath(path));
+    if (bad !== undefined) return { ok: false as const, why: `start file ${bad} is not a plain relative path` };
+    if (Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > maxPluginFileBytes)
+      return { ok: false as const, why: `start files are over ${maxPluginFileBytes} bytes` };
     const { text, step } = call.input;
     const p = { kind: 'run' as const, workflow: call.workflow, issue: call.issue, ...(step && { step }) };
     const refused = yield* findUndispatchable(graph, { id: call.source.actor }, [p], true);
@@ -61,10 +68,21 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     });
     if (!child)
       return { ok: false as const, why: `could not start ${p.workflow} on #${p.issue}: its run id was taken` };
+    const store = yield* Store;
+    const dir = join(store.getRunDir(child.id), 'files');
+    yield* Effect.forEach(Object.entries(files), ([path, body]) =>
+      Effect.tryPromise({
+        try: () => writeFileUnder(dir, path, body),
+        catch: e => new TrackerError({ message: `start file ${path}: ${formatCause(e)}` }),
+      })
+    );
     if (text)
-      yield* Effect.flatMap(Store, s =>
-        s.trace(child.id, { at: child.started, step: child.step, call: { ...call, at: child.started }, ...meta })
-      );
+      yield* store.trace(child.id, {
+        at: child.started,
+        step: child.step,
+        call: { ...traced, at: child.started },
+        ...meta,
+      });
     return { ok: true as const, runs: [child] };
   });
 
@@ -82,6 +100,7 @@ const runVerb = (
       return { ok: true, runs: yield* Effect.forEach(ids, id => resumeRun(graph, id)) };
     }
     if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
+    if (call.files) return { ok: false, why: `${call.verb} takes no files` };
     const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };
     const queued = yield* pickCallRun(graph, owned);
     if ('why' in queued) return { ok: false, why: queued.why };
