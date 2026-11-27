@@ -212,13 +212,7 @@ describe('the human verbs on a tracker folder', () => {
         wrote(file, `${file}\n`),
         reply(
           { kind: 'push', branch: `agentgraph/${n}`, message: `feat: add ${file}` },
-          {
-            kind: 'pull_request',
-            branch: `agentgraph/${n}`,
-            base: n === 1 ? 'main' : 'agentgraph/1',
-            title: `Add ${file}`,
-            body: `Adds ${file}.`,
-          }
+          { kind: 'pull_request', branch: `agentgraph/${n}`, base: 'main', title: `Add ${file}`, body: `Adds ${file}.` }
         ),
       ],
       [start(`r${n}`), reply({ kind: 'comment', body: 'Looks right.' })],

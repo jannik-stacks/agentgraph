@@ -39,18 +39,12 @@ const land = (where: ReturnType<typeof world>, head: string, squash: (clone: str
   return git(clone, 'rev-parse', 'HEAD');
 };
 
-const child = (content = 'bye\n', file = 'bye.txt', base = 'agentgraph/7') => [
+const child = (content = 'bye\n', file = 'bye.txt') => [
   start('a'),
   wrote(file, content),
   reply(
     { kind: 'push', branch: 'agentgraph/9', message: 'Add bye' },
-    {
-      kind: 'pull_request',
-      branch: 'agentgraph/9',
-      base,
-      title: 'Add bye',
-      body: 'Stacks on #7. Closes #9',
-    }
+    { kind: 'pull_request', branch: 'agentgraph/9', base: 'main', title: 'Add bye', body: 'Stacks on #7. Closes #9' }
   ),
 ];
 
@@ -130,7 +124,7 @@ describe('stacks', () => {
   it('with stacks off, opens the same issue as an independent pull request off main', async () => {
     const where = world();
     parent(where);
-    const { specs, run } = services(where, [child('bye\n', 'bye.txt', 'main')]);
+    const { specs, run } = services(where, [child()]);
     const parked = await run(runSteps(flow, run9(), { ...merging, stacks: false }));
     expect(parked.stackBase).toBeUndefined();
     expect(specs[0]!.prompt).toContain('pull requests go into main.');

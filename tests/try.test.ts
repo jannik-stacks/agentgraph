@@ -81,17 +81,6 @@ describe('pickTryOutcome', () => {
       ["pull request base release is not this run's base main"],
     ],
     [
-      'refuses a pull request that skips the stack base',
-      {
-        base: 'agent/2',
-        run: { stackBase: { branch: 'agent/2', pull: 3, sha: 'def' } },
-        proposals: [
-          { kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'b' },
-        ] as AgentProposal[],
-      },
-      ["pull request base main is not this run's base agent/2"],
-    ],
-    [
       'accepts a pull request into the run base',
       {
         proposals: [
@@ -138,7 +127,7 @@ describe('pickTryOutcome', () => {
       run: { stackBase: { branch: 'agent/2', pull: 3, sha: 'def' }, onto: { sha: 'abc' } },
       proposals: [
         push,
-        { kind: 'pull_request', branch: 'agent/1', base: 'agent/2', title: 't', body: 'Stacks on #9. Body' },
+        { kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'Stacks on #9. Body' },
       ],
     });
     expect(verdict).toMatchObject({
@@ -146,6 +135,7 @@ describe('pickTryOutcome', () => {
         { ...push, onto: 'abc' },
         { kind: 'pull_request', base: 'agent/2', body: 'Body\n\nStacks on #3' },
       ],
+      problems: [],
     });
   });
 
