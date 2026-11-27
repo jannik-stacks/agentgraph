@@ -7,29 +7,12 @@
       "type": "object",
       "properties": {
         "usd-per-run": {
-          "anyOf": [
-            {
-              "type": "number",
-              "exclusiveMinimum": 0
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "number",
+          "exclusiveMinimum": 0
         },
-        "max": {
-          "type": "object",
-          "properties": {
-            "minutes": {
-              "type": "number",
-              "exclusiveMinimum": 0
-            },
-            "usd-per-run": {
-              "type": "number",
-              "exclusiveMinimum": 0
-            }
-          },
-          "additionalProperties": false
+        "minutes": {
+          "type": "number",
+          "exclusiveMinimum": 0
         }
       },
       "additionalProperties": false
@@ -38,5 +21,23 @@
   },
   "triggers": {},
   "tools": {},
-  "hooks": ["session"]
+  "hooks": ["session"],
+  "key": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "usd-per-run": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "minutes": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "definitions": {}
+  }
 }

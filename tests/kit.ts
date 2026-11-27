@@ -25,6 +25,9 @@ export const makeTestHookContext = <S = undefined>(
   tracker: { searchIssues: async () => [] },
   meta: { read: () => undefined },
   signal: new AbortController().signal,
+  key: undefined,
+  data: { read: async () => undefined, write: async () => {} },
+  claim: async () => undefined,
   write,
 });
 

@@ -14,6 +14,7 @@ import { getRecordedResult } from '../result.ts';
 import { startTools } from '../tools.ts';
 import { readPluginHost } from '../plugin.ts';
 import { isRecord } from '../meta.ts';
+import { readKey } from '../keys.ts';
 import { removeNonFilesUnder, readFileUnder } from '../read.ts';
 import { formatRedactedText, formatSqueezed } from '../context.ts';
 import { type Checkout, formatCause, type SessionSpec, SessionStop, type Trace, type TrackerError } from '../types.ts';
@@ -228,6 +229,7 @@ const openSession = <A, R>(
     const box = yield* Effect.serviceOption(Sandbox);
     const custom = spec.tools.filter(name => Object.hasOwn(graph.registry.tools, name));
     const host = custom.length ? yield* Effect.orDie(readPluginHost(graph.registry.env)) : undefined;
+    const workflow = custom.length && typeof into === 'string' ? (yield* store.get(into))?.workflow : undefined;
     const server = custom.length
       ? yield* Effect.acquireRelease(
           Effect.tryPromise({
@@ -242,6 +244,7 @@ const openSession = <A, R>(
                   repo: graph.repo,
                   tracker: { searchIssues: (...args) => Effect.runPromise(tracker.value.searchIssues(...args)) },
                   host: host!,
+                  key: plugin => readKey(graph.keys, plugin, { workflow, step }),
                 },
                 event => Effect.runPromise(write({ at: new Date().toISOString(), step, sessionEvent: event, key })),
                 { save: (bytes, signal) => Effect.runPromise(store.putFile(bytes, signal)), session: key },

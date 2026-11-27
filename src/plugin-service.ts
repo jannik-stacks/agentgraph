@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { asSchema, type Tool } from 'ai';
-import { Effect, Redacted, Schema } from 'effect';
+import { Effect, Redacted, Schema, type SchemaAST } from 'effect';
 import { isRecord } from './meta.ts';
 import {
   parseSettings,
@@ -30,10 +30,30 @@ const replaceNotNull = (value: unknown): unknown =>
         ? Object.fromEntries(Object.entries(value).map(([key, v]) => [key, replaceNotNull(v)]))
         : value;
 
-const toDocument = (schema: Schema.Top) =>
-  Schema.decodeUnknownSync(SchemaDocument)(
+const findLoss = (ast: SchemaAST.AST, path: string): string | undefined => {
+  if (ast.checks?.some(check => !check.annotations?.toJsonSchema)) return `${path} has a filter without JSON Schema`;
+  if (ast.encoding && !(ast._tag === 'Objects' && ast.encoding.every(link => link.to._tag === 'Objects')))
+    return `${path} transforms its value, such as a decoding default`;
+  const children =
+    ast._tag === 'Objects'
+      ? ast.propertySignatures.map(p => [p.type, `${path}.${String(p.name)}`] as const)
+      : ast._tag === 'Union' || ast._tag === 'Arrays'
+        ? [...('types' in ast ? ast.types : [...ast.elements, ...ast.rest])].map(type => [type, path] as const)
+        : [];
+  for (const [child, at] of children) {
+    const loss = findLoss(child, at);
+    if (loss) return loss;
+  }
+  return undefined;
+};
+
+const toDocument = (schema: Schema.Top, where: string) => {
+  const loss = findLoss(schema.ast, where);
+  if (loss) throw new Error(`${loss}; JSON Schema cannot express it, so restate it`);
+  return Schema.decodeUnknownSync(SchemaDocument)(
     replaceNotNull(Schema.toJsonSchemaDocument(schema, { onExcessProperty: 'error' }))
   );
+};
 
 const Body = Schema.Struct({
   call: Schema.String,
@@ -43,6 +63,7 @@ const Body = Schema.Struct({
   input: Schema.optionalKey(Schema.Unknown),
   repo: Schema.optionalKey(Schema.String),
   meta: Schema.optionalKey(Schema.Unknown),
+  key: Schema.optionalKey(Schema.Unknown),
 });
 
 const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
@@ -57,9 +78,12 @@ const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
   return {
     name: plugin.name,
     env: plugin.env ?? [],
-    ...(plugin.settingsSchema && { settings: toDocument(plugin.settingsSchema) }),
+    ...(plugin.settingsSchema && { settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`) }),
     triggers: Object.fromEntries(
-      Object.entries(plugin.triggers ?? {}).map(([key, t]) => [key, toDocument(t.settingsSchema)])
+      Object.entries(plugin.triggers ?? {}).map(([key, t]) => [
+        key,
+        toDocument(t.settingsSchema, `plugin ${plugin.name} trigger ${key}`),
+      ])
     ),
     tools: Object.fromEntries(
       await Promise.all(
@@ -70,6 +94,17 @@ const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
       )
     ),
     hooks: hookKinds.filter(kind => plugin.on?.[kind]),
+    ...(plugin.key && { key: toDocument(plugin.key, `plugin ${plugin.name} key`) }),
+    ...(plugin.claims && {
+      claims: plugin.claims.map(({ at, key, schema }) => ({
+        at,
+        key,
+        schema: toDocument(schema, `plugin ${plugin.name} key ${key} in ${at}`),
+      })),
+    }),
+    ...(plugin.data && {
+      data: { ...plugin.data, schema: toDocument(plugin.data.schema, `plugin ${plugin.name} data`) },
+    }),
   };
 };
 
@@ -118,7 +153,8 @@ const base: PluginContext<unknown> = {
   files,
   log: message => console.error(`${manifest.name}: ${message}`),
 };
-type Route = (input: unknown, context: ToolContext<unknown> & HookContext<unknown>, call: string) => unknown;
+type Context = ToolContext<unknown, unknown> & HookContext<unknown, unknown>;
+type Route = (input: unknown, context: Context, call: string) => unknown;
 const routes = new Map<string, Route>([
   ...Object.entries((definition.tools ?? {}) as Record<string, Tool>).map(([name, t]): [string, Route] => [
     `/tools/${name}`,
@@ -169,12 +205,27 @@ const server = createServer(async (request, response) => {
       controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
       send({ ask: id, ...fields } as ServiceLine);
     });
-  const context: ToolContext<unknown> & HookContext<unknown> & { priceUsd: typeof priceUsd } = {
+  const context: Context & { priceUsd: typeof priceUsd } = {
     ...base,
     repo: body.repo ?? '',
     signal: controller.signal,
     abortSignal: controller.signal,
     meta: { read: () => body.meta as ReturnType<HookContext['meta']['read']> },
+    key: body.key !== undefined && definition.key ? Schema.decodeUnknownSync(definition.key)(body.key) : body.key,
+    data: {
+      read: async owner => {
+        const value = await ask({ op: 'readData', ...(owner !== undefined && { owner }) });
+        return (owner ?? manifest.name) === manifest.name && value !== undefined && definition.data
+          ? Schema.decodeUnknownSync(definition.data.schema)(value)
+          : value;
+      },
+      write: async value =>
+        ask({
+          op: 'writeData',
+          value: definition.data ? Schema.encodeUnknownSync(definition.data.schema)(value) : value,
+        }),
+    },
+    claim: (at, name, key, step) => ask({ op: 'readClaim', at, name, key, ...(step !== undefined && { step }) }),
     tracker: { searchIssues: (query, options) => ask({ op: 'searchIssues', query, ...(options && { options }) }) },
     write: (issue, proposal) => ask({ op: 'write', issue, proposal }),
     readFile: ref =>

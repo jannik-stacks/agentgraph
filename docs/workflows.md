@@ -116,7 +116,7 @@ Runs wait at human steps, on `ask` or after exhausting `tries` or `rounds`. Ques
 
 ## Limits on an issue
 
-`agent:usd-per-run:<n>` and `agent:minutes:<n>` apply when their last label event came from a trusted person. Duplicate limits, values that are not numbers above 0, or values above `plugins.limits.max` make the run wait with a reason. Values are never clamped. The shipped [`limits` plugin](plugins.md#run-hooks) does this. <!-- code: src/plugins/limits.ts#readLimits src/workflow.ts#findTrustedLabel src/run/check.ts#runStepChecks -->
+`agent:usd-per-run:<n>` and `agent:minutes:<n>` apply when their last label event came from a trusted person. Duplicate limits, values that are not numbers above 0, or values above the host `limits({ max })` make the run wait with a reason. Values are never clamped. The shipped [`limits` plugin](plugins.md#run-hooks) does this. <!-- code: src/plugins/limits.ts#readLimits src/workflow.ts#findTrustedLabel src/run/check.ts#runStepChecks -->
 
 The engine reads labels before setup and every try. End checks, asides, follows and catch-ups use the recorded `minutes`, which limit each command. <!-- code: src/run/steps.ts#runSteps src/folder.ts#makeRunGraph -->
 

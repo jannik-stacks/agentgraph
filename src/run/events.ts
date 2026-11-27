@@ -28,6 +28,8 @@ import {
 import { type IssueWithPull, getEvents } from '../context.ts';
 import { Tracker } from '../tracker.ts';
 import { Store } from '../store.ts';
+import { readClaim, readKey } from '../keys.ts';
+import { makeItemData } from './item.ts';
 import { getRunSpend } from '../trace.ts';
 import { findRunPull, readWorkedPull } from './pull/branch.ts';
 import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
@@ -182,13 +184,19 @@ const readHooks = (graph: Graph) =>
       );
     return graph.registry.hooks.map(hook => ({
       ...hook,
-      context: (run: Run, signal: AbortSignal): HookContext<unknown> & Pick<PluginHost, 'prices'> => ({
+      context: (run: Run, signal: AbortSignal): HookContext<unknown, unknown> & Pick<PluginHost, 'prices'> => ({
         ...hook.context(host),
         prices: host.prices,
         signal,
         repo: graph.repo,
         tracker: { searchIssues: (...args) => runPromise(tracker.searchIssues(...args)) },
         meta: { read: () => run.meta?.[hook.plugin] },
+        key: readKey(graph.keys, hook.plugin, run),
+        data: makeItemData(graph, hook.plugin, run.issue, runPromise),
+        claim: async (at, name, key, step) =>
+          graph.registry.keys[at]?.[key]?.plugin === hook.plugin
+            ? readClaim(graph.keys, at, name, key, step)
+            : undefined,
         write: (issue, proposal) => runPromise(write(run, issue, proposal)),
       }),
     }));
@@ -204,10 +212,10 @@ export const readRunSpend = (id: string) =>
   );
 
 const callHook = <A>(
-  hook: { context: (run: Run, signal: AbortSignal) => HookContext<unknown> },
+  hook: { context: (run: Run, signal: AbortSignal) => HookContext<unknown, unknown> },
   run: Run,
   result: Schema.Codec<A, unknown>,
-  call: (context: HookContext<unknown>) => unknown
+  call: (context: HookContext<unknown, unknown>) => unknown
 ) =>
   Effect.tryPromise({ try: async signal => call(hook.context(run, signal)), catch: e => e }).pipe(
     Effect.timeout('30 seconds'),
@@ -242,7 +250,7 @@ export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
   Effect.gen(function* () {
     let current = run;
     for (const hook of yield* readHooks(graph)) {
-      const call = hook[key] as ((input: unknown, context: HookContext<unknown>) => unknown) | undefined;
+      const call = hook[key] as ((input: unknown, context: HookContext<unknown, unknown>) => unknown) | undefined;
       if (!call) continue;
       current = yield* callHook(hook, current, Schema.UndefinedOr(Patch), c => call({ ...input, run: run.id }, c)).pipe(
         Effect.flatMap(patch => applyPatch(hook.plugin, current, patch)),

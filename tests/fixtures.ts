@@ -1,7 +1,8 @@
 import type { VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
-import { eyes, limits } from '../src/plugins/index.ts';
+import { eyes, folder, github, limits } from '../src/plugins/index.ts';
 import { makePluginFiles } from '../src/plugin.ts';
+import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
@@ -107,6 +108,9 @@ export const compileWorkflowText = (path: string, text: string, names: Parameter
 const kinds = ['comment', 'label', 'push', 'pull_request', 'merge', 'issue', 'ask', 'back'] as const;
 const doc = <T>(name: string, fields: T) => ({ ...fields, name, path: `${name}.md`, body: `You are ${name}.` });
 
+export const claimKey = (plugin: string, schema: KeyClaim['schema']) =>
+  makeKeyClaims((['settings', 'workflow', 'step'] as const).map(at => ({ plugin, at, key: plugin, schema })));
+
 export const makeTestHook = (
   plugin: { name: string; on?: object },
   settings?: unknown
@@ -146,10 +150,13 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     ),
     workflows: f.workflows,
     limits: { minutes: 1, parallel: 2, sessions: 2 },
+    keys: [],
     registry: {
       tools: {},
       pages: [],
-      hooks: [makeTestHook(eyes()), makeTestHook(limits(), { 'usd-per-run': 10 })],
+      hooks: [makeTestHook(eyes()), makeTestHook(limits(), {})],
+      keys: claimKey('limits', limits().manifest.key!),
+      data: { folder: folder().data!, github: github().data! },
       trackers: {},
       syntaxes: [comments().syntax!],
       triggers: builtinTriggers,

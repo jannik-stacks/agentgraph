@@ -13,6 +13,7 @@ import {
   type RunLink,
 } from './event.ts';
 import type { Proposal } from './proposal.ts';
+import type { JsonValue } from './meta.ts';
 import { readGit } from './git.ts';
 import { type Checkout, TrackerError, type InstanceHost } from './types.ts';
 import type { Instance } from './settings.ts';
@@ -60,6 +61,8 @@ export class Tracker extends Context.Service<
       names?: Partial<Record<IssueStatus, string>>
     ) => Effect.Effect<void, TrackerError>;
     writeStatusHeader?: (number: number, header: string) => Effect.Effect<void, TrackerError>;
+    readData?: (number: number) => Effect.Effect<Record<string, JsonValue>, TrackerError>;
+    writeData?: (number: number, owner: string, value: JsonValue) => Effect.Effect<void, TrackerError>;
     slug?: Effect.Effect<string, TrackerError>;
     studio?: string;
   }

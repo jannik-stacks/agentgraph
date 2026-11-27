@@ -94,15 +94,21 @@ describe('a plugin behind a plugin service', () => {
     ).rejects.toThrow('differs from its entry');
   });
 
-  it('checks settings against the manifest schema', async () => {
+  it('checks settings against the manifest schema, and the host max in the service', async () => {
     const limits = new URL('../src/plugins/limits.ts', import.meta.url);
     const entry = makeRemotePlugin({ manifest: readManifest(limits), spawn: limits });
     await expect(readRegistry(entry, { limits: { 'usd-per-run': -1 } })).rejects.toThrow('plugins.limits.usd-per-run');
-    await expect(readRegistry(entry, { limits: { cap: 3 } })).rejects.toThrow('plugins.limits.cap');
-    const [hook] = (await readRegistry(entry, { limits: { 'usd-per-run': 20, max: { 'usd-per-run': 10 } } })).hooks;
-    await expect(hook!.session!({} as never, { ...makeTestHookContext(), ...hook!.context(host) })).rejects.toThrow(
-      'max usd-per-run is below usd-per-run 20'
-    );
+    await expect(readRegistry(entry, { limits: { max: { minutes: 3 } } })).rejects.toThrow('plugins.limits.max');
+    const capped = makeRemotePlugin({
+      manifest: readManifest(limits),
+      spawn: limits,
+      args: { max: { usdPerRun: 10 } },
+    });
+    const [hook] = (await readRegistry(capped, {})).hooks;
+    const context = { ...makeTestHookContext(), ...hook!.context(host), key: { 'usd-per-run': 20 } };
+    await expect(hook!.session!({ minutes: 30, spend: { usd: 0 } } as never, context)).resolves.toMatchObject({
+      call: { verb: 'wait', input: { why: 'usd-per-run 20 is over the limits max of 10.' } },
+    });
   });
 
   it('refuses tools and hooks listed in the engine process', async () => {

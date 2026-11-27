@@ -55,7 +55,7 @@ export const moveKinds = ['comment', 'approved', 'changes_requested', 'merged'] 
 export const isMoveKind = (kind: Event['kind']): kind is (typeof moveKinds)[number] =>
   (moveKinds as readonly string[]).includes(kind);
 
-const StepFile = Schema.Struct({
+export const StepFile = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   run: Schema.optionalKey(Schema.String),
   returns: Schema.optionalKey(Schema.mutable(Schema.Array(ProposalKind))),

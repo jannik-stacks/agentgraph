@@ -34,6 +34,7 @@ import { hostGit, readGit, mergeTreeOnto, commitPublishedTree } from '../git.ts'
 import { waitForLock } from '../owner.ts';
 import { writeFileAtomic } from '../store.ts';
 import { splitFrontmatter } from '../workflow.ts';
+import { JsonValue } from '../meta.ts';
 import { type Checkout, TrackerError } from '../types.ts';
 import {
   branchPrefix,
@@ -549,6 +550,13 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
             const body = makeBodyWithStatus(t.body, header);
             if (body !== t.body) writeIssue(dir, { ...t, body });
           }),
+        readData: n =>
+          locked(async () => ({ ...(await readItemData(dir, n)), folder: { labels: (await must(n)).labels } })),
+        writeData: (n, owner, value) =>
+          locked(async () => {
+            await must(n);
+            writeFileAtomic(getIssuePath(dir, n, 'data.json'), { ...(await readItemData(dir, n)), [owner]: value });
+          }),
         findPost: (n, p, operation) =>
           locked(async (): Promise<Applied | undefined> => {
             if (p.kind === 'comment') {
@@ -711,9 +719,17 @@ export const makeFolderSetup = (dir: string | undefined): TrackerSetup => {
   };
 };
 
+const readItemData = async (dir: string, n: number) =>
+  parseJson(
+    Schema.Record(Schema.String, JsonValue),
+    (await readIssueFile(dir, n, 'data.json')) ?? '{}',
+    getIssuePath(dir, n, 'data.json')
+  );
+
 export const folder = () =>
   makePlugin({
     name: 'folder',
+    data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     watch: watchTrackerEdits,
     tracker: ({ dir }) => makeFolderSetup(dir),
   });

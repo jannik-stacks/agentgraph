@@ -79,7 +79,15 @@ Hooks run one at a time, in the order of the `plugins` list. Each hook has 30 se
 
 `on.session` gets the run (`id`, `workflow`, `step`, `status`, `tries`, `rounds`, `waiting`), the `issue` with its `labels` and `events` when the tracker answered, the run's `spend`, `limits.minutes` as `minutes`, and `stop: 'timeout'` after a timeout. It may return `{ meta, minutes, costNote, call }`. `minutes` is the timeout for the run's next sessions and commands; the lowest value wins. `costNote` follows the cost in the status header. `call: { verb: 'wait', input: { why } }` makes the run wait with `waiting: { on: <plugin>, why }`; the last plugin that calls wins. When trusted events reach a run that waits on a plugin, the session hooks run again; when none calls `wait`, the run goes on. A throw or a timeout makes the run wait on that plugin. People cannot call `wait`. <!-- code: src/plugin.ts#SessionHook src/run/events.ts#runSessionHooks src/run/events.ts#readHookMoves src/verbs.ts#verbTable -->
 
-The shipped `limits` plugin holds `usd-per-run`, `max` and the [limit labels](workflows.md#limits-on-an-issue). It keeps the values in force, who set them, and the timeout in `meta.limits`.
+The shipped `limits` plugin holds `usd-per-run`, `minutes` and the [limit labels](workflows.md#limits-on-an-issue). Its ceiling is the `max` factory argument. It keeps the values in force, who set them, and the timeout in `meta.limits`.
+
+## Keys and item data
+
+A plugin with a `key` schema owns `plugins.<name>` in settings, a workflow and a step. `claims: [{ at, key, schema }]` adds a bare key where the engine reads: `settings`, `workflow`, `step`, `agent` or `check`. Both come from the plugin's manifest as JSON Schema, and the engine checks every key from that alone when the graph loads. A key no listed plugin claims, a claim on an engine key and two plugins on the same key are graph problems. A filter or a decoding default that JSON Schema cannot hold fails `--manifest` with the plugin and key named; restate it in plain fields. Hooks and tools get `key`, the nearest of step, workflow and settings; `claim(at, name, key, step?)` reads any key the plugin claims.
+
+`data: { schema, reads }` gives the plugin one entry on each tracker item. `data.read()` returns its own entry, `data.read(owner)` another plugin's entry when `reads` lists it, and `data.write(value)` replaces its own. The folder tracker keeps entries in `data.json` beside the issue and the GitHub tracker in a hidden section at the end of the body; each shows its labels as its own entry.
+
+<!-- code: src/keys.ts#compileKeys src/keys.ts#readKey src/run/item.ts#makeItemData src/plugins/folder.ts#readItemData src/plugins/github.ts#readBodyData src/plugin-service.ts#findLoss -->
 
 The shipped `eyes` plugin puts 👀 on each comment, label or column event a run takes and keeps the latest ones in `meta.eyes.reactions`. Leave `eyes()` out of the list to turn it off. The shipped `board` plugin moves issues on a project board:
 

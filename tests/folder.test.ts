@@ -182,24 +182,11 @@ describe('loadGraph', () => {
     ['{ usd-per-run: .nan }', 'plugins.limits.usd-per-run:'],
     ['{ usd-per-run: .inf }', 'plugins.limits.usd-per-run:'],
     ['{ usd-per-run: -1 }', 'plugins.limits.usd-per-run:'],
-    ['{ max: { minutes: .inf } }', 'plugins.limits.max.minutes:'],
-    ['{ max: { minutes: -5 } }', 'plugins.limits.max.minutes:'],
-    ['{ max: { usd-per-run: .inf } }', 'plugins.limits.max.usd-per-run:'],
-    ['{ max: { memory: 8g } }', 'plugins.limits.max.memory: Expected no excess property'],
+    ['{ minutes: -5 }', 'plugins.limits.minutes:'],
+    ['{ max: { minutes: 5 } }', 'plugins.limits.max: Expected no excess property'],
   ])('rejects plugins.limits %s', async (limits, message) => {
     const found = await problems(graphDir({ 'settings.yaml': `plugins: { limits: ${limits} }\n` }));
     expect(found.join('\n')).toContain(message);
-  });
-
-  it('reads plugins.limits.max with the keys labels may raise', async () => {
-    const graph = await Effect.runPromise(
-      loadShippedGraph(
-        graphDir({ 'settings.yaml': 'plugins: { limits: { max: { usd-per-run: 60, minutes: 180 } } }\n' }),
-        harnesses
-      )
-    );
-    const hook = graph.registry.hooks.find(h => h.plugin === 'limits')!;
-    expect(hook.context({ data: '', env: {} }).settings).toEqual({ max: { 'usd-per-run': 60, minutes: 180 } });
   });
 
   it('reports wrong values, unknown keys, unknown agents and checks without a command or agent', async () => {
@@ -229,7 +216,9 @@ describe('loadGraph', () => {
       'settings.yaml: limits.usdPerRun: is unexpected, expected: "memory" | "cpus" | "minutes" | "parallel" | "sessions"'
     );
     expect(found).toContainEqual(
-      expect.stringMatching(/^workflows\/w\.md: steps\.x\.bogus: is unexpected, expected: "agent" \| "run" \|/)
+      expect.stringMatching(
+        /^workflows\/w\.md: steps\.x\.bogus: is unexpected, no listed plugin claims it, expected: "agent" \| "run" \|/
+      )
     );
   });
 
