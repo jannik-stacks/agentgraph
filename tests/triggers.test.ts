@@ -49,4 +49,22 @@ describe('triggers', () => {
       eventCursor: '2026-10-16T00:00:05.000Z',
     });
   });
+
+  it.each(['/agent hello', '/agent:restart'])('starts or restarts nothing on an edited %s', async body => {
+    const where = world();
+    const { specs, run } = services(where, []);
+    await run(
+      Effect.flatMap(Store, s =>
+        s.put({
+          ...fresh(),
+          status: 'done',
+          ended: '2026-10-16T00:00:02.000Z',
+        })
+      )
+    );
+    say(where, edited(body, '2026-10-16T00:00:05.000Z'));
+    expect(await run(syncIssue(graph, 7, true))).toEqual([]);
+    expect(await run(Effect.flatMap(Store, s => s.list({ issue: 7 })))).toHaveLength(1);
+    expect(specs).toEqual([]);
+  });
 });

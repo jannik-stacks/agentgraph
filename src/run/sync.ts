@@ -82,6 +82,7 @@ export const parseRunMeta = (meta: Run['meta']) =>
 
 const feedback = (m: Event) =>
   m.trusted &&
+  !m.comment?.edited &&
   (m.kind === 'comment' ||
     m.kind === 'changes_requested' ||
     m.kind === 'commit' ||
@@ -424,7 +425,8 @@ export const syncIssue = (
                 : routed
                   ? graph.workflows[router]
                   : undefined));
-        if (!w || (used.has(m) && restart === undefined) || !(sourced || m.trusted) || young(m.issue)) continue;
+        if (!w || m.comment?.edited || (used.has(m) && restart === undefined) || !(sourced || m.trusted)) continue;
+        if (young(m.issue)) continue;
         if (!open.has(m.issue) && (m.kind !== 'comment' || !isInScope(graph, yield* tracker.issue(m.issue)))) continue;
         const old =
           restart === undefined &&
