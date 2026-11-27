@@ -52,10 +52,7 @@ const readInboxKeys = (data: string) => {
 const findPending = (keys: ReturnType<typeof readInboxKeys>) =>
   [...keys].flatMap(([key, { event, acked }]) => (acked ? [] : [{ key, event }]));
 
-export const readInbox = (data: string) => {
-  const keys = readInboxKeys(data);
-  return { keys: new Set(keys.keys()), pending: findPending(keys) };
-};
+export const readInbox = (data: string) => ({ pending: findPending(readInboxKeys(data)) });
 
 const writers = new Map<string, Semaphore.Semaphore>();
 
@@ -70,7 +67,6 @@ export const appendInboxEvents = (data: string, events: readonly unknown[], now 
     data,
     Effect.gen(function* () {
       const known = readInboxKeys(data);
-      const keys = new Set(known.keys());
       const rows: { key: string; event: Event }[] = [];
       let dropped = 0;
       for (const m of events) {
@@ -81,12 +77,12 @@ export const appendInboxEvents = (data: string, events: readonly unknown[], now 
           continue;
         }
         const key = getInboxKey(m as Event);
-        if (keys.has(key)) continue;
-        keys.add(key);
+        if (known.has(key)) continue;
+        known.set(key, { event: m as Event, acked: false });
         rows.push({ key, event: m as Event });
       }
       if (rows.length) yield* appendJsonlRows(getInboxPath(data), rows);
-      return { added: rows.length, dropped, pending: rows.length > 0 || findPending(known).length > 0 };
+      return { added: rows.length, dropped, pending: findPending(known).length > 0 };
     })
   );
 
