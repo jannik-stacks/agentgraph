@@ -272,6 +272,25 @@ describe('drive', () => {
     expect((globalThis as { found?: unknown }).found).toEqual(expect.any(Array));
   });
 
+  it('calls on.end once when an ended run is shown twice before anything stores it', async () => {
+    const where = world();
+    const dir = join(where.data, 'graph');
+    const plugin = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
+    mkdirSync(join(dir, 'plugins'), { recursive: true });
+    writeFileSync(
+      join(dir, 'plugins', 'ends.ts'),
+      `import { makePlugin } from '${plugin}';\nexport default makePlugin({ name: 'ends', on: { end: async ({ run }) => { (globalThis.ended ??= []).push(run); } } });\n`
+    );
+    const { run } = services(where, []);
+    const { statusUnsynced: _shown, ...running } = fresh();
+    const done = { ...running, status: 'done' as const };
+    const withEnds = { ...graph, dir, registry: await readPlugins(dir) };
+    await run(Effect.flatMap(Store, s => s.put(running)));
+    await run(writeStatus(w, done, withEnds));
+    await run(writeStatus(w, done, withEnds));
+    expect((globalThis as { ended?: unknown[] }).ended).toEqual([running.id]);
+  });
+
   it('stamps the image and the harness versions it holds', async () => {
     const docker = fakeDocker({ 'image inspect': 'sha256:stamped' });
     const where = world();

@@ -110,9 +110,9 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
       }
       yield* writeAppliedTrace(run.id, run.step, posted);
     }
-    if (isRunDone(run) && !(before && isRunDone(before)))
-      next = yield* runHooks(graph, next, 'end', { issue: run.issue, status: run.status });
-    if (shown === !next.statusUnsynced && next === run) return run;
+    const ended = isRunDone(run) && !(before && isRunDone(before));
+    if (ended) next = yield* runHooks(graph, next, 'end', { issue: run.issue, status: run.status });
+    if (shown === !next.statusUnsynced && next === run && !ended) return run;
     const { statusUnsynced: _statusUnsynced, ...rest } = next;
     const saved = { ...rest, ...(!shown && { statusUnsynced: true as const }) };
     yield* store.put(saved);
