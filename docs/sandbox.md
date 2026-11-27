@@ -168,7 +168,7 @@ Set relay authorization in `GATEWAY_HEADERS`, or per-agent keys in `AGENTGRAPH_P
 
 ## Secrets on the host
 
-Only `AGENTGRAPH_APP_KEY`, `AGENTGRAPH_PROXY_KEYS` and `AGENTGRAPH_SESSION_ENV` names accept `_FILE` sources, including `AGENTGRAPH_APP_KEY_FILE`, read once per start. <!-- code: src/main.ts#readEngineEnv -->
+Only `AGENTGRAPH_APP_KEY`, `AGENTGRAPH_PROXY_KEYS`, `AGENTGRAPH_SESSION_ENV` and the names a plugin lists in `env` accept `_FILE` sources, including `AGENTGRAPH_APP_KEY_FILE`, read once per start. <!-- code: src/main.ts#readEngineEnv src/plugin.ts#readPluginEnv -->
 
 Bench keys stay in the engine's memory. <!-- code: bin/bench.ts#readBenchKeys -->
 
