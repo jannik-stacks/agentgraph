@@ -241,7 +241,7 @@ describe('drive', () => {
       join(dir, 'plugins', 'b.ts'),
       hook(
         'b',
-        "(globalThis.statusChanges ??= []).push(change); globalThis.found = await ctx.tracker.searchIssues('hello'); await ctx.tracker.writeField(change.issue, { project: 'acme/3', field: 'Status', value: change.to });"
+        "(globalThis.statusChanges ??= []).push(change); globalThis.found = await ctx.tracker.searchIssues('hello'); await ctx.write(change.issue, { kind: 'field', project: 'acme/3', field: 'Status', value: change.to });"
       )
     );
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
@@ -250,13 +250,20 @@ describe('drive', () => {
     const asked = await run(
       Effect.flatMap(Tracker, f =>
         runSteps(w, fresh(), { ...graph, dir, registry }).pipe(
-          Effect.provideService(Tracker, { ...f, writeField: (...args) => Effect.sync(() => void fields.push(args)) })
+          Effect.provideService(Tracker, {
+            ...f,
+            apply: (n, p, work) =>
+              p.kind === 'field'
+                ? Effect.sync(() => (fields.push([n, p]), { proposal: p, ok: true }))
+                : f.apply(n, p, work),
+          })
         )
       )
     );
     expect(asked).toMatchObject({ status: 'waiting', reason: 'Continue?' });
-    expect(fields.at(-1)).toEqual([7, { project: 'acme/3', field: 'Status', value: 'needs-answer' }]);
+    expect(fields.at(-1)).toEqual([7, { kind: 'field', project: 'acme/3', field: 'Status', value: 'needs-answer' }]);
     expect((globalThis as { statusChanges?: unknown[] }).statusChanges?.at(-1)).toEqual({
+      run: asked.id,
       issue: 7,
       repo: graph.repo,
       from: 'working',

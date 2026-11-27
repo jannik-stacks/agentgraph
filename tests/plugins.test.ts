@@ -54,6 +54,15 @@ it('orders hooks by the plugins keys in settings, then by filename', async () =>
   expect(loaded.hooks.map(h => h.plugin)).toEqual(['d', 'a', 'b', 'c']);
 });
 
+it('orders hooks by origin before settings, so a shipped plugin speaks after a graph plugin', async () => {
+  const dir = await makePluginDir({ 'plugins/a.ts': hook('a'), 'plugins/b.ts': hook('b') });
+  const shipped = makePlugin({ name: 's', on: { status: () => undefined } });
+  for (const origin of ['host', 'repo'] as const)
+    expect(
+      (await readPlugins(dir, { s: {}, b: {} }, { builtins: [shipped], origin })).hooks.map(h => h.plugin)
+    ).toEqual(['b', 'a', 's']);
+});
+
 it('records where each plugin came from without refusing any', async () => {
   const dir = await makePluginDir({ 'plugins/a.ts': hook('a') });
   const shipped = makePlugin({ name: 'b', on: { status: () => undefined } });

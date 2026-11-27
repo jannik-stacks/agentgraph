@@ -1,4 +1,5 @@
 import { comments } from '../src/plugins/comments.ts';
+import { defaults } from '../src/plugins/defaults.ts';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect } from 'effect';
@@ -11,7 +12,7 @@ import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import mention from './fixtures/triggers/plugins/mention.ts';
 import { reply, start } from './fixtures.ts';
-import { git, issuePath, makeTestContext, tmp, writeIssueAt } from './kit.ts';
+import { git, issuePath, makeTestHookContext, tmp, writeIssueAt } from './kit.ts';
 import { world, services, say, comment, makeTestEvent, readTrace } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
@@ -280,6 +281,21 @@ describe('syncIssue with an on.event hook', () => {
     ]);
   });
 
+  it('lets a stop from any hook win over a move a later hook says', async () => {
+    const { graph, calls } = await hooked({ a: "return 'stop';", b: "return 'answer';" });
+    const where = world();
+    const { run } = services(where, []);
+    const stored = (await run(
+      Effect.andThen(
+        waiting(where),
+        Effect.flatMap(Store, s => s.get('run-7'))
+      )
+    ))!;
+    const m = comment(7, 'morgan', true, 'rename hello', at(5));
+    const moves = await run(readHookMoves(graph, issue, stored, [m]));
+    expect([calls().map(c => c[3]), [...moves.hooked]]).toEqual([[null, 'stop'], [[m.id, 'stop']]]);
+  });
+
   it.each(['pass', 'back'] as const)('applies a %s said off a human wait once the run waits on a human', async move => {
     const { graph, calls } = await hooked({ late: `return '${move}';` });
     const where = world();
@@ -364,6 +380,81 @@ describe('syncIssue with an on.event hook', () => {
   });
 });
 
+describe('syncIssue with on.delivery and on.end hooks', () => {
+  const plugin = (name: string, delivery: string) => `
+import { appendFileSync } from 'node:fs';
+import { Schema } from 'effect';
+import { makePlugin } from '@jannik-stacks/agi/plugins';
+const settings = Schema.Struct({ log: Schema.String });
+export default makePlugin<typeof settings.Type>({
+  name: '${name}',
+  settingsSchema: settings,
+  on: {
+    delivery: ({ run, issue, events }, { settings, meta }) => {
+      appendFileSync(settings.log, JSON.stringify(['${name}', run, issue, events.map(e => e.comment?.body)]) + '\\n');
+      ${delivery}
+    },
+    end: ({ run, status }, { settings, meta }) => {
+      appendFileSync(settings.log, JSON.stringify(['${name}', run, status]) + '\\n');
+      return { meta: { ...meta.read(), ended: status } };
+    },
+  },
+});
+`;
+
+  it('hands each consumed event to every plugin in order, keeps their meta, and goes on past a failing hook', async () => {
+    const dir = tmp('delivery-plugins');
+    const log = join(dir, 'log');
+    mkdirSync(join(dir, 'plugins'), { recursive: true });
+    writeFileSync(join(dir, 'plugins', 'broken.ts'), plugin('broken', "throw new Error('down');"));
+    writeFileSync(
+      join(dir, 'plugins', 'tally.ts'),
+      plugin(
+        'tally',
+        'return { meta: { delivered: [...(meta.read()?.delivered ?? []), ...events.map(e => e.comment?.body)] } };'
+      )
+    );
+    const graph = {
+      ...all,
+      dir,
+      registry: await readPlugins(dir, { broken: { log }, tally: { log } }, { builtins: [comments, defaults] }),
+    };
+    const where = open();
+    say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
+    const { run } = services(where, [[start('f'), reply()]]);
+    await run(Effect.andThen(waiting(where), syncIssue(graph, 7)));
+    say(where, comment(8, 'morgan', true, '/agent:stop', at(6)));
+    await run(syncIssue(graph, 7));
+    const lines = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l));
+    expect(lines).toEqual([
+      ['broken', 'run-7', 7, ['rename hello']],
+      ['tally', 'run-7', 7, ['rename hello']],
+      ['broken', 'run-7', 7, ['/agent:stop']],
+      ['tally', 'run-7', 7, ['/agent:stop']],
+      ['broken', 'run-7', 'stopped'],
+      ['tally', 'run-7', 'stopped'],
+    ]);
+    expect(
+      await run(
+        Effect.map(
+          Effect.flatMap(Store, s => s.get('run-7')),
+          r => [r?.status, r?.meta]
+        )
+      )
+    ).toEqual([
+      'stopped',
+      {
+        broken: { ended: 'stopped' },
+        tally: { delivered: ['rename hello', '/agent:stop'], ended: 'stopped' },
+        defaults: { reactions: [{ issue: 8, comment: at(6) }] },
+      },
+    ]);
+  });
+});
+
 const makeHookInput = (body: string, more = {}) => ({
   event: { ...comment(7, 'morgan', true, body, at(5)), ...more },
   issue: { number: 7, labels: [], author: 'morgan' },
@@ -372,9 +463,7 @@ const makeHookInput = (body: string, more = {}) => ({
 
 describe('the mention plugin', () => {
   const context = {
-    repo: 'acme/app',
-    ...makeTestContext({ words: ['@kit-bot'] }),
-    tracker: { searchIssues: async () => [] },
+    ...makeTestHookContext({ words: ['@kit-bot'] }),
     signal: new AbortController().signal,
     priceUsd: () => undefined,
   } satisfies Parameters<EventHook<{ words: string[] }>>[1];

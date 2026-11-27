@@ -1,5 +1,7 @@
 import type { VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
+import { defaults } from '../src/plugins/defaults.ts';
+import { makePluginFiles } from '../src/plugin.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
@@ -127,7 +129,19 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     registry: {
       tools: {},
       pages: [],
-      hooks: [],
+      hooks: [
+        {
+          plugin: 'defaults',
+          from: 'shipped',
+          context: h => ({
+            settings: undefined,
+            env: {},
+            files: makePluginFiles(join(h.data, 'plugins', 'defaults')),
+            log: () => {},
+          }),
+          ...(defaults.on as object),
+        },
+      ],
       trackers: {},
       syntaxes: [comments.syntax!],
       triggers: builtinTriggers,

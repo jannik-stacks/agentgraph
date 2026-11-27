@@ -22,6 +22,7 @@ import {
   isCommand,
   isParked,
   makeCallEvent,
+  formatRefusal,
   makeEventWithCall,
   mergeOutcomes,
   pickVerbTarget,
@@ -42,8 +43,9 @@ import {
   readHookMoves,
   readNewestBranch,
   writeReceivedEvents,
+  runHooks,
 } from './events.ts';
-import { writeEyes, writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
+import { writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
 import { formatSettled, makeRunId, startRun } from './start.ts';
 import { runAside, runFollow, runCatchUp } from './follow.ts';
 import { runSteps } from './steps.ts';
@@ -180,17 +182,16 @@ export const syncIssue = (
       });
       return places.filter((s, i) => places.findIndex(t => t.issue === s.issue && t.under === s.under) === i);
     };
-    const eyes = (run: Run, m: Event): Effect.Effect<Run, StoreError, Tracker | Store> => {
-      const call = calls.find(c => c.id === m.id);
-      if (m.source !== undefined)
-        return Effect.gen(function* () {
-          const trace = yield* Stream.runCollect(store.read(run.id));
-          if (call && !trace.some(t => 'call' in t && t.call.id === m.id))
-            yield* store.trace(run.id, { at: m.at, step: run.step, call, ...supplied });
-          return run;
-        });
-      return Effect.map(writeEyes(run, origin.get(m) ?? m.issue, m), eyes => (eyes ? { ...run, eyes } : run));
-    };
+    const writeCallLine = (run: Run, m: Event) =>
+      Effect.gen(function* () {
+        const call = calls.find(c => c.id === m.id);
+        if (!call) return;
+        const trace = yield* Stream.runCollect(store.read(run.id));
+        if (!trace.some(t => 'call' in t && t.call.id === m.id))
+          yield* store.trace(run.id, { at: m.at, step: run.step, call, ...supplied });
+      });
+    const deliver = (run: Run, ms: Event[]) =>
+      runHooks(graph, run, 'delivery', { issue: run.issue, events: ms.map(unmove) });
     const triggered = Object.values(graph.workflows).filter(w => w.on.issue_comment);
     const router = findRouter(graph)?.name;
     const young = (issue: number) =>
@@ -256,12 +257,10 @@ export const syncIssue = (
           for (const a of took) used.add(a);
           const lined = events.filter(l => l.issue === run.issue && l.at > at);
           const outcome = mergeOutcomes([m, ...took.filter(a => a !== m)].map(a => taken(a, a === m ? lined : [])!))!;
-          yield* Effect.forEach(
-            took.filter(a => a !== m),
-            a => writeEyes(run, origin.get(a) ?? a.issue, a)
-          );
+          const delivered = yield* deliver(run, took);
+          yield* writeCallLine(run, m);
           const woken = makeRunWithFreshRound(w, {
-            ...(m.kind === 'comment' && (m.comment?.id || m.source === 'cli') ? yield* eyes(run, m) : run),
+            ...delivered,
             replyTo: findReplyThreads([m, ...took.filter(a => a !== m)]),
           });
           const step = w.steps.find(s => s.name === run.step);
@@ -271,7 +270,7 @@ export const syncIssue = (
               ? undefined
               : yield* (
                   pr?.pull && !(tells.includes(m) && step.back)
-                    ? runAside(w, woken, makeRunGraph(graph, woken), outcome.text, pr.pull, pr.number)
+                    ? runAside(w, woken, makeRunGraph(graph, woken), outcome.text, pr.pull, pr.number, unmove(m))
                     : step.back
                       ? Effect.succeed({ run: woken, outcome: { kind: 'back', why: outcome.text } as const })
                       : Effect.fail(
@@ -290,7 +289,7 @@ export const syncIssue = (
                       return {
                         run: run.retried
                           ? yield* writeStatus(w, retried, graph)
-                          : { ...run, ...(woken.eyes && { eyes: woken.eyes }), retried: true as const },
+                          : { ...delivered, retried: true as const },
                         again: true,
                       };
                     })
@@ -372,7 +371,9 @@ export const syncIssue = (
           const run = yield* startRun(begun, run =>
             Effect.andThen(
               writeReceivedEvents(run, m ? [unmove(m)] : [], run.started),
-              Effect.flatMap(writeStatus(w, run, graph), r => (m ? eyes(r, m) : Effect.succeed(r)))
+              Effect.flatMap(writeStatus(w, run, graph), r =>
+                m ? Effect.tap(deliver(r, [m]), () => writeCallLine(r, m)) : Effect.succeed(r)
+              )
             )
           );
           if (!run) return;
@@ -387,10 +388,12 @@ export const syncIssue = (
         });
       const refuseCommand = (m: Event, why: string) =>
         Effect.gen(function* () {
+          const body = formatRefusal(graph, m, why);
+          if (body === undefined) return;
           const issue = origin.get(m) ?? m.issue;
           const key = getSha(JSON.stringify(['refuse', issue, m.comment?.id, m.at, m.comment?.body]));
           if (!(yield* Effect.isSuccess(store.lock(`refuse-${key}`)))) return;
-          const reply = { kind: 'comment', body: why } as const;
+          const reply = { kind: 'comment', body } as const;
           if (yield* tracker.findPost(issue, reply, key)) return;
           yield* Effect.updateService(tracker.apply(issue, reply), currentRunLinkRef, () => ({
             run: '',

@@ -1,7 +1,8 @@
 import { Effect, Schema, Stream } from 'effect';
 import { type Issue, type Event, Move } from '../event.ts';
-import { type EventHook, readPluginHost } from '../plugin.ts';
-import { OptionalText } from '../proposal.ts';
+import { type EventHook, type HookContext, readPluginHost } from '../plugin.ts';
+import { OptionalText, type Proposal } from '../proposal.ts';
+import { JsonValue, PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { type Prices, getListPriceUsd, readPrices, readPricesPath } from '../prices.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
@@ -20,7 +21,6 @@ import {
 import { type IssueWithPull, getEvents } from '../context.ts';
 import { Tracker, findBranchPull } from '../tracker.ts';
 import { Store } from '../store.ts';
-import { makeContinuedMeta } from '../meta.ts';
 import { type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
 export const isInScope = (graph: Graph, issue?: Issue) =>
@@ -190,25 +190,69 @@ export const pickEventOutcome = (
   return outcome && (outcome.kind === 'stop' || o.held === undefined || m.at < o.held) ? outcome : undefined;
 };
 
-export const readHooks = (graph: Graph) =>
+const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
     const tracker = yield* Tracker;
-    const { writeField } = tracker;
     const host = yield* Effect.orDie(readPluginHost(graph.registry.env));
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<Tracker | Store>());
+    const write = (run: Run, issue: number, proposal: Proposal) =>
+      Effect.gen(function* () {
+        const applied = yield* tracker.apply(issue, proposal);
+        yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
+        return applied;
+      }).pipe(
+        Effect.catchTag('TrackerError', e =>
+          Effect.as(Effect.logWarning(`${proposal.kind} for run ${run.id}`, e), {
+            proposal,
+            ok: false,
+            reason: e.message,
+          })
+        )
+      );
     return graph.registry.hooks.map(hook => ({
       ...hook,
-      context: {
+      context: (run: Run): HookContext<unknown> => ({
         ...hook.context(host),
         repo: graph.repo,
-        tracker: {
-          searchIssues: (...args: Parameters<typeof tracker.searchIssues>) =>
-            Effect.runPromise(tracker.searchIssues(...args)),
-          ...(writeField && {
-            writeField: (...args: Parameters<typeof writeField>) => Effect.runPromise(writeField(...args)),
-          }),
-        },
-      },
+        tracker: { searchIssues: (...args) => runPromise(tracker.searchIssues(...args)) },
+        meta: { read: () => run.meta?.[hook.plugin] },
+        write: (issue, proposal) => runPromise(write(run, issue, proposal)),
+      }),
     }));
+  });
+
+const HookResult = Schema.UndefinedOr(Schema.Struct({ meta: Schema.optionalKey(JsonValue) }));
+
+type RunHookKey = 'status' | 'delivery' | 'end';
+
+export const runHooks = <K extends RunHookKey>(
+  graph: Graph,
+  run: Run,
+  key: K,
+  input: Omit<Parameters<NonNullable<Graph['registry']['hooks'][number][K]>>[0], 'run'>
+) =>
+  Effect.gen(function* () {
+    let current = run;
+    for (const hook of yield* readHooks(graph)) {
+      const call = hook[key] as ((input: unknown, context: HookContext<unknown>) => unknown) | undefined;
+      if (!call) continue;
+      current = yield* Effect.tryPromise(async () => call({ ...input, run: run.id }, hook.context(current))).pipe(
+        Effect.timeout('30 seconds'),
+        Effect.flatMap(Schema.decodeUnknownEffect(HookResult, { onExcessProperty: 'error' })),
+        Effect.flatMap(patch =>
+          patch?.meta === undefined
+            ? Effect.succeed(current)
+            : Effect.map(
+                Schema.decodeUnknownEffect(PluginMetadata)({ ...current.meta, [hook.plugin]: patch.meta }),
+                meta => ({ ...current, meta })
+              )
+        ),
+        Effect.catch(e =>
+          Effect.as(Effect.logWarning(`${key} hook of plugin ${hook.plugin} for run ${run.id}`, e), current)
+        )
+      );
+    }
+    return current;
   });
 
 export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: readonly Event[]) =>
@@ -249,7 +293,7 @@ export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: reado
                   run: { id: run.id, workflow: run.workflow, step: run.step, status: run.status },
                   ...(move && { move }),
                 },
-                { ...hook.context, signal, priceUsd }
+                { ...hook.context(run), signal, priceUsd }
               )
             ).pipe(
               Effect.timeout('30 seconds'),
@@ -278,7 +322,7 @@ export const readHookMoves = (graph: Graph, w: Workflow, run: Run, events: reado
             )
           ));
         if (!line) return { hooked, held: m.at };
-        if (line.move && pickEventMove(w, run, m, line.move) === line.move) last = line.move;
+        if (line.move && last !== 'stop' && pickEventMove(w, run, m, line.move) === line.move) last = line.move;
       }
       if (last) hooked.set(m.id, last);
     }

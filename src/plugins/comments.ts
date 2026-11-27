@@ -51,5 +51,6 @@ export const comments = makePlugin({
       const text = input.text ?? input.why;
       return `/agent${words.map(w => `:${w}`).join('')}${text ? ` ${text}` : ''}`;
     },
+    refuse: why => why,
   },
 });

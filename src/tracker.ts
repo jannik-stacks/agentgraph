@@ -1,4 +1,4 @@
-import { type HookContext, type ToolContext } from './plugin.ts';
+import { type ToolContext } from './plugin.ts';
 import { Context, Effect, type Layer } from 'effect';
 import {
   issueStatuses,
@@ -61,9 +61,6 @@ export class Tracker extends Context.Service<
     ) => Effect.Effect<void, TrackerError>;
     writeStatusHeader?: (number: number, header: string) => Effect.Effect<void, TrackerError>;
     slug?: Effect.Effect<string, TrackerError>;
-    writeField?: (
-      ...args: Parameters<NonNullable<HookContext['tracker']['writeField']>>
-    ) => Effect.Effect<void, TrackerError>;
     studio?: string;
   }
 >()('agentgraph/Tracker') {}

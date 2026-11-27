@@ -16,10 +16,11 @@ import {
   writeReceivedEvents,
   readEarlierBranch,
   findRouter,
+  runHooks,
 } from './events.ts';
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { formatSettled } from './start.ts';
-import { removeThreads, writeEyes, writeStatus, readRunSpend, runEndChecks } from './settle.ts';
+import { removeThreads, writeStatus, readRunSpend, runEndChecks } from './settle.ts';
 import { moveCheckoutOnto, readBaseGain, writeSavedWork } from './follow.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
@@ -78,7 +79,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         if (Option.isSome(t)) yield* writeReceivedEvents(current, getEvents(t.value));
         const queued = Option.isSome(t) ? yield* readEventOutcome(graph, w, current, t.value) : undefined;
         if (queued && (all || queued.outcome.kind !== 'answer' || w.concurrency === 'cancel')) {
-          yield* Effect.forEach(queued.events, m => writeEyes(current, m.issue, m));
+          current = yield* runHooks(graph, current, 'delivery', { issue: current.issue, events: queued.events });
           yield* settle(
             queued.outcome,
             yield* readContinuedRun(

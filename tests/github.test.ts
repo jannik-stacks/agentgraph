@@ -75,7 +75,7 @@ const writeField = (
   field = 'Status'
 ) =>
   Effect.runPromiseExit(
-    Effect.flatMap(Tracker, t => t.writeField!(7, { project: 'acme/3', field, value })).pipe(
+    Effect.flatMap(Tracker, t => t.apply(7, { kind: 'field', project: 'acme/3', field, value })).pipe(
       Effect.provide(githubTracker(app, { fetch: f.fetch }, token))
     )
   );

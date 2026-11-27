@@ -47,22 +47,29 @@ export const isVerb = (verb: string): verb is Verb => Object.hasOwn(verbTable, v
 export const isCommand = (m: Pick<Event, 'call'>) =>
   m.call !== undefined && (m.call.verb !== 'answer' || m.call.workflow !== undefined);
 
-export const makeEventWithCall = (
-  graph: {
-    workflows: Record<string, Workflow>;
-    registry: { syntaxes: readonly Pick<Syntax, 'match'>[] };
-  },
+const findSyntax = (
+  graph: { workflows: Record<string, Workflow>; registry: { syntaxes: readonly Pick<Syntax, 'match' | 'refuse'>[] } },
   m: Event
-): Event => {
-  if (!m.trusted || m.call) return m;
+) => {
   const workflows = Object.values(graph.workflows)
     .filter(w => w.on.issue_comment)
     .map(w => w.name);
-  const call = graph.registry.syntaxes.reduce<EventCall | undefined>(
-    (found, s) => found ?? s.match(m, { workflows }),
-    undefined
-  );
-  return call ? { ...m, call } : m;
+  for (const syntax of graph.registry.syntaxes) {
+    const call = syntax.match(m, { workflows });
+    if (call) return { syntax, call };
+  }
+  return undefined;
+};
+
+export const makeEventWithCall = (graph: Parameters<typeof findSyntax>[0], m: Event): Event => {
+  if (!m.trusted || m.call) return m;
+  const found = findSyntax(graph, m);
+  return found ? { ...m, call: found.call } : m;
+};
+
+export const formatRefusal = (graph: Parameters<typeof findSyntax>[0], m: Event, why: string) => {
+  const found = findSyntax(graph, m);
+  return found ? found.syntax.refuse?.(why) : why;
 };
 
 export const findTriggerCalls = (
