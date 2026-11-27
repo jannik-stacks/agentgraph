@@ -1,6 +1,6 @@
 # Bench
 
-Bench replays merged pull requests from their parent commits and issues, using hidden tests and blind judges to compare workflows. The runner and scorer are part of the engine clone (`bin/bench.ts`, `bench/`); the studio page is an example plugin loaded with `--plugins`.
+Bench replays merged pull requests from their parent commits and issues, using hidden tests and blind judges to compare workflows. The runner and scorer are part of the engine clone (`bin/bench.ts`, `bench/`); the studio page is an example plugin in the examples config.
 
 ## Run a set
 
@@ -63,19 +63,19 @@ Keys come from `--keys`; paid steps stop at `--max-codex` or `--max-claude-calls
 
 ## Cost against quality
 
-The studio page is an example plugin in `examples/plugins/bench`. Load it from the clone:
+The studio page is an example plugin in `examples/plugins/bench`. Run the studio from the clone with the examples config:
 
 ```sh
-agi studio --plugins examples/plugins/bench
+AGENTGRAPH_CONFIG=examples/plugins/agentgraph.config.ts agi studio
 ```
 
-Open `/plugins/bench`. It reads served instances and the sets listed as absolute paths in `plugins.bench.sets` in the plugin folder's `settings.yaml`; see the [plugin README](../examples/plugins/bench/README.md).
+Open `/<instance>/plugins/bench`. It reads that instance and the sets passed as absolute paths to `bench({ sets })`; see the [plugin README](../examples/plugins/bench/README.md).
 
 Labels provide filters and grouping; check fields provide scores. Quality combines hidden tests, judge preference and suite results with adjustable weights. Judge-only cases and different sets stay separate. Cost excludes scoring, and the staircase joins points no cheaper point beats. Rows link to each run's trace.
 
-Label a run `exclude=<reason>` to exclude it; remove the label to undo. Served runs have an exclude button. Read-only `?data=` runs copy a command instead: `agi label <store>/<run> 'exclude=reason'`. Exclusions leave points, rows, Results and all counts and denominators. The Excluded control lists reasons and can include them again. Labels record when, not who. <!-- code: bench/score.ts#isBenchMatch bench/score.ts#formatBenchLabelCommand examples/plugins/bench/plugins/bench/Forest.tsx#BenchExcludeButton -->
+Label a run `exclude=<reason>` to exclude it; remove the label to undo. Served runs have an exclude button. Read-only `?data=` runs copy a command instead: `agi label <store>/<run> 'exclude=reason'`. Exclusions leave points, rows, Results and all counts and denominators. The Excluded control lists reasons and can include them again. Labels record when, not who. <!-- code: bench/score.ts#isBenchMatch bench/score.ts#formatBenchLabelCommand examples/plugins/bench/Forest.tsx#BenchExcludeButton -->
 
-Version labels, case attributes and run labels describe each row. Numeric fields and labels can replace cost on the x axis when every scored row has a finite value. `node bench/graph-size.ts <set>...` adds graph word, check and script-line counts; unavailable graph sources are counted as skips with reasons. <!-- code: bench/runs.ts#makeSetHost bench/runs.ts#readBenchData bench/runs.ts#readBenchRows --> <!-- code: src/labels.ts#makeVersionLabels --> <!-- code: bench/runs.ts#readBenchRows bin/bench.ts#readBenchSetupLabels bench/score.ts#readBenchRowResults --> <!-- code: bench/score.ts#summarise examples/plugins/bench/plugins/bench/BenchPage.tsx#BenchPage examples/plugins/bench/plugins/bench/Forest.tsx#Forest --> <!-- code: bench/score.ts#getBenchNumbers bench/score.ts#findBenchNumericFields --> <!-- code: bench/graph-size.ts#readGraphSize bench/graph-size.ts#writeGraphSizeLabels -->
+Version labels, case attributes and run labels describe each row. Numeric fields and labels can replace cost on the x axis when every scored row has a finite value. `node bench/graph-size.ts <set>...` adds graph word, check and script-line counts; unavailable graph sources are counted as skips with reasons. <!-- code: bench/runs.ts#makeSetHost bench/runs.ts#readBenchData bench/runs.ts#readBenchRows --> <!-- code: src/labels.ts#makeVersionLabels --> <!-- code: bench/runs.ts#readBenchRows bin/bench.ts#readBenchSetupLabels bench/score.ts#readBenchRowResults --> <!-- code: bench/score.ts#summarise examples/plugins/bench/BenchPage.tsx#BenchPage examples/plugins/bench/Forest.tsx#Forest --> <!-- code: bench/score.ts#getBenchNumbers bench/score.ts#findBenchNumericFields --> <!-- code: bench/graph-size.ts#readGraphSize bench/graph-size.ts#writeGraphSizeLabels -->
 
 ## Long runs
 

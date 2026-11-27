@@ -70,7 +70,7 @@ The initial base is your checked-out branch. On detached HEAD, it uses `origin`'
 
 Repeat `--instance` to select several instances; otherwise all instances under the data root appear. `--repo` selects a checkout; `--dir <graph> --data <store>` serves a standalone graph and run store. Failed instances show errors while others remain available. <!-- code: studio/dev.ts studio/served.ts#readInstanceServed -->
 
-`--plugins` adds [pages](plugins.md#studio-pages), such as [Bench](bench.md#cost-against-quality) with `--plugins examples/plugins/bench`. Instance names `plugins` and `runs` are reserved. <!-- code: studio/src/App.tsx#official studio/src/App.tsx#custom -->
+Each instance shows the [pages](plugins.md#studio-pages) of the listed plugins, such as [Bench](bench.md#cost-against-quality) with the examples config. Instance names `plugins` and `runs` are reserved. <!-- code: studio/src/App.tsx#official studio/src/App.tsx#custom -->
 
 The Runs page filters runs waiting for people and opens their check results. See [Results](checks.md#the-results-tab) and [run links](runs.md#run-links). <!-- code: studio/src/runs/RunsPage.tsx#RunsPage src/status.ts#findRunsWaitingOnPeople studio/src/results/ResultTable.tsx#RunResultBadge -->
 
@@ -80,7 +80,7 @@ An instance binds a checkout, graph and tracker. `--instance` selects `<root>/<n
 
 See [records](runs.md#instanceyaml), [flags](cli.md#flags) and [graphs](reference.md#which-graph-runs).
 
-Settings use the first value from flags, the instance env file, `instance.yaml`, the shell, then provider defaults. <!-- code: src/main.ts#readEngineEnv src/main.ts#readInstanceEnv src/services.ts#readTrackerName src/harnesses.ts#readConfiguredGraph -->
+Settings use the first value from flags, the instance env file, `instance.yaml`, the shell, then provider defaults. <!-- code: src/main.ts#readEngineEnv src/main.ts#readInstanceEnv src/services.ts#readAllSettings src/harnesses.ts#readConfiguredGraph -->
 
 An empty `trust` list trusts nobody; see [trust](workflows.md#trust-and-scope). <!-- code: src/harnesses.ts#getSettings -->
 

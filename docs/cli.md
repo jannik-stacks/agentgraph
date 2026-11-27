@@ -18,7 +18,7 @@ Issue and pull request numbers both work as handles. <!-- code: src/instance.ts#
 | `cancel <n>` | Cancel the running session; the run waits for an answer. |
 | `restart <n> [<step>]` | Stop the run and start its workflow again, at the step when given. |
 | `answer <n> "<text>"` | Answer the run on the issue, or start one when none is live. |
-| `say <n> "<text>"` | Post a comment to the agent and drive the issue. <!-- code: src/services.ts#formatComment --> |
+| `say <n> "<text>"` | Post a comment to the agent and drive the issue. <!-- code: src/engine.ts#makeInstanceHost --> |
 | `review <n> approve` | Approve pull request. |
 | `review <n> changes "<why>"` | Request changes with prior line comments, then drive the issue. |
 | `merge <n>` | Fast-forward base, close issue, export branch. <!-- code: src/plugins/folder.ts#mergePull --> |
@@ -74,7 +74,6 @@ Hosted trackers refuse `start`, `say`, `review`, `merge`, `close` and `export`. 
 | `--apply` | `prune-logs` | Delete logs |
 | `--from <commit>` | `import` | Starting commit; default parent, or `HEAD` for patches |
 | `--meta <file>` | `import` | JSON for `meta.engine.origin.input` |
-| `--plugins <dir>` | `studio` | Add [pages](plugins.md#studio-pages) across instances |
 
 Printed commands include `--repo`, `--data`, `--instance`. Inside repositories, `check --dir` validates against the saved provider. <!-- code: bin/cli.ts#readArgs src/status.ts#formatInstanceFlags bin/run.ts#checkGraph -->
 
@@ -96,13 +95,13 @@ See [settings precedence](local.md#named-instances-and-settings). Variables link
 | `AGENTGRAPH_EVERY` | [Loop polling](local.md#starting-and-stopping-a-loop) |
 | `AGENTGRAPH_COMPRESS_DAYS` | [Compression](runs.md#the-data-folder) |
 | `AGENTGRAPH_PROVIDER` | [Provider selection](#picking-a-provider) |
-| `AGENTGRAPH_HARNESS`, `AGENTGRAPH_CONFIG` | [Harnesses](sandbox.md#harnesses) |
+| `AGENTGRAPH_HARNESS` | [Harnesses](sandbox.md#harnesses) |
+| `AGENTGRAPH_CONFIG` | Config file with harnesses, providers and [plugins](plugins.md) |
 | `AGENTGRAPH_MODELS`, `AGENTGRAPH_PROXY_URL`, `AGENTGRAPH_PROXY_KEYS`, `AGENTGRAPH_SESSION_ENV`, `AGENTGRAPH_PRICES` | [Model settings](sandbox.md#settings) |
 | `AGENTGRAPH_CHECK_LOGS` | [Check logs](runs.md#check-logs) |
 | `AGENTGRAPH_CACHE_VOLUME` | [Toolchains](sandbox.md#toolchains) |
 | `AGENTGRAPH_IMAGE` | [Images](sandbox.md#a-graphs-own-image) |
 | `AGENTGRAPH_RUNNER` | [Runners](sandbox.md#runners) |
-| `AGENTGRAPH_PLUGINS` | JSON of instance `plugins`, the host settings layer; [plugin settings](plugins.md#settings) |
 | `AGENTGRAPH_SANDBOX_URL` | [Hosting](hosting.md) |
 | `AGENTGRAPH_STUDIO_URL` | [Run links](runs.md#run-links) |
 
