@@ -201,13 +201,8 @@ const readHooks = (graph: Graph) =>
         yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
         return applied;
       }).pipe(
-        Effect.catchTag('TrackerError', e =>
-          Effect.as(Effect.logWarning(`${proposal.kind} for run ${run.id}`, e), {
-            proposal,
-            ok: false,
-            reason: e.message,
-          })
-        )
+        Effect.tapErrorTag('TrackerError', e => Effect.logWarning(`${proposal.kind} for run ${run.id}`, e)),
+        Effect.catchTag('TrackerError', e => Effect.succeed({ proposal, ok: false, reason: e.message }))
       );
     return graph.registry.hooks.map(hook => ({
       ...hook,
@@ -223,9 +218,7 @@ const readHooks = (graph: Graph) =>
 
 const HookResult = Schema.UndefinedOr(Schema.Struct({ meta: Schema.optionalKey(JsonValue) }));
 
-type RunHookKey = 'status' | 'delivery' | 'end';
-
-export const runHooks = <K extends RunHookKey>(
+export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
   graph: Graph,
   run: Run,
   key: K,
