@@ -149,7 +149,6 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const returns = check.returns ?? defaultReturns;
     const info = check.mode === 'info';
     const started = Date.now();
-    const minutes = graph.limits.minutes;
     const base = { ...makeScriptEnv(work, work.issue), ...getCheckFiles(sandboxPaths.input) };
     const listed = check.each
       ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
@@ -210,10 +209,10 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const one = (item: string | undefined) =>
       Effect.gen(function* () {
         const env = { ...base, ...(item !== undefined && { AGENTGRAPH_ITEM: item }) };
-        const out = check.run ? yield* runShell(check.run, graph, work.dir, env, minutes) : undefined;
+        const out = check.run ? yield* runShell(check.run, graph, work.dir, env) : undefined;
         if (out?.code === 127) {
           const command = check.run?.match(/^[\t ]*([A-Za-z0-9_./][A-Za-z0-9_./-]*)(?:\s|$)/)?.[1];
-          if (command && (yield* runShell(`command -v '${command}'`, graph, work.dir, env, minutes)).code !== 0)
+          if (command && (yield* runShell(`command -v '${command}'`, graph, work.dir, env)).code !== 0)
             return yield* new SandboxError({
               reason: 'infra',
               detail: `${check.name}: command not found: ${formatSqueezed(out.output, 400)}`,

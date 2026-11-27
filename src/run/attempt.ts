@@ -272,7 +272,6 @@ export const runAttempt = (
     const store = yield* Store;
     const step = w.steps.find(s => s.name === run.step)!;
     const graph = step.limits ? { ...given, limits: { ...given.limits, ...step.limits } } : given;
-    const minutes = graph.limits.minutes;
     let tree: string | undefined;
     const done = (outcome: Outcome, next = run) => ({ outcome, run: next, ...(tree !== undefined && { tree }) });
     const returns = getStepReturns(step, graph.agents);
@@ -324,7 +323,7 @@ export const runAttempt = (
       const reads = step.does.reads === 'traces';
       if (reads) yield* writeTraces(graph, run.issue, run.id, work);
       const env = { ...makeScriptEnv(work, run.issue), ...(reads && getTraceFiles(sandboxPaths.input)) };
-      const out = yield* runShell(step.does.run, graph, work.dir, env, minutes);
+      const out = yield* runShell(step.does.run, graph, work.dir, env);
       const result: CheckResult = {
         check: step.name,
         pass: out.code === 0,

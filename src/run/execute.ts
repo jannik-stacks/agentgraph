@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { Context, Deferred, Effect, Exit, Stream, Option, Predicate, Result } from 'effect';
+import { Context, Deferred, Effect, Exit, Stream, Option, Result } from 'effect';
 import { Tracker } from '../tracker.ts';
 import { Store } from '../store.ts';
 import { Session } from '../session.ts';
@@ -13,6 +13,7 @@ import { sumSpend } from '../stats.ts';
 import { getRecordedResult } from '../result.ts';
 import { startTools } from '../tools.ts';
 import { readPluginHost } from '../plugin.ts';
+import { isRecord } from '../meta.ts';
 import { removeNonFilesUnder, readFileUnder } from '../read.ts';
 import { formatRedactedText, formatSqueezed } from '../context.ts';
 import { type Checkout, formatCause, type SessionSpec, SessionStop, type Trace, type TrackerError } from '../types.ts';
@@ -43,7 +44,6 @@ export const runShell = (
   graph: Graph,
   dir: string,
   env: Record<string, string>,
-  minutes: number,
   network: 'none' | 'proxy' = 'none'
 ) =>
   Effect.flatMap(Sandbox, s =>
@@ -56,7 +56,7 @@ export const runShell = (
         graph: graph.dir,
         env,
         network,
-        minutes,
+        minutes: graph.limits.minutes,
       })
     ).pipe(waitForSlot(graph, 'parallel'))
   );
@@ -343,9 +343,7 @@ const parseResultFile = (output: Result.Result<string, string>) => {
   if (Result.isFailure(output)) return output.failure;
   try {
     const value: unknown = JSON.parse(output.success);
-    return Predicate.isObject(value) && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : 'result.json: not a JSON object';
+    return isRecord(value) ? value : 'result.json: not a JSON object';
   } catch (e) {
     return `result.json: ${formatCause(e)}`;
   }
