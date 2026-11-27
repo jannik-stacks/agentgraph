@@ -139,8 +139,7 @@ export const parseProposals = (
   return { proposals, problems };
 };
 
-const pickLastReceived = (t: IssueWithPull) =>
-  pickNewest(...[t.issue, t.pull].flatMap(x => x?.events ?? []).flatMap(m => (m.trusted ? m.at : [])));
+const pickLastReceived = (t: IssueWithPull) => pickNewest(...getEvents(t).flatMap(m => (m.trusted ? m.at : [])));
 
 const findMarkedFiles = (diff: string) => {
   const files = new Set<string>();
