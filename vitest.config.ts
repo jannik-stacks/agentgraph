@@ -87,6 +87,7 @@ const toolTests = [
   'tests/studio-instances.test.ts',
   'tests/studio-pages.test.ts',
   'tests/studio-watch.test.ts',
+  'tests/schedule.test.ts',
   'tests/style.test.ts',
   'tests/test-processes.test.ts',
   'tests/sync-dispatch.test.ts',
