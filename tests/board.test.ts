@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import board from './fixtures/triggers/plugins/board.ts';
 import type { HookContext } from '../src/plugin.ts';
+import { makeTestContext } from './kit.ts';
 
 const settings = {
   project: 'acme/3',
@@ -11,7 +12,7 @@ const fake = () => {
   const calls: unknown[][] = [];
   const context: HookContext<typeof settings> = {
     repo: 'acme/app',
-    settings,
+    ...makeTestContext(settings),
     tracker: { searchIssues: async () => [], writeField: async (...args) => void calls.push(args) },
   };
   return { calls, context };

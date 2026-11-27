@@ -1,6 +1,6 @@
 import { constants, existsSync, readdirSync, readFileSync } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { lstat, mkdir, open, rename, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { Result, Schema } from 'effect';
 
@@ -88,4 +88,12 @@ export const readFileUnder = async (root: string, path: string) => {
   } finally {
     await file.close();
   }
+};
+
+export const writeFileUnder = async (root: string, path: string, text: string) => {
+  if (Buffer.byteLength(text) > maxPluginFileBytes) throw new Error(`${path}: over ${maxPluginFileBytes} bytes`);
+  const file = await findPathUnder(root, path);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(`${file}.${process.pid}.tmp`, text);
+  await rename(`${file}.${process.pid}.tmp`, file);
 };

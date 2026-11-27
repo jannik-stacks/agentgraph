@@ -63,6 +63,7 @@ export default { ...folder, name: 'mine' };
               AGENTGRAPH_TRUST: 'alice',
               AGENTGRAPH_DIR: graph,
               AGENTGRAPH_RUNNER: 'box',
+              AGENTGRAPH_SANDBOX_URL: 'http://unused',
               ...vars,
             },
           })
@@ -70,10 +71,7 @@ export default { ...folder, name: 'mine' };
       )
     );
     const issues = Effect.flatMap(Tracker, t => t.issues());
-    vi.stubEnv('AGENTGRAPH_SANDBOX_URL', 'http://unused');
-    return Effect.runPromise(Effect.provide(issues, makeProductionLayers()(s)))
-      .then(all => all.map(i => i.title))
-      .finally(() => vi.unstubAllEnvs());
+    return Effect.runPromise(Effect.provide(issues, makeProductionLayers()(s))).then(all => all.map(i => i.title));
   };
   expect(await titles({ AGENTGRAPH_TRACKER: 'mine', AGENTGRAPH_TRACKER_DIR: mine })).toEqual(['from mine']);
   expect(await titles({ AGENTGRAPH_TRACKER: other })).toEqual(['from the folder']);
@@ -94,7 +92,16 @@ export default { name: 'mine', tracker: host => folder.tracker({ ...host, dir: h
 `,
   });
   const setup = (graph: string, name: string) =>
-    makeTrackerSetup({ repo: 'o/r', studio: '', trackerEnv: {}, graph, tracker: name, trackerDir: folderDir }).then(
+    makeTrackerSetup({
+      repo: 'o/r',
+      studio: '',
+      data: tmp('data'),
+      pluginEnv: {},
+      plugins: {},
+      graph,
+      tracker: name,
+      trackerDir: folderDir,
+    }).then(
       s => s.origin.origin,
       (e: Error) => e.message
     );

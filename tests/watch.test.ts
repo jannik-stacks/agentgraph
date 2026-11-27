@@ -15,12 +15,15 @@ import { pollEvery } from '../src/plugins/poll.ts';
 import { findPathUnder, readFileUnder } from '../src/read.ts';
 import { appendInboxEvents, readInbox, writeInboxAcks } from '../src/run/inbox.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
+import { makeTestContext } from './kit.ts';
 import { makeTestEvent } from './world.ts';
+
+type WatchHostContext = Parameters<NonNullable<Parameters<ReturnType<typeof makeWatchHost>['serve']>[0]['watch']>>[0];
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'agentgraph-watch-'));
 
 const makePluginFiles = async (data: string) => {
-  let context: WatchContext | undefined;
+  let context: WatchHostContext | undefined;
   await makeWatchHost().serve({
     name: 'a',
     plugin: 'p',
@@ -58,6 +61,7 @@ const watchOnce = async (events: Event[], cursor?: string) => {
     readEvents: async () => [],
   };
   const context: WatchContext = {
+    ...makeTestContext(),
     readInstances: () => [instance],
     deliver: async ({ events: chunk }) => (chunks.push(chunk.length), { added: chunk.length, dropped: 0 }),
   };
@@ -102,7 +106,11 @@ describe('pollEvery', () => {
       files: await makePluginFiles(tmp()),
       readEvents: async () => [],
     };
-    const context: WatchContext = { readInstances: () => [instance], deliver: async () => ({ added: 0, dropped: 0 }) };
+    const context: WatchContext = {
+      ...makeTestContext(),
+      readInstances: () => [instance],
+      deliver: async () => ({ added: 0, dropped: 0 }),
+    };
     const poll = pollEvery(context, async (_, since) => (reads.push(since), []), { gapMs: 20, tickMs: 5 });
     await vi.waitFor(() => expect(reads).toHaveLength(1));
     poll.poke('a');
@@ -160,7 +168,7 @@ const makeServed = (plugin: string, name: string, watch?: WatchMember) => ({
   readEvents: async () => [],
   lap: () => {},
   sweep: () => {},
-  ...(watch && { watch }),
+  ...(watch && { watch: (more: WatchHostContext) => watch({ ...makeTestContext(), ...more }) }),
 });
 
 const broken: WatchMember = async () => {

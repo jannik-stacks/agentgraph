@@ -1,12 +1,14 @@
 import { getSha } from './hash.ts';
-import { readOrUndefined } from './read.ts';
+import { readFileUnder, readOrUndefined, writeFileUnder } from './read.ts';
+import { readFileSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
+import { homedir } from 'node:os';
 import { extname, join, sep } from 'node:path';
 import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tool as aiTool, asSchema, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
-import { Effect, type Layer, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
+import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
 import type { Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
 import type { TokenCounts } from './prices.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
@@ -28,10 +30,43 @@ registerHooks({
   },
 });
 
-export type ToolContext<S = undefined> = {
+export type PluginFiles = {
+  read: (path: string) => Promise<string | undefined>;
+  write: (path: string, text: string) => Promise<void>;
+};
+
+export type PluginContext<S = undefined> = {
+  readonly settings: S;
+  readonly env: Readonly<Record<string, Redacted.Redacted>>;
+  readonly files: PluginFiles;
+  readonly log: (message: string) => void;
+};
+
+export type PluginHost = { data: string; env: Readonly<Record<string, string | undefined>> };
+
+export const makePluginFiles = (root: string): PluginFiles => ({
+  read: path => readFileUnder(root, path),
+  write: (path, text) => writeFileUnder(root, path, text),
+});
+
+export const readPluginEnv = (names: readonly string[]) =>
+  Config.all(
+    names.map(name =>
+      Config.String(name).pipe(
+        Config.orElse(() => Config.String(`${name}_FILE`).pipe(Config.map(file => readFileSync(file, 'utf8')))),
+        Config.withDefault('')
+      )
+    )
+  ).pipe(Config.map(values => Object.fromEntries(names.flatMap((name, i) => (values[i] ? [[name, values[i]]] : [])))));
+
+export const readDataDir = Config.String('AGENTGRAPH_DATA').pipe(Config.withDefault(join(homedir(), '.agentgraph')));
+
+export const readPluginHost = (names: readonly string[]) =>
+  Config.all({ data: readDataDir, env: readPluginEnv(names) });
+
+export type ToolContext<S = undefined> = PluginContext<S> & {
   readonly repo: string;
   readonly readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
-  readonly settings: S;
   readonly tracker: {
     readonly searchIssues: (
       query: string,
@@ -52,10 +87,6 @@ export type Trigger<W = unknown> = {
   columns?: (settings: W) => string[] | undefined;
   match?: (event: Event, settings: W) => EventCall | undefined;
 };
-export type PluginFiles = {
-  read: (path: string) => Promise<string | undefined>;
-  write: (path: string, text: string) => Promise<void>;
-};
 export type WatchInstance = {
   name: string;
   every: number;
@@ -63,7 +94,7 @@ export type WatchInstance = {
   files: PluginFiles;
   readEvents: (since: string) => Promise<Event[]>;
 };
-export type WatchContext = {
+export type WatchContext<S = undefined> = PluginContext<S> & {
   readInstances: () => WatchInstance[];
   deliver: (delivery: {
     instance: string;
@@ -71,22 +102,17 @@ export type WatchContext = {
     sweep?: true;
   }) => Promise<{ added: number; dropped: number } | { why: string }>;
 };
-export type WatchMember = (context: WatchContext) => Promise<() => Promise<void>>;
+export type WatchMember<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
 export type { InstanceHost, InstanceHosts } from './types.ts';
 export { sumHumanInteractions } from './results.ts';
 
-export type TrackerHost = {
-  repo: string;
-  studio: string;
-  env: Record<string, string>;
-  dir?: string;
-};
+export type TrackerHost = { repo: string; studio: string; dir?: string };
 
-type TrackerMember = (host: TrackerHost) => unknown;
+type TrackerMember<S, T = unknown> = (context: PluginContext<S> & TrackerHost) => T;
 
 export type RunnerHost = { data: string; image?: string; cache?: string; direct?: string[] };
 
-type RunnerMember<S, L = Layer.Layer<never, unknown>> = (host: RunnerHost, settings: S) => L;
+type RunnerMember<S, L = Layer.Layer<never, unknown>> = (context: PluginContext<S> & RunnerHost) => L;
 
 export type AuthRequest = Pick<IncomingMessage, 'headers'> & { url: URL; form?: URLSearchParams };
 
@@ -95,9 +121,7 @@ export type AuthResult =
   | { kind: 'login'; url: string }
   | { kind: 'refuse'; why: string };
 
-export type AuthHost = { env: NodeJS.ProcessEnv };
-
-type AuthMember<S> = (host: AuthHost, settings: S) => (request: AuthRequest) => AuthResult | Promise<AuthResult>;
+type AuthMember<S> = (context: PluginContext<S>) => (request: AuthRequest) => AuthResult | Promise<AuthResult>;
 
 export type StatusChange = { issue: number; repo: string; from?: IssueStatus; to: IssueStatus };
 
@@ -188,8 +212,12 @@ export const makePlugin = <
   L extends Layer.Layer<never, unknown> = Layer.Layer<never, unknown>,
   W extends Record<string, unknown> = Record<string, unknown>,
 >(
-  definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'tools' | 'on' | (typeof members)[number]> & {
-    tracker?: (host: TrackerHost) => T;
+  definition: Omit<
+    typeof PluginFile.Type,
+    'settingsSchema' | 'repoSettingsSchema' | 'tools' | 'on' | (typeof members)[number]
+  > & {
+    repoSettingsSchema?: Schema.Top;
+    tracker?: TrackerMember<S, T>;
     syntax?: Syntax;
     runner?: RunnerMember<S, L>;
     auth?: AuthMember<S>;
@@ -201,7 +229,7 @@ export const makePlugin = <
     tools?: Record<string, Tool<Parameters<NonNullable<Tool['execute']>>[0], unknown, ToolContext<S>>>;
     on?: { status?: StatusHook<S>; event?: EventHook<S> };
     triggers?: { [K in keyof W]: Trigger<W[K]> };
-    watch?: WatchMember;
+    watch?: WatchMember<S>;
   } & ([S] extends [undefined]
       ? { settingsSchema?: Schema.Codec<S, unknown> }
       : { settingsSchema: Schema.Codec<S, unknown> })
@@ -219,15 +247,19 @@ const StudioPage = Schema.Struct({
 });
 
 const PluginFile = Schema.Struct({
-  name: Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]*$/)),
+  name: Schema.String.check(
+    Schema.isPattern(/^[a-z][a-z0-9_-]*$/),
+    Schema.makeFilter(name => name !== 'engine' || 'engine is the engine')
+  ),
   settingsSchema: Schema.optional(Codec),
+  repoSettingsSchema: Schema.optional(Codec),
   studio: Schema.optional(StudioPage),
-  tracker: Schema.optional(Fn<TrackerMember>()),
+  tracker: Schema.optional(Fn<TrackerMember<unknown>>()),
   env: Schema.optional(Schema.Array(Schema.String)),
   syntax: Schema.optional(Schema.Struct({ match: Fn<Syntax['match']>(), format: Fn<Syntax['format']>() })),
   runner: Schema.optional(Fn<RunnerMember<unknown>>()),
   auth: Schema.optional(Fn<AuthMember<unknown>>()),
-  watch: Schema.optional(Fn<WatchMember>()),
+  watch: Schema.optional(Fn<WatchMember<unknown>>()),
   triggers: Schema.optional(
     Schema.Record(
       Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)),
@@ -259,6 +291,18 @@ const PluginFile = Schema.Struct({
   ).pipe(Schema.withDecodingDefaultType(Effect.succeed({}))),
 });
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+const decodeSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
+  const result = Schema.decodeUnknownResult(schema, { onExcessProperty: 'error' })(value);
+  if (Result.isSuccess(result)) return result.success;
+  throw new Error(
+    SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue)
+      .issues.map(issue => `${['plugins', name, ...(issue.path ?? [])].join('.')}: ${issue.message}`)
+      .join('\n')
+  );
+};
+
 export const readPlugins = async (
   dir: string | undefined,
   settings: Record<string, unknown> = {},
@@ -266,22 +310,33 @@ export const readPlugins = async (
     isReserved = () => false,
     builtins = [],
     origin = 'repo',
+    listed = {},
   }: {
     isReserved?: (name: string) => boolean;
     builtins?: readonly unknown[];
     origin?: 'host' | 'repo';
+    listed?: Record<string, unknown>;
   } = {}
 ) => {
+  const repo = origin === 'repo' ? listed : {};
+  const host = origin === 'host' ? { ...listed, ...settings } : settings;
   const files: Record<string, string> = {};
   const origins: Record<string, 'shipped' | typeof origin> = {};
-  const tools: Record<string, { tool: Tool; settings: unknown; plugin: string }> = {};
-  const hooks: ({ plugin: string; settings: unknown } & NonNullable<typeof PluginFile.Type.on>)[] = [];
-  const trackers: Record<string, NonNullable<typeof PluginFile.Type.tracker>> = {};
+  const owners: Record<string, string> = {};
+  const tools: Record<string, { tool: Tool; plugin: string; context: (host: PluginHost) => PluginContext<unknown> }> =
+    {};
+  const hooks: ({ plugin: string; context: (host: PluginHost) => PluginContext<unknown> } & NonNullable<
+    typeof PluginFile.Type.on
+  >)[] = [];
+  const trackers: Record<string, (host: PluginHost & TrackerHost) => unknown> = {};
   const syntaxes: Syntax[] = [];
   const triggers: Record<string, Trigger & { plugin: string }> = {};
-  const watches: Record<string, WatchMember> = {};
-  const runners: Record<string, (host: RunnerHost) => Layer.Layer<never, unknown>> = {};
-  const auths: Record<string, (host: AuthHost) => ReturnType<AuthMember<unknown>>> = {};
+  const watches: Record<
+    string,
+    (host: PluginHost & Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>
+  > = {};
+  const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
+  const auths: Record<string, (host: PluginHost) => ReturnType<AuthMember<unknown>>> = {};
   const pages: (Pick<typeof StudioPage.Type, 'title' | 'page' | 'dataSchema'> & {
     name: string;
     builtin: boolean;
@@ -308,90 +363,114 @@ export const readPlugins = async (
       sources.push({ file: `plugins/${file}`, definition: source.default, origin });
     }
   }
+  const loaded: { file: string; plugin: typeof PluginFile.Type; from: 'shipped' | typeof origin }[] = [];
   for (const { file, definition, origin: from } of sources) {
     const decodedPlugin = Schema.decodeUnknownResult(PluginFile, { onExcessProperty: 'error' })(definition);
     if (Result.isFailure(decodedPlugin)) throw new Error(`${file}: ${decodedPlugin.failure.message}`);
     const plugin = decodedPlugin.success;
-    if (Object.hasOwn(files, plugin.name))
-      throw new Error(`${file}: plugin ${plugin.name} already defined in ${files[plugin.name]}`);
-    const configured = Object.hasOwn(settings, plugin.name) ? settings[plugin.name] : undefined;
-    if (!plugin.settingsSchema && configured !== undefined)
-      throw new Error(`plugins.${plugin.name}: plugin has no settingsSchema`);
-    let decoded: unknown;
-    if (plugin.settingsSchema) {
-      const result = Schema.decodeUnknownResult(plugin.settingsSchema, { onExcessProperty: 'error' })(
-        configured === undefined ? {} : configured
-      );
-      if (Result.isFailure(result))
-        throw new Error(
-          SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue)
-            .issues.map(issue => `${['plugins', plugin.name, ...(issue.path ?? [])].join('.')}: ${issue.message}`)
-            .join('\n')
-        );
-      decoded = result.success;
-    }
+    const held = loaded.findIndex(l => l.plugin.name === plugin.name);
+    if (held !== -1 && (loaded[held]!.from !== 'shipped' || from !== 'host'))
+      throw new Error(`${file}: plugin ${plugin.name} already defined in ${loaded[held]!.file}`);
+    if (held !== -1) loaded.splice(held, 1);
+    loaded.push({ file, plugin, from });
+  }
+  for (const name of Object.keys({ ...repo, ...host })) {
+    if (!loaded.some(l => l.plugin.name === name)) throw new Error(`plugins.${name}: unknown plugin`);
+    if (repo[name] === false) throw new Error(`plugins.${name}: only host settings remove a plugin`);
+  }
+  for (const { file, plugin, from } of loaded.filter(l => host[l.plugin.name] !== false)) {
+    const { name } = plugin;
+    const hostValue = Object.hasOwn(host, name) ? host[name] : undefined;
+    const repoValue = Object.hasOwn(repo, name) ? repo[name] : undefined;
+    const repoSchema = plugin.repoSettingsSchema ?? (from === 'repo' ? plugin.settingsSchema : undefined);
+    if (repoValue !== undefined && !repoSchema) throw new Error(`plugins.${name}: a repo graph cannot set ${name}`);
+    if (repoValue !== undefined) decodeSettings(repoSchema!, repoValue, name);
+    const configured =
+      isRecord(repoValue) && isRecord(hostValue) ? { ...repoValue, ...hostValue } : (hostValue ?? repoValue);
+    if (!plugin.settingsSchema && configured !== undefined && JSON.stringify(configured) !== '{}')
+      throw new Error(`plugins.${name}: plugin has no settingsSchema`);
+    const settings = plugin.settingsSchema && decodeSettings(plugin.settingsSchema, configured ?? {}, name);
     const names = Object.keys(plugin.tools);
     if (!names.length && !plugin.on?.status && !plugin.on?.event && !members.some(member => plugin[member]))
       throw new Error(`${file}: plugin has none of tools, hooks, ${members.join(', ')}`);
-    const { tracker, env = [], runner, auth } = plugin;
-    if (tracker)
-      trackers[plugin.name] = host =>
-        tracker({
-          ...host,
-          env: Object.fromEntries(env.flatMap(name => (host.env[name] ? [[name, host.env[name]]] : []))),
-        });
+    const { tracker, env = [], runner, auth, watch } = plugin;
+    for (const variable of env) {
+      if (Object.hasOwn(owners, variable))
+        throw new Error(`${file}: env ${variable} belongs to plugin ${owners[variable]}`);
+      owners[variable] = name;
+    }
+    const context = (h: PluginHost): PluginContext<unknown> => ({
+      settings,
+      env:
+        from === 'repo'
+          ? {}
+          : Object.fromEntries(
+              env.flatMap(variable => (h.env[variable] ? [[variable, Redacted.make(h.env[variable])]] : []))
+            ),
+      files: makePluginFiles(join(h.data, 'plugins', name)),
+      log: message => console.error(`${name}: ${message}`),
+    });
+    if (tracker) trackers[name] = h => tracker({ ...h, ...context(h) });
     if (plugin.syntax) syntaxes.push(plugin.syntax);
     for (const [key, trigger] of Object.entries(plugin.triggers ?? {})) {
       if (Object.hasOwn(triggers, key))
         throw new Error(`${file}: trigger ${key} already defined in ${files[triggers[key]!.plugin]}`);
-      triggers[key] = { ...trigger, plugin: plugin.name };
+      triggers[key] = { ...trigger, plugin: name };
     }
-    if (plugin.watch && from === 'repo')
-      throw new Error(`${file}: watch runs on the host; a repo plugin cannot have it`);
-    if (plugin.watch) watches[plugin.name] = plugin.watch;
-    if (runner) runners[plugin.name] = host => runner(host, decoded);
-    if (auth) auths[plugin.name] = host => auth(host, decoded);
-    if (plugin.on) hooks.push({ plugin: plugin.name, settings: decoded, ...plugin.on });
+    if (watch && from === 'repo') throw new Error(`${file}: watch runs on the host; a repo plugin cannot have it`);
+    if (watch) watches[name] = h => watch({ ...h, ...context(h) });
+    if (runner) runners[name] = h => runner({ ...h, ...context(h) });
+    if (auth) auths[name] = h => auth(context(h));
+    if (plugin.on) hooks.push({ plugin: name, context, ...plugin.on });
     if (plugin.studio) {
       const { title, dataSchema, page, read, watch } = plugin.studio;
       const actual = await realpath(fileURLToPath(page));
       if (extname(actual) !== '.tsx' || !(await lstat(actual)).isFile())
         throw new Error(`${file}: studio page needs a TSX file`);
       pages.push({
-        name: plugin.name,
+        name,
         builtin: from === 'shipped',
         title,
         dataSchema,
         page: pathToFileURL(actual),
-        read: hosts => read(decoded, hosts),
+        read: hosts => read(settings, hosts),
         watch: hosts => {
-          const roots = watch?.(decoded, hosts) ?? [];
+          const roots = watch?.(settings, hosts) ?? [];
           if (!Array.isArray(roots) || !roots.every(root => typeof root === 'string'))
             throw new Error(`${file}: studio watch needs paths`);
           return roots;
         },
       });
     }
-    files[plugin.name] = file;
-    origins[plugin.name] = from;
-    for (const name of names) {
-      if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(name)) throw new Error(`${file}: invalid tool name ${name}`);
-      if (isReserved(name)) throw new Error(`${file}: tool ${name} is a harness built-in`);
-      if (Object.hasOwn(tools, name))
-        throw new Error(`${file}: tool ${name} already defined in ${files[tools[name]!.plugin]}`);
-      const definition = plugin.tools[name]!;
+    files[name] = file;
+    origins[name] = from;
+    for (const tool of names) {
+      if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(tool)) throw new Error(`${file}: invalid tool name ${tool}`);
+      if (isReserved(tool)) throw new Error(`${file}: tool ${tool} is a harness built-in`);
+      if (Object.hasOwn(tools, tool))
+        throw new Error(`${file}: tool ${tool} already defined in ${files[tools[tool]!.plugin]}`);
+      const definition = plugin.tools[tool]!;
       const schema = asSchema(definition.inputSchema);
       if ((await schema.jsonSchema).type !== 'object' || !schema.validate)
-        throw new Error(`${file}: tool ${name} needs an object inputSchema with validation`);
-      tools[name] = { tool: definition, settings: decoded, plugin: plugin.name };
+        throw new Error(`${file}: tool ${tool} needs an object inputSchema with validation`);
+      tools[tool] = { tool: definition, plugin: name, context };
     }
   }
-  for (const name of Object.keys(settings)) {
-    if (!Object.hasOwn(files, name)) throw new Error(`plugins.${name}: unknown plugin`);
-  }
-  const order = Object.keys(settings);
+  const order = Object.keys({ ...repo, ...host });
   const rank = (hook: (typeof hooks)[number]) =>
     order.includes(hook.plugin) ? order.indexOf(hook.plugin) : order.length;
   hooks.sort((a, b) => rank(a) - rank(b));
-  return { tools, pages, hooks, trackers, syntaxes, triggers, watches, runners, auths, origins };
+  return {
+    tools,
+    pages,
+    hooks,
+    trackers,
+    syntaxes,
+    triggers,
+    watches,
+    runners,
+    auths,
+    origins,
+    env: Object.keys(owners),
+  };
 };

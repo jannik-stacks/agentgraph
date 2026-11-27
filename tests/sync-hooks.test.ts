@@ -11,7 +11,7 @@ import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import mention from './fixtures/triggers/plugins/mention.ts';
 import { reply, start } from './fixtures.ts';
-import { git, issuePath, tmp, writeIssueAt } from './kit.ts';
+import { git, issuePath, makeTestContext, tmp, writeIssueAt } from './kit.ts';
 import { world, services, say, comment, makeTestEvent, readTrace } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
@@ -373,7 +373,7 @@ const makeHookInput = (body: string, more = {}) => ({
 describe('the mention plugin', () => {
   const context = {
     repo: 'acme/app',
-    settings: { words: ['@kit-bot'] },
+    ...makeTestContext({ words: ['@kit-bot'] }),
     tracker: { searchIssues: async () => [] },
     signal: new AbortController().signal,
     priceUsd: () => undefined,

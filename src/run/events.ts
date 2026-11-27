@@ -1,6 +1,6 @@
 import { Effect, Schema, Stream } from 'effect';
 import { type Issue, type Event, Move } from '../event.ts';
-import type { EventHook } from '../plugin.ts';
+import { type EventHook, readPluginHost } from '../plugin.ts';
 import { OptionalText } from '../proposal.ts';
 import { type Prices, getListPriceUsd, readPrices, readPricesPath } from '../prices.ts';
 import { getSha } from '../hash.ts';
@@ -194,11 +194,12 @@ export const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
     const tracker = yield* Tracker;
     const { writeField } = tracker;
+    const host = yield* Effect.orDie(readPluginHost(graph.registry.env));
     return graph.registry.hooks.map(hook => ({
       ...hook,
       context: {
+        ...hook.context(host),
         repo: graph.repo,
-        settings: hook.settings,
         tracker: {
           searchIssues: (...args: Parameters<typeof tracker.searchIssues>) =>
             Effect.runPromise(tracker.searchIssues(...args)),

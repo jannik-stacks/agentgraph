@@ -1269,12 +1269,13 @@ const setups = new Map<string, TrackerSetup>();
 export const github = makePlugin({
   name: 'github',
   watch: async context => pollEvery(context, (i, since) => i.readEvents(since)).stop,
-  env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_KEY_FILE'],
+  env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY'],
   tracker: (host): TrackerSetup => {
     const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;
     if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
-    const app = { repo: host.repo, id, key: Redacted.make(key) };
-    const cached = JSON.stringify([app.repo, id, createHash('sha256').update(key).digest('hex'), host.studio]);
+    const app = { repo: host.repo, id: Redacted.value(id), key };
+    const hash = createHash('sha256').update(Redacted.value(key)).digest('hex');
+    const cached = JSON.stringify([app.repo, app.id, hash, host.studio]);
     const known = setups.get(cached);
     if (known) return known;
     const token = appToken(app, requester());

@@ -3,7 +3,14 @@ import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach } from 'vitest';
 import { Tracker, type TrackerSetup } from '../src/tracker.ts';
-import { folder, folderTracker, mergePull, writeClosed, writeComment, writeIssueFile } from '../src/plugins/folder.ts';
+import {
+  folderTracker,
+  makeFolderSetup,
+  mergePull,
+  writeClosed,
+  writeComment,
+  writeIssueFile,
+} from '../src/plugins/folder.ts';
 import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
 import { type Instruction } from '../src/run/instruction.ts';
@@ -23,7 +30,7 @@ const writePullEvent = (
   i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
   n: number,
   event: Parameters<NonNullable<TrackerSetup['writePullEvent']>>[2]
-) => folder.tracker!({ repo: '', studio: '', env: {}, dir: i.tracker }).writePullEvent!(i as Instance, n, event);
+) => makeFolderSetup(i.tracker).writePullEvent!(i as Instance, n, event);
 
 export const writeLineComment = (
   i: Pick<Instance, 'tracker' | 'owner' | 'data'>,

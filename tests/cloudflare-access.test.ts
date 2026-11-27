@@ -18,7 +18,7 @@ it('lets in verified Cloudflare Access emails on an allowed domain and refuses t
       { 'cloudflare-access': { team: `${team}/some/path`, audience: 'studio-aud', domains: ['example.test'] } },
       { builtins: [cloudflareAccess] }
     );
-    const check = auths['cloudflare-access']!({ env: {} });
+    const check = auths['cloudflare-access']!({ data: '/unused', env: {} });
     const sign = (email: string, claims: { audience?: string; key?: CryptoKey } = {}) =>
       new SignJWT({ email })
         .setProtectedHeader({ alg: 'RS256', kid: 'k1' })

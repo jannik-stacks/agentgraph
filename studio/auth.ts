@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { jwtVerify, SignJWT } from 'jose';
 import type { Plugin } from 'vite';
@@ -56,7 +58,8 @@ const readStudioAuth = async (served: ServedGraph[]) => {
     .filter(([variable]) => variable !== 'AGENTGRAPH_STUDIO_TOKEN' || name === 'token' || !env.AGENTGRAPH_STUDIO_KEY)
     .toSorted(([a], [b]) => a.localeCompare(b));
   const key = createHash('sha256').update(JSON.stringify(secrets)).digest();
-  return { name, check: chosen[0]!.auth({ env }), env, key };
+  const data = listed?.root ?? env.AGENTGRAPH_DATA ?? join(homedir(), '.agentgraph');
+  return { name, check: chosen[0]!.auth({ data, env }), env, key };
 };
 
 const users = new WeakMap<IncomingMessage, string>();

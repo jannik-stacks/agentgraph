@@ -237,7 +237,7 @@ dataSchema: Schema.String, read: () => Effect.succeed('') } });
   }
 });
 
-it.each(['team-dashboard', 'snake_case', 'A1-b_2'])('serves the data route of plugin %s', async name => {
+it.each(['team-dashboard', 'snake_case', 'a1-b_2'])('serves the data route of plugin %s', async name => {
   const root = mkdtempSync(join(tmpdir(), 'agentgraph-plugin-name-'));
   const dir = join(root, 'graph');
   mkdirSync(join(dir, 'plugins', 'pages'), { recursive: true });

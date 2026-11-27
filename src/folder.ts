@@ -46,7 +46,7 @@ const Limits = Schema.Struct({
 type Limits = typeof Limits.Type;
 type RunLimits = NonNullable<Run['limits']>;
 
-export type Graph = Omit<typeof GraphSettings.Type, 'auth' | 'plugins'> & {
+export type Graph = Omit<typeof GraphSettings.Type, 'plugins'> & {
   dir: string;
   repo: string;
   registry: Awaited<ReturnType<typeof readPlugins>>;
@@ -66,7 +66,6 @@ export class GraphError extends Data.TaggedError('GraphError')<{ problems: Probl
 
 export const GraphSettings = Schema.Struct({
   plugins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  auth: Schema.optionalKey(Schema.String),
   setup: Schema.optionalKey(Schema.String),
   toolchain: Schema.optionalKey(Schema.String),
   image: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9][\w./:@-]*$/))),
@@ -315,7 +314,8 @@ export const loadGraph = (
   dir: string,
   harnesses: readonly HarnessCheck[],
   harness?: string,
-  builtins: readonly unknown[] = []
+  builtins: readonly unknown[] = [],
+  { host = {}, origin = 'host' }: { host?: Record<string, unknown>; origin?: 'host' | 'repo' } = {}
 ): Effect.Effect<Graph, GraphError> =>
   Effect.gen(function* () {
     const entries = yield* Effect.tryPromise({
@@ -375,8 +375,10 @@ export const loadGraph = (
     const registry = settings
       ? yield* Effect.tryPromise({
           try: () =>
-            readPlugins(dir, settings.plugins, {
+            readPlugins(dir, host, {
               builtins,
+              origin,
+              ...(settings.plugins && { listed: settings.plugins }),
               isReserved: name =>
                 harnesses.some(
                   harness =>
@@ -413,7 +415,7 @@ export const loadGraph = (
     }
     if (registry) compileTriggers(parts.workflows, registry.triggers, problems);
     if (problems.length > 0 || !settings || !registry) return yield* new GraphError({ problems });
-    const { auth: _, plugins: _plugins, ...rest } = settings;
+    const { plugins: _plugins, ...rest } = settings;
     const scripts = read.scripts.map(f => `${f.path}\0${f.text}`).join('\0');
     const checks = Object.fromEntries(
       Object.entries(parts.checks).map(([name, check]) => [

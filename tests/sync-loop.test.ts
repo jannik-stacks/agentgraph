@@ -476,7 +476,7 @@ describe('start with one issue', () => {
       data: where.data,
       tracker: 'github',
     });
-    expect(seen[0]!.trackerEnv.AGENTGRAPH_APP_KEY).toBe('PEM');
+    expect(seen[0]!.pluginEnv.AGENTGRAPH_APP_KEY).toBe('PEM');
     expect(Redacted.value(seen[0]!.proxy.keys)).toBe('implementor=k1,reviewer=k2');
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
 

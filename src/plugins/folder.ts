@@ -684,33 +684,35 @@ const sendPack = async (i: Instance, list: string) => {
   return join(packs, `pack-${id}.keep`);
 };
 
+export const makeFolderSetup = (dir: string | undefined): TrackerSetup => {
+  if (!dir) throw new Error('the folder tracker needs a folder: --tracker <dir>');
+  const at = <I extends Instance>(i: I): I => ({ ...i, tracker: dir });
+  const mirror = join(dir, 'origin.git');
+  return {
+    layer: trust => folderTracker(dir, undefined, trust),
+    writeAs: (as, trust) => folderTracker(dir, as, trust),
+    origin: { origin: mirror, mirror },
+    ensureBase: i => ensureBase(at(i)),
+    readPull: async (data, issue) => {
+      const pull = await findPull(folderTracker(dir), data, issue);
+      return pull && { number: pull.number, diff: readRecordSync(getIssuePath(dir, pull.number, 'diff.patch')) };
+    },
+    writePullEvent: (i, issue, event) => writePullEvent(at(i), issue, event),
+    merge: (i, issue) => mergePull(at(i), issue),
+    close: async (i, issue) => {
+      const open = new Set((await readIssues(dir)).filter(t => t.state === 'open').map(t => t.number));
+      const pull = await findPull(folderTracker(dir), i.data, issue);
+      const moved = (pull && (await findBranchIssue(i.data, pull.pull.branch))) ?? issue;
+      const closed = [...new Set([issue, moved, pull?.number ?? issue])].filter(k => open.has(k));
+      for (const k of closed) await writeClosed(dir, i.owner, k);
+      return closed;
+    },
+    export: (i, issue, to) => writePullToRepo(at(i), issue, to),
+  };
+};
+
 export const folder = makePlugin({
   name: 'folder',
   watch: watchTrackerEdits,
-  tracker: ({ dir }): TrackerSetup => {
-    if (!dir) throw new Error('the folder tracker needs a folder: --tracker <dir>');
-    const at = <I extends Instance>(i: I): I => ({ ...i, tracker: dir });
-    const mirror = join(dir, 'origin.git');
-    return {
-      layer: trust => folderTracker(dir, undefined, trust),
-      writeAs: (as, trust) => folderTracker(dir, as, trust),
-      origin: { origin: mirror, mirror },
-      ensureBase: i => ensureBase(at(i)),
-      readPull: async (data, issue) => {
-        const pull = await findPull(folderTracker(dir), data, issue);
-        return pull && { number: pull.number, diff: readRecordSync(getIssuePath(dir, pull.number, 'diff.patch')) };
-      },
-      writePullEvent: (i, issue, event) => writePullEvent(at(i), issue, event),
-      merge: (i, issue) => mergePull(at(i), issue),
-      close: async (i, issue) => {
-        const open = new Set((await readIssues(dir)).filter(t => t.state === 'open').map(t => t.number));
-        const pull = await findPull(folderTracker(dir), i.data, issue);
-        const moved = (pull && (await findBranchIssue(i.data, pull.pull.branch))) ?? issue;
-        const closed = [...new Set([issue, moved, pull?.number ?? issue])].filter(k => open.has(k));
-        for (const k of closed) await writeClosed(dir, i.owner, k);
-        return closed;
-      },
-      export: (i, issue, to) => writePullToRepo(at(i), issue, to),
-    };
-  },
+  tracker: ({ dir }) => makeFolderSetup(dir),
 });

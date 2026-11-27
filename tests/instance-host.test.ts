@@ -5,7 +5,7 @@ import { Effect, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
-import { folder, folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
+import { folderTracker, makeFolderSetup, writeIssueFile } from '../src/plugins/folder.ts';
 
 import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
@@ -50,7 +50,7 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
   const host = makeInstanceHost(
     { data },
     {
-      ...folder.tracker!({ repo: '', studio: '', env: {}, dir: tracker }),
+      ...makeFolderSetup(tracker),
       layer: folderTracker(tracker, 'morgan', ['morgan']),
     }
   );

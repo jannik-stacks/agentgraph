@@ -1,8 +1,8 @@
-import { Config, Effect, Layer } from 'effect';
+import { Effect, Layer, Redacted } from 'effect';
 import { ensureDockerHost, dockerRunner } from '../docker.ts';
 import { makePlugin } from '../plugin.ts';
 import { boxRunner } from '../remote.ts';
-import { SandboxError } from '../sandbox.ts';
+import { Runner, SandboxError } from '../sandbox.ts';
 
 export const local = makePlugin({
   name: 'local',
@@ -11,11 +11,12 @@ export const local = makePlugin({
 
 export const box = makePlugin({
   name: 'box',
-  runner: host =>
-    Layer.unwrap(
-      Config.String('AGENTGRAPH_SANDBOX_URL').pipe(
-        Effect.mapError(e => new SandboxError({ reason: 'infra', detail: `the box runner needs ${e.message}` })),
-        Effect.map(url => boxRunner({ url, data: host.data }))
-      )
-    ),
+  env: ['AGENTGRAPH_SANDBOX_URL'],
+  runner: ({ env, data }) =>
+    env.AGENTGRAPH_SANDBOX_URL
+      ? boxRunner({ url: Redacted.value(env.AGENTGRAPH_SANDBOX_URL), data })
+      : Layer.effect(
+          Runner,
+          Effect.fail(new SandboxError({ reason: 'infra', detail: 'the box runner needs AGENTGRAPH_SANDBOX_URL' }))
+        ),
 });

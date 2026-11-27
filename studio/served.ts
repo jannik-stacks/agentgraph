@@ -112,8 +112,8 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
 
 const readPlainServed = async (): Promise<ServedGraph> => {
   const { AGI_STUDIO_DIR: dir, AGI_STUDIO_DATA: data, AGI_STUDIO_TRACKER: tracker } = process.env;
-  const { folder } = await readModule<typeof TrackerModule>('src/trackers.ts');
-  const setup = tracker === undefined ? undefined : folder.tracker!({ repo: '', studio: '', env: {}, dir: tracker });
+  const { makeFolderSetup } = await readModule<typeof TrackerModule>('src/trackers.ts');
+  const setup = tracker === undefined ? undefined : makeFolderSetup(tracker);
   const makeHost = async (graph?: Graph) =>
     data
       ? {

@@ -162,7 +162,7 @@ const sdk = String('modal');
 export default makePlugin({
   name: 'modal',
   settingsSchema: ModalSettings,
-  runner: (host, settings) =>
+  runner: host =>
     Layer.unwrap(
       Effect.gen(function* () {
         const { id, secret, proxy } = yield* Config.all({
@@ -177,7 +177,7 @@ export default makePlugin({
         );
         const client = new ModalClient({ tokenId: Redacted.value(id), tokenSecret: Redacted.value(secret) });
         const urls = Option.match(proxy, { onNone: () => [], onSome: url => url.match(/https?:\/\/[^,\s]+/g) ?? [] });
-        return makeModalRunner(client, settings, host, { urls, direct: host.direct ?? [] });
+        return makeModalRunner(client, host.settings, host, { urls, direct: host.direct ?? [] });
       })
     ),
 });

@@ -9,6 +9,7 @@ import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getRecordedResult } from '../result.ts';
 import { startTools } from '../tools.ts';
+import { readPluginHost } from '../plugin.ts';
 import { formatRedactedText, formatSqueezed } from '../context.ts';
 import { type Checkout, type SessionSpec, SessionStop, type Trace, type TrackerError } from '../types.ts';
 
@@ -196,6 +197,7 @@ const openSession = <A, R>(
     const tracker = yield* Effect.serviceOption(Tracker);
     const box = yield* Effect.serviceOption(Sandbox);
     const custom = spec.tools.filter(name => Object.hasOwn(graph.registry.tools, name));
+    const host = custom.length ? yield* Effect.orDie(readPluginHost(graph.registry.env)) : undefined;
     const server = custom.length
       ? yield* Effect.acquireRelease(
           Effect.tryPromise({
@@ -209,6 +211,7 @@ const openSession = <A, R>(
                 {
                   repo: graph.repo,
                   tracker: { searchIssues: (...args) => Effect.runPromise(tracker.value.searchIssues(...args)) },
+                  host: host!,
                 },
                 event => Effect.runPromise(write({ at: new Date().toISOString(), step, sessionEvent: event, key })),
                 { save: (bytes, signal) => Effect.runPromise(store.putFile(bytes, signal)), session: key },

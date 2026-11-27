@@ -28,7 +28,7 @@ import { makeTestGraph, seeded, readTestSetup } from './fixtures.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { git, tmp } from './kit.ts';
+import { git, makeTestContext, tmp } from './kit.ts';
 import { makeStudioPagesPlugin } from '../studio/plugins.ts';
 import { studioDir } from './studio.ts';
 import { pathToFileURL } from 'node:url';
@@ -297,7 +297,7 @@ it('checks model readiness of the local model hosts', async () => {
   process.env.PATH = `${bin}:${path ?? ''}`;
   try {
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(Layer.build(local.runner!({ data: w.root, direct: ['missing-model'] }, undefined)))
+      Effect.scoped(Layer.build(local.runner!({ ...makeTestContext(), data: w.root, direct: ['missing-model'] })))
     );
     expect(JSON.stringify(exit)).toContain('Nothing answers to missing-model');
   } finally {
@@ -888,7 +888,7 @@ import { readHarnessSettings } from ${JSON.stringify(new URL('../src/harnesses.t
 import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
-  writeFileSync(${JSON.stringify(join(w.root, `captured-${name}`))}, JSON.stringify({ studio: s.studio, app: s.trackerEnv.AGENTGRAPH_APP_ID, provider: harness.provider }));
+  writeFileSync(${JSON.stringify(join(w.root, `captured-${name}`))}, JSON.stringify({ studio: s.studio, app: s.pluginEnv.AGENTGRAPH_APP_ID, provider: harness.provider }));
   return setup.layer(trust, as);
 })) }; } };`
     );
