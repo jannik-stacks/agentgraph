@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { PositiveInt, issueStatuses } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { readPlugins } from './plugin.ts';
+import { isRecord } from './meta.ts';
 import { formatRetiredAdvice, retiredWords } from './retired.ts';
 import { defaultPass, defaultReturns, whyPassUndecided } from './result.ts';
 import {
@@ -103,8 +104,6 @@ export const retiredIn = (text: string, say: (message: string) => void) => {
     if (found) say(`says ${JSON.stringify(found[0].trim())}, which is retired; ${formatRetiredAdvice(retired)}`);
   }
 };
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const formatLeaf: SchemaIssue.LeafHook = issue =>
   issue._tag === 'UnexpectedKey' && issue.ast._tag === 'Objects'

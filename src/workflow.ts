@@ -2,6 +2,7 @@ import { Schema } from 'effect';
 import { parse } from 'yaml';
 import { PositiveInt, type Move, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
+import { isRecord } from './meta.ts';
 import { type Agent, CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
 
 export type Doc<T> = T & { name: string; path: string; body: string };
@@ -212,8 +213,8 @@ const readable = (findings: string) =>
     .map(line => {
       try {
         const finding: unknown = JSON.parse(line);
-        if (finding && typeof finding === 'object' && 'why' in finding && typeof finding.why === 'string')
-          return 'at' in finding && typeof finding.at === 'string' ? `${finding.at}: ${finding.why}` : finding.why;
+        if (isRecord(finding) && typeof finding.why === 'string')
+          return typeof finding.at === 'string' ? `${finding.at}: ${finding.why}` : finding.why;
       } catch {}
       return line;
     })

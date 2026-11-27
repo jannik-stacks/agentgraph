@@ -10,6 +10,7 @@ import {
   type CallToolRequest,
 } from '@modelcontextprotocol/sdk/types.js';
 import { formatRedactedText } from './context.ts';
+import { isRecord } from './meta.ts';
 import type { PluginHost, readPlugins, ToolContext } from './plugin.ts';
 import { type SessionEvent } from './types.ts';
 
@@ -149,7 +150,7 @@ export const startTools = async (
     JSON.parse(
       JSON.stringify(value, (_key, part) => {
         if (typeof part === 'string') return formatRedactedText(part, known);
-        if (part && typeof part === 'object' && !Array.isArray(part))
+        if (isRecord(part))
           return Object.fromEntries(
             Object.entries(part).map(([key, entry]) => [formatRedactedText(key, known), entry])
           );

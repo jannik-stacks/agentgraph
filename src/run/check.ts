@@ -6,7 +6,7 @@ import { sandboxPaths, Sandbox, SandboxError } from '../sandbox.ts';
 import { writeCheckoutTree, readGit } from '../git.ts';
 import type { Graph } from '../folder.ts';
 import { Store } from '../store.ts';
-import { transcript, formatSqueezed } from '../context.ts';
+import { transcript, formatParagraphs, formatSqueezed } from '../context.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Step, getStepReturns } from '../workflow.ts';
 import { pickUsed } from '../trace.ts';
@@ -131,7 +131,7 @@ const writeCheckFiles = (graph: Graph, left: AttemptOutput, traces: boolean) =>
     yield* Effect.promise(() =>
       Promise.all([
         writeFile(files.AGENTGRAPH_PROPOSALS, JSON.stringify(left.proposals)),
-        writeFile(files.AGENTGRAPH_CONTEXT, [left.context, formatAnswers(left.answers)].filter(Boolean).join('\n\n')),
+        writeFile(files.AGENTGRAPH_CONTEXT, formatParagraphs([left.context, formatAnswers(left.answers)])),
         writeFile(files.AGENTGRAPH_REPLY, left.reply),
       ])
     );
@@ -149,7 +149,6 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const returns = check.returns ?? defaultReturns;
     const info = check.mode === 'info';
     const started = Date.now();
-    const minutes = graph.limits.minutes;
     const base = { ...makeScriptEnv(work, work.issue), ...getCheckFiles(sandboxPaths.input) };
     const listed = check.each
       ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
@@ -210,10 +209,10 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const one = (item: string | undefined) =>
       Effect.gen(function* () {
         const env = { ...base, ...(item !== undefined && { AGENTGRAPH_ITEM: item }) };
-        const out = check.run ? yield* runShell(check.run, graph, work.dir, env, minutes) : undefined;
+        const out = check.run ? yield* runShell(check.run, graph, work.dir, env) : undefined;
         if (out?.code === 127) {
           const command = check.run?.match(/^[\t ]*([A-Za-z0-9_./][A-Za-z0-9_./-]*)(?:\s|$)/)?.[1];
-          if (command && (yield* runShell(`command -v '${command}'`, graph, work.dir, env, minutes)).code !== 0)
+          if (command && (yield* runShell(`command -v '${command}'`, graph, work.dir, env)).code !== 0)
             return yield* new SandboxError({
               reason: 'infra',
               detail: `${check.name}: command not found: ${formatSqueezed(out.output, 400)}`,
@@ -226,7 +225,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
         }
         const agent = graph.agents[check.agent]!;
         const reads = agent.reads ?? check.reads;
-        const prompt = [
+        const prompt = formatParagraphs([
           check.body,
           work.moved?.text,
           out?.output ?? item ?? formatSqueezed(diff, 200_000),
@@ -234,9 +233,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
           formatAnswers(work.answers),
           reads && tracesPrompt,
           'Call the result tool once you have decided.',
-        ]
-          .filter(Boolean)
-          .join('\n\n');
+        ]);
         const key = getSha(
           [run, check.name, check.agent, agent.model, agent.harness, agent.body, agent.tools, prompt, diff].join('\0')
         );
@@ -419,7 +416,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
       ...work,
       run: run.id,
       ...(run.issue !== undefined && { issue: run.issue }),
-      context: [run.title, run.body].filter(Boolean).join('\n\n'),
+      context: formatParagraphs([run.title, run.body]),
       reply,
       proposals: [],
       ...(run.answers && { answers: run.answers }),

@@ -28,6 +28,9 @@ const EngineMetadata = Schema.Struct({
   origin: Schema.optionalKey(Origin),
   continued: Schema.optionalKey(Schema.Struct({ ...Origin.fields, at: Schema.String })),
 });
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 export const ownerPattern = /^[a-z][a-z0-9_-]*$/;
@@ -36,9 +39,7 @@ const Owner = Schema.String.check(Schema.isPattern(ownerPattern));
 
 export const PluginMetadata = JsonValue.check(
   Schema.makeFilter(value =>
-    value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(Schema.is(Owner))
-      ? true
-      : 'metadata needs owner names'
+    isRecord(value) && Object.keys(value).every(Schema.is(Owner)) ? true : 'metadata needs owner names'
   )
 ).pipe(
   Schema.decodeTo(

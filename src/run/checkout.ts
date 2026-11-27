@@ -17,14 +17,7 @@ export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'st
 
     if (!graph.setup || work.ready) return;
     const started = Date.now();
-    const out = yield* runShell(
-      graph.setup,
-      graph,
-      work.dir,
-      { AGENTGRAPH_BASE: work.base },
-      graph.limits.minutes,
-      'proxy'
-    );
+    const out = yield* runShell(graph.setup, graph, work.dir, { AGENTGRAPH_BASE: work.base }, 'proxy');
     const setup = { ms: Date.now() - started, exit: out.code, ...pickUsed(out) };
     yield* Effect.flatMap(Store, s => s.trace(run.id, { at: new Date().toISOString(), step: run.step, setup }));
     if (out.code !== 0)
@@ -67,7 +60,7 @@ export const findFanOutItems = (
       ? Effect.map(readDiff(work, env.AGENTGRAPH_FROM, work.base), splitHunks)
       : Effect.succeed([]);
   if (each === 'files') return Effect.map(readCheckoutDiff(work, '--name-only'), lines);
-  return Effect.flatMap(runShell(each, graph, work.dir, env, graph.limits.minutes), out =>
+  return Effect.flatMap(runShell(each, graph, work.dir, env), out =>
     out.code === 0 ? Effect.succeed(lines(out.output)) : Effect.fail(new EachFailed({ detail: out.output.trim() }))
   );
 };

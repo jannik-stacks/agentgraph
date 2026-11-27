@@ -60,7 +60,7 @@ export function context(t: IssueWithPull, shown: Event[] = []): string {
     size -= lines[i]!.length - short.length;
     lines[i] = short;
   }
-  return [...heads, lines.length > 0 && `## Timeline\n\n${lines.join('\n\n')}`].filter(Boolean).join('\n\n');
+  return formatParagraphs([...heads, lines.length > 0 && `## Timeline\n\n${lines.join('\n\n')}`]);
 }
 
 export const getEvents = (t: Pick<IssueWithPull, 'issue' | 'pull'>) => [t.issue, t.pull].flatMap(x => x?.events ?? []);
@@ -93,14 +93,12 @@ export function formatRequest(t: IssueWithPull, run: Pick<Run, 'started' | 'sess
   const before = around.filter(m => m.at < started);
   const after = around.filter(m => m.at > started);
   return {
-    text: [
+    text: formatParagraphs([
       `## What you were asked\n\n${requested.map(formatEventLine).join('\n\n')}`,
       requests.some(m => !m.call) && unmarkedNote,
       before.length > 0 && `Earlier in its review thread:\n\n${before.map(formatEventLine).join('\n\n')}`,
       after.length > 0 && `Later in its review thread:\n\n${after.map(formatEventLine).join('\n\n')}`,
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
+    ]),
     shown: [...requested, ...around],
   };
 }
@@ -138,12 +136,10 @@ export const findIssueStatus = (runs: Run[], pulled: boolean): IssueStatus | und
 };
 
 const formatUpdate = (text: string, run: Run, pull?: string, studio?: string) =>
-  [
+  formatParagraphs([
     text,
     [pull && `Pull request: ${pull}`, studio && `Run: ${makeStudioRunUrl(studio, run.id)}`].filter(Boolean).join('\n'),
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  ]);
 
 export function proposeQuestion(
   before: Run | undefined,
