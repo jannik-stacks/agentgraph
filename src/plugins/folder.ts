@@ -76,7 +76,6 @@ export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A>
   }
 };
 
-/** @internal */
 const watchTrackerEdits: WatchMember = async context => {
   const watchers = new Map<string, FSWatcher>();
   const update = () => {

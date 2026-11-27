@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 const root = process.cwd();
 const limitsPath = join(root, 'bin/ratchets.json');
+const code = ['src', 'harnesses', 'bin', 'bench', 'tune', 'studio/src'];
 const engine = path => path.startsWith('src/') && !path.startsWith('src/plugins/');
 
 const readPaths = dirs =>
@@ -21,6 +22,10 @@ const findHits = (paths, pattern) => {
 };
 
 const ratchets = {
+  'internal-tags': {
+    count: () => findHits(readPaths(code), /@internal\b/),
+    fix: 'test through the public path and drop the export; knip --production reports an export only tests use',
+  },
   'tracker-words': {
     count: () => findHits(readPaths(['src']).filter(engine), /github|pull request|octokit/i),
     fix: 'move tracker words into the tracker plugin under src/plugins',
