@@ -1,10 +1,16 @@
 import { Struct } from 'effect';
 import { listedRunFields, type OpenedRun, type RunLineCount, type ServedRun } from '../../../src/actions.ts';
 import type { Located } from '../../../src/store.ts';
-import { isOnIssue } from '../../../src/graph.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
-import { type CheckResult, type Outcome, type RunRecord, type TimelineLine, type Trace } from '../../../src/types.ts';
+import {
+  type CheckResult,
+  type Outcome,
+  type RunRecord,
+  type TimelineLine,
+  type Trace,
+  isOnIssue,
+} from '../../../src/types.ts';
 
 export const formatNumber = (n: number) =>
   Math.abs(n) >= 1e6

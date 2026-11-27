@@ -26,7 +26,7 @@ steps:
 
 A `run` step passes on exit 0. Fenced proposals need [`returns` grants](proposals.md#kinds). An ungranted kind fails the try without applying proposals.
 
-Conditional `run` proposals start children; parents wait, then repeat the step. See [trace access](checks.md#reading-traces). <!-- code: src/graph.ts#getStepReturns --> <!-- code: src/run/attempt.ts#runAttempt src/workflow.ts#compileWorkflow -->
+Conditional `run` proposals start children; parents wait, then repeat the step. See [trace access](checks.md#reading-traces). <!-- code: src/workflow.ts#getStepReturns --> <!-- code: src/run/attempt.ts#runAttempt src/workflow.ts#compileWorkflow -->
 
 ## What starts a run
 

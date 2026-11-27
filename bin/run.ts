@@ -46,7 +46,6 @@ import { removeShellSettings, readInstanceEnv, start, writeTriggeringIssue } fro
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
-import { isOnIssue } from '../src/graph.ts';
 import {
   builtins,
   formatComment,
@@ -60,7 +59,7 @@ import {
 } from '../src/services.ts';
 import { fileStore, Store, writeIdleRunsCompressed } from '../src/store.ts';
 import { parseLabelPatch, parseLabels, writeStoredRunLabels } from '../src/labels.ts';
-import { formatReason, type RunRecord } from '../src/types.ts';
+import { formatReason, type RunRecord, isOnIssue } from '../src/types.ts';
 
 const manifest = new URL('../package.json', import.meta.url);
 const { version } = parseJson(

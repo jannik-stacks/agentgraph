@@ -1,6 +1,5 @@
-import type { Step, Workflow } from '../../../src/workflow.ts';
+import { type Step, type Workflow, getStepReturns } from '../../../src/workflow.ts';
 import type { Agent, Check, Run } from '../../../src/types.ts';
-import { getStepReturns } from '../../../src/graph.ts';
 
 export type WorkflowGraph = {
   trigger: string;

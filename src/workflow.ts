@@ -3,7 +3,7 @@ import { Schema, SchemaIssue } from 'effect';
 import { parse } from 'yaml';
 import { PositiveInt, Move, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
-import { CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
+import { type Agent, CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
 
 export type Doc<T> = T & { name: string; path: string; body: string };
 
@@ -39,6 +39,9 @@ export type Step = {
   back?: { to: string; until?: string; rounds?: number };
   each?: string;
 };
+
+export const getStepReturns = ({ does }: Step, agents: Record<string, Pick<Agent, 'returns'>>): Agent['returns'] =>
+  'agent' in does ? (agents[does.agent]?.returns ?? []) : 'run' in does ? does.returns : [];
 
 export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status === 'stopped';
 
