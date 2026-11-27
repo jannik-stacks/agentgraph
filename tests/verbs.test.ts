@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { comments } from '../src/plugins/comments.ts';
 import { formatRefusal } from '../src/verbs.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { runSteps } from '../src/run/steps.ts';
+import { queueVerbCall } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { begin } from '../src/workflow.ts';
 import { Tracker } from '../src/tracker.ts';
@@ -143,6 +144,72 @@ describe('the stop paths', () => {
     await run(runSteps(router, begin(router, { id: 'router-7', issue: 7, started: fresh().started }), kit));
     await run(syncIssue(kit, { issue: 7 }));
     expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
+  });
+});
+
+describe('a tell queued twice', () => {
+  const step = { ...merging.workflows.issue.steps[0]!, checks: [] };
+  const router = { ...merging.workflows.issue, name: 'router', on: { issue_comment: {} }, steps: [step] };
+  const kit = {
+    ...merging,
+    workflows: { ...merging.workflows, router },
+    agents: { ...merging.agents, implementor: { ...merging.agents.implementor!, returns: ['tell' as const] } },
+  };
+  const tells = (data: string) => readTrace(data, 'run-7').filter(t => 'call' in t && t.call.source.origin === 'run');
+  const answers = (data: string) =>
+    readTrace(data, 'run-7').flatMap(t => ('outcome' in t && t.outcome.kind === 'answer' ? [t.outcome.text] : []));
+
+  it('is written once when the sender replays it after losing its applied line', async () => {
+    const where = world();
+    const told = [start('router'), reply(makeTell(7, ' merge it', ['issue', 'router']))];
+    const { run } = services(where, [told, told]);
+    await run(waiting(where));
+    const begun = begin(router, { id: 'router-7', issue: 7, started: fresh().started });
+    await run(runSteps(router, begun, kit));
+    const path = join(where.data, 'router-7', 'trace.jsonl');
+    const kept = readFileSync(path, 'utf8')
+      .split('\n')
+      .filter(line => !line.includes('"applied"'));
+    writeFileSync(path, kept.join('\n'));
+    await run(Effect.flatMap(Store, s => s.put(begun)));
+    await run(runSteps(router, begun, kit));
+    expect(tells(where.data)).toHaveLength(1);
+  });
+
+  it('still acts once when the same call reaches the run twice', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const call = {
+      ...makeCliCall('answer', { id: 'tell-same', issue: 7, input: { text: 'merge it' } }),
+      source: { origin: 'run', actor: 'router-7', trusted: true },
+    } as const;
+    await run(
+      Effect.flatMap(Store, s => s.get('run-7')).pipe(
+        Effect.flatMap(r => Effect.andThen(queueVerbCall(r!, call), queueVerbCall(r!, call)))
+      )
+    );
+    await run(syncIssue(merging, { issue: 7 }));
+    await run(syncIssue(merging, { issue: 7 }));
+    expect([tells(where.data).length, answers(where.data)]).toEqual([1, ['merge it']]);
+  });
+
+  it('still takes a waiting CLI call before a tell queued earlier', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const tell = {
+      ...makeCliCall('stop', { id: 'tell-first', issue: 7, input: { why: 'from the router' } }),
+      source: { origin: 'run', actor: 'router-7', trusted: true },
+    } as const;
+    const cli = makeCliCall('stop', { issue: 7, input: { why: 'from the CLI' } });
+    await run(
+      Effect.flatMap(Store, s => s.get('run-7')).pipe(
+        Effect.flatMap(r => Effect.andThen(queueVerbCall(r!, tell), queueVerbCall(r!, cli)))
+      )
+    );
+    await run(syncIssue(merging, { issue: 7 }));
+    expect(await stopped(where, run)).toEqual(['stopped', ['from the CLI']]);
   });
 });
 
