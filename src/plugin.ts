@@ -179,7 +179,7 @@ export type EventHook<S = undefined, K = undefined> = (
 
 export type SessionHook<S = undefined, K = undefined> = (
   input: {
-    run: Pick<Run, 'id' | 'workflow' | 'step' | 'status' | 'tries' | 'rounds' | 'waiting'>;
+    run: Pick<Run, 'id' | 'issue' | 'workflow' | 'step' | 'status' | 'tries' | 'rounds' | 'waiting'>;
     issue?: Pick<Issue, 'number' | 'labels'> & { events: readonly Event[] };
     spend: { usd: number; unpriced?: string };
     minutes: number;
