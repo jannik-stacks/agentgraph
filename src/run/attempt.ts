@@ -99,6 +99,7 @@ const formatProposalShapeHint = (item: unknown) => {
 
 const block = /^(`{3,}|~{3,})[ \t]*agentgraph[ \t]*\r?\n([\s\S]*?)^\1[ \t]*$/gm;
 
+/** @internal */
 export const parseProposals = (
   reply: string,
   required: boolean,
