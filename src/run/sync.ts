@@ -222,26 +222,23 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             .filter(m => !events.some(e => e.source === m.source && e.id === m.id))
             .map(m => s.moveTo(m, run.issue));
           yield* writeReceivedEvents(run, events.filter(m => m.issue === run.issue).map(unmove), undefined, trace);
-
-          const fresh =
-            w && !young(run.issue)
-              ? [...events, ...received].filter(
-                  m =>
-                    m.issue === run.issue &&
-                    m.at > at &&
-                    (!isParked(run) || m.at > (findLastMove(trace) ?? at)) &&
-                    !used.has(m)
-                )
-              : [];
-          const moves = w ? yield* readHookMoves(graph, w, run, fresh, trace) : {};
+          if (!w || young(run.issue)) return;
+          const fresh = [...events, ...received].filter(
+            m =>
+              m.issue === run.issue &&
+              m.at > at &&
+              (!isParked(run) || m.at > (findLastMove(trace) ?? at)) &&
+              !used.has(m)
+          );
+          const moves = yield* readHookMoves(graph, w, run, fresh, trace);
           const taken = (m: Event, lined: Event[] = []) => {
-            const o = w && pickEventOutcome(graph, w, run, { runs: s.runs, ...moves }, m, lined);
+            const o = pickEventOutcome(graph, w, run, { runs: s.runs, ...moves }, m, lined);
             return o && (o.kind === 'stop' || run.status !== 'running') ? o : undefined;
           };
           const answers = fresh.filter(m => taken(m));
           const m =
             answers.find(m => m.kind === 'merged') ?? answers.find(a => taken(a)!.kind !== 'answer') ?? answers[0];
-          if (!w || !m) return;
+          if (!m) return;
           const took = taken(m)!.kind === 'answer' ? answers : [m];
           for (const a of took) used.add(a);
           const lined = events.filter(l => l.issue === run.issue && l.at > at);
