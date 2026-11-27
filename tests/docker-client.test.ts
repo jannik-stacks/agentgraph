@@ -3,19 +3,18 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync
 import { basename, delimiter, dirname, join } from 'node:path';
 import { Effect, Exit, Layer, Logger, Redacted, type Scope, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { dockerArgs, ensureDockerHost, readImage } from '../src/docker.ts';
+import { dockerArgs, ensureDockerHost, readImage } from '../src/plugins/runners/docker.ts';
 import { ensureInstance } from '../src/instance.ts';
 import { commitCheckoutOnce } from '../src/git.ts';
 import {
   dependencyDirs,
   removeSharedMounts,
   createSharedMounts,
-  writeCheckoutOwner,
-  findDeadCheckouts,
   readDependencySkeleton,
   removeOrphanedVolumes,
   readCacheWriteCount,
-} from '../src/env.ts';
+} from '../src/plugins/runners/env.ts';
+import { findDeadCheckouts, writeCheckoutOwner } from '../src/mirror.ts';
 import { isOwnerRunning, startHeartbeat } from '../src/owner.ts';
 import { harnessSession } from '../src/harnesses.ts';
 import { Sandbox } from '../src/sandbox.ts';

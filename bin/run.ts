@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Config, ConfigProvider, Effect, Fiber, Redacted, Schedule, Schema, Stream } from 'effect';
-import { readArgs } from '../src/cli.ts';
+import { readArgs } from './cli.ts';
 import { makeInstanceHost, readEngineErrors, runLocalActions } from '../src/engine.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
 import { type Instruction } from '../src/run/instruction.ts';
@@ -33,13 +33,10 @@ import {
   readInstance,
   readPickedInstance,
   readRealPath,
-  findPullIssue,
   findRepo,
-  writeInstanceProvider,
-  formatGraphName,
-  whyGraphUncommitted,
   writeImportedRun,
 } from '../src/instance.ts';
+import { findPullIssue, formatGraphName, whyGraphUncommitted, writeInstanceProvider } from './instance.ts';
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, readTrackerEvents, start, writeTriggeringIssue } from '../src/main.ts';

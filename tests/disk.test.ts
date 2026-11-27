@@ -13,9 +13,9 @@ import {
   unpin,
   readEnvRefs,
   writeEnvRefs,
-} from '../src/disk.ts';
+} from '../src/plugins/runners/disk.ts';
 import { startHeartbeat } from '../src/owner.ts';
-import { envVersion } from '../src/env.ts';
+import { envVersion } from '../src/plugins/runners/env.ts';
 import { faked } from './fixtures.ts';
 import { tmp, write } from './kit.ts';
 

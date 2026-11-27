@@ -11,6 +11,8 @@ export class SandboxError extends Data.TaggedError('SandboxError')<{
   }
 }
 
+export const sandboxImage = 'agentgraph-sandbox:local';
+
 export const sandboxPaths = {
   work: '/work',
   home: '/home/agent',

@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { getSha } from '../src/hash.ts';
 import { parseArgs, parseEnv, stripVTControlCharacters } from 'node:util';
-import { dockerArgs, readImage, type CheckoutContainerSpec } from '../src/docker.ts';
+import { dockerArgs, readImage, type CheckoutContainerSpec } from '../src/plugins/runners/docker.ts';
 import { isModelPriced, readPrices, type TokenCounts } from '../src/prices.ts';
 import {
   dependencyDirs,
@@ -15,8 +15,8 @@ import {
   createSharedMounts,
   manifest,
   readCacheWriteCount,
-} from '../src/env.ts';
-import { removeStaleCaches, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '../src/disk.ts';
+} from '../src/plugins/runners/env.ts';
+import { removeStaleCaches, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '../src/plugins/runners/disk.ts';
 import { getMean, getRounded } from '../src/stats.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import { isRunDone } from '../src/workflow.ts';

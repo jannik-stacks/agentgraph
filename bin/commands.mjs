@@ -21,7 +21,7 @@ const pages = [
 const takes = file => readUsage(root, `bin/${file}`);
 const known = Object.fromEntries(bins.map(f => [f, takes(f)]));
 known['../infra/local/sandbox/agi.mjs'] = takes('../infra/local/sandbox/agi.mjs');
-const table = takes('../src/cli.ts');
+const table = takes('cli.ts');
 known['run.ts'] = {
   flags: new Set([...known['run.ts'].flags, ...table.flags]),
   words: new Set([...known['run.ts'].words, ...table.words]),

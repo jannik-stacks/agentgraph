@@ -2,7 +2,7 @@ import { constants, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSy
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Effect } from 'effect';
-import { readEnvRefs, writeEnvRefs } from '../src/disk.ts';
+import { readEnvRefs, writeEnvRefs } from '../src/plugins/runners/disk.ts';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import { writeFileAtomic } from '../src/store.ts';

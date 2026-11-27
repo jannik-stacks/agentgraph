@@ -1,7 +1,7 @@
 import { Effect, Layer, Redacted } from 'effect';
-import { ensureDockerHost, dockerRunner } from '../docker.ts';
+import { ensureDockerHost, dockerRunner } from './runners/docker.ts';
 import { makePlugin } from '../plugin.ts';
-import { boxRunner } from '../remote.ts';
+import { boxRunner } from './runners/remote.ts';
 import { Runner, SandboxError } from '../sandbox.ts';
 
 export const local = makePlugin({

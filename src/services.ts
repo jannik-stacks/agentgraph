@@ -3,8 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
 import { type TrackerSetup } from './tracker.ts';
-import { sandboxImage } from './docker.ts';
-import { makeSandbox } from './mirror.ts';
+import { isCommittedGraph, makeSandbox } from './mirror.ts';
 import {
   type HarnessSettings,
   harnessSession,
@@ -24,7 +23,6 @@ import {
   type RunnerHost,
   type TrackerHost,
 } from './plugin.ts';
-import { isCommittedGraph } from './env.ts';
 import { readOrUndefined } from './read.ts';
 import { plugins as builtins } from './plugins/index.ts';
 
@@ -33,7 +31,7 @@ export { builtins };
 export const formatComment = (text: string) =>
   builtins.flatMap(p => ('syntax' in p && p.syntax ? [p.syntax.format({ verb: 'answer', input: { text } })] : []))[0] ??
   text;
-import { Runner, SandboxError } from './sandbox.ts';
+import { Runner, sandboxImage, SandboxError } from './sandbox.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
 import type { Services } from './run/execute.ts';

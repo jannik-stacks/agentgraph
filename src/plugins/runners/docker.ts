@@ -1,16 +1,15 @@
-import { getSha } from './hash.ts';
-import { parseJson } from './read.ts';
+import { getSha } from '../../hash.ts';
+import { parseJson } from '../../read.ts';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Cache, Cause, Duration, Effect, Layer, Queue, Schema, Stream } from 'effect';
 import { isIP } from 'node:net';
-import { isAgentBranch } from './tracker.ts';
-import { isTemplateBranch } from './workflow.ts';
-import type { Graph } from './folder.ts';
+import { isAgentBranch } from '../../tracker.ts';
+import { isTemplateBranch } from '../../workflow.ts';
+import type { Graph } from '../../folder.ts';
 import {
   dependencyDirs,
   removeSharedMounts,
@@ -19,18 +18,18 @@ import {
   readSetupInputKey,
   createSharedMounts,
   type SharedMount,
-  getCheckoutPaths,
   packageManagerCacheEnv,
   dockerRunArgs,
   readCacheWriteCount,
   runDockerCli,
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
-import { waitForLock } from './owner.ts';
-import { makeSandboxEnv, readSecretValues, sandboxPaths, Runner, SandboxError } from './sandbox.ts';
-import { makeHostEnv, readGit, readWorktreeAdmin } from './git.ts';
-import type { RunnerHost } from './plugin.ts';
-import { type Checkout, type SandboxCommand, type CommandExit } from './types.ts';
+import { waitForLock } from '../../owner.ts';
+import { getCheckoutPaths } from '../../mirror.ts';
+import { makeSandboxEnv, readSecretValues, sandboxImage, sandboxPaths, Runner, SandboxError } from '../../sandbox.ts';
+import { engineRoot, makeHostEnv, readGit, readWorktreeAdmin } from '../../git.ts';
+import type { RunnerHost } from '../../plugin.ts';
+import { type Checkout, type SandboxCommand, type CommandExit } from '../../types.ts';
 
 const networks = { egress: 'agentgraph-sandbox', models: 'agentgraph-models' } as const;
 const Names = Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String)));
@@ -162,8 +161,6 @@ const readUsed = (line: string): CommandExit['used'] => {
 const docker = (args: string[]) =>
   Effect.tryPromise({ try: () => runDockerCli(args), catch: e => infra((e as Error).message) });
 
-export const sandboxImage = 'agentgraph-sandbox:local';
-
 const locked = <A, E>(name: string, e: Effect.Effect<A, E>) =>
   Effect.acquireUseRelease(
     Effect.promise(() => waitForLock(name)),
@@ -189,7 +186,7 @@ const ensureImage = (tag: string, fresh = false, say: (line: string) => void = (
               ? `Pinned image ${tag} is missing. Rebuild or pull the original image to restore this ID before resuming.`
               : `The image ${tag} is missing on the runner host. Run \`docker pull ${tag}\` there.`,
           });
-    const source = fileURLToPath(new URL(`../infra/local/${dir}`, import.meta.url));
+    const source = join(engineRoot, 'infra', 'local', dir);
     const files = readdirSync(source, { withFileTypes: true }).filter(f => f.isFile());
     const digest = getSha(
       Buffer.concat(files.flatMap(f => [Buffer.from(f.name), readFileSync(join(source, f.name))])),

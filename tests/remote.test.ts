@@ -8,7 +8,7 @@ import { Context, Effect, Exit, Fiber, Layer, Redacted, type Scope, Stream } fro
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { makeSandbox } from '../src/mirror.ts';
-import { boxRunner } from '../src/remote.ts';
+import { boxRunner } from '../src/plugins/runners/remote.ts';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';

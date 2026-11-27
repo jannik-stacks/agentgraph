@@ -13,7 +13,7 @@ describe('commands', () => {
       'bin/commands.mjs',
       'bin/usage.mjs',
       'bin/run.ts',
-      'src/cli.ts',
+      'bin/cli.ts',
       'package.json',
       'studio/package.json',
     ])
@@ -55,7 +55,7 @@ describe('refs coverage', () => {
     const { status, stdout } = spawnSync('node', [join(dir, 'bin/refs.mjs'), '--coverage'], { encoding: 'utf8' });
     expect([status, stdout.split('\n').filter(line => line.startsWith('uncited CLI'))]).toEqual([
       1,
-      ['uncited CLI flag: --parked (src/cli.ts)'],
+      ['uncited CLI flag: --parked (bin/cli.ts)'],
     ]);
   });
 });
