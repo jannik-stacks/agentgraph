@@ -1,10 +1,11 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { ConfigProvider, Effect, Result } from 'effect';
+import { Effect, Result } from 'effect';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { readConfiguredGraph } from '../src/harnesses.ts';
+import { readInstanceEnv } from '../src/main.ts';
 
 import { harnesses, loadShippedGraph } from './fixtures.ts';
 
@@ -387,7 +388,13 @@ describe('loadGraph', () => {
 
   it('reads the milestone, the trust list and status, unset by default', async () => {
     const set = await Effect.runPromise(
-      readConfiguredGraph(graphDir({ 'settings.yaml': 'milestone: v1\nstatus: false\n' }), { trust: ['ana', 'bob'] })
+      readConfiguredGraph(
+        graphDir({ 'settings.yaml': 'milestone: v1\nstatus: false\n' }),
+        (await readInstanceEnv()).settings,
+        {
+          trust: ['ana', 'bob'],
+        }
+      )
     );
     expect(set.status).toBe(false);
     expect(set.milestone).toBe('v1');
@@ -411,14 +418,9 @@ describe('loadGraph', () => {
 
   it('takes AGENTGRAPH_REPO over the instance repo', async () => {
     const dir = graphDir({ 'settings.yaml': '{}' });
-    const read = (env: Record<string, string>) =>
+    const read = async (env: Record<string, string>) =>
       Effect.runPromise(
-        readConfiguredGraph(dir, { repo: 'o/r' }).pipe(
-          Effect.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromEnv({ env, preserveEmptyStrings: true })
-          )
-        )
+        readConfiguredGraph(dir, (await readInstanceEnv({ repo: 'o/r' }, {}, {}, env)).settings, { repo: 'o/r' })
       );
     expect((await read({})).repo).toBe('o/r');
     expect((await read({ AGENTGRAPH_REPO: '' })).repo).toBe('');

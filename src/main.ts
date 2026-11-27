@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
-import { ConfigProvider, Effect, identity, Layer, Stream } from 'effect';
+import { ConfigProvider, Effect, identity, Layer, Stream, Struct } from 'effect';
 import { runInstruction, type Instruction } from './run/instruction.ts';
 import { issueDebounceMs, syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
@@ -14,18 +14,11 @@ import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
 import type { Graph } from './folder.ts';
-import {
-  builtins,
-  makeProductionLayers,
-  type makeTrackerSetup,
-  readTrackerName,
-  settings,
-  type Settings,
-} from './services.ts';
+import { builtins, makeProductionLayers, type makeTrackerSetup, passed, readSettings } from './services.ts';
 import { Store } from './store.ts';
 import { LockHeldError } from './owner.ts';
 import { parseLabels, writeRunLabels } from './labels.ts';
-import { slotsRef, type Services } from './run/execute.ts';
+import { slotsRef } from './run/execute.ts';
 import { type Run, type RunRecord, StoreError } from './types.ts';
 
 const secretSettings = ['AGENTGRAPH_APP_KEY', 'AGENTGRAPH_PROXY_KEYS'];
@@ -108,12 +101,13 @@ export const readInstanceEnv = async (
           AGENTGRAPH_STUDIO_URL: `${env.AGENTGRAPH_STUDIO_URL.replace(/\/+$/, '')}/${basename(instance.dir)}`,
         }),
     });
-  const named = await Effect.runPromise(
-    readTrackerName.pipe(Effect.provideService(ConfigProvider.ConfigProvider, makeEnvProvider(env)))
-  );
-  env.AGENTGRAPH_TRACKER = named || (instance ? 'folder' : '');
   for (const [key, value] of Object.entries(choice)) if (value) env[`AGENTGRAPH_${key.toUpperCase()}`] = value;
-  return { env, config: makeEnvProvider(env) };
+  const settings = await readSettings.pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, makeEnvProvider({ AGENTGRAPH_REPO: '', ...env })),
+    Effect.runPromise
+  );
+  env.AGENTGRAPH_TRACKER = settings.tracker ||= instance ? 'folder' : '';
+  return { env, config: makeEnvProvider(env), settings };
 };
 
 export const writeTriggeringIssue = async (
@@ -196,22 +190,29 @@ export const start = (
     slots?: typeof slotsRef.Service;
     poll?: true;
   },
-  services: (s: Settings) => Layer.Layer<Services> = makeProductionLayers(one.setup.tracker),
+  services: ReturnType<typeof makeProductionLayers> = makeProductionLayers(one.setup.tracker),
   signal?: AbortSignal
 ): Promise<RunRecord[]> => {
   const program = Effect.gen(function* () {
     const scope = one.setup;
     const graph = yield* readConfiguredGraph(
       one.graph,
+      scope.settings,
       one.instance,
       { ...(one.base !== undefined && { base: one.base }) },
       builtins
-    ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config));
+    );
     const config = makeEnvProvider({
       AGENTGRAPH_REPO: graph.repo,
       AGENTGRAPH_DIR: one.graph,
       AGENTGRAPH_DATA: one.data,
     }).pipe(ConfigProvider.orElse(scope.config));
+    const configured = {
+      ...scope.settings,
+      ...Struct.pick(graph, ['repo', 'trust', 'image']),
+      graph: one.graph,
+      data: one.data,
+    };
     yield* warnTemporary(one.data);
     const labels = parseLabels(one.labels ?? {});
     const look = (fork?: DriveFork) => {
@@ -242,11 +243,7 @@ export const start = (
                   store.put(run)
                 ),
             })),
-        Layer.unwrap(
-          Effect.map(settings, s =>
-            services({ ...s, repo: graph.repo, trust: graph.trust, image: graph.image ?? s.image })
-          )
-        )
+        Layer.unwrap(Effect.map(passed, passed => services({ ...configured, passed })))
       ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config));
     };
     return yield* one.pool ? syncTracker(one.pool, look) : look();

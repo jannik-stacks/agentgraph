@@ -5,10 +5,9 @@ import { constants } from 'node:fs';
 import { cp, lstat, mkdir, open as openFile, rm, symlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Config, ConfigProvider, Effect, Layer, Option, Redacted, Schema, Stream } from 'effect';
+import { Config, ConfigProvider, Effect, Layer, Redacted, Stream } from 'effect';
 import { type Graph, type HarnessCheck, GraphError, loadGraph } from './folder.ts';
 import { isCommittedGraph } from './mirror.ts';
-import { readDataDir } from './plugin.ts';
 import { Sandbox, type SandboxError } from './sandbox.ts';
 import { getListPriceUsd, type Prices, readPrices } from './prices.ts';
 import { Session } from './session.ts';
@@ -50,14 +49,19 @@ export type Provider = {
 
 export type HarnessSettings = { harnesses: Harness[]; providers?: Provider[]; harness?: string; provider?: string };
 
-export const readHarnessSettings = Effect.gen(function* () {
-  const [file, harness, named] = yield* Effect.orDie(
-    Config.all(
-      ['CONFIG', 'HARNESS', 'PROVIDER'].map(name => Config.String(`AGENTGRAPH_${name}`).pipe(Config.withDefault('')))
-    )
-  );
+export const harnessChoice = {
+  config: Config.String('AGENTGRAPH_CONFIG').pipe(Config.withDefault('')),
+  harness: Config.String('AGENTGRAPH_HARNESS').pipe(Config.withDefault('')),
+  provider: Config.String('AGENTGRAPH_PROVIDER').pipe(Config.withDefault('')),
+};
+
+export const readHarnessFile = ({
+  config: file,
+  harness,
+  provider: named,
+}: Record<keyof typeof harnessChoice, string>) => {
   const path = file ? resolve(file) : 'agentgraph.config.ts';
-  return yield* Effect.tryPromise({
+  return Effect.tryPromise({
     try: async () => {
       const settings: HarnessSettings | undefined = (
         await (file ? import(pathToFileURL(path).href) : import('#config'))
@@ -87,35 +91,15 @@ export const readHarnessSettings = Effect.gen(function* () {
     },
     catch: e => new GraphError({ problems: [{ path, message: (e as Error).message }] }),
   });
-});
+};
 
-export const readOverrides = Config.all({
-  repo: Config.option(Config.String('AGENTGRAPH_REPO')),
-  trust: Config.option(Config.String('AGENTGRAPH_TRUST')),
-  image: Config.option(Config.String('AGENTGRAPH_IMAGE')),
-}).pipe(
-  Config.map(env => ({
-    ...(Option.isSome(env.repo) && { repo: env.repo.value }),
-    ...(Option.isSome(env.trust) && {
-      trust: env.trust.value
-        .split(',')
-        .map(login => login.trim())
-        .filter(Boolean),
-    }),
-    ...(Option.isSome(env.image) && { image: env.image.value }),
-  }))
-);
-
-export const readHostPluginSettings = Config.schema(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
-  'AGENTGRAPH_PLUGINS'
-).pipe(Config.withDefault({}));
+export const readHarnessSettings = Effect.flatMap(Effect.orDie(Config.all(harnessChoice)), readHarnessFile);
 
 export const getSettings = (
   graph: Pick<Graph, 'image' | 'limits'>,
   instance: Partial<typeof InstanceFile.Type>,
   workflow: Pick<Workflow, 'base'> | undefined,
-  flags: Partial<Pick<Graph, 'repo' | 'trust' | 'image'>> & { parallel?: number; base?: string }
+  flags: { [K in 'repo' | 'trust' | 'image']?: Graph[K] | undefined } & { parallel?: number; base?: string }
 ) => ({
   repo: flags.repo ?? instance.repo ?? '',
   trust: flags.trust ?? instance.trust ?? (instance.owner === undefined ? undefined : [instance.owner]),
@@ -126,18 +110,19 @@ export const getSettings = (
 
 export const readConfiguredGraph = (
   dir: string,
+  s: Record<keyof typeof harnessChoice | 'data', string> &
+    Parameters<typeof getSettings>[3] & { plugins: Record<string, unknown> },
   instance: Parameters<typeof getSettings>[1] = {},
   flags: Parameters<typeof getSettings>[3] = {},
   builtins: readonly unknown[] = []
 ) =>
   Effect.gen(function* () {
-    const settings = yield* readHarnessSettings;
-    const { data, host } = yield* Effect.orDie(Config.all({ data: readDataDir, host: readHostPluginSettings }));
+    const settings = yield* readHarnessFile(s);
     const graph = yield* loadGraph(dir, settings.harnesses, settings.harness, builtins, {
-      host,
-      origin: isCommittedGraph({ data }, dir) ? 'repo' : 'host',
+      host: s.plugins,
+      origin: isCommittedGraph(s, dir) ? 'repo' : 'host',
     });
-    const overrides = { ...(yield* Effect.orDie(readOverrides)), ...flags };
+    const overrides = { ...s, ...flags };
     const resolved = getSettings(graph, instance, undefined, overrides);
     return {
       ...graph,

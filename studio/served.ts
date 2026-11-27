@@ -50,17 +50,13 @@ export type StudioInstances = { root: string; names: string[]; graph?: string };
 const loadGraph = async (
   dir: string,
   instance: Instance | undefined,
-  scope: Pick<Awaited<ReturnType<typeof MainModule.readInstanceEnv>>, 'config'>
+  scope: Pick<Awaited<ReturnType<typeof MainModule.readInstanceEnv>>, 'settings'>
 ) => {
-  const { ConfigProvider, Effect, Result } = await import('effect');
+  const { Effect, Result } = await import('effect');
   const { readConfiguredGraph } = await readModule<typeof HarnessesModule>('src/harnesses.ts');
   const { builtins } = await readModule<typeof ServicesModule>('src/services.ts');
   const loaded = await Effect.runPromise(
-    Effect.result(
-      readConfiguredGraph(dir, instance, {}, builtins).pipe(
-        Effect.provideService(ConfigProvider.ConfigProvider, scope.config)
-      )
-    )
+    Effect.result(readConfiguredGraph(dir, scope.settings, instance, {}, builtins))
   );
   return Result.isSuccess(loaded) ? { graph: loaded.success, problems: [] } : { problems: loaded.failure.problems };
 };
@@ -70,8 +66,7 @@ const readChoice = () => JSON.parse(process.env.AGI_STUDIO_HARNESS_CHOICE ?? '{}
 const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, name: string): Promise<ServedGraph> => {
   const { readInstance, ensureInstanceGraph } = await readModule<typeof InstanceModule>('src/instance.ts');
   const { readInstanceEnv } = await readModule<typeof MainModule>('src/main.ts');
-  const { makeTrackerSetup, settings } = await readModule<typeof ServicesModule>('src/services.ts');
-  const { ConfigProvider, Effect } = await import('effect');
+  const { makeTrackerSetup } = await readModule<typeof ServicesModule>('src/services.ts');
   const files = [join(root, name, 'instance.yaml')];
   let data: string | undefined;
   try {
@@ -81,13 +76,11 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
     if (instance.env) files.push(instance.env);
     const scope = await readInstanceEnv(instance, readChoice());
     const whyTracker = `the tracker folder ${instance.tracker} has no origin.git; restore it, or move ${instance.dir} aside to start anew`;
-    if (scope.env.AGENTGRAPH_TRACKER === 'folder' && !existsSync(join(instance.tracker, 'origin.git')))
+    if (scope.settings.tracker === 'folder' && !existsSync(join(instance.tracker, 'origin.git')))
       throw new Error(whyTracker);
-    const dir = await ensureInstanceGraph(instance, explicit ?? scope.env.AGENTGRAPH_DIR);
-    scope.env.AGENTGRAPH_DIR = dir;
-    const current = await Effect.runPromise(
-      settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-    );
+    const dir = await ensureInstanceGraph(instance, explicit ?? scope.settings.graph);
+    scope.settings.graph = dir;
+    const current = scope.settings;
     const setup = await makeTrackerSetup(current);
     if (setup.origin.mirror && !existsSync(setup.origin.mirror)) throw new Error(whyTracker);
     const loaded = await loadGraph(dir, instance, scope);

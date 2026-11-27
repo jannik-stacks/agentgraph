@@ -17,7 +17,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Config, ConfigProvider, Effect, Fiber, Redacted, Schedule, Schema, Stream } from 'effect';
+import { ConfigProvider, Effect, Fiber, Redacted, Schedule, Schema, Stream } from 'effect';
 import { readArgs } from './cli.ts';
 import { makeInstanceHost, readEngineErrors, runLocalActions } from '../src/engine.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
@@ -25,7 +25,7 @@ import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
 import { Tracker, type TrackerSetup } from '../src/tracker.ts';
-import { readConfiguredGraph, readHarnessSettings, splitNames, type Provider } from '../src/harnesses.ts';
+import { readHarnessFile, readConfiguredGraph, splitNames, type Provider } from '../src/harnesses.ts';
 import {
   ensureInstanceGraph,
   ensureInstance,
@@ -50,11 +50,10 @@ import {
   makeTrackerSetup,
   pickTracker,
   readHostSettings,
-  hostSettings,
   makeRunner,
-  settings,
   whyRunnerRefuses,
 } from '../src/services.ts';
+import { sandboxImage } from '../src/sandbox.ts';
 import { fileStore, Store, writeIdleRunsCompressed } from '../src/store.ts';
 import { parseLabelPatch, parseLabels, writeStoredRunLabels } from '../src/labels.ts';
 import { formatReason, type RunRecord, isOnIssue } from '../src/types.ts';
@@ -125,18 +124,17 @@ const makeHarnessChoice = (provider: string | undefined) => ({
 const formatUnserved = (provider: Provider, harness: string) =>
   `${provider.name} does not serve ${harness}. It serves ${provider.harnesses.join(' and ')}.`;
 const checkGraph = async (graph: string, i: Instance | undefined) => {
-  const dir = scope.env.AGENTGRAPH_DIR;
+  const dir = scope.settings.graph;
   const host = { dir: graph, fromRepo: !!dir && !isAbsolute(dir) };
   const picked = selection && existsSync(graph) && (await pickTracker(selection, host));
   const problems = await Effect.runPromise(
     Effect.all([
-      readHarnessSettings,
-      readConfiguredGraph(graph, i, overrides, builtins),
-      Config.all(hostSettings),
+      readHarnessFile(scope.settings),
+      readConfiguredGraph(graph, scope.settings, i, overrides, builtins),
     ]).pipe(
-      Effect.flatMap(([{ providers = [], provider: named }, loaded, s]) => {
+      Effect.flatMap(([{ providers = [], provider: named }, loaded]) => {
         const provider = providers.find(p => p.name === named);
-        return Effect.map(whyRunnerRefuses(s, host, loaded), refused => [
+        return Effect.map(whyRunnerRefuses(scope.settings, host, loaded), refused => [
           ...(provider ? findUnserved(provider, loaded) : []),
           ...(refused ? [{ path: 'runner', message: refused }] : []),
         ]);
@@ -156,9 +154,9 @@ const pickProvider = async (
   after: string,
   scope: InstanceEnv
 ): Promise<{ provider: Provider; ready?: boolean }> => {
-  const { providers = [], provider: named } = await Effect.runPromise(
-    readHarnessSettings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-  ).catch((e: Error) => fail(e.message, 1));
+  const { providers = [], provider: named } = await Effect.runPromise(readHarnessFile(scope.settings)).catch(
+    (e: Error) => fail(e.message, 1)
+  );
   if (named)
     return {
       provider:
@@ -188,11 +186,10 @@ const pickProvider = async (
   return picked;
 };
 
-const readProviderHost = async (scope: InstanceEnv) => ({
-  ...(await Effect.runPromise(
-    Config.all(hostSettings).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-  )),
-  env: scope.env,
+const readProviderHost = ({ settings, env }: InstanceEnv) => ({
+  ...settings,
+  image: settings.image ?? sandboxImage,
+  env: { ...env, ...(settings.graph !== undefined && { AGENTGRAPH_DIR: settings.graph }) },
 });
 
 const applySettings = async (provider: Provider, i: Instance, scope: InstanceEnv) =>
@@ -214,12 +211,12 @@ const findUnserved = (provider: Provider, graph: Graph) =>
 const connect = async (i: Instance, graph: string, after: string, first: InstanceEnv, tag = '') => {
   const { provider, ready } = await pickProvider(i, after, first);
   let scope = await readInstanceEnv(i, makeHarnessChoice(provider.name), defaults, commandEnv);
-  scope.env.AGENTGRAPH_DIR = graph;
+  scope.settings.graph = graph;
   if (values.save && values.provider) writeInstanceProvider(i, provider.name);
   const harness = values.harness ?? provider.harnesses[0]!;
   if (!provider.harnesses.includes(harness)) fail(`${formatUnserved(provider, harness)}\n${after}`);
   console.log(
-    `${tag}agentgraph ${version}: ${harness} on ${provider.name}, ${await formatGraphName(i, graph)}, ${scope.env.AGENTGRAPH_TRACKER} tracker`
+    `${tag}agentgraph ${version}: ${harness} on ${provider.name}, ${await formatGraphName(i, graph)}, ${scope.settings.tracker} tracker`
   );
   console.log(`${tag}repo     ${i.checkout}, base ${i.base}`);
   const at = await readProviderHost(scope);
@@ -229,18 +226,16 @@ const connect = async (i: Instance, graph: string, after: string, first: Instanc
       (() => Promise.reject(new Error([`${provider.name} is not ready`, provider.setup].filter(Boolean).join('\n'))))
     )(at).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
   scope = await applySettings(provider, i, scope).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
-  scope.env.AGENTGRAPH_DIR = graph;
+  scope.settings.graph = graph;
+  const s = scope.settings;
   const runner = await Effect.runPromise(
     Effect.gen(function* () {
-      const s = yield* settings;
-      const { image = s.image } = yield* readConfiguredGraph(graph, i, overrides, builtins);
+      const { image } = yield* readConfiguredGraph(graph, s, i, overrides, builtins);
       return yield* makeRunner({ ...s, image });
     }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
   ).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
-  console.log(`${tag}runner   ${scope.env.AGENTGRAPH_RUNNER ?? 'local'}`);
-  const aliases = new Map(
-    splitNames(scope.env.AGENTGRAPH_MODELS ?? '').map(pair => pair.split('=', 2) as [string, string])
-  );
+  console.log(`${tag}runner   ${s.runner}`);
+  const aliases = new Map(splitNames(s.proxy.models).map(pair => pair.split('=', 2) as [string, string]));
   return { provider, scope, runner, ...(values.model && { model: aliases.get(values.model) ?? values.model }) };
 };
 
@@ -250,13 +245,9 @@ const loadServedGraph = async (
   instance: Instance,
   scope: InstanceEnv
 ) => {
-  const loaded = await Effect.runPromise(
-    readConfiguredGraph(graph, instance, overrides, builtins).pipe(
-      Effect.provideService(ConfigProvider.ConfigProvider, scope.config)
-    )
-  );
+  const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, instance, overrides, builtins));
   if (model)
-    scope.env.AGENTGRAPH_MODELS = ['*', ...Object.values(loaded.agents).flatMap(a => a.model ?? [])]
+    scope.settings.proxy.models = ['*', ...Object.values(loaded.agents).flatMap(a => a.model ?? [])]
       .map(alias => `${alias}=${model}`)
       .join(',');
   const unserved = findUnserved(provider, loaded);
@@ -349,9 +340,9 @@ const i = isGraphCheck
       )
     : undefined;
 let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), defaults, commandEnv);
-const graphDir = values.dir ?? scope.env.AGENTGRAPH_DIR;
+const graphDir = values.dir ?? scope.settings.graph;
 const selected = i ? formatInstanceFlags(i.checkout, root, basename(i.dir)) : '';
-const selection = scope.env.AGENTGRAPH_TRACKER!;
+const selection = scope.settings.tracker;
 if (isGraphCheck) await checkGraph(resolve(values.dir!), i);
 if (!i) {
   if (verb === 'show') await showInstances(root);
@@ -385,7 +376,7 @@ if (!i) {
     ['folder', 'github'].includes(selection)
       ? ''
       : await ensureInstanceGraph(i, graphDir).catch((e: Error) => fail(e.message, 1));
-  scope.env.AGENTGRAPH_DIR = graph;
+  scope.settings.graph = graph;
   if (verb === 'show' && rest[0] === 'graph') {
     console.log(`graph ${graph}`);
     for (const file of readdirSync(graph, { recursive: true, encoding: 'utf8' }).toSorted()) console.log(`  ${file}`);
@@ -395,9 +386,7 @@ if (!i) {
 }
 
 async function openTracker(instance: Instance, scope: InstanceEnv) {
-  const current = await Effect.runPromise(
-    settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-  );
+  const current = scope.settings;
   const setup = await makeTrackerSetup(current).catch((e: Error) => fail(e.message, 1));
   if (setup.origin.mirror && !existsSync(setup.origin.mirror))
     fail(
@@ -592,21 +581,17 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         return;
       }
       const lines = [
-        ...(scope.env.AGENTGRAPH_TRACKER === 'github'
+        ...(scope.settings.tracker === 'github'
           ? await Effect.runPromise(
               readInstallationReach({
-                repo: scope.env.AGENTGRAPH_REPO!,
+                repo: scope.settings.repo,
                 id: scope.env.AGENTGRAPH_APP_ID!,
                 key: Redacted.make(scope.env.AGENTGRAPH_APP_KEY!),
               })
             )
           : []),
         ...findRunsWaitingOnPeople(runs).flatMap(run =>
-          formatNextSteps(
-            run,
-            scope.env.AGENTGRAPH_TRACKER === 'github' ? scope.env.AGENTGRAPH_REPO : undefined,
-            selected
-          )
+          formatNextSteps(run, scope.settings.tracker === 'github' ? scope.settings.repo : undefined, selected)
         ),
         ...notes,
       ];
@@ -748,7 +733,7 @@ async function report(
   }
   const runs = await listRuns(i.data, { issue });
   const waiting = findRunsWaitingOnPeople(runs).flatMap(run =>
-    formatNextSteps(run, scope.env.AGENTGRAPH_TRACKER === 'github' ? scope.env.AGENTGRAPH_REPO : undefined, selected)
+    formatNextSteps(run, scope.settings.tracker === 'github' ? scope.settings.repo : undefined, selected)
   );
   for (const line of waiting.filter(l => !l.startsWith('  '))) console.log(line);
   const last = runs.toSorted((a, b) => a.started.localeCompare(b.started)).at(-1);
@@ -760,10 +745,7 @@ async function report(
     const name = findLoginProvider([...trace], last.step);
     if (name) {
       const providers = await Effect.runPromise(
-        readHarnessSettings.pipe(
-          Effect.map(settings => settings.providers ?? []),
-          Effect.provideService(ConfigProvider.ConfigProvider, scope.config)
-        )
+        readHarnessFile(scope.settings).pipe(Effect.map(settings => settings.providers ?? []))
       ).catch((e: Error) => {
         console.error(`Could not read login providers: ${e.message}`);
         return [];
@@ -904,13 +886,13 @@ async function serveLocked(
   watching?: ReturnType<typeof makeWatchHost>
 ) {
   let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), defaults, commandEnv);
-  scope.env.AGENTGRAPH_DIR = await ensureInstanceGraph(i, values.dir ?? scope.env.AGENTGRAPH_DIR);
+  scope.settings.graph = await ensureInstanceGraph(i, values.dir ?? scope.settings.graph);
   let { setup, current } = await openTracker(i, scope);
   const moved = await setup.ensureBase?.(i);
   if (moved) fail(moved, 1);
-  const uncommitted = await whyGraphUncommitted(i, scope.env.AGENTGRAPH_DIR);
+  const uncommitted = await whyGraphUncommitted(i, scope.settings.graph);
   if (uncommitted) console.error(tag + uncommitted);
-  const connection = await connect(i, scope.env.AGENTGRAPH_DIR, 'Nothing was driven.', scope, tag);
+  const connection = await connect(i, scope.settings.graph, 'Nothing was driven.', scope, tag);
   scope = connection.scope;
   const pool = values.once ? undefined : makeDrivePool();
   const slots = { sessions: makeSlots(), parallel: shared?.narrow() ?? makeSlots() };
@@ -921,7 +903,7 @@ async function serveLocked(
   const sync = (poll?: true) =>
     start(
       {
-        graph: scope.env.AGENTGRAPH_DIR!,
+        graph: scope.settings.graph!,
         issue: 'all',
         data: i.data,
         instance: i,
@@ -951,10 +933,8 @@ async function serveLocked(
   let unserve: (() => unknown) | undefined;
   try {
     while (!stopping.signal.aborted) {
-      const graph = scope.env.AGENTGRAPH_DIR!;
-      current = await Effect.runPromise(
-        settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-      );
+      const graph = scope.settings.graph!;
+      current = scope.settings;
       await writeIdleRunsCompressed(i.data, current.compress).catch((e: Error) =>
         console.error(`${tag}compressing idle runs failed: ${e.message}`)
       );
@@ -1014,7 +994,7 @@ async function serveLocked(
       try {
         const moved = await setup.ensureBase?.(i);
         if (moved) throw new Error(moved);
-        scope.env.AGENTGRAPH_DIR = await ensureInstanceGraph(i, values.dir ?? scope.env.AGENTGRAPH_DIR);
+        scope.settings.graph = await ensureInstanceGraph(i, values.dir ?? scope.settings.graph);
         ({ setup } = await openTracker(i, scope));
         why = '';
       } catch (e) {
