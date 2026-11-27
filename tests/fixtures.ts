@@ -1,6 +1,7 @@
 import type { VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
-import { eyes, folder, github, limits } from '../src/plugins/index.ts';
+import { folder, github, limits } from '../src/plugins/index.ts';
+import eyesHook from '../src/plugins/eyes.ts';
 import limitsHook from '../src/plugins/limits.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
@@ -162,7 +163,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     registry: {
       tools: {},
       pages: [],
-      hooks: [makeTestHook(eyes()), makeTestHook(limits(), {})],
+      hooks: [makeTestHook(eyesHook()), makeTestHook(limitsHook(), {})],
       keys: claimKey('limits', limits().manifest.key!),
       data: { folder: folder().data!, github: github().data! },
       trackers: {},

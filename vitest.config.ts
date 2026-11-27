@@ -129,7 +129,7 @@ export default defineConfig({
   ],
   test: {
     globalSetup: ['tests/setup/global.ts'],
-    setupFiles: ['tests/setup/processes.ts'],
+    setupFiles: ['tests/setup/data.ts', 'tests/setup/processes.ts'],
     env: {
       AGENTGRAPH_CACHE_VOLUME: '',
       AGENTGRAPH_MIN_FREE_GB: '0',

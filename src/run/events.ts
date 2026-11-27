@@ -1,7 +1,6 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, Move } from '../event.ts';
 import {
-  type EventHook,
   type HookContext,
   Patch,
   type PluginHost,
@@ -250,7 +249,7 @@ export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
   Effect.gen(function* () {
     let current = run;
     for (const hook of yield* readHooks(graph)) {
-      const call = hook[key] as ((input: unknown, context: HookContext<unknown, unknown>) => unknown) | undefined;
+      const call = hook[key];
       if (!call) continue;
       current = yield* callHook(hook, current, Schema.UndefinedOr(Patch), c => call({ ...input, run: run.id }, c)).pipe(
         Effect.flatMap(patch => applyPatch(hook.plugin, current, patch)),
@@ -332,7 +331,7 @@ export const readHookMoves = (
                   run: { id: run.id, workflow: run.workflow, step: run.step, status: run.status },
                   ...(move && { move }),
                 },
-                context as Parameters<EventHook>[1]
+                context
               )
             );
             const line = {

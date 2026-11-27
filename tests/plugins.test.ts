@@ -246,7 +246,7 @@ exports.cjsTool = require('ai').tool;
         }),
       },
     });
-    const schema = asSchema(plugin.tools.issues!.inputSchema);
+    const schema = asSchema(plugin.tools!.issues!.inputSchema);
     expect(await schema.validate!({ query: 'cache' })).toEqual({ success: true, value: { query: 'cache' } });
     expect((await schema.validate!({ query: 'cache', extra: true })).success).toBe(false);
   });

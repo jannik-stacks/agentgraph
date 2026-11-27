@@ -8,7 +8,8 @@ import { type GraphKeys, readKey } from '../src/keys.ts';
 import { findIssueDir } from '../src/plugins/folder.ts';
 import { limits } from '../src/plugins/index.ts';
 import { runHooks } from '../src/run/events.ts';
-import { claimKey, harnesses, makeTestHook } from './fixtures.ts';
+import { claimKey, harnesses } from './fixtures.ts';
+import { readPlugins } from '../src/plugin.ts';
 import { makeRemotePluginSource, makeSettingsDocument, serveManifest, tmp } from './kit.ts';
 import { fresh, graph, services, world } from './world.ts';
 
@@ -147,7 +148,7 @@ export default makePlugin({
 });
 `
   );
-  const probed: Graph = {
+  const readProbed = async (): Promise<Graph> => ({
     ...graph,
     keys: [
       ...graph.keys,
@@ -162,7 +163,7 @@ export default makePlugin({
     ],
     registry: {
       ...graph.registry,
-      hooks: [makeTestHook(probe)],
+      hooks: (await readPlugins([probe])).hooks,
       keys: {
         ...graph.registry.keys,
         ...Object.fromEntries(
@@ -174,12 +175,17 @@ export default makePlugin({
       },
       data: { ...graph.registry.data, probe: probe.data! },
     },
-  };
+  });
 
   it('hands the hook its key for the run step and lets it read and write only its declared entries', async () => {
     const where = world();
     const { run } = services(where, []);
-    await run(runHooks(probed, { ...fresh(), workflow: 'issue', step: 'triage' }, 'end', { issue: 7, status: 'done' }));
+    await run(
+      runHooks(await readProbed(), { ...fresh(), workflow: 'issue', step: 'triage' }, 'end', {
+        issue: 7,
+        status: 'done',
+      })
+    );
     const seen = JSON.parse(readFileSync(join(where.data, 'plugins/probe/seen.json'), 'utf8'));
     expect(seen).toEqual({
       key: { usd: 2 },

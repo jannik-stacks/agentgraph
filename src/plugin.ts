@@ -6,14 +6,14 @@ import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
 import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { tool as aiTool, asSchema, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
-import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
+import { tool as aiTool, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
+import { Config, type Effect, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
 import { type KeyClaim, type KeyLocation, makeKeyClaims } from './keys.ts';
-import { JsonValue, ownerPattern } from './meta.ts';
+import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { readPricesPath, type TokenCounts } from './prices.ts';
 import type { Proposal } from './proposal.ts';
-import { makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
+import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
 import { Watch } from './result.ts';
 
@@ -304,35 +304,18 @@ export const makePlugin = <
   } & ([S] extends [undefined]
       ? { settingsSchema?: Schema.Codec<S, unknown> }
       : { settingsSchema: Schema.Codec<S, unknown> })
-) => ({ ...definition, tools: definition.tools ?? {} });
+) => definition;
 
 export const makeRemotePlugin = (entry: ServedEntry) => {
   const { manifest, settingsSchema, triggers, data, call } = makeService(entry);
   return {
     name: manifest.name,
     manifest,
+    call,
     env: manifest.env,
-    ...(settingsSchema && { settingsSchema }),
     triggers,
+    ...(settingsSchema && { settingsSchema }),
     ...(data && { data }),
-    tools: Object.fromEntries(
-      Object.entries(manifest.tools).map(([key, { description, inputSchema }]) => [
-        key,
-        aiTool<unknown, unknown, ToolContext<unknown, unknown>>({
-          description,
-          inputSchema: jsonSchema(inputSchema as JSONSchema7, { validate: async value => ({ success: true, value }) }),
-          execute: (input, { context, abortSignal }) =>
-            call(`tools/${key}`, context, { input, key: context.key }, abortSignal),
-        }),
-      ])
-    ),
-    on: Object.fromEntries(
-      manifest.hooks.map(kind => [
-        kind,
-        (input: unknown, context: HookContext<unknown, unknown>) =>
-          call(`hooks/${kind}`, context, { input, meta: context.meta.read(), key: context.key }, context.signal),
-      ])
-    ),
   };
 };
 
@@ -383,28 +366,7 @@ const PluginFile = Schema.Struct({
       })
     )
   ),
-  on: Schema.optional(
-    Schema.Struct({
-      event: Schema.optional(Fn<NonNullable<PluginHooks<unknown, unknown>['event']>>()),
-      status: Schema.optional(Fn<NonNullable<PluginHooks<unknown, unknown>['status']>>()),
-      delivery: Schema.optional(Fn<NonNullable<PluginHooks<unknown, unknown>['delivery']>>()),
-      end: Schema.optional(Fn<NonNullable<PluginHooks<unknown, unknown>['end']>>()),
-      session: Schema.optional(Fn<NonNullable<PluginHooks<unknown, unknown>['session']>>()),
-    })
-  ),
-  tools: Schema.Record(
-    Schema.String,
-    Schema.declare(
-      (value): value is Tool =>
-        typeof value === 'object' &&
-        value !== null &&
-        'execute' in value &&
-        typeof value.execute === 'function' &&
-        'inputSchema' in value &&
-        'description' in value &&
-        typeof value.description === 'string'
-    )
-  ).pipe(Schema.withDecodingDefaultType(Effect.succeed({}))),
+  call: Schema.optional(Fn<ReturnType<typeof makeService>['call']>()),
 });
 
 export const parseSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
@@ -427,7 +389,9 @@ export const readPlugins = async (
   const hooks: ({
     plugin: string;
     context: (host: PluginHost) => PluginContext<unknown>;
-  } & NonNullable<typeof PluginFile.Type.on>)[] = [];
+  } & Partial<
+    Record<(typeof hookKinds)[number], (input: unknown, context: HookContext<unknown, unknown>) => Promise<unknown>>
+  >)[] = [];
   const trackers: Record<string, (host: PluginHost & TrackerHost) => unknown> = {};
   const syntaxes: Syntax[] = [];
   const triggers: Record<string, Trigger & { plugin: string }> = {};
@@ -446,6 +410,10 @@ export const readPlugins = async (
     watch: (hosts: InstanceHosts) => readonly string[];
   })[] = [];
   const plugins = list.map((definition, i) => {
+    if (isRecord(definition) && ('tools' in definition || 'on' in definition))
+      throw new Error(
+        `plugin ${String(definition.name)}: tools and hooks run in a plugin service; list it with makeRemotePlugin`
+      );
     const decoded = Schema.decodeUnknownResult(PluginFile, { onExcessProperty: 'error' })(definition);
     if (Result.isFailure(decoded)) throw new Error(`plugins[${i}]: ${decoded.failure.message}`);
     return decoded.success;
@@ -458,8 +426,6 @@ export const readPlugins = async (
     const configured = settings?.[name];
     if (!plugin.settingsSchema && configured !== undefined && JSON.stringify(configured) !== '{}')
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
-    if (!plugin.manifest && (plugin.on || Object.keys(plugin.tools).length))
-      throw new Error(`plugin ${name}: tools and hooks run in a plugin service; list it with makeRemotePlugin`);
     const decoded = settings && plugin.settingsSchema && parseSettings(plugin.settingsSchema, configured ?? {}, name);
     const { tracker, runner, auth, watch } = plugin;
     env[name] = plugin.env ?? [];
@@ -485,7 +451,19 @@ export const readPlugins = async (
     if (watch) watches[name] = h => watch({ ...h, ...context(h) });
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     if (auth) auths[name] = h => auth(context(h));
-    if (plugin.on) hooks.push({ plugin: name, context, ...plugin.on });
+    const { call, manifest } = plugin;
+    if (call && manifest?.hooks.length)
+      hooks.push({
+        plugin: name,
+        context,
+        ...Object.fromEntries(
+          manifest.hooks.map(kind => [
+            kind,
+            (input: unknown, c: HookContext<unknown, unknown>) =>
+              call(`hooks/${kind}`, c, { input, meta: c.meta.read(), key: c.key }, c.signal),
+          ])
+        ),
+      });
     if (plugin.studio) {
       const { title, dataSchema, page, read, watch } = plugin.studio;
       const actual = await realpath(fileURLToPath(page));
@@ -505,16 +483,18 @@ export const readPlugins = async (
         },
       });
     }
-    for (const tool of Object.keys(plugin.tools)) {
+    for (const [tool, { description, inputSchema }] of Object.entries(manifest?.tools ?? {})) {
       if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(tool)) throw new Error(`plugin ${name}: invalid tool name ${tool}`);
       if (isReserved(tool)) throw new Error(`plugin ${name}: tool ${tool} is a harness built-in`);
       if (Object.hasOwn(tools, tool))
         throw new Error(`plugin ${name}: tool ${tool} already defined in plugin ${tools[tool]!.plugin}`);
-      const definition = plugin.tools[tool]!;
-      const schema = asSchema(definition.inputSchema);
-      if ((await schema.jsonSchema).type !== 'object' || !schema.validate)
-        throw new Error(`plugin ${name}: tool ${tool} needs an object inputSchema with validation`);
-      tools[tool] = { tool: definition, plugin: name, context };
+      if (inputSchema.type !== 'object') throw new Error(`plugin ${name}: tool ${tool} needs an object inputSchema`);
+      const served = aiTool<unknown, unknown, ToolContext<unknown, unknown>>({
+        description,
+        inputSchema: jsonSchema(inputSchema as JSONSchema7, { validate: async value => ({ success: true, value }) }),
+        execute: (input, { context: c, abortSignal }) => call!(`tools/${tool}`, c, { input, key: c.key }, abortSignal),
+      });
+      tools[tool] = { tool: served as Tool, plugin: name, context };
     }
   }
   return {
