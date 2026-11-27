@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
@@ -9,7 +9,7 @@ import { Effect, type Layer, Schema } from 'effect';
 import { parse, stringify } from 'yaml';
 import { InstanceFile, type Instance } from './settings.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
-import { getCachePath, isCommittedGraph } from './mirror.ts';
+import { getCachePath } from './mirror.ts';
 import { findBranchPull, Tracker } from './tracker.ts';
 import { gitIdentity, makeHostEnv, readGit } from './git.ts';
 import type { JsonValue } from './meta.ts';
@@ -81,11 +81,6 @@ export const readInstance = (root: string, name: string): Instance | undefined =
     tracker: join(dir, 'tracker'),
     data: join(dir, 'data'),
   };
-};
-
-export const writeInstanceProvider = (i: Instance, provider: string) => {
-  i.provider = provider;
-  writeInstance({ ...(readInstance(dirname(i.dir), basename(i.dir)) ?? i), provider });
 };
 
 export const findInstances = (root: string) =>
@@ -202,7 +197,7 @@ export const ensureBase = async (i: Instance): Promise<string | undefined> => {
   ].join('\n');
 };
 
-const readGraphSource = async (i: Instance) => ({
+export const readGraphSource = async (i: Instance) => ({
   GIT_DIR: existsSync(origin(i)) ? origin(i) : await runRepoGit(i.checkout, ['rev-parse', '--absolute-git-dir']),
 });
 
@@ -249,45 +244,6 @@ export const ensureInstanceGraph = async (i: Instance, flag?: string) => {
   return ensureGraph(i, flag);
 };
 
-export const whyGraphUncommitted = async (i: Instance, graph: string) => {
-  if (!isCommittedGraph(i, graph)) return undefined;
-  const listed = await runRepoGit(i.checkout, [
-    'ls-files',
-    '-z',
-    '--cached',
-    '--others',
-    '--exclude-standard',
-    '--',
-    '.agentgraph',
-  ]);
-  const local = new Set(
-    listed
-      .split('\0')
-      .filter(Boolean)
-      .map(p => relative('.agentgraph', p))
-  );
-  const committed = readdirSync(graph, { recursive: true, encoding: 'utf8' }).filter(p =>
-    statSync(join(graph, p)).isFile()
-  );
-  const same = (p: string) => {
-    const mine = join(i.checkout, '.agentgraph', p);
-    return existsSync(mine) && readFileSync(mine).equals(readFileSync(join(graph, p)));
-  };
-  return committed.length === local.size && committed.every(p => local.has(p) && same(p))
-    ? undefined
-    : `.agentgraph/ has uncommitted changes; runs use the committed version on ${i.base}. Commit them, or pass --dir .agentgraph to try them.`;
-};
-
-export const formatGraphName = async (i: Instance, graph: string) => {
-  if (graph === join(i.checkout, '.agentgraph') && !(await runRepoGit(i.checkout, ['ls-files', '--', '.agentgraph'])))
-    return 'graph .agentgraph/ (not in git)';
-  if (!isCommittedGraph(i, graph)) return `graph ${graph}`;
-  const at = await readGraphSource(i)
-    .then(env => runGit(env, ['rev-parse', '--short', `refs/heads/${i.base}`]))
-    .catch(() => '');
-  return `.agentgraph/ at ${i.base} ${at}`.trim();
-};
-
 const readRuns = (data: string) =>
   Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data))));
 
@@ -306,11 +262,6 @@ export const findPull = async (tracker: Layer.Layer<Tracker>, data: string, n: n
 
 export const findBranchIssue = async (data: string, branch: string) =>
   (await readRuns(data)).find(r => r.checkout?.branch === branch)?.issue;
-
-export const findPullIssue = async (tracker: Layer.Layer<Tracker>, data: string, n: number) => {
-  const pull = await findPull(tracker, data, n);
-  return (pull && (await findBranchIssue(data, pull.pull.branch))) ?? n;
-};
 
 const commitPatch = async (i: Pick<Instance, 'tracker'>, base: string, patch: string) => {
   const index = { GIT_DIR: origin(i), GIT_INDEX_FILE: join(tmpdir(), `agentgraph-import-${randomUUID()}.index`) };

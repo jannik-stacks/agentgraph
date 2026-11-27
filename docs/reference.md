@@ -23,11 +23,11 @@ Locally, the engine uses the first graph it finds in this order: <!-- code: src/
 2. Committed `.agentgraph/` at the base. Uncommitted graph edits produce a warning.
 3. Working-tree `.agentgraph/` if the base does not track it. The banner says `graph .agentgraph/ (not in git)`.
 
-The banner identifies the selected graph. <!-- code: src/instance.ts#whyGraphUncommitted src/instance.ts#formatGraphName -->
+The banner identifies the selected graph. <!-- code: bin/instance.ts#whyGraphUncommitted bin/instance.ts#formatGraphName -->
 
 Without a graph, the engine stops with copy instructions; see [First run](local.md#first-run). `agi show graph` prints the selected graph and its files.
 
-Committed graphs containing symlinks or submodules are refused. Each sync reloads the graph from the instance base branch. Inside the sandbox, `AGENTGRAPH_DIR` names the read-only graph copy. <!-- code: src/instance.ts#ensureGraph src/instance.ts#formatGraphName bin/run.ts#serve src/sandbox.ts#sandboxPaths -->
+Committed graphs containing symlinks or submodules are refused. Each sync reloads the graph from the instance base branch. Inside the sandbox, `AGENTGRAPH_DIR` names the read-only graph copy. <!-- code: src/instance.ts#ensureGraph bin/instance.ts#formatGraphName bin/run.ts#serve src/sandbox.ts#sandboxPaths -->
 
 ## settings.yaml
 

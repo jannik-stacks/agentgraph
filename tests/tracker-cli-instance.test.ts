@@ -15,14 +15,8 @@ import {
   writePullToRepo,
 } from '../src/plugins/folder.ts';
 import type { Proposal } from '../src/proposal.ts';
-import {
-  ensureGraph,
-  ensureInstance,
-  ensureBase,
-  formatGraphName,
-  whyGraphUncommitted,
-  writeInstanceProvider,
-} from '../src/instance.ts';
+import { ensureGraph, ensureInstance, ensureBase } from '../src/instance.ts';
+import { formatGraphName, whyGraphUncommitted, writeInstanceProvider } from '../bin/instance.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 

@@ -33,13 +33,10 @@ import {
   readInstance,
   readPickedInstance,
   readRealPath,
-  findPullIssue,
   findRepo,
-  writeInstanceProvider,
-  formatGraphName,
-  whyGraphUncommitted,
   writeImportedRun,
 } from '../src/instance.ts';
+import { findPullIssue, formatGraphName, whyGraphUncommitted, writeInstanceProvider } from './instance.ts';
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, readTrackerEvents, start, writeTriggeringIssue } from '../src/main.ts';

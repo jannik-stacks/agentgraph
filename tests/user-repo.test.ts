@@ -20,7 +20,8 @@ import { dockerSandbox } from './docker-fixtures.ts';
 import { findDeadCheckouts } from '../src/mirror.ts';
 import { folderTracker, mergePull, writePullToRepo } from '../src/plugins/folder.ts';
 import { writeReview } from './tracker-cli-fixtures.ts';
-import { ensureBase, ensureGraph, ensureInstance, formatGraphName, whyGraphUncommitted } from '../src/instance.ts';
+import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
+import { formatGraphName, whyGraphUncommitted } from '../bin/instance.ts';
 
 import { start as main, writeTriggeringIssue } from '../src/main.ts';
 import type { Proposal } from '../src/proposal.ts';
