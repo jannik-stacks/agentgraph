@@ -139,6 +139,8 @@ const writeCheckFiles = (graph: Graph, left: AttemptOutput, traces: boolean) =>
     if (traces && left.issue !== undefined) yield* writeTraces(graph, left.issue, left.run, left);
   });
 
+const again = 'The change may have moved since you last judged it. Judge it as it is now.';
+
 const runOneCheck = (step: string, check: Graph['checks'][string], work: AttemptOutput, graph: Graph, later?: true) =>
   Effect.gen(function* () {
     const store = yield* Store;
@@ -150,11 +152,10 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const started = Date.now();
     const minutes = graph.limits.minutes;
     const base = { ...makeScriptEnv(work, work.issue), ...getCheckFiles(sandboxPaths.news) };
-    const all: Effect.Effect<(string | undefined)[], EachFailed | SandboxError, Sandbox> = check.each
-      ? findFanOutItems(check.each, graph, work, minutes, base)
-      : Effect.succeed([undefined]);
-    const listed = yield* all.pipe(Effect.catchTag('EachFailed', e => Effect.succeed(e)));
-    const items: (string | undefined)[] = listed instanceof EachFailed ? [] : listed;
+    const listed = check.each
+      ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
+      : [undefined];
+    const items = listed instanceof EachFailed ? [] : listed;
     const max = check.max ?? defaultEachMax;
     const refused =
       listed instanceof EachFailed
@@ -204,10 +205,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     };
     const one = (item: string | undefined) =>
       Effect.gen(function* () {
-        const env = {
-          ...base,
-          ...(item !== undefined && { AGENTGRAPH_ITEM: item }),
-        };
+        const env = { ...base, ...(item !== undefined && { AGENTGRAPH_ITEM: item }) };
         const out = check.run ? yield* runShell(check.run, graph, work.dir, env, minutes) : undefined;
         if (out?.code === 127) {
           const command = check.run?.match(/^[\t ]*([A-Za-z0-9_./][A-Za-z0-9_./-]*)(?:\s|$)/)?.[1];
@@ -250,10 +248,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
             ...makeAgentSessionSpec(graph, check.agent, work),
             check: check.name,
             returns,
-            prompt:
-              judge && judge === earlier
-                ? `The change may have moved since you last judged it. Judge it as it is now.\n\n${prompt}`
-                : prompt,
+            prompt: judge && judge === earlier ? `${again}\n\n${prompt}` : prompt,
             ...(judge && { resume: judge }),
             ...(reads && { read: [sandboxPaths.news] }),
           },
@@ -321,30 +316,30 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
       }),
       ms: Date.now() - started,
     };
-    const logs = yield* Effect.forEach(results, r =>
-      r.output === undefined ? Effect.succeed(undefined) : store.log(r.output, r.pass)
+    const logged = yield* Effect.forEach(results, r =>
+      r.output === undefined
+        ? Effect.succeed(r)
+        : Effect.map(store.log(r.output, r.pass), log => ({ ...r, ...(log && { log }) }))
     );
     yield* store.addChecks(
       run,
-      ...results.flatMap((r, i) =>
-        r.item === undefined
-          ? []
-          : [
-              makeCheckEntry(
-                where,
-                {
-                  check: check.name,
-                  pass: r.pass,
-                  ...(r.value && { value: r.value }),
-                  ...(r.unread && { empty: true as const }),
-                  ...((!r.pass || r.unread) && { findings: formatSqueezed(r.findings) }),
-                  ms: 0,
-                },
-                { ...r, ...(logs[i] && { log: logs[i] }) }
-              ),
-            ]
-      ),
-      makeCheckEntry(where, result, check.each ? {} : { ...results[0], ...(logs[0] && { log: logs[0] }) })
+      ...logged
+        .filter(r => r.item !== undefined)
+        .map(r =>
+          makeCheckEntry(
+            where,
+            {
+              check: check.name,
+              pass: r.pass,
+              ...(r.value && { value: r.value }),
+              ...(r.unread && { empty: true as const }),
+              ...((!r.pass || r.unread) && { findings: formatSqueezed(r.findings) }),
+              ms: 0,
+            },
+            r
+          )
+        ),
+      makeCheckEntry(where, result, check.each ? {} : logged[0])
     );
     return { result, ...(judge && { judge }) };
   });
@@ -452,9 +447,9 @@ export const runChecksOnEndedRun = (
     const runEnded = (check: Graph['checks'][string] | undefined, name: string) =>
       Effect.gen(function* () {
         if (!check) return { findings: `the graph has no check ${name}` };
-        if (check.reads === 'traces' && !traced) return { findings: 'the run has no trace', na: true as const };
+        if (check.reads === 'traces' && !traced) return { na: true as const, findings: 'the run has no trace' };
         if (check.reads !== 'traces' && run.startCommit === undefined)
-          return { findings: 'the run kept no change', na: true as const };
+          return { na: true as const, findings: 'the run kept no change' };
         const open = yield* opened[check.reads === 'traces' ? 'traces' : 'files'];
         if ('findings' in open) return open;
         const mode = check.mode === 'info' ? 'info' : 'warn';
@@ -470,14 +465,7 @@ export const runChecksOnEndedRun = (
           run.id,
           makeCheckEntry(
             { step: run.step, version: check?.version ?? '', ...(o.later && { later: o.later }) },
-            {
-              check: name,
-              pass: false,
-              empty: true,
-              ...('na' in got && { na: true as const }),
-              findings: got.findings,
-              ms: 0,
-            }
+            { check: name, pass: false, empty: true, ...got, ms: 0 }
           )
         );
       if (o.settled) yield* o.settled(name);

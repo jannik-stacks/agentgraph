@@ -59,7 +59,6 @@ export const findFanOutItems = (
   each: string,
   graph: Graph,
   work: Checkout,
-  minutes: number,
   env: Record<string, string> = { AGENTGRAPH_BASE: work.base }
 ) => {
   if (each === 'hunks') return Effect.map(readCheckoutDiff(work), splitHunks);
@@ -68,7 +67,7 @@ export const findFanOutItems = (
       ? Effect.map(readDiff(work, env.AGENTGRAPH_FROM, work.base), splitHunks)
       : Effect.succeed([]);
   if (each === 'files') return Effect.map(readCheckoutDiff(work, '--name-only'), lines);
-  return Effect.flatMap(runShell(each, graph, work.dir, env, minutes), out =>
+  return Effect.flatMap(runShell(each, graph, work.dir, env, graph.limits.minutes), out =>
     out.code === 0 ? Effect.succeed(lines(out.output)) : Effect.fail(new EachFailed({ detail: out.output.trim() }))
   );
 };

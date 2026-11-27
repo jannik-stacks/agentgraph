@@ -393,7 +393,7 @@ export const runAttempt = (
         .filter(Boolean)
         .join('\n\n');
       const listed: (string | undefined)[] = step.each
-        ? yield* findFanOutItems(step.each, graph, work, minutes).pipe(
+        ? yield* findFanOutItems(step.each, graph, work).pipe(
             Effect.catchTag('EachFailed', e =>
               Effect.fail(
                 new SandboxError({
