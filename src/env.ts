@@ -12,7 +12,6 @@ type SandboxSetup = {
   image: string;
   outputs: string[];
   complete: boolean;
-  lower?: string;
   key: string;
   mode: 'deps' | 'tree';
   inputs: string;
@@ -31,15 +30,17 @@ type SandboxSetupSpec = {
   trusted: string[];
 };
 
-export const makeToolchainSetupCommands = (files: string[]) => {
+export const makeToolchainSetupCommands = (files: string[], toolchain?: string) => {
   const has = (...names: string[]) => names.some(name => files.includes(name));
   const pinned = has('rust-toolchain', 'rust-toolchain.toml');
-  if (!pinned && !has('Cargo.toml')) return [];
+  const own = toolchain ? [toolchain] : [];
+  if (!pinned && !has('Cargo.toml')) return own;
   return [
     'command -v rustup >/dev/null || rustup-init -y -q --no-modify-path --default-toolchain none --profile minimal',
     pinned ? 'rustup toolchain install' : 'rustup default stable',
     'rustup component add clippy rustfmt',
     ...(has('Cargo.toml') ? [has('Cargo.lock') ? 'cargo fetch --locked' : 'cargo fetch'] : []),
+    ...own,
   ];
 };
 
@@ -85,7 +86,16 @@ export const packageManagerCacheEnv = {
   YARN_CACHE_FOLDER: '/cache/yarn',
 };
 
-export const noLogDriverArgs = ['--log-driver', 'none'];
+export const dockerRunArgs = [
+  'run',
+  '--log-driver',
+  'none',
+  '--pull',
+  'never',
+  '--cap-drop=ALL',
+  '--security-opt',
+  'no-new-privileges=true',
+];
 
 export const runDockerCli = (args: string[], timeout = 600_000) =>
   new Promise<string>((done, fail) =>
@@ -214,14 +224,13 @@ const parseSetupLabels = (tag: string, l: typeof SetupLabels.Type): SandboxSetup
   image: tag,
   outputs: l['agentgraph.outputs'],
   complete: l['agentgraph.complete'] === 'true',
-  lower: makeSetupVolumeName(l['agentgraph.env']),
   key: l['agentgraph.env'],
   mode: l['agentgraph.mode'],
   inputs: l['agentgraph.inputs'],
   layered: l['agentgraph.layered'] === 'true',
 });
 
-const building = new Map<string, Promise<SandboxSetup | 'setup' | undefined>>();
+const building = new Map<string, Promise<SandboxSetup | undefined>>();
 
 export const envVersion = 7;
 
@@ -230,15 +239,13 @@ const hash = (value: unknown) => getSha(JSON.stringify(value), 24);
 export const readSandboxSetup = async (
   spec: SandboxSetupSpec
 ): Promise<{ cache: string; env?: SandboxSetup | undefined }> => {
-  const [tree, files, from, skeleton] = await Promise.all([
+  const [tree, from, skeleton] = await Promise.all([
     git(spec.git, 'rev-parse', `${spec.base}^{tree}`),
-    git(spec.git, 'ls-tree', '--name-only', spec.base),
     runDockerCli(['image', 'inspect', '--format', '{{.Id}}', spec.image]),
     readDependencySkeleton(spec.git, spec.base),
   ]);
-  const lines = [...makeToolchainSetupCommands(files.split('\n')), ...(spec.toolchain ? [spec.toolchain] : [])].join(
-    '\n'
-  );
+  const top = skeleton.paths.filter(p => !p.includes('/'));
+  const lines = makeToolchainSetupCommands(top, spec.toolchain).join('\n');
   if (!isVolumeName(spec.cache)) throw new Error(`volume name not allowed: ${spec.cache}`);
   const slug = makeRepoSlug(spec.repo || basename(spec.origin).replace(/\.git$/, ''));
   const cache = `${spec.cache}-${slug}-${hash([spec.repo || spec.origin, from, lines])}`;
@@ -263,11 +270,10 @@ export const readSandboxSetup = async (
   };
   if (!existsSync(wide)) {
     const env = await one('deps');
-    if (env && env !== 'setup') return { cache, env };
+    if (env) return { cache, env };
     writeTimestampFile(wide);
   }
-  const env = await one('tree');
-  return { cache, env: env === 'setup' ? undefined : env };
+  return { cache, env: await one('tree') };
 };
 
 const createCacheVolume = (name: string) =>
@@ -285,7 +291,7 @@ const createSandboxSetup = async (
     cache: string;
     untrusted: boolean;
   }
-): Promise<SandboxSetup | 'setup' | undefined> => {
+): Promise<SandboxSetup | undefined> => {
   const { key, tag, mode } = b;
   const found = await labels(tag);
   const env = found && parseSetupLabels(tag, found);
@@ -317,11 +323,8 @@ const createSandboxSetup = async (
     const started = Date.now();
     const out = await runDockerCli(
       [
-        'run',
-        ...noLogDriverArgs,
+        ...dockerRunArgs,
         '--init',
-        '--pull',
-        'never',
         '--name',
         name,
         '--label',
@@ -330,12 +333,9 @@ const createSandboxSetup = async (
         'bridge',
         '--user',
         '0:0',
-        '--cap-drop=ALL',
         '--cap-add=CHOWN',
         '--cap-add=SETUID',
         '--cap-add=SETGID',
-        '--security-opt',
-        'no-new-privileges=true',
         '--tmpfs',
         '/tmp:rw,exec,nosuid,nodev,size=4g',
         '--memory',
@@ -370,12 +370,12 @@ const createSandboxSetup = async (
       })
     );
     if (out.code === 97 && mode === 'tree') throw new Error(`toolchain exited: ${out.output.trim().slice(-2000)}`);
-    if (out.code === 97 || out.code === 98) return mode === 'deps' ? undefined : 'setup';
+    if (out.code === 97 || out.code === 98) return undefined;
     if (out.code !== 0) throw new Error(`env build exited ${out.code}: ${out.output.trim().slice(-2000)}`);
     const ignored = section(out.output, 'ignored');
     const outputs = ignored.filter(p => p.endsWith('/')).map(p => p.slice(0, -1));
     const complete = outputs.length === ignored.length && !section(out.output, 'untracked').length;
-    const made: SandboxSetup = { image: tag, outputs, complete, lower, key, mode, inputs: b.inputs, layered: !!layer };
+    const made: SandboxSetup = { image: tag, outputs, complete, key, mode, inputs: b.inputs, layered: !!layer };
     const kb = Number(section(out.output, 'lower')[0]);
     if (!Number.isFinite(kb) || kb < 0) throw new Error('env build omitted its size');
     await runDockerCli([
@@ -399,17 +399,11 @@ const createSandboxSetup = async (
   }
 };
 
-const isReachable = async (dir: string, base: string, from: string[]) =>
-  (
-    await Promise.all(
-      from.map(ref =>
-        git(dir, 'merge-base', '--is-ancestor', base, ref).then(
-          () => true,
-          () => false
-        )
-      )
-    )
-  ).includes(true);
+const isReachable = (dir: string, base: string, from: string[]) =>
+  Promise.any(from.map(ref => git(dir, 'merge-base', '--is-ancestor', base, ref))).then(
+    () => true,
+    () => false
+  );
 
 export const parseDockerLabels = (text = '') =>
   Object.fromEntries(
@@ -436,24 +430,22 @@ const isOverlaid = async (lower: string) =>
     .split('\n')
     .some(l => isLiveOverlay(parseDockerLabels(l), lower));
 
-const runAsRoot = (image: string, mounts: string[], script: string, timeout?: number) =>
+const runAsRoot = (
+  image: string,
+  mounts: string[],
+  script: string,
+  timeout?: number,
+  caps = ['--cap-add=CHOWN', '--cap-add=DAC_OVERRIDE', '--cap-add=FOWNER']
+) =>
   runDockerCli(
     [
-      'run',
-      ...noLogDriverArgs,
+      ...dockerRunArgs,
       '--rm',
-      '--pull',
-      'never',
       '--network',
       'none',
       '--user',
       '0:0',
-      '--cap-drop=ALL',
-      '--cap-add=CHOWN',
-      '--cap-add=DAC_OVERRIDE',
-      '--cap-add=FOWNER',
-      '--security-opt',
-      'no-new-privileges=true',
+      ...caps,
       ...mounts.flatMap(m => ['--mount', m]),
       image,
       'sh',
@@ -491,7 +483,7 @@ export type SharedMount = { name: string; dst: string; upper?: string };
 
 const deps = /(^|\/)(node_modules|target)$/;
 
-export const dependencyDirs = async (gitDir: string, base: string, limit = 64) => {
+export const dependencyDirs = async (gitDir: string, base: string) => {
   const files = (await git(gitDir, 'ls-tree', '-r', '--name-only', base))
     .split('\n')
     .filter(p => p && !/(^|\/)node_modules\//.test(p));
@@ -502,7 +494,7 @@ export const dependencyDirs = async (gitDir: string, base: string, limit = 64) =
     ...findDirsWith('package.json').map(d => `${d}node_modules`),
     ...crates.filter(d => !crates.some(o => o !== d && d.startsWith(o))).map(d => `${d}target`),
   ];
-  return found.sort((a, b) => a.split('/').length - b.split('/').length).slice(0, limit);
+  return found.toSorted((a, b) => a.split('/').length - b.split('/').length).slice(0, 64);
 };
 
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -521,13 +513,10 @@ const mountpoints = async (...names: string[]) =>
   (await runDockerCli(['volume', 'inspect', '-f', '{{.Mountpoint}}', ...names])).split('\n');
 
 let overlay: Promise<boolean> | undefined;
+const probe = (s: string) => `agentgraph-probe-${ownerId}-${s}`;
 const overlays = (image: string) =>
   (overlay ??= (async () => {
-    const [lower, upper, over] = ['l', 'u', 'o'].map(s => `agentgraph-probe-${ownerId}-${s}`) as [
-      string,
-      string,
-      string,
-    ];
+    const [lower, upper, over] = [probe('l'), probe('u'), probe('o')];
     try {
       await runDockerCli(['volume', 'create', lower]);
       await runDockerCli(['volume', 'create', upper]);
@@ -544,14 +533,15 @@ const overlays = (image: string) =>
   })());
 
 export const createSharedMounts = async (
-  from: Pick<SandboxSetup, 'image' | 'outputs' | 'lower' | 'layered'>,
+  from: Pick<SandboxSetup, 'image' | 'outputs' | 'layered'> & Partial<Pick<SandboxSetup, 'key'>>,
   owner: string,
   dir: string,
   more: string[] = [],
   cache = ''
 ): Promise<SharedMount[]> => {
-  const key = from.lower && parseSetupVolumeKey(from.lower);
-  const made = from.lower ? from.outputs.filter(o => deps.test(o)) : [];
+  const { key } = from;
+  const lower = key && makeSetupVolumeName(key);
+  const made = lower ? from.outputs.filter(o => deps.test(o)) : [];
   const paths = [...new Set([...made, ...more])];
   const rest = from.outputs.filter(o => !deps.test(o));
   const over = (made.length > 0 || Boolean(cache)) && (await overlays(from.image));
@@ -591,7 +581,7 @@ export const createSharedMounts = async (
       from.image,
       [
         `type=bind,src=${dir},dst=/dst`,
-        ...(from.lower && (made.length || rest.length) ? [`type=volume,src=${from.lower},dst=/lower,readonly`] : []),
+        ...(lower && (made.length || rest.length) ? [`type=volume,src=${lower},dst=/lower,readonly`] : []),
         ...sharedMounts.map((l, i) => `type=volume,src=${l.name},dst=/u/${i},volume-nocopy`),
         ...(shared ? [`type=volume,src=${shared},dst=/c,volume-nocopy`] : []),
       ],
@@ -599,7 +589,7 @@ export const createSharedMounts = async (
       3_600_000
     );
     if (over && made.length) {
-      const [lower, ...uppers] = await mountpoints(from.lower!, ...sharedMounts.slice(0, made.length).map(l => l.name));
+      const [lowerDir, ...uppers] = await mountpoints(lower!, ...sharedMounts.slice(0, made.length).map(l => l.name));
       for (const [i, upper] of uppers.entries()) {
         const name = `${sharedMounts[i]!.name}-o`;
         await runDockerCli([
@@ -608,7 +598,7 @@ export const createSharedMounts = async (
           ...label,
           '--label',
           `agentgraph.lower=${key}`,
-          ...makeOverlayOpts(`${lower}/.agentgraph-env/data/${i}`, upper),
+          ...makeOverlayOpts(`${lowerDir}/.agentgraph-env/data/${i}`, upper),
           name,
         ]);
         sharedMounts[i] = { ...sharedMounts[i]!, name, upper: sharedMounts[i]!.name };
@@ -643,28 +633,12 @@ export const createSharedMounts = async (
 export const readCacheWriteCount = async (sharedMounts: SharedMount[], image: string) => {
   const upper = sharedMounts.find(l => l.dst === '/cache')?.upper;
   if (!upper) return undefined;
-  const out = await runDockerCli(
-    [
-      'run',
-      ...noLogDriverArgs,
-      '--rm',
-      '--pull',
-      'never',
-      '--network',
-      'none',
-      '--read-only',
-      '--user',
-      '0:0',
-      '--cap-drop=ALL',
-      '--cap-add=DAC_READ_SEARCH',
-      '--mount',
-      `type=volume,src=${upper},dst=/u,readonly`,
-      image,
-      'sh',
-      '-c',
-      'find /u/upper ! -type d | wc -l',
-    ],
-    120_000
+  const out = await runAsRoot(
+    image,
+    [`type=volume,src=${upper},dst=/u,readonly`],
+    'find /u/upper ! -type d | wc -l',
+    120_000,
+    ['--read-only', '--cap-add=DAC_READ_SEARCH']
   ).catch(() => '');
   return out.trim() ? Number(out.trim()) : undefined;
 };

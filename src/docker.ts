@@ -1,12 +1,12 @@
 import { getSha } from './hash.ts';
 import { parseJson } from './read.ts';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Cache, Cause, Duration, Effect, Layer, Queue, Redacted, Schema, Stream } from 'effect';
+import { Cache, Cause, Duration, Effect, Layer, Queue, Schema, Stream } from 'effect';
 import { isIP } from 'node:net';
 import { isAgentBranch } from './tracker.ts';
 import { isTemplateBranch } from './workflow.ts';
@@ -21,12 +21,13 @@ import {
   type SharedMount,
   getCheckoutPaths,
   packageManagerCacheEnv,
-  noLogDriverArgs,
+  dockerRunArgs,
   readCacheWriteCount,
+  runDockerCli,
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
 import { waitForLock } from './owner.ts';
-import { sandboxPaths, Runner, SandboxError } from './sandbox.ts';
+import { makeSandboxEnv, readSecretValues, sandboxPaths, Runner, SandboxError } from './sandbox.ts';
 import { makeHostEnv, readGit, readWorktreeAdmin } from './git.ts';
 import type { RunnerHost } from './plugin.ts';
 import { type Checkout, type SandboxCommand, type CommandExit } from './types.ts';
@@ -35,7 +36,8 @@ const networks = { egress: 'agentgraph-sandbox', models: 'agentgraph-models' } a
 const Names = Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String)));
 const Networks = Schema.Record(Schema.String, Schema.Struct({ Aliases: Names, DNSNames: Names }));
 const egress = 'http://egress:8888';
-const bypass = (direct: string[]) => [...direct, 'localhost', '127.0.0.1'].join(',');
+const bypass = (direct: string[], tools: SandboxCommand['tools']) =>
+  [...direct, ...(tools ? [new URL(tools.url).hostname] : []), 'localhost', '127.0.0.1'].join(',');
 const limits = { memory: '4g', cpus: '1.5', pids: '512' };
 
 type Mount = { src: string; dst: string; readonly?: boolean };
@@ -92,12 +94,9 @@ export const dockerArgs = (
   { mounts, sharedMounts = [], cache = '', network = 'egress', direct = [] }: CheckoutContainerSpec,
   size = limits
 ) => [
-  'run',
-  ...noLogDriverArgs,
+  ...dockerRunArgs,
   '--rm',
   '--init',
-  '--pull',
-  'never',
   '--name',
   name,
   '--network',
@@ -107,9 +106,6 @@ export const dockerArgs = (
   `${sandboxPaths.tmp}:rw,exec,nosuid,nodev,size=1g`,
   '--user',
   user(),
-  '--cap-drop=ALL',
-  '--security-opt',
-  'no-new-privileges=true',
   '--memory',
   c.limits?.memory ?? size.memory,
   '--memory-swap',
@@ -125,26 +121,21 @@ export const dockerArgs = (
   ...sharedMounts.flatMap(l => volume(l.name, l.dst, true, c.readonly)),
   '--workdir',
   sandboxPaths.work,
-  ...Object.entries({
-    TMPDIR: sandboxPaths.tmp,
-    HOME: c.home ? sandboxPaths.home : sandboxPaths.tmp,
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: 'safe.directory',
-    GIT_CONFIG_VALUE_0: '*',
-    ...(cache &&
-      (!c.readonly && sharedMounts.some(l => l.dst === sandboxPaths.cache) ? packageManagerCacheEnv : scratch)),
-    ...(c.network === 'proxy' &&
-      network === 'egress' && {
-        HTTPS_PROXY: egress,
-        HTTP_PROXY: egress,
-        https_proxy: egress,
-        http_proxy: egress,
-        NO_PROXY: bypass([...direct, ...(c.tools ? [new URL(c.tools.url).hostname] : [])]),
-        no_proxy: bypass([...direct, ...(c.tools ? [new URL(c.tools.url).hostname] : [])]),
-      }),
-    ...c.env,
-    ...(c.graph && { AGENTGRAPH_DIR: sandboxPaths.graph }),
-  }).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
+  ...Object.entries(
+    makeSandboxEnv(c, c.home ? sandboxPaths.home : sandboxPaths.tmp, {
+      ...(cache &&
+        (!c.readonly && sharedMounts.some(l => l.dst === sandboxPaths.cache) ? packageManagerCacheEnv : scratch)),
+      ...(c.network === 'proxy' &&
+        network === 'egress' && {
+          HTTPS_PROXY: egress,
+          HTTP_PROXY: egress,
+          https_proxy: egress,
+          http_proxy: egress,
+          NO_PROXY: bypass(direct, c.tools),
+          no_proxy: bypass(direct, c.tools),
+        }),
+    })
+  ).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
   ...Object.keys(c.secrets ?? {}).flatMap(key => ['-e', key]),
   image,
   'sh',
@@ -155,33 +146,15 @@ export const dockerArgs = (
   ...c.args,
 ];
 
-const usedMark = 'agentgraph-used ';
-
-const readUsed = (output: string): Pick<CommandExit, 'output' | 'used'> => {
-  const m = [...output.matchAll(/(?:^|\n)agentgraph-used (\d+) usage_usec (\d+) oom_kill (\d+)(?:\n|$)/g)].at(-1);
-  if (!m) return { output };
+const readUsed = (line: string): CommandExit['used'] => {
+  const m = /^agentgraph-used (\d+) usage_usec (\d+) oom_kill (\d+)$/.exec(line);
+  if (!m) return undefined;
   const [peak = 0, cpu = 0, oom = 0] = m.slice(1).map(Number);
-  return {
-    output: output.slice(0, m.index) + output.slice(m.index + m[0].length),
-    used: { peak, cpu: Math.round(cpu / 1000), ...(oom > 0 && { oom: true }) },
-  };
+  return { peak, cpu: Math.round(cpu / 1000), ...(oom > 0 && { oom: true }) };
 };
 
-const run = (cmd: string, args: string[], env: Record<string, string> = {}) =>
-  Effect.callback<string, SandboxError>(done => {
-    const options = {
-      env: makeHostEnv({ GIT_TERMINAL_PROMPT: '0', ...env }),
-      timeout: 600_000,
-      maxBuffer: 64 << 20,
-    };
-    execFile(cmd, args, options, (error, stdout, stderr) =>
-      done(
-        error
-          ? Effect.fail(infra(`${cmd} ${args.slice(0, 2).join(' ')}: ${(stderr || error.message).trim().slice(-2000)}`))
-          : Effect.succeed(stdout.trim())
-      )
-    );
-  });
+const docker = (args: string[]) =>
+  Effect.tryPromise({ try: () => runDockerCli(args), catch: e => infra((e as Error).message) });
 
 export const sandboxImage = 'agentgraph-sandbox:local';
 
@@ -198,7 +171,7 @@ const ensureImage = (tag: string, fresh = false, say: (line: string) => void = (
   Effect.gen(function* () {
     const dir = builds[tag];
     const label = fresh && dir ? '{{index .Config.Labels "agentgraph.source"}}' : '{{.Id}}';
-    const built = (yield* run('docker', ['image', 'inspect', '--format', label, tag]).pipe(
+    const built = (yield* docker(['image', 'inspect', '--format', label, tag]).pipe(
       Effect.catch(e => (/no such image/i.test(e.detail) ? Effect.succeed('') : Effect.fail(e)))
     )).trim();
     if (!dir)
@@ -218,7 +191,7 @@ const ensureImage = (tag: string, fresh = false, say: (line: string) => void = (
     );
     if (fresh ? built === digest : built) return false;
     say(`building ${tag}`);
-    yield* run('docker', ['build', '-q', '--label', `agentgraph.source=${digest}`, '-t', tag, source]).pipe(
+    yield* docker(['build', '-q', '--label', `agentgraph.source=${digest}`, '-t', tag, source]).pipe(
       Effect.mapError(
         e =>
           new SandboxError({
@@ -249,13 +222,11 @@ const runImageProbe = (id: string, command: string) =>
   Effect.gen(function* () {
     const uid = yield* Effect.try({ try: user, catch: error => error as SandboxError });
     const name = `agentgraph-image-${randomBytes(6).toString('hex')}`;
-    return yield* run('docker', [
-      'run',
+    return yield* docker([
+      ...dockerRunArgs,
       '--rm',
       '--name',
       name,
-      '--pull',
-      'never',
       '--network',
       'none',
       '--read-only',
@@ -275,9 +246,6 @@ const runImageProbe = (id: string, command: string) =>
       limits.cpus,
       '--pids-limit',
       limits.pids,
-      '--cap-drop=ALL',
-      '--security-opt',
-      'no-new-privileges=true',
       id,
       'sh',
       '-c',
@@ -288,7 +256,7 @@ const runImageProbe = (id: string, command: string) =>
         orElse: () => Effect.fail(infra(`image ${id} did not run the command probe`)),
       }),
       Effect.onError(() =>
-        run('docker', ['rm', '-f', name]).pipe(
+        docker(['rm', '-f', name]).pipe(
           Effect.catch(e => Effect.sync(() => console.error(`1 skipped image probe cleanup: ${e.detail}`)))
         )
       )
@@ -301,7 +269,7 @@ export const readImage = (graph: Pick<Graph, 'image'> = {}, fallback = sandboxIm
       return yield* new SandboxError({ reason: 'host', detail: 'Image references must be strings.' });
     const tag = override ?? graph.image ?? fallback;
     yield* locked('images', ensureImage(tag));
-    const id = yield* run('docker', ['image', 'inspect', '--format', '{{.Id}}', tag]);
+    const id = yield* docker(['image', 'inspect', '--format', '{{.Id}}', tag]);
     if (!checkedImages.has(id)) {
       if ((yield* runImageProbe(id, 'printf agentgraph-command-ready')) !== 'agentgraph-command-ready')
         return yield* new SandboxError({
@@ -320,9 +288,9 @@ const findMissingModelHosts = (hosts: string[]) =>
   Effect.gen(function* () {
     if (hosts.length === 0) return [];
     const filters = Object.values(networks).flatMap(n => ['--filter', `network=${n}`]);
-    const ids = (yield* run('docker', ['ps', '-q', ...filters])).split('\n').filter(Boolean);
+    const ids = (yield* docker(['ps', '-q', ...filters])).split('\n').filter(Boolean);
     const lines = ids.length
-      ? yield* run('docker', ['inspect', '--format', '{{json .NetworkSettings.Networks}}', ...ids])
+      ? yield* docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', ...ids])
       : '';
     const answered = new Set(
       lines
@@ -338,6 +306,7 @@ const findMissingModelHosts = (hosts: string[]) =>
   });
 
 const checked = new Set<string>();
+const sayHost = (line: string) => console.error(`sandbox  ${line}`);
 
 export const ensureDockerHost = (o: Pick<RunnerHost, 'image' | 'direct' | 'data'>) =>
   Effect.gen(function* () {
@@ -353,14 +322,7 @@ export const ensureDockerHost = (o: Pick<RunnerHost, 'image' | 'direct' | 'data'
           'Start the model stack with `npm run up` in the agentgraph checkout (infra/local/README.md), or pick another provider.',
         ].join('\n')
       );
-    const version = yield* ensureDocker(line => console.error(`sandbox  ${line}`), o.image ?? sandboxImage, o.data);
-    console.error(`sandbox  docker ${version}`);
-    checked.add(key);
-  });
-
-const ensureDocker = (say: (line: string) => void, image: string, data: string) =>
-  Effect.gen(function* () {
-    const version = yield* Effect.mapError(run('docker', ['version', '--format', '{{.Server.Version}}']), () =>
+    const version = yield* Effect.mapError(docker(['version', '--format', '{{.Server.Version}}']), () =>
       infra(
         "agentgraph runs the repo's code only in a container, and docker is not running.\nStart Docker Desktop, colima or podman (DOCKER_HOST), or pick another runner with --runner."
       )
@@ -369,7 +331,7 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
       'images',
       Effect.gen(function* () {
         const has = (args: string[]) =>
-          run('docker', args).pipe(
+          docker(args).pipe(
             Effect.as(true),
             Effect.orElseSucceed(() => false)
           );
@@ -380,16 +342,16 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
         ] as const;
         for (const [key, name, internal] of made)
           if (!(yield* has(['network', 'inspect', name])))
-            yield* run('docker', [
+            yield* docker([
               ...`network create --label com.docker.compose.project=agentgraph --label com.docker.compose.network=${key}`.split(
                 ' '
               ),
               ...(internal ? ['--internal'] : []),
               name,
             ]);
-        if (image === sandboxImage) yield* ensureImage(image, true, say);
-        if (yield* ensureImage('agentgraph-egress:local', true, say)) yield* has(['rm', '-f', 'agentgraph-egress']);
-        const members = yield* run('docker', [
+        if ((o.image ?? sandboxImage) === sandboxImage) yield* ensureImage(sandboxImage, true, sayHost);
+        if (yield* ensureImage('agentgraph-egress:local', true, sayHost)) yield* has(['rm', '-f', 'agentgraph-egress']);
+        const members = yield* docker([
           'network',
           'inspect',
           '--format',
@@ -397,12 +359,12 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
           networks.egress,
         ]);
         if (!members.includes('egress') && !(yield* has(['start', 'agentgraph-egress']))) {
-          const extra = join(data, 'egress');
+          const extra = join(o.data, 'egress');
           yield* Effect.promise(() => mkdir(extra, { recursive: true }));
           const flags = `run -d --name agentgraph-egress --restart unless-stopped --read-only --tmpfs /tmp:size=1m
         --cap-drop ALL --security-opt no-new-privileges:true --memory 128m --pids-limit 512 --network ${networks.egress}
         --network-alias egress`;
-          yield* run('docker', [
+          yield* docker([
             ...flags.split(/\s+/),
             ...bind({ src: extra, dst: '/etc/agentgraph/egress', readonly: true }),
             'agentgraph-egress:local',
@@ -411,13 +373,12 @@ const ensureDocker = (say: (line: string) => void, image: string, data: string) 
         yield* has(['network', 'connect', 'agentgraph-egress', 'agentgraph-egress']);
       })
     );
-    return version;
+    sayHost(`docker ${version}`);
+    checked.add(key);
   });
 
 const start = (args: string[], secrets: SandboxCommand['secrets'], name: string, on: (chunk: string) => void) => {
-  const env = makeHostEnv(
-    Object.fromEntries(Object.entries(secrets ?? {}).map(([key, value]) => [key, Redacted.value(value)]))
-  );
+  const env = makeHostEnv(readSecretValues(secrets));
   const child = spawn('docker', args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   child.stdout.setEncoding('utf8').on('data', on);
   child.stderr.setEncoding('utf8').on('data', on);
@@ -430,7 +391,7 @@ const start = (args: string[], secrets: SandboxCommand['secrets'], name: string,
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
       } catch {}
-      await new Promise(done => execFile('docker', ['rm', '-f', name], { env: makeHostEnv() }, () => done(undefined)));
+      await runDockerCli(['rm', '-f', name]).catch(() => '');
       return closed;
     });
   return { closed, stop };
@@ -468,7 +429,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
       const internal = yield* Cache.make({
         capacity: 8,
         lookup: (network: string) =>
-          run('docker', ['network', 'inspect', '--format', '{{.Internal}}', network]).pipe(
+          docker(['network', 'inspect', '--format', '{{.Internal}}', network]).pipe(
             Effect.filterOrFail(
               internal => internal === 'true',
               () => infra(`the ${network} network is not internal`)
@@ -479,7 +440,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
       const tools = yield* Effect.cached(
         process.platform === 'linux'
           ? Effect.flatMap(
-              run('docker', ['network', 'inspect', '--format', '{{json .IPAM.Config}}', 'agentgraph-egress']),
+              docker(['network', 'inspect', '--format', '{{json .IPAM.Config}}', 'agentgraph-egress']),
               text =>
                 Effect.try({
                   try: () => {
@@ -508,15 +469,12 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
             });
             const relay = `agentgraph-tools-${randomBytes(6).toString('hex')}`;
             yield* Effect.acquireRelease(Effect.succeed(relay), name =>
-              run('docker', ['rm', '-f', name]).pipe(Effect.orElseSucceed(() => ''))
+              docker(['rm', '-f', name]).pipe(Effect.orElseSucceed(() => ''))
             );
-            yield* run('docker', [
-              'run',
-              ...noLogDriverArgs,
+            yield* docker([
+              ...dockerRunArgs,
               '-d',
               '--rm',
-              '--pull',
-              'never',
               '--name',
               relay,
               '--network',
@@ -524,10 +482,6 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
               '--add-host',
               `host.docker.internal:${c.tools.host === '127.0.0.1' ? 'host-gateway' : c.tools.host}`,
               '--read-only',
-              '--cap-drop',
-              'ALL',
-              '--security-opt',
-              'no-new-privileges:true',
               '--memory',
               '32m',
               '--pids-limit',
@@ -538,7 +492,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
               `TCP-LISTEN:${endpoint.port},fork,reuseaddr`,
               `TCP:host.docker.internal:${endpoint.port}`,
             ]).pipe(Effect.uninterruptible);
-            yield* run('docker', [
+            yield* docker([
               'network',
               'connect',
               '--alias',
@@ -607,7 +561,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
               Stream.mapAccum(
                 () => false,
                 (blank, line) => {
-                  const used = line.startsWith(usedMark) && readUsed(line).used;
+                  const used = readUsed(line);
                   if (used) {
                     measured = used;
                     return [false, []];
@@ -630,93 +584,92 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
           const found = yield* readImage(graph, image);
           const box = found.id;
           const { news, scratch } = getCheckoutPaths(o.data, basename(work.dir));
-          if (!work.base) {
-            yield* Effect.acquireRelease(
-              Effect.sync(() =>
-                made.set(work.dir, {
-                  image: box,
-                  ...(graph?.network !== undefined && { network: graph.network }),
-                  sharedMounts: [],
+          const base = work.base;
+          const prepared = base
+            ? yield* Effect.gen(function* () {
+                const mirror = work.git.GIT_DIR;
+                const rev = work.head ?? base;
+                yield* roomy(box);
+                const setup = graph?.setup?.includes('AGENTGRAPH_DIR') ? undefined : graph?.setup;
+                const { cache: repoCache, env } =
+                  graph && cache && !graph.readonly
+                    ? yield* Effect.gen(function* () {
+                        const local = mirror !== join(o.data, 'mirror.git');
+                        const trusted = yield* readTrustedCommits(mirror, local, graph.workflows);
+                        const origin = yield* readGit({ GIT_DIR: mirror }, ['config', 'remote.origin.url']);
+                        return yield* Effect.tryPromise({
+                          try: () =>
+                            readSandboxSetup({
+                              repo: graph.repo ?? '',
+                              origin: URL.canParse(origin) ? origin : resolve(origin),
+                              image: box,
+                              git: mirror,
+                              base,
+                              cache,
+                              trusted: trusted.filter(Boolean),
+                              ...(setup && { setup }),
+                              ...(graph.toolchain && { toolchain: graph.toolchain }),
+                            }),
+                          catch: e => infra((e as Error).message),
+                        });
+                      })
+                    : { cache: '', env: undefined };
+                yield* Effect.sync(() =>
+                  writeEnvRefs(o.data, [...(repoCache ? [repoCache] : []), ...(env ? [env.image] : [])])
+                );
+                const match = env
+                  ? yield* Effect.promise(() =>
+                      readSetupInputKey(mirror, rev, env.mode).then(
+                        i => i === env.inputs,
+                        () => false
+                      )
+                    )
+                  : false;
+                const sharedMounts = repoCache
+                  ? yield* Effect.acquireRelease(
+                      Effect.tryPromise({
+                        try: async () =>
+                          createSharedMounts(
+                            env ?? { image: box, outputs: [] },
+                            basename(work.dir),
+                            work.dir,
+                            await dependencyDirs(mirror, rev),
+                            repoCache
+                          ),
+                        catch: e => infra((e as Error).message),
+                      }),
+                      mounts => Effect.promise(() => removeSharedMounts(mounts))
+                    )
+                  : [];
+                const admin = yield* Effect.try({
+                  try: () => readWorktreeAdmin(mirror, work.dir),
+                  catch: e => infra((e as Error).message),
+                });
+                return {
+                  image: env?.image ?? box,
+                  cache: repoCache,
+                  sharedMounts,
                   mounts: [
-                    { src: news, dst: sandboxPaths.news, readonly: true },
-                    { src: scratch, dst: sandboxPaths.scratch },
+                    { src: dirname(dirname(admin)), dst: dirname(dirname(admin)), readonly: true },
+                    { src: admin, dst: admin },
                   ],
-                })
-              ),
-              () => Effect.sync(() => made.delete(work.dir))
-            );
-            return { lines, tools: () => tools, image: found };
-          }
-          const mirror = work.git.GIT_DIR;
-          const rev = work.head ?? work.base;
-          yield* roomy(box);
-          const setup = graph?.setup?.includes('AGENTGRAPH_DIR') ? undefined : graph?.setup;
-          const local = mirror !== join(o.data, 'mirror.git');
-          const trusted =
-            graph && cache && !graph.readonly ? yield* readTrustedCommits(mirror, local, graph.workflows) : [];
-          const origin =
-            graph && cache && !graph.readonly
-              ? yield* readGit({ GIT_DIR: mirror }, ['config', 'remote.origin.url'])
-              : '';
-          const { cache: repoCache, env } =
-            graph && cache && !graph.readonly
-              ? yield* Effect.tryPromise({
-                  try: () =>
-                    readSandboxSetup({
-                      repo: graph.repo ?? '',
-                      origin: URL.canParse(origin) ? origin : resolve(origin),
-                      image: box,
-                      git: mirror,
-                      base: work.base,
-                      cache,
-                      trusted: trusted.filter(Boolean),
-                      ...(setup && { setup }),
-                      ...(graph.toolchain && { toolchain: graph.toolchain }),
-                    }),
-                  catch: e => infra((e as Error).message),
-                })
-              : { cache: '', env: undefined };
-          yield* Effect.sync(() =>
-            writeEnvRefs(o.data, [...(repoCache ? [repoCache] : []), ...(env ? [env.image] : [])])
-          );
-          const match = env
-            ? yield* Effect.promise(() =>
-                readSetupInputKey(mirror, rev, env.mode).then(
-                  i => i === env.inputs,
-                  () => false
-                )
-              )
-            : false;
-          const sharedMounts = repoCache
-            ? yield* Effect.acquireRelease(
-                Effect.tryPromise({
-                  try: async () =>
-                    createSharedMounts(
-                      env ?? { image: box, outputs: [] },
-                      basename(work.dir),
-                      work.dir,
-                      await dependencyDirs(mirror, rev),
-                      repoCache
-                    ),
-                  catch: e => infra((e as Error).message),
-                }),
-                mounts => Effect.promise(() => removeSharedMounts(mounts))
-              )
-            : [];
-          const admin = yield* Effect.try({
-            try: () => readWorktreeAdmin(mirror, work.dir),
-            catch: e => infra((e as Error).message),
-          });
+                  checkout: {
+                    ...(env?.complete && setup && !work.saved && match && { ready: true }),
+                    ...(env && { env: { key: env.key, mode: env.mode, match } }),
+                    written: () => readCacheWriteCount(sharedMounts, env?.image ?? box),
+                  },
+                };
+              })
+            : undefined;
           yield* Effect.acquireRelease(
             Effect.sync(() =>
               made.set(work.dir, {
-                image: env?.image ?? box,
-                cache: repoCache,
+                image: prepared?.image ?? box,
+                ...(prepared && { cache: prepared.cache }),
                 ...(graph?.network !== undefined && { network: graph.network }),
-                sharedMounts,
+                sharedMounts: prepared?.sharedMounts ?? [],
                 mounts: [
-                  { src: dirname(dirname(admin)), dst: dirname(dirname(admin)), readonly: true },
-                  { src: admin, dst: admin },
+                  ...(prepared?.mounts ?? []),
                   { src: news, dst: sandboxPaths.news, readonly: true },
                   { src: scratch, dst: sandboxPaths.scratch },
                 ],
@@ -724,14 +677,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
             ),
             () => Effect.sync(() => made.delete(work.dir))
           );
-          return {
-            lines,
-            tools: () => tools,
-            image: found,
-            ...(env?.complete && setup && !work.saved && match && { ready: true }),
-            ...(env && { env: { key: env.key, mode: env.mode, match } }),
-            written: () => readCacheWriteCount(sharedMounts, env?.image ?? box),
-          };
+          return { lines, tools: () => tools, image: found, ...prepared?.checkout };
         });
 
       return { open };

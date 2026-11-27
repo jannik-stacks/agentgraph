@@ -104,9 +104,10 @@ describe('docker with a stand-in docker client', () => {
         .find(line => line.includes('--entrypoint socat'))!;
       const name = /--name (agentgraph-tools-[a-f0-9]+)/.exec(relay)![1]!;
       expect(relay).toContain('--network agentgraph-egress --add-host host.docker.internal:host-gateway');
-      expect(relay).toContain(
-        '--read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 32m --pids-limit 64'
+      expect(relay).toMatch(
+        /^run --log-driver none --pull never --cap-drop=ALL --security-opt no-new-privileges=true /
       );
+      expect(relay).toContain('--read-only --memory 32m --pids-limit 64');
       expect(relay).toContain(
         '--entrypoint socat agentgraph-egress:local TCP-LISTEN:4321,fork,reuseaddr TCP:host.docker.internal:4321'
       );
@@ -935,7 +936,7 @@ describe('disk lifecycle', () => {
   it('layers overlays over the sandbox setup copy where it made a dependency dir and empty volumes elsewhere', async () => {
     await faked({ 'volume inspect': '/lower\\n/u0\\n' }, async log => {
       const sharedMounts = await createSharedMounts(
-        { image: 'img', outputs: ['node_modules', 'dist'], lower: 'agentgraph-lower-k' },
+        { image: 'img', outputs: ['node_modules', 'dist'], key: 'k' },
         'own',
         tmp('work'),
         ['node_modules', 'packages/a/node_modules']
@@ -963,12 +964,7 @@ describe('disk lifecycle', () => {
       { 'volume inspect': '/lower\\n/u0\\n', 'run*/lower/.agentgraph-env/data/0*-L': "'; exit 1; '" },
       async log => {
         await expect(
-          createSharedMounts(
-            { image: 'img', outputs: ['node_modules'], lower: 'agentgraph-lower-k' },
-            'link',
-            tmp('work'),
-            []
-          )
+          createSharedMounts({ image: 'img', outputs: ['node_modules'], key: 'k' }, 'link', tmp('work'), [])
         ).rejects.toThrow();
         expect(log()).not.toContain('agentgraph-env/data/0,upperdir');
         expect(log()).toContain('volume rm -f agentgraph-layer-link-0');
