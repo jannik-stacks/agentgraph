@@ -2,8 +2,11 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findIssueDir } from '../src/plugins/folder.ts';
-import type { HookContext, PluginContext } from '../src/plugin.ts';
+import { Schema } from 'effect';
+import { type HookContext, type PluginContext, makeRemotePlugin } from '../src/plugin.ts';
+import type { PluginManifest } from '../src/remote-plugin.ts';
 import type { RunRecord } from '../src/types.ts';
 
 export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> => ({
@@ -114,3 +117,27 @@ export const runScript = (
   });
   return { ok: result.status === 0, out: `${result.stdout}${result.stderr}`.trim() };
 };
+
+const service = fileURLToPath(new URL('../src/plugin-service.ts', import.meta.url));
+
+export const readManifest = (module: URL): unknown =>
+  JSON.parse(
+    execFileSync(process.execPath, [service, fileURLToPath(module), '--manifest'], { encoding: 'utf8', env: {} })
+  );
+
+export const serveModule = (module: URL) => makeRemotePlugin({ manifest: readManifest(module), spawn: module });
+
+export const makeRemotePluginSource = (name: string, source: string) => {
+  const file = join(tmp(`plugin-${name}`), `${name}.ts`);
+  writeFileSync(file, source);
+  return serveModule(pathToFileURL(file));
+};
+
+export const serveManifest = (name: string, parts: Partial<PluginManifest> = {}) =>
+  makeRemotePlugin({
+    manifest: { name, env: [], triggers: {}, tools: {}, hooks: [], ...parts },
+    spawn: new URL('file:///unused/plugin.ts'),
+  });
+
+export const makeSettingsDocument = (schema: Schema.Top) =>
+  Schema.toJsonSchemaDocument(schema, { onExcessProperty: 'error' }) as NonNullable<PluginManifest['settings']>;

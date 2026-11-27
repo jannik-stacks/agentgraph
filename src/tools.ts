@@ -256,6 +256,7 @@ export const startTools = async (
             abortSignal: controller.signal,
             context: {
               ...entry.context(context.host),
+              prices: context.host.prices,
               repo: context.repo,
               tracker: context.tracker,
               readFile: (ref: string) => track(calls, files.read(ref, controller.signal)),

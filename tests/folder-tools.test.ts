@@ -1,22 +1,17 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { ConfigProvider, Effect, Schema } from 'effect';
-import { makePlugin, tool } from '../src/plugin.ts';
+import { ConfigProvider, Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { loadShippedGraph } from './fixtures.ts';
+import { serveManifest } from './kit.ts';
 
 const search = (names = ['issues', 'other']) =>
-  makePlugin({
-    name: 'search',
+  serveManifest('search', {
     tools: Object.fromEntries(
       names.map(name => [
         name,
-        tool({
-          description: 'Search issues',
-          inputSchema: Schema.Struct({ query: Schema.String }),
-          execute: ({ query }, ctx) => ctx.tracker.searchIssues(query, { limit: 10 }),
-        }),
+        { description: 'Search issues', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } },
       ])
     ),
   });

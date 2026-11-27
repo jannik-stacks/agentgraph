@@ -75,7 +75,7 @@ export const formatRaise = (max: Values, run: Meta, key: keyof typeof keys) => {
 
 const wait = (why: string) => ({ verb: 'wait' as const, input: { why } });
 
-export const limits = () =>
+const limits = () =>
   makePlugin<typeof settings.Type>({
     name: 'limits',
     settingsSchema: settings,

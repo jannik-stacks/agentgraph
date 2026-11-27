@@ -2,11 +2,11 @@ import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { asSchema, type Tool } from 'ai';
-import { Effect, Schema } from 'effect';
+import { Effect, Redacted, Schema } from 'effect';
 import { isRecord } from './meta.ts';
 import {
+  parseSettings,
   readPluginEnv,
-  readPlugins,
   type HookContext,
   type makePlugin,
   type PluginContext,
@@ -45,17 +45,15 @@ const Body = Schema.Struct({
   meta: Schema.optionalKey(Schema.Unknown),
 });
 
-const describePlugin = async (plugin: Definition): Promise<PluginManifest | { name: string; engine: string[] }> => {
+const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
   const engine = [
     ...(['studio', 'tracker', 'runner', 'auth', 'syntax', 'watch'] as const).filter(member => plugin[member]),
     ...Object.entries(plugin.triggers ?? {}).flatMap(([key, t]) => (t.match || t.columns ? [`trigger ${key}`] : [])),
   ];
-  const served = [...Object.keys(plugin.tools ?? {}), ...hookKinds.filter(kind => plugin.on?.[kind])];
-  if (engine.length && served.length)
+  if (engine.length)
     throw new Error(
-      `plugin ${plugin.name}: ${engine.join(', ')} run in the engine and ${served.join(', ')} in a plugin service; split it into two plugins`
+      `plugin ${plugin.name}: ${engine.join(', ')} run in the engine; list it in agentgraph.config.ts, and serve its tools and hooks as a second plugin`
     );
-  if (engine.length) return { name: plugin.name, engine };
   return {
     name: plugin.name,
     env: plugin.env ?? [],
@@ -77,13 +75,19 @@ const describePlugin = async (plugin: Definition): Promise<PluginManifest | { na
 
 const [module, mode] = process.argv.slice(2);
 if (!module) throw new Error('usage: plugin-service <module> [--manifest]');
-const definition = (await import(module.includes(':') ? module : pathToFileURL(module).href)).default as Definition;
+const args = process.env.AGENTGRAPH_PLUGIN_ARGS;
+const exported = (await import(module.includes(':') ? module : pathToFileURL(module).href)).default as
+  | Definition
+  | ((args: unknown) => Definition);
+const definition =
+  typeof exported === 'function'
+    ? exported(args && parseJson(Schema.Unknown, args, 'AGENTGRAPH_PLUGIN_ARGS'))
+    : exported;
 const manifest = await describePlugin(definition);
 if (mode === '--manifest') {
   process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`);
   process.exit(0);
 }
-if ('engine' in manifest) throw new Error(`plugin ${manifest.name}: ${manifest.engine.join(', ')} run in the engine`);
 
 const settings = parseJson(
   Schema.Unknown,
@@ -92,15 +96,15 @@ const settings = parseJson(
 );
 const secret = process.env.AGENTGRAPH_PLUGIN_SECRET;
 const priceUsd = makePriceUsd(Effect.runSync(Effect.orDie(readPricesPath)));
-for (const name of ['AGENTGRAPH_PLUGIN_SETTINGS', 'AGENTGRAPH_PLUGIN_SECRET', 'AGENTGRAPH_PRICES'])
+for (const name of [
+  'AGENTGRAPH_PLUGIN_SETTINGS',
+  'AGENTGRAPH_PLUGIN_ARGS',
+  'AGENTGRAPH_PLUGIN_SECRET',
+  'AGENTGRAPH_PRICES',
+])
   delete process.env[name];
 const dir = process.cwd();
-const host = { data: dir, env: Effect.runSync(Effect.orDie(readPluginEnv(manifest.env))) };
-const registry = await readPlugins(
-  undefined,
-  { [manifest.name]: settings },
-  { builtins: [definition], origin: 'host' }
-);
+const env = Effect.runSync(Effect.orDie(readPluginEnv(manifest.env)));
 const files = {
   dir,
   read: (path: string) => readFileUnder(dir, path),
@@ -108,33 +112,26 @@ const files = {
 };
 const pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
 
-type Route = {
-  base: PluginContext<unknown>;
-  run: (input: unknown, context: ToolContext<unknown> & HookContext<unknown>, call: string) => unknown;
+const base: PluginContext<unknown> = {
+  settings: definition.settingsSchema && parseSettings(definition.settingsSchema, settings, manifest.name),
+  env: Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.make(value)])),
+  files,
+  log: message => console.error(`${manifest.name}: ${message}`),
 };
+type Route = (input: unknown, context: ToolContext<unknown> & HookContext<unknown>, call: string) => unknown;
 const routes = new Map<string, Route>([
-  ...Object.entries(registry.tools).map(([name, entry]): [string, Route] => [
+  ...Object.entries((definition.tools ?? {}) as Record<string, Tool>).map(([name, t]): [string, Route] => [
     `/tools/${name}`,
-    {
-      base: entry.context(host),
-      run: async (input, context, call) => {
-        const parsed = await asSchema(entry.tool.inputSchema).validate!(input);
-        if (!parsed.success) throw parsed.error;
-        return entry.tool.execute!(parsed.value, {
-          toolCallId: call,
-          messages: [],
-          abortSignal: context.signal,
-          context,
-        });
-      },
+    async (input, context, call) => {
+      const parsed = await asSchema(t.inputSchema).validate!(input);
+      if (!parsed.success) throw parsed.error;
+      return t.execute!(parsed.value, { toolCallId: call, messages: [], abortSignal: context.signal, context });
     },
   ]),
-  ...registry.hooks.flatMap(hook =>
-    hookKinds.flatMap((kind): [string, Route][] => {
-      const run = hook[kind] as ((input: unknown, context: unknown) => unknown) | undefined;
-      return run ? [[`/hooks/${kind}`, { base: hook.context(host), run }]] : [];
-    })
-  ),
+  ...hookKinds.flatMap((kind): [string, Route][] => {
+    const run = definition.on?.[kind] as Route | undefined;
+    return run ? [[`/hooks/${kind}`, run]] : [];
+  }),
 ]);
 
 const server = createServer(async (request, response) => {
@@ -173,8 +170,7 @@ const server = createServer(async (request, response) => {
       send({ ask: id, ...fields } as ServiceLine);
     });
   const context: ToolContext<unknown> & HookContext<unknown> & { priceUsd: typeof priceUsd } = {
-    ...found.base,
-    files,
+    ...base,
     repo: body.repo ?? '',
     signal: controller.signal,
     abortSignal: controller.signal,
@@ -190,7 +186,7 @@ const server = createServer(async (request, response) => {
   };
   response.writeHead(200, { 'content-type': 'application/x-ndjson' });
   try {
-    const result = await found.run(body.input, context, body.call);
+    const result = await found(body.input, context, body.call);
     response.end(`${JSON.stringify({ done: true, result })}\n`);
   } catch (error) {
     response.end(`${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`);

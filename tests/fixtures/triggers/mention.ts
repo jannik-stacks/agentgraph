@@ -18,3 +18,5 @@ export const mention = () =>
       },
     },
   });
+
+export default mention;

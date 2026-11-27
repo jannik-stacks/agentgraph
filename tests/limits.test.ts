@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { makeRunGraph, type Graph } from '../src/folder.ts';
-import { formatRaise, limits, readLimits } from '../src/plugins/limits.ts';
+import limits, { formatRaise, readLimits } from '../src/plugins/limits.ts';
 import type { Event } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { syncIssue } from '../src/run/sync.ts';

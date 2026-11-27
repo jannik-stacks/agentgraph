@@ -7,26 +7,25 @@ Plugins supply tools, hooks, a comment syntax, triggers, trackers, runners, auth
 import { makePlugin, tool } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 
-export const issues = () =>
-  makePlugin({
-    name: 'issues',
-    tools: {
-      issues: tool({
-        description: 'Search issues in this repository by keywords',
-        inputSchema: Schema.Struct({ query: Schema.String }),
-        execute: async ({ query }, ctx) =>
-          (await ctx.tracker.searchIssues(query, { limit: 10 })).map(({ number, title, url, body }) => ({
-            number,
-            title,
-            url,
-            body: body.slice(0, 500),
-          })),
-      }),
-    },
-  });
+export default makePlugin({
+  name: 'issues',
+  tools: {
+    issues: tool({
+      description: 'Search issues in this repository by keywords',
+      inputSchema: Schema.Struct({ query: Schema.String }),
+      execute: async ({ query }, ctx) =>
+        (await ctx.tracker.searchIssues(query, { limit: 10 })).map(({ number, title, url, body }) => ({
+          number,
+          title,
+          url,
+          body: body.slice(0, 500),
+        })),
+    }),
+  },
+});
 ```
 
-Add `issues()` to `plugins` in `agentgraph.config.ts`. To keep your own config apart, write a file that spreads the clone's config and set `AGENTGRAPH_CONFIG` to it, like the [examples config](../examples/plugins/agentgraph.config.ts). The engine, `agi check` and the studio all read plugins from that one config. Without `AGENTGRAPH_CONFIG`, they use the clone's config, which lists every shipped plugin. An empty list means no plugins.
+Tools run in a [plugin service](#plugin-service). Print the manifest with `node src/plugin-service.ts issues.ts --manifest > issues.json` and add `makeRemotePlugin({ manifest, spawn: new URL('./issues.ts', import.meta.url) })` to `plugins` in `agentgraph.config.ts`. To keep your own config apart, write a file that spreads the clone's config and set `AGENTGRAPH_CONFIG` to it, like the [examples config](../examples/plugins/agentgraph.config.ts). The engine, `agi check` and the studio all read plugins from that one config. Without `AGENTGRAPH_CONFIG`, they use the clone's config, which lists every shipped plugin. An empty list means no plugins.
 <!-- code: src/harnesses.ts#readConfigFile src/services.ts#readConfiguredPlugins examples/plugins/agentgraph.config.ts -->
 
 Select it in `agents/triager.md`:
@@ -200,18 +199,19 @@ See [dashboard widgets](../examples/dashboard/README.md). [Results](checks.md#th
 
 ## Plugin service
 
-Tools and hooks run in a plugin service, a separate process. The engine never imports them. It reads the plugin's manifest as data: name, env names, settings and trigger schemas as JSON Schema, tool schemas and hook kinds. `node src/plugin-service.ts <module> --manifest` prints it. Trackers, runners, auth, syntax, pages, watch and triggers with `match` or `columns` still load in the engine. A plugin that mixes both kinds fails validation.
+Tools and hooks run in a plugin service, a separate process. The engine never imports them. `agentgraph.config.ts` lists the service with `makeRemotePlugin({ manifest, spawn, args })` or `makeRemotePlugin({ manifest, url, secret })`. The manifest is data: name, env names, settings and trigger schemas as JSON Schema, tool schemas and hook kinds. `node src/plugin-service.ts <module> --manifest` prints it. A module's default export is the plugin or a factory; `args` go to the factory. Trackers, runners, auth, syntax, pages, watch and triggers with `match` or `columns` load in the engine. A module that mixes both kinds fails.
 
 The engine starts the service with only the plugin's declared env, and its folder as the working directory. The service reads its own setup from env:
 
 | Variable | Meaning |
 |---|---|
 | `AGENTGRAPH_PLUGIN_SETTINGS` | The plugin's settings as JSON |
+| `AGENTGRAPH_PLUGIN_ARGS` | The factory arguments from the entry as JSON |
 | `AGENTGRAPH_PLUGIN_SECRET` | Bearer token every request must carry |
 | `AGENTGRAPH_PLUGIN_PORT` | Listen on this port on all interfaces; unset, it listens on a free local port and exits when stdin closes |
 
 A call streams JSON lines back. Tracker search, file reads and writes go back to the engine as asks. The engine allows writes only to the issues named in that call. `examples/deploy/plugin/compose.yaml` runs a service in its own container.
-<!-- code: src/remote-plugin.ts#PluginManifest src/remote-plugin.ts#makeRemotePlugin src/remote-plugin.ts#readManifest src/plugin-service.ts -->
+<!-- code: src/remote-plugin.ts#PluginManifest src/plugin.ts#makeRemotePlugin src/remote-plugin.ts#makeService src/plugin-service.ts -->
 
 ## Engine access
 

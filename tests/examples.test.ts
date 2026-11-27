@@ -7,8 +7,7 @@ import { Effect } from 'effect';
 import { loadGraph, retiredIn } from '../src/folder.ts';
 import config from '../examples/plugins/agentgraph.config.ts';
 import { harnesses } from './fixtures.ts';
-import { mention } from './fixtures/triggers/mention.ts';
-import { tmp } from './kit.ts';
+import { serveModule, tmp } from './kit.ts';
 
 const examples = join(import.meta.dirname, '..', 'examples');
 const infra = join(import.meta.dirname, '..', 'infra', 'local');
@@ -16,7 +15,8 @@ const graphDirs = readdirSync(examples)
   .map(name => join(examples, name))
   .filter(dir => existsSync(join(dir, 'settings.yaml')))
   .concat(join(import.meta.dirname, 'fixtures', 'triggers'));
-const loadExample = (dir: string) => loadGraph(dir, harnesses, undefined, [...config.plugins, mention()]);
+const mention = serveModule(new URL('./fixtures/triggers/mention.ts', import.meta.url));
+const loadExample = (dir: string) => loadGraph(dir, harnesses, undefined, [...config.plugins, mention]);
 const readGraphAgents = async (dir: string) => Object.values((await Effect.runPromise(loadExample(dir))).agents);
 
 describe('example graphs', () => {

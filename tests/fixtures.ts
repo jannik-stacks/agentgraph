@@ -1,7 +1,6 @@
 import type { VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
-import { eyes } from '../src/plugins/eyes.ts';
-import { limits } from '../src/plugins/limits.ts';
+import { eyes, limits } from '../src/plugins/index.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
@@ -150,7 +149,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     registry: {
       tools: {},
       pages: [],
-      hooks: [makeTestHook(eyes()), makeTestHook(limits(), { usdPerRun: 10 })],
+      hooks: [makeTestHook(eyes()), makeTestHook(limits(), { 'usd-per-run': 10 })],
       trackers: {},
       syntaxes: [comments().syntax!],
       triggers: builtinTriggers,

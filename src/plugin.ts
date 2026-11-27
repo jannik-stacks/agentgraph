@@ -10,8 +10,9 @@ import { tool as aiTool, asSchema, jsonSchema, type JSONSchema7, type Tool, type
 import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
 import { JsonValue, ownerPattern } from './meta.ts';
-import type { TokenCounts } from './prices.ts';
+import { readPricesPath, type TokenCounts } from './prices.ts';
 import type { Proposal } from './proposal.ts';
+import { makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
 
 registerHooks({
@@ -44,7 +45,7 @@ export type PluginContext<S = undefined> = {
   readonly log: (message: string) => void;
 };
 
-export type PluginHost = { data: string; env: Readonly<Record<string, string | undefined>> };
+export type PluginHost = { data: string; env: Readonly<Record<string, string | undefined>>; prices?: string };
 
 export const makePluginFiles = (data: string, name: string): PluginFiles => {
   const root = join(data, 'plugins', name);
@@ -68,7 +69,7 @@ export const readPluginEnv = (names: readonly string[]) =>
 export const readDataDir = Config.String('AGENTGRAPH_DATA').pipe(Config.withDefault(join(homedir(), '.agentgraph')));
 
 export const readPluginHost = (env: Record<string, readonly string[]>) =>
-  Config.all({ data: readDataDir, env: readPluginEnv(Object.values(env).flat()) });
+  Config.all({ data: readDataDir, env: readPluginEnv(Object.values(env).flat()), prices: readPricesPath });
 
 export type ToolContext<S = undefined> = PluginContext<S> & {
   readonly repo: string;
@@ -251,7 +252,10 @@ export const makePlugin = <
   L extends Layer.Layer<never, unknown> = Layer.Layer<never, unknown>,
   W extends Record<string, unknown> = Record<string, unknown>,
 >(
-  definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'tools' | 'on' | (typeof members)[number]> & {
+  definition: Omit<
+    typeof PluginFile.Type,
+    'settingsSchema' | 'manifest' | 'tools' | 'on' | (typeof members)[number]
+  > & {
     tracker?: TrackerMember<S, T>;
     syntax?: Syntax;
     runner?: RunnerMember<S, L>;
@@ -270,6 +274,34 @@ export const makePlugin = <
       : { settingsSchema: Schema.Codec<S, unknown> })
 ) => ({ ...definition, tools: definition.tools ?? {} });
 
+export const makeRemotePlugin = (entry: ServedEntry) => {
+  const { manifest, settingsSchema, triggers, call } = makeService(entry);
+  return {
+    name: manifest.name,
+    manifest,
+    env: manifest.env,
+    ...(settingsSchema && { settingsSchema }),
+    triggers,
+    tools: Object.fromEntries(
+      Object.entries(manifest.tools).map(([key, { description, inputSchema }]) => [
+        key,
+        aiTool<unknown, unknown, ToolContext<unknown>>({
+          description,
+          inputSchema: jsonSchema(inputSchema as JSONSchema7, { validate: async value => ({ success: true, value }) }),
+          execute: (input, { context, abortSignal }) => call(`tools/${key}`, context, { input }, abortSignal),
+        }),
+      ])
+    ),
+    on: Object.fromEntries(
+      manifest.hooks.map(kind => [
+        kind,
+        (input: unknown, context: HookContext<unknown>) =>
+          call(`hooks/${kind}`, context, { input, meta: context.meta.read() }, context.signal),
+      ])
+    ),
+  };
+};
+
 const Fn = <F>() => Schema.declare((value): value is F => typeof value === 'function');
 const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> => Schema.isSchema(value));
 
@@ -287,6 +319,7 @@ const PluginFile = Schema.Struct({
     Schema.makeFilter(name => (name !== 'engine' && name !== 'run') || `${name} is reserved`)
   ),
   settingsSchema: Schema.optional(Codec),
+  manifest: Schema.optional(PluginManifest),
   studio: Schema.optional(StudioPage),
   tracker: Schema.optional(Fn<TrackerMember<unknown>>()),
   env: Schema.optional(Schema.Array(Schema.String)),
@@ -334,7 +367,7 @@ const PluginFile = Schema.Struct({
   ).pipe(Schema.withDecodingDefaultType(Effect.succeed({}))),
 });
 
-const decodeSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
+export const parseSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
   const result = Schema.decodeUnknownResult(schema, { onExcessProperty: 'error' })(value);
   if (Result.isSuccess(result)) return result.success;
   throw new Error(
@@ -383,7 +416,9 @@ export const readPlugins = async (
     const configured = settings?.[name];
     if (!plugin.settingsSchema && configured !== undefined && JSON.stringify(configured) !== '{}')
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
-    const decoded = settings && plugin.settingsSchema && decodeSettings(plugin.settingsSchema, configured ?? {}, name);
+    if (!plugin.manifest && (plugin.on || Object.keys(plugin.tools).length))
+      throw new Error(`plugin ${name}: tools and hooks run in a plugin service; list it with makeRemotePlugin`);
+    const decoded = settings && plugin.settingsSchema && parseSettings(plugin.settingsSchema, configured ?? {}, name);
     const { tracker, runner, auth, watch } = plugin;
     env[name] = plugin.env ?? [];
     const context = (h: PluginHost): PluginContext<unknown> => ({

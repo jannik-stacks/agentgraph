@@ -1,18 +1,16 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
-import { dirname, extname } from 'node:path';
+import { extname } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Socket } from 'node:net';
 import { Readable } from 'node:stream';
 import type { ReadableStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { tool, jsonSchema, type JSONSchema7 } from 'ai';
 import { type JsonSchema, Redacted, Schema, SchemaRepresentation } from 'effect';
-import { isRecord } from './meta.ts';
-import type { HookContext, PluginContext, ToolContext } from './plugin.ts';
+import { isRecord, type JsonValue } from './meta.ts';
 import { Proposal } from './proposal.ts';
 import { parseJson } from './read.ts';
 
@@ -60,37 +58,19 @@ const ServiceLine = Schema.Union([
 ]);
 export type ServiceLine = typeof ServiceLine.Encoded;
 
-type RemoteEntry = { manifest: unknown } & ({ spawn: URL } | { url: string; secret?: string });
+export type ServedEntry = { manifest: unknown } & ({ spawn: URL; args?: JsonValue } | { url: string; secret?: string });
 type Service = { url: string; secret?: string };
-type CallContext = Pick<PluginContext<unknown>, 'settings' | 'env' | 'files'> &
-  Pick<HookContext<unknown>, 'repo' | 'tracker'> &
-  Partial<Pick<HookContext<unknown>, 'write'> & Pick<ToolContext<unknown>, 'readFile'>>;
-
-const findError = (stderr: string) =>
-  stderr
-    .split('\n')
-    .find(line => /^\w*Error: /.test(line))
-    ?.replace(/^\w*Error: /, '');
-
-const manifests = new Map<string, Promise<Record<string, unknown>>>();
-
-export const readManifest = (path: string, hash: string) => {
-  const known = manifests.get(hash);
-  if (known) return known;
-  const read = new Promise<Record<string, unknown>>((resolve, reject) =>
-    execFile(
-      process.execPath,
-      [serviceFile, path, '--manifest'],
-      { env: {}, cwd: dirname(path) },
-      (error, stdout, stderr) =>
-        error
-          ? reject(new Error(findError(stderr) ?? error.message))
-          : resolve(parseJson(Schema.Record(Schema.String, Schema.Unknown), stdout, path))
-    )
-  );
-  manifests.set(hash, read);
-  read.catch(() => manifests.delete(hash));
-  return read;
+type CallContext = {
+  readonly settings: unknown;
+  readonly env: Readonly<Record<string, Redacted.Redacted>>;
+  readonly files: { readonly dir: string };
+  readonly prices?: string | undefined;
+  readonly repo: string;
+  readonly tracker: {
+    searchIssues(query: string, options?: Extract<Ask, { op: 'searchIssues' }>['options']): Promise<unknown>;
+  };
+  write?(issue: number, proposal: Proposal): Promise<unknown>;
+  readFile?(ref: string): Promise<{ bytes: Uint8Array; type: string }>;
 };
 
 const serviceFile = fileURLToPath(
@@ -120,7 +100,10 @@ const listIssues = (value: unknown): number[] =>
 const readEnv = (context: CallContext) =>
   Object.fromEntries(Object.entries(context.env).map(([name, value]) => [name, Redacted.value(value)]));
 
-const startService = async (module: URL, context: CallContext): Promise<Service> => {
+const startService = async (
+  { spawn: module, args }: Extract<ServedEntry, { spawn: URL }>,
+  context: CallContext
+): Promise<Service> => {
   await mkdir(context.files.dir, { recursive: true });
   const secret = randomBytes(32).toString('hex');
   const child = spawn(process.execPath, [serviceFile, module.href], {
@@ -128,8 +111,9 @@ const startService = async (module: URL, context: CallContext): Promise<Service>
     env: {
       ...readEnv(context),
       AGENTGRAPH_PLUGIN_SETTINGS: JSON.stringify(context.settings ?? {}),
+      ...(args !== undefined && { AGENTGRAPH_PLUGIN_ARGS: JSON.stringify(args) }),
       AGENTGRAPH_PLUGIN_SECRET: secret,
-      ...(process.env.AGENTGRAPH_PRICES && { AGENTGRAPH_PRICES: process.env.AGENTGRAPH_PRICES }),
+      ...(context.prices && { AGENTGRAPH_PRICES: context.prices }),
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -141,7 +125,11 @@ const startService = async (module: URL, context: CallContext): Promise<Service>
   const [line] = await Promise.race([
     once(createInterface({ input: child.stdout }), 'line'),
     once(child, 'exit').then(([code]) => {
-      throw new Error(findError(stderr) ?? `plugin service ${module.href} exited ${code}`);
+      const error = stderr
+        .split('\n')
+        .find(line => /^\w*Error: /.test(line))
+        ?.replace(/^\w*Error: /, '');
+      throw new Error(error ?? `plugin service ${module.href} exited ${code}`);
     }),
   ]);
   child.unref();
@@ -160,14 +148,14 @@ const checkManifest = async (service: Service, manifest: unknown) => {
   return service;
 };
 
-const openService = (entry: RemoteEntry, context: CallContext) => {
+const openService = (entry: ServedEntry, context: CallContext) => {
   const key =
     'url' in entry
       ? entry.url
-      : JSON.stringify([entry.spawn.href, context.files.dir, context.settings, readEnv(context)]);
+      : JSON.stringify([entry.spawn.href, entry.args, context.files.dir, context.settings, readEnv(context)]);
   const known = services.get(key);
   if (known) return known;
-  const opened = ('url' in entry ? Promise.resolve(entry) : startService(entry.spawn, context)).then(service =>
+  const opened = ('url' in entry ? Promise.resolve(entry) : startService(entry, context)).then(service =>
     checkManifest(service, entry.manifest)
   );
   services.set(key, opened);
@@ -185,11 +173,11 @@ const answer = async (ask: Ask, context: CallContext, issues: Set<number>) => {
   if (!context.write || !writable.has(ask.proposal.kind)) throw new Error(`a plugin cannot write ${ask.proposal.kind}`);
   if (!issues.has(ask.issue))
     return { proposal: ask.proposal, ok: false, reason: `issue ${ask.issue} is outside this call` };
-  return context.write(ask.issue, ask.proposal as Parameters<HookContext['write']>[1]);
+  return context.write(ask.issue, ask.proposal);
 };
 
 const callService = async (
-  entry: RemoteEntry,
+  entry: ServedEntry,
   name: string,
   path: string,
   context: CallContext,
@@ -224,34 +212,15 @@ const callService = async (
   throw new Error(`plugin ${name}: ${path} ended without a result`);
 };
 
-export const makeRemotePlugin = (entry: RemoteEntry) => {
+export const makeService = (entry: ServedEntry) => {
   const manifest = Schema.decodeUnknownSync(PluginManifest)(entry.manifest);
-  const settings = manifest.settings && readSchema(manifest.settings);
-  const call = (path: string, context: CallContext, body: Parameters<typeof callService>[4], signal?: AbortSignal) =>
-    callService(entry, manifest.name, path, context, body, signal);
   return {
-    name: manifest.name,
-    env: manifest.env,
-    ...(settings && { settingsSchema: settings, repoSettingsSchema: settings }),
+    manifest,
+    settingsSchema: manifest.settings && readSchema(manifest.settings),
     triggers: Object.fromEntries(
       Object.entries(manifest.triggers).map(([key, document]) => [key, { settingsSchema: readSchema(document) }])
     ),
-    tools: Object.fromEntries(
-      Object.entries(manifest.tools).map(([key, { description, inputSchema }]) => [
-        key,
-        tool<unknown, unknown, ToolContext<unknown>>({
-          description,
-          inputSchema: jsonSchema(inputSchema as JSONSchema7, { validate: async value => ({ success: true, value }) }),
-          execute: (input, { context, abortSignal }) => call(`tools/${key}`, context, { input }, abortSignal),
-        }),
-      ])
-    ),
-    on: Object.fromEntries(
-      manifest.hooks.map(kind => [
-        kind,
-        (input: unknown, context: HookContext<unknown>) =>
-          call(`hooks/${kind}`, context, { input, meta: context.meta.read() }, context.signal),
-      ])
-    ),
+    call: (path: string, context: CallContext, body: { input: unknown; meta?: unknown }, signal?: AbortSignal) =>
+      callService(entry, manifest.name, path, context, body, signal),
   };
 };

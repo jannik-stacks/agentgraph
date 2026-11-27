@@ -1,9 +1,16 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, Move } from '../event.ts';
-import { type HookContext, Patch, type SessionHook, SessionResult, readPluginHost } from '../plugin.ts';
+import {
+  type EventHook,
+  type HookContext,
+  Patch,
+  type PluginHost,
+  type SessionHook,
+  SessionResult,
+  readPluginHost,
+} from '../plugin.ts';
 import { OptionalText, type Proposal } from '../proposal.ts';
 import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
-import { makePriceUsd, readPricesPath } from '../prices.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import { type Workflow, isRunDone, isQuiet, isMoveKind, getStepReturns } from '../workflow.ts';
@@ -175,8 +182,9 @@ const readHooks = (graph: Graph) =>
       );
     return graph.registry.hooks.map(hook => ({
       ...hook,
-      context: (run: Run, signal: AbortSignal): HookContext<unknown> => ({
+      context: (run: Run, signal: AbortSignal): HookContext<unknown> & Pick<PluginHost, 'prices'> => ({
         ...hook.context(host),
+        prices: host.prices,
         signal,
         repo: graph.repo,
         tracker: { searchIssues: (...args) => runPromise(tracker.searchIssues(...args)) },
@@ -297,7 +305,6 @@ export const readHookMoves = (
     if (hooks.length === 0) return { hooked };
     const store = yield* Store;
     const lines = (trace ?? (yield* Stream.runCollect(store.read(run.id)))).flatMap(t => ('hook' in t ? [t.hook] : []));
-    const priceUsd = makePriceUsd(yield* readPricesPath.pipe(Effect.orDie));
     let issue: Issue | undefined;
     for (const m of hookable) {
       let last: Move | undefined;
@@ -315,7 +322,7 @@ export const readHookMoves = (
                   run: { id: run.id, workflow: run.workflow, step: run.step, status: run.status },
                   ...(move && { move }),
                 },
-                { ...context, priceUsd }
+                context as Parameters<EventHook>[1]
               )
             );
             const line = {

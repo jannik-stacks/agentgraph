@@ -1,17 +1,12 @@
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { readPlugins, type HookContext, type PluginHost } from '../src/plugin.ts';
-import { makeRemotePlugin } from '../src/remote-plugin.ts';
+import { readPlugins, makeRemotePlugin, type HookContext, type PluginHost } from '../src/plugin.ts';
 import type { Issue } from '../src/event.ts';
-import { makeTestHookContext, tmp } from './kit.ts';
+import { makeTestHookContext, readManifest, tmp } from './kit.ts';
 
-const service = new URL('../src/plugin-service.ts', import.meta.url).pathname;
-const describeModule = (path: string): unknown =>
-  JSON.parse(execFileSync(process.execPath, [service, path, '--manifest'], { encoding: 'utf8' }));
 const peek = new URL('./fixtures/remote/peek.ts', import.meta.url);
-const manifest = describeModule(peek.pathname);
+const manifest = readManifest(peek);
 const saved = { ...process.env };
 const data = join(tmp('remote'), 'engine-data-canary');
 Object.assign(process.env, { ENGINE_CANARY: 'engine-only', PEEK_KEY: 'granted', AGENTGRAPH_DATA: data });
@@ -25,14 +20,14 @@ const dropAdded = (env: Record<string, string>) =>
   Object.fromEntries(Object.entries(env).filter(([name]) => !added.has(name)));
 
 const readRegistry = (entry = makeRemotePlugin({ manifest, spawn: peek }), settings = {}) =>
-  readPlugins(undefined, settings, { builtins: [entry], origin: 'host' });
+  readPlugins([entry], settings);
 
 describe('a plugin behind a plugin service', () => {
   it('builds the registry from the manifest without importing the plugin', async () => {
     const registry = await readRegistry();
     expect(Object.keys(registry.tools)).toEqual(['peek']);
     expect(registry.hooks.map(h => [h.plugin, typeof h.status])).toEqual([['peek', 'function']]);
-    expect(registry.env).toEqual(['PEEK_KEY']);
+    expect(registry.env).toEqual({ peek: ['PEEK_KEY'] });
     expect((globalThis as { peekImported?: true }).peekImported).toBeUndefined();
   });
 
@@ -101,7 +96,7 @@ describe('a plugin behind a plugin service', () => {
 
   it('checks settings against the manifest schema', async () => {
     const limits = new URL('../src/plugins/limits.ts', import.meta.url);
-    const entry = makeRemotePlugin({ manifest: describeModule(limits.pathname), spawn: limits });
+    const entry = makeRemotePlugin({ manifest: readManifest(limits), spawn: limits });
     await expect(readRegistry(entry, { limits: { 'usd-per-run': -1 } })).rejects.toThrow('plugins.limits.usd-per-run');
     await expect(readRegistry(entry, { limits: { cap: 3 } })).rejects.toThrow('plugins.limits.cap');
     const [hook] = (await readRegistry(entry, { limits: { 'usd-per-run': 20, max: { 'usd-per-run': 10 } } })).hooks;
@@ -110,8 +105,13 @@ describe('a plugin behind a plugin service', () => {
     );
   });
 
+  it('refuses tools and hooks listed in the engine process', async () => {
+    const { default: plugin } = await import('./fixtures/remote/peek.ts');
+    await expect(readPlugins([plugin])).rejects.toThrow('plugin peek: tools and hooks run in a plugin service');
+  });
+
   it.each(['limits', 'eyes', 'board'])('ships the manifest the %s module describes', name => {
     const path = new URL(`../src/plugins/${name}`, import.meta.url).pathname;
-    expect(JSON.parse(readFileSync(`${path}.json`, 'utf8'))).toEqual(describeModule(`${path}.ts`));
+    expect(JSON.parse(readFileSync(`${path}.json`, 'utf8'))).toEqual(readManifest(new URL(`file://${path}.ts`)));
   });
 });
