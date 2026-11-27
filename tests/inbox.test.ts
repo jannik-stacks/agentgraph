@@ -17,7 +17,10 @@ const said = (at: string, body = 'hi') =>
     at,
     comment: { id: at, author: 'morgan', body, at },
   });
-const deliver = (dir: string, events: unknown[]) => Effect.runPromise(appendInboxEvents(dir, events, now));
+const deliver = async (dir: string, events: unknown[]) => {
+  const { pending: _, ...result } = await Effect.runPromise(appendInboxEvents(dir, events, now));
+  return result;
+};
 
 describe('inbox', () => {
   it('adds a delivered event once, however often it comes', async () => {

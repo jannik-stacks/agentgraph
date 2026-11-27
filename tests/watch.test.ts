@@ -13,7 +13,7 @@ import {
 } from '../src/plugin.ts';
 import { pollEvery } from '../src/plugins/poll.ts';
 import { findPathUnder, readFileUnder } from '../src/read.ts';
-import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
+import { appendInboxEvents, readInbox, writeInboxAcks } from '../src/run/inbox.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { makeTestEvent } from './world.ts';
 
@@ -92,6 +92,25 @@ describe('pollEvery', () => {
     expect(reads).toEqual(['2026-10-16T00:05:00.000Z']);
     expect(writes.every(at => Date.parse(at) < start + 5000)).toBe(true);
     expect(cursor).toBe(writes.at(-1));
+  });
+
+  it('still reads once more after a poke, however often it was poked', async () => {
+    const reads: string[] = [];
+    const instance: WatchInstance = {
+      name: 'a',
+      every: 5,
+      files: await makePluginFiles(tmp()),
+      readEvents: async () => [],
+    };
+    const context: WatchContext = { readInstances: () => [instance], deliver: async () => ({ added: 0, dropped: 0 }) };
+    const poll = pollEvery(context, async (_, since) => (reads.push(since), []), { gapMs: 20, tickMs: 5 });
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    poll.poke('a');
+    poll.poke('a');
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await poll.stop();
+    expect(reads).toHaveLength(2);
   });
 });
 
@@ -203,5 +222,48 @@ describe('watch', () => {
       [young, { ...old, trusted: false }],
       true,
     ]);
+  });
+
+  it('forgets acked rows older than a day when an instance is served, and keeps pending rows and recent keys', async () => {
+    const data = tmp();
+    const day = 86_400_000;
+    const gone = commit(new Date(Date.now() - 2 * day).toISOString(), 1);
+    const waiting = commit(new Date(Date.now() - 2 * day).toISOString(), 2);
+    const recent = commit(new Date(Date.now() - 3_600_000).toISOString(), 3);
+    await Effect.runPromise(appendInboxEvents(data, [gone, waiting, recent]));
+    const acked = readInbox(data).pending.filter(p => p.event !== waiting && p.event.id !== waiting.id);
+    await Effect.runPromise(
+      writeInboxAcks(
+        data,
+        acked.map(p => p.key)
+      )
+    );
+    await makeWatchHost().serve({ ...makeServed('github', 'a'), data, readEvents: async () => [waiting] });
+    const text = readFileSync(join(data, 'inbox', 'events.jsonl'), 'utf8');
+    expect([
+      text.includes(`"sha":"${gone.commit!.sha}"`),
+      readInbox(data).pending.map(p => p.event),
+      (await Effect.runPromise(appendInboxEvents(data, [recent]))).added,
+    ]).toEqual([false, [waiting], 0]);
+  });
+
+  it('laps again while pending rows wait, and stops once they are taken', async () => {
+    const data = tmp();
+    await Effect.runPromise(appendInboxEvents(data, [commit(new Date().toISOString(), 1)]));
+    let laps = 0;
+    const watching = makeWatchHost({ retryMs: 10 });
+    await watching.serve({ ...makeServed('github', 'a'), data, lap: () => void laps++ });
+    await vi.waitFor(() => expect(laps).toBeGreaterThan(2));
+    await Effect.runPromise(
+      writeInboxAcks(
+        data,
+        readInbox(data).pending.map(p => p.key)
+      )
+    );
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const settled = laps;
+    await new Promise(resolve => setTimeout(resolve, 60));
+    await watching.stop();
+    expect(laps).toBe(settled);
   });
 });

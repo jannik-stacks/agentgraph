@@ -3,7 +3,7 @@ import { Effect, Schema, Semaphore } from 'effect';
 import { Event } from '../event.ts';
 import { readJsonlRows } from '../read.ts';
 import { getEventKey } from './events.ts';
-import { appendJsonlRows } from '../store.ts';
+import { appendJsonlRows, writeFileAtomic } from '../store.ts';
 
 const InboxRow = Schema.Union([
   Schema.Struct({ key: Schema.String, event: Event }),
@@ -36,19 +36,25 @@ const whyDropped = (m: unknown, now: number) => {
   return at > now + 300_000 ? `dated ${m.at}, after now` : undefined;
 };
 
-export const readInbox = (data: string) => {
-  const keys = new Set<string>();
-  const pending = new Map<string, Event>();
+const readInboxKeys = (data: string) => {
+  const keys = new Map<string, { event: Event; acked: boolean }>();
   for (const row of readJsonlRows(getInboxPath(data), InboxRow)) {
-    if ('key' in row) {
-      keys.add(row.key);
-      pending.set(row.key, row.event);
-    } else {
-      pending.delete(row.ack);
-      if (row.drop) keys.delete(row.ack);
+    if ('key' in row) keys.set(row.key, { event: row.event, acked: false });
+    else if (row.drop) keys.delete(row.ack);
+    else {
+      const kept = keys.get(row.ack);
+      if (kept) kept.acked = true;
     }
   }
-  return { keys, pending: [...pending].map(([key, event]) => ({ key, event })) };
+  return keys;
+};
+
+const findPending = (keys: ReturnType<typeof readInboxKeys>) =>
+  [...keys].flatMap(([key, { event, acked }]) => (acked ? [] : [{ key, event }]));
+
+export const readInbox = (data: string) => {
+  const keys = readInboxKeys(data);
+  return { keys: new Set(keys.keys()), pending: findPending(keys) };
 };
 
 const writers = new Map<string, Semaphore.Semaphore>();
@@ -63,7 +69,8 @@ export const appendInboxEvents = (data: string, events: readonly unknown[], now 
   writeInbox(
     data,
     Effect.gen(function* () {
-      const { keys } = readInbox(data);
+      const known = readInboxKeys(data);
+      const keys = new Set(known.keys());
       const rows: { key: string; event: Event }[] = [];
       let dropped = 0;
       for (const m of events) {
@@ -79,7 +86,7 @@ export const appendInboxEvents = (data: string, events: readonly unknown[], now 
         rows.push({ key, event: m as Event });
       }
       if (rows.length) yield* appendJsonlRows(getInboxPath(data), rows);
-      return { added: rows.length, dropped };
+      return { added: rows.length, dropped, pending: rows.length > 0 || findPending(known).length > 0 };
     })
   );
 
@@ -104,3 +111,14 @@ export const removeStaleInboxEvents = (data: string, maxAgeMs: number, now = Dat
     );
     return stale.map(p => p.event.at).toSorted()[0];
   });
+
+export const removeOldInboxRows = (data: string, keepMs = 86_400_000, now = Date.now()) =>
+  writeInbox(
+    data,
+    Effect.sync(() => {
+      const rows = [...readInboxKeys(data)].flatMap(([key, { event, acked }]) =>
+        !acked ? [{ key, event }] : now - Date.parse(event.at) <= keepMs ? [{ key, event }, { ack: key }] : []
+      );
+      writeFileAtomic(getInboxPath(data), rows.map(row => `${JSON.stringify(row)}\n`).join(''));
+    })
+  );

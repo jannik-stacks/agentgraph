@@ -545,7 +545,11 @@ describe('the loop', () => {
         );
         expect(runs.map(r => [r.issue, r.workflow])).toEqual([[7, 'triage']]);
       });
-      expect(await Effect.runPromise(appendInboxEvents(where.data, [event]))).toEqual({ added: 0, dropped: 0 });
+      expect(await Effect.runPromise(appendInboxEvents(where.data, [event]))).toEqual({
+        added: 0,
+        dropped: 0,
+        pending: false,
+      });
     } finally {
       await drives.stop();
     }
