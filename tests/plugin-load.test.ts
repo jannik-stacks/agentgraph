@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import { afterAll, describe, expect, it } from 'vitest';
 import { readPlugins, type HookContext, type PluginHost } from '../src/plugin.ts';
 import { limits } from '../src/plugins/index.ts';
-import { makeReadHandlers } from '../src/plugins/subjects.ts';
+import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import peek from './fixtures/remote/peek.ts';
 import { makeTestHookContext, tmp } from './kit.ts';
 
@@ -14,7 +14,7 @@ Object.assign(process.env, { PEEK_KEY: 'granted', AGENTGRAPH_DATA: data });
 const host: PluginHost = { data, env: process.env };
 const tracker = {
   name: 'alpha',
-  handles: makeReadHandlers({
+  handles: makeSubjectHandlers({
     read: () => Effect.die('unused'),
     find: (_, { repo }) =>
       Effect.succeed([{ number: 4, title: '', body: '', state: 'open', labels: [], author: String(repo), url: '' }]),
@@ -58,11 +58,12 @@ describe('a plugin listed in the process', () => {
   });
 
   it('runs a hook and leaves the issue check to the engine', async () => {
-    const hook = (await readPlugins([peek])).hooks[0]!;
+    const registry = await readPlugins([peek]);
+    const hook = registry.hooks[0]!;
     const writes: number[] = [];
     const context: HookContext<unknown> = {
       ...makeTestHookContext(),
-      ...hook.context(host),
+      ...registry.contexts[hook.plugin]!(host),
       write: async (issue, proposal) => (writes.push(issue), { proposal, ok: true }),
     };
     const patch = await hook.status!({ run: 'run-7', issue: 7, repo: 'acme/app', to: 'done' }, context);
@@ -71,10 +72,11 @@ describe('a plugin listed in the process', () => {
   });
 
   it('reads its own key and limits-max in the hook', async () => {
-    const [hook] = (await readPlugins([limits()])).hooks;
+    const registry = await readPlugins([limits()]);
+    const [hook] = registry.hooks;
     const context = {
       ...makeTestHookContext(),
-      ...hook!.context(host),
+      ...registry.contexts[hook!.plugin]!(host),
       key: { 'usd-per-run': 20 },
       claim: async () => ({ 'usd-per-run': 10 }),
     };

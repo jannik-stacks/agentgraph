@@ -1,8 +1,16 @@
+import {
+  currentRunLinkRef,
+  FindWrite,
+  runSubjectRequest,
+  SetHeader,
+  SetStatus,
+  Subjects,
+  writeSubject,
+} from '../subjects.ts';
 import { randomUUID } from 'node:crypto';
 import { Effect, Stream, Schedule } from 'effect';
 import { type Workflow, isQuiet, isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
-import { currentRunLinkRef, Tracker, runWrite, writeSubject } from '../tracker.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
 import { Store, readLockedRun } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
@@ -48,7 +56,7 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
     yield* store
       .lock(`status-${run.subject.id}`)
       .pipe(Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('50 millis') }));
-    const tracker = yield* Tracker;
+    const subjects = yield* Subjects;
     const n = readIssueNumber(run.subject);
     const before = yield* store.get(run.id);
     let shown = true;
@@ -63,8 +71,8 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
       const router = findRouter(graph)?.name;
       const from = findIssueStatus(run.statusUnsynced || !before ? others : [...others, before], pulled, router);
       const to = findIssueStatus([...others, run], pulled, router)!;
-      if (to !== from && graph.status !== false && tracker.writes['subject.setStatus'])
-        shown = yield* runWrite('subject.setStatus', n, { to, ...(graph.status && { names: graph.status }) }).pipe(
+      if (to !== from && graph.status !== false && subjects.handles(SetStatus))
+        shown = yield* runSubjectRequest(SetStatus, n, { to, ...(graph.status && { names: graph.status }) }).pipe(
           Effect.as(true),
           Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of issue ${n}`, e), false))
         );
@@ -75,14 +83,18 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
           ...(from && { from }),
         });
       const thread = (t.pull ?? t.issue).number;
-      const receipts = (yield* Stream.runCollect(store.read(run.id))).filter(
-        line => 'applied' in line && line.applied.operation !== undefined
-      ).length;
       yield* Effect.forEach(
-        proposeQuestion(before, run, t, [...others, run], tracker.studio, graph.registry.syntaxes[0]?.format),
-        p => writeOnce(run, thread, getOperationKey(run, thread, p, `question:${receipts}`), writeSubject(thread, p), p)
+        proposeQuestion(before, run, t, [...others, run], subjects.tracker.studio, graph.registry.syntaxes[0]?.format),
+        p =>
+          writeOnce(
+            run,
+            thread,
+            getOperationKey(run, thread, p, JSON.stringify(['question', run.answers?.length, run.feedback])),
+            writeSubject(thread, p),
+            p
+          )
       );
-      if (tracker.writes['subject.setHeader']) {
+      if (subjects.handles(SetHeader)) {
         const runs = [...others, run];
         const spent = new Map(
           yield* Effect.forEach(runs, r => Effect.map(readRunSpend(r.id), spend => [r.id, spend] as const))
@@ -93,12 +105,12 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
           pulled,
           r => graph.workflows[r.workflow]?.steps.map(s => s.name) ?? [],
           r => spent.get(r.id)!,
-          { ...(pull && { pull: pull.url }), ...(tracker.studio && { studio: tracker.studio }) },
+          { ...(pull && { pull: pull.url }), ...(subjects.tracker.studio && { studio: subjects.tracker.studio }) },
           router
         );
         const on = pull?.number ?? n;
         yield* Effect.forEach(on === n ? [on] : [on, n], k =>
-          runWrite('subject.setHeader', k, { header: k === on ? header : '' }).pipe(
+          runSubjectRequest(SetHeader, k, { header: k === on ? header : '' }).pipe(
             Effect.catchTag('TrackerError', e => Effect.logWarning(`status header of #${k}`, e))
           )
         );
@@ -155,7 +167,7 @@ export const findAppliedBefore = (run: Run, issue: number, key: string, proposal
     const lines = yield* Stream.runCollect((yield* Store).read(run.id));
     const traced = lines.findLast(t => 'applied' in t && t.applied.operation === key && t.applied.ok);
     if (traced && 'applied' in traced) return traced.applied;
-    const posted = proposal && (yield* runWrite('subject.findWrite', issue, { proposal }, key));
+    const posted = proposal && (yield* runSubjectRequest(FindWrite, issue, { proposal }, key));
     return posted && (yield* writeApplied(run, issue, key, posted));
   });
 
@@ -163,7 +175,7 @@ export const writeOnce = (
   run: Run,
   issue: number,
   key: string,
-  write: Effect.Effect<Applied, TrackerError | StoreError, Tracker | Store>,
+  write: Effect.Effect<Applied, TrackerError | StoreError, Subjects | Store>,
   proposal?: Proposal
 ) =>
   Effect.gen(function* () {
@@ -180,7 +192,7 @@ export const writeProposals = (
   proposals: Proposal[],
   to?: number,
   checkout?: { work: Checkout; tree: string }
-): Effect.Effect<Applied[], TrackerError | StoreError, Tracker | Store> =>
+): Effect.Effect<Applied[], TrackerError | StoreError, Subjects | Store> =>
   Effect.gen(function* () {
     const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
     const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));

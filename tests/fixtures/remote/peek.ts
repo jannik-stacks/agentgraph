@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { Schema } from 'effect';
-import { definePlugin, FindSubjects, makePlugin, optional, tool, type PluginFiles } from '@jannik-stacks/agi/plugins';
+import { FindSubjects, makePlugin, optional, tool, type PluginFiles } from '@jannik-stacks/agi/plugins';
 
 (globalThis as { peekImported?: true }).peekImported = true;
 
@@ -11,7 +11,7 @@ const look = async (files: PluginFiles) => {
 
 export default makePlugin({
   name: 'peek',
-  needs: definePlugin({ name: 'peek', needs: { find: optional(FindSubjects) } }).needs,
+  needs: { find: optional(FindSubjects) },
   env: ['PEEK_KEY'],
   tools: {
     peek: tool({

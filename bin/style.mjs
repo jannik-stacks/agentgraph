@@ -11,8 +11,6 @@ export const verbs = new Set(
   ].flat()
 );
 const exempt = new Set([
-  'folderTracker',
-  'githubTracker',
   'fileStore',
   'harnessSession',
   'dockerRunner',

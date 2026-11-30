@@ -4,8 +4,7 @@ import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { Tracker } from '../src/tracker.ts';
-import { readSubject, Subjects } from '../src/reads.ts';
+import { readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
@@ -13,7 +12,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, result, start, stop, wrote } from './fixtures.ts';
+import { makeTestGraph, reply, result, start, stop, wrote, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, services, readTrace, bodies, driveStored, fresh, say, comment } from './world.ts';
@@ -223,24 +222,20 @@ describe('stacks', () => {
     const { move } = parent(where);
     let refused = true;
     const tracker = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, f => ({
-        ...f,
-        writes: {
-          ...f.writes,
-          'subject.write': (payload, binding) => {
-            const p = payload.proposal;
-            if (p.kind === 'rebase' && !p.head && refused) {
-              refused = false;
-              return Effect.succeed({ proposal: p, ok: false, reason: 'temporary ref refusal', moved: true as const });
-            }
-            return f.writes['subject.write']!(payload, binding);
-          },
-        },
-      }))
+      Subjects,
+      Effect.map(Subjects, s =>
+        wrapRequest(WriteSubject, (payload, _, send) => {
+          const p = payload.proposal;
+          if (p.kind === 'rebase' && !p.head && refused) {
+            refused = false;
+            return Effect.succeed({ proposal: p, ok: false, reason: 'temporary ref refusal', moved: true as const });
+          }
+          return send;
+        })(s)
+      )
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
-    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Sandbox | Session>) =>
+    const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runSteps(flow, run9(), merging));
     await run(Effect.flatMap(Store, s => s.put({ ...saved(where), reason: 'Which one?' })));
@@ -259,20 +254,17 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const tracker = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, f => ({
-        ...f,
-        writes: {
-          ...f.writes,
-          'subject.write': (payload, binding) =>
-            payload.proposal.kind === 'rebase' && !payload.proposal.head
-              ? Effect.succeed({ proposal: payload.proposal, ok: false, reason: 'ref refusal', moved: true as const })
-              : f.writes['subject.write']!(payload, binding),
-        },
-      }))
+      Subjects,
+      Effect.map(Subjects, s =>
+        wrapRequest(WriteSubject, (payload, _, send) =>
+          payload.proposal.kind === 'rebase' && !payload.proposal.head
+            ? Effect.succeed({ proposal: payload.proposal, ok: false, reason: 'ref refusal', moved: true as const })
+            : send
+        )(s)
+      )
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
-    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Sandbox | Session>) =>
+    const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runSteps(flow, run9(), merging));
     move('more.txt', 'more\n');
@@ -298,6 +290,41 @@ describe('stacks', () => {
     expect(
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
     ).toHaveLength(2);
+    expect(saved(where).stackBase?.sha).toBe(moved);
+  });
+
+  it('leaves a follow to the next pass when the branch tip moves between the read and the run lock', async () => {
+    const where = world();
+    const { move } = parent(where);
+    await services(where, [child()]).run(runSteps(flow, run9(), merging));
+    const moved = move('more.txt', 'more\n');
+    const tip = git(where.origin, 'rev-parse', 'agentgraph/9');
+    const edited = git(where.origin, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'Edit by hand');
+    let first = true;
+    const store = Layer.effect(
+      Store,
+      Effect.map(Store, s => ({
+        ...s,
+        lock: (id: string) => {
+          if (first) {
+            first = false;
+            git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', edited, tip);
+          }
+          return s.lock(id);
+        },
+      }))
+    ).pipe(Layer.provide(fileStore(where.data)));
+    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), store, hostSandbox(where.origin), replaySession([]));
+    await Effect.runPromise(syncIssue(merging, { issue: 9 }).pipe(Effect.provide(layer)));
+    const rebases = () =>
+      readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase');
+    expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(edited);
+    expect(rebases()).toHaveLength(0);
+    expect(saved(where).stackBase?.sha).not.toBe(moved);
+    writeIssueAt(issuePath(where.tracker, 10, 'pull.json'), JSON.stringify({ ...pr10(where).pull, head: edited }));
+    await services(where, []).run(syncIssue(merging, { issue: 9 }));
+    expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
+    expect(rebases()).toHaveLength(1);
     expect(saved(where).stackBase?.sha).toBe(moved);
   });
 
@@ -435,23 +462,18 @@ describe('stacks', () => {
     const { head } = parent(where);
     let rejected = true;
     const tracker = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, f => ({
-        ...f,
-        writes: {
-          ...f.writes,
-          'subject.write': (payload, binding) => {
-            const p = payload.proposal;
-            if (p.kind !== 'pull_request' || rejected || p.base !== 'main')
-              return f.writes['subject.write']!(payload, binding);
-            rejected = true;
-            return Effect.succeed({ proposal: p, ok: false, reason: 'HTTP 422' });
-          },
-        },
-      }))
+      Subjects,
+      Effect.map(Subjects, s =>
+        wrapRequest(WriteSubject, (payload, _, send) => {
+          const p = payload.proposal;
+          if (p.kind !== 'pull_request' || rejected || p.base !== 'main') return send;
+          rejected = true;
+          return Effect.succeed({ proposal: p, ok: false, reason: 'HTTP 422' });
+        })(s)
+      )
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
-    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Sandbox | Session>) =>
+    const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runSteps(flow, run9(), merging));
     rejected = false;
@@ -776,7 +798,7 @@ describe('compound engineering', () => {
       }))
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(counted, fileStore(where.data), hostSandbox(where.origin), replaySession([]));
-    const go = <A, E>(e: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>) =>
+    const go = <A, E>(e: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>) =>
       Effect.runPromise(e.pipe(Effect.provide(layer)));
     await go(done());
     expect(await go(syncIssue(looking))).toEqual([]);

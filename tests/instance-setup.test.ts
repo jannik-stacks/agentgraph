@@ -81,7 +81,6 @@ const makeInstance = async (name: string) => {
 };
 
 const rootConfig = JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'));
-const trackers = JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href);
 const writeConfig = (w: { root: string }, plugins: Record<string, string>) => {
   const dir = join(w.root, '..', 'config');
   mkdirSync(dir, { recursive: true });
@@ -98,19 +97,32 @@ export default { ...config, plugins: [...config.plugins, ${names.map((_, i) => `
   vi.stubEnv('AGENTGRAPH_CONFIG', config);
   return config;
 };
-const spyTracker = (name: string, layer: string, imports = '') => `import { writeFileSync } from 'node:fs';
-${imports}
-import { folder } from ${trackers};
-const { handles, tracker } = folder();
-export default { name: '${name}', handles, tracker: host => { const setup = tracker(host); return { ...setup,
-layer: (trust, as) => ${layer} }; } };
+const plugin = JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href);
+const runners = JSON.stringify(new URL('../src/plugins/runners.ts', import.meta.url).href);
+const spyTracker = (name: string, record: string) => `import { writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { folder } from ${plugin};
+const shipped = folder();
+const data = host => dirname(dirname(host.files.dir));
+const handles = Object.fromEntries(Object.entries(shipped.handles ?? {}).map(([tag, entry]) => [tag, tag === 'tracker.read' ? entry : { ...entry,
+  hook: (payload, host) => { ${record}; return entry.hook(payload, host); } }]));
+export default { ...shipped, name: '${name}', handles };
+`;
+const spyRunner = (name: string, effect: string, record: string) => `import { writeFileSync } from 'node:fs';
+${settingsImports}
+import { box } from ${runners};
+const shipped = box();
+export default { ...shipped, name: '${name}', runner: host => Layer.unwrap(Effect.map(${effect}, value => {
+  ${record};
+  return shipped.runner(host);
+})) };
 `;
 const settingsImports = `import { Effect, Layer, Option, Redacted } from ${JSON.stringify(import.meta.resolve('effect'))};
 import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
 import { readHarnessSettings } from ${JSON.stringify(new URL('../src/harnesses.ts', import.meta.url).href)};`;
 const writeReady = (w: { root: string }) =>
   writeConfig(w, {
-    ready: spyTracker('ready', "{ writeFileSync(`${host.data}.ready`, 'ready'); return setup.layer(trust, as); }"),
+    ready: spyTracker('ready', "writeFileSync(`${data(host)}.ready`, 'ready')"),
   });
 
 it('keeps named instance data and trust under tracker and App overrides', async () => {
@@ -122,7 +134,7 @@ it('keeps named instance data and trust under tracker and App overrides', async 
   writeConfig(w, {
     selected: spyTracker(
       'selected',
-      `{ writeFileSync(${JSON.stringify(trust)}, JSON.stringify(trust)); return setup.layer(trust, as); }`
+      `if (host.tracker?.trust) writeFileSync(${JSON.stringify(trust)}, JSON.stringify(host.tracker.trust))`
     ),
   });
   const result = w.run('loop', '--once', '--tracker', 'selected');
@@ -162,7 +174,7 @@ it('constructs a GitHub instance offline without a local origin or shell credent
   const setup = await makeTrackerSetup(
     await Effect.runPromise(settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config)))
   );
-  expect(setup.origin).toMatchObject({ origin: 'https://github.com/owner/repository.git' });
+  expect(setup.origin).toBe('https://github.com/owner/repository.git');
   const checked = w.run('check');
   expect([checked.status, checked.stdout.trim(), checked.stderr]).toEqual([0, 'ok', '']);
 });
@@ -405,13 +417,15 @@ it.each(LOG_OVERRIDES)('--logs %s overrides environment value %s through executi
   w.save({ env: file, provider: 'anthropic' });
   const saved = join(w.root, 'log-choice');
   writeConfig(w, {
-    logs: spyTracker(
-      'logs',
-      `Layer.unwrap(Effect.map(settings, s => { writeFileSync(${JSON.stringify(saved)}, s.checkLogs); return setup.layer(trust, as); }))`,
-      settingsImports
-    ),
+    logs: spyRunner('logs', 'settings', `writeFileSync(${JSON.stringify(saved)}, value.checkLogs)`),
   });
-  const result = w.runWithEnv({ AGENTGRAPH_CHECK_LOGS: env }, 'loop', '--once', '--tracker', 'logs', '--logs', flag);
+  const result = w.runWithEnv(
+    { AGENTGRAPH_CHECK_LOGS: env, AGENTGRAPH_RUNNER: 'logs' },
+    'loop',
+    '--once',
+    '--logs',
+    flag
+  );
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
   expect(readFileSync(saved, 'utf8')).toBe(flag);
 });
@@ -622,17 +636,15 @@ it('prepares the selected provider before CLI dispatch', async () => {
   writeFileSync(join(w.graph, 'workflows/repair.md'), '---\non: issues\nagent: a\n---\n');
   const captured = join(w.root, 'provider-settings');
   writeConfig(w, {
-    selected: spyTracker(
+    selected: spyRunner(
       'selected',
-      `Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
-  writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ proxy: s.proxy.url, key: s.passed.ANTHROPIC_API_KEY ? Redacted.value(s.passed.ANTHROPIC_API_KEY) : undefined, provider: harness.provider }));
-  return setup.layer(trust, as);
-}))`,
-      settingsImports
+      'Effect.all({ settings, harness: readHarnessSettings })',
+      `const { settings: s, harness } = value;
+  writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ proxy: s.proxy.url, key: s.passed.ANTHROPIC_API_KEY ? Redacted.value(s.passed.ANTHROPIC_API_KEY) : undefined, provider: harness.provider }))`
     ),
   });
   await writeIssueFile(w.instance.tracker, { title: 'Repair', author: 'owner', labels: [] }, '');
-  const result = w.run('start', '--issue', '1', '--workflow', 'repair', '--tracker', 'selected');
+  const result = w.runWithEnv({ AGENTGRAPH_RUNNER: 'selected' }, 'start', '--issue', '1', '--workflow', 'repair');
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
   expect(JSON.parse(readFileSync(captured, 'utf8'))).toEqual({
     proxy: 'claude=',
@@ -836,13 +848,12 @@ it('resolves each loop instance from its own files, whatever the shell sets', as
     );
   }
   writeConfig(w, {
-    ready: spyTracker(
-      'ready',
-      `Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
-  writeFileSync(\`\${host.data}.captured\`, JSON.stringify({ studio: s.studio, app: s.pluginEnv.AGENTGRAPH_APP_ID, provider: harness.provider }));
-  return setup.layer(trust, as);
-}))`,
-      settingsImports
+    ready: spyTracker('ready', "writeFileSync(`${data(host)}.ready`, 'ready')"),
+    captured: spyRunner(
+      'captured',
+      'Effect.all({ settings, harness: readHarnessSettings })',
+      `const { settings: s, harness } = value;
+  writeFileSync(\`\${host.data}.captured\`, JSON.stringify({ studio: s.studio, app: s.pluginEnv.AGENTGRAPH_APP_ID, provider: harness.provider }))`
     ),
   });
   const result = spawnSync(
@@ -856,7 +867,7 @@ it('resolves each loop instance from its own files, whatever the shell sets', as
         NODE_OPTIONS: '',
         AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
         AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
-        AGENTGRAPH_RUNNER: 'box',
+        AGENTGRAPH_RUNNER: 'captured',
         AGENTGRAPH_SANDBOX_URL: 'http://unused',
         AGENTGRAPH_APP_ID: 'shell-app',
         AGENTGRAPH_APP_KEY: 'shell-key',

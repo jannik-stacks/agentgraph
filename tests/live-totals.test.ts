@@ -9,7 +9,7 @@ import { readRunSpend } from '../src/run/events.ts';
 import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import type { SessionEvent } from '../src/types.ts';
-import { fakeDocker, makeTestHook, reply, start, withLimits } from './fixtures.ts';
+import { fakeDocker, addTestHook, reply, start, withLimits } from './fixtures.ts';
 import { fresh, graph, readTrace, services, w, world } from './world.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { readInbox } from '../src/run/inbox.ts';
@@ -142,13 +142,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
         },
       },
     };
-    const hooked: Graph = {
-      ...graph,
-      registry: {
-        ...graph.registry,
-        hooks: [makeTestHook(hook), ...graph.registry.hooks.filter(h => h.plugin !== 'limits')],
-      },
-    };
+    const hooked = addTestHook(graph, hook, h => h.plugin !== 'limits');
     return { calls, hooked };
   };
 
@@ -186,6 +180,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
         ...graph.registry,
         triggers: { ...graph.registry.triggers, ...registry.triggers },
         hooks: registry.hooks,
+        contexts: { ...graph.registry.contexts, ...registry.contexts },
       },
     };
     const watching = makeWatchHost();

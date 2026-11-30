@@ -6,11 +6,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { afterAll, describe, expect, it } from 'vitest';
-import { getSha } from '../src/hash.ts';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { schedule } from '../src/plugins/index.ts';
-import { makeReadHandlers } from '../src/plugins/subjects.ts';
+import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import { Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
 import { First } from './fixtures/remote/relay.ts';
@@ -36,7 +35,7 @@ const connect = (list: unknown[] = [echo], settings: Record<string, unknown> = {
 
 const makeTracker = (name: string, number: number) => ({
   name,
-  handles: makeReadHandlers({
+  handles: makeSubjectHandlers({
     read: () => Effect.die('unused'),
     find: () => Effect.succeed([{ number, title: '', body: '', state: 'open', labels: [], author: name, url: '' }]),
     events: () => Effect.succeed([]),
@@ -85,7 +84,7 @@ describe('a plugin listed with container', () => {
     const host = registry.openRequests('engine', { data, env: {} });
     expect(await host.need('wire.bind', { caller: 'forged' }, Bind)).toEqual({
       caller: 'engine',
-      operation: getSha(JSON.stringify(['engine', 'wire.bind', { caller: 'forged' }])),
+      operation: 'engine',
       said: 'wire',
     });
   });
@@ -108,11 +107,11 @@ describe('a plugin listed with container', () => {
     );
     const look = (plugin: string, subject?: { plugin: string; id: string }) =>
       registry
-        .openRequests('engine', { data, env: {}, repo: 'o/r', tracker: { plugin } }, undefined, subject)
+        .openRequests('engine', { data, env: {}, repo: 'o/r', tracker: { plugin, as: 'bot' } }, undefined, subject)
         .need('finder.look', { query: 'q' }, Look);
     expect(await look('beta')).toEqual(['2 by beta']);
     expect(await look('beta', { plugin: 'alpha', id: '1' })).toEqual(['1 by alpha']);
-    expect(await look('boxed')).toEqual(['3 by boxed for o/r']);
+    expect(await look('boxed')).toEqual(['3 by boxed as bot for o/r']);
   });
 
   it('compares the digests it reads at connect with the listed handlers', async () => {

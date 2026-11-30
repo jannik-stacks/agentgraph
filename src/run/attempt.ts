@@ -16,7 +16,7 @@ import {
 import { sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
-import { readSubject } from '../reads.ts';
+import { readSubject } from '../subjects.ts';
 import { Store } from '../store.ts';
 import { writeCheckoutTree, readGit } from '../git.ts';
 import type { Applied, Event } from '../event.ts';
