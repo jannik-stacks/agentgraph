@@ -24,7 +24,7 @@ import { settings, makeTrackerSetup } from '../src/services.ts';
 import { local } from '../src/runners.ts';
 import { makeServedGraphs } from '../studio/served.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
+import { writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { makeTestGraph, seeded, readTestSetup } from './fixtures.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
@@ -80,7 +80,8 @@ const makeInstance = async (name: string) => {
   return { ...world, root, instance, graph, save, run: (...args: string[]) => runWithEnv({}, ...args), runWithEnv };
 };
 
-const rootConfig = JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'));
+const githubConfig = join(import.meta.dirname, '../agentgraph.config.ts');
+const rootConfig = JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/agentgraph.config.ts'));
 const writeConfig = (w: { root: string }, plugins: Record<string, string>) => {
   const dir = join(w.root, '..', 'config');
   mkdirSync(dir, { recursive: true });
@@ -91,7 +92,9 @@ const writeConfig = (w: { root: string }, plugins: Record<string, string>) => {
     config,
     `import config from ${rootConfig};
 ${names.map((_, i) => `import p${i} from './p${i}.ts';`).join('\n')}
-export default { ...config, plugins: [...config.plugins, ${names.map((_, i) => `p${i}`).join(', ')}] };
+const added = [${names.map((_, i) => `p${i}`).join(', ')}];
+const tracks = added.some(p => p.handles?.['subject.read']);
+export default { ...config, plugins: [...config.plugins.filter(p => !(tracks && p.name === 'folder')), ...added] };
 `
   );
   vi.stubEnv('AGENTGRAPH_CONFIG', config);
@@ -108,11 +111,16 @@ const handles = Object.fromEntries(Object.entries(shipped.handles ?? {}).map(([t
   hook: (payload, host) => { ${record}; return entry.hook(payload, host); } }]));
 export default { ...shipped, name: '${name}', handles };
 `;
-const spyRunner = (name: string, effect: string, record: string) => `import { writeFileSync } from 'node:fs';
+const spyRunner = (
+  name: string,
+  effect: string,
+  record: string,
+  env: string[] = []
+) => `import { writeFileSync } from 'node:fs';
 ${settingsImports}
 import { box } from ${runners};
 const shipped = box();
-export default { ...shipped, name: '${name}', runner: host => Layer.unwrap(Effect.map(${effect}, value => {
+export default { ...shipped, name: '${name}', env: [...shipped.env, ...${JSON.stringify(env)}], runner: host => Layer.unwrap(Effect.map(${effect}, value => {
   ${record};
   return shipped.runner(host);
 })) };
@@ -125,10 +133,10 @@ const writeReady = (w: { root: string }) =>
     ready: spyTracker('ready', "writeFileSync(`${data(host)}.ready`, 'ready')"),
   });
 
-it('keeps named instance data and trust under tracker and App overrides', async () => {
+it('keeps named instance data and trust under the App env and a listed tracker', async () => {
   const w = await makeInstance('bench');
   const file = join(w.root, 'keys.env');
-  writeFileSync(file, 'AGENTGRAPH_PROXY_KEYS=*=only-in-file\nAGENTGRAPH_APP_ID=42\nAGENTGRAPH_TRACKER=selected\n');
+  writeFileSync(file, 'AGENTGRAPH_PROXY_KEYS=*=only-in-file\nAGENTGRAPH_APP_ID=42\n');
   w.save({ env: file, provider: 'litellm', trust: ['only-owner'] });
   const trust = join(w.root, 'trust.json');
   writeConfig(w, {
@@ -137,7 +145,7 @@ it('keeps named instance data and trust under tracker and App overrides', async 
       `if (host.tracker?.trust) writeFileSync(${JSON.stringify(trust)}, JSON.stringify(host.tracker.trust))`
     ),
   });
-  const result = w.run('loop', '--once', '--tracker', 'selected');
+  const result = w.run('loop', '--once');
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
   expect(JSON.parse(readFileSync(trust, 'utf8'))).toEqual(['only-owner']);
   expect(w.run('loop', '--once').status).toBe(0);
@@ -148,21 +156,20 @@ it('keeps named instance data and trust under tracker and App overrides', async 
     reason: 'answer',
   };
   await Effect.runPromise(Effect.flatMap(Store, s => s.put(run)).pipe(Effect.provide(fileStore(w.instance.data))));
-  const labelled = w.run('label', 'saved', 'case=kept', '--tracker', 'folder');
+  const labelled = w.run('label', 'saved', 'case=kept');
   expect([labelled.status, labelled.stdout.trim()]).toEqual([0, 'case=kept']);
 });
 
 it('constructs a GitHub instance offline without a local origin or shell credentials', async () => {
   const w = await makeInstance('github');
   const file = join(w.root, 'app.env');
-  writeFileSync(file, 'AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\n');
+  writeFileSync(file, `AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\nAGENTGRAPH_CONFIG=${githubConfig}\n`);
   const record = {
     checkout: w.seed,
     repo: 'owner/repository',
     graph: w.graph,
     base: 'main',
     owner: 'owner',
-    tracker: 'github',
     env: file,
     loop: false,
     exported: {},
@@ -179,19 +186,22 @@ it('constructs a GitHub instance offline without a local origin or shell credent
   expect([checked.status, checked.stdout.trim(), checked.stderr]).toEqual([0, 'ok', '']);
 });
 
-it('refuses start and say on a hosted tracker, where the App posts as an untrusted bot', async () => {
+it('refuses the folder verbs on a hosted tracker, where the App posts as an untrusted bot', async () => {
   const w = await makeInstance('hosted');
   const env = join(w.root, 'app.env');
-  writeFileSync(env, 'ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\n');
-  w.save({ tracker: 'github', env, provider: 'anthropic' });
+  writeFileSync(
+    env,
+    `ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\nAGENTGRAPH_CONFIG=${githubConfig}\n`
+  );
+  w.save({ env, provider: 'anthropic' });
   rmSync(w.instance.tracker, { recursive: true });
   const refused = [
-    ['start', 'Fix it'],
+    ['open', 'Fix it'],
     ['say', '1', 'hi'],
   ].map(args => w.run(...args));
   expect(refused.map(r => [r.status, r.stdout, r.stderr])).toEqual([
-    [2, '', expect.stringContaining('open the issue on the tracker')],
-    [2, '', expect.stringContaining('comment on the tracker')],
+    [2, '', expect.stringContaining('open works on a local tracker')],
+    [2, '', expect.stringContaining('say works on a local tracker')],
   ]);
 });
 
@@ -200,7 +210,7 @@ it('authenticates a provider using credentials only in the instance env', async 
   const file = join(w.root, 'keys.env');
   writeFileSync(file, 'ANTHROPIC_API_KEY=only-in-file\n');
   w.save({ env: file, provider: 'anthropic' });
-  const result = w.run('loop', '--once', '--tracker', 'folder');
+  const result = w.run('loop', '--once');
   expect([result.status, result.stdout]).toEqual([0, expect.stringContaining('anthropic')]);
 });
 
@@ -232,7 +242,12 @@ it('refuses an unknown --instance name unless --repo creates it', async () => {
     spawnSync(process.execPath, [cli, 'show', '--instance', 'lvie', '--data', w.root, ...args], {
       cwd: w.seed,
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, NODE_OPTIONS: '', AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE },
+      env: {
+        PATH: process.env.PATH,
+        NODE_OPTIONS: '',
+        AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+        AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
+      },
     });
   const typo = show();
   expect([typo.status, typo.stderr]).toEqual([
@@ -533,8 +548,8 @@ it('checks the committed graph of an origin-less GitHub instance', async () => {
   git(w.seed, 'commit', '-qm', 'graph');
   writeFileSync(join(graph, 'uncommitted.md'), 'uncommitted');
   const env = join(w.root, 'app.env');
-  writeFileSync(env, 'AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\n');
-  w.save({ graph: undefined, tracker: 'github', env });
+  writeFileSync(env, `AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\nAGENTGRAPH_CONFIG=${githubConfig}\n`);
+  w.save({ graph: undefined, env });
   rmSync(w.instance.tracker, { recursive: true });
   const checked = w.run('check');
   expect([checked.status, checked.stdout.trim(), checked.stderr]).toEqual([
@@ -547,7 +562,7 @@ it('checks the committed graph of an origin-less GitHub instance', async () => {
   git(w.seed, 'commit', '-qm', 'link');
   const rejected = w.run('check');
   expect([rejected.status, rejected.stderr]).toEqual([1, expect.stringContaining('links or submodules')]);
-  w.save({ graph: undefined, tracker: 'github', env, base: 'absent' });
+  w.save({ graph: undefined, env, base: 'absent' });
   expect(w.run('check').status).toBe(1);
 });
 
@@ -559,8 +574,11 @@ it('prints the startup banner for an origin-less instance with a committed graph
   git(w.seed, 'add', '.agentgraph');
   git(w.seed, 'commit', '-qm', 'graph');
   const env = join(w.root, 'model.env');
-  writeFileSync(env, 'ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\n');
-  w.save({ graph: undefined, tracker: 'github', env, provider: 'anthropic' });
+  writeFileSync(
+    env,
+    `ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\nAGENTGRAPH_CONFIG=${githubConfig}\n`
+  );
+  w.save({ graph: undefined, env, provider: 'anthropic' });
   rmSync(w.instance.tracker, { recursive: true });
   const result = w.run('loop', '--once');
   expect(result.stdout).toMatch(/\.agentgraph\/ at main [0-9a-f]{7}, /);
@@ -605,6 +623,7 @@ exec "$NODE_EXECUTABLE" "$@" --once
     STARTUP_ARGS: args,
     AGENTGRAPH_DATA: w.root,
     AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+    AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
     AGENTGRAPH_RUNNER: 'box',
     AGENTGRAPH_SANDBOX_URL: 'http://unused',
   };
@@ -660,22 +679,18 @@ it('releases the loop lock on SIGTERM before a replacement starts', async () => 
   w.save({ env, provider: 'anthropic' });
   const ready = `${w.instance.data}.ready`;
   writeReady(w);
-  const child = spawn(
-    process.execPath,
-    [cli, 'loop', '--instance', 'terminate', '--data', w.root, '--tracker', 'ready'],
-    {
-      cwd: w.root,
-      stdio: 'pipe',
-      env: {
-        PATH: process.env.PATH,
-        NODE_OPTIONS: '',
-        AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
-        AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
-        AGENTGRAPH_RUNNER: 'box',
-        AGENTGRAPH_SANDBOX_URL: 'http://unused',
-      },
-    }
-  );
+  const child = spawn(process.execPath, [cli, 'loop', '--instance', 'terminate', '--data', w.root], {
+    cwd: w.root,
+    stdio: 'pipe',
+    env: {
+      PATH: process.env.PATH,
+      NODE_OPTIONS: '',
+      AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+      AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
+      AGENTGRAPH_RUNNER: 'box',
+      AGENTGRAPH_SANDBOX_URL: 'http://unused',
+    },
+  });
   let exited: [typeof child.exitCode, typeof child.signalCode] | undefined;
   child.once('exit', (code, signal) => {
     exited = [code, signal];
@@ -685,7 +700,7 @@ it('releases the loop lock on SIGTERM before a replacement starts', async () => 
     child.kill('SIGTERM');
     await vi.waitFor(() => expect(exited).toEqual([143, null]), { timeout: 5000 });
     await (await createLoopLock(w.instance.checkout)).release();
-    const replacement = w.run('loop', '--once', '--tracker', 'ready');
+    const replacement = w.run('loop', '--once');
     expect([replacement.status, replacement.stderr]).toEqual([0, expect.not.stringContaining('already loops')]);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -699,7 +714,7 @@ it('keeps the last settings when the instance env vanishes between syncs, then s
   w.save({ env, provider: 'anthropic' });
   const ready = `${w.instance.data}.ready`;
   writeReady(w);
-  const child = spawn(process.execPath, [cli, 'loop', '--instance', 'rotate', '--data', w.root, '--tracker', 'ready'], {
+  const child = spawn(process.execPath, [cli, 'loop', '--instance', 'rotate', '--data', w.root], {
     cwd: w.root,
     stdio: 'pipe',
     env: {
@@ -756,7 +771,6 @@ const makeInstances = async (names: string[]) => {
           graph,
           env,
           provider: 'anthropic',
-          tracker: 'ready',
         })
       );
       return { name, graph, ready: `${instance.data}.ready`, data: instance.data, checkout: instance.checkout };
@@ -806,7 +820,7 @@ it('serves every loop instance in one process and keeps going when one fails to 
     [true, true, false],
     [false, false, false],
   ]);
-  const flags = ['repo', 'dir', 'base', 'tracker'];
+  const flags = ['repo', 'dir', 'base'];
   const refused = flags.map(flag =>
     spawnSync(
       process.execPath,
@@ -843,7 +857,6 @@ it('resolves each loop instance from its own files, whatever the shell sets', as
         graph,
         env,
         provider: 'anthropic',
-        tracker: 'ready',
       })
     );
   }
@@ -853,7 +866,8 @@ it('resolves each loop instance from its own files, whatever the shell sets', as
       'captured',
       'Effect.all({ settings, harness: readHarnessSettings })',
       `const { settings: s, harness } = value;
-  writeFileSync(\`\${host.data}.captured\`, JSON.stringify({ studio: s.studio, app: s.pluginEnv.AGENTGRAPH_APP_ID, provider: harness.provider }))`
+  writeFileSync(\`\${host.data}.captured\`, JSON.stringify({ studio: s.studio, app: s.pluginEnv.AGENTGRAPH_APP_ID, provider: harness.provider }))`,
+      ['AGENTGRAPH_APP_ID']
     ),
   });
   const result = spawnSync(

@@ -136,7 +136,7 @@ it('ignores instance settings from the shell when it serves several instances, a
     );
   }
   vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['left', 'right'] }));
-  vi.stubEnv('AGENTGRAPH_TRACKER', 'github');
+  vi.stubEnv('AGENTGRAPH_TRACKER_DIR', join(dir, 'elsewhere'));
   const warned = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     const served = await makeServedGraphs().read();
@@ -144,7 +144,7 @@ it('ignores instance settings from the shell when it serves several instances, a
       { name: 'left', local: true, problems: [] },
       { name: 'right', local: true, problems: [] },
     ]);
-    expect(warned).toHaveBeenCalledWith(expect.stringContaining('ignoring AGENTGRAPH_TRACKER from the shell'));
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining('ignoring AGENTGRAPH_TRACKER_DIR from the shell'));
   } finally {
     warned.mockRestore();
     vi.unstubAllEnvs();

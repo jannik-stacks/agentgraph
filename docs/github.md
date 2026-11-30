@@ -45,4 +45,4 @@ agi loop --instance live --data ~/agentgraph-data
 agi show --instance live --data ~/agentgraph-data
 ```
 
-Set `tracker: github`, the repository and checkout in the [instance record](runs.md#instanceyaml). Supply the App and model credentials in its env file. `show` reports other repositories the installation can reach. [Hosting recipes](hosting.md). <!-- code: src/settings.ts#InstanceFile src/plugins/github.ts#readInstallationReach -->
+Set the repository and checkout in the [instance record](runs.md#instanceyaml). Supply the App and model credentials in its env file. `show` reports other repositories the installation can reach. [Hosting recipes](hosting.md). <!-- code: src/settings.ts#InstanceFile src/plugins/github.ts#readInstallationReach -->

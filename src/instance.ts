@@ -59,23 +59,20 @@ const readBranch = async (repo: string) => {
   return remote.replace(/^origin\//, '') || 'main';
 };
 
-export const writeInstance = ({ dir, data: _data, tracker: _tracker, trackerName, ...record }: Instance) =>
-  writeFileAtomic(join(dir, 'instance.yaml'), stringify({ ...record, ...(trackerName && { tracker: trackerName }) }));
+export const writeInstance = ({ dir, data: _data, tracker: _tracker, ...record }: Instance) =>
+  writeFileAtomic(join(dir, 'instance.yaml'), stringify(record));
 
 export const readInstance = (root: string, name: string): Instance | undefined => {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) throw new Error('instance name must be one path component');
   const dir = join(resolve(root), name);
   const file = join(dir, 'instance.yaml');
   if (!existsSync(file)) return undefined;
-  const { tracker: trackerName, ...own } = Schema.decodeUnknownSync(InstanceFile, { onExcessProperty: 'error' })(
-    parse(readFileSync(file, 'utf8'))
-  );
+  const own = Schema.decodeUnknownSync(InstanceFile, { onExcessProperty: 'error' })(parse(readFileSync(file, 'utf8')));
   return {
     ...own,
     checkout: readRealPath(resolve(dir, own.checkout)),
     ...(own.graph !== undefined && { graph: resolve(dir, own.graph) }),
     ...(own.env !== undefined && { env: resolve(dir, own.env) }),
-    ...(trackerName && { trackerName }),
     dir,
     tracker: join(dir, 'tracker'),
     data: join(dir, 'data'),

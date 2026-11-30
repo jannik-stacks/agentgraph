@@ -10,7 +10,6 @@ import {
   comments,
   defaults,
   eyes,
-  folder,
   github,
   limits,
   local,
@@ -25,7 +24,6 @@ export default {
   providers: makeProviders(),
   plugins: [
     github(),
-    folder(),
     local(),
     box(),
     none(),

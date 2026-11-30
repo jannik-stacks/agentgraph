@@ -34,7 +34,7 @@ const serveBench = (out: string, sets: string[]) => {
   writeFileSync(join(graph, 'settings.yaml'), 'plugins: {}\n');
   writeFileSync(
     join(out, 'agentgraph.config.ts'),
-    `import config from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
+    `import config from ${JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/agentgraph.config.ts'))};
 export default { ...config, bench: { sets: ${JSON.stringify(sets)} } };
 `
   );

@@ -20,7 +20,7 @@ import { removeStaleCaches, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '..
 import { getMean, getRounded } from '../src/stats.ts';
 import { isRunDone } from '../src/workflow.ts';
 import type * as MainModule from '../src/main.ts';
-import { writeComment, writeIssueFile } from '../src/plugins/folder.ts';
+import { writeComment, writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import { addGraphArgs } from '../src/git.ts';
 import { Effect } from 'effect';
 import { appendJsonlRows, getRecordPath, readChecksSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
@@ -559,7 +559,9 @@ const engineArm = async (c: Case & Commands, arm: string, at: string, repo: stri
   await writeComment(dir, 'maintainer', issue, '/agent');
   const scope = await readInstanceEnv(undefined, {}, keys, {
     AGENTGRAPH_REPO: c.repo,
-    AGENTGRAPH_TRACKER: dir,
+    AGENTGRAPH_TRACKER_DIR: dir,
+    AGENTGRAPH_CONFIG:
+      process.env.AGENTGRAPH_CONFIG ?? join(agentgraphDir, 'examples/plugins/trackers/agentgraph.config.ts'),
     AGENTGRAPH_DIR: graph,
   });
   const setup = { ...scope, tracker: await makeTrackerSetup(scope.settings) };

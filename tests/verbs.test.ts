@@ -18,7 +18,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeCliCall, makeTell, reply, start } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { comment, fresh, readTrace, say, services, world } from './world.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import type { SessionSpec } from '../src/types.ts';

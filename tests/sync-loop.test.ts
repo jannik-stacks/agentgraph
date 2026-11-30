@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Layer, Redacted, Stream } from 'effect';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { issueDebounceMs, syncIssue } from '../src/run/sync.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
@@ -20,7 +20,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
 import { makeTestGraph, reply, start, wrote, readTestSetup, spySubjects, wrapRequest } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
 import {
@@ -447,6 +447,8 @@ describe('start with one issue', () => {
       AGENTGRAPH_PROXY_KEYS: 'implementor=k1,reviewer=k2',
       AGENTGRAPH_DIR: sandbox,
     };
+    vi.stubEnv('AGENTGRAPH_CONFIG', join(import.meta.dirname, '..', 'agentgraph.config.ts'));
+    onTestFinished(() => void vi.unstubAllEnvs());
     const seen: Settings[] = [];
     const fix: Proposal = { ...push, message: 'feat: add hello' };
     const turns = [

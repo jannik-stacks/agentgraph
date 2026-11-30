@@ -41,7 +41,7 @@ if (reserved)
     )
   );
 if (names.length && values.tracker)
-  quit(new Error('--tracker is for a studio of one --dir; set tracker in instance.yaml'));
+  quit(new Error('--tracker is for a studio of one --dir; an instance keeps its tracker in its own folder'));
 
 if (names.length) {
   const instances: StudioInstances = { root, names, ...(values.dir && { graph: resolve(values.dir) }) };

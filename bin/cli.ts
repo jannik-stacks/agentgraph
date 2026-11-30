@@ -24,7 +24,6 @@ const shared = {
   base: text(Flag.String('base')),
   dir: text(Flag.String('dir')),
   config: text(Flag.String('config').pipe(Flag.withDescription('<file>'))),
-  tracker: text(Flag.String('tracker').pipe(Flag.withDescription('<name>|<dir>'))),
   runner: text(Flag.String('runner').pipe(Flag.withDescription('<name>'))),
   logs: text(Flag.String('logs').pipe(Flag.withDescription('all|failed|off'))),
   'read-only': flag('read-only'),
@@ -37,9 +36,6 @@ const own = {
   workflow: text(Flag.String('workflow')),
   step: text(Flag.String('step')),
   issue: text(Flag.String('issue')),
-  line: text(Flag.String('line').pipe(Flag.withDescription('<path>:<line>'))),
-  as: text(Flag.String('as').pipe(Flag.withDescription('<branch>'))),
-  patch: text(Flag.String('patch').pipe(Flag.withDescription('<file>'))),
   from: text(Flag.String('from').pipe(Flag.withDescription('<commit>'))),
   meta: text(Flag.String('meta').pipe(Flag.withDescription('<json file>'))),
   once: flag('once'),
@@ -49,16 +45,9 @@ const own = {
   apply: flag('apply'),
   runs: flag('runs'),
   parked: flag('parked'),
-  label: many(Flag.String('label')),
-  'run-label': many(Flag.String('run-label').pipe(Flag.withDescription('<key>=<value>'))),
 };
 const table: [verb: string, args: string | undefined, flags: (keyof typeof own)[], what: string][] = [
-  [
-    'start',
-    'text',
-    ['workflow', 'issue', 'step', 'label', 'run-label'],
-    'files an issue and drives it until it waits or ends; with --issue n starts --workflow on issue n, asked the text',
-  ],
+  ['start', 'text', ['workflow', 'issue', 'step'], 'starts --workflow on --issue n, asked the text'],
   ['label', 'run|<store>/<run> key=value|key-', [], 'sets or removes labels on a run and prints them'],
   [
     'loop',
@@ -71,11 +60,6 @@ const table: [verb: string, args: string | undefined, flags: (keyof typeof own)[
   ['restart', 'n step', [], 'stops the run on issue n and starts its workflow again, at the step when given'],
   ['answer', 'n text', [], 'answers the run on issue n, or starts one when none is live'],
   ['show', 'n|graph', [], 'what needs you and every issue, one issue in full, or the graph'],
-  ['say', 'n text', ['line', 'label'], 'a comment to the agent on issue n, then drives it'],
-  ['review', 'n approve|changes text', [], "a review of issue n's pull request; changes drives it"],
-  ['merge', 'n', [], "merges issue n's pull request and closes the issue"],
-  ['export', 'n', ['as', 'patch'], "writes issue n's branch into your repo again"],
-  ['close', 'n', [], 'closes issue n'],
   ['check', 'check', ['runs', 'issue', 'workflow'], 'validates the graph, or runs checks again on ended runs'],
   ['resume', 'run', ['parked'], 'resumes runs parked by engine errors'],
   ['studio', undefined, [], 'starts the studio for this repo and prints its URL'],
@@ -123,13 +107,17 @@ const asPresence = (argv: string[]) => {
   return argv.map((arg, i) => (i < end && presence.has(arg) ? `${arg}=true` : arg));
 };
 
-export const readArgs = async (argv: string[], version: string) => {
+export const readArgs = async (
+  argv: string[],
+  version: string,
+  verbs: Record<string, { args?: string; flags?: readonly string[]; what: string }> = {}
+) => {
   const args = asPresence(argv);
   if (typeof args === 'string') {
     console.error(args);
     return 2;
   }
-  let parsed: { verb: string; values: Values; rest: string[] } | undefined;
+  let parsed: { verb: string; values: Values; rest: string[]; flags: Record<string, string[] | undefined> } | undefined;
   const agi = Command.make('agi').pipe(
     Command.withSharedFlags(shared),
     Command.withDescription('drives issues through an agent graph')
@@ -150,11 +138,28 @@ export const readArgs = async (argv: string[], version: string) => {
             verb: name,
             values: { ...top, ...values },
             rest: [...rest],
+            flags: {},
           };
         })
     ).pipe(Command.withDescription(what))
   );
-  const run = Command.runWith(agi.pipe(Command.withSubcommands(commands)), {
+  const taken = table.find(([name]) => Object.hasOwn(verbs, name));
+  if (taken) throw new Error(`a plugin verb ${taken[0]} shadows the agi verb`);
+  const added = Object.entries(verbs).map(([name, verb]) =>
+    Command.make(
+      name,
+      {
+        ...Object.fromEntries((verb.flags ?? []).map(flag => [flag, many(Flag.String(flag))])),
+        ...(verb.args && { rest: Argument.String(verb.args).pipe(Argument.variadic()) }),
+      },
+      input =>
+        Effect.map(agi, top => {
+          const { rest = [], ...flags } = input as { rest?: string[] } & Record<string, string[] | undefined>;
+          parsed = { verb: name, values: top as Values, rest: [...rest], flags };
+        })
+    ).pipe(Command.withDescription(verb.what))
+  );
+  const run = Command.runWith(agi.pipe(Command.withSubcommands([...commands, ...added])), {
     version,
   });
   return Effect.runPromise(run(args.length ? args : ['--help']).pipe(Effect.provide(cli))).then(

@@ -12,7 +12,7 @@ import {
   writeSubject,
 } from '../src/subjects.ts';
 import { mergePull as mergeEnginePull, PullExport, PullReview, runPullRequest } from '../src/plugins/pulls.ts';
-import { writeComment, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
+import { writeComment, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
 import { type Instruction } from '../src/run/instruction.ts';
@@ -72,7 +72,7 @@ export const writeLabels = (dir: string, as: string, n: number, add: string[]) =
 export const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-  delete process.env.AGENTGRAPH_TRACKER;
+  delete process.env.AGENTGRAPH_TRACKER_DIR;
   delete process.env.AGENTGRAPH_PROXY_KEYS;
   delete process.env.AGENTGRAPH_TRUST;
 });
@@ -143,7 +143,7 @@ export const makeTrackerWorld = () => {
     }
     throw new Error(`no tracker verb ${verb}`);
   };
-  Object.assign(process.env, { AGENTGRAPH_TRACKER: dir, AGENTGRAPH_PROXY_KEYS: 'implementor=k1,reviewer=k2' });
+  Object.assign(process.env, { AGENTGRAPH_TRACKER_DIR: dir, AGENTGRAPH_PROXY_KEYS: 'implementor=k1,reviewer=k2' });
   const seen: Settings[] = [];
   const run = async (
     turns: SessionEvent[][],
@@ -155,7 +155,7 @@ export const makeTrackerWorld = () => {
     let left = failures;
     const services = (s: Settings) => {
       seen.push(s);
-      const trackerDir = s.tracker as string;
+      const { trackerDir } = s;
       return Layer.mergeAll(
         makeFolderLayer(trackerDir),
         fileStore(s.data),

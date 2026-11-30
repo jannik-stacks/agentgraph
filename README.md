@@ -11,15 +11,11 @@ Inside your repository, install and copy the starter:
 ```sh
 npm install -g @jannik-stacks/agi
 cp -R "$(npm root -g)/@jannik-stacks/agi/examples/starter" .agentgraph
-agi start "Fix padStart for len 0"
-agi show 1
-git diff main...agentgraph/1
-agi review 1 changes "also test negative len"
-agi merge 1
-git merge --ff-only agentgraph/1
+agi check --dir .agentgraph
+AGENTGRAPH_APP_ENV=~/.config/agentgraph/<slug>/app.env AGENTGRAPH_REPO=<owner>/<repo> agi loop
 ```
 
-The starter implements, tests and reviews the change, then waits for you to merge it.
+Open an issue on GitHub and add the `agent:ready` label. The starter implements, tests and reviews the change, opens a pull request, then waits for you to merge it. [GitHub tracker](docs/github.md) creates the App and its `app.env`.
 
 Before starting, read and edit the copied graph for your repository. See [First run](docs/local.md#first-run).
 

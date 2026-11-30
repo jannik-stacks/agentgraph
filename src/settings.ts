@@ -8,7 +8,6 @@ export const InstanceFile = Schema.Struct({
   graph: Schema.optionalKey(Schema.String),
   base: Schema.String,
   owner: Schema.String,
-  tracker: Schema.optionalKey(Schema.String),
   runner: Schema.optionalKey(Schema.String),
   trust: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   env: Schema.optionalKey(Schema.String),
@@ -20,9 +19,4 @@ export const InstanceFile = Schema.Struct({
   limits: Schema.optionalKey(Schema.Struct({ parallel: PositiveInt })),
 });
 
-export type Instance = Omit<typeof InstanceFile.Type, 'tracker'> & {
-  dir: string;
-  tracker: string;
-  trackerName?: string;
-  data: string;
-};
+export type Instance = typeof InstanceFile.Type & { dir: string; tracker: string; data: string };

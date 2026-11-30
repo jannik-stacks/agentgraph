@@ -119,22 +119,14 @@ it('treats an empty AGENTGRAPH_PROVIDER as unset so the record provider wins', a
   }
 });
 
-const readTracker = async (instance: object, flags = {}) =>
-  (await readInstanceEnv({ data: '/unused', ...instance }, {}, {}, flags)).env.AGENTGRAPH_TRACKER;
+const readTracker = async (instance: object) =>
+  (await readInstanceEnv({ data: '/unused', ...instance })).settings.tracker;
 
-it('lets an instance tracker beat the tracker env and the App env, below the --tracker flag', async () => {
-  for (const name of ['AGENTGRAPH_TRACKER', 'AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_KEY_FILE'])
-    vi.stubEnv(name, '');
-  vi.stubEnv('AGENTGRAPH_APP_ID', '42');
-  try {
-    expect(await readTracker({})).toBe('github');
-    expect(await readTracker({ trackerName: 'folder' })).toBe('folder');
-    vi.stubEnv('AGENTGRAPH_TRACKER', 'github');
-    expect(await readTracker({ trackerName: 'folder' })).toBe('folder');
-    expect(await readTracker({ trackerName: 'folder' }, { AGENTGRAPH_TRACKER: 'github' })).toBe('github');
-  } finally {
-    vi.unstubAllEnvs();
-  }
+it('picks the tracker from the plugin list in the instance env, over the shell', async () => {
+  const { root } = seeded('instance-tracker', { 'file.txt': 'content' });
+  const env = join(root, 'github.env');
+  writeFileSync(env, `AGENTGRAPH_CONFIG=${join(import.meta.dirname, '..', 'agentgraph.config.ts')}\n`);
+  expect([await readTracker({}), await readTracker({ env })]).toEqual(['folder', 'github']);
 });
 
 it('picks the runner from --runner, then the instance env file, then instance.yaml, then the shell, then local', async () => {

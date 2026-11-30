@@ -3,9 +3,16 @@ import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { makeEnvProvider } from '../src/harnesses.ts';
-import { makeProductionLayers, makeTrackerSetup, pickTracker, readHostSettings, settings } from '../src/services.ts';
+import {
+  makeProductionLayers,
+  makeTrackerSetup,
+  pickTracker,
+  readConfiguredPlugins,
+  readHostSettings,
+  settings,
+} from '../src/services.ts';
 import { findSubjects, Subjects } from '../src/subjects.ts';
-import { makeFolderLayer, writeIssueFile } from '../src/plugins/folder.ts';
+import { makeFolderLayer, writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import type { Subject } from '../src/event.ts';
 import { fileStore } from '../src/store.ts';
 import { readIssueWithPull } from '../src/run/events.ts';
@@ -20,7 +27,6 @@ const read = (name: string) =>
         ConfigProvider.fromEnv({
           env: Object.fromEntries([
             ['AGENTGRAPH_REPO', 'owner/repository'],
-            ['AGENTGRAPH_TRACKER', '/tracker'],
             ['AGENTGRAPH_SESSION_ENV', name],
             [name, 'private-value'],
           ]),
@@ -47,90 +53,73 @@ it.each(['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'AGENTGRAPH_CHATGPT_AUT
   }
 );
 
-const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
+const tracker = JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/folder.ts'));
 const writeConfig = (plugins: string, head = '') => {
   const file = join(tmp('config'), 'agentgraph.config.ts');
   writeFileSync(
     file,
-    `import config from ${JSON.stringify(join(import.meta.dirname, '..', 'agentgraph.config.ts'))};
+    `import config from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
+import { github } from ${JSON.stringify(join(import.meta.dirname, '../src/plugins/github.ts'))};
 import { folder } from ${tracker};
 ${head}
-export default { ...config, plugins: [...config.plugins, ${plugins}] };
+export default { ...config, plugins: [...config.plugins.filter(p => p.name !== 'github'), ${plugins}] };
 `
   );
   return file;
 };
 
-it('picks a tracker plugin by name, else a tracker folder at the path, and fails on neither', async () => {
-  const [mine, other] = [tmp('mine'), tmp('other')];
+it('reads issues through the one listed tracker, in the folder it is given', async () => {
+  const mine = tmp('mine');
   await writeIssueFile(mine, { title: 'from mine', author: 'alice', labels: [] }, '');
-  await writeIssueFile(other, { title: 'from the folder', author: 'alice', labels: [] }, '');
-  const config = writeConfig("{ ...folder(), name: 'mine' }");
-  const titles = async (vars: Record<string, string>) => {
-    const s = await Effect.runPromise(
-      settings.pipe(
-        Effect.provideService(
-          ConfigProvider.ConfigProvider,
-          ConfigProvider.fromEnv({
-            env: {
-              AGENTGRAPH_REPO: 'o/r',
-              AGENTGRAPH_TRUST: 'alice',
-              AGENTGRAPH_CONFIG: config,
-              AGENTGRAPH_RUNNER: 'box',
-              AGENTGRAPH_SANDBOX_URL: 'http://unused',
-              ...vars,
-            },
-          })
-        )
+  const s = await Effect.runPromise(
+    settings.pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromEnv({
+          env: {
+            AGENTGRAPH_REPO: 'o/r',
+            AGENTGRAPH_TRUST: 'alice',
+            AGENTGRAPH_CONFIG: writeConfig("{ ...folder(), name: 'mine' }"),
+            AGENTGRAPH_RUNNER: 'box',
+            AGENTGRAPH_SANDBOX_URL: 'http://unused',
+            AGENTGRAPH_TRACKER_DIR: mine,
+          },
+        })
       )
-    );
-    const issues = findSubjects();
-    return Effect.runPromise(Effect.provide(issues, makeProductionLayers()(s))).then(all => all.map(i => i.title));
-  };
-  expect(await titles({ AGENTGRAPH_TRACKER: 'mine', AGENTGRAPH_TRACKER_DIR: mine })).toEqual(['from mine']);
-  expect(await titles({ AGENTGRAPH_TRACKER: other })).toEqual(['from the folder']);
-  await expect(titles({ AGENTGRAPH_TRACKER: 'nope' })).rejects.toThrow(
-    /no tracker plugin nope .*trackers: github, folder, mine/
+    )
   );
+  const issues = await Effect.runPromise(Effect.provide(findSubjects(), makeProductionLayers()(s)));
+  expect([s.tracker, issues.map(i => i.title)]).toEqual(['mine', ['from mine']]);
 });
 
-it('confines tracker plugins to their folder and permits an explicit tracker path', async () => {
-  const [folderDir, other] = [tmp('instance'), tmp('other')];
+const pick = async (plugins: string, env: Record<string, string> = {}) =>
+  pickTracker(await readConfiguredPlugins(writeConfig(plugins)), env);
+
+it('picks the one listed tracker, else the one whose env is set, and says why it cannot pick', async () => {
+  expect(await pick('folder()')).toEqual({ plugin: 'folder' });
+  expect(await pick('folder(), github()', { AGENTGRAPH_APP_ID: '1' })).toEqual({ plugin: 'github' });
+  expect(await pick('folder(), github()')).toEqual({
+    problem: 'the plugin list has the trackers folder and github; list one, or set the env of one',
+  });
+  expect(await pick('')).toEqual({ problem: 'the plugin list has no tracker' });
+});
+
+it('confines tracker plugins to their folder', async () => {
+  const folderDir = tmp('instance');
   const before = writeConfig("{ ...folder(), name: 'mine' }");
   const after = writeConfig(
     `{ name: 'mine', handles: Object.fromEntries(Object.entries(folder().handles).map(([request, h]) => [request, { ...h,
       hook: (payload, host) => h.hook(payload, { ...host, tracker: { ...host.tracker, dir: host.tracker.dir + '/issues' } }) }])) }`
   );
-  const setup = (config: string, name: string) =>
-    makeTrackerSetup({
-      repo: 'o/r',
-      studio: '',
-      data: tmp('data'),
-      pluginEnv: {},
-      config,
-      tracker: name,
-      trackerDir: folderDir,
-    }).then(
+  const setup = (config: string) =>
+    makeTrackerSetup({ repo: 'o/r', studio: '', data: tmp('data'), pluginEnv: {}, config, trackerDir: folderDir }).then(
       s => s.origin,
       (e: Error) => e.message
     );
-  expect(await Promise.all([setup(before, 'mine'), setup(after, 'mine'), setup(before, other)])).toEqual([
+  expect(await Promise.all([setup(before), setup(after)])).toEqual([
     join(folderDir, 'origin.git'),
-    `tracker mine keeps its issues outside ${folderDir}; an instance tracker wraps the folder it is given`,
-    join(other, 'origin.git'),
+    `tracker mine keeps its issues outside ${folderDir}; it wraps the folder it is given`,
   ]);
-});
-
-it('says why a tracker selection cannot work, reading only', async () => {
-  const config = writeConfig("{ ...folder(), name: 'mine' }");
-  const problem = async (name: string) => {
-    const picked = await pickTracker(name, config);
-    return 'problem' in picked ? picked.problem : undefined;
-  };
-  expect(await problem('mine')).toBeUndefined();
-  expect(await problem('github')).toBeUndefined();
-  expect(await problem('')).toMatch(/^name a tracker/);
-  expect(await problem('__nope__')).toMatch(/^no tracker plugin __nope__ and no folder .*__nope__; trackers: /);
 });
 
 const readWith = (env: Record<string, string>) =>
@@ -150,11 +139,7 @@ it.each([
   ['unset settings take their defaults', {}, { trust: undefined, cache: 'agentgraph-cache', checkLogs: 'all' }],
   ['numbers are trimmed', { AGENTGRAPH_EVERY: ' 3 ', AGENTGRAPH_COMPRESS_DAYS: ' 7' }, { every: 3, compress: 7 }],
   ['an empty compress setting is 0, never', { AGENTGRAPH_COMPRESS_DAYS: '' }, { compress: 0 }],
-  ['an empty tracker and no App env read as no tracker name', { AGENTGRAPH_TRACKER: '' }, { tracker: '' }],
-  ['an unset tracker and no App env read as no tracker name', {}, { tracker: '' }],
-  ['a named tracker wins', { AGENTGRAPH_TRACKER: 'mine' }, { tracker: 'mine' }],
-  ['the App env selects github', { AGENTGRAPH_APP_ID: '1' }, { tracker: 'github' }],
-  ['a tracker path wins over the App env', { AGENTGRAPH_APP_ID: '1', AGENTGRAPH_TRACKER: '/t' }, { tracker: '/t' }],
+  ['the default plugin list picks github', {}, { tracker: 'github' }],
 ])('%s', async (_name, env, expected) => {
   expect(Result.getOrThrow(await readWith(env))).toMatchObject(expected);
 });
@@ -184,22 +169,21 @@ it('gives a tracker plugin only the env it declares and refuses a name listed tw
 const read = folder().handles['tracker.read'];
 const spy = (name, variable) => ({ name, env: [variable], handles: { ...folder().handles, 'tracker.read': { ...read,
   hook: (payload, host) => (writeFileSync(${JSON.stringify(seen)}, JSON.stringify(Object.keys(host.env))), read.hook(payload, host)) } } });`;
-  const setup = (config: string, name: string) =>
+  const setup = (config: string) =>
     makeTrackerSetup({
       repo: 'o/r',
       studio: '',
       data: tmp('data'),
       pluginEnv: { AGENTGRAPH_APP_ID: '42', AGENTGRAPH_MINE_KEY: 'k' },
       config,
-      tracker: name,
       trackerDir: tmp('instance'),
     }).then(
       () => JSON.parse(readFileSync(seen, 'utf8')),
       (e: Error) => e.message
     );
-  expect(await setup(writeConfig("spy('mine', 'AGENTGRAPH_MINE_KEY')", head), 'mine')).toEqual(['AGENTGRAPH_MINE_KEY']);
-  expect(await setup(writeConfig("spy('github', 'AGENTGRAPH_APP_ID')", head), 'github')).toMatch(
-    'plugin github is listed twice'
+  expect(await setup(writeConfig("spy('mine', 'AGENTGRAPH_MINE_KEY')", head))).toEqual(['AGENTGRAPH_MINE_KEY']);
+  expect(await setup(writeConfig("spy('folder', 'AGENTGRAPH_MINE_KEY'), folder()", head))).toMatch(
+    'plugin folder is listed twice'
   );
 });
 

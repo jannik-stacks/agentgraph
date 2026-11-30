@@ -82,7 +82,7 @@ Host values such as `github({ listen: { port: 5188 } })` are config arguments. T
 
 For example, `plugins: { board: { project: acme/3, fields: { Status: { working: In progress, done: Done } } } }` sets two field values. An unmapped status clears the field. GitHub needs project write access. <!-- code: src/plugins/eyes.ts#eyes src/plugins/board.ts#Settings src/plugins/github.ts#readProjectToken -->
 
-Hooks run one at a time with a 30-second timeout per call. On delivery, status, end or admission, returned `meta` replaces the plugin's entry for that run. Read it with `meta.read()`. For data that follows an issue across runs, declare `data: { schema, reads }`. A hook can write its own entry and read entries whose owners it lists. The folder tracker stores entries in `data.json`. GitHub stores them in a hidden section of the issue body. Both expose their labels. <!-- code: src/run/events.ts#runHooks src/run/events.ts#callHook src/run/item.ts#makeItemData src/plugins/folder.ts#readItemData src/plugins/github.ts#readBodyData -->
+Hooks run one at a time with a 30-second timeout per call. On delivery, status, end or admission, returned `meta` replaces the plugin's entry for that run. Read it with `meta.read()`. For data that follows an issue across runs, declare `data: { schema, reads }`. A hook can write its own entry and read entries whose owners it lists. The folder tracker stores entries in `data.json`. GitHub stores them in a hidden section of the issue body. Both expose their labels. <!-- code: src/run/events.ts#runHooks src/run/events.ts#callHook src/run/item.ts#makeItemData examples/plugins/trackers/folder.ts#readItemData src/plugins/github.ts#readBodyData -->
 
 A failed delivery, status or end hook logs a warning. A failed session hook requests a wait. The lowest returned `minutes` and last returned `call` win. The call takes a nonempty `input.why`. A wait names the plugin and reason. A stop ends the run. A cancel asks how to continue. <!-- code: src/requests.ts#SessionResult src/run/events.ts#runSessionHooks src/verbs.ts#verbTable -->
 
@@ -117,11 +117,40 @@ A loop starts each non-tracker watch and the selected tracker's watch, once per 
 
 `deliver({ instance, events, sweep })` returns `{ added, dropped }` or `{ why }`. The inbox deduplicates events, drops malformed or future-dated entries (over five minutes ahead), and rejects entries with a source or a call. A sweep requests a tracker scan. <!-- code: src/run/watch.ts#makeWatchHost src/run/inbox.ts#appendInboxEvents -->
 
-`pollEvery(context, read)` in `@jannik-stacks/agi/trackers` polls each instance at its interval, with a five-minute cursor overlap and up to 500 events per delivery. A poke allows another read one minute after the last one. GitHub uses this helper. The folder tracker requests a sweep when its files change. <!-- code: src/plugins/poll.ts#pollEvery src/plugins/github.ts#github src/plugins/folder.ts#folder -->
+`pollEvery(context, read)` in `@jannik-stacks/agi/trackers` polls each instance at its interval, with a five-minute cursor overlap and up to 500 events per delivery. A poke allows another read one minute after the last one. GitHub uses this helper. The folder tracker requests a sweep when its files change. <!-- code: src/plugins/poll.ts#pollEvery src/plugins/github.ts#github examples/plugins/trackers/folder.ts#folder -->
 
 ## Trackers
 
-A tracker plugin is a plugin that handles `subject.read`. It answers `tracker.read` with the git `origin`, an optional local `mirror`, `links: true` when bot posts may link to the Studio, and `local: true` when local verbs such as `agi start` and `agi say` may write as the instance owner. It may answer `checkout.token` with a token for fetching the origin. It also handles the `subjects.find`, `subjects.events` and `checkout.base` requests and the write requests `subject.write`, `subject.findWrite`, `subject.setStatus`, `subject.setHeader`, `subject.close`, `subject.readData` and `subject.writeData`, which `makeSubjectHandlers` builds. The engine passes the selected tracker, its folder, trust list and writer as `host.tracker`. A write that changes the checkout gets a lease the engine holds for the length of the write, and the handler reads it with `readLease(checkout, host)` through the host the engine passed. A container plugin runs in another process, so its host holds no checkout and that read fails. A folder tracker also handles `pull.read`, `pull.review`, `pull.merge` and `pull.export`. The engine passes the branch the issue's latest run worked on as `branch` and closes the issue behind a merged branch with a second `subject.close`. A custom tracker can wrap the shipped handlers and preserve its origin. [Folder tracker example](../examples/plugins/trackers/my-folder.ts). <!-- code: src/subjects.ts#ReadTracker src/subjects.ts#ReadCheckoutToken src/subjects.ts#WriteSubject src/plugins/pulls.ts#PullMerge src/subjects.ts#SubjectClose src/subjects.ts#readLease src/services.ts#makeTrackerSetup src/plugins/subjects.ts#makeSubjectHandlers -->
+A tracker plugin is a plugin that handles `subject.read`. It answers `tracker.read` with the git `origin`, an optional local `mirror`, `links: true` when bot posts may link to the Studio, and `local: true` when CLI verbs may write as the instance owner. It may answer `checkout.token` with a token for fetching the origin. It also handles the `subjects.find`, `subjects.events` and `checkout.base` requests and the write requests `subject.write`, `subject.findWrite`, `subject.setStatus`, `subject.setHeader`, `subject.close`, `subject.readData` and `subject.writeData`, which `makeSubjectHandlers` builds. The engine passes the selected tracker, its folder, trust list and writer as `host.tracker`. A write that changes the checkout gets a lease the engine holds for the length of the write, and the handler reads it with `readLease(checkout, host)` through the host the engine passed. A container plugin runs in another process, so its host holds no checkout and that read fails. The folder tracker also handles `pull.read`, `pull.review`, `pull.merge` and `pull.export`. The engine passes the branch the issue's latest run worked on as `branch` and closes the issue behind a merged branch with a second `subject.close`. A custom tracker can wrap the shipped handlers and preserve its origin, as [my-folder](../examples/plugins/trackers/my-folder.ts) does. <!-- code: src/subjects.ts#ReadTracker src/subjects.ts#ReadCheckoutToken src/subjects.ts#WriteSubject src/plugins/pulls.ts#PullMerge src/subjects.ts#SubjectClose src/subjects.ts#readLease src/services.ts#makeTrackerSetup src/plugins/subjects.ts#makeSubjectHandlers -->
+
+The engine uses the one tracker plugin in the list. With several, it uses the one whose declared `env` is set. GitHub is the default list's tracker. <!-- code: src/services.ts#pickTracker agentgraph.config.ts -->
+
+## The folder tracker
+
+```sh
+export AGENTGRAPH_CONFIG=examples/plugins/trackers/agentgraph.config.ts
+agi open "Handle an empty string in padStart"
+agi review 1 changes "also cover length zero"
+agi merge 1
+git merge agentgraph/1
+```
+
+The [folder tracker](../examples/plugins/trackers/folder.ts) is a worked example of a tracker plugin, and the test double for the engine. [Its config](../examples/plugins/trackers/agentgraph.config.ts) lists it in place of GitHub. It keeps each instance's issues under `tracker/` in the instance folder. `AGENTGRAPH_TRACKER_DIR` points it at another folder. `@jannik-stacks/agi/trackers` exports it as `folder`. <!-- code: examples/plugins/trackers/folder.ts#folder examples/plugins/trackers/agentgraph.config.ts src/main.ts#readInstanceEnv src/trackers.ts -->
+
+It stores `issue.md` in numbered folders. It keeps the timeline in `events.jsonl`, reactions in `reactions`, plugin item data in `data.json`, and branches in `origin.git`. Pull requests add `pull.json` and `diff.patch`. Graph `status` settings control the parent folder. Frontmatter records the issue state. To open an issue, write `issue.md` under an unused number or use `agi open`. The tracker compares manual label edits with `labels.json` and attributes changes to the issue author. Trusted labels can start workflows. The engine's own issues and label edits cannot supply a trusted trigger label. <!-- code: examples/plugins/trackers/folder.ts#folder examples/plugins/trackers/folder.ts#writeIssueFile src/workflow.ts#findTrustedLabel -->
+
+A plugin adds CLI verbs with `cli`, a map from verb to `{ args, flags, what, run }`. `run` gets the parsed arguments and flags, and a host that can sync the instance, prepare its graph, drive an issue and report on it. A verb that shadows an engine verb is a load error. The folder tracker's [verbs](../examples/plugins/trackers/folder-cli.ts) refuse to run on a tracker that is not local. <!-- code: src/plugin.ts#CliVerb src/plugin.ts#CliHost src/plugin.ts#readPlugins bin/cli.ts#readArgs examples/plugins/trackers/folder-cli.ts#verbs -->
+
+| Verb | Action |
+| --- | --- |
+| `open "<text>"` | Open an issue with the first line as its title, then drive it until it waits or ends. `--workflow`, `--label` and `--run-label` pick the workflow, add issue labels and set run labels. |
+| `say <n> "<text>"` | Post a comment and drive the issue. `--line <path>:<line>` comments on a pull request line. `--label` adds issue labels. |
+| `review <n> approve`, `review <n> changes "<why>"` | Approve the pull request, or request changes with pending line comments and drive the issue. |
+| `merge <n>` | Fast-forward the instance base and close the issue associated with the branch. Merge the exported branch into your own checkout separately. |
+| `export <n>` | Export the branch again. `--as <agentgraph/branch>` exports to another branch. `--patch <file>` writes to a new file. |
+| `close <n>` | Close the issue and its open pull request without merging. |
+
+The tracker exports the pull request branch into your repository and leaves the working tree and index alone. It skips automatic export if you moved, deleted or checked out the branch. Use `--read-only` to save an instance that writes no repository refs, and `export --patch` to retrieve a change. <!-- code: examples/plugins/trackers/folder.ts#writePullToRepo src/instance.ts#ensureInstance src/plugins/pulls.ts#mergePull -->
 
 ## Runners
 
