@@ -74,7 +74,7 @@ export const issueDebounceMs = 30_000;
 const logged = (r: Run) => (e: StoreError) => Effect.as(Effect.logError(`run ${r.id}`, e), r);
 
 const findLastMove = (trace: readonly Trace[]) =>
-  trace.findLast(t => ('call' in t ? t.call.source.origin === 'run' : !('event' in t) && !('inputs' in t)))?.at;
+  trace.findLast(t => !('call' in t) && !('event' in t) && !('inputs' in t))?.at;
 
 const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
 

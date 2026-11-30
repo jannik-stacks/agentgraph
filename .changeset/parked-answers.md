@@ -1,0 +1,5 @@
+---
+'@jannik-stacks/agi': patch
+---
+
+A reply or a router's tell to a run parked by an engine error now wakes it, and the reply text becomes its retry feedback.

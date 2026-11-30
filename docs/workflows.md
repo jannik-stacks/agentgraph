@@ -85,7 +85,7 @@ A human can start any workflow on an open, in-scope issue without a live run. Re
 
 ### Routing
 
-The first `issue_comment` workflow with a step granted `tell` acts as a router. With a router, ordinary comments go directly to comment workflows. The router can forward a verb and input to another live run. It can also take unmarked feedback that a work run would answer. A tell with no recipient fails the try. [Tell fields](proposals.md#kinds) <!-- code: src/run/events.ts#findRouter src/run/events.ts#isDeliveredTo src/run/start.ts#pickCallRun src/run/sync.ts#startTriggeredRuns -->
+The first `issue_comment` workflow with a step granted `tell` acts as a router. With a router, ordinary comments go directly to comment workflows. The router can forward a verb and input to another live run. It can also take unmarked feedback that a work run would answer. A run parked by an engine error hears replies directly, and the reply text becomes its retry feedback. A tell with no recipient fails the try. [Tell fields](proposals.md#kinds) <!-- code: src/run/events.ts#findRouter src/run/events.ts#isDeliveredTo src/run/start.ts#pickCallRun src/run/sync.ts#startTriggeredRuns src/run/events.ts#pickEventOutcome -->
 
 ## Tries and waits
 
