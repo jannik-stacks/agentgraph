@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect, Schema } from 'effect';
@@ -11,6 +11,7 @@ import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { schedule } from '../src/plugins/index.ts';
 import { makeReadHandlers } from '../src/plugins/subjects.ts';
 import { Look } from './fixtures/remote/finder.ts';
+import { First } from './fixtures/remote/relay.ts';
 import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
 import echo from './fixtures/remote/echo.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
@@ -155,6 +156,18 @@ describe('a plugin listed with container', () => {
     };
     expect(await watchOnce('lister')).toBe('main');
     expect(await watchOnce('sneak')).toMatch(/^refused: .*instances\.read/);
+  });
+
+  it('gives a served plugin a streaming need it can read and cancel across the wire', async () => {
+    rmSync(join(data, 'plugins', 'wire', 'stopped'), { force: true });
+    const registry = await readPlugins(
+      [],
+      { './wire.ts': { greeting: 'hi', container: true }, './relay.ts': { container: true } },
+      { dir, launch: makeProcessArgs }
+    );
+    const host = registry.openRequests('engine', { data, env: {} });
+    expect(await host.need('relay.first', { from: 5 }, First)).toEqual([5]);
+    expect(await readMarker(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
   });
 
   it('runs a shipped plugin by its bare name', async () => {

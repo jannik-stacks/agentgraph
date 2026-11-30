@@ -140,16 +140,27 @@ const makeWireHandler = (requests: Record.ReadonlyRecord<string, { stream?: true
     ({ stream, run }) =>
       (payload: unknown, { headers }: { headers: Record<string, string> }) => {
         if (!stream) return Effect.flatten(Effect.promise(signal => settle(run(payload, headers, signal))));
-        return Stream.suspend(() => {
-          const controller = new AbortController();
-          const items = (async function* () {
-            yield* (await run(payload, headers, controller.signal)) as AsyncIterable<unknown>;
-          })();
-          return Stream.fromAsyncIterable(items, error => error).pipe(
-            Stream.catch(error => (error instanceof RequestFailure ? Stream.fail(error.failure) : Stream.die(error))),
-            Stream.ensuring(Effect.sync(() => controller.abort()))
-          );
-        });
+        return Stream.unwrap(
+          Effect.gen(function* () {
+            const controller = new AbortController();
+            yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()));
+            const items = yield* Effect.tryPromise({
+              try: async () => (await run(payload, headers, controller.signal)) as AsyncIterable<unknown>,
+              catch: error => error,
+            });
+            const iterator = items[Symbol.asyncIterator]();
+            const cancel = async () => {
+              controller.abort();
+              return (await iterator.return?.()) ?? { done: true as const, value: undefined };
+            };
+            return Stream.fromAsyncIterable(
+              { [Symbol.asyncIterator]: () => ({ next: () => iterator.next(), return: cancel }) },
+              error => error
+            );
+          })
+        ).pipe(
+          Stream.catch(error => (error instanceof RequestFailure ? Stream.fail(error.failure) : Stream.die(error)))
+        );
       }
   );
   return HttpRouter.toWebHandler(
