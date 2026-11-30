@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { cp, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Context, Deferred, Effect, Exit, Stream, Option, Result } from 'effect';
-import { Tracker } from '../tracker.ts';
+import type { Tracker } from '../tracker.ts';
+import { Subjects } from '../reads.ts';
 import { Store } from '../store.ts';
 import { Session } from '../session.ts';
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
@@ -28,7 +29,7 @@ import {
   type SandboxError,
 } from '../types.ts';
 
-export type Services = Tracker | Store | Session | Sandbox;
+export type Services = Tracker | Subjects | Store | Session | Sandbox;
 
 export const makeAgentSessionSpec = (
   graph: Graph,
@@ -234,7 +235,7 @@ const openSession = <A, R>(
       ...(item !== undefined && { item }),
       ...(aside && { aside }),
     });
-    const tracker = yield* Effect.serviceOption(Tracker);
+    const subjects = yield* Effect.serviceOption(Subjects);
     const box = yield* Effect.serviceOption(Sandbox);
     const custom = spec.tools.filter(name => Object.hasOwn(graph.registry.tools, name));
     const host = custom.length ? yield* Effect.orDie(readPluginHost(graph.registry.env)) : undefined;
@@ -243,7 +244,7 @@ const openSession = <A, R>(
       ? yield* Effect.acquireRelease(
           Effect.tryPromise({
             try: async () => {
-              if (Option.isNone(tracker)) throw new Error('custom tools need a tracker');
+              if (Option.isNone(subjects)) throw new Error('custom tools need a tracker');
               const tools = Object.fromEntries(custom.map(name => [name, graph.registry.tools[name]!]));
               const route =
                 Option.isSome(box) && box.value.tools ? await Effect.runPromise(box.value.tools(spec.dir)) : undefined;
@@ -251,7 +252,9 @@ const openSession = <A, R>(
                 tools,
                 {
                   repo: graph.repo,
-                  tracker: { searchIssues: (...args) => Effect.runPromise(tracker.value.searchIssues(...args)) },
+                  need: plugin =>
+                    graph.registry.openRequests(plugin, { ...host!, repo: graph.repo, tracker: subjects.value.tracker })
+                      .need,
                   host: host!,
                   key: plugin => readKey(graph.keys, plugin, { workflow, step }),
                 },

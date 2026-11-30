@@ -7,14 +7,20 @@ import { makeInstanceHost, runLocalActions } from '../src/engine.ts';
 
 import { harnesses, loadShippedGraph } from './fixtures.ts';
 import { writeTriggeringIssue } from '../src/main.ts';
-import { pickTracker } from '../src/services.ts';
+import { makeTrackerSetup } from '../src/services.ts';
 import type { Instance } from '../src/settings.ts';
-import { Tracker } from '../src/tracker.ts';
+import { findSubjects } from '../src/reads.ts';
 
 it('starts, says and closes on a third tracker plugin that core does not know', async () => {
-  const picked = await pickTracker('memo', join(import.meta.dirname, 'fixtures/memo-tracker/agentgraph.config.ts'));
-  if ('problem' in picked) throw new Error(picked.problem);
-  const setup = picked.tracker({ repo: 'o/r', studio: '', data: '/unused', env: {} });
+  const setup = await makeTrackerSetup({
+    tracker: 'memo',
+    config: join(import.meta.dirname, 'fixtures/memo-tracker/agentgraph.config.ts'),
+    repo: 'o/r',
+    studio: '',
+    data: '/unused',
+    pluginEnv: {},
+    trackerDir: '',
+  });
   const writer = setup.writeAs!('morgan');
   const graph = await Effect.runPromise(
     loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)
@@ -29,12 +35,7 @@ it('starts, says and closes on a third tracker plugin that core does not know', 
   const closed = await Effect.runPromise(
     runLocalActions(host, client => Effect.andThen(client.say({ issue, text: 'go on' }), client.close({ issue })))
   );
-  const [note] = await Effect.runPromise(
-    Effect.provide(
-      Tracker.use(t => t.issues()),
-      writer
-    )
-  );
+  const [note] = await Effect.runPromise(Effect.provide(findSubjects(), writer));
   expect([issue, closed, note]).toEqual([1, [1], expect.objectContaining({ author: 'morgan', state: 'closed' })]);
   expect((globalThis as { memoNotes?: { comments: string[] }[] }).memoNotes?.[0]?.comments).toEqual([
     expect.stringContaining('go on'),

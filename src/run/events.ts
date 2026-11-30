@@ -1,4 +1,4 @@
-import { Effect, flow, Option, Schema, Stream } from 'effect';
+import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, Move, isSameSubject, readIssueNumber } from '../event.ts';
 import { type HookContext, Patch, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
@@ -18,7 +18,8 @@ import {
   pickVerbTarget,
 } from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
-import { Tracker, writeSubject } from '../tracker.ts';
+import { type Tracker, writeSubject } from '../tracker.ts';
+import { findSubjects, readSubject, Subjects } from '../reads.ts';
 import { Store } from '../store.ts';
 import { type KeyLocation, readClaim, readKey } from '../keys.ts';
 import { makeDispatch } from '../dispatch.ts';
@@ -54,22 +55,21 @@ export const readIssueWithPull = (
   w: Workflow,
   run: Run,
   graph: Graph
-): Effect.Effect<IssueWithPull, TrackerError | StoreError, Tracker | Store> =>
+): Effect.Effect<IssueWithPull, TrackerError | StoreError, Tracker | Store | Subjects> =>
   Effect.gen(function* () {
-    const tracker = yield* Tracker;
     const n = readIssueNumber(run.subject);
-    const issue = yield* tracker.issue(n);
+    const issue = yield* readSubject(n);
     const pull = issue.pull
       ? undefined
       : w.branch === undefined
         ? (run.replyTo?.find(s => s.issue !== n)?.issue ??
           (w.on.feedback ? yield* readWorkedPull(graph, issue) : undefined))
         : yield* Effect.map(
-            tracker.issues(isRunDone(run) ? {} : { state: 'open' }),
+            findSubjects(isRunDone(run) ? {} : { state: 'open' }),
             issues => findRunPull(w, run, issues)?.number
           );
     const typed = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), 'cli');
-    const review = pull !== undefined ? yield* tracker.issue(pull) : undefined;
+    const review = pull !== undefined ? yield* readSubject(pull) : undefined;
     const add = (t: Issue & { events: Event[] }) => ({
       ...t,
       events: [
@@ -161,7 +161,7 @@ export const pickEventOutcome = (
 
 const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
-    const tracker = yield* Tracker;
+    const subjects = yield* Subjects;
     const host = yield* Effect.orDie(readPluginHost(graph.registry.env));
     const runPromise = Effect.runPromiseWith(yield* Effect.context<Tracker | Store>());
     const write = (run: Run, issue: number, proposal: Proposal) =>
@@ -180,7 +180,7 @@ const readHooks = (graph: Graph) =>
         prices: host.prices,
         signal,
         repo: graph.repo,
-        tracker: { searchIssues: flow(tracker.searchIssues, runPromise) },
+        tracker: subjects.tracker,
         meta: { read: () => run.meta?.[plugin] },
         key: readKey(graph.keys, plugin, run),
         data: makeItemData(graph, plugin, readIssueNumber(run.subject), runPromise),
@@ -312,7 +312,7 @@ export const readHookMoves = (
     const hookable = delivered.filter(m => !!graph.registry.triggers[m.kind]?.move && !isCommand(m));
     if (run.waiting && 'why' in run.waiting) {
       const newest = delivered.at(-1);
-      const issue = newest && (yield* Effect.option((yield* Tracker).issue(readIssueNumber(run.subject))));
+      const issue = newest && (yield* Effect.option(readSubject(run.subject)));
       if (!issue || Option.isNone(issue)) return { hooked };
       const { labels, events } = issue.value;
       const result = yield* runSessionHooks(graph, run, { labels, events });
@@ -330,7 +330,7 @@ export const readHookMoves = (
         const line =
           lines.find(l => l.event === m.id && l.plugin === hook.plugin) ??
           (yield* Effect.gen(function* () {
-            const { number, labels, author } = (issue ??= yield* (yield* Tracker).issue(readIssueNumber(run.subject)));
+            const { number, labels, author } = (issue ??= yield* readSubject(run.subject));
             const move = pickEventMove(graph, w, run, m, last);
             const result = yield* callHook(hook, run, EventHookResult, hook.event!, [m.issue], {
               event: m,

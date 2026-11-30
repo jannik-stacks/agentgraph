@@ -27,7 +27,7 @@ const open = async (trace: Parameters<typeof startTools>[2] = () => {}) => {
   });
   const endpoint = await startTools(
     { read: { tool: read, context: () => makeTestContext(), plugin: 'files' } },
-    { repo: 'o/r', tracker: { searchIssues: async () => [] }, host: { data: '/unused', env: {} } },
+    { repo: 'o/r', need: () => async () => [], host: { data: '/unused', env: {} } },
     trace,
     {
       save: (bytes, signal) =>

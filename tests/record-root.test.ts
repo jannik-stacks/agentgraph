@@ -4,7 +4,6 @@ import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Effect, Layer, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
-import { folderTracker } from '../src/plugins/folder.ts';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
 
 import { start as main, writeTriggeringIssue } from '../src/main.ts';
@@ -12,6 +11,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, readTestSetup, loadShippedGraph } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git } from './kit.ts';
 
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
@@ -41,7 +41,7 @@ it('restores an instance from a copy of its folder without the cache', async () 
   const graph = await Effect.runPromise(loadShippedGraph(dir, harnesses));
   await writeTriggeringIssue(
     { ...graph, trust: [i.owner] },
-    folderTracker(i.tracker, i.owner),
+    makeFolderLayer(i.tracker, i.owner),
     'Add a greeting',
     i.owner,
     'issue'
@@ -52,7 +52,7 @@ it('restores an instance from a copy of its folder without the cache', async () 
   const setup = await readTestSetup();
   const [run] = await main({ graph: dir, issue: 1, data: i.data, marked: true, base: i.base, setup }, s =>
     Layer.mergeAll(
-      folderTracker(s.tracker as string, undefined, s.trust),
+      makeFolderLayer(s.tracker as string, undefined, s.trust),
       fileStore(s.data),
       hostSandbox(join(s.tracker as string, 'origin.git')),
       replaySession([

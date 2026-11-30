@@ -42,7 +42,7 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     return w ? yield* writeStatus(w, run, graph) : run;
   }).pipe(Effect.scoped);
 
-export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run, StoreError, Tracker | Store> =>
+export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
   Effect.gen(function* () {
     const store = yield* Store;
     yield* store

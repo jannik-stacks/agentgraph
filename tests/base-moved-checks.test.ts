@@ -4,7 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import { Effect, Exit, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import { Tracker } from '../src/tracker.ts';
+import { readSubject } from '../src/reads.ts';
 import { findIssueNumbers } from '../src/plugins/folder.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -211,13 +211,13 @@ describe('a base that moved', () => {
       return s.name === 'merge' ? kept : s;
     });
     await run(syncIssue({ ...graph, workflows: { issue: { ...w, steps } } }));
-    const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
+    const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body.split(':')[0], c.under])).toEqual([
       ['Looks right.', undefined],
       ['Asked for.', 'r1'],
       ['@morgan agentgraph/7 no longer rebases onto main', undefined],
     ]);
-    const issue = await run(Effect.flatMap(Tracker, f => f.issue(7)));
+    const issue = await run(readSubject(7));
     expect(issue.events.filter(m => m.comment?.body.includes('Update it by hand.'))).toEqual([]);
   });
 

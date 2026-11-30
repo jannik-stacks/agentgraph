@@ -81,6 +81,14 @@ const CallContext = Schema.Struct({
   subject: Schema.NullOr(Subject),
   operation: Schema.String,
   handled: Schema.Array(Schema.String),
+  repo: Schema.optionalKey(Schema.String),
+  tracker: Schema.optionalKey(
+    Schema.Struct({
+      plugin: Schema.String,
+      dir: Schema.optionalKey(Schema.String),
+      trust: Schema.optionalKey(Schema.Array(Schema.String)),
+    })
+  ),
   meta: Schema.optionalKey(Schema.Unknown),
   key: Schema.optionalKey(Schema.Unknown),
   claims: Schema.Record(Schema.String, Schema.Unknown),
@@ -314,7 +322,7 @@ const servePlugin = async (specifier: string) => {
     const context = parseJson(CallContext, headers[contextHeader] ?? '', `plugin ${plugin.name} call`);
     const call = { [callHeader]: headers[callHeader] ?? '' };
     return {
-      ...Struct.pick(context, ['caller', 'operation', 'handled', 'key']),
+      ...Struct.pick(context, ['caller', 'operation', 'handled', 'key', 'repo', 'tracker']),
       subject: context.subject ?? undefined,
       files: { dir: process.cwd() },
       log: line => console.error(`${plugin.name}: ${line}`),
@@ -441,7 +449,7 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
       const call = randomUUID();
       calls.set(call, host);
       const context: typeof CallContext.Encoded = {
-        ...Struct.pick(host, ['caller', 'operation', 'handled']),
+        ...Struct.pick(host, ['caller', 'operation', 'handled', 'repo', 'tracker']),
         subject: host.subject ?? null,
         meta: host.meta?.read(),
         key: host.key,

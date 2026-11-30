@@ -1,11 +1,11 @@
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
-import type { Layer } from 'effect';
+import { Effect, type Layer } from 'effect';
 import { readGraphSource, readInstance, runGit, runRepoGit, writeInstance } from '../src/instance.ts';
 import { findBranchIssue, findPull } from '../src/plugins/folder.ts';
 import { isCommittedGraph } from '../src/mirror.ts';
 import type { Instance } from '../src/settings.ts';
-import type { Tracker } from '../src/tracker.ts';
+import { findSubjects, type Subjects } from '../src/reads.ts';
 
 export const writeInstanceProvider = (i: Instance, provider: string) => {
   i.provider = provider;
@@ -51,7 +51,8 @@ export const formatGraphName = async (i: Instance, graph: string) => {
   return `.agentgraph/ at ${i.base} ${at}`.trim();
 };
 
-export const findPullIssue = async (tracker: Layer.Layer<Tracker>, data: string, n: number) => {
-  const pull = await findPull(tracker, data, n);
+export const findPullIssue = async (tracker: Layer.Layer<Subjects>, data: string, n: number) => {
+  const issues = await Effect.runPromise(findSubjects().pipe(Effect.provide(tracker)));
+  const pull = await findPull(issues, data, n);
   return (pull && (await findBranchIssue(data, pull.pull.branch))) ?? n;
 };

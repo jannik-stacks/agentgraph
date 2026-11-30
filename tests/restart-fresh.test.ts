@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
-import { Tracker } from '../src/tracker.ts';
+import { findSubjects } from '../src/reads.ts';
 import { begin } from '../src/workflow.ts';
 import { reply, start, wrote } from './fixtures.ts';
 import { git, issuePath, makeIssueSubject } from './kit.ts';
@@ -35,7 +35,7 @@ describe('restart after a closed pull request', () => {
     const [second] = await run(syncIssue(unchecked));
 
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
-    const pulls = await run(Effect.flatMap(Tracker, t => t.issues({})));
+    const pulls = await run(findSubjects({}));
     expect(runs.map(r => [r.id, r.checkout?.branch]).toSorted()).toEqual([
       [second!.id, 'agentgraph/7-2'],
       ['run-7', 'agentgraph/7'],

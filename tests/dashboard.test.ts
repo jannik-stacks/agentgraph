@@ -9,7 +9,7 @@ import { removeAfter } from './world.ts';
 import { ensureInstance } from '../src/instance.ts';
 import { makeInstanceHost } from '../src/engine.ts';
 import { PageData, readPlugins } from '../src/plugin.ts';
-import { findIssueDir, folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
+import { findIssueDir, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 import { DashboardSettings } from '../examples/plugins/dashboard/data.ts';
 import dashboard from '../examples/plugins/dashboard/dashboard.ts';
 import { readDashboard } from '../examples/plugins/dashboard/read.ts';
@@ -62,7 +62,7 @@ const makeTracker = async (events: { kind: string; at: string }[]) => {
       .join('')
   );
   return {
-    layer: folderTracker(tracker, 'morgan', ['morgan']),
+    layer: makeFolderLayer(tracker, 'morgan', ['morgan']),
     origin: { origin: join(tracker, 'origin.git'), local: true },
   };
 };

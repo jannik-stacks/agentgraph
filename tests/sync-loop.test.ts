@@ -10,7 +10,6 @@ import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
 import { readEngineEnv, readEnvFile, start as main, findTemporaryPaths } from '../src/main.ts';
 import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import { removeRunLink } from '../src/plugins/posts.ts';
 import type { Proposal } from '../src/proposal.ts';
@@ -20,7 +19,9 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote, readTestSetup } from './fixtures.ts';
+import { readSubject } from '../src/reads.ts';
+import { makeTestGraph, reply, start, wrote, readTestSetup, spySubjects } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
 import {
@@ -153,7 +154,7 @@ describe('syncIssue', () => {
     await run(syncIssue(graph, { issue: 7 }));
     await run(syncIssue(graph, { issue: 7 }));
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
-    const labels = (await run(Effect.flatMap(Tracker, f => f.issue(7)))).labels;
+    const labels = (await run(readSubject(7))).labels;
     expect([runs.map(r => r.workflow), labels.filter(l => l === 'agent:ready')]).toEqual([['issue'], ['agent:ready']]);
   });
 
@@ -237,7 +238,7 @@ describe('syncIssue', () => {
     expect(specs).toHaveLength(1);
     expect(specs[0]).toMatchObject({ resume: { id: 'a', home: '/homes/a' }, fork: true });
     expect(specs[0]!.prompt).toContain(asked);
-    const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
+    const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([
       ['No, README.md only says demo.', 'r1'],
     ]);
@@ -255,7 +256,7 @@ describe('syncIssue', () => {
     say(where, line('r2', '/agent and CHAT.md?', '2026-10-16T00:00:06.000Z'));
     const { run } = services(where, [[start('f'), reply({ kind: 'comment', body: 'Both asked for.' })]]);
     const [answered] = await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
-    const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
+    const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([
       ['Both asked for.', 'r2'],
     ]);
@@ -460,7 +461,7 @@ describe('start with one issue', () => {
     const doubles = (s: Settings) => {
       seen.push(s);
       return Layer.mergeAll(
-        folderTracker(where.tracker),
+        makeFolderLayer(where.tracker),
         fileStore(s.data),
         hostSandbox(where.origin),
         replaySession(turns)
@@ -518,7 +519,7 @@ describe('the loop', () => {
     const pass = async (local: boolean) => {
       const where = world();
       const doubles = (s: Settings) =>
-        Layer.mergeAll(folderTracker(where.tracker), fileStore(s.data), hostSandbox(where.origin), replaySession([]));
+        Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(s.data), hostSandbox(where.origin), replaySession([]));
       writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
       say(where, {
         issue: 7,
@@ -546,7 +547,7 @@ describe('the loop', () => {
     const sandbox = join(import.meta.dirname, '..', 'examples', 'sandbox');
     const env = { AGENTGRAPH_REPO: 'acme/sandbox', AGENTGRAPH_PROXY_KEYS: '*=k', AGENTGRAPH_DIR: sandbox };
     const doubles = (s: Settings) =>
-      Layer.mergeAll(folderTracker(where.tracker), fileStore(s.data), hostSandbox(where.origin), replaySession([]));
+      Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(s.data), hostSandbox(where.origin), replaySession([]));
     const at = new Date(Date.now() - issueDebounceMs - 1000).toISOString();
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
     const event = makeTestEvent({ issue: 7, kind: 'label', label: 'triage', actor: 'morgan', trusted: true, at });
@@ -706,21 +707,11 @@ describe('scanIssuesAndRunningRuns', () => {
       );
     let listings = 0;
     const cursors: string[] = [];
-    const observed = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, tracker => ({
-        ...tracker,
-        issues: filter =>
-          Effect.suspend(() => {
-            listings++;
-            return tracker.issues(filter);
-          }),
-        readEvents: (cursor, columns) => {
-          cursors.push(cursor);
-          return tracker.readEvents(cursor, columns);
-        },
-      }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    const observed = spySubjects((tag, _, payload) => {
+      if (tag === 'subjects.find') listings++;
+      if (tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload)
+        cursors.push(String(payload.cursor));
+    }).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(observed, fileStore(where.data), hostSandbox(where.origin), replaySession([]));
     const unmarked = { ...small, workflows: {} };
     const started = '2026-10-16T00:00:00.000Z';
@@ -825,7 +816,12 @@ describe('scanIssuesAndRunningRuns', () => {
           )
         ).pipe(Stream.flatMap(() => Stream.make(start('s'), reply({ kind: 'ask', question: 'Which file?' })))),
     });
-    const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), hostSandbox(where.origin), slow);
+    const layer = Layer.mergeAll(
+      makeFolderLayer(where.tracker),
+      fileStore(where.data),
+      hostSandbox(where.origin),
+      slow
+    );
     const touched = await Effect.runPromise(scanIssuesAndRunningRuns(small).pipe(Effect.provide(layer)));
     expect(touched.map(r => [readIssueNumber(r.subject), r.status]).sort()).toEqual([
       [7, 'waiting'],
@@ -847,7 +843,12 @@ describe('scanIssuesAndRunningRuns', () => {
           ? Stream.die(new Error('spawn E2BIG'))
           : Stream.make(start('s'), reply({ kind: 'ask', question: 'Which file?' })),
     });
-    const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), hostSandbox(where.origin), dying);
+    const layer = Layer.mergeAll(
+      makeFolderLayer(where.tracker),
+      fileStore(where.data),
+      hostSandbox(where.origin),
+      dying
+    );
     const touched = await Effect.runPromise(scanIssuesAndRunningRuns(small).pipe(Effect.provide(layer)));
     expect(touched.map(r => [readIssueNumber(r.subject), r.status, r.reason ?? r.waiting?.on]).toSorted()).toEqual([
       [7, 'waiting', 'Which file?'],

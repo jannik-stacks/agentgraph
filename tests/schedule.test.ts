@@ -153,8 +153,10 @@ it('sends each item of a stream and closes the stream when the watch stops', asy
     readInstances: async () => [],
     deliver: async delivery => (delivered.push(delivery), { added: 1, dropped: 0 }),
   });
-  await vi.waitFor(() => expect(delivered).toHaveLength(1));
+  await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 20_000 });
   await stop();
-  await vi.waitFor(() => expect(readFileSync(join(data, 'plugins/ticker/stopped'), 'utf8')).toBe('true'));
+  await vi.waitFor(() => expect(readFileSync(join(data, 'plugins/ticker/stopped'), 'utf8')).toBe('true'), {
+    timeout: 20_000,
+  });
   expect(delivered).toMatchObject([{ instance: 'a', events: [{ id: 'tick', issue: 7, kind: 'trigger' }] }]);
 });

@@ -2,13 +2,15 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { afterAll, describe, expect, it } from 'vitest';
 import { getSha } from '../src/hash.ts';
 import { type GraphKeys, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { schedule } from '../src/plugins/index.ts';
+import { makeReadHandlers } from '../src/plugins/subjects.ts';
+import { Look } from './fixtures/remote/finder.ts';
 import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
 import echo from './fixtures/remote/echo.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
@@ -29,6 +31,15 @@ const connect = (list: unknown[] = [echo], settings: Record<string, unknown> = {
     { dir, launch: makeProcessArgs }
   );
 
+const makeTracker = (name: string, number: number) => ({
+  name,
+  handles: makeReadHandlers({
+    read: () => Effect.die('unused'),
+    find: () => Effect.succeed([{ number, title: '', body: '', state: 'open', labels: [], author: name, url: '' }]),
+    events: () => Effect.succeed([]),
+    base: () => Effect.succeed('main'),
+  }),
+});
 const readMarker = async (path: string, text = 'true') => {
   for (let i = 0; i < 100 && !(existsSync(path) && readFileSync(path, 'utf8') === text); i++) await sleep(50);
   return readFileSync(path, 'utf8');
@@ -84,6 +95,21 @@ describe('a plugin listed with container', () => {
     await expect(registry.handlers.get('wire.bind')!.handle({ caller: 'engine' }, forged)).rejects.toThrow(
       /echo.say, which no listed plugin handles/
     );
+  });
+
+  it('routes the reads a served plugin needs to the subject plugin, else to the tracker plugin', async () => {
+    const registry = await readPlugins(
+      [makeTracker('alpha', 1), makeTracker('beta', 2)],
+      { './finder.ts': { container: true }, './boxed.ts': { container: true } },
+      { dir, launch: makeProcessArgs }
+    );
+    const look = (plugin: string, subject?: { plugin: string; id: string }) =>
+      registry
+        .openRequests('engine', { data, env: {}, repo: 'o/r', tracker: { plugin } }, undefined, subject)
+        .need('finder.look', { query: 'q' }, Look);
+    expect(await look('beta')).toEqual(['2 by beta']);
+    expect(await look('beta', { plugin: 'alpha', id: '1' })).toEqual(['1 by alpha']);
+    expect(await look('boxed')).toEqual(['3 by boxed for o/r']);
   });
 
   it('compares the digests it reads at connect with the listed handlers', async () => {
