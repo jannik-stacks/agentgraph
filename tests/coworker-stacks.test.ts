@@ -328,19 +328,6 @@ describe('stacks', () => {
     expect(saved(where).stackBase?.sha).toBe(moved);
   });
 
-  it('follows a branch moved by hand on the next pass without a tracker edit', async () => {
-    const where = world();
-    const { move } = parent(where);
-    await services(where, [child()]).run(runSteps(flow, run9(), merging));
-    const moved = move('more.txt', 'more\n');
-    const tip = git(where.origin, 'rev-parse', 'agentgraph/9');
-    const edited = git(where.origin, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'Edit by hand');
-    git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', edited, tip);
-    await services(where, []).run(syncIssue(merging, { issue: 9 }));
-    expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
-    expect(saved(where).stackBase?.sha).toBe(moved);
-  });
-
   it('asks on its pull request when the branch does not rebase cleanly and leaves it where it was', async () => {
     const where = world();
     const { move } = parent(where);

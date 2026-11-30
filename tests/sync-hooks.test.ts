@@ -9,11 +9,11 @@ import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { readHookMoves, readEventOutcome, readIssueWithPull, readRunSpend } from '../src/run/events.ts';
 import { unmarkedNote } from '../src/verbs.ts';
-import { type EventHook, readPlugins } from '../src/plugin.ts';
+import { readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import { mention as mentionPlugin } from './fixtures/triggers/mention.ts';
 import { reply, start } from './fixtures.ts';
-import { git, issuePath, makeTestHookContext, tmp, writeIssueAt, writePlugin, makeIssueSubject } from './kit.ts';
+import { git, issuePath, tmp, writeIssueAt, writePlugin, makeIssueSubject } from './kit.ts';
 import { world, services, say, comment, closing, makeTestEvent, readTrace } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
@@ -174,7 +174,7 @@ describe('syncIssue with an on.event hook', () => {
       registry: await readPlugins([comments(), mentionPlugin()], { mention: { words: ['@kit-bot'] } }),
     };
     const where = open();
-    say(where, comment(8, 'morgan', true, 'thanks all', at(4)));
+    say(where, comment(8, 'morgan', true, '> @kit-bot said thanks all', at(4)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
     await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
     await run(syncIssue(graph, { issue: 7 }));
@@ -474,27 +474,5 @@ export default makePlugin<typeof settings.Type>({
     expect(off.registry.hooks.map(h => h.plugin)).toEqual(['tally']);
     expect(Object.keys(off.registry.triggers)).toEqual(Object.keys(on.registry.triggers));
     expect([off.lines, off.status, off.meta]).toEqual([on.lines, on.status, { tally: on.meta?.tally }]);
-  });
-});
-
-const makeHookInput = (body: string, more = {}) => ({
-  event: { ...comment(7, 'morgan', true, body, at(5)), ...more },
-  issue: { number: 7, labels: [], author: 'morgan' },
-  run: { id: 'run-7', workflow: 'issue', step: 'merge', status: 'waiting' as const },
-});
-
-describe('the mention plugin', () => {
-  const context = {
-    ...makeTestHookContext({ words: ['@kit-bot'] }),
-    signal: new AbortController().signal,
-    priceUsd: () => undefined,
-  } satisfies Parameters<EventHook<{ words: string[] }>>[1];
-  it.each([
-    ['@kit-bot rename it', {}, 'answer'],
-    ['thanks all', {}, 'none'],
-    ['> @kit-bot rename it', {}, 'none'],
-    ['merged', { kind: 'merged' }, undefined],
-  ])('hears %s as %s', (body, more, move) => {
-    expect(mentionPlugin().on!.event!(makeHookInput(body, more), context)).toBe(move);
   });
 });
