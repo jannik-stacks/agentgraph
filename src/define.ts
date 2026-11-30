@@ -9,18 +9,18 @@ import {
   type ReadInstances,
   runCodec,
   readRequest,
-  type Request,
+  type PluginRequest,
   type Requests,
   sent,
 } from './requests.ts';
 
-type Need = Request | { request: Request; optional: true };
+type Need = PluginRequest | { request: PluginRequest; optional: true };
 type Key =
   | Schema.Top
   | { at: readonly ('settings' | 'workflow' | 'step' | 'on')[]; schema: Schema.Codec<unknown, unknown> };
 type Call<R> = (payload: Rpc.Payload<R>) => Promise<Rpc.Success<R>>;
 
-export type Context<K, N> = Binding & {
+export type RequestContext<K, N> = Binding & {
   keys: {
     [P in keyof K]: K[P] extends Schema.Top
       ? K[P]['Type']
@@ -37,41 +37,44 @@ export type Context<K, N> = Binding & {
   signal: AbortSignal;
 };
 
-type Contracts<H extends readonly Request[]> = { [R in H[number] as R['_tag']]: R };
+type Contracts<H extends readonly PluginRequest[]> = { [R in H[number] as R['_tag']]: R };
 type Hooks<C, T> = {
   [R in keyof T]?: (
     payload: Rpc.Payload<T[R]>,
     context: C
   ) => [Rpc.SuccessChunk<T[R]>] extends [never] ? Promise<Rpc.Success<T[R]>> : AsyncIterable<Rpc.SuccessChunk<T[R]>>;
 };
-type AuthorHook = (payload: unknown, context: Context<unknown, unknown>) => Promise<unknown> | AsyncIterable<unknown>;
+type AuthorHook = (
+  payload: unknown,
+  context: RequestContext<unknown, unknown>
+) => Promise<unknown> | AsyncIterable<unknown>;
 
-export type Host = Omit<Context<unknown, unknown>, 'keys' | 'needs'> & {
+export type RequestHost = Omit<RequestContext<unknown, unknown>, 'keys' | 'needs'> & {
   settings: unknown;
   key: unknown;
   claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
   env: Readonly<Record<string, Redacted.Redacted>>;
   repo: string;
   handled: readonly string[];
-  need: (request: string, payload: unknown, schema?: Request) => Promise<unknown>;
+  need: (request: string, payload: unknown, schema?: PluginRequest) => Promise<unknown>;
   write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;
   readInstances: () => Promise<Rpc.Success<typeof ReadInstances>>;
 };
-type WatchHost = Pick<Host, 'files' | 'log' | 'handled' | 'need' | 'readInstances'> & {
+type WatchHost = Pick<RequestHost, 'files' | 'log' | 'handled' | 'need' | 'readInstances'> & {
   deliver: (delivery: {
     instance: string;
     events: (typeof Events.successSchema.success.Type)['event'][];
   }) => Promise<unknown>;
 };
-export type Hook = (payload: unknown, host: Host) => Promise<unknown>;
+export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;
 
-export const optional = <R extends Request>(request: R) => ({ request, optional: true as const });
+export const optional = <R extends PluginRequest>(request: R) => ({ request, optional: true as const });
 
-const runHook = <R extends Request, C>(
+const runHook = <R extends PluginRequest, C>(
   request: R,
-  open: (host: Host) => C | Promise<C>,
+  open: (host: RequestHost) => C | Promise<C>,
   run: (payload: Rpc.Payload<R>, context: C) => Promise<unknown> | AsyncIterable<unknown>
-): Hook => {
+): RequestHook => {
   const { name, payload, success, error } = readRequest(request);
   return async (input, host) => {
     const decoded = runCodec(name, 'payload', payload, 'decode', input) as Rpc.Payload<R>;
@@ -84,9 +87,9 @@ const runHook = <R extends Request, C>(
   };
 };
 
-export const makeHandler = <R extends Request>(
+export const makeHandler = <R extends PluginRequest>(
   request: R,
-  run: (payload: Rpc.Payload<R>, host: Host) => Promise<Rpc.Success<R>>
+  run: (payload: Rpc.Payload<R>, host: RequestHost) => Promise<Rpc.Success<R>>
 ) => {
   const { name, digest } = readRequest(request);
   return { hooks: { [name]: runHook(request, host => host, run) }, handles: { [name]: digest } };
@@ -95,20 +98,21 @@ export const makeHandler = <R extends Request>(
 export const definePlugin = <
   K extends Record.ReadonlyRecord<string, Key>,
   N extends Record.ReadonlyRecord<string, Need>,
-  H extends readonly Request[] = [],
->(plugin: {
-  name: string;
-  keys?: K;
-  needs?: N;
-  handles?: H;
-  hooks?: Hooks<Context<K, N>, Requests & Contracts<H>>;
-}) => {
+  H extends readonly PluginRequest[] = [],
+>(
+  plugin: {
+    name: string;
+    handles?: H;
+    hooks?: Hooks<RequestContext<K, N>, Requests & Contracts<H>>;
+  } & ({} extends K ? { keys?: K } : { keys: K }) &
+    ({} extends N ? { needs?: N } : { needs: N })
+) => {
   const { name, keys = {}, needs = {}, handles = [], hooks = {} } = plugin;
   const own: Record.ReadonlyRecord<string, Key> = keys;
   for (const [key, value] of Record.toEntries(own))
     if (key !== name && (Schema.isSchema(value) || value.at.some(at => at === 'workflow' || at === 'step')))
       throw new Error(`plugin ${name}: key ${key} can sit in settings or on only; the key ${name} can sit anywhere`);
-  const readKey = async (key: string, value: Key, host: Host) => {
+  const readKey = async (key: string, value: Key, host: RequestHost) => {
     if (Schema.isSchema(value)) return host.settings;
     if (value.at.every(at => at === 'on')) return undefined;
     return Schema.decodeUnknownSync(value.schema)(
@@ -117,12 +121,12 @@ export const definePlugin = <
   };
   const listed: Record.ReadonlyRecord<string, Need> = needs;
   const wanted = Record.map(listed, need => ('optional' in need ? need : { request: need }));
-  const call = ({ handled, need }: Pick<Host, 'handled' | 'need'>) =>
+  const call = ({ handled, need }: Pick<RequestHost, 'handled' | 'need'>) =>
     Record.map(wanted, ({ request }) => {
       const requested = readRequest(request).name;
       return handled.includes(requested) ? (value: unknown) => need(requested, value, request) : undefined;
     });
-  const open = async (host: Host) => ({
+  const open = async (host: RequestHost) => ({
     ...Struct.pick(host, ['caller', 'subject', 'operation', 'files', 'meta', 'log', 'signal']),
     keys: Record.fromEntries(
       await Promise.all(Record.collect(own, async (key, value) => [key, await readKey(key, value, host)] as const))

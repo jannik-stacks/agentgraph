@@ -14,10 +14,10 @@ export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Sche
   }
 }
 
-export type Request = Rpc.AnyWithProps;
+export type PluginRequest = Rpc.AnyWithProps;
 type Codec = Schema.Codec<unknown, unknown>;
 
-export const readRequest = ({ _tag, payloadSchema, successSchema, errorSchema }: Request) => {
+export const readRequest = ({ _tag, payloadSchema, successSchema, errorSchema }: PluginRequest) => {
   const stream = RpcSchema.isStreamSchema(successSchema);
   const [success, error] = stream ? [successSchema.success, successSchema.error] : [successSchema, errorSchema];
   const shape = SchemaRepresentation.toRepresentations([payloadSchema.ast, success.ast, error.ast]);
@@ -91,7 +91,7 @@ export interface Requests {
   events: typeof Events;
 }
 
-export const sent: Readonly<Record<string, { request: Request; hook: 'status' | 'session' | 'watch' }>> = {
+export const sent: Readonly<Record<string, { request: PluginRequest; hook: 'status' | 'session' | 'watch' }>> = {
   'status.changed': { request: StatusChanged, hook: 'status' },
   'session.checked': { request: SessionChecked, hook: 'session' },
   events: { request: Events, hook: 'watch' },

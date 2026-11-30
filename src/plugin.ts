@@ -10,7 +10,7 @@ import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './even
 import { type KeyClaim, type KeyLocation, makeKeyClaims } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { readPricesPath, type TokenCounts } from './prices.ts';
-import { type Hook, type Host, makeHandler } from './define.ts';
+import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
@@ -87,8 +87,8 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
 } & Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
 export { issueStatuses } from './event.ts';
-export { type Context, definePlugin, makeHandler, optional } from './define.ts';
-export { ReadInstances, readRequest, Refused, type Request, type Requests, Status } from './requests.ts';
+export { type RequestContext, definePlugin, makeHandler, optional } from './define.ts';
+export { ReadInstances, readRequest, Refused, type PluginRequest, type Requests, Status } from './requests.ts';
 export type { Event, EventCall, Move, Issue };
 
 export type Syntax = {
@@ -148,7 +148,7 @@ export type ItemData = {
 };
 
 export type HookContext<S = undefined, K = undefined> = Omit<ToolContext<S, K>, 'readFile' | 'abortSignal'> &
-  Omit<Host, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'meta' | 'signal' | 'write'> & {
+  Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'meta' | 'signal' | 'write'> & {
     readonly meta: { readonly read: () => JsonValue | undefined };
     readonly signal: AbortSignal;
     readonly data: ItemData;
@@ -342,7 +342,7 @@ const PluginFile = Schema.Struct({
   call: Schema.optional(Fn<ReturnType<typeof makeService>['call']>()),
   needs: PluginManifest.fields.needs,
   handles: PluginManifest.fields.handles,
-  hooks: Schema.optional(Schema.Record(Schema.String, Fn<Hook>())),
+  hooks: Schema.optional(Schema.Record(Schema.String, Fn<RequestHook>())),
 });
 
 export const parseSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
@@ -448,18 +448,18 @@ export const readPlugins = async (
     if (auth) auths[name] = h => auth(context(h));
     const { call, manifest } = plugin;
     contexts[name] = context;
-    const send = (path: string, input: unknown, c: Host & { key?: unknown }) =>
+    const send = (path: string, input: unknown, c: RequestHost & { key?: unknown }) =>
       call!(path, c, { input, meta: c.meta.read(), key: c.key, ...Struct.pick(c, bound) }, c.signal);
     if (call && manifest?.hooks.length)
       hooks.push({
         plugin: name,
         context,
         ...Object.fromEntries(
-          manifest.hooks.map(kind => [kind, (input: unknown, c: Host) => send(`hooks/${kind}`, input, c)])
+          manifest.hooks.map(kind => [kind, (input: unknown, c: RequestHost) => send(`hooks/${kind}`, input, c)])
         ),
       });
     const handles = manifest?.handles ?? plugin.handles ?? {};
-    const ask = (request: string): [string, Hook] => [request, (input, c) => send(`requests/${request}`, input, c)];
+    const ask = (request: string): [string, RequestHook] => [request, (input, c) => send(`requests/${request}`, input, c)];
     const served = call ? Object.fromEntries(Object.keys(handles).map(ask)) : (plugin.hooks ?? {});
     handling.push({ name, needs: manifest?.needs ?? plugin.needs ?? {}, handles, hooks: served });
     if (call && manifest?.page)

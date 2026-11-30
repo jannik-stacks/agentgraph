@@ -1,15 +1,15 @@
 import { Record, Schema } from 'effect';
-import type { Hook, Host } from './define.ts';
+import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
 import type { PluginManifest } from './remote-plugin.ts';
-import { type Binding, runCodec, readRequest, type Request, RequestFailure } from './requests.ts';
+import { type Binding, runCodec, readRequest, type PluginRequest, RequestFailure } from './requests.ts';
 
-type Handler = { plugin: string; digest: string; handle: Hook };
+type Handler = { plugin: string; digest: string; handle: RequestHook };
 export type Handlers = ReadonlyMap<string, Handler>;
 
 export const makeHandlers = (
   plugins: readonly (Pick<PluginManifest, 'name' | 'needs' | 'handles'> & {
-    hooks: Record.ReadonlyRecord<string, Hook>;
+    hooks: Record.ReadonlyRecord<string, RequestHook>;
   })[]
 ): Handlers => {
   const handlers = new Map<string, Handler>();
@@ -33,7 +33,7 @@ export const makeHandlers = (
 
 export const runRequest = async (
   where: string,
-  schema: Request | undefined,
+  schema: PluginRequest | undefined,
   payload: unknown,
   send: (encoded: unknown) => Promise<unknown>
 ) => {
@@ -47,13 +47,13 @@ export const runRequest = async (
   return runCodec(where, 'result', shape.success, 'decode', result);
 };
 
-export const makeDispatch = <O extends Omit<Host, 'handled' | 'need' | keyof Binding>>(
+export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | keyof Binding>>(
   handlers: Handlers,
   open: (plugin: string, binding: Binding) => O
 ) => {
   const handled = [...handlers.keys()];
-  const host = (plugin: string, binding: Binding): O & Host => {
-    const self: O & Host = {
+  const host = (plugin: string, binding: Binding): O & RequestHost => {
+    const self: O & RequestHost = {
       ...open(plugin, binding),
       ...binding,
       handled,
