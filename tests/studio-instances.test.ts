@@ -48,7 +48,7 @@ it('serves each named instance under its own name, with no run crossing over', a
   vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['live', 'bench'] }));
   vi.stubEnv('AGI_STUDIO_DIR', undefined);
   vi.stubEnv('AGI_STUDIO_DATA', undefined);
-  vi.stubEnv('AGI_STUDIO_BENCH_SETS', '');
+  vi.stubEnv('AGENTGRAPH_CONFIG', join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts'));
   const { server, base } = await startStudioServer();
   const get = async (path: string) => {
     const response = await fetch(`${base}${path}`);

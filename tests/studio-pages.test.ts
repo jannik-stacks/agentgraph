@@ -323,7 +323,13 @@ it('reads ?data= only inside the stores a studio page watches', async () => {
   }
   mkdirSync(graph!);
   writeFileSync(join(graph!, 'settings.yaml'), 'plugins: {}\n');
-  vi.stubEnv('AGI_STUDIO_BENCH_SETS', shared!);
+  writeFileSync(
+    join(root, 'agentgraph.config.ts'),
+    `import config from ${JSON.stringify(join(studioDir, '../agentgraph.config.ts'))};
+export default { ...config, bench: { sets: [${JSON.stringify(shared!)}] } };
+`
+  );
+  vi.stubEnv('AGENTGRAPH_CONFIG', join(root, 'agentgraph.config.ts'));
   vi.stubEnv('AGI_STUDIO_DIR', graph);
   vi.stubEnv('AGI_STUDIO_DATA', join(root, 'data'));
   const { server, base } = await startStudioServer();

@@ -137,7 +137,7 @@ describe.skipIf(!chrome)(`bench controls in Chrome${chrome ? '' : ' (Chrome/Chro
     writeFileSync(join(graph, 'settings.yaml'), 'plugins: {}\n');
     vi.stubEnv('AGI_STUDIO_DIR', graph);
     vi.stubEnv('AGI_STUDIO_DATA', root);
-    vi.stubEnv('AGI_STUDIO_BENCH_SETS', '');
+    vi.stubEnv('AGENTGRAPH_CONFIG', join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts'));
     server = await createStudioServer(['react', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime']);
     server.middlewares.stack.unshift({
       route: '/api/plugins/bench/data',

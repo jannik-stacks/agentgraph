@@ -1,4 +1,4 @@
-import { delimiter, isAbsolute } from 'node:path';
+import { isAbsolute } from 'node:path';
 import type { Plugin } from 'vite';
 import { Effect, Schema, Stream } from 'effect';
 import { JsonValue } from '../src/meta.ts';
@@ -8,6 +8,7 @@ import type * as PluginModule from '../src/plugin.ts';
 import type { PageHost } from '../src/plugin.ts';
 import type * as ResultsModule from '../bin/results.ts';
 import type * as BenchModule from '../bench/runs.ts';
+import type * as HarnessesModule from '../src/harnesses.ts';
 import { ResultsData } from './src/results/data.ts';
 import { BenchData } from './src/bench/data.ts';
 import {
@@ -50,10 +51,16 @@ const readResultsPage = (one: ServedGraph): StudioPage => ({
   },
 });
 
+const BenchConfig = Schema.Struct({
+  bench: Schema.optional(Schema.Struct({ sets: Schema.optional(Schema.Array(Schema.String)) })),
+});
+
 const readBenchPages = async (one: ServedGraph): Promise<StudioPage[]> => {
-  const listed = process.env.AGI_STUDIO_BENCH_SETS;
-  if (listed === undefined) return [];
-  const sets = listed.split(delimiter).filter(Boolean);
+  if (one.config === undefined || !one.graph) return [];
+  const { readConfigFile } = await readModule<typeof HarnessesModule>('src/harnesses.ts');
+  const { bench } = Schema.decodeUnknownSync(BenchConfig)(await Effect.runPromise(readConfigFile(one.config)));
+  if (!bench) return [];
+  const sets = bench.sets ?? [];
   const relative = sets.find(set => !isAbsolute(set));
   if (relative !== undefined) throw new Error(`bench set paths are absolute: ${relative}`);
   const { makeSetHost, readBenchData } = await readModule<typeof BenchModule>('bench/runs.ts');

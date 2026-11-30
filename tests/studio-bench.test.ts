@@ -2,7 +2,7 @@ import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:
 import { Effect } from 'effect';
 import { makeInstanceHost, runLocalActions } from '../src/engine.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { makeStudioPagesPlugin } from '../studio/plugins.ts';
 import type { BenchData, BenchRow } from '../studio/src/bench/data.ts';
@@ -32,7 +32,13 @@ const serveBench = (out: string, sets: string[]) => {
   const graph = join(out, 'graph');
   mkdirSync(graph, { recursive: true });
   writeFileSync(join(graph, 'settings.yaml'), 'plugins: {}\n');
-  vi.stubEnv('AGI_STUDIO_BENCH_SETS', sets.join(delimiter));
+  writeFileSync(
+    join(out, 'agentgraph.config.ts'),
+    `import config from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
+export default { ...config, bench: { sets: ${JSON.stringify(sets)} } };
+`
+  );
+  vi.stubEnv('AGENTGRAPH_CONFIG', join(out, 'agentgraph.config.ts'));
   vi.stubEnv('AGI_STUDIO_DIR', graph);
   vi.stubEnv('AGI_STUDIO_DATA', join(out, 'served'));
 };

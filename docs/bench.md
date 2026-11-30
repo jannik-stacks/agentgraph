@@ -63,13 +63,13 @@ Keys come from `--keys`; paid steps stop at `--max-codex` or `--max-claude-calls
 
 ## Cost against quality
 
-The studio shows the Bench page when `AGI_STUDIO_BENCH_SETS` is set. It holds absolute set paths separated by `:`; an empty value shows the instance's own runs only:
+The studio shows the Bench page when the config has a `bench` entry. The examples config has one; run the studio with it:
 
 ```sh
-AGI_STUDIO_BENCH_SETS=/abs/path/to/set agi studio
+AGENTGRAPH_CONFIG=examples/plugins/agentgraph.config.ts agi studio
 ```
 
-Open `/<instance>/plugins/bench`. It reads that instance and each set's `data` store.
+Open `/<instance>/plugins/bench`. It reads that instance and the `data` store of each set named in `bench: { sets: ['/abs/path/to/set'] }`. Set paths must be absolute.
 
 Labels provide filters and grouping; check fields provide scores. Quality combines hidden tests, judge preference and suite results with adjustable weights. Judge-only cases and different sets stay separate. Cost excludes scoring, and the staircase joins points no cheaper point beats. Rows link to each run's trace.
 

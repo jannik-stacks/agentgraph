@@ -18,6 +18,7 @@ export type ServedGraph = {
   title: string;
   dir?: string;
   data?: string;
+  config?: string;
   files: string[];
   local: boolean;
   graph?: Graph;
@@ -87,7 +88,8 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
       ...setup,
       layer: setup.writeAs?.(instance.owner, trust) ?? setup.layer(trust),
     });
-    return { name, title: name, dir, data: instance.data, files, local: !!setup.writeAs, host, ...loaded };
+    const { config } = current;
+    return { name, title: name, dir, data: instance.data, config, files, local: !!setup.writeAs, host, ...loaded };
   } catch (e) {
     const problems = [{ path: 'instance.yaml', message: (e as Error).message }];
     return {
@@ -117,7 +119,7 @@ const readPlainServed = async (): Promise<ServedGraph> => {
   const { readInstanceEnv } = await readModule<typeof MainModule>('src/main.ts');
   const scope = await readInstanceEnv(undefined, readChoice());
   const loaded = await loadGraph(dir, undefined, scope);
-  return { ...plain, dir, ...(await makeHost(loaded.graph)), ...loaded };
+  return { ...plain, dir, config: scope.settings.config, ...(await makeHost(loaded.graph)), ...loaded };
 };
 
 const readServedGraphs = async (): Promise<ServedGraph[]> => {
