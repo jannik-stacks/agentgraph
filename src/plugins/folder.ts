@@ -11,6 +11,7 @@ import {
   removeRunLink,
   whyUnpushable,
   writePushTree,
+  writeRebasedTree,
   commitPublishedTree,
 } from './posts.ts';
 import { reviewTriggers } from './defaults.ts';
@@ -459,10 +460,6 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
         if (!work) return no('a rebase needs a worktree');
         const was = await tip(work, p.branch);
         if (p.head && was !== p.onto) return no(`${p.branch} moved to ${was}`, true);
-        if (p.head) {
-          delete work.published;
-          work.head = p.onto;
-        }
         if (await git(work, 'rev-list', '--merges', `${p.from}..${p.head ?? was}`))
           return no(`${p.branch} contains merge commits; rebase it by hand`);
         let head = p.onto;
@@ -474,7 +471,7 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
             mergeTreeOnto(work, tree, `${commit}^{tree}`, `${commit}~1^{tree}`)
           );
           if (files.length > 0) {
-            if (p.head) await git(work, 'read-tree', '-u', '--reset', next);
+            if (p.head) await Effect.runPromise(writeRebasedTree(work, next, p.onto));
             return no(`${p.branch} conflicts with ${p.onto}`);
           }
           if (next === tree) continue;
@@ -489,7 +486,7 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
           tree = next;
         }
         if (p.head) {
-          await git(work, 'read-tree', '-u', '--reset', tree);
+          await Effect.runPromise(writeRebasedTree(work, tree, p.onto));
           return { proposal: p, ok: true };
         }
         const url = await publish(work, p.branch, was, head, tree);

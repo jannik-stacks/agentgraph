@@ -27,6 +27,7 @@ import {
   removeRunLink,
   whyUnpushable,
   writePushTree,
+  writeRebasedTree,
   commitPublishedTree,
 } from './posts.ts';
 import { makeHandler, makePlugin, Refused } from '../plugin.ts';
@@ -930,10 +931,6 @@ export const makeGithub = (
         const tip = yield* readTip(ref);
         if (!tip) return yield* refuse(`${branch} does not exist`);
         if (local && tip !== onto) return yield* refuse(`${branch} moved to ${tip}`, true);
-        if (local) {
-          delete work.published;
-          work.head = onto;
-        }
         if (yield* gitText(work, ['rev-list', '--merges', `${from}..${local ?? tip}`]))
           return yield* refuse(`${branch} contains merge commits; rebase it by hand`);
         const commits = (yield* gitText(work, ['rev-list', '--reverse', '--no-merges', `${from}..${local ?? tip}`]))
@@ -946,7 +943,7 @@ export const makeGithub = (
             Effect.mapError(e => refuse(e.detail ?? e.reason))
           );
           if (files.length > 0) {
-            if (local) yield* git(work, ['read-tree', '-u', '--reset', next]);
+            if (local) yield* writeRebasedTree(work, next, onto).pipe(Effect.mapError(toTrackerError));
             return yield* refuse(`${commit.slice(0, 7)} on ${branch} conflicts with ${onto.slice(0, 7)}`);
           }
           if (next === tree) continue;
@@ -965,7 +962,7 @@ export const makeGithub = (
           tree = next;
         }
         if (local) {
-          yield* git(work, ['read-tree', '-u', '--reset', tree]);
+          yield* writeRebasedTree(work, tree, onto).pipe(Effect.mapError(toTrackerError));
           return onto;
         }
         if ((yield* readTip(ref)) !== tip) return yield* refuse(`${branch} moved while it was rebased`, true);

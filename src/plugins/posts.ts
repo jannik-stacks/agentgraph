@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { Effect } from 'effect';
 import {
   type Applied,
@@ -50,18 +52,41 @@ export const whyUnpushable = (path: string, modes: string[]) =>
       ? `${path} is under .github/ or .git/`
       : undefined;
 
+const published = 'refs/worktree/published';
+const readWorktreeGit = (work: typeof Checkout.Type) => {
+  const admin = join(work.git.GIT_DIR, 'worktrees', basename(work.dir));
+  return existsSync(admin) ? { ...work.git, GIT_DIR: admin } : work.git;
+};
+
+const readPublishedCommit = (work: typeof Checkout.Type) =>
+  readGit(readWorktreeGit(work), ['rev-parse', '--verify', '-q', published]).pipe(Effect.orElseSucceed(() => ''));
+
 export const commitPublishedTree = (work: typeof Checkout.Type, tree: string, head: string) =>
-  Effect.map(readGit(work.git, [...gitIdentity, 'commit-tree', tree, '-m', `Published work\n\n${head}`]), out => {
-    work.published = out;
+  Effect.gen(function* () {
+    const was = yield* readPublishedCommit(work);
+    const commit = yield* readGit(work.git, [...gitIdentity, 'commit-tree', tree, '-m', `Published work\n\n${head}`]);
+    yield* readGit(readWorktreeGit(work), ['update-ref', published, commit, was]);
+    work.published = commit;
   });
 
 export const readPublished = (work: typeof Checkout.Type) =>
-  work.published === undefined
-    ? Effect.succeed(undefined)
-    : Effect.map(readGit(work.git, ['log', '-1', '--format=%T %b', work.published]), out => {
-        const [tree = '', sha = ''] = out.split(' ');
-        return { tree, sha };
-      });
+  Effect.flatMap(readPublishedCommit(work), commit =>
+    commit
+      ? Effect.map(readGit(work.git, ['log', '-1', '--format=%T %b', commit]), out => {
+          const [tree = '', sha = ''] = out.split(' ');
+          return { tree, sha };
+        })
+      : Effect.succeed(undefined)
+  );
+
+export const writeRebasedTree = (work: typeof Checkout.Type, tree: string, head: string) =>
+  Effect.gen(function* () {
+    yield* readGit(work.git, ['read-tree', '-u', '--reset', tree]);
+    const was = yield* readPublishedCommit(work);
+    if (was) yield* readGit(readWorktreeGit(work), ['update-ref', '-d', published, was]);
+    delete work.published;
+    work.head = head;
+  });
 
 export const writePushTree = (work: Pick<Checkout, 'git'>, from: string) =>
   Effect.gen(function* () {

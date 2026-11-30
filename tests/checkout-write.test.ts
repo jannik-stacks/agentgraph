@@ -1,25 +1,20 @@
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { Effect, Fiber, Layer, Stream, Struct } from 'effect';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { Effect, Fiber, Struct } from 'effect';
+import { expect, it } from 'vitest';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
-import { makeSandbox } from '../src/mirror.ts';
-import { readPlugins } from '../src/plugin.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
-import { writeIssueFile } from '../src/plugins/folder.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { Runner, Sandbox } from '../src/sandbox.ts';
-import { makeProcessArgs } from '../src/serve.ts';
-import { makeSubjectsLayer, writeSubject } from '../src/subjects.ts';
+import { readDigest } from '../src/requests.ts';
+import { makeSubjectsLayer, WriteSubject, writeSubject } from '../src/subjects.ts';
 import type { Checkout } from '../src/types.ts';
-import { git, runInProcess, tmp } from './kit.ts';
+import { tmp } from './kit.ts';
 
 type Write = NonNullable<Parameters<typeof makeSubjectHandlers>[0]['write']>;
 
-const makeWork = (): Checkout => ({
-  dir: '/work',
+const seen = tmp('checkout-seen');
+const makeWork = (dir = seen): Checkout => ({
+  dir,
   base: 'b1',
-  git: { GIT_DIR: '/m', GIT_WORK_TREE: '/work' },
+  git: { GIT_DIR: dir, GIT_WORK_TREE: dir },
   input: '/in',
 });
 const proposal: Proposal = { kind: 'comment', body: 'hi' };
@@ -56,6 +51,15 @@ it('sends the checkout as data and applies the head and published a refused writ
   expect([work.head, work.published]).toEqual(['h2', 'p2']);
 });
 
+it('names the volumes a tracker needs when it cannot see the checkout', async () => {
+  const layer = makeTracker(() => Effect.succeed({ proposal, ok: true }));
+  const failed = await Effect.runPromise(
+    Effect.flip(writeSubject(7, proposal, makeWork('/unseen')).pipe(Effect.provide(layer)))
+  );
+  expect(failed.message).toContain('/unseen');
+  expect(failed.message).toContain('volumes');
+});
+
 it('applies the returned checkout of a write that settles after an interrupt', async () => {
   const work = makeWork();
   const entered = Promise.withResolvers<void>();
@@ -75,70 +79,21 @@ it('applies the returned checkout of a write that settles after an interrupt', a
   expect(work.head).toBe('h3');
 });
 
-const saved = process.env.AGENTGRAPH_DATA;
-const data = tmp('checkout-data');
-let registry: Awaited<ReturnType<typeof readPlugins>>;
-beforeAll(async () => {
-  process.env.AGENTGRAPH_DATA = data;
-  registry = await readPlugins(
-    [],
-    { './folder.ts': { container: true } },
-    { dir: new URL('./fixtures/remote/', import.meta.url).pathname, launch: makeProcessArgs }
-  );
-});
-afterAll(() => {
-  process.env.AGENTGRAPH_DATA = saved;
-});
-
-it('pushes twice, rebases and saves on close through a folder tracker served over its socket', async () => {
-  const dir = tmp('checkout-tracker');
-  const origin = join(dir, 'origin.git');
-  const seed = tmp('checkout-seed');
-  git(seed, 'init', '-q', '-b', 'main');
-  writeFileSync(join(seed, 'a.txt'), 'a\n');
-  git(seed, 'add', '.');
-  git(seed, 'commit', '-q', '-m', 'a');
-  git(dir, 'init', '-q', '--bare', '-b', 'main', origin);
-  git(seed, 'push', '-q', origin, 'main');
-  await writeIssueFile(dir, { title: 'Add files', author: 'alice', labels: [] }, 'body');
-  const tracker = { plugin: 'folder', dir };
-  const subjects = makeSubjectsLayer(
-    tracker,
-    (subject, operation) =>
-      registry.openRequests('engine', { data, env: {}, repo: dir, tracker }, undefined, subject, operation),
-    request => registry.handlers.has(`folder/${request._tag}`)
-  );
-  const runner = Layer.succeed(Runner, { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) });
-  const sandbox = makeSandbox({ data, origin, mirror: origin, run: runInProcess }).pipe(Layer.provide(runner));
-  const branch = 'agentgraph/1';
-  const keep = 'refs/agentgraph/saved/1';
-  const published: (string | undefined)[] = [];
-  const at = (ref: string) => git(dir, '--git-dir', origin, 'rev-parse', ref);
-  const old = at('main');
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      const work = yield* (yield* Sandbox).checkout('main', branch, keep);
-      const push = (file: string) =>
-        Effect.gen(function* () {
-          writeFileSync(join(work.dir, file), `${file}\n`);
-          const applied = yield* writeSubject(1, { kind: 'push', branch, message: `add ${file}` }, work);
-          expect(applied.reason).toBeUndefined();
-          published.push(work.published);
-        });
-      yield* push('b.txt');
-      yield* push('c.txt');
-      git(seed, 'commit', '-q', '--allow-empty', '-m', 'moved');
-      git(seed, 'push', '-q', origin, 'main');
-      const rebased = yield* writeSubject(1, { kind: 'rebase', branch, from: old, onto: at('main') }, work);
-      expect(rebased.reason).toBeUndefined();
-      published.push(work.published);
-      writeFileSync(join(work.dir, 'd.txt'), 'd\n');
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(subjects, sandbox)))
-  );
-  expect(new Set(published).size).toBe(3);
-  expect(published.every(p => p && /^[0-9a-f]{40}$/.test(p))).toBe(true);
-  expect(git(dir, '--git-dir', origin, 'log', '--format=%s', branch)).toBe('add c.txt\nadd b.txt\nmoved\na');
-  expect(git(dir, '--git-dir', origin, 'rev-parse', `${published[2]}^{tree}`)).toBe(at(`${branch}^{tree}`));
-  expect(git(dir, '--git-dir', origin, 'log', '-1', '--format=%B', keep)).toContain(`baseline ${published[2]}`);
-  expect(git(dir, '--git-dir', origin, 'ls-tree', '--name-only', keep)).toBe('a.txt\nb.txt\nc.txt\nd.txt');
+it('refuses a checkout in a write a plugin sends', async () => {
+  const write = { request: WriteSubject._tag, digest: readDigest(WriteSubject) };
+  const table = makeHandlers([
+    { name: 'memo', handles: makeSubjectHandlers({ write: () => Effect.succeed({ proposal, ok: true }) }) },
+    { name: 'hook', needs: { write }, handles: {} },
+  ]);
+  const host = makeDispatch(table, () => ({
+    settings: undefined,
+    env: {},
+    files: { dir: '/unused' },
+    log: () => {},
+    signal: new AbortController().signal,
+  }));
+  const binding = { caller: 'hook', subject: { plugin: 'memo', id: '7' }, operation: 'x' };
+  await expect(
+    host('hook', binding).need(WriteSubject._tag, { proposal, checkout: makeWork() }, WriteSubject)
+  ).rejects.toThrow('only the engine sends');
 });

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { Effect, Record } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { makeHandler, type RequestHost } from '../define.ts';
@@ -19,7 +20,7 @@ import {
   SubjectWriteData,
   WriteSubject,
 } from '../subjects.ts';
-import { TrackerError } from '../types.ts';
+import { type Checkout, TrackerError } from '../types.ts';
 import { PullExport, PullMerge, PullRead, PullReview } from './pulls.ts';
 import type { Binding } from '../requests.ts';
 
@@ -47,6 +48,16 @@ type Handlers<T, H> = {
     : never;
 };
 
+const refuseHiddenCheckout = (payload: unknown) => {
+  const checkout = (payload as { checkout?: typeof Checkout.Type } | undefined)?.checkout;
+  const hidden = checkout ? [checkout.dir, checkout.git.GIT_DIR].filter(path => !existsSync(path)) : [];
+  return hidden.length
+    ? new TrackerError({
+        message: `this plugin cannot see ${hidden.join(', ')}; list the instance data folder, which holds cache/work, cache/index and mirror.git, under its container volumes at the same path`,
+      })
+    : undefined;
+};
+
 export const makeSubjectHandlers = (
   handlers: Handlers<typeof scoped, RequestHost & { subject: Subject }> & Handlers<typeof open, RequestHost>
 ) =>
@@ -65,13 +76,14 @@ export const makeSubjectHandlers = (
               try: () =>
                 Object.hasOwn(scoped, name) && !host.subject
                   ? Effect.fail(new TrackerError({ message: `${request._tag} needs a subject` }))
-                  : name === 'find'
-                    ? Effect.map(handle(payload, host) as Effect.Effect<Issue[], TrackerError>, found =>
-                        found
-                          .filter(makeIssueFilter(payload as SubjectFilter))
-                          .slice(0, (payload as SubjectFilter).limit)
-                      )
-                    : handle(payload, host),
+                  : (refuseHiddenCheckout(payload) ??
+                    (name === 'find'
+                      ? Effect.map(handle(payload, host) as Effect.Effect<Issue[], TrackerError>, found =>
+                          found
+                            .filter(makeIssueFilter(payload as SubjectFilter))
+                            .slice(0, (payload as SubjectFilter).limit)
+                        )
+                      : handle(payload, host))),
               catch: makeTrackerError,
             }).pipe(Effect.flatten)
           ) as never

@@ -32,7 +32,6 @@ import { keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
 import { readDigest, RequestFailure, runRequest, sent } from './requests.ts';
-import { WriteSubject } from './subjects.ts';
 import { dockerRunArgs, sandboxImage } from './types.ts';
 
 registerHooks({
@@ -110,6 +109,7 @@ export const ContainerSettings = Schema.Union([
     mem_limit: Schema.optionalKey(Schema.String),
     cpus: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
     environment: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/)))),
+    volumes: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
 ]);
 
@@ -118,7 +118,6 @@ type PluginLaunch = {
   serve: string;
   files: string;
   sockets: string;
-  data?: string;
   container: Exclude<typeof ContainerSettings.Type, true>;
 };
 
@@ -367,7 +366,7 @@ const plugins = new Map<string, Promise<unknown>>();
 
 export const makeProcessArgs = (launch: PluginLaunch) => [process.execPath, launch.serve, launch.module];
 
-export const makeDockerArgs = ({ module, serve, files, sockets, data, container }: PluginLaunch) => {
+export const makeDockerArgs = ({ module, serve, files, sockets, container }: PluginLaunch) => {
   const root = dirname(dirname(serve));
   const modules = [join(root, 'node_modules'), ...(/^.*\/node_modules(?=\/)/.exec(root) ?? [])].filter(existsSync);
   const readable = new Set([dirname(serve), join(root, 'package.json'), dirname(module), ...modules]);
@@ -379,7 +378,8 @@ export const makeDockerArgs = ({ module, serve, files, sockets, data, container 
     container.network_mode ?? 'none',
     ...(container.mem_limit ? ['--memory', container.mem_limit] : []),
     ...(container.cpus ? ['--cpus', String(container.cpus)] : []),
-    ...(data ? [data] : [files, sockets]).flatMap(path => ['--volume', `${path}:${path}`]),
+    ...[files, sockets].flatMap(path => ['--volume', `${path}:${path}`]),
+    ...(container.volumes ?? []).flatMap(volume => ['--volume', volume]),
     ...[...readable].flatMap(path => ['--volume', `${path}:${path}:ro`]),
     '--workdir',
     files,
@@ -405,8 +405,7 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
   const files = join(spec.data, 'plugins', spec.name);
   await Promise.all([mkdir(sockets, { recursive: true }), mkdir(files, { recursive: true })]);
   const secret = randomBytes(32).toString('hex');
-  const given = { module: spec.module, serve: serveFile, files, sockets, container };
-  const [command, ...args] = launch(given);
+  const [command, ...args] = launch({ module: spec.module, serve: serveFile, files, sockets, container });
   const child = spawn(command!, args, {
     cwd: files,
     env: {
@@ -433,12 +432,6 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
   child.stderr.off('data', keepTail);
   for (const handle of [child, child.stdin, child.stdout, child.stderr]) (handle as { unref(): void }).unref();
   const { name, needs, handles, settings, claims } = parseJson(PluginDescription, String(line), spec.module);
-  const mounted = (more: PluginLaunch) => launch({ ...more, data: spec.data });
-  if (Object.hasOwn(handles, WriteSubject._tag) && !isDeepStrictEqual(mounted(given), [command, ...args])) {
-    child.stdin.end();
-    await Promise.all([exited, rm(sockets, { recursive: true, force: true })]);
-    return runPlugin(spec, mounted, evict);
-  }
   for (const [tag, { digest }] of Record.toEntries(handles))
     if (Object.hasOwn(sent, tag) && digest !== readDigest(sent[tag as keyof typeof sent].request))
       throw new Error(`plugin ${name} handles ${tag} with another schema than this engine sends`);

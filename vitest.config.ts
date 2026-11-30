@@ -21,6 +21,7 @@ const toolTests = [
   'tests/branch-moved-recovery.test.ts',
   'tests/branch-moved-proposals.test.ts',
   'tests/check-gate.test.ts',
+  'tests/checkout-served.test.ts',
   'tests/cleanup.test.ts',
   'tests/cli.test.ts',
   'tests/commands.test.ts',
