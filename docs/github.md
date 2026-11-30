@@ -23,7 +23,7 @@ node bin/setup-app.ts --webhook-url https://example.com/github
 ```
 
 ```ts
-github({ listen: { port: 5188, host: '0.0.0.0' } })
+github({ listen: { port: 5188, host: '0.0.0.0' } });
 ```
 
 Set `listen` in the host config. The setup command prints `plugins.github.listen`, which the graph loader rejects. The [VPS config](../examples/deploy/vps/agentgraph.config.ts) uses the address above inside its container. The default listener address is loopback. Without a listener the tracker polls every `AGENTGRAPH_EVERY` minutes. A webhook requests an earlier API read. The tracker gets the events and their trust from that read. Webhook requests can advance a poll once per minute per instance. <!-- code: bin/setup-app.ts#setupApp src/plugin.ts#readPlugins src/plugins/github.ts#github src/plugins/poll.ts#pollEvery -->
@@ -34,7 +34,7 @@ Setup accepts HTTPS and rejects the public smee.io relay. It subscribes to issue
 
 ## Run records
 
-The status header at the top of an issue or pull request body holds, in a hidden comment, the records of the runs on it that have not ended. The tracker seals them with an HMAC keyed by the App key. `runs.restore` reads the open issues and pull requests and gives back only records whose seal matches, so an edited body restores nothing. <!-- code: src/plugins/github.ts#makeGithub -->
+The status block at the top of an issue body holds the run checkpoints of that issue in a hidden comment, also when the header text shows on its pull request. The tracker seals them with an HMAC keyed by the App key over the repository id, the issue number and the checkpoints. `runs.restore` reads the open issues and gives back only checkpoints whose seal matches and whose subject is the issue they were found on, so an edited body or a block copied to another issue or repository restores nothing. After a key rotation the old checkpoints do not match and are ignored. A body edit that GitHub refuses with 422 skips that one update; a 403 stops further header writes to that issue. <!-- code: src/plugins/github.ts#makeGithub -->
 
 ## Project boards
 

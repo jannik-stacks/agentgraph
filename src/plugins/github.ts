@@ -36,7 +36,7 @@ import { SetField } from './board.ts';
 import { reviewTriggers } from './defaults.ts';
 import { pollEvery } from './poll.ts';
 import { parseJson } from '../read.ts';
-import { JsonValue } from '../meta.ts';
+import { isRecord, JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Checkout, TrackerError, type SandboxError } from '../types.ts';
@@ -540,6 +540,12 @@ export const makeGithub = (
     const isOwnPull = (pull?: RestPull) =>
       pull?.head.repo?.full_name === heads && (!fork || isAgentBranch(pull.head.ref));
     let slug: string | undefined;
+    let id: string | undefined;
+    const sealer = Effect.suspend(() =>
+      id !== undefined
+        ? Effect.succeed(id)
+        : gh<{ node_id: string }>('GET', repo).pipe(Effect.map(r => (id = r.node_id)))
+    ).pipe(Effect.map(id => (n: number, text: string) => sealRuns(`${id} ${n} ${text}`, app.key)));
 
     const me = Effect.suspend(() =>
       slug !== undefined ? Effect.succeed(slug) : readAppSlug(app, request).pipe(Effect.map(s => (slug = s)))
@@ -1272,13 +1278,13 @@ export const makeGithub = (
         return Effect.gen(function* () {
           if (fork || refused.has(number)) return;
           const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
-          const next = makeBodyWithStatus(body ?? '', formatSealedRuns(header, runs, app.key));
+          const next = makeBodyWithStatus(body ?? '', formatSealedRuns(header, runs, number, yield* sealer));
           if (next !== (body ?? '')) yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
         }).pipe(
           Effect.catchIf(
             e => e.status === 403 || (e.status !== undefined && refusals.has(e.status)),
             e => {
-              refused.add(number);
+              if (e.status !== 422) refused.add(number);
               return Effect.logWarning(`cannot edit the body of #${number}; its status header stays as it is`, e);
             }
           )
@@ -1300,8 +1306,8 @@ export const makeGithub = (
         query === undefined ? issues(filter) : searchIssues(query, { ...filter, ...(limit && { limit }) }),
       issue,
       readEvents,
-      restore: Effect.map(all<RestIssue>(`${repo}/issues?state=open&per_page=100`), listed =>
-        listed.flatMap(i => readSealedRuns(i.body ?? '', app.key))
+      restore: Effect.zipWith(all<RestIssue>(`${repo}/issues?state=open&per_page=100`), sealer, (listed, seal) =>
+        listed.flatMap(i => readSealedRuns(i.body ?? '', i.number, seal))
       ),
       readData: (number: number) =>
         Effect.map(
@@ -1395,16 +1401,20 @@ const sealedRuns = /^<!-- agentgraph runs (\w+) (\[.*\]) -->$/m;
 const sealRuns = (text: string, key: Redacted.Redacted) =>
   createHmac('sha256', Redacted.value(key)).update(text).digest('hex');
 
-const formatSealedRuns = (header: string, runs: readonly JsonValue[], key: Redacted.Redacted) => {
+type Seal = (n: number, text: string) => string;
+
+const formatSealedRuns = (header: string, runs: readonly JsonValue[], n: number, seal: Seal) => {
   if (!runs.length) return header;
   const text = JSON.stringify(runs).replaceAll('--', '\\u002d\\u002d');
-  return `${header}\n<!-- agentgraph runs ${sealRuns(text, key)} ${text} -->`;
+  return [header, `<!-- agentgraph runs ${seal(n, text)} ${text} -->`].filter(Boolean).join('\n');
 };
 
-const readSealedRuns = (body: string, key: Redacted.Redacted) => {
-  const [, seal, text] = sealedRuns.exec(getStatusHeader(body)) ?? [];
-  return text && seal === sealRuns(text, key)
-    ? parseJson(Schema.Array(JsonValue), text, 'the run records in the status block')
+const readSealedRuns = (body: string, n: number, seal: Seal) => {
+  const [, sealed, text] = sealedRuns.exec(getStatusHeader(body)) ?? [];
+  return text && sealed === seal(n, text)
+    ? parseJson(Schema.Array(JsonValue), text, 'the run records in the status block').filter(
+        r => isRecord(r) && isRecord(r.subject) && r.subject.id === String(n)
+      )
     : [];
 };
 

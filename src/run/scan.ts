@@ -6,12 +6,13 @@ import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { isAgentBranch } from '../git.ts';
 import { Store } from '../store.ts';
+import { startRun } from './start.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { findRunPull } from './pull/branch.ts';
 import { isInScope, findTriggerColumns, findSettledRuns, makeColumnTrust, pickNewest } from './events.ts';
-import { type Run, RunRecord, type StoreError, type TrackerError } from '../types.ts';
+import { Checkpoint, type Run, type StoreError, type TrackerError } from '../types.ts';
 
 import { issueDebounceMs, syncIssue, type DriveFork } from './sync.ts';
 
@@ -81,17 +82,6 @@ const readIssueScan = (
     return { all, listed, latest, fetched, look, deferred, read };
   });
 
-const restoreRuns = Effect.gen(function* () {
-  const subjects = yield* Subjects;
-  if (!subjects.handles(RestoreRuns)) return;
-  const store = yield* Store;
-  for (const given of yield* subjects.send(RestoreRuns, undefined)) {
-    const decoded = Schema.decodeUnknownResult(RunRecord)(given);
-    if (Result.isFailure(decoded)) yield* Effect.logWarning(`1 skipped restored run: ${decoded.failure.message}`);
-    else if (!(yield* store.getRecord(decoded.success.id))) yield* store.put(decoded.success);
-  }
-}).pipe(Effect.catchTag('TrackerError', e => Effect.logWarning('restore runs', e)));
-
 export const scanIssuesAndRunningRuns = (
   graph: Graph,
   meta?: Run['meta'],
@@ -99,7 +89,12 @@ export const scanIssuesAndRunningRuns = (
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    yield* restoreRuns;
+    const given = yield* Effect.flatMap(Subjects, s =>
+      s.handles(RestoreRuns) ? s.send(RestoreRuns, undefined) : Effect.succeed([])
+    ).pipe(Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning('restore runs', e), undefined)));
+    for (const decoded of (given ?? []).map(g => Schema.decodeUnknownResult(Checkpoint)(g)))
+      if (Result.isFailure(decoded)) yield* Effect.logWarning(`1 skipped restored run: ${decoded.failure.message}`);
+      else yield* startRun({ ...decoded.success, sessions: {} });
     const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, 0, fork);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks);
     const from = pickNewest(...all.map(r => r.started));
@@ -110,7 +105,7 @@ export const scanIssuesAndRunningRuns = (
       .filter(w => w.on.feedback)
       .flatMap(w => findSettledRuns(graph, w, all));
     const held = [...runs, ...ended].map(r => readIssueNumber(r.subject));
-    const issues = [...new Set([...held, ...requested, ...open.map(t => t.number)])];
+    const issues = [...new Set([...held, ...(given ? [...requested, ...open.map(t => t.number)] : [])])];
     const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n, meta)), {
       concurrency: graph.limits.parallel,
     })).flat();

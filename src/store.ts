@@ -16,7 +16,7 @@ import { open, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { gunzip, gzip, zstdCompress, zstdDecompress } from 'node:zlib';
-import { Context, Effect, Layer, Schema, Stream, type Scope, Semaphore } from 'effect';
+import { Context, Effect, Layer, Predicate, Schema, Stream, type Scope, Semaphore } from 'effect';
 import { createLock, LockHeldError, waitForLock } from './owner.ts';
 import { isRunDone } from './workflow.ts';
 import { PluginMetadata, getRunOrigin } from './meta.ts';
@@ -194,26 +194,16 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
     Effect.tryPromise({ try: f, catch: cause => new StoreError({ path, cause }) });
   const readLines = <S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S) =>
     io(path, async () => parseJsonlRows(path, await readRecord(path), schema));
+  const skip = (e: StoreError) => Effect.as(Effect.logWarning(`1 skipped run ${e.message}`), undefined);
   const readRun = (id: string) => {
     const path = getRecordPath(dir, id, 'run');
-    return io(path, () => readFile(path, 'utf8').catch(readOrUndefined)).pipe(
-      Effect.flatMap(text =>
-        Effect.try({
-          try: () => (text === undefined ? text : parseJson(RunRecord, text, path)),
-          catch: e => e as Error,
-        }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped run ${e.message}`), undefined)))
-      )
+    return io(path, () => readFile(path, 'utf8').then(text => parseJson(RunRecord, text, path), readOrUndefined)).pipe(
+      Effect.catchIf(e => !Predicate.hasProperty(e.cause, 'code'), skip)
     );
   };
   const listRecords = (filter: Parameters<InstanceHost['store']['list']>[0] = {}) =>
     io(dir, async () => readDirOrEmpty(dir)).pipe(
-      Effect.flatMap(ids =>
-        Effect.forEach(
-          ids,
-          id => Effect.catch(readRun(id), e => Effect.as(Effect.logWarning(`1 skipped run ${e.message}`), undefined)),
-          { concurrency: 8 }
-        )
-      ),
+      Effect.flatMap(ids => Effect.forEach(ids, id => Effect.catch(readRun(id), skip), { concurrency: 8 })),
       Effect.map(runs =>
         runs.filter(
           (run): run is RunRecord =>

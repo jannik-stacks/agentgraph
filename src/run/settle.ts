@@ -8,7 +8,7 @@ import {
   writeSubject,
 } from '../subjects.ts';
 import { randomUUID } from 'node:crypto';
-import { Effect, Stream, Schedule } from 'effect';
+import { Effect, Schema, Stream, Schedule } from 'effect';
 import { type Workflow, isQuiet, isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
@@ -21,7 +21,7 @@ import { type Applied, makeSubject, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
 import { findRouter, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
-import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
+import { Checkpoint, type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
 
 export const useRunLink =
   (run: Run, session = run.sessions[run.step]?.id) =>
@@ -109,12 +109,17 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
           router
         );
         const on = pull?.number ?? n;
-        const open = runs
-          .filter(r => !isRunDone(r))
-          .map(({ sessions: _sessions, judges: _judges, ...r }) => ({ ...r, sessions: {} }));
+        const kept = runs
+          .filter(r => !isRunDone(r) || r === runs.findLast(isRunDone))
+          .map(r =>
+            Schema.encodeSync(Checkpoint)(
+              r.waiting && 'why' in r.waiting ? { ...r, waiting: { ...r.waiting, why: '' } } : r
+            )
+          );
+        const to = (k: number) => ({ header: k === on ? header : '', ...(k === n && { runs: kept }) });
         yield* Effect.forEach(on === n ? [on] : [on, n], k =>
           subjects
-            .send(SetHeader, k === on ? { header, runs: open } : { header: '' }, makeSubject(run.subject, k))
+            .send(SetHeader, to(k), makeSubject(run.subject, k))
             .pipe(Effect.catchTag('TrackerError', e => Effect.logWarning(`status header of #${k}`, e)))
         );
       }

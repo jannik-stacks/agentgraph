@@ -11,7 +11,7 @@ import { makeDispatch, makeHandlers } from '../../../src/dispatch.ts';
 import { type Applied, type Comment, Event, Issue, isBotLogin, readIssueNumber } from '../../../src/event.ts';
 import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, readGit } from '../../../src/git.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
-import { JsonValue } from '../../../src/meta.ts';
+import { isRecord, JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
 import { makePlugin, makePluginFiles, type PluginWatch } from '../../../src/plugin.ts';
 import type { Proposal } from '../../../src/proposal.ts';
@@ -530,12 +530,12 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
         await mkdir(dirname(into), { recursive: true });
         await rename(from, into);
       }),
-    setHeader: ({ header, runs = [] }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) =>
+    setHeader: ({ header, runs }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) =>
       locked(async () => {
         const t = await must(Number(subject.id));
         const body = makeBodyWithStatus(t.body, header);
         if (body !== t.body) writeIssue(dir, { ...t, body });
-        writeFileAtomic(getIssuePath(dir, t.number, 'runs.json'), runs);
+        if (runs) writeFileAtomic(getIssuePath(dir, t.number, 'runs.json'), runs);
       }),
     restore: locked(async () => {
       const open = (await readIssues(dir)).filter(t => t.state === 'open');
@@ -544,7 +544,7 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
           Schema.Array(JsonValue),
           (await readIssueFile(dir, n, 'runs.json')) ?? '[]',
           getIssuePath(dir, n, 'runs.json')
-        );
+        ).filter(r => isRecord(r) && isRecord(r.subject) && r.subject.id === String(n));
       return (await Promise.all(open.map(t => read(t.number)))).flat();
     }),
     readData: ({ subject }: SubjectBinding) =>

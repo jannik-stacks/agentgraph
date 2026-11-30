@@ -238,6 +238,15 @@ const columnPages = (headers: Headers, after?: string | null) => ({
         },
 });
 
+const readRestored = (bodies: Record<number, string>) => {
+  const f = fake({
+    'GET /repos/o/r/issues?state=open&per_page=100': Object.entries(bodies).map(([n, body]) =>
+      issue(Number(n), { body })
+    ),
+  });
+  return Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.restore);
+};
+
 describe('githubTracker', () => {
   it('searches only this repository’s issues and reuses search ETags', async () => {
     const f = fake({
@@ -1641,31 +1650,49 @@ describe('githubTracker', () => {
     expect(read.body).toBe('Human text, edited.');
   });
 
-  it('seals the open runs into the status block and gives back only the runs it sealed', async () => {
-    let body = 'Human text.';
-    const runs = [{ id: 'r1', step: 'implement', note: 'a -- b' }];
-    const f = fake({
-      'GET /repos/o/r/issues/7': () => ({ body: issue(7, { body }) }),
-      'GET /repos/o/r/issues/7/comments': [],
-      'GET /repos/o/r/issues/7/events': [],
-      'PATCH /repos/o/r/issues/7': (next: Body) => {
-        body = next.body ?? '';
-        return { body: {} };
-      },
-      'GET /repos/o/r/issues?state=open&per_page=100': () => ({
-        body: [issue(7, { body }), issue(8, { body: body.replace('r1', 'r2') }), issue(9)],
-      }),
-    });
-    await run(f, runSubjectRequest(SetHeader, 7, { header: '※ waiting', runs }));
-    const github = makeGithub(app, { fetch: f.fetch });
-    const restored = await Effect.runPromise(github.reads.restore);
-    const shown = await Effect.runPromise(github.reads.issue(7));
+  it('seals the runs to the repository and the issue, and gives back only the runs sealed where they are found', async () => {
+    const runs = [
+      { id: 'r1', subject: { plugin: 'github', id: '7' }, note: 'a -- b' },
+      { id: 'r2', subject: { plugin: 'github', id: '8' } },
+    ];
+    const seal = async (node_id: string) => {
+      let body = 'Human text.';
+      const f = fake({
+        'GET /repos/o/r': { node_id },
+        'GET /repos/o/r/issues/7': () => ({ body: issue(7, { body }) }),
+        'PATCH /repos/o/r/issues/7': (next: Body) => {
+          body = next.body ?? '';
+          return { body: {} };
+        },
+      });
+      await run(f, runSubjectRequest(SetHeader, 7, { header: '※ waiting', runs }));
+      return body;
+    };
+    const own = await seal('R_test');
+    const other = await seal('R_other');
     expect([
-      restored,
-      body.includes('a -- b'),
-      body.startsWith('<!-- agentgraph status -->\n※ waiting\n'),
-      shown.body,
-    ]).toEqual([runs, false, true, 'Human text.']);
+      await readRestored({ 7: own, 8: own, 9: 'Human text.' }),
+      await readRestored({ 7: other }),
+      own.includes('a -- b'),
+      own.startsWith('<!-- agentgraph status -->\n※ waiting\n'),
+      own.endsWith('Human text.'),
+    ]).toEqual([[runs[0]], [], false, true, true]);
+  });
+
+  it('keeps writing the status block after a body edit fails validation', async () => {
+    const replies = [{ status: 422, body: { message: 'body is too long' } }, { body: {} }];
+    const f = fake({
+      'GET /repos/o/r/issues/7': { number: 7, body: 'x' },
+      'PATCH /repos/o/r/issues/7': () => replies.shift()!,
+    });
+    await run(
+      f,
+      Effect.andThen(
+        runSubjectRequest(SetHeader, 7, { header: '※ a' }),
+        runSubjectRequest(SetHeader, 7, { header: '※ b' })
+      )
+    );
+    expect(f.calls.filter(c => c.method === 'PATCH').map(c => c.body?.body?.split('\n')[1])).toEqual(['※ a', '※ b']);
   });
 
   it('warns once and leaves a body alone when the App may not edit it', async () => {
