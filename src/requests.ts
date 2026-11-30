@@ -1,7 +1,9 @@
-import { Context, Schema, Struct } from 'effect';
-import { Rpc } from 'effect/rpc';
-import { type Applied, issueStatuses } from './event.ts';
-import { FieldProposal } from './proposal.ts';
+import { Predicate, Result, Schema, SchemaRepresentation } from 'effect';
+import { Rpc, RpcSchema } from 'effect/rpc';
+import { Event, issueStatuses } from './event.ts';
+import { getSha } from './hash.ts';
+import { JsonValue } from './meta.ts';
+import { Watch } from './result.ts';
 
 export const Status = Schema.Literals(issueStatuses);
 
@@ -12,41 +14,110 @@ export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Sche
   }
 }
 
-const Many = Context.Reference<boolean>('agentgraph/many', { defaultValue: () => false });
-
-export type Request = Rpc.AnyWithProps;
+export type PluginRequest = Rpc.AnyWithProps;
 type Codec = Schema.Codec<unknown, unknown>;
 
-export const readRequest = (request: Request) => ({
-  name: request._tag,
-  payload: request.payloadSchema as Codec,
-  error: request.errorSchema as Codec,
-  many: Context.get(request.annotations, Many),
-});
+export const readRequest = ({ _tag, payloadSchema, successSchema, errorSchema }: PluginRequest) => {
+  const stream = RpcSchema.isStreamSchema(successSchema);
+  const [success, error] = stream ? [successSchema.success, successSchema.error] : [successSchema, errorSchema];
+  const shape = SchemaRepresentation.toRepresentations([payloadSchema.ast, success.ast, error.ast]);
+  const codecs = { payload: payloadSchema as Codec, success: success as Codec, error: error as Codec };
+  return { name: _tag, ...codecs, stream, digest: getSha(JSON.stringify({ stream, shape }), 16) };
+};
+
+export const runCodec = (where: string, part: string, codec: Codec, how: 'encode' | 'decode', value: unknown) => {
+  const converted =
+    how === 'encode' ? Schema.encodeUnknownResult(codec)(value) : Schema.decodeUnknownResult(codec)(value);
+  if (Result.isSuccess(converted)) return converted.success;
+  throw new Error(`${where}: the ${part} does not match the request: ${converted.failure.message}`);
+};
+
+export class RequestFailure extends Error {
+  readonly failure: unknown;
+  constructor(message: string, failure: unknown) {
+    super(message);
+    this.failure = failure;
+  }
+}
+
+class StrayError extends Error {}
+
+export const runRequest = async (
+  where: string,
+  request: PluginRequest | undefined,
+  how: 'encode' | 'decode',
+  input: unknown,
+  run: (payload: unknown) => Promise<unknown>
+) => {
+  if (!request) return run(input);
+  const { payload, success, error } = readRequest(request);
+  const result = await run(runCodec(where, 'payload', payload, how, input)).catch((thrown: unknown) => {
+    if (thrown instanceof RequestFailure) throw runCodec(where, 'error', error, 'decode', thrown.failure);
+    if (thrown instanceof StrayError || Schema.is(error)(thrown)) throw thrown;
+    throw new StrayError(`${where} threw outside its error schema: ${String(thrown)}`, { cause: thrown });
+  });
+  return runCodec(where, 'result', success, how === 'encode' ? 'decode' : 'encode', result);
+};
 
 const StatusChanged = Rpc.make('status.changed', {
   payload: { from: Schema.optionalKey(Status), to: Status },
   error: Refused,
-}).annotate(Many, true);
+});
+
+export const SessionResult = Schema.UndefinedOr(
+  Schema.Struct({
+    meta: Schema.optionalKey(JsonValue),
+    call: Schema.optionalKey(
+      Schema.Struct({
+        verb: Schema.Literals(['wait', 'stop', 'cancel']),
+        input: Schema.Struct({ why: Schema.NonEmptyString }),
+      })
+    ),
+    minutes: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+    costNote: Schema.optionalKey(Schema.String),
+    watch: Schema.optionalKey(Watch),
+  })
+);
+
+const SessionChecked = Rpc.make('session.checked', {
+  payload: {
+    labels: Schema.optionalKey(Schema.Array(Schema.String)),
+    events: Schema.optionalKey(Schema.Array(Event)),
+    spend: Schema.Struct({ usd: Schema.Finite, unpriced: Schema.optionalKey(Schema.String) }),
+    minutes: Schema.Finite,
+    stop: Schema.optionalKey(Schema.Literal('timeout')),
+  },
+  success: SessionResult,
+});
+
+export const Events = Rpc.make('events', {
+  success: Schema.Struct({ instance: Schema.String, event: Event }),
+  stream: true,
+});
+
+const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown));
+export const ReadInstances = Rpc.make('instances.read', {
+  success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
+});
 
 export interface Requests {
   'status.changed': typeof StatusChanged;
+  'session.checked': typeof SessionChecked;
+  events: typeof Events;
 }
 
-export const sent: Readonly<Record<string, { request: Request; hook: 'status' }>> = {
+export const sent: Readonly<Record<string, { request: PluginRequest; hook: 'status' | 'session' | 'watch' }>> = {
   'status.changed': { request: StatusChanged, hook: 'status' },
+  'session.checked': { request: SessionChecked, hook: 'session' },
+  events: { request: Events, hook: 'watch' },
 };
 
-export type HandlerHost = {
-  issue: number;
-  write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;
-};
+export type Subject = { plugin: string; id: string };
+export type Binding = { caller: string; subject: Subject | undefined; operation: string };
 
-const FieldPayload = FieldProposal.mapFields(Struct.omit(['kind']));
-
-export const handled: Readonly<Record<string, (payload: unknown, host: HandlerHost) => Promise<void>>> = {
-  'board.setField': async (payload, { issue, write }) => {
-    const applied = await write(issue, { kind: 'field', ...Schema.decodeUnknownSync(FieldPayload)(payload) });
-    if (!applied.ok) throw new Refused({ reason: applied.reason ?? 'the tracker refused the field' });
-  },
-};
+export const readFailure = (error: unknown) =>
+  error instanceof RequestFailure
+    ? { failure: error.failure }
+    : Predicate.hasProperty(error, '_tag')
+      ? { failure: { ...error } }
+      : {};

@@ -1,13 +1,28 @@
-import { Array, Predicate, Record, Schema } from 'effect';
+import { Predicate, type Redacted, Record, Result, Schema, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
-import type { PluginManifest } from './remote-plugin.ts';
-import { type HandlerHost, handled, readRequest, type Request, type Requests, sent } from './requests.ts';
+import type { Applied, Event } from './event.ts';
+import type { KeyLocation } from './keys.ts';
+import type { FieldProposal } from './proposal.ts';
+import {
+  type Binding,
+  Events,
+  type ReadInstances,
+  runRequest,
+  readRequest,
+  type PluginRequest,
+  type Requests,
+  sent,
+} from './requests.ts';
 
-type Need = Request | { request: Request; optional: true };
+type Need = PluginRequest | { request: PluginRequest; optional: true };
+type Key =
+  | Schema.Top
+  | { at: readonly ('settings' | 'workflow' | 'step' | 'on')[]; schema: Schema.Codec<unknown, unknown> };
+type ReadKey<V> = V extends { schema: infer S } ? S : V;
 type Call<R> = (payload: Rpc.Payload<R>) => Promise<Rpc.Success<R>>;
 
-export type Context<K, N> = {
-  keys: { [P in keyof K]: K[P] extends Schema.Top ? K[P]['Type'] : never };
+export type RequestContext<K, N> = Binding & {
+  keys: { [P in keyof K]: K[P] extends { at: readonly 'on'[] } ? undefined : Schema.Schema.Type<ReadKey<K[P]>> };
   needs: { [P in keyof N]: N[P] extends { request: infer R; optional: true } ? Call<R> | undefined : Call<N[P]> };
   files: { dir: string };
   meta: { read(): unknown };
@@ -15,73 +30,140 @@ export type Context<K, N> = {
   signal: AbortSignal;
 };
 
-type Hooks<C> = {
-  [R in keyof Requests]?: (payload: Rpc.Payload<Requests[R]>, context: C) => Promise<Rpc.Success<Requests[R]>>;
+type Contracts<H extends readonly PluginRequest[]> = { [R in H[number] as R['_tag']]: R };
+type Hooks<C, T> = {
+  [R in keyof T]?: (
+    payload: Rpc.Payload<T[R]>,
+    context: C
+  ) => [Rpc.SuccessChunk<T[R]>] extends [never] ? Promise<Rpc.Success<T[R]>> : AsyncIterable<Rpc.SuccessChunk<T[R]>>;
 };
-type Hook = (payload: unknown, context: Context<unknown, unknown>) => Promise<unknown>;
-type Host = Omit<Context<unknown, unknown>, 'keys' | 'needs'> & Pick<HandlerHost, 'write'> & { settings: unknown };
+type Produced = Promise<unknown> | AsyncIterable<unknown>;
+type AuthorHook = (payload: unknown, context: RequestContext<unknown, unknown>) => Produced;
 
-export const optional = <R extends Request>(request: R) => ({ request, optional: true as const });
+export type RequestHost = Omit<RequestContext<unknown, unknown>, 'keys' | 'needs'> & {
+  settings: unknown;
+  key: unknown;
+  claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
+  env: Readonly<Record<string, Redacted.Redacted>>;
+  repo: string;
+  handled: readonly string[];
+  need: (request: string, payload: unknown, schema?: PluginRequest) => Promise<unknown>;
+  write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;
+  readInstances: () => Promise<Rpc.Success<typeof ReadInstances>>;
+};
+type WatchHost = Pick<RequestHost, 'files' | 'log' | 'handled' | 'need' | 'readInstances'> & {
+  deliver: (delivery: { instance: string; events: Event[] }) => Promise<unknown>;
+};
+export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;
+
+export const optional = <R extends PluginRequest>(request: R) => ({ request, optional: true as const });
+
+const runHook =
+  <R extends PluginRequest, C>(
+    request: R,
+    open: (host: RequestHost) => C | Promise<C>,
+    run: (payload: Rpc.Payload<R>, context: C) => Produced
+  ): RequestHook =>
+  (input, host) =>
+    runRequest(request._tag, request, 'decode', input, async payload =>
+      run(payload as Rpc.Payload<R>, await open(host))
+    );
+
+export const makeHandler = <R extends PluginRequest>(
+  request: R,
+  run: (payload: Rpc.Payload<R>, host: RequestHost) => Promise<Rpc.Success<R>>
+) => {
+  const { name, digest } = readRequest(request);
+  return { hooks: { [name]: runHook(request, host => host, run) }, handles: { [name]: digest } };
+};
 
 export const definePlugin = <
-  K extends Record.ReadonlyRecord<string, Schema.Top>,
+  K extends Record.ReadonlyRecord<string, Key>,
   N extends Record.ReadonlyRecord<string, Need>,
->(plugin: {
-  name: string;
-  keys?: K;
-  needs?: N;
-  hooks?: Hooks<Context<K, N>>;
-}) => {
-  const { name, keys = {}, needs = {}, hooks = {} } = plugin;
-  const own: Record.ReadonlyRecord<string, Schema.Top> = keys;
-  const other = Record.keys(own).find(key => key !== name);
-  if (other !== undefined) throw new Error(`plugin ${name}: key ${other} needs a place; only the key ${name} has one`);
+  H extends readonly PluginRequest[] = [],
+>(
+  plugin: {
+    name: string;
+    handles?: H;
+    hooks?: Hooks<RequestContext<K, N>, Requests & Contracts<H>>;
+  } & (Record<never, never> extends K ? { keys?: K } : { keys: K }) &
+    (Record<never, never> extends N ? { needs?: N } : { needs: N })
+) => {
+  const { name, keys = {}, needs = {}, handles = [], hooks = {} } = plugin;
+  const own: Record.ReadonlyRecord<string, Key> = keys;
+  for (const [key, value] of Record.toEntries(own))
+    if (key !== name && (Schema.isSchema(value) || value.at.some(at => at === 'workflow' || at === 'step')))
+      throw new Error(`plugin ${name}: key ${key} can sit in settings or on only; the key ${name} can sit anywhere`);
+  const readKey = async (key: string, value: Key, host: RequestHost) => {
+    if (Schema.isSchema(value)) return host.settings;
+    if (value.at.every(at => at === 'on')) return undefined;
+    return Schema.decodeUnknownSync(value.schema)(
+      (key === name ? host.key : await host.claim('settings', '', key)) ?? {}
+    );
+  };
   const listed: Record.ReadonlyRecord<string, Need> = needs;
   const wanted = Record.map(listed, need => ('optional' in need ? need : { request: need }));
-  const call = (host: HandlerHost) =>
+  const call = ({ handled, need }: Pick<RequestHost, 'handled' | 'need'>) =>
     Record.map(wanted, ({ request }) => {
-      const { name: requested, payload } = readRequest(request);
-      const handle = handled[requested];
-      return handle && ((value: unknown) => handle(Schema.encodeUnknownSync(payload)(value), host));
+      const requested = readRequest(request).name;
+      return handled.includes(requested) ? (value: unknown) => need(requested, value, request) : undefined;
     });
-  const lower = ([request, hook]: [string, Hook]) => {
-    const shipped = sent[request];
-    if (!shipped) throw new Error(`plugin ${name} hooks ${request}, which the engine does not send`);
-    const { payload, error, many } = readRequest(shipped.request);
-    const run = async ({ issue, ...input }: { issue: number }, { settings, write, files, meta, log, signal }: Host) => {
-      const context = { keys: { [name]: settings }, needs: call({ issue, write }), files, meta, log, signal };
-      try {
-        await hook(Schema.decodeUnknownSync(payload)(input), context);
-      } catch (thrown) {
-        if (Schema.is(error)(thrown)) throw thrown;
-        throw new Error(`${request} threw outside its error schema: ${String(thrown)}`, { cause: thrown });
-      }
+  const open = async (host: RequestHost) => ({
+    ...Struct.pick(host, ['caller', 'subject', 'operation', 'files', 'meta', 'log', 'signal']),
+    keys: Record.fromEntries(
+      await Promise.all(Record.collect(own, async (key, value) => [key, await readKey(key, value, host)] as const))
+    ),
+    needs: call(host),
+  });
+  const stream =
+    (hook: AuthorHook) =>
+    async ({ files, log, deliver, ...host }: WatchHost) => {
+      const controller = new AbortController();
+      const { signal } = controller;
+      const meta = { read: () => undefined };
+      const binding = { caller: 'engine', subject: undefined, operation: 'events' };
+      const produced = hook(undefined, { ...binding, keys: {}, needs: call(host), files, meta, log, signal });
+      if (Predicate.isPromise(produced)) throw new Error(`plugin ${name}: hook events with an async function*`);
+      const items = produced[Symbol.asyncIterator]();
+      const pumped = (async () => {
+        for (let next = await items.next(); !next.done && !signal.aborted; next = await items.next()) {
+          const { instance, event } = Schema.decodeUnknownSync(Events.successSchema.success)(next.value);
+          const result = await deliver({ instance, events: [event] });
+          if (Predicate.hasProperty(result, 'why')) log(String(result.why));
+        }
+      })().catch((e: Error) => log(`events ended: ${e.message}`));
+      return async () => {
+        controller.abort();
+        await Promise.all([items.return?.(), pumped]);
+      };
     };
-    return { hook: shipped.hook, run, many, request };
-  };
-  const given = hooks as Record.ReadonlyRecord<string, Hook | undefined>;
-  const lowered = Array.map(Record.toEntries(Record.filter(given, Predicate.isNotUndefined)), lower);
-  const handles = Array.flatMap(lowered, ({ many, request }) => (many ? [] : [request]));
+  const contracts = new Map(handles.map(request => [readRequest(request).name, request]));
+  const given = Record.filter(hooks as Record.ReadonlyRecord<string, AuthorHook | undefined>, Predicate.isNotUndefined);
+  const [handled, sends] = Record.partition(given, (hook, request) => {
+    const shipped = Object.hasOwn(sent, request) ? sent[request]!.request : undefined;
+    const contract = shipped ?? contracts.get(request);
+    if (!contract) throw new Error(`plugin ${name} hooks ${request}; list its request in handles`);
+    return (shipped ? Result.fail : Result.succeed)(hook);
+  });
+  const { events, ...on } = sends;
+  const claims = Record.collect(own, (key, value) =>
+    Schema.isSchema(value) ? [] : value.at.map(at => ({ at, key, schema: value.schema }))
+  ).flat();
   return {
     name,
-    ...(own[name] && { settingsSchema: own[name] }),
-    on: Record.fromEntries(Array.map(lowered, ({ hook, run }) => [hook, run])),
-    needs: Record.map(wanted, ({ request, ...rest }) => ({ ...rest, request: readRequest(request).name })),
-    ...(handles.length > 0 && { handles }),
+    ...(Schema.isSchema(own[name]) && { settingsSchema: own[name] }),
+    ...(claims.length > 0 && { claims }),
+    ...(!Record.isEmptyRecord(on) && {
+      on: Record.mapEntries(on, (hook, request) => [sent[request]!.hook, runHook(sent[request]!.request, open, hook)]),
+    }),
+    ...(events && { watch: stream(events) }),
+    needs: Record.map(wanted, ({ request, ...rest }) => {
+      const { name: requested, digest } = readRequest(request);
+      return { ...rest, request: requested, digest };
+    }),
+    ...(!Record.isEmptyRecord(handled) && {
+      hooks: Record.map(handled, (hook, request) => runHook(contracts.get(request)!, open, hook)),
+      handles: Record.map(handled, (_, request) => readRequest(contracts.get(request)!).digest),
+    }),
   };
-};
-
-export const ensureHandlers = (manifests: readonly Pick<PluginManifest, 'name' | 'needs' | 'handles'>[]) => {
-  const handlers = [
-    ...Array.map(Record.keys(handled), request => ({ request, by: 'the engine' })),
-    ...Array.flatMap(manifests, m => Array.map(m.handles ?? [], request => ({ request, by: `plugin ${m.name}` }))),
-  ];
-  for (const { request, by } of handlers) {
-    const other = handlers.find(h => h.request === request && h.by !== by);
-    if (other) throw new Error(`${request} takes one handler, but ${other.by} and ${by} both handle it`);
-  }
-  for (const { name, needs = {} } of manifests)
-    for (const { request, optional } of Record.values(needs))
-      if (!optional && !handlers.some(h => h.request === request))
-        throw new Error(`plugin ${name} needs ${request}, which neither a listed plugin nor the engine handles`);
 };

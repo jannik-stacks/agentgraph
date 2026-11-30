@@ -59,7 +59,10 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       });
     const admit = (issue?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
       Effect.gen(function* () {
-        const hookResult = yield* runSessionHooks(graph, current, { ...(issue && { issue }), ...(stop && { stop }) });
+        const hookResult = yield* runSessionHooks(graph, current, {
+          ...(issue && { labels: issue.labels, events: issue.events }),
+          ...(stop && { stop }),
+        });
         if (JSON.stringify(hookResult.run) !== JSON.stringify(current)) yield* store.put((current = hookResult.run));
         const { call } = hookResult;
         const outcome = call && verbTable[call.verb].apply(current, call.input, call);

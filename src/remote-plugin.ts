@@ -14,6 +14,7 @@ import { isRecord, type JsonValue } from './meta.ts';
 import { Proposal } from './proposal.ts';
 import { parseJson } from './read.ts';
 import type { PageHost } from './page.ts';
+import { type Binding, readFailure, RequestFailure } from './requests.ts';
 
 export const hookKinds = ['event', 'status', 'delivery', 'end', 'session'] as const;
 export const keyLocations = ['settings', 'workflow', 'step', 'agent', 'check'] as const;
@@ -47,10 +48,14 @@ export const PluginManifest = Schema.Struct({
   needs: Schema.optionalKey(
     Schema.Record(
       Schema.String,
-      Schema.Struct({ request: Schema.String, optional: Schema.optionalKey(Schema.Literal(true)) })
+      Schema.Struct({
+        request: Schema.String,
+        digest: Schema.String,
+        optional: Schema.optionalKey(Schema.Literal(true)),
+      })
     )
   ),
-  handles: Schema.optionalKey(Names),
+  handles: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 export type PluginManifest = typeof PluginManifest.Type;
 
@@ -79,6 +84,12 @@ const Ask = Schema.Union([
     step: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readInstances') }),
+  Schema.Struct({
+    ask: Schema.Int,
+    op: Schema.Literal('need'),
+    request: Schema.String,
+    payload: Schema.optionalKey(Schema.Unknown),
+  }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readRuns') }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readRun'), run: Schema.String }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readEvents'), since: Schema.String }),
@@ -96,7 +107,7 @@ export type AskFields = { [K in Ask['op']]: Omit<Extract<Ask, { op: K }>, 'ask'>
 const ServiceLine = Schema.Union([
   Ask,
   Schema.Struct({ done: Schema.Literal(true), result: Schema.optionalKey(Schema.Unknown) }),
-  Schema.Struct({ error: Schema.String }),
+  Schema.Struct({ error: Schema.String, failure: Schema.optionalKey(Schema.Unknown) }),
 ]);
 export type ServiceLine = typeof ServiceLine.Encoded;
 
@@ -117,6 +128,8 @@ type CallContext = Partial<PageHost> & {
   readFile?(ref: string): Promise<{ bytes: Uint8Array; type: string }>;
   readonly data?: { read(owner?: string): Promise<unknown>; write(value: unknown): Promise<void> };
   claim?(at: (typeof keyLocations)[number], name: string, key: string, step?: string): Promise<unknown>;
+  need?(request: string, payload: unknown): Promise<unknown>;
+  handled?: readonly string[];
 };
 
 const serviceFile = fileURLToPath(
@@ -127,21 +140,6 @@ const writable = new Set(['comment', 'label', 'react', 'field']);
 
 export const readSchema = (document: JsonSchema.Document<'draft-2020-12'>) =>
   SchemaRepresentation.fromJsonSchemaDocument(document, { patterns: 'apply' }) as Schema.Codec<unknown, unknown>;
-
-const listIssues = (value: unknown): number[] =>
-  Array.isArray(value)
-    ? value.flatMap(listIssues)
-    : isRecord(value)
-      ? Object.entries(value).flatMap(([key, v]) =>
-          key !== 'issue'
-            ? listIssues(v)
-            : typeof v === 'number'
-              ? [v]
-              : isRecord(v) && typeof v.number === 'number'
-                ? [v.number, ...listIssues(v)]
-                : listIssues(v)
-        )
-      : [];
 
 const readEnv = (context: CallContext) =>
   Object.fromEntries(Object.entries(context.env).map(([name, value]) => [name, Redacted.value(value)]));
@@ -204,7 +202,7 @@ const openService = (entry: ServedEntry, context: CallContext) => {
   return opened;
 };
 
-const answer = async (ask: Ask, context: CallContext, issues: Set<number>) => {
+const answer = async (ask: Ask, context: CallContext) => {
   const { tracker, readInstances, readRuns, readRun, readEvents, deliver, data, claim, readFile, write } = context;
   if (ask.op === 'searchIssues' && tracker) return tracker.searchIssues(ask.query, ask.options);
   if (ask.op === 'readInstances' && readInstances) return readInstances();
@@ -212,6 +210,7 @@ const answer = async (ask: Ask, context: CallContext, issues: Set<number>) => {
   if (ask.op === 'readRun' && readRun) return readRun(ask.run);
   if (ask.op === 'readEvents' && readEvents) return readEvents(ask.since);
   if (ask.op === 'deliver' && deliver) return deliver(ask);
+  if (ask.op === 'need' && context.need) return context.need(ask.request, ask.payload);
   if (ask.op === 'readClaim' && claim) return claim(ask.at, ask.name, ask.key, ask.step);
   if (ask.op === 'readData' && data) return data.read(ask.owner);
   if (ask.op === 'writeData' && data) return data.write(ask.value);
@@ -219,8 +218,6 @@ const answer = async (ask: Ask, context: CallContext, issues: Set<number>) => {
     return readFile(ask.ref).then(file => ({ type: file.type, bytes: Buffer.from(file.bytes).toString('base64') }));
   if (ask.op !== 'write' || !write) throw new Error(`${ask.op} is not open to this call`);
   if (!writable.has(ask.proposal.kind)) throw new Error(`a plugin cannot write ${ask.proposal.kind}`);
-  if (!issues.has(ask.issue))
-    return { proposal: ask.proposal, ok: false, reason: `issue ${ask.issue} is outside this call` };
   return write(ask.issue, ask.proposal);
 };
 
@@ -229,7 +226,7 @@ export const makeService = (entry: ServedEntry) => {
   const call = async (
     path: string,
     context: CallContext,
-    body: { input: unknown; meta?: unknown; key?: unknown },
+    body: { input: unknown; meta?: unknown; key?: unknown } & Partial<Binding & { handled: readonly string[] }>,
     signal?: AbortSignal
   ) => {
     const service = await openService(entry, context);
@@ -243,14 +240,14 @@ export const makeService = (entry: ServedEntry) => {
       });
     const response = await post(path, { call: id, repo: context.repo, ...body });
     if (!response.ok || !response.body) throw new Error(`plugin ${manifest.name}: ${path} answered ${response.status}`);
-    const issues = new Set(listIssues(body.input));
     for await (const text of createInterface({ input: Readable.fromWeb(response.body as ReadableStream) })) {
       const line = parseJson(ServiceLine, text, `plugin ${manifest.name}`);
+      if ('failure' in line) throw new RequestFailure(line.error, line.failure);
       if ('error' in line) throw new Error(`plugin ${manifest.name}: ${line.error}`);
       if ('done' in line) return line.result;
-      const reply = await answer(line, context, issues).then(
+      const reply = await answer(line, context).then(
         value => ({ value }),
-        (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })
+        (error: unknown) => ({ error: error instanceof Error ? error.message : String(error), ...readFailure(error) })
       );
       await post('answers', { call: id, ask: line.ask, ...reply });
     }
@@ -258,9 +255,12 @@ export const makeService = (entry: ServedEntry) => {
   };
   const watch = async (context: Omit<CallContext, 'repo'>) => {
     const stop = new AbortController();
-    call('watch', { ...context, repo: '' }, { input: {} }, stop.signal).catch(
-      (e: Error) => stop.signal.aborted || console.error(`${manifest.name}: watch ended: ${e.message}`)
-    );
+    call(
+      'watch',
+      { ...context, repo: '' },
+      { input: {}, ...(context.handled && { handled: context.handled }) },
+      stop.signal
+    ).catch((e: Error) => stop.signal.aborted || console.error(`${manifest.name}: watch ended: ${e.message}`));
     return async () => stop.abort();
   };
   return {

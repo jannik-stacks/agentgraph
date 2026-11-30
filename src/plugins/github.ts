@@ -41,7 +41,8 @@ import {
   type Event,
   type Issue,
 } from '../event.ts';
-import { makePlugin } from '../plugin.ts';
+import { makeHandler, makePlugin, Refused } from '../plugin.ts';
+import { SetField } from './board.ts';
 import { reviewTriggers } from './defaults.ts';
 import { pollEvery } from './poll.ts';
 import { parseJson } from '../read.ts';
@@ -1314,6 +1315,11 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
     name: 'github',
     data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     triggers: reviewTriggers,
+    ...makeHandler(SetField, async (field, { subject, write }) => {
+      if (!subject) throw new Refused({ reason: `field ${field.field} needs an issue` });
+      const applied = await write(Number(subject.id), { kind: 'field', ...field });
+      if (!applied.ok) throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
+    }),
     watch: async context => {
       const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
       const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };

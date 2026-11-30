@@ -8,20 +8,28 @@ if (!files.length) {
   process.exit(1);
 }
 const backup = '.bak-6-limits-settings';
-const keys = ['usd-per-run', 'max'];
+const moves = [
+  [
+    ['limits', 'usd-per-run'],
+    ['plugins', 'limits', 'usd-per-run'],
+  ],
+  [['limits', 'max'], ['limits-max']],
+  [['plugins', 'limits', 'max'], ['limits-max']],
+];
 
 for (const file of files) {
   const doc = parseDocument(readFileSync(file, 'utf8'));
-  const moved = keys.filter(key => doc.hasIn(['limits', key]));
-  if (!moved.length) continue;
+  const due = moves.filter(([from]) => doc.hasIn(from));
+  if (!due.length) continue;
   if (doc.getIn(['plugins', 'limits']) === false) throw new Error(`${file}: plugins.limits is false`);
-  for (const key of moved) {
-    if (doc.hasIn(['plugins', 'limits', key])) throw new Error(`${file}: plugins.limits.${key} is already set`);
-    doc.setIn(['plugins', 'limits', key], doc.getIn(['limits', key], true));
-    doc.deleteIn(['limits', key]);
+  for (const [from, to] of due) {
+    if (doc.hasIn(to)) throw new Error(`${file}: ${to.join('.')} is already set`);
+    doc.setIn(to, doc.getIn(from, true));
+    doc.deleteIn(from);
   }
-  if (doc.get('limits', true)?.items?.length === 0) doc.delete('limits');
+  for (const path of [['plugins', 'limits'], ['plugins'], ['limits']])
+    if (doc.getIn(path, true)?.items?.length === 0) doc.deleteIn(path);
   if (!existsSync(file + backup)) copyFileSync(file, file + backup);
   writeFileSync(file, doc.toString());
-  console.log(`${file}: limits ${moved.join(', ')} moved to plugins.limits`);
+  console.log(`${file}: ${due.map(([from, to]) => `${from.join('.')} moved to ${to.join('.')}`).join(', ')}`);
 }

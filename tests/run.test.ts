@@ -34,6 +34,7 @@ import {
 import { runSteps } from '../src/run/steps.ts';
 import { readEngineVersion } from '../src/git.ts';
 import { readPlugins } from '../src/plugin.ts';
+import { board, github } from '../src/plugins/index.ts';
 import { writeStatus } from '../src/run/settle.ts';
 import { type Checkout, type SandboxCommand, type Run, type SessionEvent } from '../src/types.ts';
 
@@ -241,7 +242,7 @@ describe('drive', () => {
     const a = writeStatusHook('a', "throw new Error('board down');");
     const b = writeStatusHook(
       'b',
-      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.tracker.searchIssues('hello') })); await ctx.write(change.issue, { kind: 'field', project: 'acme/3', field: 'Status', value: change.to });"
+      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.tracker.searchIssues('hello') })); await ctx.write(change.issue, { kind: 'field', project: 'acme/3', field: 'Status', value: change.to }); await ctx.files.write('stray.json', JSON.stringify(await ctx.write(change.issue + 1, { kind: 'field', project: 'acme/3', field: 'Status', value: 'stray' })));"
     );
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
@@ -261,9 +262,36 @@ describe('drive', () => {
     );
     expect(asked).toMatchObject({ status: 'waiting', reason: 'Continue?' });
     expect(fields.at(-1)).toEqual([7, { kind: 'field', project: 'acme/3', field: 'Status', value: 'needs-answer' }]);
+    expect(fields).not.toContainEqual([8, expect.anything()]);
+    expect(JSON.parse(readFileSync(join(where.data, 'plugins', 'b', 'stray.json'), 'utf8'))).toMatchObject({
+      ok: false,
+      reason: 'issue 8 is outside this call',
+    });
     const seen = JSON.parse(readFileSync(join(where.data, 'plugins', 'b', 'seen.json'), 'utf8'));
     expect(seen.change).toEqual({ run: asked.id, issue: 7, repo: graph.repo, from: 'working', to: 'needs-answer' });
     expect(seen.found).toEqual(expect.any(Array));
+  });
+
+  it('writes a board field through the github plugin', async () => {
+    const where = world();
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
+    const fields: unknown[] = [];
+    const settings = { board: { project: 'acme/3', fields: { Status: { 'needs-answer': 'Stuck' } } } };
+    const registry = await readPlugins([board(), github()], settings);
+    await run(
+      Effect.flatMap(Tracker, f =>
+        runSteps(w, fresh(), { ...graph, registry }).pipe(
+          Effect.provideService(Tracker, {
+            ...f,
+            apply: (n, p, work) =>
+              p.kind === 'field'
+                ? Effect.sync(() => (fields.push([n, p]), { proposal: p, ok: true }))
+                : f.apply(n, p, work),
+          })
+        )
+      )
+    );
+    expect(fields.at(-1)).toEqual([7, { kind: 'field', project: 'acme/3', field: 'Status', value: 'Stuck' }]);
   });
 
   it('calls on.end once when an ended run is shown twice before anything stores it', async () => {

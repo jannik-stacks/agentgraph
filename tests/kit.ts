@@ -29,6 +29,14 @@ export const makeTestHookContext = <S = undefined>(
   data: { read: async () => undefined, write: async () => {} },
   claim: async () => undefined,
   write,
+  caller: 'engine',
+  subject: { plugin: 'tracker', id: '7' },
+  operation: 'test',
+  handled: [],
+  need: async request => {
+    throw new Error(`no handler for ${request}`);
+  },
+  readInstances: async () => [],
 });
 
 export const makeRun = (run: Partial<RunRecord> & Pick<RunRecord, 'id'>): RunRecord => ({

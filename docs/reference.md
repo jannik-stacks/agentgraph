@@ -28,6 +28,7 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | `commands` | Map a verb or comment workflow name to true, false or a list of logins. [Commands](workflows.md#commands) |
 | `status` | Map issue statuses to display names, or use false to turn off display. [Issue status](workflows.md#status-on-the-issue) |
 | `plugins` | Settings for plugins in the config list. [Plugin keys](plugins.md#settings) |
+| `limits-max` | Highest `usd-per-run` and `minutes` that the `limits` plugin accepts from keys and labels. Without it, `usd-per-run` has no ceiling and `minutes` stops at `limits.minutes`. [Limits on an issue](workflows.md#limits-on-an-issue) |
 | `limits.memory`, `limits.cpus` | Docker command limits. Memory accepts `6m` through `64g` and defaults to `4g`. CPUs accept 0.01 through 64 and default to 1.5. |
 | `limits.minutes` | Positive command timeout in minutes. Defaults to 30. |
 | `limits.parallel`, `limits.sessions` | Positive command and session slot counts. Each defaults to 2. [Scheduling](workflows.md#order-and-limits) |

@@ -1,13 +1,7 @@
-import { Effect, Option, Schema, Stream } from 'effect';
+import { Effect, flow, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, Move } from '../event.ts';
-import {
-  type HookContext,
-  Patch,
-  type PluginHost,
-  type SessionHook,
-  SessionResult,
-  readPluginHost,
-} from '../plugin.ts';
+import { type HookContext, Patch, type SessionHook, readPluginHost } from '../plugin.ts';
+import { SessionResult } from '../requests.ts';
 import { OptionalText, type Proposal } from '../proposal.ts';
 import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { getSha } from '../hash.ts';
@@ -26,7 +20,8 @@ import {
 import { type IssueWithPull, getEvents } from '../context.ts';
 import { Tracker } from '../tracker.ts';
 import { Store } from '../store.ts';
-import { readClaim, readKey } from '../keys.ts';
+import { type KeyLocation, readClaim, readKey } from '../keys.ts';
+import { makeDispatch } from '../dispatch.ts';
 import { makeItemData } from './item.ts';
 import { spendMeasures, type Watch } from '../result.ts';
 import { readTotal } from './totals.ts';
@@ -181,23 +176,33 @@ const readHooks = (graph: Graph) =>
         Effect.tapErrorTag('TrackerError', e => Effect.logWarning(`${proposal.kind} for run ${run.id}`, e)),
         Effect.catchTag('TrackerError', e => Effect.succeed({ proposal, ok: false, reason: e.message }))
       );
-    return graph.registry.hooks.map(hook => ({
-      ...hook,
-      context: (run: Run, signal: AbortSignal): HookContext<unknown, unknown> & Pick<PluginHost, 'prices'> => ({
-        ...hook.context(host),
+    const open =
+      (run: Run, signal: AbortSignal, reach: readonly number[], own: Graph['registry']['hooks'][number]) =>
+      (plugin: string) => ({
+        ...(plugin === own.plugin ? own.context : graph.registry.contexts[plugin]!)(host),
         prices: host.prices,
         signal,
         repo: graph.repo,
-        tracker: { searchIssues: (...args) => runPromise(tracker.searchIssues(...args)) },
-        meta: { read: () => run.meta?.[hook.plugin] },
-        key: readKey(graph.keys, hook.plugin, run),
-        data: makeItemData(graph, hook.plugin, run.issue, runPromise),
-        claim: async (at, name, key, step) =>
-          graph.registry.keys[at]?.[key]?.plugin === hook.plugin
-            ? readClaim(graph.keys, at, name, key, step)
-            : undefined,
-        write: (issue, proposal) => runPromise(write(run, issue, proposal)),
-      }),
+        tracker: { searchIssues: flow(tracker.searchIssues, runPromise) },
+        meta: { read: () => run.meta?.[plugin] },
+        key: readKey(graph.keys, plugin, run),
+        data: makeItemData(graph, plugin, run.issue, runPromise),
+        claim: async (at: KeyLocation, name: string, key: string, step?: string) =>
+          graph.registry.keys[at]?.[key]?.plugin === plugin ? readClaim(graph.keys, at, name, key, step) : undefined,
+        write: async (issue: number, proposal: Proposal) =>
+          reach.includes(issue)
+            ? runPromise(write(run, issue, proposal))
+            : { proposal, ok: false, reason: `issue ${issue} is outside this call` },
+        readInstances: () => Promise.reject(new Error('instances.read is open to watches only')),
+      });
+    return graph.registry.hooks.map(hook => ({
+      ...hook,
+      context: (run: Run, signal: AbortSignal, bound: readonly number[], input: unknown) =>
+        makeDispatch(graph.registry.handlers, open(run, signal, [run.issue, ...bound], hook))(hook.plugin, {
+          caller: 'engine',
+          subject: { plugin: 'tracker', id: String(run.issue) },
+          operation: getSha(JSON.stringify([run.id, run.step, run.tries, run.rounds, hook.plugin, input])),
+        }),
     }));
   });
 
@@ -209,13 +214,17 @@ export const readRunSpend = (id: string) =>
     }))
   );
 
-const callHook = <A>(
-  hook: { context: (run: Run, signal: AbortSignal) => HookContext<unknown, unknown> },
+const callHook = <A, I>(
+  hook: {
+    context: (run: Run, signal: AbortSignal, bound: readonly number[], input: I) => HookContext<unknown, unknown>;
+  },
   run: Run,
   result: Schema.Codec<A, unknown>,
-  call: (context: HookContext<unknown, unknown>) => unknown
+  call: (input: I, context: HookContext<unknown, unknown>) => unknown,
+  bound: readonly number[],
+  input: I
 ) =>
-  Effect.tryPromise({ try: async signal => call(hook.context(run, signal)), catch: e => e }).pipe(
+  Effect.tryPromise({ try: async signal => call(input, hook.context(run, signal, bound, input)), catch: e => e }).pipe(
     Effect.timeout('30 seconds'),
     Effect.flatMap(Schema.decodeUnknownEffect(result, { onExcessProperty: 'error' }))
   );
@@ -250,7 +259,8 @@ export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
     for (const hook of yield* readHooks(graph)) {
       const call = hook[key];
       if (!call) continue;
-      current = yield* callHook(hook, current, Schema.UndefinedOr(Patch), c => call({ ...input, run: run.id }, c)).pipe(
+      const bound = key === 'delivery' ? (input as { events: readonly Event[] }).events.map(m => m.issue) : [];
+      current = yield* callHook(hook, current, Schema.UndefinedOr(Patch), call, bound, { ...input, run: run.id }).pipe(
         Effect.flatMap(patch => applyPatch(hook.plugin, current, patch)),
         Effect.catch(e =>
           Effect.as(Effect.logWarning(`${key} hook of plugin ${hook.plugin} for run ${run.id}`, e), current)
@@ -260,16 +270,19 @@ export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
     return current;
   });
 
-export const runSessionHooks = (graph: Graph, run: Run, input: Pick<Parameters<SessionHook>[0], 'issue' | 'stop'>) =>
+type SessionFacts = Pick<Parameters<SessionHook>[0], 'labels' | 'events' | 'stop'>;
+
+export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
   Effect.gen(function* () {
     const { minutes: _minutes, costNote: _costNote, ...rest } = run;
-    const hookInput = { ...input, spend: yield* readRunSpend(run.id), minutes: graph.limits.minutes, run };
+    const spend = yield* readRunSpend(run.id);
+    const hookInput = { ...input, issue: run.issue, spend, minutes: graph.limits.minutes, run };
     let current: Run = rest;
     let call: (NonNullable<NonNullable<typeof SessionResult.Type>['call']> & { origin: string }) | undefined;
     const watches: Record<string, Watch> = {};
     for (const hook of yield* readHooks(graph)) {
       if (!hook.session) continue;
-      const { patch, run: next } = yield* callHook(hook, current, SessionResult, c => hook.session!(hookInput, c)).pipe(
+      const { patch, run: next } = yield* callHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(
         Effect.flatMap(patch => Effect.map(applyPatch(hook.plugin, current, patch), run => ({ patch, run }))),
         Effect.catch(e => {
           const why = `the ${hook.plugin} plugin failed: ${formatCause(e)}`;
@@ -305,7 +318,8 @@ export const readHookMoves = (
       const newest = delivered.at(-1);
       const issue = newest && (yield* Effect.option((yield* Tracker).issue(run.issue)));
       if (!issue || Option.isNone(issue)) return { hooked };
-      const result = yield* runSessionHooks(graph, run, { issue: issue.value });
+      const { labels, events } = issue.value;
+      const result = yield* runSessionHooks(graph, run, { labels, events });
       return result.call ? { hooked } : { hooked, cleared: newest.id };
     }
     if (hookable.length === 0) return { hooked };
@@ -322,17 +336,12 @@ export const readHookMoves = (
           (yield* Effect.gen(function* () {
             const { number, labels, author } = (issue ??= yield* (yield* Tracker).issue(run.issue));
             const move = pickEventMove(graph, w, run, m, last);
-            const result = yield* callHook(hook, run, EventHookResult, context =>
-              hook.event!(
-                {
-                  event: m,
-                  issue: { number, labels, author },
-                  run: { id: run.id, workflow: run.workflow, step: run.step, status: run.status },
-                  ...(move && { move }),
-                },
-                context
-              )
-            );
+            const result = yield* callHook(hook, run, EventHookResult, hook.event!, [m.issue], {
+              event: m,
+              issue: { number, labels, author },
+              run: { id: run.id, workflow: run.workflow, step: run.step, status: run.status },
+              ...(move && { move }),
+            });
             const line = {
               event: m.id,
               plugin: hook.plugin,

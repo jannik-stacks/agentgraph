@@ -11,6 +11,7 @@ import config from '../agentgraph.config.ts';
 import { loadGraph } from '../src/folder.ts';
 import { makePlugin, readPluginEnv, readPlugins, type RunnerHost, tool } from '../src/plugin.ts';
 import { Runner } from '../src/sandbox.ts';
+import { github } from '../src/plugins/index.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
 import { makeRemotePluginSource, makeRun, makeSettingsDocument, serveManifest } from './kit.ts';
@@ -52,16 +53,21 @@ it('orders hooks by the plugins list', async () => {
 });
 
 const needs = (request: string, optional?: true) =>
-  serveManifest('pins', { needs: { pin: { request, ...(optional && { optional }) } } });
+  serveManifest('pins', { needs: { pin: { request, digest: 'd', ...(optional && { optional }) } } });
 
 it('fails the load on a needed request without a handler or with two handlers', async () => {
   await expect(readPlugins([needs('pins.set')])).rejects.toThrow(
-    'plugin pins needs pins.set, which neither a listed plugin nor the engine handles'
+    'plugin pins needs pins.set, which no listed plugin handles'
   );
   await expect(readPlugins([needs('pins.set', true)])).resolves.toBeDefined();
-  await expect(readPlugins([serveManifest('rival', { handles: ['board.setField'] })])).rejects.toThrow(
-    'board.setField takes one handler, but plugin rival and the engine both handle it'
+  await expect(readPlugins([needs('toString', true)])).resolves.toBeDefined();
+  const rival = serveManifest('rival', { handles: { 'board.setField': 'd' } });
+  await expect(readPlugins([rival, github()])).rejects.toThrow(
+    'board.setField takes one handler, but plugin rival and plugin github both handle it'
   );
+  await expect(
+    readPlugins([github(), serveManifest('board', { needs: { setField: { request: 'board.setField', digest: 'd' } } })])
+  ).rejects.toThrow('plugin board needs board.setField with another schema than plugin github handles');
 });
 
 it('loads settings under a hyphenated plugin name', async () => {

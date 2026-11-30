@@ -40,9 +40,9 @@ on: { schedule: { every: 30m, issue: 7 } }
 
 Use a positive whole number followed by `s`, `m`, `h` or `d`, or set `cron: '0 3 * * *'` for 03:00 UTC. Both forms name an issue that someone has already opened. The manifest checks for a positive issue number and a string. The service parses the time expression when its watch runs. <!-- code: src/plugins/schedule.json src/plugins/schedule.ts#findNextSlot tests/schedule.test.ts -->
 
-The watch delivers the latest due slot since it started or last delivered. A fresh slot can start another run on the same issue after a run ends. A live work run holds the issue. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts#schedule src/run/sync.ts#startTriggeredRuns -->
+The watch delivers the latest due slot since it started or last delivered. A fresh slot can start another run on the same issue after a run ends. A live work run holds the issue. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts src/run/sync.ts#startTriggeredRuns -->
 
-The clone lists `schedule()`. The package build omits its service entry. <!-- code: agentgraph.config.ts package.json src/plugins/index.ts#schedule -->
+The clone lists `schedule()`, and the package build ships its service entry. <!-- code: agentgraph.config.ts package.json src/plugins/index.ts#schedule -->
 
 ### Project boards
 
@@ -97,9 +97,9 @@ While a step works, `steer` sends comments through news and asks for another tur
 
 ## Limits on an issue
 
-The `limits` plugin starts with the nearest `plugins.limits` block. Its default `usd-per-run` is 10. Its `minutes` defaults to the engine command timeout. A trusted label such as `agent:usd-per-run:5` or `agent:minutes:20` replaces that value. The plugin records the value and who set the label. Duplicate or invalid labels and values above the host ceiling make the run wait. <!-- code: src/plugins/limits.ts#readLimits src/plugins/limits.ts#limits src/keys.ts#readKey -->
+The `limits` plugin starts with the nearest `plugins.limits` block. Its default `usd-per-run` is 10. Its `minutes` defaults to the engine command timeout. A trusted label such as `agent:usd-per-run:5` or `agent:minutes:20` replaces that value. The plugin records the value and who set the label. Duplicate or invalid labels and values above `limits-max` in `settings.yaml` make the run wait. Without `limits-max`, any trusted `usd-per-run` label counts, and `minutes` stays at most the engine command timeout. <!-- code: src/plugins/limits.ts#readLimits src/plugins/limits.ts src/keys.ts#readKey -->
 
-Spending above the limit makes the run wait. Spending exactly the limit still passes. A timeout needs a higher minute limit. Change the label or host ceiling as the recorded reason directs. A trusted event can clear the wait once the new values pass. [Session hooks and totals](plugins.md#reactive-totals) <!-- code: src/plugins/limits.ts#formatRaise src/run/events.ts#readHookMoves src/run/steps.ts#runSteps -->
+Spending above the limit makes the run wait. Spending exactly the limit still passes. A timeout needs a higher minute limit. Change the label or `limits-max` as the recorded reason directs. A trusted event can clear the wait once the new values pass. [Session hooks and totals](plugins.md#reactive-totals) <!-- code: src/plugins/limits.ts#formatRaise src/run/events.ts#readHookMoves src/run/steps.ts#runSteps -->
 
 ## Base and graph changes
 

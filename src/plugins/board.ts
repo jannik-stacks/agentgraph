@@ -14,12 +14,6 @@ export const SetField = Rpc.make('board.setField', {
   error: Refused,
 });
 
-declare module '../plugin.ts' {
-  interface Requests {
-    'board.setField': typeof SetField;
-  }
-}
-
 export default definePlugin({
   name: 'board',
   keys: { board: Settings },

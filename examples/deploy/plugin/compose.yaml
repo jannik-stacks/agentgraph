@@ -8,7 +8,6 @@ services:
     environment:
       AGENTGRAPH_PLUGIN_PORT: "8080"
       AGENTGRAPH_PLUGIN_SECRET: ${LIMITS_SECRET:?set LIMITS_SECRET in .env; the engine entry uses the same value}
-      AGENTGRAPH_PLUGIN_SETTINGS: '{"usd-per-run":10,"max":{"usd-per-run":40}}'
     volumes:
       - limits-data:/data
     networks: [plugins]

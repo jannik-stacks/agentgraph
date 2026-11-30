@@ -43,7 +43,8 @@
   "needs": {
     "setField": {
       "optional": true,
-      "request": "board.setField"
+      "request": "board.setField",
+      "digest": "982b5c73dee0982d"
     }
   }
 }

@@ -38,22 +38,29 @@ export type ServedEntry = { manifest: unknown } & ({ spawn: URL; args?: JsonValu
   "env": [],
   "tools": {},
   "hooks": ["session"],
-  "key": {
-    "dialect": "draft-2020-12",
-    "schema": {
-      "type": "object",
-      "properties": {
-        "usd-per-run": { "type": "number", "exclusiveMinimum": 0 },
-        "minutes": { "type": "number", "exclusiveMinimum": 0 }
-      },
-      "additionalProperties": false
-    },
-    "definitions": {}
-  }
+  "claims": [
+    {
+      "at": "settings",
+      "key": "limits-max",
+      "schema": {
+        "dialect": "draft-2020-12",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "usd-per-run": { "type": "number", "exclusiveMinimum": 0 },
+            "minutes": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "definitions": {}
+      }
+    }
+  ],
+  "needs": {}
 }
 ```
 
-This is the complete manifest for `limits`. To print one for the tool above, save the module as `issues.ts` and run `node src/plugin-service.ts issues.ts --manifest > issues.json` in the clone. Import the JSON in the config. The [dashboard config](../examples/plugins/agentgraph.config.ts) shows the whole registration. <!-- code: src/plugins/limits.json src/plugin-service.ts#describePlugin src/remote-plugin.ts#ServedEntry examples/plugins/agentgraph.config.ts -->
+This is the manifest for `limits` with one of its four claims. The other three place the same schema as `limits` in `settings`, `workflow` and `step`. To print one for the tool above, save the module as `issues.ts` and run `node src/plugin-service.ts issues.ts --manifest > issues.json` in the clone. Import the JSON in the config. The [dashboard config](../examples/plugins/agentgraph.config.ts) shows the whole registration. <!-- code: src/plugins/limits.json src/plugin-service.ts#describePlugin src/remote-plugin.ts#ServedEntry examples/plugins/agentgraph.config.ts -->
 
 ```ts
 import config from '../../agentgraph.config.ts';
@@ -74,13 +81,16 @@ The config gives the engine the manifest for graph validation. On the first serv
 | `AGENTGRAPH_PLUGIN_SECRET` | Bearer secret. Spawn generates one. A URL service checks it if set. |
 | `AGENTGRAPH_PLUGIN_PORT` | Listen on all interfaces at this port. Without it the child uses a free loopback port and exits when stdin closes. |
 
-The service imports the module and calls its factory before clearing the setup variables. In the [Compose example](../examples/deploy/plugin/compose.yaml), `limits` ignores the ceiling in `AGENTGRAPH_PLUGIN_SETTINGS`. A URL service takes that ceiling from `AGENTGRAPH_PLUGIN_ARGS`, for example `{"max":{"usdPerRun":40}}`. <!-- code: src/plugin-service.ts src/plugins/limits.ts#limits -->
+The service imports the module and calls its factory before clearing the setup variables. In the [Compose example](../examples/deploy/plugin/compose.yaml), `limits` needs no service settings, because the engine sends its keys with each call. <!-- code: src/plugin-service.ts src/define.ts#definePlugin -->
 
-Tools, hooks and page reads use `POST /tools/<name>`, `/hooks/<kind>` and `/page`. A service can request an operation on the open response stream. The caller answers at `/answers` with the call and request IDs. The host checks which operations the call allows. A hook can write a `comment`, `label`, `react` or `field` proposal only on issues in its input. <!-- code: src/remote-plugin.ts#answer src/plugin-service.ts#routes src/plugin-service.ts#server -->
+Tools, hooks and page reads use `POST /tools/<name>`, `/hooks/<kind>` and `/page`. A service can request an operation on the open response stream. The caller answers at `/answers` with the call and request IDs. The host checks which operations the call allows. A hook can write a `comment`, `label`, `react` or `field` proposal only on the run's issue and the issues the engine delivered to it. <!-- code: src/remote-plugin.ts#answer src/plugin-service.ts#routes src/plugin-service.ts#server src/run/events.ts#readHooks -->
+
+A plugin lists the requests it handles in `handles` and the requests it calls in `needs`. The engine builds one handler table at load. A request with two handlers, a required need without a handler, or a need whose schemas differ from the handler's is a load error. A call checks the payload, result and error against the request schemas. The handler runs with its own keys, files and environment. The engine sets the caller, the subject and an operation ID, and a payload cannot change them. A service answers a request at `POST /requests/<name>`, and a `Refused` error keeps its tag across the service. GitHub handles `board.setField`. The engine handles `instances.read` itself and answers a watch with the instances it serves. <!-- code: src/dispatch.ts#makeHandlers src/dispatch.ts#makeDispatch src/requests.ts#runRequest src/define.ts#definePlugin src/plugins/github.ts#github -->
 
 ## Settings
 
 ```yaml
+limits-max: { usd-per-run: 20 }
 plugins:
   limits: { usd-per-run: 6 }
 ```
@@ -93,19 +103,19 @@ steps:
   y: { agent: a }
 ```
 
-The first block is in `settings.yaml`. The second is frontmatter for a workflow with agent `a`. A manifest's `key` declares the schema for `plugins.<name>` at all three levels. Hooks and tools get the closest whole block as `key`. Step `x` gets 2, step `y` gets 4, and a workflow without an override gets 6. A plugin can separately declare `settingsSchema` for graph settings available as `context.settings`. A plugin with neither schema accepts only empty settings. <!-- code: tests/keys.test.ts src/plugin.ts#readPlugins src/keys.ts#readKey src/run/events.ts#readHooks src/run/execute.ts#openSession -->
+The first block is in `settings.yaml`. The second is frontmatter for a workflow with agent `a`. A manifest's `key` declares the schema for `plugins.<name>` at all three levels. Hooks and tools get the closest whole block as `key`. Step `x` gets 2, step `y` gets 4, and a workflow without an override gets 6. A claim of a key other than the plugin name sits at the top level, as `limits-max` does in `settings.yaml`. A plugin can separately declare `settingsSchema` for graph settings available as `context.settings`. A plugin with neither schema accepts only empty settings. <!-- code: tests/keys.test.ts src/plugin.ts#readPlugins src/keys.ts#readKey src/run/events.ts#readHooks src/run/execute.ts#openSession -->
 
 ```ts
 claims: [{ at: 'on', key: 'schedule', schema: Schedule }],
 ```
 
-Each claim names a place, a key and a schema. The engine registers `key` and `claims` from served manifests. An explicit claim adds a field in `settings`, `workflow`, `step`, `agent` or `check`. A claim at `on` registers a trigger. A hook can read its own graph claims with `await claim(at, name, key, step?)`. The loader reports unclaimed fields, invalid values, duplicate claims at one place and claims on engine fields. The wrapped plugin name can match a core field. For example, core `limits` and `plugins.limits` have separate schemas. <!-- code: src/plugins/schedule.ts#schedule src/plugin-service.ts#describePlugin src/keys.ts#makeKeyClaims src/keys.ts#compileKeys src/remote-plugin.ts#makeService src/folder.ts#compileTriggers -->
+Each claim names a place, a key and a schema. The engine registers `key` and `claims` from served manifests. An explicit claim adds a field in `settings`, `workflow`, `step`, `agent` or `check`. A claim at `on` registers a trigger. A hook can read its own graph claims with `await claim(at, name, key, step?)`. The loader reports unclaimed fields, invalid values, duplicate claims at one place and claims on engine fields. The wrapped plugin name can match a core field. For example, core `limits` and `plugins.limits` have separate schemas. <!-- code: src/plugins/schedule.ts src/define.ts#definePlugin src/plugin-service.ts#describePlugin src/keys.ts#makeKeyClaims src/keys.ts#compileKeys src/remote-plugin.ts#makeService src/folder.ts#compileTriggers -->
 
 At workflow and step level the loader silently ignores a `plugins` value that is not a map. <!-- code: src/keys.ts#splitWorkflowKeys src/keys.ts#compileKeys -->
 
 The manifest printer rejects filters without a JSON Schema representation and value transforms, except a decoding default on an object value such as board's `fields`. The board manifest describes `project` as a string. Its service also checks the `owner/number` format. <!-- code: src/plugin-service.ts#findLoss src/plugins/board.json src/plugins/board.ts#Settings -->
 
-Host values such as `github({ listen: { port: 5188 } })` and `limits({ max: { usdPerRun: 20 } })` are config arguments. To disable a plugin, omit it from the list. Each name must be unique and match `^[a-z][a-z0-9_-]*$`. The engine reserves `engine` and `run`. Each plugin context supplies `log`, declared `env` values (also read from `NAME_FILE`) and `files` for relative text files up to 1 MiB each. <!-- code: src/plugin.ts#PluginFile src/plugin.ts#readPluginEnv src/meta.ts#ownerPattern src/read.ts#readFileUnder src/plugins/limits.ts#limits src/plugins/github.ts#github -->
+Host values such as `github({ listen: { port: 5188 } })` are config arguments. To disable a plugin, omit it from the list. Each name must be unique and match `^[a-z][a-z0-9_-]*$`. The engine reserves `engine` and `run`. Each plugin context supplies `log`, declared `env` values (also read from `NAME_FILE`) and `files` for relative text files up to 1 MiB each. <!-- code: src/plugin.ts#PluginFile src/plugin.ts#readPluginEnv src/meta.ts#ownerPattern src/read.ts#readFileUnder src/plugins/github.ts#github -->
 
 ## Run hooks
 
@@ -121,7 +131,7 @@ For example, `plugins: { board: { project: acme/3, fields: { Status: { working: 
 
 Hooks run one at a time with a 30-second timeout per call. On delivery, status, end or admission, returned `meta` replaces the plugin's entry for that run. Read it with `meta.read()`. For data that follows an issue across runs, declare `data: { schema, reads }`. A hook can write its own entry and read entries whose owners it lists. The folder tracker stores entries in `data.json`. GitHub stores them in a hidden section of the issue body. Both expose their labels. <!-- code: src/run/events.ts#runHooks src/run/events.ts#callHook src/run/item.ts#makeItemData src/plugins/folder.ts#readItemData src/plugins/github.ts#readBodyData -->
 
-A failed delivery, status or end hook logs a warning. A failed session hook requests a wait. The lowest returned `minutes` and last returned `call` win. The call takes a nonempty `input.why`. A wait names the plugin and reason. A stop ends the run. A cancel asks how to continue. <!-- code: src/plugin.ts#SessionResult src/run/events.ts#runSessionHooks src/verbs.ts#verbTable -->
+A failed delivery, status or end hook logs a warning. A failed session hook requests a wait. The lowest returned `minutes` and last returned `call` win. The call takes a nonempty `input.why`. A wait names the plugin and reason. A stop ends the run. A cancel asks how to continue. <!-- code: src/requests.ts#SessionResult src/run/events.ts#runSessionHooks src/verbs.ts#verbTable -->
 
 ## Reactive totals
 
@@ -132,7 +142,7 @@ export const spendMeasures = {
 } as const satisfies Record<string, Measure>;
 ```
 
-`limits` returns `watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: next.usdPerRun.value } } } }`. Each measure takes the first present path in `of`. Optional `where` fields require exact matches. The operations are `sum`, `count`, `max`, `min` and `last`. <!-- code: src/result.ts#Measure src/result.ts#makeNextValue src/plugins/limits.ts#limits -->
+`limits` returns `watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: next.usdPerRun.value } } } }`. Each measure takes the first present path in `of`. Optional `where` fields require exact matches. The operations are `sum`, `count`, `max`, `min` and `last`. <!-- code: src/result.ts#Measure src/result.ts#makeNextValue src/plugins/limits.ts -->
 
 After each harness event appended to a run trace, the engine folds unread trace and check lines into the run's totals. When a pass condition changes in either direction, the engine calls all session hooks with the run's spend. The hook receives no separate value for a custom measure. Judge sessions buffer their events and have no live watch. See [run storage](runs.md). <!-- code: src/run/execute.ts#openSession src/run/live.ts#startSessionWatch src/run/totals.ts#readTotalTail src/run/events.ts#readRunSpend -->
 

@@ -47,5 +47,11 @@
         "definitions": {}
       }
     }
-  ]
+  ],
+  "needs": {
+    "readInstances": {
+      "request": "instances.read",
+      "digest": "9469334a36bc3837"
+    }
+  }
 }
