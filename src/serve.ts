@@ -363,12 +363,9 @@ const plugins = new Map<string, Promise<unknown>>();
 
 export const makeProcessArgs = (launch: PluginLaunch) => [process.execPath, launch.serve, launch.module];
 
-const findModuleDirs = (dir: string): string[] =>
-  dirname(dir) === dir ? [] : [join(dir, 'node_modules'), ...findModuleDirs(dirname(dir))].filter(existsSync);
-
 export const makeDockerArgs = ({ module, serve, files, sockets, container }: PluginLaunch) => {
   const root = dirname(dirname(serve));
-  const modules = [join(root, 'node_modules'), ...findModuleDirs(dirname(root)).slice(0, 1)].filter(existsSync);
+  const modules = [join(root, 'node_modules'), ...(/^.*\/node_modules(?=\/)/.exec(root) ?? [])].filter(existsSync);
   const readable = new Set([dirname(serve), join(root, 'package.json'), dirname(module), ...modules]);
   return [
     'docker',

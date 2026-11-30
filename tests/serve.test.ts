@@ -375,9 +375,15 @@ describe('the docker launch', () => {
     expect(npm()).toEqual([...runtime, join(app, 'node_modules')]);
     write(engine, { 'node_modules/own/package.json': '{}' });
     expect(npm()).toEqual([...runtime, join(engine, 'node_modules'), join(app, 'node_modules')]);
-    const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-    const checkout = volumes(join(root, 'src/serve.ts'), join(root, 'src/plugins/limits.ts'));
-    expect(checkout).toEqual(expect.arrayContaining([join(root, 'src'), join(root, 'node_modules')]));
-    expect(checkout).not.toContain(root);
+    const repo = join(home, 'repo');
+    write(home, { 'repo/node_modules/effect/package.json': '{}', 'repo/.env': 'SECRET=1' });
+    expect(volumes(join(repo, 'src/serve.ts'), join(repo, 'src/plugins/limits.ts'))).toEqual([
+      '/d/f',
+      '/d/s',
+      join(repo, 'src'),
+      join(repo, 'package.json'),
+      join(repo, 'src/plugins'),
+      join(repo, 'node_modules'),
+    ]);
   });
 });
