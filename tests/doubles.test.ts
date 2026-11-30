@@ -13,13 +13,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Tracker, runWrite, writeSubject } from '../src/tracker.ts';
-import { folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
+import { runWrite, writeSubject } from '../src/tracker.ts';
+import { folderTracker, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
+import { findSubjects, readSubject, readSubjectEvents } from '../src/reads.ts';
 import { fixture, plant, seeded } from './fixtures.ts';
 import { commit, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 
@@ -199,20 +200,19 @@ describe('folderTracker', () => {
     writeIssueAt(issuePath(dir, 1), '---\ntitle: One\nstate: open\nauthor: a\nlabels: [ready]\n---\n\nFirst.\n');
     const out = await Effect.runPromise(
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
         yield* writeSubject(1, { kind: 'label', add: ['size:M'], remove: ['ready'] });
         const child = yield* writeSubject(1, { kind: 'issue', title: 'Part', body: 'A part.', parent: 1 });
         const merge = yield* writeSubject(1, { kind: 'merge', number: 1, head: 'x' });
-        const missing = yield* Effect.result(tracker.issue(9));
+        const missing = yield* Effect.result(readSubject(9));
         return {
-          labelled: (yield* tracker.issues({ labels: ['size:M'] })).map(t => t.number),
-          children: (yield* tracker.issues({ parent: 1 })).map(t => [t.number, t.title, t.body]),
+          labelled: (yield* findSubjects({ labels: ['size:M'] })).map(t => t.number),
+          children: (yield* findSubjects({ parent: 1 })).map(t => [t.number, t.title, t.body]),
           child: child.ok,
           merge: merge.reason,
           missing: missing._tag === 'Failure' && missing.failure.status,
-          events: (yield* Stream.runCollect(tracker.readEvents(''))).map(m => [m.kind, m.label, m.trusted]),
+          events: (yield* readSubjectEvents('')).map(m => [m.kind, m.label, m.trusted]),
         };
-      }).pipe(Effect.provide(folderTracker(dir)))
+      }).pipe(Effect.provide(makeFolderLayer(dir)))
     );
     expect(out).toEqual({
       labelled: [1],
@@ -237,7 +237,6 @@ describe('folderTracker files', () => {
     const n = await writeIssueFile(dir, { title: 'Moved', author: 'a', labels: [] }, '');
     const seen = await Effect.runPromise(
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
         yield* writeSubject(n, comment('before'));
         yield* Effect.all(
           [
@@ -250,9 +249,9 @@ describe('folderTracker files', () => {
         const moved = findStatus(dir, n);
         yield* runWrite('subject.setStatus', n, { to: 'done', names: { stopped: 'halted' } });
         const refused = yield* Effect.flip(runWrite('subject.setStatus', n, { to: 'done', names: { done: '../out' } }));
-        const events = yield* Stream.runCollect(tracker.readEvents(''));
+        const events = yield* readSubjectEvents('');
         return { moved, refused: refused.message, bodies: events.map(m => m.comment?.body) };
-      }).pipe(Effect.provide(folderTracker(dir)))
+      }).pipe(Effect.provide(makeFolderLayer(dir)))
     );
     expect(seen).toEqual({
       moved: 'review me',
@@ -267,21 +266,20 @@ describe('folderTracker files', () => {
     writeIssueAt(issuePath(dir, 1), '---\ntitle: One\nauthor: a\nlabels: [ready]\n---\n');
     const numbers = await Effect.runPromise(
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
         const [, ...events] = yield* Effect.all(
           [
             Effect.forEach([1, 2, 3], () => writeSubject(1, { kind: 'issue', title: 'Part', body: '' }), {
               concurrency: 'unbounded',
             }),
-            ...[1, 2, 3].map(() => Effect.map(tracker.issue(1), t => t.events.length)),
+            ...[1, 2, 3].map(() => Effect.map(readSubject(1), t => t.events.length)),
           ],
           { concurrency: 'unbounded' }
         );
         const human = yield* Effect.promise(() =>
           Promise.all([1, 2].map(() => writeIssueFile(dir, { title: 'Two', author: 'a', labels: [] }, '')))
         );
-        return { events, human, all: (yield* tracker.issues()).map(t => t.number) };
-      }).pipe(Effect.provide(folderTracker(dir)))
+        return { events, human, all: (yield* findSubjects()).map(t => t.number) };
+      }).pipe(Effect.provide(makeFolderLayer(dir)))
     );
     expect(numbers.events).toEqual([1, 1, 1]);
     expect(numbers.all.toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
@@ -295,14 +293,13 @@ describe('folderTracker files', () => {
     const n = await writeIssueFile(dir, { title: 'One', author: 'a', labels: [] }, '');
     const refused = await Effect.runPromise(
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
-        const all = yield* tracker.issues();
+        const all = yield* findSubjects();
         const names = ['.', '..', 'origin.git', '7', '.hidden', 'a\\b', 'a/b'];
         const messages = yield* Effect.forEach(names, done =>
           Effect.map(Effect.flip(runWrite('subject.setStatus', n, { to: 'done', names: { done } })), e => e.message)
         );
         return { all: all.map(t => t.number), messages };
-      }).pipe(Effect.provide(folderTracker(dir)))
+      }).pipe(Effect.provide(makeFolderLayer(dir)))
     );
     expect(refused.all).toEqual([1]);
     expect(refused.messages.every(m => m.startsWith('status done cannot be the folder name'))).toBe(true);
@@ -467,9 +464,7 @@ describe('folderTracker issue', () => {
       issuePath(dir, 8, 'events.jsonl'),
       lines.map((l, i) => `${JSON.stringify({ id: `8-${i}`, bot: false, ...l })}\n`).join('')
     );
-    const t = await Effect.runPromise(
-      Effect.flatMap(Tracker, f => f.issue(8)).pipe(Effect.provide(folderTracker(dir)))
-    );
+    const t = await Effect.runPromise(readSubject(8).pipe(Effect.provide(makeFolderLayer(dir))));
     expect(t.events.map(m => [m.kind, m.comment?.body ?? m.commit?.title ?? m.check?.conclusion])).toEqual([
       ['changes_requested', 'split it'],
       ['comment', 'rename'],

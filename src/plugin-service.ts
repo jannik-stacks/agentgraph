@@ -241,7 +241,6 @@ const server = createServer(async (request, response) => {
         }),
     },
     claim: (at, name, key, step) => ask({ op: 'readClaim', at, name, key, ...(step !== undefined && { step }) }),
-    tracker: { searchIssues: (query, options) => ask({ op: 'searchIssues', query, ...(options && { options }) }) },
     write: (issue, proposal) => ask({ op: 'write', issue, proposal }),
     readInstances: async () =>
       ((await ask({ op: 'readInstances' })) as WatchInstance[]).map(i => ({

@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
-import { type TrackerSetup } from './tracker.ts';
+import type { Tracker, TrackerSetup } from './tracker.ts';
+import { makeSubjectsLayer, type Subjects } from './reads.ts';
 import type { RunCommandCall } from './command.ts';
 import { CheckLogin, RunCommand } from './requests.ts';
 import { makeSandbox } from './mirror.ts';
@@ -216,16 +217,17 @@ export const pickTracker = async (name: string, config: string) => {
   const trackers = registry.trackers as Record<string, (host: PluginHost & TrackerHost) => TrackerSetup>;
   const watches = (tracker: string) =>
     Object.entries(registry.watches).filter(([plugin]) => plugin === tracker || !Object.hasOwn(trackers, plugin));
-  if (Object.hasOwn(trackers, name)) return { plugin: name, tracker: trackers[name]!, watches: watches(name) };
+  if (Object.hasOwn(trackers, name))
+    return { plugin: name, tracker: trackers[name]!, watches: watches(name), registry };
   const dir = resolve(name);
   if (!existsSync(dir))
     return { problem: `no tracker plugin ${name} and no folder ${dir}; trackers: ${Object.keys(trackers).join(', ')}` };
-  return { plugin: 'folder', tracker: trackers.folder!, watches: watches('folder'), dir };
+  return { plugin: 'folder', tracker: trackers.folder!, watches: watches('folder'), dir, registry };
 };
 
 export const makeTrackerSetup = async (
   s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'config' | 'tracker' | 'trackerDir'>
-): Promise<TrackerSetup & Partial<Pick<ServedInstance, 'watches' | 'dir' | 'tracker'>>> => {
+): Promise<TrackerSetup<Tracker | Subjects> & Partial<Pick<ServedInstance, 'watches' | 'dir' | 'tracker'>>> => {
   const picked = await pickTracker(s.tracker, s.config);
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = picked.dir ?? s.trackerDir;
@@ -235,8 +237,17 @@ export const makeTrackerSetup = async (
     throw new Error(
       `tracker ${s.tracker} keeps its issues outside ${s.trackerDir}; an instance tracker wraps the folder it is given`
     );
+  const reads = (trust?: readonly string[]) => {
+    const tracker = { plugin: picked.plugin, ...(dir && { dir }), ...(trust && { trust }) };
+    return makeSubjectsLayer(tracker, subject =>
+      picked.registry.openRequests('engine', { ...host, repo: s.repo, tracker }, undefined, subject)
+    );
+  };
+  const { layer, writeAs, ...rest } = setup;
   return {
-    ...setup,
+    ...rest,
+    layer: trust => Layer.merge(layer(trust), reads(trust)),
+    ...(writeAs && { writeAs: (as, trust) => Layer.merge(writeAs(as, trust), reads(trust)) }),
     watches: Object.fromEntries(picked.watches.map(([plugin, watch]) => [plugin, more => watch({ ...host, ...more })])),
     tracker: picked.plugin,
     ...(dir && { dir }),
@@ -257,7 +268,7 @@ const rememberLast = <T>() => {
   };
 };
 
-export const makeProductionLayers = (setup?: TrackerSetup) => {
+export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrackerSetup>>) => {
   const places = rememberLast<ReturnType<typeof makeTrackerSetup>>();
   const runners = rememberLast<ReturnType<typeof pickRunner>>();
   return (s: Settings & { passed: Effect.Success<typeof passed> }): Layer.Layer<Services> => {

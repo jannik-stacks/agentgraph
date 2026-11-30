@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, FiberMap, Layer, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
+import { readSubjectEvents } from '../src/reads.ts';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
@@ -10,12 +11,12 @@ import { pickNewest } from '../src/run/events.ts';
 import { makeSlots, slotRankRef, slotsRef, waitForSlot } from '../src/run/execute.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start } from './fixtures.ts';
+import { makeTestGraph, reply, start, spySubjects } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Graph } from '../src/folder.ts';
 import { comment, fresh, readChecks, readTrace, say, services, world, makeTestEvent } from './world.ts';
@@ -56,37 +57,31 @@ const setup = (sessions: number, holdSweep = false) => {
   let listings = 0;
   const cursors: string[] = [];
   const { promise: holding, resolve: hold } = Promise.withResolvers<void>();
-  const tracker = Layer.effect(
-    Tracker,
-    Effect.map(Tracker, t => ({
-      ...t,
-      readEvents: (cursor, columns) => {
-        cursors.push(cursor);
-        return t.readEvents(cursor, columns);
-      },
-      issues: filter =>
-        Effect.suspend(() => {
-          listings++;
-          return t.issues(filter);
-        }),
-      issue: n =>
-        Effect.suspend(() => {
-          looked.push(n);
-          return t.issue(n);
-        }),
-      writes: {
-        ...t.writes,
-        'subject.write': (payload, binding) =>
-          Effect.gen(function* () {
-            if (Number(binding.subject.id) === 7 && holdSweep && payload.proposal.kind === 'react') {
-              hold();
-              yield* Effect.promise(() => sweepHeld);
-            }
-            return yield* t.writes['subject.write']!(payload, binding);
-          }),
-      },
-    }))
-  ).pipe(Layer.provide(folderTracker(where.tracker)));
+  const tracker = Layer.mergeAll(
+    Layer.effect(
+      Tracker,
+      Effect.map(Tracker, t => ({
+        ...t,
+        writes: {
+          ...t.writes,
+          'subject.write': (payload, binding) =>
+            Effect.gen(function* () {
+              if (Number(binding.subject.id) === 7 && holdSweep && payload.proposal.kind === 'react') {
+                hold();
+                yield* Effect.promise(() => sweepHeld);
+              }
+              return yield* t.writes['subject.write']!(payload, binding);
+            }),
+        },
+      }))
+    ),
+    spySubjects((tag, subject, payload) => {
+      if (tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload)
+        cursors.push(String(payload.cursor));
+      if (tag === 'subjects.find') listings++;
+      if (tag === 'subject.read' && subject) looked.push(Number(subject.id));
+    })
+  ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
   let reads = 0;
   const store = Layer.effect(
     Store,
@@ -111,9 +106,7 @@ const setup = (sessions: number, holdSweep = false) => {
     );
   let cursor = '2026-10-16T00:00:00.000Z';
   const poll = async () => {
-    const events = await Effect.runPromise(
-      Effect.flatMap(Tracker, t => Stream.runCollect(t.readEvents(cursor))).pipe(Effect.provide(layer))
-    );
+    const events = await Effect.runPromise(readSubjectEvents(cursor).pipe(Effect.provide(layer)));
     await Effect.runPromise(appendInboxEvents(where.data, events));
     cursor = pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
     await Effect.runPromise(
@@ -635,7 +628,7 @@ describe('loop drives', () => {
     await Effect.runPromise(
       runSteps({ ...flow, steps }, run, { ...small, workflows: { issue: { ...flow, steps } } }).pipe(
         Effect.provide(
-          Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
+          Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
         )
       )
     );

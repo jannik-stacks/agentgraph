@@ -1,7 +1,8 @@
 import { Effect, Layer } from 'effect';
 import { expect, test } from 'vitest';
-import { folderTracker } from '../src/plugins/folder.ts';
-import { writeSubject, Tracker } from '../src/tracker.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { writeSubject } from '../src/tracker.ts';
+import { readSubject } from '../src/reads.ts';
 import { getOperationKey, useRunLink, writeOnce } from '../src/run/settle.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { bodies, fresh, world } from './world.ts';
@@ -17,7 +18,7 @@ test('a retry after a crash between the post and its receipt posts once', async 
     Store,
     Effect.map(Store, s => ({ ...s, trace: () => Effect.die(new Error('crash before the receipt')) }))
   ).pipe(Layer.provide(store));
-  const tracker = folderTracker(where.tracker);
+  const tracker = makeFolderLayer(where.tracker);
   const exit = await Effect.runPromiseExit(ask.pipe(Effect.provide(Layer.merge(tracker, crashing))));
   expect(exit._tag).toBe('Failure');
   const applied = await Effect.runPromise(
@@ -27,6 +28,6 @@ test('a retry after a crash between the post and its receipt posts once', async 
     ).pipe(Effect.provide(Layer.merge(tracker, store)))
   );
   expect(applied).toMatchObject({ ok: true, operation: key, issue: 7 });
-  const issue = await Effect.runPromise(Effect.flatMap(Tracker, t => t.issue(7)).pipe(Effect.provide(tracker)));
+  const issue = await Effect.runPromise(readSubject(7).pipe(Effect.provide(tracker)));
   expect(bodies(issue).filter(body => body.includes('Which greeting?'))).toHaveLength(1);
 });

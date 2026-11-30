@@ -3,17 +3,18 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { findBranchPull, Tracker, writeSubject } from '../src/tracker.ts';
-import { folder, folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
+import { findBranchPull, type Tracker, writeSubject } from '../src/tracker.ts';
+import { folder, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
 import { waitForLock } from '../src/owner.ts';
+import { findSubjects, readSubject } from '../src/reads.ts';
 import { makeTestContext, tmp } from './kit.ts';
 
 const readOpenNumbers = (dir: string) =>
-  Effect.runPromise(
-    Effect.flatMap(Tracker, tracker => tracker.issues({ state: 'open' })).pipe(Effect.provide(folderTracker(dir)))
-  ).then(issues => issues.map(issue => issue.number));
+  Effect.runPromise(findSubjects({ state: 'open' }).pipe(Effect.provide(makeFolderLayer(dir)))).then(issues =>
+    issues.map(issue => issue.number)
+  );
 
 describe('folder tracker', () => {
   it('ignores a numbered folder without issue.md even when its pull.json cannot be read', async () => {
@@ -30,9 +31,7 @@ describe('folder tracker', () => {
       { title: 'Bye', author: 'alice', labels: [], dependsOn: [5] },
       'Add bye.\n\nStacks on #3\nDepends on #4'
     );
-    const [issue] = await Effect.runPromise(
-      Effect.flatMap(Tracker, tracker => tracker.issues({ state: 'open' })).pipe(Effect.provide(folderTracker(dir)))
-    );
+    const [issue] = await Effect.runPromise(findSubjects({ state: 'open' }).pipe(Effect.provide(makeFolderLayer(dir))));
     expect([issue?.stacksOn, issue?.dependsOn]).toEqual([3, [5, 4]]);
   });
 
@@ -41,12 +40,10 @@ describe('folder tracker', () => {
     await writeIssueFile(dir, { title: 'Grow', author: 'alice', labels: ['agent:ready'] }, 'body');
     const events = (...work: (() => Effect.Effect<unknown, unknown, Tracker>)[]) =>
       Effect.runPromise(
-        Effect.flatMap(Tracker, t =>
-          Effect.andThen(
-            Effect.forEach(work, f => f()),
-            t.issue(1)
-          )
-        ).pipe(Effect.provide(folderTracker(dir)))
+        Effect.andThen(
+          Effect.forEach(work, f => f()),
+          readSubject(1)
+        ).pipe(Effect.provide(makeFolderLayer(dir)))
       ).then(i => i.events.map(m => [m.kind, m.label, m.actor, m.trusted]));
     const adopted = ['label', 'agent:ready', 'alice', true];
     expect(await events()).toEqual([adopted]);

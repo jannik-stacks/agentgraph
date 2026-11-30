@@ -18,7 +18,7 @@ import { Effect, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { findDeadCheckouts } from '../src/mirror.ts';
-import { folderTracker, mergePull, writePullToRepo } from '../src/plugins/folder.ts';
+import { mergePull, writePullToRepo, makeFolderLayer } from '../src/plugins/folder.ts';
 import { writeReview } from './tracker-cli-fixtures.ts';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted } from '../bin/instance.ts';
@@ -125,7 +125,7 @@ afterAll(() => {
 const drive = async (i: { tracker: string; data: string; base: string }, turns: SessionEvent[][]) =>
   main({ graph: sandboxGraph, issue: 1, data: i.data, marked: true, base: i.base, setup: await readTestSetup() }, s =>
     Layer.mergeAll(
-      folderTracker(s.tracker as string, undefined, s.trust),
+      makeFolderLayer(s.tracker as string, undefined, s.trust),
       fileStore(s.data),
       dockerSandbox({
         data: s.data,
@@ -157,7 +157,7 @@ describe("the user's repo", () => {
     expect(
       await writeTriggeringIssue(
         { ...loaded, trust: [i.owner] },
-        folderTracker(i.tracker, i.owner),
+        makeFolderLayer(i.tracker, i.owner),
         'Add a greeting',
         i.owner,
         'issue'
@@ -231,7 +231,7 @@ describe("the user's repo", () => {
     const loaded = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     await writeTriggeringIssue(
       { ...loaded, trust: [i.owner] },
-      folderTracker(i.tracker, i.owner),
+      makeFolderLayer(i.tracker, i.owner),
       'Add a greeting',
       i.owner,
       'issue'

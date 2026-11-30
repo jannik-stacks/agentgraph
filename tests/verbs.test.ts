@@ -11,14 +11,15 @@ import { runSteps } from '../src/run/steps.ts';
 import { queueVerbCall } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { begin } from '../src/workflow.ts';
-import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
+import type { Tracker } from '../src/tracker.ts';
+import { Subjects } from '../src/reads.ts';
 import type { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeCliCall, makeTell, reply, start } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { comment, fresh, readTrace, say, services, world } from './world.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import type { SessionSpec } from '../src/types.ts';
@@ -27,21 +28,22 @@ const asks = (id: string) => [start(id), reply({ kind: 'ask', question: 'Continu
 const stopAt = '2026-10-16T00:00:05.000Z';
 
 const replayStop = Effect.gen(function* () {
-  const tracker = yield* Tracker;
+  const subjects = yield* Subjects;
   return yield* syncIssue(small, { issue: 7 }).pipe(
-    Effect.provideService(Tracker, {
-      ...tracker,
-      readEvents: () => Stream.filter(tracker.readEvents(''), m => m.at === stopAt),
+    Effect.provideService(Subjects, {
+      ...subjects,
+      events: (cursor, columns) =>
+        Effect.map(subjects.events(cursor, columns), events => events.filter(m => m.at === stopAt)),
     })
   );
 });
 
 const makeEngine = (where: ReturnType<typeof world>, during: (spec: SessionSpec) => boolean) => {
-  const base = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), hostSandbox(where.origin));
+  const base = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
   const session = Layer.effect(
     Session,
     Effect.gen(function* () {
-      const context = yield* Effect.context<Tracker | Store | Sandbox | Session>();
+      const context = yield* Effect.context<Tracker | Subjects | Store | Sandbox | Session>();
       const s = yield* Session;
       return {
         open: (spec: SessionSpec) =>
@@ -52,7 +54,7 @@ const makeEngine = (where: ReturnType<typeof world>, during: (spec: SessionSpec)
     })
   ).pipe(Layer.provide(Layer.mergeAll(base, replaySession([asks('a'), asks('b')]))));
   const layer = Layer.mergeAll(base, session);
-  return <A, E>(effect: Effect.Effect<A, E, Tracker | Store | Session | Sandbox>) =>
+  return <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>) =>
     Effect.runPromise(effect.pipe(Effect.provide(layer)));
 };
 

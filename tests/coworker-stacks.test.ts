@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
+import { readSubject, Subjects } from '../src/reads.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
@@ -14,6 +14,7 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, result, start, stop, wrote } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, services, readTrace, bodies, driveStored, fresh, say, comment } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
@@ -210,7 +211,7 @@ describe('stacks', () => {
         },
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
-    const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, replaySession([]));
+    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, replaySession([]));
     await Effect.runPromise(syncIssue(merging, { issue: 9 }).pipe(Effect.provide(layer)));
     expect(readTrace(where.data, 'run-9')).toContainEqual(
       expect.objectContaining({ outcome: { kind: 'ask', question: 'SandboxError: sandbox image is missing' } })
@@ -237,9 +238,9 @@ describe('stacks', () => {
           },
         },
       }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
-    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Store | Sandbox | Session>) =>
+    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runSteps(flow, run9(), merging));
     await run(Effect.flatMap(Store, s => s.put({ ...saved(where), reason: 'Which one?' })));
@@ -251,7 +252,7 @@ describe('stacks', () => {
     await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9^')).toBe(moved);
     expect(saved(where).reason).toBe('Which one?');
-    expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(9)))).join('\n')).not.toContain('could not follow');
+    expect(bodies(await run(readSubject(9))).join('\n')).not.toContain('could not follow');
   });
 
   it('stops retrying a follow its tracker keeps refusing as moved until the tip changes', async () => {
@@ -269,9 +270,9 @@ describe('stacks', () => {
               : f.writes['subject.write']!(payload, binding),
         },
       }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
-    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Store | Sandbox | Session>) =>
+    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runSteps(flow, run9(), merging));
     move('more.txt', 'more\n');
@@ -448,9 +449,9 @@ describe('stacks', () => {
           },
         },
       }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
-    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Store | Sandbox | Session>) =>
+    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runSteps(flow, run9(), merging));
     rejected = false;
@@ -765,11 +766,17 @@ describe('compound engineering', () => {
     say(where, comment(12, 'morgan', true, 'Unrelated.', '2026-10-16T00:00:05.000Z'));
     const asked: number[] = [];
     const counted = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, f => ({ ...f, issue: (n: number) => (asked.push(n), f.issue(n)) }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+      Subjects,
+      Effect.map(Subjects, f => ({
+        ...f,
+        read: subject => {
+          asked.push(readIssueNumber(subject));
+          return f.read(subject);
+        },
+      }))
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(counted, fileStore(where.data), hostSandbox(where.origin), replaySession([]));
-    const go = <A, E>(e: Effect.Effect<A, E, Tracker | Store | Session | Sandbox>) =>
+    const go = <A, E>(e: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>) =>
       Effect.runPromise(e.pipe(Effect.provide(layer)));
     await go(done());
     expect(await go(syncIssue(looking))).toEqual([]);

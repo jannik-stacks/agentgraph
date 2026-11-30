@@ -1,6 +1,7 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { formatEventLine } from '../context.ts';
 import { Tracker, currentRunLinkRef, runWrite, writeSubject } from '../tracker.ts';
+import { findSubjects, readSubject, readSubjectEvents } from '../reads.ts';
 import { type Event, type VerbCall, isRunOn, makeSubject, readIssueNumber, isSameSubject } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
@@ -117,9 +118,9 @@ const readSync = (
     const runs = all.filter(mine).filter(r => !isRetro(graph, r) || isParked(r));
     const waiting = runs.filter(r => !isRunDone(r)).map(r => r.eventCursor ?? r.started);
     const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
-    const issues = yield* tracker.issues({ state: 'open' });
+    const issues = yield* findSubjects({ state: 'open' });
     const latest = [
-      ...(yield* Stream.runCollect(tracker.readEvents(cursor, findTriggerColumns(graph))))
+      ...(yield* readSubjectEvents(cursor, findTriggerColumns(graph)))
         .map(makeColumnTrust(graph))
         .map(m => makeEventWithCall(graph, m)),
       ...calls.map(c => makeCallEvent(c)),
@@ -127,9 +128,9 @@ const readSync = (
     const merged = (yield* Effect.forEach(
       latest.filter(m => m.kind === 'merged' && !issues.some(t => t.number === m.issue)),
       m =>
-        tracker
-          .issue(m.issue)
-          .pipe(Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`#${m.issue}`, e), [])))
+        readSubject(m.issue).pipe(
+          Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`#${m.issue}`, e), []))
+        )
     )).flat();
     const origin = new Map<Event, number>();
     const moveTo = (m: Event, issue: number) => {
@@ -418,7 +419,7 @@ const startTriggeredRuns = (s: SyncState) =>
                 : undefined));
       if (!w || m.comment?.edited || (s.used.has(m) && restart === undefined) || !(sourced || m.trusted)) continue;
       if (s.young(m.issue)) continue;
-      if (!open.has(m.issue) && (m.kind !== 'comment' || !isInScope(graph, yield* s.tracker.issue(m.issue)))) continue;
+      if (!open.has(m.issue) && (m.kind !== 'comment' || !isInScope(graph, yield* readSubject(m.issue)))) continue;
       const old =
         restart === undefined &&
         runs.some(
@@ -452,7 +453,7 @@ const startUnmarkedRun = (s: SyncState) =>
     if (s.touched.some(r => isRunOn(r, only))) return;
     const w =
       s.triggered[0] ??
-      (yield* Effect.map(s.tracker.issue(only), t =>
+      (yield* Effect.map(readSubject(only), t =>
         Object.values(graph.workflows).find(w => w.on.issues?.label && findTrustedLabel(t.events, w.on.issues.label))
       ));
     const issue = s.issues.find(t => t.number === only);
@@ -468,7 +469,7 @@ const startFeedbackRuns = (s: SyncState) =>
         if (all.some(r => isRunOn(r, m.issue) && !isRetro(graph, r))) return m.issue;
         if (s.issues.some(t => t.number === m.issue)) return undefined;
         if (!pulls.has(m.issue)) {
-          const branch = Option.getOrUndefined(yield* Effect.option(s.tracker.issue(m.issue)))?.pull?.branch;
+          const branch = Option.getOrUndefined(yield* Effect.option(readSubject(m.issue)))?.pull?.branch;
           const by = all.find(r => {
             const w = graph.workflows[r.workflow];
             return !isRetro(graph, r) && w?.branch !== undefined && branch === formatRunBranch(w, r);

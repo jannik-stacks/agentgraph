@@ -5,13 +5,13 @@ import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runSteps } from '../src/run/steps.ts';
 
-import { folderTracker } from '../src/plugins/folder.ts';
 import { Session } from '../src/session.ts';
 import { fileStore } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { reply, start, loadShippedGraph } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { makeRemotePluginSource, write, makeIssueSubject } from './kit.ts';
 import { readTrace, world } from './world.ts';
 import { type SessionSpec } from '../src/types.ts';
@@ -28,16 +28,20 @@ describe('custom tools in a run', () => {
     const plugin = makeRemotePluginSource(
       'search',
       `import { Schema } from 'effect';
-import { makePlugin, tool } from '@jannik-stacks/agi/plugins';
+import { definePlugin, FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
 const search = tool({
   description: 'Search this repository',
   inputSchema: Schema.Struct({ query: Schema.String }),
   execute: async ({ query }, ctx) => ({
     repo: ctx.repo,
-    issues: (await ctx.tracker.searchIssues(query, { state: 'all' })).map(issue => issue.number),
+    issues: (await ctx.need('subjects.find', { query, state: 'all' })).map(issue => issue.number),
   }),
 });
-export default makePlugin({ name: 'search', tools: { issues: search, private: search } });
+export default makePlugin({
+  name: 'search',
+  needs: definePlugin({ name: 'search', needs: { find: FindSubjects } }).needs,
+  tools: { issues: search, private: search },
+});
 `
     );
     write(join(where.root, 'other-tracker'), {
@@ -88,7 +92,7 @@ export default makePlugin({ name: 'search', tools: { issues: search, private: se
         graph
       ).pipe(
         Effect.provide(
-          Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
+          Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
         )
       )
     );

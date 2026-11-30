@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer } from 'effect';
 import { onTestFinished } from 'vitest';
 import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
+import { folderTracker, makeFolderSubjects } from '../src/plugins/folder.ts';
 import type { Event, IssueStatus, RunLink } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -14,6 +14,7 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, result, seeded, start } from './fixtures.ts';
+import type { Subjects } from '../src/reads.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
@@ -120,8 +121,8 @@ export const services = (
       },
     }))
   ).pipe(Layer.provide(folderTracker(where.tracker)));
-  const layer = Layer.mergeAll(named, fileStore(where.data), sandbox, recording);
-  const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Store | Session | Sandbox>) =>
+  const layer = Layer.mergeAll(named, makeFolderSubjects(where.tracker), fileStore(where.data), sandbox, recording);
+  const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>) =>
     Effect.runPromise(
       effect.pipe(
         Effect.provide(layer),

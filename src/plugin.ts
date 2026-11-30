@@ -6,7 +6,7 @@ import { extname, join } from 'node:path';
 import { registerHooks } from 'node:module';
 import { tool as aiTool, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import { Config, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation, Struct } from 'effect';
-import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
+import type { Applied, Event, EventCall, Move, Issue, IssueStatus, Subject } from './event.ts';
 import { type KeyClaim, type KeyLocation, makeKeyClaims } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { readPricesPath, type TokenCounts } from './prices.ts';
@@ -80,16 +80,12 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
   readonly key: K | undefined;
   readonly repo: string;
   readonly readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
-  readonly tracker: {
-    readonly searchIssues: (
-      query: string,
-      options?: { state?: Exclude<Issue['state'], 'merged'> | 'all'; limit?: number }
-    ) => Promise<Issue[]>;
-  };
-} & Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
+} & Pick<RequestHost, 'need'> &
+  Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
 export { issueStatuses } from './event.ts';
 export { type RequestContext, definePlugin, makeHandler, optional } from './define.ts';
+export { FindSubjects, ReadBase, ReadEvents, ReadSubject } from './reads.ts';
 export {
   CheckLogin,
   ReadInstances,
@@ -401,14 +397,15 @@ export const readPlugins = async (
   ];
   const openRequests = (
     plugin: string,
-    h: PluginHost & Partial<Pick<WatchContext, 'readInstances'>>,
-    signal = new AbortController().signal
+    h: PluginHost & Partial<Pick<WatchContext, 'readInstances'> & Pick<RequestHost, 'repo' | 'tracker'>>,
+    signal = new AbortController().signal,
+    subject?: Subject
   ) =>
     makeDispatch(table, other => ({
       ...contexts[other]!(h),
-      ...(h.readInstances && { readInstances: h.readInstances }),
+      ...Struct.pick(h, ['readInstances', 'repo', 'tracker']),
       signal,
-    }))(plugin, { caller: 'engine', subject: undefined, operation: plugin });
+    }))(plugin, { caller: 'engine', subject, operation: plugin });
   const pages: Record<
     string,
     NonNullable<PluginManifest['page']> & { read: (host: PluginHost & PageHost) => Promise<unknown> }

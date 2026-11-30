@@ -6,7 +6,6 @@ import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { isDeliveredTo } from '../src/run/events.ts';
 import { Tracker, writeSubject } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
 
 import { type Event, readIssueNumber } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
@@ -17,7 +16,9 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, reply, seeded, start, makeTell, loadShippedGraph } from './fixtures.ts';
+import { findSubjects, readSubject, type Subjects } from '../src/reads.ts';
+import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubjects } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { type Run, type SessionEvent } from '../src/types.ts';
 import { graph as plain, makeTestEvent } from './world.ts';
@@ -82,10 +83,10 @@ const splitIntoPartsAndDocsFollowUp = () => [
 const run = <A, E>(
   where: ReturnType<typeof world>,
   turns: SessionEvent[][],
-  effect: Effect.Effect<A, E, Tracker | Store | Session | Sandbox>
+  effect: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>
 ) => {
   const layer = Layer.mergeAll(
-    folderTracker(where.tracker),
+    makeFolderLayer(where.tracker),
     fileStore(where.data),
     hostSandbox(where.origin),
     replaySession(turns)
@@ -94,9 +95,9 @@ const run = <A, E>(
 };
 
 const issues = (where: ReturnType<typeof world>) =>
-  Effect.runPromise(Effect.flatMap(Tracker, f => f.issues()).pipe(Effect.provide(folderTracker(where.tracker))));
+  Effect.runPromise(findSubjects().pipe(Effect.provide(makeFolderLayer(where.tracker))));
 const issue = (where: ReturnType<typeof world>, n: number) =>
-  Effect.runPromise(Effect.flatMap(Tracker, f => f.issue(n)).pipe(Effect.provide(folderTracker(where.tracker))));
+  Effect.runPromise(readSubject(n).pipe(Effect.provide(makeFolderLayer(where.tracker))));
 const runs = (where: ReturnType<typeof world>) =>
   Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
 
@@ -130,9 +131,7 @@ describe('triage', () => {
     const where = world([[1, 'morgan']]);
     where.label(1);
     const read = (trust: string[]) =>
-      Effect.runPromise(
-        Effect.flatMap(Tracker, f => f.issue(1)).pipe(Effect.provide(folderTracker(where.tracker, undefined, trust)))
-      );
+      Effect.runPromise(readSubject(1).pipe(Effect.provide(makeFolderLayer(where.tracker, undefined, trust))));
     expect((await read(['morgan'])).events[0]).toMatchObject({ trusted: true });
     expect((await read(['ana'])).events[0]).toMatchObject({ trusted: false });
     expect((await read(['ana'])).title).toMatch(/withheld/);
@@ -186,7 +185,7 @@ describe('triage', () => {
                   ),
               },
             }))
-          ).pipe(Layer.provide(folderTracker(where.tracker)));
+          ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
           const layer = Layer.mergeAll(
             stopping,
             fileStore(where.data),
@@ -245,7 +244,7 @@ describe('triage', () => {
     expect(filed.body).toMatch(/## Done when[\s\S]*\n\nFound while working on #1$/);
     expect((await issue(where, 1)).events.some(m => m.comment?.body.startsWith('Split into'))).toBe(false);
 
-    const bot = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data));
+    const bot = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data));
     await Effect.runPromise(
       Effect.all([
         writeSubject(2, { kind: 'label', add: ['triage'] }),
@@ -916,16 +915,11 @@ describe('a pass', () => {
       )
     );
     const slowLook = Effect.runSync(Deferred.make<void>());
-    const stalled = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, f => ({
-        ...f,
-        readEvents: (cursor: string) =>
-          cursor
-            ? f.readEvents(cursor)
-            : Stream.concat(Stream.fromEffectDrain(Deferred.succeed(slowLook, undefined)), Stream.never),
-      }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    const stalled = spySubjects((tag, _, payload) =>
+      tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload && !payload.cursor
+        ? Effect.andThen(Deferred.succeed(slowLook, undefined), Effect.never)
+        : undefined
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(
       stalled,
       fileStore(where.data),

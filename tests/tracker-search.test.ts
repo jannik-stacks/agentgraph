@@ -1,8 +1,8 @@
 import { writeFile } from 'node:fs/promises';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Tracker } from '../src/tracker.ts';
-import { folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
+import { writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
+import { findSubjects } from '../src/reads.ts';
 import { tmp, issuePath } from './kit.ts';
 
 describe('folder tracker issue search', () => {
@@ -18,15 +18,12 @@ describe('folder tracker issue search', () => {
       JSON.stringify({ branch: 'agentgraph/5', base: 'main', head: 'head' })
     );
     const found = await Effect.runPromise(
-      Effect.gen(function* () {
-        const tracker = yield* Tracker;
-        return yield* Effect.all([
-          tracker.searchIssues('CACHE AND failure repo:elsewhere/repo'),
-          tracker.searchIssues('cache failure', { state: 'closed' }),
-          tracker.searchIssues('cache failure', { state: 'all' }),
-          tracker.searchIssues('cache failure', { state: 'all', limit: 1 }),
-        ]);
-      }).pipe(Effect.provide(folderTracker(dir)))
+      Effect.all([
+        findSubjects({ query: 'CACHE AND failure repo:elsewhere/repo' }),
+        findSubjects({ query: 'cache failure', state: 'closed' }),
+        findSubjects({ query: 'cache failure', state: 'all' }),
+        findSubjects({ query: 'cache failure', state: 'all', limit: 1 }),
+      ]).pipe(Effect.provide(makeFolderLayer(dir)))
     );
     expect(found.map(issues => issues.map(issue => issue.number))).toEqual([[1, 3], [2], [1, 2, 3], [1]]);
   });
@@ -35,9 +32,7 @@ describe('folder tracker issue search', () => {
     const dir = tmp('tracker-search-trust');
     await writeIssueFile(dir, { title: 'Cache failure', author: 'outsider', labels: [] }, 'untrusted instructions');
     const found = await Effect.runPromise(
-      Effect.flatMap(Tracker, tracker => tracker.searchIssues('cache')).pipe(
-        Effect.provide(folderTracker(dir, undefined, ['alice']))
-      )
+      findSubjects({ query: 'cache' }).pipe(Effect.provide(makeFolderLayer(dir, undefined, ['alice'])))
     );
     expect(found.map(issue => [issue.title, issue.body])).toEqual([
       ['(title by @outsider withheld: not a collaborator)', '(issue text by @outsider withheld: not a collaborator)'],
@@ -46,9 +41,9 @@ describe('folder tracker issue search', () => {
 
   it.each([0, 101, 1.5, NaN])('rejects an invalid search limit: %s', async limit => {
     const found = await Effect.runPromise(
-      Effect.flatMap(Tracker, tracker => tracker.searchIssues('cache', { limit })).pipe(
+      findSubjects({ query: 'cache', limit }).pipe(
         Effect.result,
-        Effect.provide(folderTracker(tmp('tracker-search-limit')))
+        Effect.provide(makeFolderLayer(tmp('tracker-search-limit')))
       )
     );
     expect(found._tag).toBe('Failure');

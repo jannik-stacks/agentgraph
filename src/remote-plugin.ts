@@ -61,17 +61,6 @@ export type PluginManifest = typeof PluginManifest.Type;
 
 const Ask = Schema.Union([
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('write'), issue: Schema.Int, proposal: Proposal }),
-  Schema.Struct({
-    ask: Schema.Int,
-    op: Schema.Literal('searchIssues'),
-    query: Schema.String,
-    options: Schema.optionalKey(
-      Schema.Struct({
-        state: Schema.optionalKey(Schema.Literals(['open', 'closed', 'all'])),
-        limit: Schema.optionalKey(Schema.Int),
-      })
-    ),
-  }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readFile'), ref: Schema.String }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readData'), owner: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('writeData'), value: Schema.Unknown }),
@@ -121,9 +110,6 @@ type CallContext = Partial<PageHost> & {
   readonly files: { readonly dir: string };
   readonly prices?: string | undefined;
   readonly repo?: string | undefined;
-  readonly tracker?: {
-    searchIssues(query: string, options?: Extract<Ask, { op: 'searchIssues' }>['options']): Promise<unknown>;
-  };
   readInstances?(): Promise<unknown>;
   deliver?(delivery: Omit<Extract<Ask, { op: 'deliver' }>, 'ask' | 'op'>): Promise<unknown>;
   write?(issue: number, proposal: Proposal): Promise<unknown>;
@@ -205,8 +191,7 @@ const openService = (entry: ServedEntry, context: CallContext) => {
 };
 
 const answer = async (ask: Ask, context: CallContext) => {
-  const { tracker, readInstances, readRuns, readRun, readEvents, deliver, data, claim, readFile, write } = context;
-  if (ask.op === 'searchIssues' && tracker) return tracker.searchIssues(ask.query, ask.options);
+  const { readInstances, readRuns, readRun, readEvents, deliver, data, claim, readFile, write } = context;
   if (ask.op === 'readInstances' && readInstances) return readInstances();
   if (ask.op === 'readRuns' && readRuns) return readRuns();
   if (ask.op === 'readRun' && readRun) return readRun(ask.run);

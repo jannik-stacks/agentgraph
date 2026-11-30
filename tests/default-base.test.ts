@@ -1,7 +1,6 @@
 import { Effect, Redacted } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Tracker } from '../src/tracker.ts';
-import { githubTracker } from '../src/plugins/github.ts';
+import { makeGithub } from '../src/plugins/github.ts';
 import { reply, start } from './fixtures.ts';
 import { git } from './kit.ts';
 import { fresh, graph, services, w, world } from './world.ts';
@@ -27,7 +26,7 @@ describe('workflow base', () => {
 
   it('reads the default branch from GitHub repository metadata', async () => {
     const paths: string[] = [];
-    const tracker = githubTracker(
+    const github = makeGithub(
       { repo: 'owner/repository', id: '1', key: Redacted.make('unused') },
       {
         fetch: async url => {
@@ -37,7 +36,7 @@ describe('workflow base', () => {
         token: () => Effect.succeed('token'),
       }
     );
-    const base = await Effect.runPromise(Effect.flatMap(Tracker, f => f.base).pipe(Effect.provide(tracker)));
+    const base = await Effect.runPromise(github.reads.base);
     expect(base).toBe('develop');
     expect(paths).toEqual(['https://api.github.com/repos/owner/repository']);
   });

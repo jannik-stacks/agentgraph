@@ -2,7 +2,8 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach } from 'vitest';
-import { writeSubject, Tracker, type TrackerSetup } from '../src/tracker.ts';
+import { findSubjects, readSubject } from '../src/reads.ts';
+import { writeSubject, type TrackerSetup } from '../src/tracker.ts';
 import {
   folderTracker,
   makeFolderSetup,
@@ -10,6 +11,7 @@ import {
   writeClosed,
   writeComment,
   writeIssueFile,
+  makeFolderLayer,
 } from '../src/plugins/folder.ts';
 import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
@@ -75,7 +77,6 @@ export const makeTrackerWorld = () => {
       return at < 0 ? undefined : args.splice(at, 2)[1];
     };
     const n = Number(args[0]);
-    const issues = Effect.provide(Tracker, folderTracker(dir));
     switch (verb) {
       case 'init':
         git(root, 'init', '-q', '--bare', '-b', 'main', join(dir, 'origin.git'));
@@ -116,11 +117,11 @@ export const makeTrackerWorld = () => {
         return `${pull.base} at ${pull.head}`;
       }
       case 'show': {
-        const f = await Effect.runPromise(issues);
-        if (!args[0]) return formatIssueList(await Effect.runPromise(f.issues()));
+        const layer = makeFolderLayer(dir);
+        if (!args[0]) return formatIssueList(await Effect.runPromise(findSubjects().pipe(Effect.provide(layer))));
         const diff = issuePath(dir, n, 'diff.patch');
         return formatIssueTimeline(
-          await Effect.runPromise(f.issue(n)),
+          await Effect.runPromise(readSubject(n).pipe(Effect.provide(layer))),
           existsSync(diff) ? readFileSync(diff, 'utf8') : ''
         ).trim();
       }
@@ -141,7 +142,7 @@ export const makeTrackerWorld = () => {
       seen.push(s);
       const trackerDir = s.tracker as string;
       return Layer.mergeAll(
-        folderTracker(trackerDir),
+        makeFolderLayer(trackerDir),
         fileStore(s.data),
         Layer.effect(
           Sandbox,
