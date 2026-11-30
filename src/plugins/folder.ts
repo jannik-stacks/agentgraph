@@ -7,9 +7,12 @@ import {
   makeBodyWithStatus,
   makePostableProposal,
   makePushResult,
+  readPublished,
   removeRunLink,
   whyUnpushable,
   writePushTree,
+  writeRebasedTree,
+  commitPublishedTree,
 } from './posts.ts';
 import { reviewTriggers } from './defaults.ts';
 import { runRepoGit, runTrackerGit, isAncestor, readInstance, runGit, writeInstance } from '../instance.ts';
@@ -19,12 +22,12 @@ import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:f
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename, dirname, join, resolve } from 'node:path';
-import { Effect, Schema, Semaphore } from 'effect';
+import { Effect, Schema, Semaphore, Struct } from 'effect';
 import { stringify } from 'yaml';
 import { type Applied, type Comment, Event, findBranchPull, Issue, isBotLogin, readIssueNumber } from '../event.ts';
 import type { Proposal } from '../proposal.ts';
 import type { PullExport, PullMerge, PullReview } from './pulls.ts';
-import { branchPrefix, hostGit, isAgentBranch, readGit, mergeTreeOnto, commitPublishedTree } from '../git.ts';
+import { branchPrefix, hostGit, isAgentBranch, readGit, mergeTreeOnto } from '../git.ts';
 import { waitForLock } from '../owner.ts';
 import { writeFileAtomic } from '../store.ts';
 import { splitFrontmatter } from '../workflow.ts';
@@ -34,7 +37,6 @@ import {
   type FindWrite,
   makeSubjectsLayer,
   makeTrackerError,
-  readLease,
   type SetHeader,
   type SetStatus,
   type SubjectClose,
@@ -316,17 +318,14 @@ const makeFolderReads = (dir: string, trust?: readonly string[]) => {
   };
 };
 
-const folders = new Map<
-  string,
-  { lock: Semaphore.Semaphore; pushed: Map<string, string>; held: Map<string, Set<string>> }
->();
+const folders = new Map<string, { lock: Semaphore.Semaphore; held: Map<string, Set<string>> }>();
 
 const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) => {
-  const kept = folders.get(resolve(dir)) ?? { lock: Semaphore.makeUnsafe(1), pushed: new Map(), held: new Map() };
+  const kept = folders.get(resolve(dir)) ?? { lock: Semaphore.makeUnsafe(1), held: new Map() };
   folders.set(resolve(dir), kept);
-  const { lock, pushed, held } = kept;
+  const { lock, held } = kept;
   const who = as ?? me;
-  const git = (work: Checkout, ...args: string[]) =>
+  const git = (work: typeof Checkout.Type, ...args: string[]) =>
     Effect.runPromise(
       Effect.mapError(
         readGit(work.git, [
@@ -341,7 +340,7 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
         e => new TrackerError({ message: e.detail })
       )
     );
-  const findPushProblem = async (work: Checkout, from: string, to: string) => {
+  const findPushProblem = async (work: typeof Checkout.Type, from: string, to: string) => {
     const fields = (await git(work, 'diff-tree', '-r', '-z', '--no-renames', from, to)).split('\0');
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const [oldMode, newMode] = fields[i]!.slice(1).split(' ');
@@ -353,7 +352,7 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
   const { readEvents, labelsPath, adopt, readTimeline, must } = makeFolderReads(dir, trust);
   const say = (m: Omit<Parameters<typeof writeTimelineEvent>[1], 'actor' | 'trusted'>) =>
     writeTimelineEvent(dir, { ...m, actor: who, trusted: who !== me });
-  const tip = async (work: Checkout, branch: string) => {
+  const tip = async (work: typeof Checkout.Type, branch: string) => {
     const ref = `refs/heads/${branch}`;
     const line = (await git(work, 'ls-remote', 'origin', ref)).split('\n').find(l => l.endsWith(`\t${ref}`));
     if (!line) throw new TrackerError({ message: `no branch ${branch}` });
@@ -369,9 +368,9 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
     return number;
   };
 
-  const writeDiff = async (work: Checkout, k: number, base: string, head: string) =>
+  const writeDiff = async (work: typeof Checkout.Type, k: number, base: string, head: string) =>
     writeFile(getIssuePath(dir, k, 'diff.patch'), await git(work, 'diff', `${await tip(work, base)}...${head}`));
-  const moved = async (work: Checkout, branch: string, head: string) => {
+  const moved = async (work: typeof Checkout.Type, branch: string, head: string) => {
     for (const pr of await readIssues(dir)) {
       if (pr.pull?.branch !== branch || pr.state !== 'open') continue;
       writeIssue(dir, { ...pr, pull: { ...pr.pull, head } });
@@ -379,15 +378,20 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
     }
     return head;
   };
-  const publish = async (work: Checkout, branch: string, was: string | undefined, head: string, tree: string) => {
+  const publish = async (
+    work: typeof Checkout.Type,
+    branch: string,
+    was: string | undefined,
+    head: string,
+    tree: string
+  ) => {
     const lease = `--force-with-lease=refs/heads/${branch}:${was ?? ''}`;
     await git(work, 'push', '-q', lease, 'origin', `${head}:refs/heads/${branch}`);
-    await Effect.runPromise(commitPublishedTree(work, tree));
-    pushed.set(work.dir, head);
+    await Effect.runPromise(commitPublishedTree(work, tree, head));
     return `${branch}@${await moved(work, branch, head)}`;
   };
 
-  const apply = async (n: number, p: Proposal, work?: Checkout): Promise<Applied> => {
+  const apply = async (n: number, p: Proposal, work?: typeof Checkout.Type): Promise<Applied> => {
     const no = (reason: string, away?: true): Applied => ({
       proposal: p,
       ok: false,
@@ -431,7 +435,7 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
         if (!work) return no('a push needs a worktree');
         const reported = held.get(p.branch) ?? new Set<string>();
         held.set(p.branch, reported);
-        const last = pushed.get(work.dir);
+        const last = (await Effect.runPromise(readPublished(work)))?.sha;
         const was = await tip(work, p.branch).catch(() => undefined);
         const onto = last === undefined ? p.onto : undefined;
         if (onto && was !== (work.head ?? was)) return no(`${p.branch} moved to ${was}`, true);
@@ -456,10 +460,6 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
         if (!work) return no('a rebase needs a worktree');
         const was = await tip(work, p.branch);
         if (p.head && was !== p.onto) return no(`${p.branch} moved to ${was}`, true);
-        if (p.head) {
-          pushed.delete(work.dir);
-          work.head = p.onto;
-        }
         if (await git(work, 'rev-list', '--merges', `${p.from}..${p.head ?? was}`))
           return no(`${p.branch} contains merge commits; rebase it by hand`);
         let head = p.onto;
@@ -471,7 +471,7 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
             mergeTreeOnto(work, tree, `${commit}^{tree}`, `${commit}~1^{tree}`)
           );
           if (files.length > 0) {
-            if (p.head) await git(work, 'read-tree', '-u', '--reset', next);
+            if (p.head) await Effect.runPromise(writeRebasedTree(work, next, p.onto));
             return no(`${p.branch} conflicts with ${p.onto}`);
           }
           if (next === tree) continue;
@@ -486,7 +486,7 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
           tree = next;
         }
         if (p.head) {
-          await git(work, 'read-tree', '-u', '--reset', tree);
+          await Effect.runPromise(writeRebasedTree(work, tree, p.onto));
           return { proposal: p, ok: true };
         }
         const url = await publish(work, p.branch, was, head, tree);
@@ -554,10 +554,8 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
   return {
     write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, host: SubjectBinding) =>
       Effect.map(
-        locked(() =>
-          apply(Number(host.subject.id), makePostableProposal(proposal, link).posted, readLease(checkout, host))
-        ),
-        a => ({ ...a, proposal })
+        locked(() => apply(Number(host.subject.id), makePostableProposal(proposal, link).posted, checkout)),
+        a => ({ ...a, proposal, ...(checkout && { checkout: Struct.pick(checkout, ['head', 'published']) }) })
       ),
     findWrite: ({ proposal: p }: Rpc.Payload<typeof FindWrite>, { subject, operation }: SubjectBinding) =>
       locked(async (): Promise<Applied | undefined> => {

@@ -4,7 +4,6 @@ import type { Rpc } from 'effect/rpc';
 import type { Applied, Event } from './event.ts';
 import type { KeyLocation } from './keys.ts';
 import type { FieldProposal } from './proposal.ts';
-import type { Checkout } from './types.ts';
 import {
   type Binding,
   type Events,
@@ -58,7 +57,6 @@ export type RequestHost = Omit<RequestContext<unknown, unknown>, 'keys' | 'needs
     claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
     write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;
     readInstances: () => Promise<Rpc.Success<typeof ReadInstances>>;
-    readCheckout: (lease: string) => Checkout | undefined;
   }>;
 export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;
 

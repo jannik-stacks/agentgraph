@@ -345,6 +345,12 @@ describe('the docker launch', () => {
     );
   });
 
+  it('mounts the volumes the operator lists', () => {
+    const launch = { module: '/src/p/x.ts', serve: '/engine/src/serve.ts', files: '/d/f', sockets: '/d/s' };
+    const argv = makeDockerArgs({ ...launch, container: { volumes: ['/data:/data', '/issues:/issues:ro'] } });
+    expect(argv.join(' ')).toContain('--volume /data:/data --volume /issues:/issues:ro');
+  });
+
   it('mounts only the runtime, its package file and the node_modules it resolves from', () => {
     const volumes = (serve: string, module: string) =>
       makeDockerArgs({ module, serve, files: '/d/f', sockets: '/d/s', container: {} }).flatMap((arg, i, argv) =>

@@ -109,6 +109,7 @@ export const ContainerSettings = Schema.Union([
     mem_limit: Schema.optionalKey(Schema.String),
     cpus: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
     environment: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/)))),
+    volumes: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
 ]);
 
@@ -378,6 +379,7 @@ export const makeDockerArgs = ({ module, serve, files, sockets, container }: Plu
     ...(container.mem_limit ? ['--memory', container.mem_limit] : []),
     ...(container.cpus ? ['--cpus', String(container.cpus)] : []),
     ...[files, sockets].flatMap(path => ['--volume', `${path}:${path}`]),
+    ...(container.volumes ?? []).flatMap(volume => ['--volume', volume]),
     ...[...readable].flatMap(path => ['--volume', `${path}:${path}:ro`]),
     '--workdir',
     files,

@@ -1,8 +1,8 @@
-import { Record } from 'effect';
+import { Predicate, Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
 import type { PluginDescription } from './serve.ts';
-import { isRouted, readCheckout, SubjectReadData, SubjectWriteData } from './subjects.ts';
+import { isRouted, SubjectReadData, SubjectWriteData, WriteSubject } from './subjects.ts';
 import { type Binding, RunCommand, runRequest } from './requests.ts';
 
 type RequestHandler = { plugin: string; request: string; digest: string; handle: RequestHook };
@@ -54,7 +54,6 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
       ...open(plugin, binding),
       ...binding,
       subject,
-      readCheckout,
       handled: [...allowed],
       need: (request, payload, schema, signal = self.signal) => {
         const handler = handlers.get(
@@ -66,6 +65,8 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
               `plugin ${plugin} calls ${request}, which ${handler ? 'it does not list in needs' : 'no listed plugin handles'}`
             )
           );
+        if (plugin !== 'engine' && request === WriteSubject._tag && Predicate.hasProperty(payload, 'checkout'))
+          return Promise.reject(new Error(`plugin ${plugin} sends a checkout in ${request}; only the engine sends it`));
         return runRequest(
           `${request} from plugin ${plugin} to plugin ${handler.plugin}`,
           schema,

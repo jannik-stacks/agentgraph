@@ -19,7 +19,6 @@ import {
   SetStatus,
   SubjectReadData,
   SubjectWriteData,
-  readCheckout,
 } from '../src/subjects.ts';
 import type { SubjectBinding } from '../src/plugins/subjects.ts';
 import { makeProductionLayers, settings } from '../src/services.ts';
@@ -94,7 +93,6 @@ const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
       handlers[request._tag]!(payload as never, {
         subject: subject ?? makeSubject({ plugin: 'github' }, 0),
         operation: operation ?? link?.operation ?? randomUUID(),
-        readCheckout,
       })
     );
   return Subjects.of({

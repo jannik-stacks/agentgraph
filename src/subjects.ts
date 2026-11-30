@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { Context, Effect, Layer, Schema } from 'effect';
+import { Context, Effect, Layer, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
 import { JsonValue } from './meta.ts';
 import { Proposal } from './proposal.ts';
 import { type PluginRequest, Status } from './requests.ts';
-import { type Checkout, TrackerError } from './types.ts';
+import { Checkout, TrackerError } from './types.ts';
 
 export const ReadSubject = Rpc.make('subject.read', {
   success: Schema.Struct({ ...Issue.fields, events: Schema.mutable(Schema.Array(Event)) }),
@@ -47,8 +47,11 @@ export const ReadTracker = Rpc.make('tracker.read', {
 });
 
 export const WriteSubject = Rpc.make('subject.write', {
-  payload: { proposal: Proposal, link: Schema.optionalKey(RunLink), checkout: Schema.optionalKey(Schema.String) },
-  success: Applied,
+  payload: { proposal: Proposal, link: Schema.optionalKey(RunLink), checkout: Schema.optionalKey(Checkout) },
+  success: Schema.Struct({
+    ...Applied.fields,
+    checkout: Schema.optionalKey(Checkout.mapFields(Struct.pick(['head', 'published']))),
+  }),
   error: TrackerError,
 });
 
@@ -95,17 +98,6 @@ export const makeTrackerError = (e: unknown) =>
 export const currentRunLinkRef = Context.Reference<RunLink | undefined>('agentgraph/currentRunLink', {
   defaultValue: () => undefined,
 });
-
-const leases = new Map<string, Checkout>();
-
-export const readCheckout = (lease: string) => leases.get(lease);
-
-export const readLease = (lease: string | undefined, host: Pick<RequestHost, 'readCheckout'>) => {
-  if (lease === undefined) return undefined;
-  const work = host.readCheckout?.(lease);
-  if (!work) throw new TrackerError({ message: `the checkout lease ${lease} is not held` });
-  return work;
-};
 
 export class Subjects extends Context.Service<
   Subjects,
@@ -169,21 +161,24 @@ export const readSubjectEvents = (cursor: string, columns?: readonly string[]) =
 export const readCheckoutBase = Effect.flatMap(Subjects, s => s.base);
 
 export const writeSubject = (issue: number, proposal: Proposal, work?: Checkout) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const link = yield* currentRunLinkRef;
-      const checkout = randomUUID();
-      const write = runSubjectRequest(WriteSubject, issue, {
+  Effect.flatMap(currentRunLinkRef, link => {
+    const write = Effect.map(
+      runSubjectRequest(WriteSubject, issue, {
         proposal,
         ...(link && { link }),
-        ...(work && { checkout }),
-      });
-      if (!work) return yield* write;
-      leases.set(checkout, work);
-      yield* Effect.addFinalizer(() => Effect.sync(() => leases.delete(checkout)));
-      return yield* Effect.uninterruptible(write);
-    })
-  );
+        ...(work && { checkout: Struct.pick(work, Struct.keys(Checkout.fields)) }),
+      }),
+      ({ checkout, ...applied }) => {
+        if (work && checkout) {
+          delete work.head;
+          delete work.published;
+          Object.assign(work, checkout);
+        }
+        return applied;
+      }
+    );
+    return work ? Effect.uninterruptible(write) : write;
+  });
 
 export const writeProposal = (issue: number, proposal: Proposal) =>
   writeSubject(issue, proposal).pipe(
