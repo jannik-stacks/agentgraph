@@ -21,7 +21,7 @@ const notify = async (settings: object, statuses: string[]) => {
   for (const to of statuses) await registry.hooks[0]!.status!({ run: 'run-7', repo: 'acme/app', to }, context);
 };
 
-const posted: { type?: string; text: string }[] = [];
+const posted: { type: string | undefined; text: string }[] = [];
 const server = createServer((request, response) => {
   let body = '';
   request.on('data', chunk => (body += chunk));

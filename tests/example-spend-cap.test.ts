@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
-import { type HookContext, readPlugins } from '../src/plugin.ts';
+import { readPlugins } from '../src/plugin.ts';
 import { spendMeasures } from '../src/result.ts';
 import { makeRun, makeTestHookContext, tmp } from './kit.ts';
 
@@ -13,8 +13,8 @@ const check = async (usd: number) => {
     ...makeTestHookContext(),
     ...registry.contexts[plugin]!({ data: tmp('spend-cap'), env: {} }),
     key: { usd: 0.5 },
-  }))('spend-cap', binding) as HookContext<unknown>;
-  return registry.hooks[0]!.session!({ spend: { usd }, minutes: 30, run: makeRun() }, context);
+  }))('spend-cap', binding) as never;
+  return registry.hooks[0]!.session!({ spend: { usd }, minutes: 30, run: makeRun({ id: 'run-7' }) }, context);
 };
 
 describe('the spend-cap example', () => {
