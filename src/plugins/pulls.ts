@@ -1,10 +1,20 @@
 import { Effect, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { Comment, findBranchPull, type Issue, isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
+import { definePlugin, optional } from '../plugin.ts';
 import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
-import { makeTrackerError, onBranch, readSubject, runSubjectRequest, SubjectClose } from '../subjects.ts';
+import {
+  FindSubjects,
+  makeTrackerError,
+  onBranch,
+  ReadBranches,
+  readSubject,
+  runSubjectRequest,
+  SubjectClose,
+} from '../subjects.ts';
 import { TrackerError } from '../types.ts';
+import { formatTemplate } from '../workflow.ts';
 
 export const PullRead = Rpc.make('pull.read', {
   payload: onBranch,
@@ -46,7 +56,7 @@ export const PullExport = Rpc.make('pull.export', {
 
 export const findPull = (issues: readonly Issue[], n: number, branch: string | undefined) => {
   const own = issues.find(t => t.number === n && t.pull);
-  return findBranchPull(own ? [own] : [...issues], own?.pull?.branch ?? branch);
+  return findBranchPull(own ? [own] : issues, own?.pull?.branch ?? branch);
 };
 
 const readRuns = (data: string) =>
@@ -98,3 +108,33 @@ export const writeClosedIssue = (data: string, issue: number) =>
     const moved = yield* writeBranchIssueClosed(data, own ?? (yield* findBranch(data, issue)));
     return [...new Set([...closed, ...moved])];
   });
+
+const nameBranch = (
+  { subject, workflow, checkout }: Rpc.Payload<typeof ReadBranches>['runs'][number],
+  templates: Rpc.Payload<typeof ReadBranches>['templates'],
+  issues: readonly Issue[],
+  n = readIssueNumber(subject)
+) =>
+  checkout?.branch ??
+  (templates[workflow] === undefined
+    ? undefined
+    : formatTemplate(templates[workflow], issues.find(t => t.number === n) ?? { number: n }));
+
+export default definePlugin({
+  name: 'pulls',
+  needs: { find: optional(FindSubjects) },
+  handles: [ReadBranches],
+  hooks: {
+    'branches.read': async ({ runs, templates, subjects }, { needs }) => {
+      const named = runs.map(r => [r.id, nameBranch(r, templates, subjects ?? [])] as const);
+      const wanted = [...new Set(named.flatMap(([, branch]) => (branch === undefined ? [] : [branch])))];
+      const found = subjects ?? (await Promise.all(wanted.map(branch => needs.find!({ branch })))).flat();
+      return Object.fromEntries(
+        named.flatMap(([id, branch]) => {
+          const pull = findBranchPull(found, branch);
+          return pull ? [[id, { ...Struct.pick(pull.pull, ['branch', 'base', 'head']), subject: pull.number }]] : [];
+        })
+      );
+    },
+  },
+});

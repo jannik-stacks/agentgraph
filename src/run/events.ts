@@ -25,7 +25,7 @@ import { makeDispatch } from '../dispatch.ts';
 import { makeItemData } from './item.ts';
 import { spendMeasures, type Watch } from '../result.ts';
 import { readTotal } from './totals.ts';
-import { findRunPull, readWorkedPull } from './pull/branch.ts';
+import { readRunBranches, readWorkedPull } from './pull/branch.ts';
 import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
 export const isInScope = (graph: Graph, issue?: Issue) =>
@@ -62,11 +62,9 @@ export const readIssueWithPull = (
       ? undefined
       : w.branch === undefined
         ? (run.replyTo?.find(s => s.issue !== n)?.issue ??
-          (w.on.feedback ? yield* readWorkedPull(graph, issue) : undefined))
-        : yield* Effect.map(
-            findSubjects(isRunDone(run) ? {} : { state: 'open' }),
-            issues => findRunPull(w, run, issues)?.number
-          );
+          (w.on.feedback ? yield* readWorkedPull(graph, n) : undefined))
+        : (yield* readRunBranches(graph, [run], yield* findSubjects(isRunDone(run) ? {} : { state: 'open' })))[run.id]
+            ?.subject;
     const typed = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), 'cli');
     const review = pull !== undefined ? yield* readSubject(pull) : undefined;
     const add = (t: Issue & { events: Event[] }) => ({

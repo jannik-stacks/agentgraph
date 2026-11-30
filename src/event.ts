@@ -132,7 +132,7 @@ export const makeStudioRunUrl = (studio: string, run: string) =>
 
 export const isBotLogin = (login: string) => login.endsWith('[bot]');
 
-export const findBranchPull = (issues: Issue[], branch: string | undefined) =>
+export const findBranchPull = (issues: readonly Issue[], branch: string | undefined) =>
   issues
     .filter((t): t is Issue & Required<Pick<Issue, 'pull'>> => branch !== undefined && t.pull?.branch === branch)
     .toSorted((a, b) => Number(b.state === 'open') - Number(a.state === 'open') || b.number - a.number)[0];

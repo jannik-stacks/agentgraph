@@ -137,6 +137,8 @@ A tracker plugin is a plugin that handles `subject.read`. It answers `tracker.re
 
 The engine uses the one tracker plugin in the list. With several, it uses the one whose declared `env` is set. GitHub is the default list's tracker. <!-- code: src/services.ts#pickTracker agentgraph.config.ts -->
 
+The `pulls` plugin answers `branches.read`, which tells the engine where each run's published work lives. The engine sends the runs, each workflow's `branch` template and, when it already read them, the subjects to look among. The plugin names each run's branch: the branch its checkout saved, or the workflow template filled with the issue number and parent. It finds the pull request on that branch among the given subjects, or with `subjects.find` by branch when none are given, and prefers an open one. It answers with the branch, its base, its head and the pull request number as `subject`. A run without a pull request is left out. The engine asks once per sync or scan pass and uses the answer to route pull request events to the owning run and to find the pull request for asides, catch-up and run context. <!-- code: src/subjects.ts#ReadBranches src/plugins/pulls.ts src/run/pull/branch.ts#readRunBranches src/run/sync.ts#readSync -->
+
 ## The folder tracker
 
 ```sh

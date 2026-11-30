@@ -1,5 +1,6 @@
 import boardPlugin from './board.ts';
 import limitsPlugin from './limits.ts';
+import pullsPlugin from './pulls.ts';
 import schedulePlugin from './schedule.ts';
 
 export { none, password, token } from './auths.ts';
@@ -11,4 +12,5 @@ export { box, local } from './runners.ts';
 
 export const board = () => boardPlugin;
 export const limits = () => limitsPlugin;
+export const pulls = () => pullsPlugin;
 export const schedule = () => schedulePlugin;

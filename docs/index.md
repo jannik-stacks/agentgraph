@@ -12,6 +12,7 @@ export default {
     none(),
     token(),
     password(),
+    pulls(),
     comments(),
     defaults(),
     eyes(),
@@ -38,19 +39,20 @@ The host imports these factories in `agentgraph.config.ts`. A plugin is a named 
 
 ## Where plugin code runs
 
-| Plugin field          | Where it runs              | Examples                                                                                   |
-| --------------------- | -------------------------- | ------------------------------------------------------------------------------------------ |
-| `tracker`             | Runs in engine             | `github`, `folder` read issues and apply writes.                                           |
-| `runner`              | Runs in engine             | `local`, `box` open the sandbox workspace for a checkout.                                  |
-| `command.run` handler | Runs where the plugin runs | `local`, `box` run each command and stream its lines.                                      |
-| `login.check` handler | Runs where the plugin runs | `token`, `password`, `none` decide who can use Studio.                                     |
-| `syntax`              | Runs in engine             | `comments` parses and formats commands.                                                    |
-| `triggers`            | Runs in engine             | `match` returns a call, `move` selects a review response, `columns` requests tracker data. |
-| `watch`               | Runs in engine             | The selected tracker watches for changes.                                                  |
-| `events` hook         | Runs where the plugin runs | `schedule` sends events for a workflow and issue.                                          |
-| `tools`               | Runs in engine             | An agent calls the tools its role selects.                                                 |
-| `on` hooks            | Runs where the plugin runs | `eyes` reacts to deliveries, `board` updates fields, `limits` checks spend and time.       |
-| `page.read`           | Runs in engine             | The example config adds `dashboard`. Studio renders its reply.                             |
+| Plugin field            | Where it runs              | Examples                                                                                   |
+| ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------ |
+| `tracker`               | Runs in engine             | `github`, `folder` read issues and apply writes.                                           |
+| `runner`                | Runs in engine             | `local`, `box` open the sandbox workspace for a checkout.                                  |
+| `command.run` handler   | Runs where the plugin runs | `local`, `box` run each command and stream its lines.                                      |
+| `login.check` handler   | Runs where the plugin runs | `token`, `password`, `none` decide who can use Studio.                                     |
+| `branches.read` handler | Runs where the plugin runs | `pulls` finds the branch and pull request of each run.                                     |
+| `syntax`                | Runs in engine             | `comments` parses and formats commands.                                                    |
+| `triggers`              | Runs in engine             | `match` returns a call, `move` selects a review response, `columns` requests tracker data. |
+| `watch`                 | Runs in engine             | The selected tracker watches for changes.                                                  |
+| `events` hook           | Runs where the plugin runs | `schedule` sends events for a workflow and issue.                                          |
+| `tools`                 | Runs in engine             | An agent calls the tools its role selects.                                                 |
+| `on` hooks              | Runs where the plugin runs | `eyes` reacts to deliveries, `board` updates fields, `limits` checks spend and time.       |
+| `page.read`             | Runs in engine             | The example config adds `dashboard`. Studio renders its reply.                             |
 
 A plugin runs in the engine process unless its `plugins` entry sets `group` or `container`; then it runs in a group process or container next to the engine and serves its requests and hooks over a socket. See [containers](plugins.md#containers). Bench and Results use readers and views in Studio. <!-- code: src/plugins/index.ts src/plugin.ts#readPlugins src/serve.ts#startGroup src/services.ts#pickTracker studio/auth.ts#readStudioAuth examples/plugins/agentgraph.config.ts studio/plugins.ts#readStudioPages -->
 

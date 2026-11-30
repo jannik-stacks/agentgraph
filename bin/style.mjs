@@ -28,6 +28,7 @@ const exempt = new Set([
   'folder',
   'github',
   'limits',
+  'pulls',
   'schedule',
   'local',
   'box',

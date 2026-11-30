@@ -45,7 +45,7 @@ import {
   writeRebasedTree,
   commitPublishedTree,
 } from '../../../src/plugins/posts.ts';
-import { findPull, type PullExport, type PullMerge, type PullReview } from '../../../src/plugins/pulls.ts';
+import pulls, { findPull, type PullExport, type PullMerge, type PullReview } from '../../../src/plugins/pulls.ts';
 import {
   formatWithheldNote,
   makeIssueFilter,
@@ -694,7 +694,7 @@ export const folder = () =>
 
 export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[]) => {
   const handles = folder().handles ?? {};
-  const table = makeHandlers([{ name: 'folder', handles }]);
+  const table = makeHandlers([{ name: 'folder', handles }, { ...pulls, handles: pulls.handles ?? {} }]);
   const tracker = { plugin: 'folder', dir, ...(trust && { trust }), ...(as && { as }) };
   return makeSubjectsLayer(
     tracker,

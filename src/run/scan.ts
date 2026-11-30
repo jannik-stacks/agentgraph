@@ -9,7 +9,7 @@ import { Store } from '../store.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
-import { findRunPull } from './pull/branch.ts';
+import { readRunBranches } from './pull/branch.ts';
 import { isInScope, findTriggerColumns, findSettledRuns, makeColumnTrust, pickNewest } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
@@ -170,8 +170,9 @@ export const scanInbox = (
           read,
           { concurrency: graph.limits.parallel }
         );
+        const branches = yield* readRunBranches(graph, all, fetched);
         for (const r of all) {
-          const pull = findRunPull(graph.workflows[r.workflow], r, fetched)?.number;
+          const pull = branches[r.id]?.subject;
           if (pull === undefined || !issues.has(pull)) continue;
           const n = readIssueNumber(r.subject);
           owners.set(pull, [...(owners.get(pull) ?? []), n]);
