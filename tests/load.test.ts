@@ -68,14 +68,62 @@ describe('compileWorkflow', () => {
     expect(messages(file(`on: { issues: , comment: wake }\n${steps}`))[0]).toMatch(/^on\.comment: /);
   });
 
-  it.each([true, false])('reads carry: %s on a step', carry => {
-    const { workflow, problems } = compileWorkflowText(
-      'workflows/issue.md',
-      file(`on: issues\nsteps:\n  implement: { agent: implementor, carry: ${carry} }`),
-      names
-    );
+  const reviews = [
+    '  implement: { agent: implementor, checks: [tests] }',
+    '  review-a: { agent: reviewer-a, needs: [implement] }',
+    '  review-b: { agent: reviewer-b, needs: [implement] }',
+    '  triage: { agent: triager, needs: [review-a, review-b], back: implement, until: no finding survives triage }',
+    '  merge: { wait: human, back: implement }',
+  ];
+  const reviewing = { ...names, agents: ['implementor', 'reviewer-a', 'reviewer-b', 'triager'] };
+  const compileReviews = (steps: string[]) =>
+    compileWorkflowText('workflows/issue.md', file(['on: issues', 'steps:', ...steps].join('\n')), reviewing);
+
+  it('reads the steps a step needs, and which steps run beside it', () => {
+    const { workflow, problems } = compileReviews(reviews);
     expect(problems).toEqual([]);
-    expect(workflow!.steps[0]!.carry).toBe(carry);
+    expect(workflow!.steps.map(s => [s.name, s.reads, s.beside])).toEqual([
+      ['implement', undefined, undefined],
+      ['review-a', ['implement'], ['review-b']],
+      ['review-b', ['implement'], ['review-a']],
+      ['triage', ['review-a', 'review-b'], undefined],
+      ['merge', undefined, undefined],
+    ]);
+  });
+
+  it.each([
+    [
+      'a need on an unknown step',
+      3,
+      '  triage: { agent: triager, needs: [review-a, review-c] }',
+      'unknown step review-c',
+    ],
+    [
+      'a later step',
+      1,
+      '  review-a: { agent: reviewer-a, needs: [implement, triage] }',
+      'triage does not come before review-a',
+    ],
+    [
+      'needs that skip the step before it and differ from its needs',
+      3,
+      '  triage: { agent: triager, needs: [review-a], back: implement, until: done }',
+      'name review-b, or the same steps as it to run beside it',
+    ],
+    [
+      'checks beside other steps',
+      2,
+      '  review-b: { agent: reviewer-b, needs: [implement], checks: [tests] }',
+      'not checks',
+    ],
+    ['carry', 1, '  review-a: { agent: reviewer-a, carry: true }', /carry: is unexpected, expected: .*"needs"/],
+  ])('rejects a step with %s, with a reason', (_case, at, line, reason) => {
+    const steps = reviews.with(at, line);
+    expect(
+      compileReviews(steps)
+        .problems.map(p => p.message)
+        .join('\n')
+    ).toMatch(reason);
   });
 
   it.each([

@@ -671,23 +671,72 @@ describe('drive', () => {
     expect(configured.limits).toMatchObject({ memory: '6g', cpus: 2 });
   });
 
-  it.each([undefined, true])('carries a framed screenshot reply only when enabled: %s', async carry => {
-    const where = world();
-    const screenshots = { name: 'screenshots', does: { agent: 'reviewer' }, checks: [], tries: 1, carry };
-    const describe = { name: 'describe', does: { agent: 'reviewer' }, checks: [], tries: 1 };
-    const flow = { ...w, steps: [screenshots, describe, w.steps.at(-1)!] };
-    const table =
-      '| Page / region | Theme / width | Before | After |\n| --- | --- | --- | --- |\n| Home | dark desktop | ![before](https://images.example/before.png) | ![after](https://images.example/after.png) |';
-    const { specs, run } = services(where, [
-      [start('s1'), { type: 'end', final: table + '\n\n```agentgraph\n[]\n```', ended: 'stop', exit: 0 }],
-      [start('d1'), reply()],
-    ]);
-    const done = await run(runSteps(flow, begin(flow, fresh()), graph));
+  it.each([undefined, ['screenshots']])(
+    'passes a framed screenshot reply only to a step that reads it: %s',
+    async reads => {
+      const where = world();
+      const screenshots = { name: 'screenshots', does: { agent: 'reviewer' }, checks: [], tries: 1 };
+      const describe = { name: 'describe', does: { agent: 'reviewer' }, checks: [], tries: 1, ...(reads && { reads }) };
+      const flow = { ...w, steps: [screenshots, describe, w.steps.at(-1)!] };
+      const table =
+        '| Page / region | Theme / width | Before | After |\n| --- | --- | --- | --- |\n| Home | dark desktop | ![before](https://images.example/before.png) | ![after](https://images.example/after.png) |';
+      const { specs, run } = services(where, [
+        [start('s1'), { type: 'end', final: table + '\n\n```agentgraph\n[]\n```', ended: 'stop', exit: 0 }],
+        [start('d1'), reply()],
+      ]);
+      const done = await run(runSteps(flow, begin(flow, fresh()), graph));
+      expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
+      expect(specs[1]!.prompt.includes(table)).toBe(reads !== undefined);
+      expect(specs[1]!.prompt.includes(`## What the screenshots step reported\n\n${table}`)).toBe(reads !== undefined);
+      expect(specs[1]!.prompt).not.toContain('```agentgraph');
+      expect(git(where.origin, 'ls-tree', '-r', 'refs/agentgraph/runs/run-7')).not.toContain('.screenshots');
+    }
+  );
+
+  const ended = (text: string) => [
+    start(text),
+    { type: 'end' as const, final: `${text}\n\n\`\`\`agentgraph\n[]\n\`\`\``, ended: 'stop' as const, exit: 0 },
+  ];
+
+  it('runs two reviews together, each in its own step, and hands both reports to the triage', async () => {
+    const step = (name: string, more = {}) => ({ name, does: { agent: 'reviewer' }, checks: [], tries: 1, ...more });
+    const flow = {
+      ...w,
+      steps: [
+        step('review-a', { reads: [], beside: ['review-b'] }),
+        step('review-b', { reads: [], beside: ['review-a'] }),
+        step('triage', { reads: ['review-a', 'review-b'] }),
+        w.steps.at(-1)!,
+      ],
+    };
+    const replay = async (r: Run) => {
+      const where = world();
+      const { specs, run } = services(where, [ended('finding A'), ended('finding B'), [start('t'), reply()]]);
+      const done = await run(runSteps(flow, r, graph));
+      return { where, specs, done, trace: readTrace(where.data, 'run-7') };
+    };
+    const { specs, done, trace } = await replay(begin(flow, fresh()));
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
-    expect(specs[1]!.prompt.includes(table)).toBe(carry === true);
-    expect(specs[1]!.prompt.includes(`## What the screenshots step reported\n\n${table}`)).toBe(carry === true);
-    expect(specs[1]!.prompt).not.toContain('```agentgraph');
-    expect(git(where.origin, 'ls-tree', '-r', 'refs/agentgraph/runs/run-7')).not.toContain('.screenshots');
+    const prompts = trace.flatMap((t, i) => ('prompt' in t ? [[t.step, i] as const] : []));
+    const ends = trace.flatMap((t, i) => ('sessionEvent' in t && t.sessionEvent.type === 'end' ? [i] : []));
+    const said = Object.fromEntries(
+      trace.flatMap(t =>
+        'sessionEvent' in t && t.sessionEvent.type === 'end' ? [[t.step, t.sessionEvent.final.split('\n')[0]]] : []
+      )
+    );
+    expect(prompts.map(([name]) => name).toSorted()).toEqual(['review-a', 'review-b', 'triage']);
+    expect(Math.max(prompts[0]![1], prompts[1]![1])).toBeLessThan(Math.min(...ends));
+    expect([said['review-a'], said['review-b']].toSorted()).toEqual(['finding A', 'finding B']);
+    expect([specs[0]!.prompt, specs[1]!.prompt].join('\n')).not.toMatch(/finding [AB]/);
+    expect(specs[2]!.prompt).toContain(
+      `## What the review-a step reported\n\n${said['review-a']}\n\n## What the review-b step reported\n\n${said['review-b']}`
+    );
+    const restarted = await replay(begin(flow, fresh(), flow.steps[1]));
+    expect(restarted.trace.flatMap(t => ('prompt' in t ? [t.step] : [])).toSorted()).toEqual([
+      'review-a',
+      'review-b',
+      'triage',
+    ]);
   });
 
   it('lets a later step rewrite the title and body of the open pull request', async () => {
