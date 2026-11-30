@@ -417,17 +417,25 @@ export const readPlugins = async (
     picks = readPicks({}),
     dir = process.cwd(),
     launch = makeDockerArgs,
+    stopMs = 3000,
   }: Partial<{
     isReserved: (name: string) => boolean;
     picks: Readonly<Record<string, string>>;
     dir: string;
     launch: Parameters<typeof startGroup>[1];
+    stopMs: number;
   }> = {}
 ) => {
   const loaded = [...list];
   const configured: Record<string, unknown> = {};
   const dataDir = Effect.runSync(Effect.orDie(readDataDir));
-  const shared: Parameters<typeof startGroup>[0] = { name: 'shared', plugins: [], container: undefined, data: dataDir };
+  const shared: Parameters<typeof startGroup>[0] = {
+    name: 'shared',
+    plugins: [],
+    container: undefined,
+    data: dataDir,
+    stopMs,
+  };
   const specs = new Map([['group shared', shared]]);
   const placed = new Map<string, boolean>();
   for (const [key, value] of Object.entries(settings ?? {})) {
@@ -439,7 +447,7 @@ export const readPlugins = async (
     if (!module && container === undefined && named === undefined) continue;
     const group = named ?? (container === undefined ? 'shared' : name);
     const at = named === undefined && container !== undefined ? `plugin ${name}` : `group ${group}`;
-    const spec = specs.get(at) ?? { name: group, plugins: [], container, data: dataDir };
+    const spec = specs.get(at) ?? { name: group, plugins: [], container, data: dataDir, stopMs };
     specs.set(at, spec);
     if (!isDeepStrictEqual(spec.container, container))
       throw new Error(

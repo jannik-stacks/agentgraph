@@ -284,12 +284,7 @@ export const makeDockerArgs = ({ modules, serve, files, sockets, container }: Gr
   const runtime = dirname(dirname(serve));
   const root = dirname(runtime);
   const nodeModules = [join(root, 'node_modules'), ...(/^.*\/node_modules(?=\/)/.exec(root) ?? [])].filter(existsSync);
-  const readable = new Set([
-    runtime,
-    join(root, 'package.json'),
-    ...modules.map(module => dirname(module)),
-    ...nodeModules,
-  ]);
+  const readable = new Set([runtime, join(root, 'package.json'), ...modules.map(m => dirname(m)), ...nodeModules]);
   return [
     'docker',
     ...dockerRunArgs,
@@ -319,7 +314,8 @@ type GroupSpec = {
   plugins: { name: string; module: string; settings: unknown; described?: Described[number] }[];
   container: typeof ContainerSettings.Type | undefined;
   data: string;
-  wait?: number;
+  startMs?: number;
+  stopMs: number;
 };
 
 const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, known?: Described) => {
@@ -356,12 +352,12 @@ const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, kno
     evict();
     child.ref();
     child.stdin.end();
-    setTimeout(() => child.kill('SIGKILL'), 3000).unref();
+    setTimeout(() => child.kill('SIGKILL'), spec.stopMs).unref();
     await exited;
     await rm(sockets, { recursive: true, force: true });
   };
   running.set(sockets, close);
-  const wait = spec.container === undefined ? (spec.wait ?? 30_000) : undefined;
+  const wait = spec.container === undefined ? (spec.startMs ?? 30_000) : undefined;
   const bound = wait && setTimeout(() => child.kill(), wait);
   try {
     const [line] = await Promise.race([

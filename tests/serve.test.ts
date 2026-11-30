@@ -348,7 +348,7 @@ await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { di
 const runEngine = (own: string, module: string, end = '') => {
   const script = `import { readPlugins } from '${new URL('../src/plugin.ts', import.meta.url).pathname}';
 import { makeProcessArgs } from '${new URL('../src/serve.ts', import.meta.url).pathname}';
-const registry = await readPlugins([], { './${module}': { container: true } }, { dir: '${dir}', launch: makeProcessArgs });
+const registry = await readPlugins([], { './${module}': { container: true } }, { dir: '${dir}', launch: makeProcessArgs, stopMs: 200 });
 const host = registry.openRequests('engine', { data: '${own}', env: {} });
 if (registry.handlers.has('crash.pid')) console.log(await host.need('crash.pid', undefined));
 ${end}`;
@@ -463,7 +463,7 @@ describe('a plugin group', () => {
     const before = readdirSync(sockets).length;
     const plugins = [{ name: 'hang', module: `${dir}hang.ts`, settings: {} }];
     await expect(
-      startGroup({ name: 'hang', plugins, container: undefined, data, wait: 1000 }, makeProcessArgs)
+      startGroup({ name: 'hang', plugins, container: undefined, data, startMs: 1000, stopMs: 3000 }, makeProcessArgs)
     ).rejects.toThrow('plugin group hang did not start within 1 s');
     expect(readdirSync(sockets).length).toBe(before);
   });
