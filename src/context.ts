@@ -173,8 +173,7 @@ export function proposeQuestion(
       : run.waiting
         ? `Paused on an agentgraph problem, not this change. ${reply} ${say('answer')} to retry.`
         : `${reason}\n\n${reply} ${say('answer')} and your answer, or ${say('stop')} to end the run.`;
-  const text = `@${who} ${hint}`;
-  return [{ kind: 'comment' as const, body: formatUpdate(text, run, pull, studio) }];
+  return [{ kind: 'comment' as const, body: formatUpdate(`@${who} ${hint}`, run, pull, studio) }];
 }
 
 const statusWords: Record<IssueStatus, string> = {
@@ -195,7 +194,6 @@ export const formatStatusHeader = (
 ) => {
   const status = findIssueStatus(runs, pulled, router);
   if (!status) return '';
-  const sorted = sortWorkLast(runs);
   const shown = sortWorkLast(runs, router).findLast(r => findRunStatus(r, runs, pulled) === status)!;
   const names = steps(shown);
   const at = names.indexOf(shown.step) + 1;
@@ -205,7 +203,7 @@ export const formatStatusHeader = (
         ? `${names.length} of ${names.length} steps done`
         : 'Done'
       : `${statusWords[status]} ${shown.step}${names.length > 1 && at > 0 ? `, step ${at} of ${names.length}` : ''}`;
-  const rows = sorted.map(r =>
+  const rows = sortWorkLast(runs).map(r =>
     [
       r.workflow,
       r.step,

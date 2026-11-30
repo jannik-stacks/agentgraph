@@ -116,9 +116,8 @@ const readSync = (
     const mine = (r: { issue: number }) => only === undefined || r.issue === only;
     const all = yield* store.list();
     const runs = all.filter(mine).filter(r => !isRetro(graph, r) || isParked(r));
-    const waiting = runs.filter(r => !isRunDone(r)).map(run => ({ run, at: run.eventCursor ?? run.started }));
-    const started = pickNewest(...runs.map(r => r.started));
-    const cursor = started === undefined ? '' : [started, ...waiting.map(p => p.at)].sort()[0]!;
+    const waiting = runs.filter(r => !isRunDone(r)).map(r => r.eventCursor ?? r.started);
+    const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
     const issues = yield* tracker.issues({ state: 'open' });
     const latest = [
       ...(yield* Stream.runCollect(tracker.readEvents(cursor, findTriggerColumns(graph))))

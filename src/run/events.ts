@@ -119,11 +119,7 @@ export const writeReceivedEvents = (
     if (added.length) yield* store.trace(run.id, ...added);
   });
 
-export const pickNewest = (...times: (string | undefined)[]) =>
-  times
-    .filter(t => t !== undefined)
-    .toSorted()
-    .at(-1);
+export const pickNewest = (...times: (string | undefined)[]) => times.toSorted().findLast(t => t !== undefined);
 
 export const readContinuedRun = (run: Run, events: Event[]) =>
   Effect.gen(function* () {
