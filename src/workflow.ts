@@ -427,3 +427,8 @@ export const CommandSettings = Schema.Record(
 );
 
 export const formatParagraphs = (parts: unknown[]) => parts.filter(Boolean).join('\n\n');
+
+export const formatReportedText = (reported: Run['reported'] = {}) => {
+  const texts = Object.entries(reported);
+  return texts.length === 1 ? texts[0]![1] : texts.map(([step, text]) => `${step}: ${text}`).join('\n');
+};
