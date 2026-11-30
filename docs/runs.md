@@ -4,7 +4,7 @@
 
 | Path under `<root>/<instance>/` | Contents |
 | --- | --- |
-| `instance.yaml`, `tracker/` | Instance settings and folder tracker. |
+| `instance.yaml`, `tracker/` | Instance settings and the [folder tracker](plugins.md#the-folder-tracker)'s issues. |
 | `data/<id>/run.json` | Current run state. |
 | `data/<id>/trace.jsonl`, `checks.jsonl`, `labels.jsonl` | Run events, check results and label changes in the run folder. |
 | `data/<id>/totals/<hash>.json` | Saved measure values and read positions for one run. |
@@ -26,17 +26,11 @@ Stop drives and loops before copying the instance folder. Include harness SQLite
 | `checkout`, `base`, `exported` | Repository path, base branch and last exported refs. Creation uses the checkout branch when available. |
 | `graph`, `env` | Optional graph directory and environment file. Relative paths, including `checkout`, resolve against the instance folder. |
 | `owner`, `trust`, `repo` | Local author, trusted logins and tracker repository. The owner defaults to the Git user name or OS user. Trust defaults to that owner. |
-| `tracker`, `runner`, `provider` | Saved selections. An instance uses the folder tracker by default. |
+| `runner`, `provider` | Saved selections. |
 | `loop`, `readonly` | Include the instance in an outside-repository loop. Set `readonly` to prevent writes to the user's repository. |
 | `image`, `limits.parallel` | Instance image and concurrent command limit. |
 
 The loader rejects unknown fields. <!-- code: src/settings.ts#InstanceFile src/instance.ts#ensureInstance src/instance.ts#readInstance src/main.ts#readInstanceEnv -->
-
-## The tracker folder
-
-The folder tracker stores `issue.md` in numbered folders. It keeps the timeline in `events.jsonl`, reactions in `reactions`, plugin item data in `data.json`, and branches in `origin.git`. Pull requests add `pull.json` and `diff.patch`. Graph `status` settings control the parent folder. Frontmatter records the issue state. <!-- code: src/plugins/folder.ts#folder -->
-
-To file an issue, write `issue.md` under an unused number or use `agi start`. The tracker compares manual label edits with `labels.json` and attributes changes to the issue author. Trusted labels can start workflows. The engine's own issues and label edits cannot supply a trusted trigger label. <!-- code: src/plugins/folder.ts#folder src/plugins/folder.ts#writeIssueFile src/workflow.ts#findTrustedLabel -->
 
 ## run.json
 

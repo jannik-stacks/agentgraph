@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { ConfigProvider, Effect, Layer, Redacted, Schema } from 'effect';
 import { asSchema } from 'ai';
-import config from '../agentgraph.config.ts';
+import config from '../examples/plugins/trackers/agentgraph.config.ts';
 import { loadGraph } from '../src/folder.ts';
 import { Rpc } from 'effect/rpc';
 import {
@@ -455,7 +455,7 @@ describe('runner plugins', () => {
   const graph = { ...makeTestGraph('graph'), image: 'custom:1' };
   const writeConfig = async (runner: string) => {
     const dir = await makeDir({
-      'agentgraph.config.ts': `import config from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../agentgraph.config.ts')).href)};
+      'agentgraph.config.ts': `import config from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../examples/plugins/trackers/agentgraph.config.ts')).href)};
 import { Effect, Layer } from '${import.meta.resolve('effect')}';
 import { Runner } from '${pathToFileURL(join(import.meta.dirname, '../src/sandbox.ts')).href}';
 import { makeRunnerPlugin } from '${pathToFileURL(join(import.meta.dirname, '../src/plugins/runners/serve.ts')).href}';

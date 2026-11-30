@@ -26,6 +26,7 @@ import { makePriceUsd, readPricesPath, type TokenCounts } from './prices.ts';
 import { formatNeeds, type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
+import type { Subjects } from './subjects.ts';
 import { ContainerSettings, Handle, makeDockerArgs, makeProcessArgs, PluginDescription, startGroup } from './serve.ts';
 import type { Run, Trace } from './types.ts';
 import {
@@ -104,7 +105,8 @@ export type { Event, EventCall, Move, Issue };
 export type Syntax = {
   match: (event: Event, context: { workflows: readonly string[] }) => EventCall | undefined;
   format: (call: Pick<EventCall, 'verb'> & Partial<EventCall>) => string;
-  refuse?: (why: string) => string | undefined;
+  gesture?: (verb: string, label?: string) => string | undefined;
+  refuse?: (why: string, event: Event) => string | undefined;
 };
 export type Trigger<W = unknown> = {
   settingsSchema: Schema.Codec<W, unknown>;
@@ -133,6 +135,19 @@ export type WatchContext<S = undefined> = PluginContext<S> & {
 export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
+
+type Written = { why: string } | Record<'ref' | 'base' | 'stat', string>;
+export type CliHost = {
+  instance: { data: string; dir: string; checkout: string; owner: string };
+  layer: (trust?: readonly string[]) => Layer.Layer<Subjects>;
+  format?: Syntax['format'];
+  sync: () => Promise<void>;
+  prepare: (nothing: string) => Promise<unknown>;
+  drive: (issue: number, labels?: Record<string, string>) => Promise<void>;
+  report: (issue: number, merged?: boolean, written?: Written) => Promise<void>;
+  fail: (message: string, code?: number) => never;
+};
+type CliRun = (input: { args: string[]; flags: Record<string, string[] | undefined> }, host: CliHost) => Promise<void>;
 
 export type RunnerHost = { data: string; image?: string; cache?: string; direct?: string[] };
 
@@ -331,6 +346,7 @@ const PluginFile = Schema.Struct({
     Schema.Struct({
       match: Fn<Syntax['match']>(),
       format: Fn<Syntax['format']>(),
+      gesture: Schema.optionalKey(Fn<NonNullable<Syntax['gesture']>>()),
       refuse: Schema.optionalKey(Fn<NonNullable<Syntax['refuse']>>()),
     })
   ),
@@ -348,8 +364,20 @@ const PluginFile = Schema.Struct({
     )
   ),
   needs: Schema.optional(PluginDescription.fields.needs),
+  cli: Schema.optional(
+    Schema.Record(
+      Schema.String.check(Schema.isPattern(/^[a-z][a-z-]*$/)),
+      Schema.Struct({
+        args: Schema.optionalKey(Schema.String),
+        flags: Schema.optionalKey(Schema.Array(Schema.String)),
+        what: Schema.String,
+        run: Fn<CliRun>(),
+      })
+    )
+  ),
   handles: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ ...Handle.fields, hook: Fn<RequestHook>() }))),
 });
+export type CliVerb = NonNullable<typeof PluginFile.Type.cli>[string];
 
 export const parseSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
   const result = Schema.decodeUnknownResult(schema, { onExcessProperty: 'error' })(value);
@@ -387,11 +415,13 @@ export const readPlugins = async (
     picks = readPicks({}),
     dir = process.cwd(),
     launch = makeDockerArgs,
+    stopMs = 3000,
   }: Partial<{
     isReserved: (name: string) => boolean;
     picks: Readonly<Record<string, string>>;
     dir: string;
     launch: Parameters<typeof startGroup>[1];
+    stopMs: number;
   }> = {}
 ) => {
   const loaded = [...list];
@@ -410,7 +440,7 @@ export const readPlugins = async (
     const group =
       value.group === undefined ? name : (parseSettings(Schema.String, value.group, `${key}.group`) as string);
     const at = value.group === undefined ? `plugin ${name}` : `group ${group}`;
-    const spec = specs.get(at) ?? { name: group, plugins: [], container, data: dataDir };
+    const spec = specs.get(at) ?? { name: group, plugins: [], container, data: dataDir, stopMs };
     specs.set(at, spec);
     if (!isDeepStrictEqual(spec.container, container))
       throw new Error(
@@ -444,6 +474,7 @@ export const readPlugins = async (
   > = {};
   const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
   const offered: Record<string, string[]> = {};
+  const verbs: Record<string, CliVerb> = {};
   const env: Record<string, readonly string[]> = {};
   const contexts: Record<string, (h: PluginHost) => PluginContext<unknown>> = {
     engine: h => ({ settings: undefined, env: {}, files: makePluginFiles(h.data, 'engine'), log: console.error }),
@@ -511,6 +542,10 @@ export const readPlugins = async (
     const listed = [...own, ...(plugin.claims ?? [])];
     claims.push(...listed.flatMap(c => (c.at === 'on' ? [] : [{ ...c, at: c.at, plugin: name }])));
     if (plugin.data) data[name] = plugin.data;
+    for (const [verb, cli] of Object.entries(plugin.cli ?? {})) {
+      if (Object.hasOwn(verbs, verb)) throw new Error(`plugin ${name}: verb ${verb} is listed twice`);
+      verbs[verb] = cli;
+    }
     const placedTriggers = listed.flatMap(c =>
       c.at === 'on' ? [[c.key, { settingsSchema: c.schema } as Trigger] as const] : []
     );
@@ -579,6 +614,7 @@ export const readPlugins = async (
     watches,
     runners,
     offered,
+    verbs,
     openRequests,
     env,
   };

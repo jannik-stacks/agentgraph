@@ -3,7 +3,13 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlin
 import { delimiter, dirname, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { findIssueNumbers, runLocked, writeComment, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
+import {
+  findIssueNumbers,
+  runLocked,
+  writeComment,
+  writeIssueFile,
+  makeFolderLayer,
+} from '../examples/plugins/trackers/folder.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { ensureGraph, ensureInstance, ensureBase } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted, writeInstanceProvider } from '../bin/instance.ts';
@@ -13,7 +19,8 @@ import { syncIssue } from '../src/run/sync.ts';
 import { begin } from '../src/workflow.ts';
 
 import { fileStore, Store } from '../src/store.ts';
-import { start as main, writeTriggeringIssue } from '../src/main.ts';
+import { start as main } from '../src/main.ts';
+import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import { createLoopLock, findLoopLock, readLoopHolder } from '../src/owner.ts';
 import { type SessionEvent } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
@@ -35,6 +42,7 @@ import {
 } from './tracker-cli-fixtures.ts';
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
+const folderConfig = join(import.meta.dirname, '../examples/plugins/trackers/agentgraph.config.ts');
 const holdLock = async (dir: string) => {
   const held = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
@@ -84,7 +92,7 @@ describe('the human verbs on a tracker folder', () => {
   it('gives comments from two racing processes different ids', async () => {
     const dir = tmp('tracker-race');
     dirs.push(dir);
-    const trackerTs = join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts');
+    const trackerTs = join(import.meta.dirname, '../examples/plugins/trackers/folder.ts');
     await writeIssueFile(dir, { title: 'Race', author: 'a', labels: [] }, '');
     const writer = `import { writeTimelineEvent } from ${JSON.stringify(trackerTs)};
 const comment = i => ({ issue: 1, kind: 'comment', actor: 'a', trusted: true, comment: { body: String(i) } });
@@ -193,7 +201,7 @@ await Promise.all(Array.from({ length: 50 }, (_, i) => writeTimelineEvent(proces
     dirs.push(dir);
     const n = await writeIssueFile(dir, { title: 'Race', author: 'morgan', labels: [] }, '');
     await writeComment(dir, 'morgan', n, 'first');
-    const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
+    const tracker = JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/folder.ts'));
     const child = spawn(
       process.execPath,
       [
@@ -283,14 +291,10 @@ await runLocked(dir, async () => {
       )
     );
     const label = (...args: string[]) =>
-      spawnSync(
-        process.execPath,
-        [runTs, 'label', ...args, '--repo', w.seed, '--data', join(w.root, 'instances'), '--tracker', w.dir],
-        {
-          encoding: 'utf8',
-          env: { ...process.env, NODE_OPTIONS: '' },
-        }
-      );
+      spawnSync(process.execPath, [runTs, 'label', ...args, '--repo', w.seed, '--data', join(w.root, 'instances')], {
+        encoding: 'utf8',
+        env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_TRACKER_DIR: w.dir },
+      });
     const runs = [
       label('triage-1', 'arm=v2', 'model=gpt 6'),
       label('triage-1', 'arm-', 'set=explorer'),
@@ -341,10 +345,11 @@ await runLocked(dir, async () => {
       waiting: { on: 'engine' as const, error: 'SandboxError' as const },
     };
     await Effect.runPromise(Effect.flatMap(Store, store => store.put(parked)).pipe(Effect.provide(fileStore(data))));
-    const flags = ['--dir', sandboxGraph, '--repo', w.seed, '--data', join(w.root, 'instances'), '--tracker', w.dir];
+    const flags = ['--dir', sandboxGraph, '--repo', w.seed, '--data', join(w.root, 'instances')];
     const env = {
       ...process.env,
       NODE_OPTIONS: '',
+      AGENTGRAPH_TRACKER_DIR: w.dir,
       AGENTGRAPH_PROVIDER: 'litellm',
       AGENTGRAPH_PROXY_KEYS: '*=test',
       AGENTGRAPH_RUNNER: 'box',
@@ -392,8 +397,6 @@ await runLocked(dir, async () => {
         w.seed,
         '--data',
         join(w.root, 'instances'),
-        '--tracker',
-        w.dir,
         '--workflow',
         'triage',
         '--step',
@@ -404,6 +407,7 @@ await runLocked(dir, async () => {
         env: {
           ...process.env,
           NODE_OPTIONS: '',
+          AGENTGRAPH_TRACKER_DIR: w.dir,
           AGENTGRAPH_PROVIDER: 'litellm',
           AGENTGRAPH_PROXY_KEYS: '*=test',
           AGENTGRAPH_RUNNER: 'box',
@@ -447,8 +451,6 @@ await runLocked(dir, async () => {
         w.seed,
         '--data',
         join(w.root, 'instances'),
-        '--tracker',
-        w.dir,
         '--workflow',
         'router',
       ],
@@ -457,6 +459,7 @@ await runLocked(dir, async () => {
         env: {
           ...process.env,
           NODE_OPTIONS: '',
+          AGENTGRAPH_TRACKER_DIR: w.dir,
           AGENTGRAPH_PROVIDER: 'litellm',
           AGENTGRAPH_PROXY_KEYS: '*=test',
           AGENTGRAPH_RUNNER: 'box',
@@ -555,15 +558,15 @@ describe('an instance', () => {
           ...process.env,
           PATH: `${w.root}${delimiter}${process.env.PATH}`,
           NODE_OPTIONS: '',
-          AGENTGRAPH_CONFIG: '',
+          AGENTGRAPH_CONFIG: folderConfig,
           AGENTGRAPH_APP_ENV: '',
-          AGENTGRAPH_TRACKER: '',
+          AGENTGRAPH_TRACKER_DIR: '',
           AGENTGRAPH_DIR: '',
           AGENTGRAPH_PROXY_KEYS: '',
           AGENTGRAPH_PROXY_KEYS_FILE: '',
         },
       });
-    const commands = [['start', 'Fix a bug'], ['loop', '--once'], ['check'], ['show', 'graph'], ['studio']];
+    const commands = [['open', 'Fix a bug'], ['loop', '--once'], ['check'], ['show', 'graph'], ['studio']];
     const refused = commands.flatMap(args => [cli(...args), cli(...args, '--dir', join(w.seed, 'absent'))]);
     const message = refused[0]!.stderr.trim();
     const guidance = expect.stringMatching(/no graph found[\s\S]*copy an example/i);
@@ -587,7 +590,13 @@ describe('an instance', () => {
     const root = join(w.root, 'agentgraph-data');
     const i = await ensureInstance(root, 'seed', w.seed);
     renameSync(i.tracker, join(i.dir, 'forge'));
-    const env = { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_CONFIG: '', AGENTGRAPH_TRACKER: '', AGENTGRAPH_DIR: '' };
+    const env = {
+      ...process.env,
+      NODE_OPTIONS: '',
+      AGENTGRAPH_CONFIG: folderConfig,
+      AGENTGRAPH_TRACKER_DIR: '',
+      AGENTGRAPH_DIR: '',
+    };
     const studio = join(import.meta.dirname, '..', 'studio', 'dev.ts');
     const ran = [
       [runTs, 'show', '--data', root],
@@ -603,13 +612,13 @@ describe('an instance', () => {
     );
   });
 
-  it('shows stored data without discovering the saved tracker and preserves its name when saving the provider', async () => {
+  it('shows stored data without loading graph plugins after saving the provider', async () => {
     const w = world();
     const root = join(w.root, 'agentgraph-data');
     const i = await ensureInstance(root, 'seed', w.seed);
     const graph = join(w.seed, '.agentgraph');
     cpSync(join(import.meta.dirname, '..', 'examples', 'starter'), graph, { recursive: true });
-    const trackerTs = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
+    const trackerTs = JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/folder.ts'));
     mkdirSync(join(graph, 'plugins'));
     writeFileSync(
       join(graph, 'plugins', 'mine.ts'),
@@ -617,15 +626,12 @@ describe('an instance', () => {
 import { folder } from ${trackerTs};
 export default { name: 'mine', tracker: host => (writeFileSync(host.dir + '.picked', ''), folder.tracker(host)) };`
     );
-    const file = join(i.dir, 'instance.yaml');
-    writeFileSync(file, `${readFileSync(file, 'utf8')}tracker: mine\n`);
     writeInstanceProvider(i, 'other');
-    expect(readFileSync(file, 'utf8')).toMatch(/^tracker: mine$/m);
     await writeIssueFile(i.tracker, { title: 'Mine', author: 'morgan', labels: [] }, '');
     const shown = spawnSync(process.execPath, [runTs, 'show', '--data', root], {
       cwd: w.seed,
       encoding: 'utf8',
-      env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_TRACKER: '', AGENTGRAPH_DIR: '', AGENTGRAPH_APP_ENV: '' },
+      env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_TRACKER_DIR: '', AGENTGRAPH_DIR: '', AGENTGRAPH_APP_ENV: '' },
     });
     expect([shown.status, shown.stderr]).toEqual([0, '']);
     expect(existsSync(`${i.tracker}.picked`)).toBe(false);
@@ -640,33 +646,49 @@ export default { name: 'mine', tracker: host => (writeFileSync(host.dir + '.pick
     const config = join(w.root, 'agentgraph.config.ts');
     writeFileSync(
       config,
-      `import config from ${JSON.stringify(join(import.meta.dirname, '..', 'agentgraph.config.ts'))};
-import { folder } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'))};
+      `import config from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
+import { folder } from ${JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/folder.ts'))};
 const shipped = folder();
 const read = shipped.handles['tracker.read'];
 const moved = { ...shipped, name: 'moved', handles: { ...shipped.handles, 'tracker.read': { ...read,
   hook: (payload, host) => read.hook(payload, { ...host, tracker: { ...host.tracker, dir: host.tracker.dir + '/issues' } }) } } };
-export default { ...config, plugins: [...config.plugins, moved] };`
+export default { ...config, plugins: [...config.plugins.filter(p => p.name !== 'github'), moved] };`
     );
-    const file = join(i.dir, 'instance.yaml');
-    writeFileSync(file, `${readFileSync(file, 'utf8')}tracker: moved\n`);
     const env = {
       ...process.env,
       NODE_OPTIONS: '',
-      AGENTGRAPH_TRACKER: '',
+      AGENTGRAPH_TRACKER_DIR: '',
       AGENTGRAPH_DIR: '',
       AGENTGRAPH_APP_ENV: '',
       AGENTGRAPH_CONFIG: config,
     };
     const runs = [
       ['loop', '--once'],
-      ['start', 'Fix it'],
+      ['open', 'Fix it'],
       ['close', '1'],
     ].map(args =>
       spawnSync(process.execPath, [runTs, ...args, '--data', root], { cwd: w.seed, encoding: 'utf8', env })
     );
     const why = `tracker moved keeps its issues outside ${i.tracker}`;
     expect(runs.map(r => [r.status, r.stderr.includes(why)])).toEqual(runs.map(() => [1, true]));
+    expect(findIssueNumbers(i.tracker)).toEqual([]);
+  });
+
+  it('refuses a bad run label before it files the issue', async () => {
+    const w = world();
+    const root = join(w.root, 'agentgraph-data');
+    const i = await ensureInstance(root, 'seed', w.seed);
+    const filed = ['Arm=v2', 'arm-'].map(label =>
+      spawnSync(process.execPath, [runTs, 'open', 'x', '--run-label', label, '--data', root, '--dir', sandboxGraph], {
+        cwd: w.seed,
+        encoding: 'utf8',
+        env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_TRACKER_DIR: '', AGENTGRAPH_CONFIG: folderConfig },
+      })
+    );
+    expect(filed.map(r => [r.status, r.stderr])).toEqual([
+      [2, expect.stringContaining('["Arm"]')],
+      [2, expect.stringContaining('Expected string')],
+    ]);
     expect(findIssueNumbers(i.tracker)).toEqual([]);
   });
 
@@ -698,7 +720,7 @@ export default { ...config, plugins: [...config.plugins, moved] };`
       const r = spawnSync(process.execPath, [runTs, ...args, '--data', root], {
         cwd: w.seed,
         encoding: 'utf8',
-        env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_TRACKER: '' },
+        env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_TRACKER_DIR: '' },
       });
       return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
     };
@@ -724,13 +746,13 @@ export default { ...config, plugins: [...config.plugins, moved] };`
     await writeLabels(i.tracker, i.owner, 1, ['urgent']);
     expect(readFileSync(issuePath(i.tracker, 1), 'utf8')).toContain('urgent');
 
-    Object.assign(process.env, { AGENTGRAPH_TRACKER: i.tracker, AGENTGRAPH_TRUST: i.owner });
+    Object.assign(process.env, { AGENTGRAPH_TRACKER_DIR: i.tracker, AGENTGRAPH_TRUST: i.owner });
     const run = async (turns: SessionEvent[][], issue: number | 'all' = 1) =>
       main({ graph: sandboxGraph, issue, data: i.data, marked: true, base: i.base, setup: await readTestSetup() }, s =>
         Layer.mergeAll(
-          makeFolderLayer(s.tracker as string, undefined, s.trust),
+          makeFolderLayer(s.trackerDir, undefined, s.trust),
           fileStore(s.data),
-          hostSandbox(join(s.tracker as string, 'origin.git')),
+          hostSandbox(join(s.trackerDir, 'origin.git')),
           replaySession(turns)
         )
       );
@@ -768,7 +790,7 @@ export default { ...config, plugins: [...config.plugins, moved] };`
     const config = join(w.root, 'providers.mjs');
     writeFileSync(
       config,
-      `import root from ${JSON.stringify(join(import.meta.dirname, '..', 'agentgraph.config.ts'))};
+      `import root from ${JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/agentgraph.config.ts'))};
 export default { harnesses: [], plugins: root.plugins, providers: [
       { name: 'original', harnesses: [], ready: () => true, whyLogin: () => 'Renew the original account.' },
       { name: 'other', harnesses: [], ready: () => true, whyLogin: () => 'Renew the other account.' }
@@ -813,7 +835,7 @@ export default { harnesses: [], plugins: root.plugins, providers: [
     ];
     const traceFile = join(traceDir, 'trace.jsonl');
     writeFileSync(traceFile, trace.map(t => JSON.stringify(t)).join('\n') + '\n');
-    process.env.AGENTGRAPH_CONFIG = config;
+    vi.stubEnv('AGENTGRAPH_CONFIG', config);
     try {
       const recovery = cli('export', '1', '--as', 'agentgraph/review-1').out;
       expect(recovery).toContain('Renew the original account.');
@@ -835,7 +857,7 @@ export default { harnesses: [], plugins: root.plugins, providers: [
       );
       expect(cli('export', '1', '--as', 'agentgraph/review-1').out).not.toContain('Renew the original account.');
     } finally {
-      delete process.env.AGENTGRAPH_CONFIG;
+      vi.unstubAllEnvs();
       rmSync(traceDir, { recursive: true });
     }
     const patch = join(w.root, 'hello.patch');
@@ -914,8 +936,7 @@ const BAD_FLAGS = [
   [{}, ['check', 'x', '--runs', '--issue', '0'], '--issue takes an issue number'],
   [{}, ['say', '1', 'hi', '--label', 'needs-review'], 'runs inside a git repo'],
   [{}, ['say', '1', 'hi', '--run-label', 'arm=v2'], 'Unrecognized flag: --run-label in command agi say'],
-  [{}, ['start', 'x', '--run-label', 'Arm=v2'], '["Arm"]'],
-  [{}, ['start', 'x', '--run-label', 'arm-'], 'Expected string'],
+  [{}, ['start', 'x', '--issue', '1', '--run-label', 'arm=v2'], 'Unrecognized flag: --run-label in command agi start'],
 ] as const;
 
 describe('the CLI flags', () => {
@@ -932,24 +953,14 @@ describe('the CLI flags', () => {
     if (kind === 'tracker') await w.tracker('init', w.seed);
     const child = spawn(
       process.execPath,
-      [
-        runTs,
-        'loop',
-        '--data',
-        root,
-        '--dir',
-        sandboxGraph,
-        '--provider',
-        'litellm',
-        ...(kind === 'tracker' ? ['--tracker', w.dir] : []),
-      ],
+      [runTs, 'loop', '--data', root, '--dir', sandboxGraph, '--provider', 'litellm'],
       {
         cwd: w.seed,
         env: {
           ...process.env,
           NODE_OPTIONS: '',
           AGENTGRAPH_STATE: join(w.root, 'state'),
-          AGENTGRAPH_TRACKER: '',
+          AGENTGRAPH_TRACKER_DIR: kind === 'tracker' ? w.dir : '',
           AGENTGRAPH_APP_ENV: '',
           AGENTGRAPH_PROXY_KEYS: 'implementor=test,reviewer=test',
           AGENTGRAPH_RUNNER: 'box',
@@ -989,7 +1000,7 @@ describe('the CLI flags', () => {
     expect(result.stderr).toContain('--repo must name a readable git repo');
   });
 
-  it.each(['tracker', 'instance'])('refuses a %s loop while another host holds the checkout', async kind => {
+  it('refuses a loop while another host holds the checkout', async () => {
     const w = world();
     const root = join(w.root, 'loop-data');
     const instance = await ensureInstance(root, 'seed', w.seed);
@@ -1003,22 +1014,14 @@ describe('the CLI flags', () => {
     writeFileSync(path, '4242:other-owner:elsewhere:lease');
     const ran = spawnSync(
       process.execPath,
-      [
-        runTs,
-        'loop',
-        '--data',
-        root,
-        '--dir',
-        sandboxGraph,
-        ...(kind === 'tracker' ? ['--tracker', 'folder', '--provider', 'litellm'] : ['--provider', 'litellm']),
-      ],
+      [runTs, 'loop', '--data', root, '--dir', sandboxGraph, '--provider', 'litellm'],
       {
         cwd: w.seed,
         env: {
           ...process.env,
           NODE_OPTIONS: '',
           AGENTGRAPH_STATE: state,
-          AGENTGRAPH_TRACKER: '',
+          AGENTGRAPH_TRACKER_DIR: '',
           AGENTGRAPH_APP_ENV: '',
           AGENTGRAPH_PROXY_KEYS: 'implementor=test,reviewer=test',
           AGENTGRAPH_RUNNER: 'box',
@@ -1037,15 +1040,11 @@ describe('the CLI flags', () => {
   it.each(BAD_FLAGS)('fails %o %o before it runs anything', (env, args, message) => {
     const root = tmp('cli-flags');
     dirs.push(root);
-    const ran = spawnSync(
-      process.execPath,
-      [runTs, ...args, '--data', root, '--tracker', root, '--dir', sandboxGraph],
-      {
-        cwd: root,
-        env: { ...process.env, NODE_OPTIONS: '', ...env },
-        encoding: 'utf8',
-      }
-    );
+    const ran = spawnSync(process.execPath, [runTs, ...args, '--data', root, '--dir', sandboxGraph], {
+      cwd: root,
+      env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_TRACKER_DIR: root, ...env },
+      encoding: 'utf8',
+    });
     expect([ran.status, ran.stderr]).toEqual([2, expect.stringContaining(message)]);
   });
 
@@ -1080,9 +1079,9 @@ describe('the tracker selection', () => {
       env: {
         ...process.env,
         NODE_OPTIONS: '',
-        AGENTGRAPH_CONFIG: '',
+        AGENTGRAPH_CONFIG: folderConfig,
         AGENTGRAPH_DIR: '',
-        AGENTGRAPH_TRACKER: '',
+        AGENTGRAPH_TRACKER_DIR: '',
         AGENTGRAPH_APP_ENV: '',
         AGENTGRAPH_APP_ID: '',
         AGENTGRAPH_APP_KEY: '',
@@ -1093,10 +1092,19 @@ describe('the tracker selection', () => {
     return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
   };
 
-  it('comes from AGENTGRAPH_TRACKER alone, and check says when it names nothing', () => {
-    const checked = cli({ AGENTGRAPH_TRACKER: '__nope__' }, 'check', '--dir', sandboxGraph, '--provider', 'litellm');
-    expect(checked.code).toBe(1);
-    expect(checked.err).toMatch(/^tracker: no tracker plugin __nope__ and no folder /m);
+  it('says in check when the plugin list has two trackers and no env picks one', () => {
+    const config = join(tmp('two-trackers'), 'agentgraph.config.ts');
+    writeFileSync(
+      config,
+      `import config from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
+import { folder } from ${JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/folder.ts'))};
+export default { ...config, plugins: [...config.plugins, folder()] };`
+    );
+    const checked = cli({ AGENTGRAPH_CONFIG: config }, 'check', '--dir', sandboxGraph, '--provider', 'litellm');
+    expect([checked.code, checked.err]).toEqual([
+      1,
+      expect.stringMatching(/^tracker: the plugin list has the trackers github and folder; list one, or set the env/m),
+    ]);
   });
 
   it('checks the graph against the runner --runner names', () => {
@@ -1105,12 +1113,12 @@ describe('the tracker selection', () => {
     expect(checked.err).toMatch(/^runner: no runner plugin nope; runners: local, box/m);
   });
 
-  it('keeps a folder AGENTGRAPH_TRACKER names over the App env, so show asks nothing of GitHub', () => {
+  it('keeps the one listed folder tracker under the App env, so show asks nothing of GitHub', () => {
     const w = world();
     const folder = tmp('folder');
     git(folder, 'init', '-q', '--bare', 'origin.git');
     const shown = cli(
-      { AGENTGRAPH_TRACKER: folder, AGENTGRAPH_APP_ID: '1', AGENTGRAPH_APP_KEY: 'not a key' },
+      { AGENTGRAPH_TRACKER_DIR: folder, AGENTGRAPH_APP_ID: '1', AGENTGRAPH_APP_KEY: 'not a key' },
       'show',
       '--repo',
       w.seed,

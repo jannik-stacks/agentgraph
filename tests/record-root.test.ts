@@ -6,12 +6,13 @@ import { Effect, Layer, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
 
-import { start as main, writeTriggeringIssue } from '../src/main.ts';
+import { start as main } from '../src/main.ts';
+import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, readTestSetup, loadShippedGraph } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git } from './kit.ts';
 
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
@@ -20,7 +21,7 @@ const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-  delete process.env.AGENTGRAPH_TRACKER;
+  delete process.env.AGENTGRAPH_TRACKER_DIR;
   delete process.env.AGENTGRAPH_TRUST;
 });
 
@@ -46,15 +47,15 @@ it('restores an instance from a copy of its folder without the cache', async () 
     i.owner,
     'issue'
   );
-  Object.assign(process.env, { AGENTGRAPH_TRACKER: i.tracker, AGENTGRAPH_TRUST: i.owner });
+  Object.assign(process.env, { AGENTGRAPH_TRACKER_DIR: i.tracker, AGENTGRAPH_TRUST: i.owner });
   const push = { kind: 'push', branch: 'agentgraph/1', message: 'feat: add hello' };
   const pull = { kind: 'pull_request', branch: 'agentgraph/1', base: 'main', title: 'Add hello', body: '' };
   const setup = await readTestSetup();
   const [run] = await main({ graph: dir, issue: 1, data: i.data, marked: true, base: i.base, setup }, s =>
     Layer.mergeAll(
-      makeFolderLayer(s.tracker as string, undefined, s.trust),
+      makeFolderLayer(s.trackerDir, undefined, s.trust),
       fileStore(s.data),
-      hostSandbox(join(s.tracker as string, 'origin.git')),
+      hostSandbox(join(s.trackerDir, 'origin.git')),
       replaySession([
         [start('i'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
         [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
@@ -96,7 +97,7 @@ it('restores an instance from a copy of its folder without the cache', async () 
     spawnSync(process.execPath, [runTs, ...args, '--instance', 'test', '--data', moved], {
       cwd: w.seed,
       encoding: 'utf8',
-      env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_TRACKER: '', DOCKER_HOST: 'unix:///nonexistent' },
+      env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_TRACKER_DIR: '', DOCKER_HOST: 'unix:///nonexistent' },
     });
   expect(cli('show').stdout).toContain(`#2 open Add hello`);
   expect(cli('show', '1').stdout).toContain('Add a greeting');

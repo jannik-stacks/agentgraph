@@ -8,6 +8,7 @@ declare module 'virtual:served' {
     name: string;
     title: string;
     local: boolean;
+    verbs: string[];
     problems: import('../../src/workflow.ts').Problem[];
   }[];
 }

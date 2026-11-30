@@ -1,6 +1,6 @@
 import { Effect, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { Comment, isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
+import { Comment, findBranchPull, type Issue, isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
 import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { makeTrackerError, onBranch, readSubject, runSubjectRequest, SubjectClose } from '../subjects.ts';
@@ -43,6 +43,11 @@ export const PullExport = Rpc.make('pull.export', {
   ),
   error: TrackerError,
 });
+
+export const findPull = (issues: readonly Issue[], n: number, branch: string | undefined) => {
+  const own = issues.find(t => t.number === n && t.pull);
+  return findBranchPull(own ? [own] : [...issues], own?.pull?.branch ?? branch);
+};
 
 const readRuns = (data: string) =>
   Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data)), Effect.mapError(makeTrackerError));

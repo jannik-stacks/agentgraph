@@ -102,7 +102,7 @@ describe('provider guidance', () => {
     const config = join(root, 'config.mjs');
     write(root, {
       'repo/readme.md': 'repo\n',
-      'config.mjs': `import root from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
+      'config.mjs': `import root from ${JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/agentgraph.config.ts'))};
       export default {
         plugins: root.plugins,
         harnesses: [{ name: 'custom', key: 'CUSTOM_KEY', classify: () => 'read', command: () => ({ cmd: 'true', args: [], input: '' }), parse: () => () => [] }],
@@ -115,7 +115,7 @@ describe('provider guidance', () => {
     git(repo, 'commit', '-qm', 'initial');
     const result = spawnSync(
       process.execPath,
-      [join(import.meta.dirname, '../bin/run.ts'), 'start', 'Fix it', '--repo', repo, '--data', join(root, 'data')],
+      [join(import.meta.dirname, '../bin/run.ts'), 'open', 'Fix it', '--repo', repo, '--data', join(root, 'data')],
       {
         encoding: 'utf8',
         env: { ...process.env, AGENTGRAPH_CONFIG: config, HOME: root, NODE_OPTIONS: '' },
@@ -127,7 +127,7 @@ describe('provider guidance', () => {
       process.execPath,
       [
         join(import.meta.dirname, '../bin/run.ts'),
-        'start',
+        'open',
         'Fix it',
         '--repo',
         repo,

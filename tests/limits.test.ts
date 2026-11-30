@@ -14,7 +14,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { transition } from '../src/workflow.ts';
 import { readHookMoves } from '../src/run/events.ts';
 import { fakeDocker, addTestHook, reply, start, withLimits } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { driveStored, fresh, graph, makeTestEvent, readTrace, services, w, world } from './world.ts';
 
 const base = { usdPerRun: 10, minutes: 30 };

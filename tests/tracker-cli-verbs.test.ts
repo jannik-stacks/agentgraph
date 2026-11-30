@@ -4,8 +4,8 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Proposal } from '../src/proposal.ts';
 
-import { writeTriggeringIssue } from '../src/main.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
@@ -33,7 +33,7 @@ describe('the human verbs on a tracker folder', () => {
       [start('i'), wrote('hello.txt', 'hello\n'), reply(push('feat: add hello'), pull)],
       [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
     ]);
-    expect(w.seen[0]!.tracker).toBe(w.dir);
+    expect(w.seen[0]!.trackerDir).toBe(w.dir);
     expect(first.map(r => [r.step, r.status])).toEqual([['merge', 'waiting']]);
     expect(readFileSync(issuePath(w.dir, 2, 'diff.patch'), 'utf8')).toContain('+hello');
     expect(await w.tracker('show')).toBe(
@@ -227,7 +227,7 @@ describe('the human verbs on a tracker folder', () => {
     expect(existsSync(issuePath(w.dir, 2))).toBe(true);
   });
 
-  it('starts the router on a bare mention, stops a waiting run on a mention with stop, and ignores stop with no run', async () => {
+  it('starts the router on a bare mention, stops a waiting run when the issue closes, and starts nothing on a stop comment', async () => {
     const w = world();
     await w.tracker('init', w.seed);
     await w.tracker('issue', 'Add a greeting');
@@ -238,9 +238,9 @@ describe('the human verbs on a tracker folder', () => {
     const asked = await w.run([[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     expect(asked.map(r => [r.step, r.status])).toEqual([['router', 'waiting']]);
 
-    await w.tracker('comment', '1', '/agent:stop wrong issue');
+    await w.tracker('close', '1');
     const stopped = await w.run([]);
-    expect(stopped.map(r => [r.step, r.status, r.reason])).toEqual([['router', 'stopped', 'wrong issue']]);
+    expect(stopped.map(r => [r.step, r.status, r.reason])).toEqual([['router', 'stopped', 'closed']]);
   });
 
   it.each([0, 1])('routes review say with %i checkout failures', async failures => {

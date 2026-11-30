@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ViteDevServer } from 'vite';
 import { readRealPath } from '../src/instance.ts';
@@ -21,6 +21,7 @@ export type ServedGraph = {
   config?: string;
   files: string[];
   local: boolean;
+  verbs: string[];
   graph?: Graph;
   host?: ReturnType<typeof EngineModule.makeInstanceHost>;
   problems: Problem[];
@@ -65,7 +66,7 @@ const readChoice = () => JSON.parse(process.env.AGI_STUDIO_HARNESS_CHOICE ?? '{}
 const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, name: string): Promise<ServedGraph> => {
   const { readInstance, ensureInstanceGraph } = await readModule<typeof InstanceModule>('src/instance.ts');
   const { readInstanceEnv } = await readModule<typeof MainModule>('src/main.ts');
-  const { makeTrackerSetup } = await readModule<typeof ServicesModule>('src/services.ts');
+  const { makeTrackerSetup, readConfiguredPlugins } = await readModule<typeof ServicesModule>('src/services.ts');
   const files = [join(root, name, 'instance.yaml')];
   let data: string | undefined;
   try {
@@ -74,14 +75,14 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
     data = instance.data;
     if (instance.env) files.push(instance.env);
     const scope = await readInstanceEnv(instance, readChoice());
-    const whyTracker = `the tracker folder ${instance.tracker} has no origin.git; restore it, or move ${instance.dir} aside to start anew`;
-    if (scope.settings.tracker === 'folder' && !existsSync(join(instance.tracker, 'origin.git')))
-      throw new Error(whyTracker);
-    const dir = await ensureInstanceGraph(instance, explicit ?? scope.settings.graph);
-    scope.settings.graph = dir;
     const current = scope.settings;
     const setup = await makeTrackerSetup(current);
-    if (setup.mirror && !existsSync(setup.mirror)) throw new Error(whyTracker);
+    if (setup.mirror && !existsSync(setup.mirror))
+      throw new Error(
+        `the tracker folder ${dirname(setup.mirror)} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
+      );
+    const dir = await ensureInstanceGraph(instance, explicit ?? current.graph);
+    current.graph = dir;
     const loaded = await loadGraph(dir, instance, scope);
     const trust = loaded.graph?.trust ?? current.trust;
     const host = await makeServedHost(instance.data, loaded.graph, {
@@ -89,7 +90,8 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
       local: setup.local,
     });
     const { config } = current;
-    return { name, title: name, dir, data: instance.data, config, files, local: !!setup.local, host, ...loaded };
+    const verbs = Object.keys((await readConfiguredPlugins(config)).verbs);
+    return { name, title: name, dir, data: instance.data, config, files, local: !!setup.local, verbs, host, ...loaded };
   } catch (e) {
     const problems = [{ path: 'instance.yaml', message: (e as Error).message }];
     return {
@@ -98,6 +100,7 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
       ...(data && { data, host: await makeServedHost(data) }),
       files,
       local: false,
+      verbs: [],
       problems,
     };
   }
@@ -119,7 +122,7 @@ const readPlainServed = async (): Promise<ServedGraph> => {
         }
       : {};
   const local = tracker !== undefined;
-  const plain = { name: '', title: basename(dir ?? data ?? ''), ...(data && { data }), files: [], local };
+  const plain = { name: '', title: basename(dir ?? data ?? ''), ...(data && { data }), files: [], local, verbs: [] };
   if (!dir) return { ...plain, ...(await makeHost()), problems: [] };
   const { readInstanceEnv } = await readModule<typeof MainModule>('src/main.ts');
   const scope = await readInstanceEnv(undefined, readChoice());

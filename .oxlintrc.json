@@ -208,6 +208,12 @@
       }
     },
     {
+      "files": ["src/trackers.ts"],
+      "rules": {
+        "import/no-relative-parent-imports": "off"
+      }
+    },
+    {
       "files": ["src/plugins/**"],
       "rules": {
         "import/no-relative-parent-imports": "off",

@@ -118,31 +118,11 @@ export const Actions = RpcGroup.make(
     success: Schema.Record(Schema.String, Schema.String),
     error: ActionError,
   }),
-  Rpc.make('review', {
-    payload: { issue: PositiveInt, verdict: Schema.Literals(['approved', 'changes_requested']), text: Schema.String },
-    error: ActionError,
-  }),
-  Rpc.make('merge', {
-    payload: { issue: PositiveInt },
-    success: Schema.Struct({ base: Schema.String, head: Schema.String }),
-    error: ActionError,
-  }),
-  Rpc.make('export', {
-    payload: { issue: PositiveInt, as: Schema.optionalKey(Schema.String), patch: Schema.optionalKey(Schema.String) },
-    success: Schema.NullOr(
-      Schema.Union([
-        Schema.Struct({ ref: Schema.String, base: Schema.String, stat: Schema.String }),
-        Schema.Struct({ why: Schema.String }),
-      ])
-    ),
-    error: ActionError,
-  }),
   Rpc.make('prune', {
     payload: { apply: Schema.Boolean },
     success: Schema.Struct({ files: Schema.Number, bytes: Schema.Number }),
     error: ActionError,
   }),
-  Rpc.make('close', { payload: { issue: PositiveInt }, success: Schema.Array(Schema.Number), error: ActionError }),
   Rpc.make('instruct', {
     payload: Schema.Union([
       Schema.Struct({

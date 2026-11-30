@@ -4,7 +4,7 @@ import { Effect, Layer, type Scope, Stream } from 'effect';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { makeSandbox } from '../src/mirror.ts';
 import { readPlugins } from '../src/plugin.ts';
-import { writeIssueFile } from '../src/plugins/folder.ts';
+import { writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { makeSubjectsLayer, type Subjects, writeSubject } from '../src/subjects.ts';

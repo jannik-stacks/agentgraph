@@ -33,7 +33,7 @@ review:
 
 ## GitHub App and labels
 
-Locally, `agi start` runs on a tracker on disk and needs no GitHub. To run on the repo's real issues, the user
+With the folder tracker config, `agi open` runs on a tracker on disk and needs no GitHub. To run on the repo's real issues, the user
 creates a GitHub App and installs it on the repo, as the
 [App setup](https://github.com/jannik-stacks/agentgraph/blob/main/infra/github/README.md) describes. Walk them
 through it; never handle the App key yourself. Then create the label the workflow starts on, with their
@@ -48,7 +48,7 @@ Commit `.agentgraph/` first: runs on GitHub read the committed graph.
 ## Calibrate tests in Docker
 
 This runs the tests check once the way a run will: `setup`, then `run:`, in the sandbox image, on a clean
-clone, so the repo stays untouched. The image `agentgraph-sandbox:local` exists after the first `agi start`; if
+clone, so the repo stays untouched. The image `agentgraph-sandbox:local` exists after the first local run; if
 it is missing, say so and stop here.
 
 ```sh

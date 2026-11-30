@@ -18,12 +18,13 @@ import { Effect, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { findDeadCheckouts } from '../src/mirror.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { mergePull, writePullToRepo, writeReview } from './tracker-cli-fixtures.ts';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted } from '../bin/instance.ts';
 
-import { start as main, writeTriggeringIssue } from '../src/main.ts';
+import { start as main } from '../src/main.ts';
+import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { fileStore } from '../src/store.ts';
 import { replaySession } from './doubles/session.ts';
@@ -117,7 +118,7 @@ beforeAll(() => {
 });
 afterAll(() => {
   process.env.PATH = path;
-  delete process.env.AGENTGRAPH_TRACKER;
+  delete process.env.AGENTGRAPH_TRACKER_DIR;
   delete process.env.AGENTGRAPH_TRUST;
   delete process.env.AGENTGRAPH_PROXY_KEYS;
 });
@@ -125,12 +126,12 @@ afterAll(() => {
 const drive = async (i: { tracker: string; data: string; base: string }, turns: SessionEvent[][]) =>
   main({ graph: sandboxGraph, issue: 1, data: i.data, marked: true, base: i.base, setup: await readTestSetup() }, s =>
     Layer.mergeAll(
-      makeFolderLayer(s.tracker as string, undefined, s.trust),
+      makeFolderLayer(s.trackerDir, undefined, s.trust),
       fileStore(s.data),
       dockerSandbox({
         data: s.data,
-        origin: join(s.tracker as string, 'origin.git'),
-        mirror: join(s.tracker as string, 'origin.git'),
+        origin: join(s.trackerDir, 'origin.git'),
+        mirror: join(s.trackerDir, 'origin.git'),
         cache: '',
       }),
       replaySession(turns)
@@ -164,7 +165,7 @@ describe("the user's repo", () => {
       )
     ).toBe(1);
     Object.assign(process.env, {
-      AGENTGRAPH_TRACKER: i.tracker,
+      AGENTGRAPH_TRACKER_DIR: i.tracker,
       AGENTGRAPH_TRUST: i.owner,
       AGENTGRAPH_PROXY_KEYS: 'implementor=k1,reviewer=k2',
     });
@@ -237,7 +238,7 @@ describe("the user's repo", () => {
       'issue'
     );
     Object.assign(process.env, {
-      AGENTGRAPH_TRACKER: i.tracker,
+      AGENTGRAPH_TRACKER_DIR: i.tracker,
       AGENTGRAPH_TRUST: i.owner,
       AGENTGRAPH_PROXY_KEYS: 'implementor=k1,reviewer=k2',
     });

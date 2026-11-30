@@ -12,7 +12,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, Subjects, writeSubject } from '../src/subjects.ts';
 import { reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
   world,
@@ -26,6 +26,7 @@ import {
   fresh,
   say,
   comment,
+  closing,
   pullRequest,
   settleLongAgo,
 } from './world.ts';
@@ -68,7 +69,7 @@ describe('syncIssue', () => {
                 if (event.type !== 'start' || checked) return Effect.void;
                 checked = true;
                 return Effect.gen(function* () {
-                  if (source === 'event') where.human('/agent:stop', '2026-10-16T00:00:05.000Z');
+                  if (source === 'event') say(where, closing(7, '2026-10-16T00:00:05.000Z'));
                   const incoming =
                     source === 'cli'
                       ? runInstruction(kit, makeCliCall('stop', { issue: 7 }))

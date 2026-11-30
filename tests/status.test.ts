@@ -101,11 +101,15 @@ it('says how to continue on the local tracker, and leaves out a run that waits o
     { ...base, id: 'p', subject: makeIssueSubject(5), status: 'waiting', waiting: { on: 'run', id: 'c' } },
     { ...base, id: 'c', subject: makeIssueSubject(5), status: 'running', parent: 'p' },
   ] as Run[];
-  const lines = findRunsWaitingOnPeople(runs).flatMap(r => formatNextSteps(r));
+  const lines = findRunsWaitingOnPeople(runs).flatMap(r =>
+    formatNextSteps(r, undefined, '', ['say', 'merge', 'review'])
+  );
   expect(lines.join('\n')).toContain(`agi say 3 "<answer>"`);
   expect(lines.join('\n')).toContain(`agi merge 4`);
   expect(lines.join('\n')).toContain(`agi review 4 changes "<why>"`);
   expect(lines.join('\n')).not.toContain('#5');
+  const bare = findRunsWaitingOnPeople(runs).flatMap(r => formatNextSteps(r, undefined, '', ['merge']));
+  expect(bare.filter(l => l.startsWith('  '))).toEqual(['  agi merge 4']);
 });
 
 it('lists a run at its limits with what to do', () => {

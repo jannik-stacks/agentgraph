@@ -5,7 +5,7 @@ import { mkdir, rename, rm } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Effect, Schema } from 'effect';
+import { Effect, Result, Schema } from 'effect';
 import { parse, stringify } from 'yaml';
 import { InstanceFile, type Instance } from './settings.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
@@ -59,23 +59,23 @@ const readBranch = async (repo: string) => {
   return remote.replace(/^origin\//, '') || 'main';
 };
 
-export const writeInstance = ({ dir, data: _data, tracker: _tracker, trackerName, ...record }: Instance) =>
-  writeFileAtomic(join(dir, 'instance.yaml'), stringify({ ...record, ...(trackerName && { tracker: trackerName }) }));
+export const writeInstance = ({ dir, data: _data, tracker: _tracker, ...record }: Instance) =>
+  writeFileAtomic(join(dir, 'instance.yaml'), stringify(record));
 
 export const readInstance = (root: string, name: string): Instance | undefined => {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) throw new Error('instance name must be one path component');
   const dir = join(resolve(root), name);
   const file = join(dir, 'instance.yaml');
   if (!existsSync(file)) return undefined;
-  const { tracker: trackerName, ...own } = Schema.decodeUnknownSync(InstanceFile, { onExcessProperty: 'error' })(
-    parse(readFileSync(file, 'utf8'))
+  const own = Result.getOrThrowWith(
+    Schema.decodeUnknownResult(InstanceFile, { onExcessProperty: 'error' })(parse(readFileSync(file, 'utf8'))),
+    e => new Error(`instance ${name}: ${file}: ${e.message.replace(/\n\s*/g, ' ')}`)
   );
   return {
     ...own,
     checkout: readRealPath(resolve(dir, own.checkout)),
     ...(own.graph !== undefined && { graph: resolve(dir, own.graph) }),
     ...(own.env !== undefined && { env: resolve(dir, own.env) }),
-    ...(trackerName && { trackerName }),
     dir,
     tracker: join(dir, 'tracker'),
     data: join(dir, 'data'),
@@ -89,7 +89,7 @@ export const findInstances = (root: string) =>
     try {
       return readInstance(root, name) ?? [];
     } catch (e) {
-      console.error(`skipping ${file}: ${String(e).split('\n')[0]}`);
+      console.error(`skipping ${(e as Error).message}`);
       return [];
     }
   });

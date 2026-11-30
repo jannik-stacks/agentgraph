@@ -136,6 +136,7 @@ export default defineConfig({
       AGENTGRAPH_CACHE_VOLUME: '',
       AGENTGRAPH_MIN_FREE_GB: '0',
       AGENTGRAPH_AUTH: 'none',
+      AGENTGRAPH_CONFIG: new URL('./examples/plugins/trackers/agentgraph.config.ts', import.meta.url).pathname,
       AGENTGRAPH_DATA: join(tmpdir(), 'agentgraph-test-data'),
     },
     coverage: {

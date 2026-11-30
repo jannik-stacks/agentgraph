@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   parseBenchJudgeResponse,
   readCaseImage,
@@ -36,6 +36,7 @@ import {
   writeArmGraph,
   makeBenchInput,
   readBenchCase,
+  readArmScope,
   writeAttemptImport,
 } from '../bin/bench.ts';
 import { faked } from './fixtures.ts';
@@ -1065,4 +1066,14 @@ describe('pickBenchTestCommands', () => {
       typecheck: 'cargo check --tests',
     });
   });
+});
+
+it('drives its own folder tracker whatever the shell config and App env say', async () => {
+  vi.stubEnv('AGENTGRAPH_CONFIG', join(import.meta.dirname, '../agentgraph.config.ts'));
+  vi.stubEnv('AGENTGRAPH_APP_ID', '1');
+  vi.stubEnv('AGENTGRAPH_APP_KEY', 'key');
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const dir = tmp('bench-tracker-');
+  const scope = await readArmScope('o/r', join(dir, 'tracker'), join(dir, 'graph'));
+  expect([scope.settings.tracker, scope.settings.trackerDir]).toEqual(['folder', join(dir, 'tracker')]);
 });

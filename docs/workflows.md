@@ -22,7 +22,7 @@ The starter workflow accepts a label or a comment. The implementor has three att
 
 | Key in `on`            | Plugin     | What starts work                                                                                                                                 |
 | ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `issues`               | `defaults` | A trusted label addition or entry into a board column. Removing the trigger label stops the run.                                                 |
+| `issues`               | `defaults` | A trusted label addition, a reopen with the label on, or entry into a board column. Removing the trigger label stops the run.                    |
 | `issue_comment`        | `comments` | A trusted comment containing `/agent` or `@agent` outside quoted lines and fenced code. An edited comment can answer a run but cannot start one. |
 | `schedule`             | `schedule` | The plugin delivers a due time for a named workflow and issue.                                                                                   |
 | `dispatch`             | `defaults` | A step proposes a child run.                                                                                                                     |
@@ -52,14 +52,25 @@ Set `issues.column` to a Status column. Set `project` to `owner/number` to selec
 
 The GitHub tracker requires write access and excludes bot accounts. An explicit instance trust list limits access to named writers. Without a list, a writer must be an owner, member or collaborator when GitHub supplies an association. The tracker caches successful permission lookups for ten minutes. It withholds text from untrusted authors. The graph's `milestone` limits new work. [Instance settings](local.md#named-instances-and-settings) <!-- code: src/plugins/github.ts#makeGithub src/harnesses.ts#getSettings src/run/events.ts#isInScope -->
 
-## Commands
+## Commands and gestures
+
+| Gesture                                   | Effect                                                                                            |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Add the trigger label                     | Start a run. After a run of the workflow has ended, adding the label again starts a new run.      |
+| Remove the trigger label                  | Stop the run.                                                                                     |
+| Remove the trigger label and add it again | Stop the run, then start a new one.                                                               |
+| Close the issue or pull request           | Stop the run.                                                                                     |
+| Reopen the issue                          | Start a run for each workflow whose trigger label was on the issue before the reopen.             |
+| Approve or merge, request changes         | Pass a human wait, or send the change back. See [review events](#review-events).                  |
 
 | Comment                                                         | Effect                                                          |
 | --------------------------------------------------------------- | --------------------------------------------------------------- |
 | `/agent <text>`                                                 | Answer the run, or start the first comment workflow.            |
-| `/agent:stop [why]`, `/agent:cancel`                            | End the run, or interrupt work and wait for an answer.          |
+| `/agent:cancel`                                                 | Interrupt work and wait for an answer.                          |
 | `/agent:restart[:<step>]`                                       | Start again, optionally from a named step.                      |
 | `/agent:<workflow> [text]`, `/agent:<workflow>:<verb>[:<step>]` | Select a comment workflow and send the answer or command to it. |
+
+Comments offer only the commands that have no native gesture. A comment with `/agent:start`, `/agent:stop` or `/agent:resume` gets a reply that names the gesture to use instead. The CLI keeps all verbs. A label event from before the end of a run starts no other run, so a replayed event does nothing. Any trusted start gesture, an added label or a reopen with the label on, continues a run paused on an engine problem at the step where it stopped, with its earlier answers. The GitHub tracker reads a reopen as one event per label on the issue. The folder tracker has no reopen event; editing its labels works like adding and removing them. <!-- code: src/plugins/comments.ts#comments src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/run/sync.ts#startTriggeredRuns -->
 
 The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `restart`, `resume` and the session hook's `wait`. A comment can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows and verbs such as `restart`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/plugins/comments.ts#comments src/run/pull/closed.ts#readOwnBranch src/run/sync.ts#startWorkflowRun -->
 

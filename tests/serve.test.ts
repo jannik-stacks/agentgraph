@@ -353,7 +353,7 @@ await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { di
 const runEngine = (own: string, module: string, end = '') => {
   const script = `import { readPlugins } from '${new URL('../src/plugin.ts', import.meta.url).pathname}';
 import { makeProcessArgs } from '${new URL('../src/serve.ts', import.meta.url).pathname}';
-const registry = await readPlugins([], { './${module}': { container: true } }, { dir: '${dir}', launch: makeProcessArgs });
+const registry = await readPlugins([], { './${module}': { container: true } }, { dir: '${dir}', launch: makeProcessArgs, stopMs: 200 });
 const host = registry.openRequests('engine', { data: '${own}', env: {} });
 if (registry.handlers.has('crash.pid')) console.log(await host.need('crash.pid', undefined));
 ${end}`;

@@ -69,6 +69,7 @@ export const Event = Schema.Struct({
     'review_requested',
     'merged',
     'closed',
+    'reopened',
     'label',
     'unlabel',
     'column',
