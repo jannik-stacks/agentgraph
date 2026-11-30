@@ -415,11 +415,13 @@ export const readPlugins = async (
     picks = readPicks({}),
     dir = process.cwd(),
     launch = makeDockerArgs,
+    stopMs = 3000,
   }: Partial<{
     isReserved: (name: string) => boolean;
     picks: Readonly<Record<string, string>>;
     dir: string;
     launch: Parameters<typeof startGroup>[1];
+    stopMs: number;
   }> = {}
 ) => {
   const loaded = [...list];
@@ -438,7 +440,7 @@ export const readPlugins = async (
     const group =
       value.group === undefined ? name : (parseSettings(Schema.String, value.group, `${key}.group`) as string);
     const at = value.group === undefined ? `plugin ${name}` : `group ${group}`;
-    const spec = specs.get(at) ?? { name: group, plugins: [], container, data: dataDir };
+    const spec = specs.get(at) ?? { name: group, plugins: [], container, data: dataDir, stopMs };
     specs.set(at, spec);
     if (!isDeepStrictEqual(spec.container, container))
       throw new Error(

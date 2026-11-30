@@ -279,12 +279,7 @@ export const makeDockerArgs = ({ modules, serve, files, sockets, container }: Gr
   const runtime = dirname(dirname(serve));
   const root = dirname(runtime);
   const nodeModules = [join(root, 'node_modules'), ...(/^.*\/node_modules(?=\/)/.exec(root) ?? [])].filter(existsSync);
-  const readable = new Set([
-    runtime,
-    join(root, 'package.json'),
-    ...modules.map(module => dirname(module)),
-    ...nodeModules,
-  ]);
+  const readable = new Set([runtime, join(root, 'package.json'), ...modules.map(m => dirname(m)), ...nodeModules]);
   return [
     'docker',
     ...dockerRunArgs,
@@ -311,6 +306,7 @@ type GroupSpec = {
   plugins: { name: string; module: string; settings: unknown }[];
   container: typeof ContainerSettings.Type | undefined;
   data: string;
+  stopMs: number;
 };
 
 const openGroup = async (
@@ -352,7 +348,7 @@ const openGroup = async (
     evict();
     child.ref();
     child.stdin.end();
-    setTimeout(() => child.kill('SIGKILL'), 3000).unref();
+    setTimeout(() => child.kill('SIGKILL'), spec.stopMs).unref();
     await exited;
     await rm(sockets, { recursive: true, force: true });
   };
