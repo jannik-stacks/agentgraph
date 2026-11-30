@@ -6,8 +6,10 @@ import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { getSha } from '../src/hash.ts';
+import { type GraphKeys, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
-import { launchContainer, launchProcess } from '../src/serve.ts';
+import { schedule } from '../src/plugins/index.ts';
+import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
 import echo from './fixtures/remote/echo.ts';
 import { Bind, Count } from './fixtures/remote/wire.ts';
 
@@ -15,7 +17,11 @@ const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const data = process.env.AGENTGRAPH_DATA!;
 
 const connect = (list: unknown[] = [echo], settings: Record<string, unknown> = { echo: { key: 'k' } }) =>
-  readPlugins(list, { ...settings, './wire.ts': { greeting: 'hi', container: true } }, { dir, launch: launchProcess });
+  readPlugins(
+    list,
+    { ...settings, './wire.ts': { greeting: 'hi', container: true } },
+    { dir, launch: makeProcessArgs }
+  );
 
 const waitFor = async (path: string) => {
   for (let i = 0; i < 100 && !existsSync(path); i++) await sleep(50);
@@ -73,7 +79,7 @@ describe('a plugin listed with container', () => {
   });
 
   it('pumps a served events stream into deliveries and stops it', async () => {
-    const registry = await readPlugins([], { './ticker.ts': { container: true } }, { dir, launch: launchProcess });
+    const registry = await readPlugins([], { './ticker.ts': { container: true } }, { dir, launch: makeProcessArgs });
     const delivered = Promise.withResolvers<unknown>();
     const stop = await registry.watches.ticker!({
       data,
@@ -87,7 +93,7 @@ describe('a plugin listed with container', () => {
   });
 
   it('runs a shipped plugin by its bare name', async () => {
-    const registry = await readPlugins([], { schedule: { container: true } }, { launch: launchProcess });
+    const registry = await readPlugins([schedule()], { schedule: { container: true } }, { launch: makeProcessArgs });
     expect(Object.keys(registry.watches)).toEqual(['schedule']);
   });
 
@@ -103,11 +109,32 @@ describe('a plugin listed with container', () => {
     expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'wire' });
   });
 
+  it('keeps container out of the plugin key blocks', () => {
+    const keys: GraphKeys = [];
+    splitKeys(
+      keys,
+      { at: 'settings', name: '', path: 'settings.yaml' },
+      { plugins: { limits: { container: true, minutes: 5 } } },
+      {
+        settings: [],
+        workflow: [],
+        step: [],
+        agent: [],
+        check: [],
+      }
+    );
+    expect(keys[0]!.blocks).toEqual({ plugins: { limits: { minutes: 5 } } });
+  });
+
   it('serves nothing without a secret', () => {
-    const served = spawnSync(process.execPath, [new URL('../src/serve.ts', import.meta.url).pathname, `${dir}wire.ts`], {
-      env: { PATH: process.env.PATH ?? '' },
-      encoding: 'utf8',
-    });
+    const served = spawnSync(
+      process.execPath,
+      [new URL('../src/serve.ts', import.meta.url).pathname, `${dir}wire.ts`],
+      {
+        env: { PATH: process.env.PATH ?? '' },
+        encoding: 'utf8',
+      }
+    );
     expect(served.status).not.toBe(0);
     expect(served.stderr).toContain('set AGENTGRAPH_PLUGIN_SECRET');
   });
@@ -116,7 +143,7 @@ describe('a plugin listed with container', () => {
 describe('the docker launch', () => {
   it('runs the plugin read only, without network unless set, with the sockets and files mounted', () => {
     const launch = { module: '/src/p/x.ts', serve: '/engine/src/serve.ts', files: '/d/plugins/x', sockets: '/d/s/1' };
-    const argv = launchContainer({ ...launch, container: { mem_limit: '256m', environment: ['TOKEN'] } });
+    const argv = makeDockerArgs({ ...launch, container: { mem_limit: '256m', environment: ['TOKEN'] } });
     expect(argv.slice(0, 2)).toEqual(['docker', 'run']);
     expect(argv.join(' ')).toContain('--read-only');
     expect(argv.join(' ')).toContain('--network none --memory 256m');
@@ -125,7 +152,7 @@ describe('the docker launch', () => {
     expect(argv.join(' ')).toContain('--env AGENTGRAPH_PLUGIN_SECRET');
     expect(argv.join(' ')).toContain('--env TOKEN');
     expect(argv.slice(-4)).toEqual(['agentgraph-sandbox:local', 'node', '/engine/src/serve.ts', '/src/p/x.ts']);
-    expect(launchContainer({ ...launch, container: { network_mode: 'bridge', image: 'own' } })).toEqual(
+    expect(makeDockerArgs({ ...launch, container: { network_mode: 'bridge', image: 'own' } })).toEqual(
       expect.arrayContaining(['bridge', 'own'])
     );
   });

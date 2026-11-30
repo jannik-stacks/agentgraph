@@ -4,6 +4,19 @@ import { PluginMetadata, ownerPattern } from './meta.ts';
 import { OptionalText, ProposalKind } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
 
+export const sandboxImage = 'agentgraph-sandbox:local';
+
+export const dockerRunArgs = [
+  'run',
+  '--log-driver',
+  'none',
+  '--pull',
+  'never',
+  '--cap-drop=ALL',
+  '--security-opt',
+  'no-new-privileges=true',
+];
+
 export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const Agent = Schema.Struct({

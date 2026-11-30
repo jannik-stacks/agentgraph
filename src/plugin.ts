@@ -24,7 +24,7 @@ import { makePriceUsd, readPricesPath, type TokenCounts } from './prices.ts';
 import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
-import { connectPlugin, ContainerSettings, launchContainer, PluginDescription } from './serve.ts';
+import { ContainerSettings, makeDockerArgs, PluginDescription, startPlugin } from './serve.ts';
 import type { Run, Trace } from './types.ts';
 import { type CheckLogin, ReadCredential, ReadInstances, type Requests, type SessionResult } from './requests.ts';
 import type { Rpc } from 'effect/rpc';
@@ -300,7 +300,12 @@ const PluginFile = Schema.Struct({
   claims: Schema.optional(
     Schema.Array(Schema.Struct({ at: Schema.Literals([...keyLocations, 'on']), key: Schema.String, schema: Codec }))
   ),
-  tools: Schema.optional(Schema.Record(Schema.String, Schema.declare((value): value is Tool => isRecord(value)))),
+  tools: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.declare((value): value is Tool => isRecord(value))
+    )
+  ),
   on: Schema.optional(
     Schema.Struct({ event: onHook, status: onHook, delivery: onHook, end: onHook, session: onHook, events: onHook })
   ),
@@ -364,8 +369,9 @@ export const parseSettings = (schema: Schema.Codec<unknown, unknown>, value: unk
 };
 
 const findModule = (key: string, dir: string) => {
-  if (key.startsWith('./')) return resolve(dir, key);
-  if (key.startsWith('npm:')) return createRequire(join(dir, 'settings.yaml')).resolve(key.slice(4));
+  if (key.startsWith('./')) return { path: resolve(dir, key), name: basename(key, extname(key)) };
+  if (key.startsWith('npm:'))
+    return { path: createRequire(join(dir, 'settings.yaml')).resolve(key.slice(4)), name: basename(key.slice(4)) };
   if (!ownerPattern.test(key)) throw new Error(`plugins.${key}: name a listed plugin, a ./path or an npm: package`);
   return undefined;
 };
@@ -386,12 +392,12 @@ export const readPlugins = async (
     isReserved = () => false,
     picks = readPicks({}),
     dir = process.cwd(),
-    launch = launchContainer,
+    launch = makeDockerArgs,
   }: Partial<{
     isReserved: (name: string) => boolean;
     picks: Readonly<Record<string, string>>;
     dir: string;
-    launch: Parameters<typeof connectPlugin>[1];
+    launch: Parameters<typeof startPlugin>[1];
   }> = {}
 ) => {
   const loaded = [...list];
@@ -403,24 +409,20 @@ export const readPlugins = async (
     const container = isRecord(value) && value.container !== undefined ? value.container : undefined;
     let plugin: unknown;
     if (container !== undefined)
-      plugin = await connectPlugin(
+      plugin = await startPlugin(
         {
-          name: module ? basename(module.replace(/(\/index)?\.[cm]?[jt]s$/, '')) : key,
-          module: module ?? findShipped(key),
+          name: module?.name ?? key,
+          module: module?.path ?? findShipped(key),
           settings: own,
           container: parseSettings(ContainerSettings, container, `${key}.container`) as typeof ContainerSettings.Type,
           data: Effect.runSync(Effect.orDie(readDataDir)),
         },
         launch
       );
-    else if (module) plugin = (await import(pathToFileURL(module).href)).default;
-    const name = isNamed(plugin) ? plugin.name : key;
-    if (plugin !== undefined && !isNamed(plugin)) throw new Error(`plugins.${key}: the module exports no plugin`);
-    if (plugin !== undefined) {
-      const at = loaded.findIndex(other => isNamed(other) && other.name === name);
-      loaded.splice(at < 0 || module ? loaded.length : at, at < 0 || module ? 0 : 1, plugin);
-    }
-    configured[name] = own;
+    else if (module) plugin = (await import(pathToFileURL(module.path).href)).default;
+    if (module) loaded.push(plugin);
+    else if (plugin) loaded[loaded.findIndex(other => isNamed(other) && other.name === key)] = plugin;
+    configured[isNamed(plugin) ? plugin.name : key] = own;
   }
   const tools: Record<string, { tool: Tool; plugin: string; context: (h: PluginHost) => PluginContext<unknown> }> = {};
   const hooks: ({
@@ -494,15 +496,17 @@ export const readPlugins = async (
       files: makePluginFiles(h.data, name),
       log: message => console.error(`${name}: ${message}`),
     });
-    const readKey = (key: unknown) =>
-      plugin.key && key !== undefined ? Schema.decodeUnknownSync(plugin.key)(key) : key;
     if (tracker) trackers[name] = h => tracker({ ...h, ...context(h) });
     if (plugin.syntax) syntaxes.push(plugin.syntax);
-    const own = plugin.key ? (['settings', 'workflow', 'step'] as const).map(at => ({ at, key: name, schema: plugin.key! })) : [];
+    const own = plugin.key
+      ? (['settings', 'workflow', 'step'] as const).map(at => ({ at, key: name, schema: plugin.key! }))
+      : [];
     const listed = [...own, ...(plugin.claims ?? [])];
     claims.push(...listed.flatMap(c => (c.at === 'on' ? [] : [{ ...c, at: c.at, plugin: name }])));
     if (plugin.data) data[name] = plugin.data;
-    const placedTriggers = listed.flatMap(c => (c.at === 'on' ? [[c.key, { settingsSchema: c.schema } as Trigger] as const] : []));
+    const placedTriggers = listed.flatMap(c =>
+      c.at === 'on' ? [[c.key, { settingsSchema: c.schema } as Trigger] as const] : []
+    );
     for (const [key, trigger] of [...Object.entries(plugin.triggers ?? {}), ...placedTriggers]) {
       const known = triggers[key];
       if (known && !(['settingsSchema', 'columns', 'match', 'move'] as const).every(k => known[k] === trigger[k]))
@@ -518,25 +522,13 @@ export const readPlugins = async (
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     contexts[name] = context;
     const on = plugin.on ?? {};
-    if (hookKinds.some(kind => on[kind]))
-      hooks.push({
-        plugin: name,
-        context,
-        ...Object.fromEntries(
-          hookKinds.flatMap(kind => {
-            const run = on[kind];
-            return run
-              ? [
-                  [
-                    kind,
-                    async (input: unknown, c: HookContext<unknown, unknown>) =>
-                      run(input, { ...c, key: readKey(c.key), priceUsd } as RequestHost),
-                  ],
-                ]
-              : [];
-          })
-        ),
-      });
+    const hooked = hookKinds.flatMap(kind => {
+      const run = on[kind];
+      return run
+        ? [[kind, (input: unknown, c: HookContext<unknown, unknown>) => run(input, { ...c, priceUsd } as RequestHost)]]
+        : [];
+    });
+    if (hooked.length > 0) hooks.push({ plugin: name, context, ...Object.fromEntries(hooked) });
     const handles = plugin.handles ?? {};
     for (const request of Object.keys(handles)) if (Object.hasOwn(picks, request)) (offered[request] ??= []).push(name);
     handling.push({
@@ -557,19 +549,7 @@ export const readPlugins = async (
       if (isReserved(tool)) throw new Error(`plugin ${name}: tool ${tool} is a harness built-in`);
       if (Object.hasOwn(tools, tool))
         throw new Error(`plugin ${name}: tool ${tool} already defined in plugin ${tools[tool]!.plugin}`);
-      const execute = served.execute!;
-      tools[tool] = {
-        tool: {
-          ...served,
-          execute: (input, options) =>
-            execute(input, {
-              ...options,
-              context: { ...(options.context as ToolContext), key: readKey((options.context as ToolContext).key) },
-            }),
-        },
-        plugin: name,
-        context,
-      };
+      tools[tool] = { tool: served, plugin: name, context };
     }
   }
   const table = makeHandlers(handling);

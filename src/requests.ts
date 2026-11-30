@@ -190,5 +190,3 @@ export const sent = {
 export type Requests = { [R in keyof typeof sent]: (typeof sent)[R]['request'] };
 
 export type Binding = { caller: string; subject: Subject | undefined; operation: string };
-
-export const readFailure = (error: unknown) => (error instanceof RequestFailure ? { failure: error.failure } : {});

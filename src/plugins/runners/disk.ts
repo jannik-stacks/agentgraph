@@ -1,5 +1,5 @@
 import { parseJson, readDirEntriesOrEmpty, readDirOrEmpty, readJsonlRows } from '../../read.ts';
-import { dockerRunArgs } from '../../sandbox.ts';
+import { dockerRunArgs } from '../../types.ts';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { makeHostEnv } from '../../git.ts';

@@ -88,7 +88,7 @@ export const makeWatch =
   (events: RequestHook) =>
   async (host: RequestHost & { deliver: (delivery: { instance: string; events: Event[] }) => unknown }) => {
     const pumped = (async () => {
-      for (let failures = 0; !host.signal.aborted; )
+      for (let failures = 0; !host.signal.aborted;)
         try {
           const items = (await events(undefined, host)) as AsyncIterable<Rpc.SuccessChunk<typeof Events>>;
           for await (const { instance, event } of items) {
@@ -170,7 +170,11 @@ export const definePlugin = <
     ...(claims.length > 0 && { claims }),
     ...(Object.keys(on).length > 0 && { on }),
     ...(on.events && { watch: makeWatch(on.events) }),
-    needs: Record.map(wanted, ({ request, ...rest }) => ({ ...rest, request: request._tag, ...describeRequest(request) })),
+    needs: Record.map(wanted, ({ request, ...rest }) => ({
+      ...rest,
+      request: request._tag,
+      ...describeRequest(request),
+    })),
     ...(!Record.isEmptyRecord(handlers) && { handles: handlers }),
   };
 };

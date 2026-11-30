@@ -10,17 +10,27 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { Effect, Exit, Fiber, Layer, Record, Schema, type SchemaAST, Stream, Struct } from 'effect';
+import {
+  Effect,
+  Exit,
+  type JsonSchema,
+  Layer,
+  Record,
+  Schema,
+  type SchemaAST,
+  SchemaRepresentation,
+  Stream,
+  Struct,
+} from 'effect';
 import { FetchHttpClient, HttpRouter } from 'effect/http';
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { type definePlugin, makeWatch, type RequestHook, type RequestHost } from './define.ts';
 import { Subject } from './event.ts';
-import { engineRoot } from './git.ts';
-import { keyLocations, readSchema, SchemaDocument } from './keys.ts';
+import { keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
 import { readDigest, RequestFailure, runRequest, sent } from './requests.ts';
-import { dockerRunArgs, sandboxImage } from './sandbox.ts';
+import { dockerRunArgs, sandboxImage } from './types.ts';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -42,6 +52,13 @@ registerHooks({
 type DefinedPlugin = ReturnType<typeof definePlugin>;
 type WireRun = (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => Promise<unknown>;
 type WireRequests = Record.ReadonlyRecord<string, { stream?: true }>;
+
+const SchemaDocument = Schema.declare(
+  (value): value is JsonSchema.Document<'draft-2020-12'> => isRecord(value) && value.dialect === 'draft-2020-12'
+);
+
+const readSchema = (document: JsonSchema.Document<'draft-2020-12'>) =>
+  SchemaRepresentation.fromJsonSchemaDocument(document, { patterns: 'apply' }) as Schema.Codec<unknown, unknown>;
 
 const Handle = Schema.Struct({ digest: Schema.String, stream: Schema.optionalKey(Schema.Literal(true)) });
 
@@ -68,7 +85,6 @@ const CallContext = Schema.Struct({
   claims: Schema.Record(Schema.String, Schema.Unknown),
 });
 
-const describeTag = 'plugin.describe';
 const pluginEnv = ['AGENTGRAPH_PLUGIN_SECRET', 'AGENTGRAPH_PLUGIN_SOCKETS', 'AGENTGRAPH_PLUGIN_SETTINGS'];
 const callHeader = 'x-agentgraph-call';
 const contextHeader = 'x-agentgraph-context';
@@ -79,12 +95,12 @@ export const ContainerSettings = Schema.Union([
     image: Schema.optionalKey(Schema.String),
     network_mode: Schema.optionalKey(Schema.String),
     mem_limit: Schema.optionalKey(Schema.String),
-    cpus: Schema.optionalKey(Schema.Finite),
+    cpus: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
     environment: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/)))),
   }),
 ]);
 
-export type PluginLaunch = {
+type PluginLaunch = {
   module: string;
   serve: string;
   files: string;
@@ -107,21 +123,23 @@ const settle = (promise: Promise<unknown>) =>
 
 const makeWireHandler = (requests: Record.ReadonlyRecord<string, { stream?: true; run: WireRun }>) => {
   const group = makeWireGroup(requests);
-  const handlers = Record.map(requests, ({ stream, run }) => (payload: unknown, { headers }: { headers: Record<string, string> }) => {
-    if (!stream) return Effect.flatten(Effect.promise(signal => settle(run(payload, headers, signal))));
-    return Stream.suspend(() => {
-      const controller = new AbortController();
-      const items = (async function* () {
-        yield* (await run(payload, headers, controller.signal)) as AsyncIterable<unknown>;
-      })();
-      return Stream.fromAsyncIterable(items, error => error).pipe(
-        Stream.catch(error =>
-          error instanceof RequestFailure ? Stream.fail(error.failure) : Stream.die(error)
-        ),
-        Stream.ensuring(Effect.sync(() => controller.abort()))
-      );
-    });
-  });
+  const handlers = Record.map(
+    requests,
+    ({ stream, run }) =>
+      (payload: unknown, { headers }: { headers: Record<string, string> }) => {
+        if (!stream) return Effect.flatten(Effect.promise(signal => settle(run(payload, headers, signal))));
+        return Stream.suspend(() => {
+          const controller = new AbortController();
+          const items = (async function* () {
+            yield* (await run(payload, headers, controller.signal)) as AsyncIterable<unknown>;
+          })();
+          return Stream.fromAsyncIterable(items, error => error).pipe(
+            Stream.catch(error => (error instanceof RequestFailure ? Stream.fail(error.failure) : Stream.die(error))),
+            Stream.ensuring(Effect.sync(() => controller.abort()))
+          );
+        });
+      }
+  );
   return HttpRouter.toWebHandler(
     RpcServer.layerHttp({ group, path: '/', protocol: 'http' }).pipe(
       Layer.provide([group.toLayer(handlers as never), RpcSerialization.layerNdjson])
@@ -150,50 +168,51 @@ const listenSocket = async (path: string, secret: string, handle: (request: Requ
     if (!response.body) return void outgoing.end();
     await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), outgoing).catch(() => {});
   });
-  server.listen(path);
-  await once(server, 'listening');
-  return server;
+  await once(server.listen(path), 'listening');
 };
 
-const fetchSocket =
-  (path: string, secret: string): typeof fetch =>
-  async (input, init) => {
-    const request = new Request(input, init);
-    const body = Buffer.from(await request.arrayBuffer());
-    return new Promise((resolve, reject) => {
-      const sent = sendRequest(
-        {
-          socketPath: path,
-          path: new URL(request.url).pathname,
-          method: request.method,
-          headers: { ...Object.fromEntries(request.headers), authorization: `Bearer ${secret}` },
-          signal: request.signal,
-        },
-        response =>
-          resolve(
-            new Response(Readable.toWeb(response) as ReadableStream, {
-              status: response.statusCode ?? 500,
-              headers: response.headers as Record<string, string>,
-            })
-          )
-      );
-      sent.on('error', reject);
-      sent.end(body);
-    });
-  };
+const fetchSocket = (path: string, secret: string) => async (input: RequestInfo | URL, init?: RequestInit) => {
+  const request = new Request(input, init);
+  const body = Buffer.from(await request.arrayBuffer());
+  return new Promise((resolve, reject) => {
+    const sent = sendRequest(
+      {
+        socketPath: path,
+        path: new URL(request.url).pathname,
+        method: request.method,
+        headers: { ...Object.fromEntries(request.headers), authorization: `Bearer ${secret}` },
+        signal: request.signal,
+      },
+      response =>
+        resolve(
+          new Response(Readable.toWeb(response) as ReadableStream, {
+            status: response.statusCode ?? 500,
+            headers: response.headers as Record<string, string>,
+          })
+        )
+    );
+    sent.on('error', reject);
+    sent.end(body);
+  });
+};
 
 const openWireClient = async (path: string, secret: string, requests: WireRequests) => {
   const protocol = RpcClient.layerProtocolHttp({ url: 'http://plugin/' }).pipe(
     Layer.provide([
-      FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchSocket(path, secret)))),
+      FetchHttpClient.layer.pipe(
+        Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchSocket(path, secret) as typeof globalThis.fetch))
+      ),
       RpcSerialization.layerNdjson,
     ])
   );
   const opened = Promise.withResolvers<Record<string, (payload: unknown, options: object) => unknown>>();
-  const fiber = Effect.runFork(
+  Effect.runFork(
     Effect.scoped(
       Effect.flatMap(RpcClient.make(makeWireGroup(requests)), client =>
-        Effect.andThen(Effect.sync(() => opened.resolve(client as never)), Effect.never)
+        Effect.andThen(
+          Effect.sync(() => opened.resolve(client as never)),
+          Effect.never
+        )
       )
     ).pipe(Effect.provide(protocol))
   );
@@ -204,7 +223,9 @@ const openWireClient = async (path: string, secret: string, requests: WireReques
       : new RequestFailure(`${tag} failed`, error);
   return {
     call: (tag: string, payload: unknown, headers: Record<string, string>, signal: AbortSignal, end = () => {}) => {
-      const sent = client[tag]!(payload, { headers }) as Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>;
+      const sent = client[tag]!(payload, { headers }) as
+        | Effect.Effect<unknown, unknown>
+        | Stream.Stream<unknown, unknown>;
       if (!Stream.isStream(sent)) return Effect.runPromise(Effect.mapError(sent, fail(tag)), { signal }).finally(end);
       const stopped = Effect.callback<void>(resume => {
         if (signal.aborted) return resume(Effect.void);
@@ -216,7 +237,6 @@ const openWireClient = async (path: string, secret: string, requests: WireReques
         )
       );
     },
-    close: () => Effect.runPromise(Fiber.interrupt(fiber)),
   };
 };
 
@@ -256,7 +276,8 @@ const readHooks = (plugin: DefinedPlugin) => {
   const hooks: Record<string, { stream?: true; digest: string; hook: RequestHook }> = { ...plugin.handles };
   for (const [tag, { request, hook }] of Record.toEntries(sent)) {
     const run = plugin.on?.[hook];
-    if (run) hooks[tag] = { digest: readDigest(request), ...(tag === 'events' && { stream: true as const }), hook: run };
+    if (run)
+      hooks[tag] = { digest: readDigest(request), ...(tag === 'events' && { stream: true as const }), hook: run };
   }
   return hooks;
 };
@@ -310,25 +331,25 @@ const servePlugin = async (specifier: string) => {
         ),
     };
   };
-  const handler = makeWireHandler({
-    [describeTag]: { run: async () => description },
-    ...Record.map(readHooks(plugin), ({ stream, hook }) => ({
+  const handler = makeWireHandler(
+    Record.map(readHooks(plugin), ({ stream, hook }) => ({
       ...(stream && { stream }),
       run: (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) =>
         hook(payload, openHost(headers, signal)),
-    })),
-  });
+    }))
+  );
   await listenSocket(join(sockets, 'plugin.sock'), secret, request => handler.handler(request));
-  process.stdout.write('ready\n');
+  process.stdout.write(`${JSON.stringify(description)}\n`);
   process.stdin.on('end', () => process.exit(0)).resume();
 };
 
-const serveFile = fileURLToPath(import.meta.url);
+const serveFile = fileURLToPath(new URL(`./serve${extname(import.meta.filename)}`, import.meta.url));
+const engineRoot = fileURLToPath(new URL('..', import.meta.url));
 const plugins = new Map<string, Promise<unknown>>();
 
-export const launchProcess = (launch: PluginLaunch) => [process.execPath, launch.serve, launch.module];
+export const makeProcessArgs = (launch: PluginLaunch) => [process.execPath, launch.serve, launch.module];
 
-export const launchContainer = ({ module, serve, files, sockets, container }: PluginLaunch) => {
+export const makeDockerArgs = ({ module, serve, files, sockets, container }: PluginLaunch) => {
   const mounts = [
     `${files}:${files}`,
     `${sockets}:${sockets}`,
@@ -367,7 +388,7 @@ type PluginSpec = {
   data: string;
 };
 
-const startPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => string[]) => {
+const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => string[]) => {
   const container = spec.container === true ? {} : spec.container;
   const sockets = join(spec.data, 'sockets', randomUUID().slice(0, 8));
   const files = join(spec.data, 'plugins', spec.name);
@@ -378,7 +399,9 @@ const startPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => s
     cwd: files,
     env: {
       PATH: process.env.PATH ?? '',
-      ...Record.fromEntries((container.environment ?? []).flatMap(name => (process.env[name] ? [[name, process.env[name]]] : []))),
+      ...Record.fromEntries(
+        (container.environment ?? []).flatMap(name => (process.env[name] ? [[name, process.env[name]]] : []))
+      ),
       AGENTGRAPH_PLUGIN_SECRET: secret,
       AGENTGRAPH_PLUGIN_SOCKETS: sockets,
       AGENTGRAPH_PLUGIN_SETTINGS: JSON.stringify(spec.settings ?? {}),
@@ -387,7 +410,7 @@ const startPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => s
   });
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => (stderr += chunk)).pipe(process.stderr, { end: false });
-  await Promise.race([
+  const [line] = await Promise.race([
     once(createInterface({ input: child.stdout }), 'line'),
     once(child, 'exit').then(([code]) => {
       throw new Error(/^\w*Error: (.*)$/m.exec(stderr)?.[1] ?? `plugin ${spec.module} exited ${code}`);
@@ -395,12 +418,7 @@ const startPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => s
   ]);
   child.unref();
   for (const pipe of [child.stdin, child.stdout, child.stderr]) (pipe as unknown as { unref(): void }).unref();
-  const asked = await openWireClient(join(sockets, 'plugin.sock'), secret, { [describeTag]: {} });
-  const description = Schema.decodeUnknownSync(PluginDescription)(
-    await asked.call(describeTag, undefined, {}, AbortSignal.timeout(10_000))
-  );
-  await asked.close();
-  const { name, needs, handles, settings, claims } = description;
+  const { name, needs, handles, settings, claims } = parseJson(PluginDescription, String(line), spec.module);
   if (name !== spec.name) throw new Error(`plugins.${spec.name}: ${spec.module} serves a plugin named ${name}`);
   for (const [tag, { digest }] of Record.toEntries(handles))
     if (Object.hasOwn(sent, tag) && digest !== readDigest(sent[tag as keyof typeof sent].request))
@@ -464,14 +482,14 @@ const startPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => s
   };
 };
 
-export const connectPlugin = (spec: PluginSpec, launch: (launch: PluginLaunch) => string[]) => {
+export const startPlugin = (spec: PluginSpec, launch: (launch: PluginLaunch) => string[]) => {
   const key = JSON.stringify([spec, launch.name]);
   const known = plugins.get(key);
   if (known) return known;
-  const started = startPlugin(spec, launch);
+  const started = runPlugin(spec, launch);
   plugins.set(key, started);
   started.catch(() => plugins.delete(key));
   return started;
 };
 
-if (import.meta.main) void servePlugin(process.argv[2] ?? '');
+if (process.argv[1] === serveFile) void servePlugin(process.argv[2] ?? '');

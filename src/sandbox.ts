@@ -2,19 +2,6 @@ import { Context, Redacted, type Effect, type Stream, type Scope } from 'effect'
 import type { Graph } from './folder.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, type SandboxError } from './types.ts';
 
-export const sandboxImage = 'agentgraph-sandbox:local';
-
-export const dockerRunArgs = [
-  'run',
-  '--log-driver',
-  'none',
-  '--pull',
-  'never',
-  '--cap-drop=ALL',
-  '--security-opt',
-  'no-new-privileges=true',
-];
-
 export const sandboxPaths = {
   work: '/work',
   home: '/home/agent',

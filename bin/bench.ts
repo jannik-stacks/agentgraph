@@ -44,7 +44,6 @@ import { waitForLock } from '../src/owner.ts';
 import { parseGraphSettings } from '../src/folder.ts';
 import { parse, stringify } from 'yaml';
 import { hostSettings, makeTrackerSetup } from '../src/services.ts';
-import { sandboxImage } from '../src/sandbox.ts';
 import {
   type BenchInput,
   findSlotLock,
@@ -60,7 +59,7 @@ import {
   referenceArms,
   type Submission,
 } from '../bench/runs.ts';
-import { formatReason, type CheckEntry, type CheckResult } from '../src/types.ts';
+import { formatReason, type CheckEntry, type CheckResult, sandboxImage } from '../src/types.ts';
 
 type Case = {
   id: string;

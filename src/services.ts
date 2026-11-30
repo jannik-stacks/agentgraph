@@ -27,8 +27,8 @@ import {
   type RunnerHost,
   type TrackerHost,
 } from './plugin.ts';
-import { Runner, sandboxImage } from './sandbox.ts';
-import { SandboxError } from './types.ts';
+import { Runner } from './sandbox.ts';
+import { SandboxError, sandboxImage } from './types.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
 import type { Services } from './run/execute.ts';

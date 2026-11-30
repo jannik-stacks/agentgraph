@@ -1,5 +1,5 @@
 import { getSha } from '../../hash.ts';
-import { dockerRunArgs } from '../../sandbox.ts';
+import { dockerRunArgs } from '../../types.ts';
 import { parseJson, readDirOrEmpty } from '../../read.ts';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
