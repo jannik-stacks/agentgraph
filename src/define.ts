@@ -180,7 +180,6 @@ export const definePlugin = <
     ...(Schema.isSchema(own[name]) && { settingsSchema: own[name] }),
     ...(claims.length > 0 && { claims }),
     ...(Object.keys(on).length > 0 && { on }),
-    ...(on.events && { watch: makeWatch(on.events) }),
     needs: formatNeeds(needs),
     ...(!Record.isEmptyRecord(handlers) && { handles: handlers }),
   };

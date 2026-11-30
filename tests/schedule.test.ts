@@ -4,6 +4,7 @@ import { Effect, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { expect, it, vi } from 'vitest';
 import { definePlugin, readPlugins } from '../src/plugin.ts';
+import { makeWatch } from '../src/define.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { Advance } from './fixtures/clock/advance.ts';
 import { readInbox } from '../src/run/inbox.ts';
@@ -81,20 +82,22 @@ it('restarts a stream after an invalid item or a failed delivery, and closes eac
   const { host, stop } = watchHost(delivery => {
     if (delivered.push(delivery) === 1) throw new Error('inbox full');
   }, lines);
-  const watching = await definePlugin({
-    name: 'ticker',
-    hooks: {
-      async *events(_, { signal }) {
-        const mine = ++round;
-        try {
-          yield { instance: 'a', event: { ...event, issue: mine - 1 } };
-          await new Promise(resolve => signal.addEventListener('abort', resolve));
-        } finally {
-          lines.push(`finally ${mine}`);
-        }
+  const watching = await makeWatch(
+    definePlugin({
+      name: 'ticker',
+      hooks: {
+        async *events(_, { signal }) {
+          const mine = ++round;
+          try {
+            yield { instance: 'a', event: { ...event, issue: mine - 1 } };
+            await new Promise(resolve => signal.addEventListener('abort', resolve));
+          } finally {
+            lines.push(`finally ${mine}`);
+          }
+        },
       },
-    },
-  }).watch!(host);
+    }).on!.events!
+  )(host);
   await vi.waitFor(() => expect(delivered).toHaveLength(2));
   await stop(watching);
   expect([delivered, lines.map(line => line.replace(/ in \d+ ms: .*/s, ''))]).toEqual([

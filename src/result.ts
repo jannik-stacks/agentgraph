@@ -19,6 +19,12 @@ const nested = Schema.suspend((): Schema.Codec<ResultType> => ResultType);
 
 const appliesTo = { properties: 'object', required: 'object', items: 'array', minimum: 'number', maximum: 'number' };
 
+const checkApplies = (t: ResultType) => {
+  const type = t.type === 'integer' ? 'number' : t.type;
+  const wrong = Object.entries(appliesTo).find(([key, applies]) => key in t && type && type !== applies);
+  return !wrong || `${wrong[0]} needs type ${wrong[1]}, not ${t.type}`;
+};
+
 export const ResultType = Schema.Struct({
   type: Schema.optionalKey(Schema.Literals(['object', 'array', 'string', 'number', 'integer', 'boolean'])),
   properties: Schema.optionalKey(Schema.Record(Schema.String, nested)),
@@ -30,13 +36,7 @@ export const ResultType = Schema.Struct({
   maximum: Schema.optionalKey(Schema.Finite),
   description: Schema.optionalKey(Schema.String),
   unit: Schema.optionalKey(Schema.Literals(['usd', 'minutes', 'seconds', 'tokens', 'share'])),
-}).check(
-  Schema.makeFilter(t => {
-    const type = t.type === 'integer' ? 'number' : t.type;
-    const wrong = Object.entries(appliesTo).find(([key, applies]) => key in t && type && type !== applies);
-    return !wrong || `${wrong[0]} needs type ${wrong[1]}, not ${t.type}`;
-  })
-);
+}).check(Schema.makeFilter(checkApplies, { representation: { id: 'result-type', payload: appliesTo } }));
 
 export type Result = Record<string, unknown>;
 
