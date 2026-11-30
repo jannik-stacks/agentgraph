@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { getSha } from '../src/hash.ts';
 import { type GraphKeys, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
@@ -12,9 +12,15 @@ import { schedule } from '../src/plugins/index.ts';
 import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
 import echo from './fixtures/remote/echo.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
+import { tmp } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
-const data = process.env.AGENTGRAPH_DATA!;
+const saved = process.env.AGENTGRAPH_DATA;
+const data = tmp('serve');
+process.env.AGENTGRAPH_DATA = data;
+afterAll(() => {
+  process.env.AGENTGRAPH_DATA = saved;
+});
 
 const connect = (list: unknown[] = [echo], settings: Record<string, unknown> = { echo: { key: 'k' } }) =>
   readPlugins(
