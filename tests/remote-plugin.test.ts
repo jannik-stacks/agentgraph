@@ -1,4 +1,7 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { readPlugins, makeRemotePlugin, type HookContext, type PluginHost } from '../src/plugin.ts';
@@ -7,6 +10,9 @@ import { makeTestHookContext, readManifest, tmp } from './kit.ts';
 
 const peek = new URL('./fixtures/remote/peek.ts', import.meta.url);
 const manifest = readManifest(peek);
+const service = new URL('../src/plugin-service.ts', import.meta.url).pathname;
+const echo = new URL('./fixtures/remote/echo.ts', import.meta.url).pathname;
+const echoSettings = { AGENTGRAPH_PLUGIN_SETTINGS: JSON.stringify({ key: 'k' }) };
 const saved = { ...process.env };
 const data = join(tmp('remote'), 'engine-data-canary');
 Object.assign(process.env, { ENGINE_CANARY: 'engine-only', PEEK_KEY: 'granted', AGENTGRAPH_DATA: data });
@@ -113,6 +119,28 @@ describe('a plugin behind a plugin service', () => {
     await expect(readPlugins([plugin])).rejects.toThrow(
       'plugin peek: tools, hooks and pages run in a plugin service; list it with makeRemotePlugin'
     );
+  });
+
+  it('refuses to listen on a network address without a secret', () => {
+    const served = spawnSync(process.execPath, [service, echo], {
+      encoding: 'utf8',
+      env: { ...echoSettings, AGENTGRAPH_PLUGIN_PORT: '0' },
+      timeout: 10_000,
+    });
+    expect([served.status, served.stderr]).toEqual([1, expect.stringContaining('set AGENTGRAPH_PLUGIN_SECRET')]);
+  });
+
+  it('refuses a request or hook call without its caller, subject and operation', async () => {
+    const child = spawn(process.execPath, [service, echo], { env: echoSettings, stdio: ['pipe', 'pipe', 'inherit'] });
+    const [line] = (await once(createInterface({ input: child.stdout }), 'line')) as [string];
+    const post = (body: object) =>
+      fetch(`http://127.0.0.1:${JSON.parse(line).port}/requests/echo.say`, {
+        method: 'POST',
+        body: JSON.stringify({ call: 'c', input: { text: 'hi' }, ...body }),
+      }).then(response => response.status);
+    const statuses = [await post({}), await post({ caller: 'asker', subject: null, operation: 'o', handled: [] })];
+    child.kill();
+    expect(statuses).toEqual([400, 200]);
   });
 
   it.each(['limits', 'eyes', 'board', 'schedule'])('ships the manifest the %s module describes', name => {

@@ -446,7 +446,12 @@ export const readPlugins = async (
     const { call, manifest } = plugin;
     contexts[name] = context;
     const send = (path: string, input: unknown, c: RequestHost & { key?: unknown }) =>
-      call!(path, c, { input, meta: c.meta.read(), key: c.key, ...Struct.pick(c, bound) }, c.signal);
+      call!(
+        path,
+        c,
+        { input, meta: c.meta.read(), key: c.key, ...Struct.pick(c, bound), subject: c.subject ?? null },
+        c.signal
+      );
     if (call && manifest?.hooks.length)
       hooks.push({
         plugin: name,

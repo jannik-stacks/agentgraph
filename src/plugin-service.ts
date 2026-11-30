@@ -20,7 +20,8 @@ import { makePriceUsd, readPricesPath } from './prices.ts';
 import { parseJson, readFileUnder, writeFileUnder } from './read.ts';
 import { hookKinds, SchemaDocument, type AskFields, type PluginManifest, type ServiceLine } from './remote-plugin.ts';
 import { readRequestBody } from './tools.ts';
-import { readFailure, RequestFailure, runRequest } from './requests.ts';
+import { type Binding, readFailure, RequestFailure, runRequest } from './requests.ts';
+import { Subject } from './event.ts';
 
 type Definition = ReturnType<typeof makePlugin<unknown>>;
 
@@ -67,7 +68,7 @@ const Body = Schema.Struct({
   meta: Schema.optionalKey(Schema.Unknown),
   key: Schema.optionalKey(Schema.Unknown),
   caller: Schema.optionalKey(Schema.String),
-  subject: Schema.optionalKey(Schema.UndefinedOr(Schema.Struct({ plugin: Schema.String, id: Schema.String }))),
+  subject: Schema.optionalKey(Schema.NullOr(Subject)),
   operation: Schema.optionalKey(Schema.String),
   handled: Schema.optionalKey(Schema.Array(Schema.String)),
 });
@@ -129,6 +130,9 @@ if (mode === '--manifest') {
 
 const settings: unknown = JSON.parse(process.env.AGENTGRAPH_PLUGIN_SETTINGS ?? '{}');
 const secret = process.env.AGENTGRAPH_PLUGIN_SECRET;
+const port = process.env.AGENTGRAPH_PLUGIN_PORT;
+if (port !== undefined && !secret)
+  throw new Error('AGENTGRAPH_PLUGIN_PORT listens on all interfaces; set AGENTGRAPH_PLUGIN_SECRET too');
 const priceUsd = makePriceUsd(Effect.runSync(Effect.orDie(readPricesPath)));
 for (const name of ['PLUGIN_SETTINGS', 'PLUGIN_ARGS', 'PLUGIN_SECRET', 'PRICES'])
   delete process.env[`AGENTGRAPH_${name}`];
@@ -203,13 +207,12 @@ const server = createServer(async (request, response) => {
       controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
       send({ ask: id, ...fields } as ServiceLine);
     });
-  const { caller = 'engine', subject, operation = body.call, handled = [] } = body;
+  const { caller, subject, operation, handled } = body;
+  if (/^\/(hooks|requests)\//.test(path) && [caller, subject, operation, handled].includes(undefined))
+    return void response.writeHead(400).end();
   const context: Context & { priceUsd: typeof priceUsd } = {
     ...base,
-    caller,
-    subject,
-    operation,
-    handled,
+    ...({ caller, subject: subject ?? undefined, operation, handled } as Binding & Pick<Context, 'handled'>),
     need: (request, payload, schema) =>
       runRequest(`${request} from plugin ${manifest.name}`, schema, 'encode', payload, encoded =>
         ask({ op: 'need', request, payload: encoded })
@@ -262,7 +265,6 @@ const server = createServer(async (request, response) => {
   }
 });
 
-const port = process.env.AGENTGRAPH_PLUGIN_PORT;
 server.listen(Number(port ?? 0), port === undefined ? '127.0.0.1' : '0.0.0.0', () => {
   const address = server.address();
   if (address && typeof address !== 'string') process.stdout.write(`${JSON.stringify({ port: address.port })}\n`);

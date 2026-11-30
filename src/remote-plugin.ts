@@ -226,7 +226,9 @@ export const makeService = (entry: ServedEntry) => {
   const call = async (
     path: string,
     context: CallContext,
-    body: { input: unknown; meta?: unknown; key?: unknown } & Partial<Binding & { handled: readonly string[] }>,
+    body: { input: unknown; meta?: unknown; key?: unknown; subject?: Binding['subject'] | null } & Partial<
+      Omit<Binding, 'subject'> & { handled: readonly string[] }
+    >,
     signal?: AbortSignal
   ) => {
     const service = await openService(entry, context);
