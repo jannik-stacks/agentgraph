@@ -5,7 +5,7 @@ import type { IncomingMessage } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { tool as aiTool, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import {
@@ -27,7 +27,8 @@ import { formatNeeds, type RequestHook, type RequestHost, makeHandler } from './
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
-import { ContainerSettings, Handle, makeDockerArgs, makeProcessArgs, PluginDescription, startGroup } from './serve.ts';
+import { Handle, makeDockerArgs, makeProcessArgs, Placement, PluginDescription, startGroup } from './serve.ts';
+import { findDescription } from './plugins/describe.ts';
 import type { Run, Trace } from './types.ts';
 import {
   type CheckLogin,
@@ -398,12 +399,13 @@ const findModule = (key: string, dir: string) => {
 
 const findShipped = (name: string) => {
   const path = fileURLToPath(new URL(`./plugins/${name}${extname(import.meta.filename)}`, import.meta.url));
-  if (!existsSync(path))
-    throw new Error(`plugins.${name}: ${name} does not ship with the engine; key it by its ./path or npm: package`);
-  return path;
+  return existsSync(path) ? path : undefined;
 };
 
 const isNamed = (value: unknown): value is { name: string } => isRecord(value) && typeof value.name === 'string';
+
+type HookRun = (input: unknown, context: HookContext<unknown, unknown>) => Promise<unknown>;
+type WatchStart = (host: PluginHost & Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
 
 const defaultPrices = () => Effect.runSync(Effect.orDie(readPricesPath));
 
@@ -424,52 +426,48 @@ export const readPlugins = async (
 ) => {
   const loaded = [...list];
   const configured: Record<string, unknown> = {};
-  const specs = new Map<string, Parameters<typeof startGroup>[0]>();
   const dataDir = Effect.runSync(Effect.orDie(readDataDir));
-  const entries = Object.entries(settings ?? {}).map(([key, value]) => {
+  const shared: Parameters<typeof startGroup>[0] = { name: 'shared', plugins: [], container: undefined, data: dataDir };
+  const specs = new Map([['group shared', shared]]);
+  const placed = new Map<string, boolean>();
+  for (const [key, value] of Object.entries(settings ?? {})) {
     const module = findModule(key, dir);
     const name = readPluginName(key);
+    const placement = isRecord(value) ? Struct.pick(value, ['container', 'group']) : {};
+    const { container, group: named } = parseSettings(Placement, placement, key) as typeof Placement.Type;
     configured[name] = isRecord(value) ? Struct.omit(value, ['container', 'group']) : value;
-    if (!isRecord(value) || (value.container === undefined && value.group === undefined)) return { key, module, name };
-    const container =
-      value.container === undefined
-        ? undefined
-        : (parseSettings(ContainerSettings, value.container, `${key}.container`) as typeof ContainerSettings.Type);
-    const group =
-      value.group === undefined ? name : (parseSettings(Schema.String, value.group, `${key}.group`) as string);
-    const at = value.group === undefined ? `plugin ${name}` : `group ${group}`;
+    if (!module && container === undefined && named === undefined) continue;
+    const group = named ?? (container === undefined ? 'shared' : name);
+    const at = named === undefined && container !== undefined ? `plugin ${name}` : `group ${group}`;
     const spec = specs.get(at) ?? { name: group, plugins: [], container, data: dataDir };
     specs.set(at, spec);
     if (!isDeepStrictEqual(spec.container, container))
       throw new Error(
         `plugins.${key}.container: group ${group} runs with other container settings; set the same on every plugin in it`
       );
-    spec.plugins.push({ name, module: module ?? findShipped(key), settings: configured[name] });
-    return { key, module, name, spec, index: spec.plugins.length - 1 };
-  });
-  for (const { key, module, name, spec, index } of entries) {
-    const plugin: unknown = spec
-      ? (await startGroup(spec, spec.container === undefined ? makeProcessArgs : launch))[index]
-      : module && (await import(pathToFileURL(module).href)).default;
-    if (isNamed(plugin) && plugin.name !== name)
-      throw new Error(`plugins.${key}: serves a plugin named ${plugin.name}`);
-    if (module) loaded.push(plugin);
-    else if (plugin) loaded[loaded.findIndex(other => isNamed(other) && other.name === key)] = plugin;
+    const shipped = module ?? findShipped(key);
+    if (!shipped)
+      throw new Error(`plugins.${name}: ${name} does not ship with the engine; key it by its ./path or npm: package`);
+    spec.plugins.push({ name, module: shipped, settings: configured[name] });
+    placed.set(name, Boolean(module));
+  }
+  for (const plugin of list.filter(isNamed)) {
+    const module = !placed.has(plugin.name) && findShipped(plugin.name);
+    const described = module && findDescription(plugin);
+    if (described) shared.plugins.push({ name: plugin.name, module, settings: configured[plugin.name], described });
+  }
+  const served = [...specs.values()].map(spec => startGroup(spec, spec.container ? launch : makeProcessArgs));
+  for (const plugin of (await Promise.all(served)).flat()) {
+    const at = placed.get(plugin.name) ? -1 : loaded.findIndex(other => isNamed(other) && other.name === plugin.name);
+    loaded.splice(at < 0 ? loaded.length : at, 1, plugin);
   }
   const tools: Record<string, { tool: Tool; plugin: string; context: (h: PluginHost) => PluginContext<unknown> }> = {};
-  const hooks: ({
-    plugin: string;
-  } & Partial<
-    Record<(typeof hookKinds)[number], (input: unknown, context: HookContext<unknown, unknown>) => Promise<unknown>>
-  >)[] = [];
+  const hooks: ({ plugin: string } & Partial<Record<(typeof hookKinds)[number], HookRun>>)[] = [];
   const syntaxes: Syntax[] = [];
   const triggers: Record<string, Trigger & { plugin: string }> = {};
   const claims: KeyClaim[] = [];
   const data: Record<string, NonNullable<typeof PluginFile.Type.data>> = {};
-  const watches: Record<
-    string,
-    (host: PluginHost & Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>
-  > = {};
+  const watches: Record<string, WatchStart> = {};
   const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
   const offered: Record<string, string[]> = {};
   const verbs: Record<string, CliVerb> = {};

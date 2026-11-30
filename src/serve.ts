@@ -99,7 +99,7 @@ export const pluginEnv = ['AGENTGRAPH_PLUGIN_SECRET', 'AGENTGRAPH_PLUGIN_SOCKETS
 export const callHeader = 'x-agentgraph-call';
 export const contextHeader = 'x-agentgraph-context';
 
-export const ContainerSettings = Schema.Union([
+const ContainerSettings = Schema.Union([
   Schema.Literal(true),
   Schema.Struct({
     image: Schema.optionalKey(Schema.String),
@@ -110,6 +110,11 @@ export const ContainerSettings = Schema.Union([
     volumes: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
 ]);
+
+export const Placement = Schema.Struct({
+  container: Schema.optionalKey(ContainerSettings),
+  group: Schema.optionalKey(Schema.String),
+});
 
 type GroupLaunch = {
   modules: string[];
@@ -306,19 +311,18 @@ export const makeDockerArgs = ({ modules, serve, files, sockets, container }: Gr
   ];
 };
 
+type Launch = (launch: GroupLaunch) => string[];
+type Described = readonly (typeof PluginDescription.Type)[];
+
 type GroupSpec = {
   name: string;
-  plugins: { name: string; module: string; settings: unknown }[];
+  plugins: { name: string; module: string; settings: unknown; described?: Described[number] }[];
   container: typeof ContainerSettings.Type | undefined;
   data: string;
+  wait?: number;
 };
 
-const openGroup = async (
-  spec: GroupSpec,
-  launch: (launch: GroupLaunch) => string[],
-  evict: () => void,
-  known?: readonly (typeof PluginDescription.Type)[]
-) => {
+const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, known?: Described) => {
   const container = spec.container === true ? {} : (spec.container ?? {});
   const sockets = join(spec.data, 'sockets', randomUUID().slice(0, 8));
   const files = spec.plugins.map(plugin => join(spec.data, 'plugins', plugin.name));
@@ -357,18 +361,21 @@ const openGroup = async (
     await rm(sockets, { recursive: true, force: true });
   };
   running.set(sockets, close);
+  const wait = spec.container === undefined ? (spec.wait ?? 30_000) : undefined;
+  const bound = wait && setTimeout(() => child.kill(), wait);
   try {
     const [line] = await Promise.race([
       once(createInterface({ input: child.stdout }), 'line'),
-      exited.then(([code]) => {
-        throw new Error(`plugin group ${spec.name} exited ${code}: ${tail.trimEnd()}`);
+      exited.then(([code, signal]) => {
+        const why = bound && signal === 'SIGTERM' ? `did not start within ${wait / 1000} s` : `exited ${code}`;
+        throw new Error(`plugin group ${spec.name} ${why}: ${tail.trimEnd()}`);
       }),
-    ]);
+    ]).finally(() => clearTimeout(bound));
     const descriptions = parseJson(Schema.Array(PluginDescription), String(line), `plugin group ${spec.name}`);
     const misnamed = spec.plugins.find(({ name }, i) => descriptions[i]?.name !== name);
     if (misnamed) throw new Error(`${misnamed.module} serves no plugin named ${misnamed.name}`);
     if (known && !isDeepStrictEqual(descriptions, known))
-      throw new Error(`plugin group ${spec.name} describes other plugins since it started again`);
+      throw new Error(`plugin group ${spec.name} describes other plugins than the engine loaded`);
     for (const { name, handles } of descriptions)
       for (const [tag, { digest }] of Record.toEntries(handles))
         if (Object.hasOwn(sent, tag) && digest !== readDigest(sent[tag as keyof typeof sent].request))
@@ -379,20 +386,14 @@ const openGroup = async (
     const plugin = await makeWireClient(join(sockets, 'plugin.sock'), secret, Record.fromEntries(handles));
     const calls = new Map<string, RequestHost>();
     const needs = descriptions.flatMap(({ name, needs }) =>
-      Record.values(needs).map(
-        ({ request, stream }) =>
-          [
-            request,
-            {
-              ...(stream && { stream }),
-              run: async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
-                const host = calls.get(headers[callHeader] ?? '');
-                if (!host) throw new Error(`plugin ${name} calls ${request} outside a call the engine made`);
-                return host.need(request, payload, undefined, AbortSignal.any([host.signal, signal]));
-              },
-            },
-          ] as const
-      )
+      Record.values(needs).map(({ request, stream }) => {
+        const run = async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
+          const host = calls.get(headers[callHeader] ?? '');
+          if (!host) throw new Error(`plugin ${name} calls ${request} outside a call the engine made`);
+          return host.need(request, payload, undefined, AbortSignal.any([host.signal, signal]));
+        };
+        return [request, { ...(stream && { stream }), run }] as const;
+      })
     );
     const needed = makeWireHandler(Record.fromEntries(needs));
     const server = await startSocket(join(sockets, 'engine.sock'), secret, request => needed.handler(request));
@@ -440,27 +441,27 @@ const makeServedPlugin = (
     ...(!Record.isEmptyRecord(on) && { on }),
     ...(on.events && { watch: makeWatch(on.events) }),
     needs,
-    handles: Record.fromEntries(
-      Record.collect(handles, (tag, handle) =>
-        Object.hasOwn(sent, tag) ? [] : [[tag, { ...handle, hook: send(tag) }] as const]
-      ).flat()
+    handles: Record.map(
+      Record.filter(handles, (_, tag) => !Object.hasOwn(sent, tag)),
+      (handle, tag) => ({ ...handle, hook: send(tag) })
     ),
   };
 };
 
-export const startGroup = (spec: GroupSpec, launch: (launch: GroupLaunch) => string[]) => {
+export const startGroup = (spec: GroupSpec, launch: Launch) => {
   const key = JSON.stringify([spec, launch.name]);
   const known = groups.get(key);
   if (known) return known;
   let open: Promise<ServedGroup> | undefined;
-  let first: ServedGroup['descriptions'] | undefined;
+  let first = spec.plugins.every(p => p.described) ? (spec.plugins.map(p => p.described) as Described) : undefined;
   const connect = () => {
     if (open) return open;
     const opening = openGroup(spec, launch, () => void (open === opening && (open = undefined)), first);
     opening.catch(() => groups.get(key) === started && groups.delete(key));
     return (open = opening);
   };
-  const started = connect().then(group => (first = group.descriptions).map(d => makeServedPlugin(d, connect)));
+  const serve = (descriptions: Described) => descriptions.map(d => makeServedPlugin(d, connect));
+  const started = first ? Promise.resolve(serve(first)) : connect().then(group => serve((first = group.descriptions)));
   groups.set(key, started);
   return started;
 };

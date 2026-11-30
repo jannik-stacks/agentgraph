@@ -7,16 +7,17 @@ import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
-import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
-import { schedule } from '../src/plugins/index.ts';
+import { definePlugin, type HookContext, type PluginHost, readPlugins, Refused } from '../src/plugin.ts';
+import { eyes, schedule } from '../src/plugins/index.ts';
+import config from '../agentgraph.config.ts';
 import { Cwd, Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
 import { First } from './fixtures/remote/relay.ts';
 import { Fail, PairPid } from './fixtures/remote/pair.ts';
-import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
+import { makeDockerArgs, makeProcessArgs, startGroup } from '../src/serve.ts';
 import echo, { Echo } from './fixtures/remote/echo.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
-import { makeTestTracker, tmp, write } from './kit.ts';
+import { makeTestHookContext, makeTestTracker, tmp, write } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const saved = process.env.AGENTGRAPH_DATA;
@@ -186,12 +187,6 @@ describe('a plugin listed with container', () => {
     );
   });
 
-  it('imports a ./path plugin in process without container', async () => {
-    const registry = await readPlugins([echo], { echo: { key: 'k' }, './wire.ts': { greeting: 'hi' } }, { dir });
-    const host = registry.openRequests('engine', { data, env: {} });
-    expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'wire' });
-  });
-
   it('reads the settings key of a plugin keyed by its path under its name', () => {
     const keys: GraphKeys = [];
     splitKeys(
@@ -210,11 +205,11 @@ describe('a plugin listed with container', () => {
         "import { definePlugin } from '@jannik-stacks/agi/plugins';\nexport default definePlugin({ name: 'other' });\n",
     });
     await expect(readPlugins([], { './misnamed.ts': {} }, { dir: own })).rejects.toThrow(
-      'plugins../misnamed.ts: serves a plugin named other'
+      /misnamed.ts serves no plugin named misnamed$/
     );
   });
 
-  it('refuses a plugin that needs command.run, served or in process, but not a runner that handles it', async () => {
+  it('refuses a plugin that needs command.run, in a container or the shared process, but not a runner that handles it', async () => {
     const refused = await Promise.all(
       [{ './runs.ts': { container: true } }, { './runs.ts': {} }].map(settings =>
         readPlugins([], settings, { dir, launch: makeProcessArgs }).catch((e: Error) => e.message)
@@ -462,6 +457,17 @@ describe('a plugin group', () => {
     expect(await host.need('crash.pid', undefined, Pid)).toBe(next);
   });
 
+  it('stops a process group whose module hangs while importing and leaves no sockets', async () => {
+    const sockets = join(data, 'sockets');
+    mkdirSync(sockets, { recursive: true });
+    const before = readdirSync(sockets).length;
+    const plugins = [{ name: 'hang', module: `${dir}hang.ts`, settings: {} }];
+    await expect(
+      startGroup({ name: 'hang', plugins, container: undefined, data, wait: 1000 }, makeProcessArgs)
+    ).rejects.toThrow('plugin group hang did not start within 1 s');
+    expect(readdirSync(sockets).length).toBe(before);
+  });
+
   it('refuses plugins of one group with different container settings', async () => {
     await expect(
       readPlugins([], { './crash.ts': { group: 'mixed', container: true }, './pair.ts': { group: 'mixed' } }, { dir })
@@ -479,6 +485,51 @@ describe('a plugin group', () => {
     expect(failed).toContain('the plugin failed to load');
     expect(String(failed).length).toBeLessThan(4200);
     expect(readdirSync(sockets).length).toBe(before);
+  });
+});
+
+describe('the shared plugin process', () => {
+  const sockets = join(data, 'sockets');
+  const count = () => (mkdirSync(sockets, { recursive: true }), readdirSync(sockets).length);
+  const host: PluginHost = { data, env: {} };
+
+  it('serves a ./path plugin without group or container', async () => {
+    const registry = await readPlugins([], { './crash.ts': {}, './pair.ts': {} }, { dir });
+    const served = registry.openRequests('engine', host);
+    const pid = await served.need('crash.pid', undefined, Pid);
+    expect(pid).not.toBe(process.pid);
+    expect(await served.need('pair.pid', undefined, PairPid)).toBe(pid);
+  });
+
+  it('serves the shipped definePlugin plugins and starts on the first call, not at load', async () => {
+    const before = count();
+    const registry = await readPlugins([...config.plugins], { limits: { 'usd-per-run': 20 } });
+    expect(count()).toBe(before);
+    const hook = registry.hooks.find(h => h.plugin === 'limits')!;
+    const context = { ...makeTestHookContext(), ...registry.contexts.limits!(host), key: { 'usd-per-run': 20 } };
+    await expect(hook.session!({ issue: 7, minutes: 30, spend: { usd: 30 } }, context)).resolves.toMatchObject({
+      call: { verb: 'wait' },
+    });
+    expect(count()).toBe(before + 1);
+  });
+
+  it('keeps a plugin with parts a process cannot serve in the engine and refuses it keyed by path', async () => {
+    const registry = await readPlugins([eyes()], {});
+    const writes: number[] = [];
+    const context = {
+      ...makeTestHookContext(),
+      ...registry.contexts.eyes!(host),
+      write: (async (issue, proposal) => (
+        writes.push(issue),
+        { proposal, ok: true }
+      )) satisfies HookContext<unknown>['write'],
+    };
+    const event = { id: '1', issue: 7, kind: 'label', label: 'go', actor: 'me', at: '' };
+    await registry.hooks[0]!.delivery!({ run: 'run-7', events: [event] }, context);
+    expect(writes).toEqual([7]);
+    await expect(readPlugins([], { './worded.ts': {} }, { dir })).rejects.toThrow(
+      'plugin worded defines syntax, which a plugin process does not serve'
+    );
   });
 });
 
