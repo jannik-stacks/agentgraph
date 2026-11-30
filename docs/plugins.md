@@ -21,6 +21,8 @@ This module defines the `issues` tool. An agent selects it with `tools: [issues]
 
 In the sandbox, `agi file put /tmp/screenshot.png` returns a handle for a PNG or JPEG. A tool can consume it once with `ctx.readFile(ref)`. Each upload allows 10 MiB. A session allows 32 unread handles, 64 MiB held and 256 MiB received. Unread handles expire when the session closes. The store keeps the bytes by hash. <!-- code: src/tools.ts#makeFiles src/store.ts#fileStore infra/local/sandbox/file.ts#runFile -->
 
+[Plugin examples](plugin-examples.md) shows one small plugin for each of hooks, triggers, runners, trackers, pages and CLI verbs.
+
 ## Containers
 
 ```yaml
