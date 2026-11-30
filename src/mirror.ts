@@ -12,7 +12,15 @@ import {
 import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Effect, Layer, Semaphore, Stream } from 'effect';
-import { commitCheckout, commitCheckoutOnce, hostGit, readGit, readBranches, readWorktreeAdmin } from './git.ts';
+import {
+  branchPrefix,
+  commitCheckout,
+  commitCheckoutOnce,
+  hostGit,
+  readGit,
+  readBranches,
+  readWorktreeAdmin,
+} from './git.ts';
 import { isOwnerRunning, startHeartbeat } from './owner.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
 import { type RunnerCheckout, Runner, Sandbox } from './sandbox.ts';
@@ -212,6 +220,7 @@ export const makeSandbox = (o: {
   data: string;
   origin: string;
   mirror?: string;
+  push?: string;
   token?: Effect.Effect<string, TrackerError>;
   run: RunCommandCall;
 }): Layer.Layer<Sandbox, never, Runner> =>
@@ -250,7 +259,10 @@ export const makeSandbox = (o: {
             yield* Effect.asVoid(hostGit({ GIT_DIR: part }, ['config', 'remote.origin.url', o.origin]));
             yield* Effect.promise(() => rename(part, mirror).catch(() => rm(part, { recursive: true, force: true })));
           }
-          yield* inMirror(['fetch', '--prune', '--update-head-ok', 'origin', ...fetched], env);
+          const heads = `refs/heads/${branchPrefix}*`;
+          const skipped = o.push ? [`^${heads}`] : [];
+          yield* inMirror(['fetch', '--prune', '--update-head-ok', 'origin', ...fetched, ...skipped], env);
+          if (o.push) yield* inMirror(['fetch', '--prune', '--no-tags', o.push, `+${heads}:${heads}`], env);
         })
       );
       const verify = (name: string) =>

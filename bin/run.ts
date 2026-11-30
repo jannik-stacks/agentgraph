@@ -617,7 +617,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         ...(scope.settings.tracker === 'github'
           ? await Effect.runPromise(
               readInstallationReach({
-                repo: scope.settings.repo,
+                repo: scope.env.AGENTGRAPH_FORK || scope.settings.repo,
                 id: scope.env.AGENTGRAPH_APP_ID!,
                 key: Redacted.make(scope.env.AGENTGRAPH_APP_KEY!),
               })
