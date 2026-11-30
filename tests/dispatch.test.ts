@@ -140,6 +140,15 @@ describe('needs across plugins', () => {
     expect(JSON.parse(answer.text).subject).toEqual({ plugin: 'tracker', id: '7' });
   });
 
+  it('gives each engine call that names no operation a distinct one', async () => {
+    const registry = await readPlugins([looker()], { looker: { mark: 'own' } });
+    const call = async () => {
+      const answer = await registry.openRequests('engine', { data, env: {} }).need('test.look', { text: 'hi' }, Look);
+      return JSON.parse((answer as { text: string }).text).operation;
+    };
+    expect(await call()).not.toBe(await call());
+  });
+
   it('fails the load of a plugin that needs the raw item data requests only the engine sends', async () => {
     const tracker = {
       name: 'memo',

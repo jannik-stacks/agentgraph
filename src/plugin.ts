@@ -1,4 +1,5 @@
 import { readFileUnder, writeFileUnder } from './read.ts';
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { createRequire } from 'node:module';
@@ -456,7 +457,7 @@ export const readPlugins = async (
     h: PluginHost & Partial<Pick<WatchContext, 'readInstances'> & Pick<RequestHost, 'repo' | 'tracker'>>,
     signal = new AbortController().signal,
     subject?: Subject,
-    operation = plugin
+    operation = plugin === 'engine' ? randomUUID() : plugin
   ) =>
     makeDispatch(table, other => ({
       ...contexts[other]!(h),

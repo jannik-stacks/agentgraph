@@ -74,7 +74,7 @@ describe('a plugin listed with container', () => {
     const host = registry.openRequests('engine', { data, env: {} });
     expect(await host.need('wire.bind', { caller: 'forged' }, Bind)).toEqual({
       caller: 'engine',
-      operation: 'engine',
+      operation: host.operation,
       said: 'wire',
     });
   });
