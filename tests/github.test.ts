@@ -1235,6 +1235,13 @@ describe('githubTracker', () => {
           label: { name: 'ready' },
         },
         { event: 'closed', actor: { login: 'carol' }, created_at: '2026-10-16T08:00:00Z', issue: { number: 7 } },
+        {
+          event: 'reopened',
+          actor: { login: 'carol' },
+          created_at: '2026-10-16T11:00:02Z',
+          issue: { number: 9, labels: [{ name: 'ready' }, 'bug'] },
+        },
+        { event: 'reopened', actor: { login: 'carol' }, created_at: '2026-10-16T11:00:03Z', issue: { number: 10 } },
       ],
       'GET /repos/o/r/pulls?state=open&per_page=100': [pull(8)],
       'GET /repos/o/r/pulls/8/reviews?per_page=100': [
@@ -1292,6 +1299,9 @@ describe('githubTracker', () => {
       [7, 'label', 'carol', true, 'approved'],
       [7, 'label', 'dave', false, 'ready'],
       [8, 'merged', 'carol', true, undefined],
+      [9, 'reopened', 'carol', true, 'ready'],
+      [9, 'reopened', 'carol', true, 'bug'],
+      [10, 'reopened', 'carol', true, undefined],
     ]);
     expect(f.calls.filter(c => c.path.endsWith('/access_tokens'))).toHaveLength(1);
     expect(f.calls.filter(c => c.path === '/repos/o/r/collaborators/bob/permission')).toHaveLength(1);

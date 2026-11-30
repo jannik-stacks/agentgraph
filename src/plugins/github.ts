@@ -102,7 +102,7 @@ type RestEvent = {
   event: string;
   actor?: User;
   created_at: string;
-  issue?: { number: number };
+  issue?: Pick<RestIssue, 'number' | 'labels'>;
   label?: { name: string };
   requested_reviewer: User;
   requested_team: { slug: string } | null | undefined;
@@ -232,6 +232,8 @@ const visible = (text: string | null | undefined) => (text ?? '').replace(hidden
 const login = (user: User) => user?.login ?? 'ghost';
 const isBot = (user: User) => user?.type === 'Bot' || isBotLogin(login(user));
 const numberIn = (url = '') => Number(/\/(\d+)$/.exec(url)?.[1]);
+const readLabelNames = (labels: RestIssue['labels'] = []) =>
+  labels.map(l => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean);
 
 const appJwt = (id: string, pem: string, now: number) => {
   const key = createPrivateKey(pem);
@@ -578,7 +580,7 @@ export const makeGithub = (
         body: shown ? visible(removeRunLink(i.body ?? '')) : formatWithheldNote(author, 'issue text'),
         ...(!shown && { withheld: true as const }),
         state: i.pull_request?.merged_at || pull?.merged_at ? 'merged' : i.state,
-        labels: i.labels.map(l => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
+        labels: readLabelNames(i.labels),
         author,
         ...(i.milestone && { milestone: i.milestone.title }),
         ...(parent !== undefined && { parent }),
@@ -604,19 +606,19 @@ export const makeGithub = (
     const kinds: Record<string, Event['kind']> = {
       merged: 'merged',
       closed: 'closed',
+      reopened: 'reopened',
       labeled: 'label',
       unlabeled: 'unlabel',
       review_requested: 'review_requested',
     };
-    const evented = (issue: number, e: RestEvent, merged: boolean) =>
+    const evented = (issue: Pick<RestIssue, 'number' | 'labels'>, e: RestEvent, merged: boolean) =>
       Effect.gen(function* () {
         const kind = kinds[e.event];
-        if (!kind || (kind === 'closed' && merged) || ((kind === 'label' || kind === 'unlabel') && !e.label))
-          return undefined;
+        if (!kind || (kind === 'closed' && merged) || ((kind === 'label' || kind === 'unlabel') && !e.label)) return [];
         const reviewer = e.requested_team?.slug ?? e.requested_reviewer?.login;
-        return {
+        const m = {
           id: `event-${e.id}`,
-          issue,
+          issue: issue.number,
           kind,
           actor: login(e.actor),
           bot: isBot(e.actor),
@@ -625,6 +627,8 @@ export const makeGithub = (
           ...(e.label && { label: e.label.name }),
           ...(kind === 'review_requested' && reviewer !== undefined && { reviewer }),
         } satisfies Event;
+        const labels = kind === 'reopened' ? readLabelNames(issue.labels) : [];
+        return labels.length ? labels.map(label => ({ ...m, id: `${m.id}-${label}`, label })) : [m];
       });
 
     const listState = (state?: Issue['state']) => (state === undefined ? 'all' : state === 'open' ? 'open' : 'closed');
@@ -759,7 +763,7 @@ export const makeGithub = (
                 toCommitEvent(number, c, c.commit.author?.date ?? '', shown, false, own ? undefined : 'from a fork')
             )
           )),
-          ...(yield* Effect.forEach(events, e => evented(number, e, merged))).flatMap(m => m ?? []),
+          ...(yield* Effect.forEach(events, e => evented(issue, e, merged))).flat(),
           ...(pull ? yield* checked(number, pull.head.sha) : []),
         ];
         const trusted = yield* may(issue.user, issue.author_association);
@@ -864,9 +868,7 @@ export const makeGithub = (
         for (const r of reviews.flat()) if (after(r.submitted_at)) found.push(...(yield* reviewed(r.issue, r, self)));
         const merged = new Set(events.filter(e => e.event === 'merged').map(e => e.issue?.number));
         for (const e of events) {
-          const m =
-            after(e.created_at) && e.issue ? yield* evented(e.issue.number, e, merged.has(e.issue.number)) : undefined;
-          if (m) found.push(m);
+          if (after(e.created_at) && e.issue) found.push(...(yield* evented(e.issue, e, merged.has(e.issue.number))));
         }
         found.push(
           ...board

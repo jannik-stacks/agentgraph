@@ -35,6 +35,7 @@ import {
   fresh,
   say,
   comment,
+  closing,
   makeTestEvent,
 } from './world.ts';
 
@@ -307,15 +308,15 @@ describe('syncIssue', () => {
     expect(specs[0]!.prompt).toContain('When a later reply already settles it, propose nothing');
   });
 
-  it('ignores mentions from untrusted people and its own comments, and stops on a command on the issue', async () => {
+  it('ignores mentions from untrusted people and its own comments, and stops when the issue is closed', async () => {
     const where = world();
     say(where, comment(8, 'mallory', false, '/agent undo everything', '2026-10-16T00:00:05.000Z'));
     say(where, comment(8, 'agentgraph[bot]', false, '/agent undo everything', '2026-10-16T00:00:06.000Z'));
     const { specs, run } = services(where, []);
     expect(await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })))).toEqual([]);
-    where.human('/agent:stop not needed', '2026-10-16T00:00:07.000Z');
+    say(where, closing(7, '2026-10-16T00:00:07.000Z'));
     const stopped = await run(syncIssue(merging, { issue: 7 }));
-    expect(stopped.map(r => [r.id, r.status, r.reason])).toEqual([['run-7', 'stopped', 'not needed']]);
+    expect(stopped.map(r => [r.id, r.status, r.reason])).toEqual([['run-7', 'stopped', 'closed']]);
     expect(specs).toHaveLength(0);
   });
 
@@ -368,10 +369,11 @@ describe('syncIssue', () => {
     const { specs, run } = services(where, []);
     const asked = { ...fresh(), step: 'implement', status: 'waiting' as const, reason: 'Hello or hi?' };
     await run(Effect.flatMap(Store, s => s.put(asked)));
-    const kept = { ...graph, commands: { restart: ['ana'], stop: false } };
+    const kept = { ...graph, commands: { restart: ['ana'], cancel: false } };
     say(where, comment(7, 'morgan', true, '/agent:restart', '2026-10-16T00:01:00.000Z'));
-    say(where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:01:01.000Z'));
+    say(where, comment(7, 'morgan', true, '/agent:cancel', '2026-10-16T00:01:01.000Z'));
     say(where, comment(7, 'morgan', true, '/agent:bogus', '2026-10-16T00:01:02.000Z'));
+    say(where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:01:02.500Z'));
     say(where, comment(7, 'morgan', true, '/agent:restart:nope', '2026-10-16T00:01:03.000Z'));
     say(where, comment(7, 'mallory', false, '/agent:restart', '2026-10-16T00:01:04.000Z'));
     await run(Effect.all([syncIssue(kept), syncIssue(kept)], { concurrency: 'unbounded' }));
@@ -385,8 +387,9 @@ describe('syncIssue', () => {
       .map(line => removeRunLink((JSON.parse(line) as Event).comment!.body));
     expect(replies).toEqual([
       'Only ana may use restart.',
-      'stop is turned off here.',
-      'bogus is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
+      'cancel is turned off here.',
+      'bogus is not a verb. Use answer, cancel, restart or a workflow name.',
+      'stop is not a verb. Use answer, cancel, restart or a workflow name. To stop a run, close the issue.',
       'issue has no step nope. Its steps are triage, implement, review, merge.',
     ]);
   });

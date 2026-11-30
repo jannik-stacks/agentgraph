@@ -44,7 +44,7 @@ export const defaults = () =>
         settingsSchema: Issues,
         columns: t => (t?.column === undefined ? undefined : t.project === undefined ? [] : [t.project]),
         match: (m, t) =>
-          (m.kind === 'label' && t?.label !== undefined && m.label === t.label) ||
+          ((m.kind === 'label' || m.kind === 'reopened') && t?.label !== undefined && m.label === t.label) ||
           (m.kind === 'column' &&
             t?.column !== undefined &&
             m.column?.name === t.column &&

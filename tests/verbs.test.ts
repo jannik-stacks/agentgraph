@@ -19,7 +19,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeCliCall, makeTell, reply, start } from './fixtures.ts';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
-import { comment, fresh, readTrace, say, services, world } from './world.ts';
+import { closing, comment, fresh, readTrace, say, services, world } from './world.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import type { SessionSpec } from '../src/types.ts';
 
@@ -70,7 +70,7 @@ describe('verbs', () => {
       return now;
     });
     await run(syncIssue(small, { issue: 7 }));
-    where.human('/agent:stop', stopAt);
+    say(where, closing(7, stopAt));
     await run(syncIssue(small, { issue: 7 }));
     where.human('/agent go again', '2026-10-16T00:00:10.000Z');
     await run(syncIssue(small, { issue: 7 }));
@@ -115,13 +115,22 @@ describe('the stop paths', () => {
     expect(await stopped(where, run)).toEqual(['stopped', ['the agent label was removed']]);
   });
 
-  it('still stops on a comment', async () => {
+  it('still stops on the issue closing', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    say(where, closing(7, said));
+    await run(syncIssue(merging, { issue: 7 }));
+    expect(await stopped(where, run)).toEqual(['stopped', ['closed']]);
+  });
+
+  it('no longer stops on a comment', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(waiting(where));
     say(where, comment(7, 'morgan', true, '/agent:stop not needed', said));
     await run(syncIssue(merging, { issue: 7 }));
-    expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
+    expect(await stopped(where, run)).toEqual(['waiting', []]);
   });
 
   it('stops on the CLI', async () => {
