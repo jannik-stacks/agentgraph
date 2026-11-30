@@ -552,102 +552,98 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
     lock.withPermits(1)(Effect.uninterruptible(attempt(() => runLocked(dir, f))));
 
   return {
-    locked,
-    must,
-    handlers: {
-      write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, { subject }: SubjectBinding) =>
-        Effect.map(
-          locked(() => apply(Number(subject.id), makePostableProposal(proposal, link).posted, readLease(checkout))),
-          a => ({ ...a, proposal })
-        ),
-      findWrite: ({ proposal: p }: Rpc.Payload<typeof FindWrite>, { subject, operation }: SubjectBinding) =>
-        locked(async (): Promise<Applied | undefined> => {
-          const n = Number(subject.id);
-          if (p.kind === 'comment') {
-            const c = (await readTimeline(n)).find(m => m.comment && isPostedBy(m.comment.body, operation))?.comment;
-            return c && { proposal: p, ok: true, id: c.id, url: `${getIssuePath(dir, n)}#${c.id}` };
-          }
-          if (p.kind !== 'issue') return undefined;
-          const t = (await readIssues(dir)).find(t => isPostedBy(t.body, operation));
-          return t && { proposal: p, ok: true, url: t.url, id: String(t.number) };
-        }),
-      setStatus: ({ to, names }: Rpc.Payload<typeof SetStatus>, { subject }: SubjectBinding) =>
-        locked(async () => {
-          const n = Number(subject.id);
-          const folder = names ? names[to] : to;
-          if (folder !== undefined && !isStatusFolder(folder))
-            throw new TrackerError({ message: `status ${to} cannot be the folder name "${folder}"` });
-          const from = findIssueDir(dir, n);
-          const into = folder === undefined ? join(dir, String(n)) : join(dir, folder, String(n));
-          if (!existsSync(join(from, 'issue.md'))) throw new TrackerError({ status: 404, message: `no issue #${n}` });
-          if (from === into) return;
-          await mkdir(dirname(into), { recursive: true });
-          await rename(from, into);
-        }),
-      setHeader: ({ header }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) =>
-        locked(async () => {
-          const t = await must(Number(subject.id));
-          const body = makeBodyWithStatus(t.body, header);
-          if (body !== t.body) writeIssue(dir, { ...t, body });
-        }),
-      readData: (_: undefined, { subject }: SubjectBinding) =>
-        locked(async () => {
-          const n = Number(subject.id);
-          return { ...(await readItemData(dir, n)), folder: { labels: (await must(n)).labels } };
-        }),
-      writeData: ({ owner, value }: Rpc.Payload<typeof SubjectWriteData>, { subject }: SubjectBinding) =>
-        locked(async () => {
-          const n = Number(subject.id);
-          await must(n);
-          writeFileAtomic(getIssuePath(dir, n, 'data.json'), { ...(await readItemData(dir, n)), [owner]: value });
-        }),
-      reviewPull: ({ branch, kind, comment }: Rpc.Payload<typeof PullReview>, { subject }: SubjectBinding) =>
-        locked(async () => {
-          const n = Number(subject.id);
-          const pull = findPull(await readIssues(dir), n, branch);
-          if (!pull) throw new Error(`#${n} has no pull request`);
-          if (kind !== 'comment' && pull.state !== 'open') throw new Error(`#${n} has no open pull request`);
-          await say({ issue: pull.number, kind, comment });
-        }),
-      mergePull: ({ branch }: Rpc.Payload<typeof PullMerge>, { subject }: SubjectBinding) =>
-        locked(async () => {
-          const n = Number(subject.id);
-          const pr = findPull(await readIssues(dir), n, branch);
-          if (!pr || pr.state !== 'open') throw new Error(`#${n} has no open pull request`);
-          const { base, branch: from, head } = pr.pull;
-          const git = { tracker: dir };
-          const at = await runTrackerGit(git, ['rev-parse', `refs/heads/${base}`]);
-          if (!(await isAncestor(git, at, head)))
-            throw new Error(`${base} moved since ${from} branched; review ${n} changes "rebase" first`);
-          await runTrackerGit(git, ['update-ref', `refs/heads/${base}`, head, at]);
-          const merged = await apply(pr.number, { kind: 'merge', number: pr.number, head });
-          if (!merged.ok) throw new Error(merged.reason ?? 'merge was refused');
-          for (const t of (await readIssues(dir)).filter(t => t.state === 'open'))
-            if (t.pull?.base === from) writePull(dir, t.number, { ...t.pull, base });
-          return { base, head, branch: from };
-        }),
-      close: ({ branch }: Rpc.Payload<typeof SubjectClose>, { subject }: SubjectBinding) =>
-        locked(async () => {
-          const n = Number(subject.id);
-          const issues = await readIssues(dir);
-          const open = new Set(issues.filter(t => t.state === 'open').map(t => t.number));
-          const closed = [...new Set([n, findPull(issues, n, branch)?.number ?? n])].filter(k => open.has(k));
-          for (const k of closed) await writeClosed(k);
-          return closed;
-        }),
-      exportPull: ({ branch, checkout, ...to }: Rpc.Payload<typeof PullExport>, { subject }: SubjectBinding) =>
-        attempt(async () => {
-          const pr = findPull(await readIssues(dir), Number(subject.id), branch);
-          return pr && writePullToRepo(dir, checkout, pr, to);
-        }),
-    },
+    write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, { subject }: SubjectBinding) =>
+      Effect.map(
+        locked(() => apply(Number(subject.id), makePostableProposal(proposal, link).posted, readLease(checkout))),
+        a => ({ ...a, proposal })
+      ),
+    findWrite: ({ proposal: p }: Rpc.Payload<typeof FindWrite>, { subject, operation }: SubjectBinding) =>
+      locked(async (): Promise<Applied | undefined> => {
+        const n = Number(subject.id);
+        if (p.kind === 'comment') {
+          const c = (await readTimeline(n)).find(m => m.comment && isPostedBy(m.comment.body, operation))?.comment;
+          return c && { proposal: p, ok: true, id: c.id, url: `${getIssuePath(dir, n)}#${c.id}` };
+        }
+        if (p.kind !== 'issue') return undefined;
+        const t = (await readIssues(dir)).find(t => isPostedBy(t.body, operation));
+        return t && { proposal: p, ok: true, url: t.url, id: String(t.number) };
+      }),
+    setStatus: ({ to, names }: Rpc.Payload<typeof SetStatus>, { subject }: SubjectBinding) =>
+      locked(async () => {
+        const n = Number(subject.id);
+        const folder = names ? names[to] : to;
+        if (folder !== undefined && !isStatusFolder(folder))
+          throw new TrackerError({ message: `status ${to} cannot be the folder name "${folder}"` });
+        const from = findIssueDir(dir, n);
+        const into = folder === undefined ? join(dir, String(n)) : join(dir, folder, String(n));
+        if (!existsSync(join(from, 'issue.md'))) throw new TrackerError({ status: 404, message: `no issue #${n}` });
+        if (from === into) return;
+        await mkdir(dirname(into), { recursive: true });
+        await rename(from, into);
+      }),
+    setHeader: ({ header }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) =>
+      locked(async () => {
+        const t = await must(Number(subject.id));
+        const body = makeBodyWithStatus(t.body, header);
+        if (body !== t.body) writeIssue(dir, { ...t, body });
+      }),
+    readData: (_: undefined, { subject }: SubjectBinding) =>
+      locked(async () => {
+        const n = Number(subject.id);
+        return { ...(await readItemData(dir, n)), folder: { labels: (await must(n)).labels } };
+      }),
+    writeData: ({ owner, value }: Rpc.Payload<typeof SubjectWriteData>, { subject }: SubjectBinding) =>
+      locked(async () => {
+        const n = Number(subject.id);
+        await must(n);
+        writeFileAtomic(getIssuePath(dir, n, 'data.json'), { ...(await readItemData(dir, n)), [owner]: value });
+      }),
+    reviewPull: ({ branch, kind, comment }: Rpc.Payload<typeof PullReview>, { subject }: SubjectBinding) =>
+      locked(async () => {
+        const n = Number(subject.id);
+        const pull = findPull(await readIssues(dir), n, branch);
+        if (!pull) throw new Error(`#${n} has no pull request`);
+        if (kind !== 'comment' && pull.state !== 'open') throw new Error(`#${n} has no open pull request`);
+        await say({ issue: pull.number, kind, comment });
+      }),
+    mergePull: ({ branch }: Rpc.Payload<typeof PullMerge>, { subject }: SubjectBinding) =>
+      locked(async () => {
+        const n = Number(subject.id);
+        const pr = findPull(await readIssues(dir), n, branch);
+        if (!pr || pr.state !== 'open') throw new Error(`#${n} has no open pull request`);
+        const { base, branch: from, head } = pr.pull;
+        const git = { tracker: dir };
+        const at = await runTrackerGit(git, ['rev-parse', `refs/heads/${base}`]);
+        if (!(await isAncestor(git, at, head)))
+          throw new Error(`${base} moved since ${from} branched; review ${n} changes "rebase" first`);
+        await runTrackerGit(git, ['update-ref', `refs/heads/${base}`, head, at]);
+        const merged = await apply(pr.number, { kind: 'merge', number: pr.number, head });
+        if (!merged.ok) throw new Error(merged.reason ?? 'merge was refused');
+        for (const t of (await readIssues(dir)).filter(t => t.state === 'open'))
+          if (t.pull?.base === from) writePull(dir, t.number, { ...t.pull, base });
+        return { base, head, branch: from };
+      }),
+    close: ({ branch }: Rpc.Payload<typeof SubjectClose>, { subject }: SubjectBinding) =>
+      locked(async () => {
+        const n = Number(subject.id);
+        const issues = await readIssues(dir);
+        const open = new Set(issues.filter(t => t.state === 'open').map(t => t.number));
+        const closed = [...new Set([n, findPull(issues, n, branch)?.number ?? n])].filter(k => open.has(k));
+        for (const k of closed) await writeClosed(k);
+        return closed;
+      }),
+    exportPull: ({ branch, checkout, ...to }: Rpc.Payload<typeof PullExport>, { subject }: SubjectBinding) =>
+      attempt(async () => {
+        const pr = findPull(await readIssues(dir), Number(subject.id), branch);
+        return pr && writePullToRepo(dir, checkout, pr, to);
+      }),
   };
 };
 
 const apply = (dir: string, as: string, n: number, p: Proposal) =>
   Effect.runPromise(
     makeFolderWriter(dir, as)
-      .handlers.write({ proposal: p }, { subject: { plugin: 'folder', id: String(n) }, operation: randomUUID() })
+      .write({ proposal: p }, { subject: { plugin: 'folder', id: String(n) }, operation: randomUUID() })
       .pipe(
         Effect.filterOrFail(
           applied => applied.ok,
@@ -747,7 +743,7 @@ const readFolderDir = (tracker: RequestHost['tracker']) => {
 };
 const readFolder = (tracker: RequestHost['tracker']) => makeFolderReads(readFolderDir(tracker), tracker?.trust);
 const writeFolder = (tracker: RequestHost['tracker']) =>
-  makeFolderWriter(readFolderDir(tracker), tracker?.as, tracker?.trust).handlers;
+  makeFolderWriter(readFolderDir(tracker), tracker?.as, tracker?.trust);
 
 export const folder = () =>
   makePlugin({
