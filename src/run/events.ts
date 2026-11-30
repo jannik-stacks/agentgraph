@@ -1,6 +1,7 @@
 import { Effect, flow, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, Move } from '../event.ts';
-import { type HookContext, Patch, type SessionHook, SessionResult, readPluginHost } from '../plugin.ts';
+import { type HookContext, Patch, type SessionHook, readPluginHost } from '../plugin.ts';
+import { SessionResult } from '../requests.ts';
 import { OptionalText, type Proposal } from '../proposal.ts';
 import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { getSha } from '../hash.ts';
@@ -268,10 +269,13 @@ export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
     return current;
   });
 
-export const runSessionHooks = (graph: Graph, run: Run, input: Pick<Parameters<SessionHook>[0], 'issue' | 'stop'>) =>
+type SessionFacts = Pick<Parameters<SessionHook>[0], 'labels' | 'events' | 'stop'>;
+
+export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
   Effect.gen(function* () {
     const { minutes: _minutes, costNote: _costNote, ...rest } = run;
-    const hookInput = { ...input, spend: yield* readRunSpend(run.id), minutes: graph.limits.minutes, run };
+    const spend = yield* readRunSpend(run.id);
+    const hookInput = { ...input, issue: run.issue, spend, minutes: graph.limits.minutes, run };
     let current: Run = rest;
     let call: (NonNullable<NonNullable<typeof SessionResult.Type>['call']> & { origin: string }) | undefined;
     const watches: Record<string, Watch> = {};
@@ -313,7 +317,8 @@ export const readHookMoves = (
       const newest = delivered.at(-1);
       const issue = newest && (yield* Effect.option((yield* Tracker).issue(run.issue)));
       if (!issue || Option.isNone(issue)) return { hooked };
-      const result = yield* runSessionHooks(graph, run, { issue: issue.value });
+      const { labels, events } = issue.value;
+      const result = yield* runSessionHooks(graph, run, { labels, events });
       return result.call ? { hooked } : { hooked, cleared: newest.id };
     }
     if (hookable.length === 0) return { hooked };

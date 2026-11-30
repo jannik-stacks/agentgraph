@@ -3,22 +3,95 @@
   "env": [],
   "tools": {},
   "hooks": ["session"],
-  "key": {
-    "dialect": "draft-2020-12",
-    "schema": {
-      "type": "object",
-      "properties": {
-        "usd-per-run": {
-          "type": "number",
-          "exclusiveMinimum": 0
+  "claims": [
+    {
+      "at": "settings",
+      "key": "limits",
+      "schema": {
+        "dialect": "draft-2020-12",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "usd-per-run": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minutes": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
         },
-        "minutes": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        }
-      },
-      "additionalProperties": false
+        "definitions": {}
+      }
     },
-    "definitions": {}
-  }
+    {
+      "at": "workflow",
+      "key": "limits",
+      "schema": {
+        "dialect": "draft-2020-12",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "usd-per-run": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minutes": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "definitions": {}
+      }
+    },
+    {
+      "at": "step",
+      "key": "limits",
+      "schema": {
+        "dialect": "draft-2020-12",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "usd-per-run": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minutes": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "definitions": {}
+      }
+    },
+    {
+      "at": "settings",
+      "key": "limits-max",
+      "schema": {
+        "dialect": "draft-2020-12",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "usd-per-run": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minutes": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "definitions": {}
+      }
+    }
+  ],
+  "needs": {}
 }

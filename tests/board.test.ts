@@ -129,6 +129,16 @@ describe('definePlugin', () => {
     );
   });
 
+  it('refuses an invalid payload before the hook runs', async () => {
+    let ran = false;
+    const plugin = definePlugin({ name: 'strict', hooks: { 'status.changed': async () => void (ran = true) } });
+    const failed = await plugin.on!.status!(change('bogus'), makeTestHookContext()).catch((e: Error) => e.message);
+    expect([ran, failed]).toEqual([
+      false,
+      expect.stringMatching(/the payload does not match the request: Expected "working" \| /),
+    ]);
+  });
+
   it('makes a hook on a request the engine does not send a handler', () => {
     const mirror = definePlugin({ name: 'mirror', handles: [SetField], hooks: { 'board.setField': async () => {} } });
     expect(mirror.handles).toEqual({ 'board.setField': expect.stringMatching(/^[0-9a-f]{16}$/) });

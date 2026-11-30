@@ -101,7 +101,7 @@ describe('stored totals', () => {
   });
 });
 
-const capped = await withLimits(graph, { 'usd-per-run': 0.4 }, { usdPerRun: 5 });
+const capped = withLimits(graph, { 'usd-per-run': 0.4 }, { 'usd-per-run': 5 });
 
 describe('a session over its live limit', { timeout: 60_000 }, () => {
   beforeAll(() => fakeDocker().restore);

@@ -33,7 +33,7 @@ describe('plugin keys', () => {
   it('reads the plugins wrapper in settings, a workflow and a step, nearest first', async () => {
     const found = await load({
       ...agent,
-      'settings.yaml': 'plugins:\n  limits: { usd-per-run: 6 }\n',
+      'settings.yaml': 'limits-max: { usd-per-run: 20 }\nplugins:\n  limits: { usd-per-run: 6 }\n',
       'workflows/w.md':
         '---\non: issues\nplugins: { limits: { usd-per-run: 4 } }\nsteps:\n  x: { agent: a, plugins: { limits: { usd-per-run: 2 } } }\n  y: { agent: a }\n---\n',
     });
@@ -41,6 +41,7 @@ describe('plugin keys', () => {
     expect(
       [{ workflow: 'w', step: 'x' }, { workflow: 'w', step: 'y' }, {}].map(at => readKey(found.keys, 'limits', at))
     ).toEqual([{ 'usd-per-run': 2 }, { 'usd-per-run': 4 }, { 'usd-per-run': 6 }]);
+    expect(readKey(found.keys, 'limits-max', { workflow: 'w', step: 'x' })).toEqual({ 'usd-per-run': 20 });
   });
 
   it('reads the nearest key without a host cap', () => {
@@ -61,11 +62,12 @@ describe('plugin keys', () => {
     const found = await load({
       ...agent,
       'workflows/w.md':
-        '---\non: issues\nlimits: { usd-per-run: 1 }\nsteps:\n  x: { agent: a, bogus: 1, plugins: { bench: { set: s }, limits: { usd-per-run: 0, memory: 8g } } }\n---\n',
+        '---\non: issues\nlimits: { usd-per-run: 1 }\nlimits-max: { usd-per-run: 1 }\nsteps:\n  x: { agent: a, bogus: 1, plugins: { bench: { set: s }, limits: { usd-per-run: 0, memory: 8g } } }\n---\n',
     });
     expect(found).toEqual(
       expect.arrayContaining([
         expect.stringMatching(/^workflows\/w\.md: limits: is unexpected, no listed plugin claims it/),
+        expect.stringMatching(/^workflows\/w\.md: limits-max: is unexpected, no listed plugin claims it/),
         expect.stringMatching(
           /^workflows\/w\.md: steps\.x\.bogus: is unexpected, no listed plugin claims it, expected: "agent"/
         ),
@@ -113,7 +115,7 @@ describe('plugin keys', () => {
   });
 
   it('keeps the limits key as closed JSON Schema data an editor can use as is', () => {
-    expect(limits().manifest.key!.schema).toEqual({
+    expect(limits().manifest.claims![0]!.schema.schema).toEqual({
       type: 'object',
       properties: {
         'usd-per-run': { type: 'number', exclusiveMinimum: 0 },

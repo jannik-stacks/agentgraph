@@ -1,7 +1,9 @@
 import { Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { issueStatuses } from './event.ts';
+import { Event, issueStatuses } from './event.ts';
 import { getSha } from './hash.ts';
+import { JsonValue } from './meta.ts';
+import { Watch } from './result.ts';
 
 export const Status = Schema.Literals(issueStatuses);
 
@@ -41,12 +43,40 @@ const StatusChanged = Rpc.make('status.changed', {
   error: Refused,
 });
 
+export const SessionResult = Schema.UndefinedOr(
+  Schema.Struct({
+    meta: Schema.optionalKey(JsonValue),
+    call: Schema.optionalKey(
+      Schema.Struct({
+        verb: Schema.Literals(['wait', 'stop', 'cancel']),
+        input: Schema.Struct({ why: Schema.NonEmptyString }),
+      })
+    ),
+    minutes: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+    costNote: Schema.optionalKey(Schema.String),
+    watch: Schema.optionalKey(Watch),
+  })
+);
+
+const SessionChecked = Rpc.make('session.checked', {
+  payload: {
+    labels: Schema.optionalKey(Schema.Array(Schema.String)),
+    events: Schema.optionalKey(Schema.Array(Event)),
+    spend: Schema.Struct({ usd: Schema.Finite, unpriced: Schema.optionalKey(Schema.String) }),
+    minutes: Schema.Finite,
+    stop: Schema.optionalKey(Schema.Literal('timeout')),
+  },
+  success: SessionResult,
+});
+
 export interface Requests {
   'status.changed': typeof StatusChanged;
+  'session.checked': typeof SessionChecked;
 }
 
-export const sent: Readonly<Record<string, { request: Request; hook: 'status' }>> = {
+export const sent: Readonly<Record<string, { request: Request; hook: 'status' | 'session' }>> = {
   'status.changed': { request: StatusChanged, hook: 'status' },
+  'session.checked': { request: SessionChecked, hook: 'session' },
 };
 
 export type Subject = { plugin: string; id: string };

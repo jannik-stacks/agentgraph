@@ -97,9 +97,9 @@ While a step works, `steer` sends comments through news and asks for another tur
 
 ## Limits on an issue
 
-The `limits` plugin starts with the nearest `plugins.limits` block. Its default `usd-per-run` is 10. Its `minutes` defaults to the engine command timeout. A trusted label such as `agent:usd-per-run:5` or `agent:minutes:20` replaces that value. The plugin records the value and who set the label. Duplicate or invalid labels and values above the host ceiling make the run wait. <!-- code: src/plugins/limits.ts#readLimits src/plugins/limits.ts#limits src/keys.ts#readKey -->
+The `limits` plugin starts with the nearest `plugins.limits` block. Its default `usd-per-run` is 10. Its `minutes` defaults to the engine command timeout. A trusted label such as `agent:usd-per-run:5` or `agent:minutes:20` replaces that value. The plugin records the value and who set the label. Duplicate or invalid labels and values above `limits-max` in `settings.yaml` make the run wait. Without `limits-max`, any trusted `usd-per-run` label counts, and `minutes` stays at most the engine command timeout. <!-- code: src/plugins/limits.ts#readLimits src/plugins/limits.ts src/keys.ts#readKey -->
 
-Spending above the limit makes the run wait. Spending exactly the limit still passes. A timeout needs a higher minute limit. Change the label or host ceiling as the recorded reason directs. A trusted event can clear the wait once the new values pass. [Session hooks and totals](plugins.md#reactive-totals) <!-- code: src/plugins/limits.ts#formatRaise src/run/events.ts#readHookMoves src/run/steps.ts#runSteps -->
+Spending above the limit makes the run wait. Spending exactly the limit still passes. A timeout needs a higher minute limit. Change the label or `limits-max` as the recorded reason directs. A trusted event can clear the wait once the new values pass. [Session hooks and totals](plugins.md#reactive-totals) <!-- code: src/plugins/limits.ts#formatRaise src/run/events.ts#readHookMoves src/run/steps.ts#runSteps -->
 
 ## Base and graph changes
 
