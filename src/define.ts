@@ -89,13 +89,10 @@ export const definePlugin = <
       throw new Error(`plugin ${name}: key ${key} can sit in settings or on only; the key ${name} can sit anywhere`);
   const listed: Record.ReadonlyRecord<string, PluginRequest | { request: PluginRequest; optional: true }> = needs;
   const wanted = Record.map(listed, need => ('optional' in need ? need : { request: need }));
-  const declared = new Map<string, PluginRequest>();
   for (const request of [...handles, ...Record.values(wanted).map(need => need.request)])
     if (readRequest(request).stream) throw new Error(`plugin ${name}: ${request._tag} streams; only events streams`);
-  for (const request of handles) {
-    if (declared.has(request._tag)) throw new Error(`plugin ${name} lists ${request._tag} twice in handles`);
-    declared.set(request._tag, request);
-  }
+  const declared = new Map(handles.map(request => [request._tag, request]));
+  if (declared.size < handles.length) throw new Error(`plugin ${name} lists a request twice in handles`);
   const given = Record.filter(
     hooks as Record.ReadonlyRecord<string, RequestHook | undefined>,
     Predicate.isNotUndefined
@@ -131,32 +128,32 @@ export const definePlugin = <
     else if (shipped) on[shipped.hook] = run;
     else handlers[tag] = { digest: readDigest(request), hook: run };
   }
-  const decode = Schema.decodeUnknownSync(readRequest(Events).success);
-  const watch =
-    (hook: RequestHook) =>
-    async (host: RequestHost & { deliver: (delivery: { instance: string; events: Event[] }) => Promise<unknown> }) => {
-      const pumped = (async () => {
-        for (let failures = 0; !host.signal.aborted;)
-          try {
-            const items = (await hook(undefined, (await open(host, true)) as never)) as AsyncIterable<unknown>;
-            for await (const item of items) {
-              if (host.signal.aborted) break;
-              const { instance, event } = decode(item) as typeof Events.successSchema.success.Type;
-              const result = await host.deliver({ instance, events: [event] });
-              if (Predicate.hasProperty(result, 'why')) host.log(String(result.why));
-              failures = 0;
-            }
-            return;
-          } catch (error) {
-            const ms = Math.min(60_000, 100 * 2 ** failures++);
-            host.log(
-              `events failed, restarting in ${ms} ms: ${error instanceof Error ? error.message : String(error)}`
-            );
-            await sleep(ms, undefined, { signal: host.signal }).catch(() => undefined);
+  const decode = Schema.decodeUnknownSync(Events.successSchema.success);
+  const watch = async (
+    host: RequestHost & { deliver: (delivery: { instance: string; events: Event[] }) => unknown }
+  ) => {
+    const pumped = (async () => {
+      for (let failures = 0; !host.signal.aborted;)
+        try {
+          for await (const item of (await events!(
+            undefined,
+            (await open(host, true)) as never
+          )) as AsyncIterable<unknown>) {
+            if (host.signal.aborted) break;
+            const { instance, event } = decode(item);
+            const result = await host.deliver({ instance, events: [event] });
+            if (Predicate.hasProperty(result, 'why')) host.log(String(result.why));
+            failures = 0;
           }
-      })();
-      return () => pumped;
-    };
+          return;
+        } catch (error) {
+          const ms = Math.min(60_000, 100 * 2 ** failures++);
+          host.log(`events failed, restarting in ${ms} ms: ${error instanceof Error ? error.message : String(error)}`);
+          await sleep(ms, undefined, { signal: host.signal }).catch(() => undefined);
+        }
+    })();
+    return () => pumped;
+  };
   const claims = Record.collect(own, (key, value) =>
     Schema.isSchema(value) ? [] : value.at.map(at => ({ at, key, schema: value.schema }))
   ).flat();
@@ -165,7 +162,7 @@ export const definePlugin = <
     ...(Schema.isSchema(own[name]) && { settingsSchema: own[name] }),
     ...(claims.length > 0 && { claims }),
     ...(Object.keys(on).length > 0 && { on }),
-    ...(events && { watch: watch(events) }),
+    ...(events && { watch }),
     needs: Record.map(wanted, ({ request, ...rest }) => ({
       ...rest,
       request: request._tag,

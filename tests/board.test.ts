@@ -157,7 +157,7 @@ describe('definePlugin', () => {
   it.each([
     [
       { name: 'twice', handles: [SetField, SetField], hooks: { 'board.setField': async () => {} } },
-      'plugin twice lists board.setField twice in handles',
+      'plugin twice lists a request twice in handles',
     ],
     [{ name: 'idle', handles: [SetField] }, 'plugin idle lists board.setField in handles without a hook'],
     [
@@ -166,7 +166,7 @@ describe('definePlugin', () => {
     ],
     [{ name: 'odder', needs: { odd: Odd } }, 'request test.odd has a check its digest cannot represent'],
     [
-      { name: 'ticks', handles: [Ticks], hooks: { 'test.ticks': async function* () {} } },
+      { name: 'ticks', handles: [Ticks], hooks: { async *'test.ticks'() {} } },
       'plugin ticks: test.ticks streams; only events streams',
     ],
   ])('rejects the declaration %#', (plugin, why) => {

@@ -15,7 +15,8 @@ import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { Run, Trace } from './types.ts';
-import { ReadInstances, type SessionResult } from './requests.ts';
+import { ReadInstances, type Requests, type SessionResult } from './requests.ts';
+import type { Rpc } from 'effect/rpc';
 import type { PageHost } from './page.ts';
 
 registerHooks({
@@ -181,13 +182,8 @@ export type EventHook<S = undefined, K = undefined> = (
 ) => HookMove | Promise<HookMove>;
 
 export type SessionHook<S = undefined, K = undefined> = (
-  input: {
+  input: Rpc.Payload<Requests['session.checked']> & {
     run: Pick<Run, 'id' | 'subject' | 'workflow' | 'step' | 'status' | 'tries' | 'rounds' | 'waiting'>;
-    labels?: readonly string[];
-    events?: readonly Event[];
-    spend: { usd: number; unpriced?: string };
-    minutes: number;
-    stop?: 'timeout';
   },
   context: HookContext<S, K>
 ) => typeof SessionResult.Encoded | void | Promise<typeof SessionResult.Encoded | void>;
@@ -445,8 +441,11 @@ export const readPlugins = async (
           readInstances: h.readInstances,
           signal,
         }));
-        const binding = { caller: 'engine', subject: undefined, operation: 'watch' };
-        const stopped = await watch({ ...h, ...opened(name, binding), signal });
+        const stopped = await watch({
+          ...h,
+          ...opened(name, { caller: 'engine', subject: undefined, operation: 'watch' }),
+          signal,
+        });
         return async () => (controller.abort(), stopped());
       };
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
@@ -456,7 +455,7 @@ export const readPlugins = async (
     const send = (path: string, input: unknown, c: RequestHost & { key?: unknown }) =>
       call!(
         path,
-        { ...c, repo: c.repo ?? '' },
+        c,
         { input, meta: c.meta?.read(), key: c.key, ...Struct.pick(c, bound), subject: c.subject ?? null },
         c.signal
       );
@@ -481,7 +480,7 @@ export const readPlugins = async (
       pages[name] = {
         ...manifest.page,
         read: ({ readRuns, readRun, readEvents, ...h }) =>
-          call('page', { ...context(h), readRuns, readRun, readEvents, repo: '' }, { input: {} }),
+          call('page', { ...context(h), readRuns, readRun, readEvents }, { input: {} }),
       };
     for (const [tool, { description, inputSchema }] of Object.entries(manifest?.tools ?? {})) {
       if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(tool)) throw new Error(`plugin ${name}: invalid tool name ${tool}`);

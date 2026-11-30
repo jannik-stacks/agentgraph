@@ -118,7 +118,7 @@ type CallContext = Partial<PageHost> & {
   readonly env: Readonly<Record<string, Redacted.Redacted>>;
   readonly files: { readonly dir: string };
   readonly prices?: string | undefined;
-  readonly repo: string;
+  readonly repo?: string | undefined;
   readonly tracker?: {
     searchIssues(query: string, options?: Extract<Ask, { op: 'searchIssues' }>['options']): Promise<unknown>;
   };
@@ -255,14 +255,11 @@ export const makeService = (entry: ServedEntry) => {
     }
     throw new Error(`plugin ${manifest.name}: ${path} ended without a result`);
   };
-  const watch = async (context: Omit<CallContext, 'repo'>) => {
+  const watch = async (context: CallContext) => {
     const stop = new AbortController();
-    call(
-      'watch',
-      { ...context, repo: '' },
-      { input: {}, ...(context.handled && { handled: context.handled }) },
-      stop.signal
-    ).catch((e: Error) => stop.signal.aborted || console.error(`${manifest.name}: watch ended: ${e.message}`));
+    call('watch', context, { input: {}, ...(context.handled && { handled: context.handled }) }, stop.signal).catch(
+      (e: Error) => stop.signal.aborted || console.error(`${manifest.name}: watch ended: ${e.message}`)
+    );
     return async () => stop.abort();
   };
   return {

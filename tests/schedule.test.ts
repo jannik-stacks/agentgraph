@@ -126,6 +126,7 @@ it('aborts a request a stream waits on when the watch stops, and opens its setti
       async *events(_, { keys, needs }) {
         seen.push(keys.waits.every);
         seen.push(await needs.wait());
+        yield* [];
       },
     },
   });
