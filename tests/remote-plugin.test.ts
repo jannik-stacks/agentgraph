@@ -121,6 +121,12 @@ describe('a plugin behind a plugin service', () => {
     );
   });
 
+  it('fails the load on a manifest with a field this engine does not know', () => {
+    expect(() => makeRemotePlugin({ manifest: { ...(manifest as object), triggers: {} }, spawn: peek })).toThrow(
+      'triggers'
+    );
+  });
+
   it('refuses to listen on a network address without a secret', () => {
     const served = spawnSync(process.execPath, [service, echo], {
       encoding: 'utf8',

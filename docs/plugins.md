@@ -72,7 +72,7 @@ const dashboard = makeRemotePlugin({ manifest, spawn: new URL('./dashboard/dashb
 export default { ...config, plugins: [...config.plugins, dashboard], bench: { sets: [] } };
 ```
 
-The config gives the engine the manifest for graph validation. On the first service call it opens the URL or starts a child process, then compares `GET /manifest` with the configured JSON. A mismatch fails the call. A spawned service runs as the host user in `<data>/plugins/<name>`. A URL service can run in a separate container. <!-- code: src/remote-plugin.ts#makeService src/remote-plugin.ts#openService src/remote-plugin.ts#startService examples/deploy/plugin/compose.yaml -->
+The config gives the engine the manifest for graph validation. On the first service call it opens the URL or starts a child process, then compares `GET /manifest` with the configured JSON. A mismatch fails the call. A manifest field this engine does not know fails the load, so a manifest from another version is not half read. A spawned service runs as the host user in `<data>/plugins/<name>`. A URL service can run in a separate container. <!-- code: src/remote-plugin.ts#makeService src/remote-plugin.ts#openService src/remote-plugin.ts#startService examples/deploy/plugin/compose.yaml -->
 
 | Service environment | Use |
 | --- | --- |

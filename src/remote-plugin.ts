@@ -222,7 +222,7 @@ const answer = async (ask: Ask, context: CallContext) => {
 };
 
 export const makeService = (entry: ServedEntry) => {
-  const manifest = Schema.decodeUnknownSync(PluginManifest)(entry.manifest);
+  const manifest = Schema.decodeUnknownSync(PluginManifest, { onExcessProperty: 'error' })(entry.manifest);
   const call = async (
     path: string,
     context: CallContext,

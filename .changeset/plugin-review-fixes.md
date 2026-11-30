@@ -9,3 +9,5 @@ Passing an argument to a shipped plugin such as `limits({ max })` now fails the 
 A declared request error, such as a plain string, now crosses a plugin service unchanged.
 
 An `events` hook restarts after an invalid item or a failed delivery, reads its plugin settings key, and stopping its watch aborts the requests it waits on. `definePlugin` rejects a stream other than `events`, a request listed twice or without a hook, and a schema check its digest cannot represent.
+
+A served plugin manifest with a field this engine does not know fails the load.

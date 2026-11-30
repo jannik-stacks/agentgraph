@@ -149,7 +149,7 @@ export const makeRemotePluginSource = (name: string, source: string) => {
 
 export const serveManifest = (name: string, parts: Partial<PluginManifest> = {}) =>
   makeRemotePlugin({
-    manifest: { name, env: [], triggers: {}, tools: {}, hooks: [], ...parts },
+    manifest: { name, env: [], tools: {}, hooks: [], ...parts },
     spawn: new URL('file:///unused/plugin.ts'),
   });
 
