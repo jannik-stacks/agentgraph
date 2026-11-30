@@ -388,7 +388,7 @@ export const readPlugins = async (
   const env: Record<string, readonly string[]> = {};
   const pages: Record<
     string,
-    Omit<NonNullable<PluginManifest['page']>, 'schema'> & { read: (host: PluginHost & PageHost) => Promise<unknown> }
+    NonNullable<PluginManifest['page']> & { read: (host: PluginHost & PageHost) => Promise<unknown> }
   > = {};
   const plugins = list.map((definition, i) => {
     if (isRecord(definition) && ['tools', 'on', 'page'].some(member => member in definition && !('call' in definition)))
