@@ -280,9 +280,9 @@ const trapInterrupt = (release?: () => Promise<void>) => {
 
 let trackerSetup: Awaited<ReturnType<typeof makeTrackerSetup>>;
 
-const callVerbs = ['stop', 'cancel', 'restart', 'answer', 'resume'];
+const callVerbs = new Set(['stop', 'cancel', 'restart', 'answer', 'resume']);
 const instruction =
-  (verb === 'check' && values.runs) || callVerbs.includes(verb) || verb === 'start' ? instructed() : undefined;
+  (verb === 'check' && values.runs) || callVerbs.has(verb) || verb === 'start' ? instructed() : undefined;
 const host = await readHostSettings({ data: values.data }).catch((e: Error) => fail(e.message));
 const root = host.data;
 const commandEnv = {
@@ -451,10 +451,16 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
   trackerSetup = setup;
   const writer = setup.layer(current.trust, i.owner);
   const format = (await readConfiguredPlugins(current.config)).syntaxes[0]?.format;
+  const lock = callVerbs.has(verb)
+    ? await createLoopLock(i.checkout, pid =>
+        console.error(`waiting for the stopping loop (pid ${pid}) to exit`)
+      ).catch((e: unknown) => (e instanceof LockHeldError ? undefined : Promise.reject(e)))
+    : undefined;
+  const queue = callVerbs.has(verb) && !lock;
   const startInstruction = async (instruction: Instruction) => {
     const graph = await synced();
-    await prepare(i, graph, 'Nothing was driven.');
-    trapInterrupt();
+    if (!queue) await prepare(i, graph, 'Nothing was driven.');
+    trapInterrupt(lock?.release);
     return start(
       {
         graph,
@@ -464,6 +470,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         ...overrides,
         setup: { ...scope, tracker: trackerSetup },
         instruction,
+        queue,
       },
       undefined,
       stopping.signal
@@ -547,7 +554,15 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
     case 'answer':
     case 'resume': {
       if (verb === 'check' && !values.runs) return checkGraph(await synced(), i);
-      return printRuns(await act(client => client.instruct(instruction!)));
+      const runs = await act(client => client.instruct(instruction!)).finally(() => lock?.release());
+      if (!queue || !runs.length) return printRuns(runs);
+      const ids = runs.map(r => r.id).join(', ');
+      console.log(
+        verb === 'resume'
+          ? `resumed ${ids}; the loop drives it`
+          : `a loop drives this repo and takes ${verb} on its next sync; queued on ${ids}`
+      );
+      return;
     }
     case 'loop':
       return loop([i]);

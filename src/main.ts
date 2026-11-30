@@ -139,6 +139,7 @@ export const start = (
     issue: number | 'all';
     data: string;
     instruction?: Instruction;
+    queue?: boolean;
     meta?: Run['meta'];
     labels?: ReturnType<typeof parseLabels>;
     marked?: true;
@@ -175,7 +176,7 @@ export const start = (
     const look = (fork?: DriveFork) => {
       const { pool } = one;
       const driven = one.instruction
-        ? runInstruction(graph, one.instruction, one.meta)
+        ? runInstruction(graph, one.instruction, one.meta, one.queue)
         : one.poll && pool
           ? Effect.as(scanInbox(graph, one.data, fork, pool.gates), [])
           : one.issue === 'all'

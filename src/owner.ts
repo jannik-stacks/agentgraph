@@ -95,9 +95,9 @@ export const createLock = async (path: string) => {
       } catch (e) {
         if (!exists(e)) throw e;
         const before = await readFile(path, 'utf8').catch(readOrUndefined);
-        if (before === undefined) continue;
-        if (before ? isOwnerRunning(before) : Date.now() - (await stat(path)).mtimeMs < 120_000)
-          throw new LockHeldError(before);
+        const written = (await stat(path).catch(readOrUndefined))?.mtimeMs;
+        if (before === undefined || written === undefined) continue;
+        if (before ? isOwnerRunning(before, written) : Date.now() - written < 120_000) throw new LockHeldError(before);
         if (await succeed(path, before, candidate)) return release(path, holder);
         break;
       }
@@ -126,7 +126,8 @@ const readTextSync = (path: string) => readSyncOrUndefined(() => readFileSync(pa
 export const readLoopHolder = (checkout: string) => {
   const path = findLoopLock(checkout);
   const holder = readTextSync(path);
-  if (!holder || !isOwnerRunning(holder)) return undefined;
+  const written = readSyncOrUndefined(() => statSync(path).mtimeMs);
+  if (!holder || !isOwnerRunning(holder, written)) return undefined;
   const [pid, , host = ''] = holder.split(':');
   return { pid: Number(pid), host, stopping: readTextSync(`${path}.stopping`) === holder };
 };
