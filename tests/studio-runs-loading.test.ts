@@ -5,7 +5,7 @@ type Atom = object;
 type Store = { get: (atom: Atom) => unknown; sub: (atom: Atom, listener: () => void) => () => void };
 type CreateElement = (type: unknown, props?: object | null, ...children: unknown[]) => unknown;
 
-const served = (name: string) => ({ name, title: name, local: false, problems: [] });
+const served = (name: string) => ({ name, title: name, local: false, verbs: [], problems: [] });
 const run = {
   fixture: 'live/issue',
   repo: 'o/r',

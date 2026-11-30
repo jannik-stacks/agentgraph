@@ -27,7 +27,6 @@ import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
 import type { PluginRequest } from '../src/requests.ts';
-import type { CliVerb } from '../src/plugin.ts';
 import { Subjects } from '../src/subjects.ts';
 import { readHarnessFile, readConfiguredGraph, splitNames, type Provider } from '../src/harnesses.ts';
 import {
@@ -41,7 +40,7 @@ import {
   findRepo,
   writeImportedRun,
 } from '../src/instance.ts';
-import { formatGraphName, whyGraphUncommitted, writeInstanceProvider } from './instance.ts';
+import { formatGraphName, readInstanceVerbs, whyGraphUncommitted, writeInstanceProvider } from './instance.ts';
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, readTrackerEvents, start } from '../src/main.ts';
@@ -68,11 +67,10 @@ const { version } = parseJson(
   manifest.pathname
 );
 const argv = process.argv.slice(2);
-const at = argv.findIndex(arg => arg === '--config' || arg.startsWith('--config='));
-const configured = at < 0 ? process.env.AGENTGRAPH_CONFIG : (argv[at]!.split('=')[1] ?? argv[at + 1]);
-const { verbs } = await readConfiguredPlugins(configured ? resolve(configured) : '').catch(() => ({
-  verbs: {} as Record<string, CliVerb>,
-}));
+const verbs = await readInstanceVerbs(argv).catch((e: Error) => {
+  console.error(e.message);
+  return process.exit(1);
+});
 const parsed = await readArgs(argv, version, verbs);
 if (typeof parsed === 'number') process.exit(parsed);
 const { values, rest, flags } = parsed;
@@ -351,13 +349,6 @@ if (!i) {
     await relabel(i.data);
     process.exit(0);
   }
-  if (verb === 'show' && rest[0] !== 'graph' && !scope.settings.tracker) {
-    const runs = await listRuns(i.data, rest[0] ? numbered() : undefined);
-    printRuns(runs);
-    for (const line of findRunsWaitingOnPeople(runs).flatMap(run => formatNextSteps(run, undefined, selected)))
-      console.log(line);
-    process.exit(0);
-  }
   const graph =
     (verb === 'show' && rest[0] !== 'graph') || verb === 'import' || Object.hasOwn(verbs, verb)
       ? ''
@@ -376,7 +367,7 @@ async function openTracker(instance: Instance, scope: InstanceEnv) {
   const setup = await makeTrackerSetup(current).catch((e: Error) => fail(e.message, 1));
   if (setup.mirror && !existsSync(setup.mirror))
     fail(
-      `the tracker folder ${instance.tracker} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
+      `the tracker folder ${dirname(setup.mirror)} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
     );
   return { setup, current };
 }
@@ -508,8 +499,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         sync: async () => void (await synced()),
         prepare: async nothing => (await prepare(i, await synced(), nothing)).loaded,
         drive: (issue, labels) => runIssueInForeground(i, issue, graph, labels),
-        report: (issue, merged, written) =>
-          report(i, issue, merged, written as Awaited<ReturnType<typeof exportToRepo>>),
+        report: (issue, merged, written) => report(i, issue, merged, written),
         fail,
       }
     );
@@ -537,7 +527,12 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
             )
           : []),
         ...findRunsWaitingOnPeople(runs).flatMap(run =>
-          formatNextSteps(run, scope.settings.tracker === 'github' ? scope.settings.repo : undefined, selected)
+          formatNextSteps(
+            run,
+            scope.settings.tracker === 'github' ? scope.settings.repo : undefined,
+            selected,
+            Object.keys(verbs)
+          )
         ),
         ...notes,
       ];
@@ -625,7 +620,7 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string, l
   });
   await stop();
   if (!runs) {
-    console.log(`stopped; agi say ${issue} "go on"${selected} resumes it`);
+    console.log(Object.hasOwn(verbs, 'say') ? `stopped; agi say ${issue} "go on"${selected} resumes it` : 'stopped');
     process.exit(130);
   }
   if (runs.length === 0) console.log(`nothing to do on #${issue}`);
@@ -661,7 +656,7 @@ async function report(i: Instance, issue: number, merged = false, written?: Awai
   const result = written ?? (await exportToRepo(trackerSetup.layer(scope.settings.trust), i, issue, scope.config));
   if (result && 'why' in result)
     console.log(
-      `not written to your repo: ${result.why}\n  agi export ${issue} ${i.readonly ? '--patch <file>' : '--as <branch>'}${selected}`
+      `not written to your repo: ${result.why}${Object.hasOwn(verbs, 'export') ? `\n  agi export ${issue} ${i.readonly ? '--patch <file>' : '--as <branch>'}${selected}` : ''}`
     );
   else if (result) {
     const { ref, base, stat } = result;
@@ -673,7 +668,12 @@ async function report(i: Instance, issue: number, merged = false, written?: Awai
   }
   const runs = await listRuns(i.data, issue);
   const waiting = findRunsWaitingOnPeople(runs).flatMap(run =>
-    formatNextSteps(run, scope.settings.tracker === 'github' ? scope.settings.repo : undefined, selected)
+    formatNextSteps(
+      run,
+      scope.settings.tracker === 'github' ? scope.settings.repo : undefined,
+      selected,
+      Object.keys(verbs)
+    )
   );
   for (const line of waiting.filter(l => !l.startsWith('  '))) console.log(line);
   const last = runs.toSorted((a, b) => a.started.localeCompare(b.started)).at(-1);
@@ -916,7 +916,7 @@ async function serveLocked(
             console.log(
               tag +
                 ('why' in result
-                  ? `#${issue} not written: ${result.why}; agi export ${issue} --as <branch>${selected}`
+                  ? `#${issue} not written: ${result.why}${Object.hasOwn(verbs, 'export') ? `; agi export ${issue} --as <branch>${selected}` : ''}`
                   : `#${issue} in your repo as ${result.ref}`)
             );
         }
@@ -965,7 +965,8 @@ async function showInstances(root: string) {
       formatNextSteps(
         run,
         run.subject.plugin === 'github' ? i.repo : undefined,
-        formatInstanceFlags(i.checkout, root, basename(i.dir))
+        formatInstanceFlags(i.checkout, root, basename(i.dir)),
+        Object.keys(verbs)
       )
     );
     console.log(`${i.checkout}${existsSync(i.checkout) ? '' : ' (gone)'}  ${i.dir}`);

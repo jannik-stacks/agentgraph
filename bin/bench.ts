@@ -544,8 +544,17 @@ export const writeArmGraph = (c: Case & Commands, arm: string, at: string) => {
   return graph;
 };
 
-const engineArm = async (c: Case & Commands, arm: string, at: string, repo: string, set: string, input: BenchInput) => {
+export const readArmScope = async (repo: string, dir: string, graph: string) => {
   const { readInstanceEnv } = (await import(join(agentgraphDir, 'src/main.ts'))) as typeof MainModule;
+  return readInstanceEnv(undefined, {}, keys, {
+    AGENTGRAPH_REPO: repo,
+    AGENTGRAPH_TRACKER_DIR: dir,
+    AGENTGRAPH_CONFIG: join(agentgraphDir, 'examples/plugins/trackers/agentgraph.config.ts'),
+    AGENTGRAPH_DIR: graph,
+  });
+};
+
+const engineArm = async (c: Case & Commands, arm: string, at: string, repo: string, set: string, input: BenchInput) => {
   const graph = writeArmGraph(c, arm, at);
   const dir = join(at, 'tracker');
   sh('git', ['init', '-q', '--bare', '-b', 'main', join(dir, 'origin.git')]);
@@ -557,13 +566,7 @@ const engineArm = async (c: Case & Commands, arm: string, at: string, repo: stri
     input.attempt
   );
   await writeComment(dir, 'maintainer', issue, '/agent');
-  const scope = await readInstanceEnv(undefined, {}, keys, {
-    AGENTGRAPH_REPO: c.repo,
-    AGENTGRAPH_TRACKER_DIR: dir,
-    AGENTGRAPH_CONFIG:
-      process.env.AGENTGRAPH_CONFIG ?? join(agentgraphDir, 'examples/plugins/trackers/agentgraph.config.ts'),
-    AGENTGRAPH_DIR: graph,
-  });
+  const scope = await readArmScope(c.repo, dir, graph);
   const setup = { ...scope, tracker: await makeTrackerSetup(scope.settings) };
   let answers = 0;
   let status: string | undefined;

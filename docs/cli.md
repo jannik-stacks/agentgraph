@@ -24,7 +24,7 @@ Unknown commands or misplaced flags exit with code 2. Outside a repository, `sho
 | `label <run id> [k=v\|k-]...` | Set or remove labels and print them. |
 | `import <commit>\|<patch> [<issue file>]` | Record a change as an ended run and print its ID. |
 
-Open issues, comment, review and merge on the tracker. A listed plugin can add its own verbs, which `agi --help` then shows. The [folder tracker](plugins.md#the-folder-tracker) adds `open`, `say`, `review`, `merge`, `export` and `close`. <!-- code: bin/cli.ts#readArgs bin/run.ts#runOnInstance src/run/instruction.ts#runInstruction src/plugin.ts#CliVerb -->
+Open issues, comment, review and merge on the tracker. A plugin in the instance's config can add its own verbs, which `agi --help` then shows. A config that fails to load stops every command. The [folder tracker](plugins.md#the-folder-tracker) adds `open`, `say`, `review`, `merge`, `export` and `close`. <!-- code: bin/cli.ts#readArgs bin/instance.ts#readInstanceVerbs bin/run.ts#runOnInstance src/run/instruction.ts#runInstruction src/plugin.ts#CliVerb -->
 
 ## Flags
 

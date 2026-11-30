@@ -3,7 +3,13 @@ import { join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { ConfigProvider, Config, Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
-import { ensureGraph, ensureInstanceGraph, ensureInstance, findInstances } from '../src/instance.ts';
+import {
+  ensureGraph,
+  ensureInstanceGraph,
+  ensureInstance,
+  findInstances,
+  readPickedInstance,
+} from '../src/instance.ts';
 import { readInstanceEnv } from '../src/main.ts';
 import { hostSettings } from '../src/services.ts';
 import { commit } from './kit.ts';
@@ -49,11 +55,13 @@ it('reads every instance field strictly and resolves paths against its folder', 
     image: 'sandbox:custom',
     limits: { parallel: 1 },
   });
-  writeFileSync(file, stringify({ ...record, unknown: true }));
+  writeFileSync(file, stringify({ ...record, tracker: 'ready' }));
+  const rejected = `instance live: ${file}: Expected no excess property at ["tracker"]`;
   const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(findInstances(join(root, 'instances'))).toEqual([]);
-  expect(warn).toHaveBeenCalledWith(expect.stringContaining(`skipping ${file}: `));
+  expect(warn).toHaveBeenCalledWith(`skipping ${rejected}`);
   warn.mockRestore();
+  await expect(readPickedInstance(join(root, 'instances'), 'live', false)).rejects.toThrow(rejected);
   writeFileSync(file, stringify(record));
   await expect(ensureGraph(read!)).resolves.toBe(seed);
 });

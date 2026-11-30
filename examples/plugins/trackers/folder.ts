@@ -672,6 +672,7 @@ const sendPack = async (dir: string, checkout: string, list: string) => {
 export const folder = () =>
   makePlugin({
     name: 'folder',
+    env: ['AGENTGRAPH_TRACKER_DIR'],
     data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     triggers: reviewTriggers,
     watch: watchTrackerEdits,

@@ -81,7 +81,8 @@ const makeInstance = async (name: string) => {
 };
 
 const githubConfig = join(import.meta.dirname, '../agentgraph.config.ts');
-const rootConfig = JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/agentgraph.config.ts'));
+const folderPath = join(import.meta.dirname, '../examples/plugins/trackers/agentgraph.config.ts');
+const rootConfig = JSON.stringify(folderPath);
 const writeConfig = (w: { root: string }, plugins: Record<string, string>) => {
   const dir = join(w.root, '..', 'config');
   mkdirSync(dir, { recursive: true });
@@ -186,12 +187,24 @@ it('constructs a GitHub instance offline without a local origin or shell credent
   expect([checked.status, checked.stdout.trim(), checked.stderr]).toEqual([0, 'ok', '']);
 });
 
+const writeBothTrackers = (w: { root: string }) => {
+  const both = join(w.root, 'both.config.ts');
+  writeFileSync(
+    both,
+    `import config from ${JSON.stringify(githubConfig)};
+import { folder } from ${JSON.stringify(join(import.meta.dirname, '../examples/plugins/trackers/folder.ts'))};
+export default { ...config, plugins: [...config.plugins, folder()] };
+`
+  );
+  return both;
+};
+
 it('refuses the folder verbs on a hosted tracker, where the App posts as an untrusted bot', async () => {
   const w = await makeInstance('hosted');
   const env = join(w.root, 'app.env');
   writeFileSync(
     env,
-    `ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\nAGENTGRAPH_CONFIG=${githubConfig}\n`
+    `ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\nAGENTGRAPH_CONFIG=${writeBothTrackers(w)}\n`
   );
   w.save({ env, provider: 'anthropic' });
   rmSync(w.instance.tracker, { recursive: true });
@@ -231,7 +244,12 @@ it('prints the chosen name for both instances of one checkout', async () => {
   const result = spawnSync(process.execPath, [cli, 'show', '--data', w.root], {
     cwd: w.root,
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, NODE_OPTIONS: '', AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE },
+    env: {
+      PATH: process.env.PATH,
+      NODE_OPTIONS: '',
+      AGENTGRAPH_STATE: process.env.AGENTGRAPH_STATE,
+      AGENTGRAPH_CONFIG: process.env.AGENTGRAPH_CONFIG,
+    },
   });
   expect([result.status, result.stdout]).toEqual([0, expect.stringMatching(/--instance bench[\s\S]*--instance live/)]);
 });
@@ -257,6 +275,42 @@ it('refuses an unknown --instance name unless --repo creates it', async () => {
   expect(existsSync(join(w.root, 'lvie'))).toBe(false);
   expect(show('--repo', w.seed).status).toBe(0);
   expect(readInstance(w.root, 'lvie')?.checkout).toBe(realpathSync(w.seed));
+});
+
+it('shows why it cannot pick a tracker, and picks folder once AGENTGRAPH_TRACKER_DIR is set', async () => {
+  const w = await makeInstance('pick');
+  const both = writeBothTrackers(w);
+  const unset = { AGENTGRAPH_CONFIG: both, AGENTGRAPH_APP_ID: '', AGENTGRAPH_APP_KEY: '' };
+  const shown = w.runWithEnv(unset, 'show');
+  expect([shown.status, shown.stderr.trim()]).toEqual([
+    1,
+    'the plugin list has the trackers github and folder; list one, or set the env of one',
+  ]);
+  const picked = w.runWithEnv({ ...unset, AGENTGRAPH_TRACKER_DIR: w.instance.tracker }, 'show');
+  expect([picked.status, picked.stderr]).toEqual([0, '']);
+});
+
+it('loads plugin verbs from the config the instance uses, stops at --, and fails on a config that does not load', async () => {
+  const w = await makeInstance('verbs');
+  const env = join(w.root, 'verbs.env');
+  writeFileSync(env, `AGENTGRAPH_CONFIG=${folderPath}\n`);
+  w.save({ env });
+  const scoped = w.runWithEnv({ AGENTGRAPH_CONFIG: githubConfig }, 'close', '--help');
+  expect([scoped.status, scoped.stdout]).toEqual([0, expect.stringContaining('closes issue n')]);
+  w.save({});
+  const shell = { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_CONFIG: githubConfig };
+  const after = spawnSync(
+    process.execPath,
+    [cli, 'open', '--instance', 'verbs', '--data', w.root, '--', '--config', folderPath],
+    { cwd: w.root, encoding: 'utf8', env: shell }
+  );
+  expect([after.status, after.stderr]).toEqual([2, expect.stringContaining('Unknown subcommand')]);
+  const broken = join(w.root, 'broken.config.ts');
+  writeFileSync(broken, "throw new Error('this config is broken');\n");
+  writeFileSync(env, `AGENTGRAPH_CONFIG=${broken}\n`);
+  w.save({ env });
+  const failed = w.runWithEnv({ AGENTGRAPH_CONFIG: githubConfig }, 'close', '1');
+  expect([failed.status, failed.stderr]).toEqual([1, expect.stringContaining('this config is broken')]);
 });
 
 it('shares scoped provider and config across check, studio reloads and execution', async () => {
@@ -576,7 +630,7 @@ it('prints the startup banner for an origin-less instance with a committed graph
   const env = join(w.root, 'model.env');
   writeFileSync(
     env,
-    `ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\nAGENTGRAPH_CONFIG=${githubConfig}\n`
+    `ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\nAGENTGRAPH_CONFIG=${writeBothTrackers(w)}\n`
   );
   w.save({ graph: undefined, env, provider: 'anthropic' });
   rmSync(w.instance.tracker, { recursive: true });

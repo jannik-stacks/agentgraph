@@ -5,7 +5,7 @@ import { mkdir, rename, rm } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Effect, Schema } from 'effect';
+import { Effect, Result, Schema } from 'effect';
 import { parse, stringify } from 'yaml';
 import { InstanceFile, type Instance } from './settings.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
@@ -67,7 +67,10 @@ export const readInstance = (root: string, name: string): Instance | undefined =
   const dir = join(resolve(root), name);
   const file = join(dir, 'instance.yaml');
   if (!existsSync(file)) return undefined;
-  const own = Schema.decodeUnknownSync(InstanceFile, { onExcessProperty: 'error' })(parse(readFileSync(file, 'utf8')));
+  const own = Result.getOrThrowWith(
+    Schema.decodeUnknownResult(InstanceFile, { onExcessProperty: 'error' })(parse(readFileSync(file, 'utf8'))),
+    e => new Error(`instance ${name}: ${file}: ${e.message.replace(/\n\s*/g, ' ')}`)
+  );
   return {
     ...own,
     checkout: readRealPath(resolve(dir, own.checkout)),
@@ -86,7 +89,7 @@ export const findInstances = (root: string) =>
     try {
       return readInstance(root, name) ?? [];
     } catch (e) {
-      console.error(`skipping ${file}: ${String(e).split('\n')[0]}`);
+      console.error(`skipping ${(e as Error).message}`);
       return [];
     }
   });

@@ -102,6 +102,7 @@ it('picks the one listed tracker, else the one whose env is set, and says why it
     problem: 'the plugin list has the trackers folder and github; list one, or set the env of one',
   });
   expect(await pick('')).toEqual({ problem: 'the plugin list has no tracker' });
+  expect(await pick('folder(), github()', { AGENTGRAPH_TRACKER_DIR: '/tracker' })).toEqual({ plugin: 'folder' });
 });
 
 it('confines tracker plugins to their folder', async () => {

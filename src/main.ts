@@ -89,7 +89,6 @@ export const readInstanceEnv = async (
     Object.assign(env, {
       AGENTGRAPH_REPO: env.AGENTGRAPH_REPO ?? '',
       ...(env.AGENTGRAPH_TRUST === undefined && instance.owner !== undefined && { AGENTGRAPH_TRUST: instance.owner }),
-      AGENTGRAPH_TRACKER_DIR: env.AGENTGRAPH_TRACKER_DIR || instance.tracker || '',
       ...(instance.data && { AGENTGRAPH_DATA: instance.data }),
       ...(env.AGENTGRAPH_STUDIO_URL &&
         instance.dir && {
@@ -101,6 +100,8 @@ export const readInstanceEnv = async (
     Effect.provideService(ConfigProvider.ConfigProvider, makeEnvProvider({ AGENTGRAPH_REPO: '', ...env })),
     Effect.runPromise
   );
+  if (instance?.tracker && !settings.trackerDir && settings.trackerEnv.includes('AGENTGRAPH_TRACKER_DIR'))
+    env.AGENTGRAPH_TRACKER_DIR = settings.trackerDir = instance.tracker;
   return { env, config: makeEnvProvider(env), settings };
 };
 

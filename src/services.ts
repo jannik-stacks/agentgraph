@@ -2,9 +2,8 @@ import { dirname, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
 import { makeSubjectsLayer, ReadCheckoutToken, ReadSubject, ReadTracker, Subjects } from './subjects.ts';
 import type { Rpc } from 'effect/rpc';
-import type { PluginRequest } from './requests.ts';
 import type { RunCommandCall } from './command.ts';
-import { CheckLogin, RunCommand } from './requests.ts';
+import { CheckLogin, type PluginRequest, RunCommand } from './requests.ts';
 import { makeSandbox } from './mirror.ts';
 import {
   type HarnessSettings,
@@ -117,8 +116,8 @@ export const readAllSettings = Effect.gen(function* () {
   });
   const { env } = registry;
   const pluginEnv = yield* readPluginEnv(Object.values(env).flat());
-  const picked = pickTracker(registry, pluginEnv);
-  return { ...s, tracker: 'plugin' in picked ? picked.plugin : '', pluginEnv };
+  const tracker = pickTracker(registry, pluginEnv).plugin ?? '';
+  return { ...s, tracker, trackerEnv: env[tracker] ?? [], pluginEnv };
 });
 
 export const settings = Effect.flatMap(readAllSettings, s => Effect.map(passed, p => ({ ...s, passed: p })));
@@ -253,7 +252,6 @@ export const makeTrackerSetup = async (
   const read = await Effect.runPromise(send(ReadTracker));
   if (read.mirror && dir && dirname(read.mirror) !== dir)
     throw new Error(`tracker ${picked.plugin} keeps its issues outside ${dir}; it wraps the folder it is given`);
-  const trackers = readTrackerNames(registry);
   return {
     ...read,
     ...(handles(ReadCheckoutToken) && { token: send(ReadCheckoutToken) }),
@@ -261,7 +259,7 @@ export const makeTrackerSetup = async (
       makeLayer(read.links ? s.studio : '', trust, read.local ? as : undefined),
     watches: Object.fromEntries(
       Object.entries(registry.watches)
-        .filter(([plugin]) => plugin === picked.plugin || !trackers.includes(plugin))
+        .filter(([plugin]) => plugin === picked.plugin || !readTrackerNames(registry).includes(plugin))
         .map(([plugin, watch]) => [plugin, (more: Parameters<typeof watch>[0]) => watch({ ...host, ...more })])
     ) as ServedInstance['watches'],
     tracker: picked.plugin,
