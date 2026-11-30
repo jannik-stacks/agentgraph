@@ -50,16 +50,16 @@ export const readCommandLines = (run: RunCommandCall, c: SandboxCommand) =>
         credentials,
         timeoutMs: c.minutes * 60_000,
       };
-      const frames = yield* Effect.acquireRelease(
-        Effect.tryPromise({
-          try: async () => ((await run(payload, controller.signal)) as AsyncIterable<Frame>)[Symbol.asyncIterator](),
-          catch: infra,
-        }),
-        frames =>
-          Effect.promise(async () => {
-            controller.abort();
-            await frames.return?.();
-          })
+      yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()));
+      const frames = yield* Effect.tryPromise({
+        try: async () => ((await run(payload, controller.signal)) as AsyncIterable<Frame>)[Symbol.asyncIterator](),
+        catch: infra,
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          controller.abort();
+          await frames.return?.();
+        })
       );
       let exited = false;
       return Stream.fromAsyncIterable({ [Symbol.asyncIterator]: () => frames }, infra).pipe(

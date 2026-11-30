@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect, Fiber, Layer, Redacted, Stream } from 'effect';
 import { type Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
-import { readCommandLines, type RunCommandCall } from '../src/command.ts';
+import { readCommandLines, readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeDispatch } from '../src/dispatch.ts';
 import { makeSandbox } from '../src/mirror.ts';
 import { definePlugin, makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
@@ -84,6 +84,27 @@ describe('credential.read', () => {
     const second = await Effect.runPromise(Stream.runCollect(readCommandLines(run, secretCommand('b'))));
     await Effect.runPromise(Fiber.interrupt(first));
     expect([...second].slice(0, 2)).toEqual(['b-secret', expect.stringMatching(/^refused: /)]);
+  });
+});
+
+describe('a runner that stalls before its first frame', () => {
+  it('is cancelled by interruption, which aborts the call and drops its credentials', async () => {
+    let called: { signal: AbortSignal; reference: string } | undefined;
+    const stalling: RunCommandCall = (payload, signal) => {
+      called = { signal, reference: Object.values(payload.credentials)[0]! };
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+    };
+    const fiber = Effect.runFork(Stream.runCollect(readCommandLines(stalling, secretCommand('c'))));
+    await waitUntil(() => called !== undefined);
+    const stopped = await Promise.race([
+      Effect.runPromise(Fiber.interrupt(fiber)).then(() => true),
+      new Promise(resolve => setTimeout(() => resolve(false), 2000)),
+    ]);
+    expect(stopped).toBe(true);
+    expect(called!.signal.aborted).toBe(true);
+    await expect(readCredential(called!.reference, { caller: 'r', signal: called!.signal }, 'r')).rejects.toThrow(
+      /no credential/
+    );
   });
 });
 
