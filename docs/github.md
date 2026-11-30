@@ -32,6 +32,10 @@ Setup accepts HTTPS and rejects the public smee.io relay. It subscribes to issue
 
 `POST /github` verifies the HMAC-SHA256 signature against the raw body. A valid delivery receives 202. The listener ignores its own App and repositories outside the loop. It sends 401 for a bad signature and 413 above 1 MiB. `GET /health` returns 200. The server limits connections to 32 and uses a ten-second request timeout. <!-- code: src/plugins/webhook.ts#startGithubWebhook -->
 
+## Run records
+
+The status header at the top of an issue or pull request body holds, in a hidden comment, the records of the runs on it that have not ended. The tracker seals them with an HMAC keyed by the App key. `runs.restore` reads the open issues and pull requests and gives back only records whose seal matches, so an edited body restores nothing. <!-- code: src/plugins/github.ts#makeGithub -->
+
 ## Project boards
 
 Set `AGENTGRAPH_PROJECT_TOKEN` or log in with `gh`. Column reads require `read:project` scope. Field writes require `project`. Use `gh auth refresh -s read:project` or `gh auth refresh -s project` to grant it. <!-- code: src/plugins/github.ts#readProjectToken src/plugins/github.ts#makeGithub -->

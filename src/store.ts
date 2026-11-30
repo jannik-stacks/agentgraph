@@ -196,7 +196,14 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
     io(path, async () => parseJsonlRows(path, await readRecord(path), schema));
   const readRun = (id: string) => {
     const path = getRecordPath(dir, id, 'run');
-    return io(path, () => readFile(path, 'utf8').then(text => parseJson(RunRecord, text, path), readOrUndefined));
+    return io(path, () => readFile(path, 'utf8').catch(readOrUndefined)).pipe(
+      Effect.flatMap(text =>
+        Effect.try({
+          try: () => (text === undefined ? text : parseJson(RunRecord, text, path)),
+          catch: e => e as Error,
+        }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped run ${e.message}`), undefined)))
+      )
+    );
   };
   const listRecords = (filter: Parameters<InstanceHost['store']['list']>[0] = {}) =>
     io(dir, async () => readDirOrEmpty(dir)).pipe(

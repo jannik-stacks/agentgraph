@@ -530,12 +530,23 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
         await mkdir(dirname(into), { recursive: true });
         await rename(from, into);
       }),
-    setHeader: ({ header }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) =>
+    setHeader: ({ header, runs = [] }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) =>
       locked(async () => {
         const t = await must(Number(subject.id));
         const body = makeBodyWithStatus(t.body, header);
         if (body !== t.body) writeIssue(dir, { ...t, body });
+        writeFileAtomic(getIssuePath(dir, t.number, 'runs.json'), runs);
       }),
+    restore: locked(async () => {
+      const open = (await readIssues(dir)).filter(t => t.state === 'open');
+      const read = async (n: number) =>
+        parseJson(
+          Schema.Array(JsonValue),
+          (await readIssueFile(dir, n, 'runs.json')) ?? '[]',
+          getIssuePath(dir, n, 'runs.json')
+        );
+      return (await Promise.all(open.map(t => read(t.number)))).flat();
+    }),
     readData: ({ subject }: SubjectBinding) =>
       locked(async () => {
         const n = Number(subject.id);
@@ -679,6 +690,7 @@ export const folder = () =>
       findWrite: (payload, host) => makeFolder(host.tracker).findWrite(payload, host),
       setStatus: (payload, host) => makeFolder(host.tracker).setStatus(payload, host),
       setHeader: (payload, host) => makeFolder(host.tracker).setHeader(payload, host),
+      restore: (_, { tracker }) => makeFolder(tracker).restore,
       reviewPull: (payload, host) => makeFolder(host.tracker).reviewPull(payload, host),
       mergePull: (payload, host) => makeFolder(host.tracker).mergePull(payload, host),
       exportPull: (payload, host) => makeFolder(host.tracker).exportPull(payload, host),

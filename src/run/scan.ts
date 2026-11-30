@@ -1,6 +1,6 @@
-import { Cache, Duration, Effect, Option, Schema, Semaphore } from 'effect';
+import { Cache, Duration, Effect, Option, Result, Schema, Semaphore } from 'effect';
 import { readInbox, writeInboxAcks } from './inbox.ts';
-import { findSubjects, Subjects } from '../subjects.ts';
+import { findSubjects, RestoreRuns, Subjects } from '../subjects.ts';
 import { Applied, type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
@@ -11,7 +11,7 @@ import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { findRunPull } from './pull/branch.ts';
 import { isInScope, findTriggerColumns, findSettledRuns, makeColumnTrust, pickNewest } from './events.ts';
-import type { Run, StoreError, TrackerError } from '../types.ts';
+import { type Run, RunRecord, type StoreError, type TrackerError } from '../types.ts';
 
 import { issueDebounceMs, syncIssue, type DriveFork } from './sync.ts';
 
@@ -81,6 +81,17 @@ const readIssueScan = (
     return { all, listed, latest, fetched, look, deferred, read };
   });
 
+const restoreRuns = Effect.gen(function* () {
+  const subjects = yield* Subjects;
+  if (!subjects.handles(RestoreRuns)) return;
+  const store = yield* Store;
+  for (const given of yield* subjects.send(RestoreRuns, undefined)) {
+    const decoded = Schema.decodeUnknownResult(RunRecord)(given);
+    if (Result.isFailure(decoded)) yield* Effect.logWarning(`1 skipped restored run: ${decoded.failure.message}`);
+    else if (!(yield* store.getRecord(decoded.success.id))) yield* store.put(decoded.success);
+  }
+}).pipe(Effect.catchTag('TrackerError', e => Effect.logWarning('restore runs', e)));
+
 export const scanIssuesAndRunningRuns = (
   graph: Graph,
   meta?: Run['meta'],
@@ -88,6 +99,7 @@ export const scanIssuesAndRunningRuns = (
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
+    yield* restoreRuns;
     const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, 0, fork);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks);
     const from = pickNewest(...all.map(r => r.started));

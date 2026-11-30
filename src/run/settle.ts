@@ -109,9 +109,12 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
           router
         );
         const on = pull?.number ?? n;
+        const open = runs
+          .filter(r => !isRunDone(r))
+          .map(({ sessions: _sessions, judges: _judges, ...r }) => ({ ...r, sessions: {} }));
         yield* Effect.forEach(on === n ? [on] : [on, n], k =>
           subjects
-            .send(SetHeader, { header: k === on ? header : '' }, makeSubject(run.subject, k))
+            .send(SetHeader, k === on ? { header, runs: open } : { header: '' }, makeSubject(run.subject, k))
             .pipe(Effect.catchTag('TrackerError', e => Effect.logWarning(`status header of #${k}`, e)))
         );
       }

@@ -1641,6 +1641,33 @@ describe('githubTracker', () => {
     expect(read.body).toBe('Human text, edited.');
   });
 
+  it('seals the open runs into the status block and gives back only the runs it sealed', async () => {
+    let body = 'Human text.';
+    const runs = [{ id: 'r1', step: 'implement', note: 'a -- b' }];
+    const f = fake({
+      'GET /repos/o/r/issues/7': () => ({ body: issue(7, { body }) }),
+      'GET /repos/o/r/issues/7/comments': [],
+      'GET /repos/o/r/issues/7/events': [],
+      'PATCH /repos/o/r/issues/7': (next: Body) => {
+        body = next.body ?? '';
+        return { body: {} };
+      },
+      'GET /repos/o/r/issues?state=open&per_page=100': () => ({
+        body: [issue(7, { body }), issue(8, { body: body.replace('r1', 'r2') }), issue(9)],
+      }),
+    });
+    await run(f, runSubjectRequest(SetHeader, 7, { header: '※ waiting', runs }));
+    const github = makeGithub(app, { fetch: f.fetch });
+    const restored = await Effect.runPromise(github.reads.restore);
+    const shown = await Effect.runPromise(github.reads.issue(7));
+    expect([
+      restored,
+      body.includes('a -- b'),
+      body.startsWith('<!-- agentgraph status -->\n※ waiting\n'),
+      shown.body,
+    ]).toEqual([runs, false, true, 'Human text.']);
+  });
+
   it('warns once and leaves a body alone when the App may not edit it', async () => {
     const f = fake({
       'GET /repos/o/r/issues/7': { number: 7, body: 'x' },
