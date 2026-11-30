@@ -231,8 +231,16 @@ describe('github watch', () => {
   const env = { AGENTGRAPH_APP_ID: '1', AGENTGRAPH_APP_KEY: 'key', AGENTGRAPH_APP_WEBHOOK_SECRET: secret };
 
   it('polls without a listener when listen is unset', async () => {
-    const stop = await github().watch!(watchContext({}));
-    await stop();
+    let reads = 0;
+    const held = Promise.withResolvers<WatchInstance[]>();
+    const stop = await github().watch!({ ...watchContext({}), readInstances: () => (reads++, held.promise) });
+    let stopped = false;
+    const stopping = stop().then(() => (stopped = true));
+    await new Promise(resolve => setImmediate(resolve));
+    expect([reads, stopped]).toEqual([1, false]);
+    held.resolve([]);
+    await stopping;
+    expect(reads).toBe(1);
   });
 
   it('fails to start a listener without the webhook secret', async () => {
