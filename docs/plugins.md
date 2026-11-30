@@ -62,7 +62,7 @@ import manifest from './dashboard/dashboard.json' with { type: 'json' };
 
 const dashboard = makeRemotePlugin({ manifest, spawn: new URL('./dashboard/dashboard.ts', import.meta.url) });
 
-export default { ...config, plugins: [...config.plugins, dashboard] };
+export default { ...config, plugins: [...config.plugins, dashboard], bench: { sets: [] } };
 ```
 
 The config gives the engine the manifest for graph validation. On the first service call it opens the URL or starts a child process, then compares `GET /manifest` with the configured JSON. A mismatch fails the call. A spawned service runs as the host user in `<data>/plugins/<name>`. A URL service can run in a separate container. <!-- code: src/remote-plugin.ts#makeService src/remote-plugin.ts#openService src/remote-plugin.ts#startService examples/deploy/plugin/compose.yaml -->
@@ -190,9 +190,11 @@ export type PageHost = {
 | View | Fields Studio renders |
 | --- | --- |
 | `text` | `text` and optional `tone` (`muted` or `warn`). |
-| `days` | `title`, `note`, `total` and rows with `day`, `series` and `value`. Select `counter`, `bar`, `line` or `table`. Optional fields set USD units, series tones and a skipped count with a reason. |
+| `days` | `title`, `note`, `total` and rows with `day`, `series` and `value`. Select `counter`, `bar`, `line` or `table`. Each counter bar segment shows its series name and total on hover. Optional fields set USD units, series tones and a skipped count with a reason. |
 | `action` | A button with `text`. It submits `input` to the Studio `say` or `label` action with the current user's permissions. |
 
-A plugin declares `page: { title, schema, read }`. The service encodes the reply with the page schema. Studio checks it against `PageData` and renders it at `/<instance>/plugins/<name>`. Page reads can request runs, checks, traces and events from that instance. <!-- code: src/page.ts#PageData src/page.ts#PageHost src/plugin-service.ts#readPage studio/plugins.ts#makePageHost studio/plugins.ts#readDataPages studio/src/DataPage.tsx#DataPage src/engine.ts#makeActionWebHandler -->
+A plugin declares `page: { title, schema, read }`. The service encodes the reply with the page schema. Studio checks it against `PageData` and renders it at `/<instance>/plugins/<name>`. The header shows the snapshot time (`at` or the current time) and “Days use UTC.” Page reads can request runs, checks, traces and events from that instance. Without a run data folder, Studio lists the page and shows “No instance with run data is served.” <!-- code: src/page.ts#PageData src/page.ts#PageHost src/plugin-service.ts#readPage studio/plugins.ts#makePageHost studio/plugins.ts#readDataPages studio/src/DataPage.tsx#DataPage src/engine.ts#makeActionWebHandler -->
 
-`GET /api/plugins/<name>/data` accepts an instance query and serves up to 16 MiB. The page refreshes on changes in the instance data folder. A failed refresh keeps the last snapshot and shows the error. The [dashboard settings](../examples/dashboard/README.md) choose the widgets. [Results](checks.md) and [Bench](bench.md) have their own Studio readers and views. <!-- code: studio/plugins.ts#makeStudioPagesPlugin studio/src/state.ts#makeLiveJsonAtom studio/plugins.ts#readResultsPage studio/plugins.ts#readBenchPages examples/plugins/dashboard/dashboard.ts -->
+`GET /api/plugins/<name>/data` accepts an instance query and serves up to 16 MiB. A failed refresh keeps the last snapshot and shows the error. The default watch covers run data in the instance folder. In the manifest, `page: { watch: ['notes'] }` adds `<data>/plugins/<name>/notes` to this page's watch. Each entry must be a plain relative path inside the plugin's own files folder. An invalid path or a symlink prevents Studio from starting. <!-- code: studio/plugins.ts#makeStudioPagesPlugin studio/plugins.ts#readPageFolders studio/served.ts#startWatch src/read.ts#findPathUnder studio/src/state.ts#makeLiveJsonAtom -->
+
+The dashboard plugin defaults an omitted `widgets` list to `[]`. It checks the filters when it reads the page. An `issues` widget with `workflow` or `step` displays a page warning naming the widget and the field. See the [dashboard settings](../examples/dashboard/README.md). [Results](checks.md) and [Bench](bench.md) have their own Studio readers and views. <!-- code: examples/plugins/dashboard/data.ts#DashboardSettings examples/plugins/dashboard/read.ts#readDashboard studio/plugins.ts#readResultsPage studio/plugins.ts#readBenchPages -->

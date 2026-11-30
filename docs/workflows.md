@@ -28,7 +28,7 @@ The starter workflow accepts a label or a comment. The implementor has three att
 | `dispatch` | `defaults` | A step proposes a child run. |
 | `feedback`, `conflict` | `defaults` | The engine starts a retro or a conflict workflow. |
 
-An unclaimed key fails graph load. For a known key, the error names the shipped plugins that provide it. The first matching workflow in file order takes the event. The shipped `pull_request` key and `branches` field have no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/plugins/defaults.ts#defaults src/plugins/comments.ts#comments src/verbs.ts#findTriggerCalls src/run/sync.ts#startTriggeredRuns -->
+An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key and `branches` field have no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/shipped.json src/plugins/defaults.ts#defaults src/plugins/comments.ts#comments src/verbs.ts#findTriggerCalls src/run/sync.ts#startTriggeredRuns -->
 
 A watch delivers a trigger event with `kind: "trigger"`, an issue number and `trigger: { workflow, key }`. The engine checks that the sender owns the key. Only the selected tracker may send other event kinds. An ownership error refuses the whole batch. For accepted events the engine sets `plugin` to the sender and marks trigger events trusted. To start a run, the named workflow must list the key. <!-- code: src/run/watch.ts#makeWatchHost src/run/watch.ts#whyRefused src/verbs.ts#findTriggerCalls -->
 

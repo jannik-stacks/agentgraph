@@ -45,7 +45,7 @@ In the clone, `makeEngineHost(configs, true)` accepts submissions for named stor
 AGENTGRAPH_CONFIG=examples/plugins/agentgraph.config.ts agi studio
 ```
 
-Studio serves Bench at `/<instance>/plugins/bench` when this variable is set. Supply absolute set paths separated by the platform path delimiter. An empty value reads only the served instance. The page reads the run stores and watches them for changes. <!-- code: studio/plugins.ts#readBenchPages bench/runs.ts#makeSetHost bench/runs.ts#readBenchData -->
+Studio serves Bench at `/<instance>/plugins/bench` when the graph loads and its config has a `bench` entry. The example uses `bench: { sets: [] }` to show only the instance's runs. To include another set, list its absolute folder path in `sets`. The page reads and watches the instance store and each set's `data/` folder. <!-- code: examples/plugins/agentgraph.config.ts studio/plugins.ts#readBenchPages bench/runs.ts#makeSetHost bench/runs.ts#readBenchData -->
 
 Each point averages repeats within a case, then averages cases. Filters and grouping use labels. Case sets and cases scored only by judges stay separate. Weights control hidden tests, blind votes, suite and typecheck results, and penalties for severe findings and maintainer help. No change scores zero. Infrastructure failures have a separate count and an option to score them as zero. Arm cost excludes scoring. The staircase connects the best quality at each increasing cost. <!-- code: bench/score.ts#quality bench/score.ts#summarise studio/src/bench/BenchPage.tsx#BenchPage -->
 
