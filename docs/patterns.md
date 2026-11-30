@@ -1,43 +1,26 @@
-# Engine and code
+# Development tools
 
-The engine lives in `src/`. Repository development rules are in [STYLE.md](../STYLE.md).
+```sh
+npm run check:docs
+node bin/refs.mjs --coverage
+node bin/refs.mjs --diff main
+```
 
-## Where everything lives
-
-The host drives runs and tracker writes; runners execute commands. The store saves state and traces. The studio reads graphs and runs. <!-- code: src/main.ts#start -->
-
-| Service | Responsibility |
-| --- | --- |
-| Tracker | Read issues; apply proposals on GitHub or in folders |
-| Store | Save runs, results and traces |
-| Sandbox | Manage mirrors and checkouts; execute through runners |
-| Session | Talk to harnesses |
-
-Each service has a test stand-in. Sandbox tests use `hostSandbox`; session tests use `replaySession`. <!-- code: src/tracker.ts#Tracker src/store.ts#Store src/sandbox.ts#Sandbox src/mirror.ts#makeSandbox src/sandbox.ts#Runner src/session.ts#Session tests/doubles/sandbox.ts#hostSandbox tests/doubles/session.ts#replaySession -->
-
-## Engine code and model judgment
-
-The engine validates graphs, proposals and results, runs checks and controls transitions. Agents edit files, request actions and supply judged results. Invalid replies fail the try. `transition` computes the next run without I/O; `runSteps` performs the surrounding work. <!-- code: src/workflow.ts#transition src/run/settle.ts#writeProposals src/run/sync.ts#syncIssue src/run/steps.ts#runSteps -->
-
-[Graph validation](reference.md) rejects unknown keys and invalid references before runs. <!-- code: src/folder.ts#loadGraph -->
+A hidden code reference ties a claim to a source declaration. The docs check validates references and command names. Coverage checks user-facing names. The diff lists pages to review when their code changes. The docs tests check links, headings, code blocks, the plugin example and the run fields. <!-- code: bin/refs.mjs bin/commands.mjs tests/docs.test.ts -->
 
 ## Names
 
-Exported functions must start with a verb from the [STYLE naming rules](../STYLE.md#naming). <!-- code: bin/style.mjs#verbs -->
-
-## Before you commit
-
-Pass `npm run check:static` before commits and `npm run check` before merge. Install hooks with `npm run hooks`. Run example checks with `sh bin/precommit.sh`.
-
-`node bin/refs.mjs` checks code anchors. Its `--coverage` flag checks documented names; `--diff main` lists changed pairs of docs and code. `node bin/commands.mjs` checks documented commands.
-
-Studio status pills render `<!-- unfinished -->` and `<!-- untested -->`. Browser tests visibly skip with reasons when Chrome or Chromium is unavailable. <!-- code: studio/src/Markdown.tsx#remarkStatus studio/src/Markdown.tsx#rehypeStatus tests/studio-controls.e2e.test.ts#startBrowser -->
-
-`bin/lsp.ts` finds TypeScript references and renames symbols. Positions use `file:line:col`, counted from 1. `symbol` prints where a name is declared; `rename-symbol` renames it when exactly one declaration matches.
+Use the verbs and naming rules in [STYLE.md](../STYLE.md#naming). Find references and preview a rename with the TypeScript language service. Positions count lines and columns from one. <!-- code: bin/style.mjs#verbs bin/lsp.ts -->
 
 ```sh
 node bin/lsp.ts refs <file>:<line>:<col>
-node bin/lsp.ts rename <file>:<line>:<col> <newName> [--dry]
 node bin/lsp.ts symbol <name>
-node bin/lsp.ts rename-symbol <name> <newName> [--dry]
+node bin/lsp.ts rename <file>:<line>:<col> <newName> --dry
+node bin/lsp.ts rename-symbol <name> <newName> --dry
 ```
+
+## Checks
+
+Install the commit hooks with `npm run hooks`. Run `npm run check:static` before a commit and `npm run check` once per branch before merge. The static check runs the example checks through `sh bin/precommit.sh`. <!-- code: package.json bin/precommit.sh bin/check.sh -->
+
+In tests, `hostSandbox` supplies a checkout and `replaySession` supplies recorded harness events. Browser tests report a skip with a reason when Chrome or Chromium is unavailable. Studio renders the Markdown markers `<!-- unfinished -->` and `<!-- untested -->` as status pills. <!-- code: src/sandbox.ts#Sandbox src/session.ts#Session tests/doubles/sandbox.ts#hostSandbox tests/doubles/session.ts#replaySession tests/studio-controls.e2e.test.ts#startBrowser studio/src/Markdown.tsx#remarkStatus studio/src/Markdown.tsx#rehypeStatus -->

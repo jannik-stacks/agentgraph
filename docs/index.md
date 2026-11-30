@@ -1,39 +1,66 @@
-# What agentgraph is
+# Engine
 
-agentgraph runs workflows on repository issues. Graphs define steps; see [Workflows](workflows.md), [Proposals](proposals.md) and [Sandbox](sandbox.md) for execution details. <!-- code: src/folder.ts#Graph src/workflow.ts#compileWorkflow -->
+```ts
+export default {
+  harnesses: [opencode(), claude(), pi(), makeCodexHarness()],
+  providers: makeProviders(),
+  plugins: [
+    github(), folder(), local(), box(), none(), token(), password(),
+    comments(), defaults(), eyes(), board(), limits(), schedule(),
+  ],
+} satisfies HarnessSettings;
+```
 
-## Read in this order
+The host imports these factories in `agentgraph.config.ts`. A plugin is a named entry that supplies one or more members in the table below. The engine builds a registry from this list and calls hooks in list order. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
 
-1. [Install and first run](local.md)
-2. [The graph folder](reference.md): settings, agents, skills, checks and workflows
-3. [Checks and results](checks.md)
-4. [Workflows](workflows.md): triggers, steps and retries
-5. [Running on GitHub](github.md)
-6. [Hosting](hosting.md)
-7. [Extending agentgraph](extending.md)
+## Run
 
-Reference: [CLI](cli.md), [Proposals](proposals.md), [Sandbox and models](sandbox.md), [Runs and data](runs.md), [Plugins](plugins.md).
+| Part | Input | Work |
+| --- | --- | --- |
+| Graph loader | Graph files and plugin registry | Check keys and references. Compile each workflow into ordered steps and transitions. |
+| Scheduler | Tracker scan, inbox events and stored runs | Find work by issue. Start or wake a run. Keep one drive per run in the loop and limit concurrent checkouts and sessions. |
+| Run state machine | Workflow, current run and step outcome | Choose the next step and status. Set `running`, `waiting`, `done` or `stopped`. |
+| Run driver | Current step | Open the checkout, run the agent or command, evaluate checks and apply allowed proposals. Save the transition. |
+| Store | Run updates, checks and trace lines | Replace `run.json` and append to `checks.jsonl` and `trace.jsonl`. Read the saved state on the next drive. |
 
-Contributors: [Engine and code](patterns.md). Workflow comparisons: [Bench](bench.md).
+<!-- code: src/workflow.ts#compileWorkflow src/main.ts#start src/run/scan.ts#scanInbox src/run/pool.ts#syncTracker src/workflow.ts#transition src/run/steps.ts#runSteps src/run/execute.ts#waitForSlot src/run/settle.ts#writeProposals src/store.ts#fileStore -->
+
+## Plugin members
+
+| Member | Where the member runs | Examples |
+| --- | --- | --- |
+| `tracker` | Runs in engine | `github`, `folder` read issues and apply writes. |
+| `runner` | Runs in engine | `local`, `box` create the sandbox where commands execute. |
+| `auth` | Runs in engine code (Studio server process) | `token`, `password`, `none` decide who can use Studio. |
+| `syntax` | Runs in engine | `comments` parses and formats commands. |
+| `triggers` | Runs in engine | `match` returns a call, `move` selects a review response, `columns` requests tracker data. |
+| `watch` on a local entry | Runs in engine | The selected tracker watches for changes. |
+| `watch` on a served entry | Runs in plugin service | `schedule` sends events for a workflow and issue. |
+| `tools` | Runs in plugin service | An agent calls the tools its role selects. |
+| `on` hooks | Runs in plugin service | `eyes` reacts to deliveries, `board` updates fields, `limits` checks spend and time. |
+| `page.read` | Runs in plugin service | The example config adds `dashboard`. Studio renders its reply. |
+
+A served entry gives the host a JSON manifest and a module to spawn or a URL to call. Graph validation reads the manifest without importing the service module. The host still imports the config and its in-process plugins. Bench and Results use readers and views in Studio. <!-- code: src/plugins/index.ts src/plugin.ts#makeRemotePlugin src/remote-plugin.ts#makeService src/plugin-service.ts#describePlugin src/services.ts#pickTracker studio/auth.ts#readStudioAuth examples/plugins/agentgraph.config.ts studio/plugins.ts#readStudioPages -->
 
 ## Terms
 
 | Term | Meaning |
 | --- | --- |
-| **graph** | Settings, agents, skills, checks, workflows, scripts and plugins |
-| **agent** | A role file defining a harness, model, tools, allowed proposals and prompt |
-| **skill** | Instructions given to an agent |
-| **harness** | The program that runs agent sessions |
-| **session** | One harness conversation and its history |
-| **workflow** | Steps and triggers for work on an issue |
-| **step** | An agent, a script or a wait for a person |
-| **check** | A script or judge that records a result; its mode controls failure handling |
-| **result** | A check's JSON output, shaped by `returns` |
-| **try** | One step attempt |
-| **proposal** | Write or action requested from the engine |
-| **run** | One workflow execution |
-| **sync** | One read of the tracker up to now: start, wake and drive runs, write status back |
-| **retro** | Workflow started by `feedback` |
-| **trace** | Run event log |
+| Graph | Settings, agents, skills, checks, workflows and scripts read together. |
+| Workflow, run | A workflow defines steps and event rules. A run executes one workflow on an issue. |
+| Step, try | A step names an agent, a command or a human wait. A try is one attempt at the step. |
+| Agent, skill | An agent file selects model settings, tools, allowed proposals and instructions. A skill supplies instructions an agent can use. |
+| Harness, session | A harness runs the model program. A session holds one conversation and its history. |
+| Proposal | An action an agent asks the engine to take. |
+| Check, result | A script or judge produces a result. Its pass rule and mode control what happens next. |
+| Sync, trace | A sync reads changes and drives runs. A trace records what happened in one run. |
+| Retro | A workflow that runs in response to `feedback`. |
 
-<!-- code: src/types.ts#Agent src/folder.ts#SkillFile src/types.ts#Check src/types.ts#Run src/proposal.ts#AgentProposal src/run/events.ts#isRetro src/types.ts#Trace -->
+<!-- code: src/folder.ts#Graph src/folder.ts#SkillFile src/workflow.ts#Step src/types.ts#Agent src/session.ts#Session src/proposal.ts#AgentProposal src/types.ts#Check src/types.ts#Run src/types.ts#Trace src/run/events.ts#isRetro -->
+
+## Documentation
+
+- Define a graph with the [file reference](reference.md), [workflow rules](workflows.md), [checks](checks.md) and [proposals](proposals.md).
+- Review the [plugin interfaces](plugins.md), [sandbox and harnesses](sandbox.md), [stored runs](runs.md) and [Bench](bench.md).
+- Run an instance with the [local guide](local.md), [CLI](cli.md), [GitHub tracker](github.md) or [hosting guide](hosting.md).
+- Work on the repository with the [development tools](patterns.md).

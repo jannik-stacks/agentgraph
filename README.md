@@ -29,17 +29,17 @@ See [Local](docs/local.md) for source installation and `agi studio` requirements
 
 ## Docs
 
-[Start here](docs/index.md) for installation, graph files, checks, workflows and hosting.
+Start with the [engine overview](docs/index.md) for the run state machine, plugin members and where each one runs.
 
 ## Examples
 
 [Starter](examples/starter), [sandbox](examples/sandbox), [agentgraph](examples/agentgraph), [Bench graph](examples/bench) and [dashboard](examples/dashboard).
 
-Tune is an experimental clone-only tool for proposing graph changes through Bench, with little test coverage and unstable commands and files. Submit a candidate with `node bin/tune.ts propose <tune dir> --from <graph dir> --why <text>`.
+[Tune](docs/bench.md#tune) tests candidate graphs through Bench.
 
 ## Development
 
-`npm run check` runs everything CI runs. See [Engine and code](docs/patterns.md) and [STYLE.md](STYLE.md).
+`npm run check` runs everything CI runs. See [Development tools](docs/patterns.md) and [STYLE.md](STYLE.md).
 
 ## License
 

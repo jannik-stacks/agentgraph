@@ -1,54 +1,28 @@
 # Bench
 
-Bench replays merged pull requests from their parent commits and issues, using hidden tests and blind judges to compare workflows. The runner and scorer are part of the engine clone (`bin/bench.ts`, `bench/`); the studio page lives in `studio/src/bench`.
-
-## Run a set
-
-A case is an issue and merged pull request to replay; an arm is a workflow to compare, and a point selects a harness and model. A set folder contains `set.json`, `cases/` and the resulting runs.
-
 ```sh
-node bench/start-runs.ts <set> --points opencode:luna --repeats 3 --arms v2,floor --keys <keys file>
-node bench/start-runs.ts <set> --points opencode:luna --repeats 3 --dry
+node bench/start-runs.ts <set> --points opencode:luna --arms v2,floor --repeats 3 --dry
+node bench/start-runs.ts <set> --points opencode:luna --arms v2,floor --repeats 3 --keys <keys-file>
 ```
 
-The driver runs each case, arm, point and repeat, then scores it. `--cases` narrows the cases, `--graph` selects a graph and `--label k=v` distinguishes comparisons. It checks model readiness and prices before starting.
+A case pairs an issue with its merged change. An arm selects the workflow to test. A point selects its harness and model. The first command prints how many runs remain. The second checks model readiness and runs each combination listed for the set. Use `--cases` to select cases, `--repos` to locate their clones and `--graph` to select a graph. <!-- code: bench/start-runs.ts bin/bench.ts#whyPointUnready -->
 
-Each attempt has its own graph and tracker under `attempts/<n>/`; runs share `<set>/data/`. Sessions cannot read another attempt's tracker or the references. Graph changes and labels create separate slots; engine and harness upgrades require a label to rerun existing slots. The driver reports version differences without rerunning them.
+## Cases and arms
 
-The `human` and `base` references are imported runs of the merged change and no change. Scorers append `bench/*` check results without tracker writes. Run labels describe the case, arm, model, repeat and attempt; version labels come from the run record. <!-- code: bin/bench.ts#whyPointUnready bench/runs.ts#isBenchRunDone --> <!-- code: bench/start-runs.ts#formatStaleSlots --> <!-- code: bench/runs.ts#getBenchSlot bench/runs.ts#makeBenchAttempt bench/runs.ts#readBenchSlots bin/bench.ts#runArm bin/bench.ts#writeAttemptImport bench/runs.ts#makeEngineHost -->
+| Set file | Contents |
+| --- | --- |
+| `set.json` | List of cases with `id` and `repo`. A case with `split: gate` also needs `use` to enter the queue. |
+| `cases/<id>/case.json` | Repository, `base` and `merged` commits, case labels and optional `image`. Case commands override the repository recipe for `setup`, `test`, `suite`, `typecheck` and `build`. |
+| `cases/<id>/issue.md`, `merged.diff` | Issue text for the agent and reference patch for the scorer. An optional `hidden.relaxed.diff` adjusts the hidden tests. |
+| `attempts/<n>/`, `data/` | Private tracker for each attempt and one shared run store for the set. Agent attempts also have their own graph. |
 
-## Cases
+The `human` arm imports the merged change and `base` imports the starting tree. Both provide reference scores. The `v2` arm uses the selected graph or a matching example, with [the Bench graph](../examples/bench/settings.yaml) as fallback. The `floor` arm uses one agent session without checks or review. Both agent arms start at base. A scripted maintainer answers one question. A second question ends the attempt. <!-- code: bin/bench.ts#engineArm bin/bench.ts#writeAttemptImport bin/bench.ts#writeArmGraph bench/runs.ts#getBenchSlot -->
 
-Each case folder holds `case.json`, `issue.md` and `merged.diff`; optional `hidden.relaxed.diff` loosens tests that require more than the issue asks.
+The scorer requires the reference patch to apply. Hidden tests must fail on base and pass on the human change. It checks setup, suite and typecheck where configured. A case with `hasTests: false` records a reason for skipping hidden tests and can still receive a judge score. A control case can alter an added comparison (`bug`) or add trivial tests (`padded`). <!-- code: bin/bench.ts#readBenchCase bin/bench.ts#invalid bin/bench.ts#score -->
 
-| Field                                          | Meaning                                                      |
-| ---------------------------------------------- | ------------------------------------------------------------ |
-| `repo`, `base`, `merged`                       | Repository and commits to replay                             |
-| `test`, `suite`, `typecheck`, `setup`, `build` | Commands; `suite` defaults to `test`                         |
-| `image`                                        | Local image for the arms and scoring                         |
-| `hasTests: false`                              | Judge and metric scoring; hidden tests visibly skipped       |
-| `size`, `kind`, `area`, `labels`               | Case labels                                                  |
-| `control`                                      | `bug` flips an added comparison; `padded` adds trivial tests |
-
-Case commands override repository recipes. Hidden tests must fail on base and pass on the merged change; the merged change must also apply and pass setup, suite and typecheck. Invalid cases and skipped tests record reasons.
-
-Image selection uses case `image`, graph `image`, then the operator fallback and stock sandbox. Bench pins the Docker ID for resumes; a labelled comparison selects its own ID. Scoped cleanup preserves live environments and pins; low disk warns, or holds work with `AGENTGRAPH_DISK_LOW=block`. <!-- code: bin/bench.ts#readCaseImage src/plugins/runners/docker.ts#readImage --> <!-- code: src/plugins/runners/disk.ts#removeStaleCaches src/plugins/runners/disk.ts#ensureFreeDisk -->
-
-## Arms
-
-These are benchmark choices, rather than required engine workflows:
-
-| Arm     | What runs                                             |
-| ------- | ----------------------------------------------------- |
-| `human` | The merged change                                     |
-| `v2`    | The repository's example graph, else `examples/bench` |
-| `floor` | `bench/floor`: one session without checks or review   |
-
-Agent arms start from base with the fix hidden. A scripted maintainer answers one question; a second ends the arm. Infrastructure failures stay out of score rates, and an arm that changes nothing scores zero.
+The case image takes precedence over the graph image, then the host fallback. Bench saves the Docker image ID per case and comparison label so a resumed attempt uses the same image. [Disk limits](sandbox.md#disk). <!-- code: bin/bench.ts#readCaseImage src/plugins/runners/docker.ts#readImage -->
 
 ## Commands
-
-Run individual stages from the clone:
 
 ```sh
 node bin/bench.ts import human <case> <set> --repo <clone>
@@ -57,32 +31,26 @@ node bin/bench.ts score v2 <case> <set> --repo <clone> --point opencode:luna --r
 node bin/bench.ts judge v2 <case> <set> --point opencode:luna --repeat 1
 ```
 
-`import` saves a reference, `run` starts an attempt, `score` gates references and measures the change, and `judge` compares it blindly with the human change. `--judges opus:1,sonnet:2` chooses the panel; `none` skips judges. Finished judge calls survive a resume.
+Run these stages separately from the clone. Scorers append `bench/*` check results. Judges compare the two changes without their authors' names. `--judges opus:1,sonnet:2` selects the panel, and `none` skips it. Paid steps respect `--max-codex` and `--max-claude-calls`. <!-- code: bin/bench.ts#runArm bin/bench.ts#score bin/bench.ts#judge -->
 
-Keys come from `--keys`; paid steps stop at `--max-codex` or `--max-claude-calls`. <!-- code: bin/bench.ts#score bin/bench.ts#judge -->
+Bench stores the case, arm, repeat and optional point, graph, labels and attempt in `run.meta.bench`. A slot groups the same case, arm, repeat, point, graph and comparison labels. Restart the driver to finish missing stages. It skips finished slots and reports version differences. Use `--label key=value` to run another comparison after a version change. One driver holds the set lock at a time. <!-- code: bench/runs.ts#BenchRun bench/runs.ts#makeEngineHost bench/runs.ts#isBenchRunDone bench/start-runs.ts#formatStaleSlots -->
+
+In the clone, `makeEngineHost(configs, true)` accepts submissions for named stores. It validates labels and either starts a workflow on an issue or imports a change with `bench` as its origin plugin. Studio uses a read-only Bench host to get runs, labels and latest checks from the configured stores. <!-- code: bench/runs.ts#makeEngineHost bench/runs.ts#Submission bench/runs.ts#makeSetHost bin/bench.ts#submitBenchRun -->
+
+`sh bin/overnight.sh <queue>` retries a queue of commands and records completed lines. `node bench/flatten.ts <set> --dry` previews conversion to the shared store and numbered attempts. Omit `--dry` to apply the conversion. <!-- code: bin/overnight.sh bench/flatten.ts#readFlatSetPlan bench/flatten.ts#writeFlatSet -->
 
 ## Cost against quality
-
-The studio shows the Bench page when the config has a `bench` entry. The examples config has one; run the studio with it:
 
 ```sh
 AGENTGRAPH_CONFIG=examples/plugins/agentgraph.config.ts agi studio
 ```
 
-Open `/<instance>/plugins/bench`. It reads that instance and the `data` store of each set named in `bench: { sets: ['/abs/path/to/set'] }`. Set paths must be absolute.
+Studio serves Bench at `/<instance>/plugins/bench` when this variable is set. Supply absolute set paths separated by the platform path delimiter. An empty value reads only the served instance. The page reads the run stores and watches them for changes. <!-- code: studio/plugins.ts#readBenchPages bench/runs.ts#makeSetHost bench/runs.ts#readBenchData -->
 
-Labels provide filters and grouping; check fields provide scores. Quality combines hidden tests, judge preference and suite results with adjustable weights. Judge-only cases and different sets stay separate. Cost excludes scoring, and the staircase joins points no cheaper point beats. Rows link to each run's trace.
+Each point averages repeats within a case, then averages cases. Filters and grouping use labels. Case sets and cases scored only by judges stay separate. Weights control hidden tests, blind votes, suite and typecheck results, and penalties for severe findings and maintainer help. No change scores zero. Infrastructure failures have a separate count and an option to score them as zero. Arm cost excludes scoring. The staircase connects the best quality at each increasing cost. <!-- code: bench/score.ts#quality bench/score.ts#summarise studio/src/bench/BenchPage.tsx#BenchPage -->
 
-Label a run `exclude=<reason>` to exclude it; remove the label to undo. Served runs have an exclude button. Read-only `?data=` runs copy a command instead: `agi label <store>/<run> 'exclude=reason'`. Exclusions leave points, rows, Results and all counts and denominators. The Excluded control lists reasons and can include them again. Labels record when, not who. <!-- code: bench/score.ts#isBenchMatch bench/score.ts#formatBenchLabelCommand studio/src/bench/Forest.tsx#BenchExcludeButton -->
-
-Version labels, case attributes and run labels describe each row. Numeric fields and labels can replace cost on the x axis when every scored row has a finite value. `node bench/graph-size.ts <set>...` adds graph word, check and script-line counts; unavailable graph sources are counted as skips with reasons. <!-- code: bench/runs.ts#makeSetHost bench/runs.ts#readBenchData bench/runs.ts#readBenchRows --> <!-- code: src/labels.ts#makeVersionLabels --> <!-- code: bench/runs.ts#readBenchRows bin/bench.ts#readBenchSetupLabels bench/score.ts#readBenchRowResults --> <!-- code: bench/score.ts#summarise studio/src/bench/BenchPage.tsx#BenchPage studio/src/bench/Forest.tsx#Forest --> <!-- code: bench/score.ts#getBenchNumbers bench/score.ts#findBenchNumericFields --> <!-- code: bench/graph-size.ts#readGraphSize bench/graph-size.ts#writeGraphSizeLabels -->
-
-## Long runs
-
-Rerun the same command after interruption: finished slots are skipped and incomplete ones get another attempt. One driver runs per set; Ctrl-C stops it. [Low disk](sandbox.md#disk) holds work.
-
-`node bench/flatten.ts <set>... [--dry]` converts older set layouts into attempts and a shared store. `sh bin/overnight.sh <queue>` runs a command queue with retries. <!-- code: bench/flatten.ts#readFlatSetPlan bench/flatten.ts#writeFlatSet -->
+Choose a numeric field or label for the horizontal axis if every scored row has a finite value. `node bench/graph-size.ts <set>` adds graph word, check and script line counts or reports why it skipped a graph. Open a run from its row. The Exclude control adds an `exclude` label with a reason. For an external store, Studio copies an `agi label` command. The Excluded list lets you include those runs in Bench again. <!-- code: bench/score.ts#findBenchNumericFields bench/score.ts#isBenchMatch bench/graph-size.ts#writeGraphSizeLabels studio/src/bench/Forest.tsx#BenchExcludeButton -->
 
 ## Tune
 
-Tune is an experimental clone-only tool that tests graph changes through Bench, with little test coverage and unstable commands and files. Submit a candidate with `node bin/tune.ts propose <tune dir> --from <graph dir> --why <text>`.
+`node bin/tune.ts propose <tune-dir> --from <graph-dir> --why <text>` submits a candidate graph to a Tune experiment. Tune tests graph changes through Bench in the clone. <!-- code: bin/tune.ts#propose -->

@@ -1,108 +1,65 @@
 # CLI
 
-See [installation](local.md). `agi <verb> --help` lists flags; `--version` prints the version. Unknown or misplaced flags fail with exit code 2. <!-- code: bin/cli.ts#readArgs -->
+```sh
+agi --version
+agi start --help
+agi check --dir examples/starter
+```
 
-[Select an instance](local.md#named-instances-and-settings). <!-- code: src/instance.ts#readPickedInstance -->
-
-Outside a repository, `show` lists instances and `check --dir <dir>` validates a graph. <!-- code: bin/run.ts#runOnInstance bin/run.ts#checkGraph -->
+Unknown commands or misplaced flags exit with code 2. Outside a repository, `show` lists instances and `check --dir` validates a graph. Inside a repository, the check uses the instance's provider settings. <!-- code: bin/cli.ts#readArgs bin/run.ts#checkGraph -->
 
 ## Verbs
 
-Issue and pull request numbers both work as handles. <!-- code: src/instance.ts#findPull -->
-
 | Command | Action |
 | --- | --- |
-| `start "<text>"` | File an issue and drive it. The first line becomes its title. <!-- code: src/main.ts#writeTriggeringIssue --> |
-| `start ["<text>"] --issue <n>` | Start `--workflow` on issue n with [request text](workflows.md#dispatch). <!-- code: src/run/instruction.ts#runVerb --> |
-| `stop <n> ["<why>"]` | Stop the live run on the issue. |
-| `cancel <n>` | Cancel the running session; the run waits for an answer. |
-| `restart <n> [<step>]` | Stop the run and start its workflow again, at the step when given. |
-| `answer <n> "<text>"` | Answer the run on the issue, or start one when none is live. |
-| `say <n> "<text>"` | Post a comment to the agent and drive the issue. <!-- code: src/engine.ts#makeInstanceHost --> |
-| `review <n> approve` | Approve pull request. |
-| `review <n> changes "<why>"` | Request changes with prior line comments, then drive the issue. |
-| `merge <n>` | Fast-forward base, close issue, export branch. <!-- code: src/plugins/folder.ts#mergePull --> |
-| `export <n>` | Export branch again. |
-| `close <n>` | Close the issue and its open pull request. A live run stops when it next checks. |
-| `show [n]`, `show graph` | Show what needs you, an issue's timeline and diff, or the graph. |
-| `studio` | Start [studio](local.md#the-studio); print URL. |
-| `loop` | Drive issues; poll events. |
-| `loop stop` | Stop loops and wait for them to release their checkouts. |
-| `loop restart` | Stop loops; start with `--detach`. |
-| `check` | Validate graph without models or containers. |
-| `check <name>... --runs` | [Check ended runs](checks.md#end-checks). |
-| `resume <run id>`, `resume --parked` | Queue parked runs. |
-| `prune-logs` | Count unreferenced [logs](runs.md#check-logs). |
-| `label <run id> [k=v\|k-]...` | Set or remove [labels](runs.md#run-labels), then print them. <!-- code: src/labels.ts#parseLabelPatch --> |
-| `import <commit>\|<patch> [<issue file>]` | [Import change](runs.md#imported-runs); print ID. |
+| `start "<text>"` | File an issue. Use the first line as its title. Drive it until it waits or ends. |
+| `start --workflow <name> --issue <n> ["<text>"]` | Start that workflow on an existing issue. |
+| `answer <n> "<text>"` | Answer the live run or start a run if none is live. |
+| `stop <n> ["<why>"]`, `cancel <n>` | Stop the run, or interrupt its session and wait for an answer. |
+| `restart <n> [<step>]`, `resume <run id>` | Start another run of the same workflow, or queue a run parked by an engine error. A loop drives queued runs. |
+| `say <n> "<text>"` | Post a comment and drive the issue. |
+| `review <n> approve`, `review <n> changes "<why>"` | Approve the pull request, or request changes with pending line comments and drive the issue. |
+| `merge <n>`, `close <n>` | Fast-forward the instance base and close the issue, or close the issue and its open pull request without merging. |
+| `export <n>` | Export the branch again. |
+| `show [n]`, `show graph` | Show the issues that need attention, one timeline and diff, or the selected graph and files. |
+| `studio` | Open [Studio](local.md#the-studio) for the instance. |
+| `loop`, `loop stop`, `loop restart` | Drive instances, stop their loops, or restart a loop in the background. |
+| `check`, `check <name>... --runs` | Validate the graph or repeat checks on ended runs. |
+| `prune-logs` | Count check logs that no run references. |
+| `label <run id> [k=v\|k-]...` | Set or remove labels and print them. |
+| `import <commit>\|<patch> [<issue file>]` | Record a change as an ended run and print its ID. |
 
-A loop must drive resumed runs; `loop --once` runs one sync. See [recovery](workflows.md#order-and-limits). <!-- code: src/run/instruction.ts#runInstruction -->
-
-Hosted trackers refuse `start`, `say`, `review`, `merge`, `close` and `export`. Use the tracker's UI. See [local driving](local.md#who-drives). <!-- code: bin/run.ts#runOnInstance -->
+The folder tracker supports local issue creation, comments, reviews, merges, closes and exports. With the GitHub tracker, use GitHub for those writes. The CLI can still start a workflow on an existing issue with `--issue`. <!-- code: bin/cli.ts#readArgs bin/run.ts#runOnInstance src/run/instruction.ts#runInstruction src/instance.ts#findPull -->
 
 ## Flags
 
-| Flag | Commands | Meaning |
-| --- | --- | --- |
-| `--instance <name>` | all; repeat for `loop` | Saved instance |
-| `--data <dir>` | all | Data root |
-| `--repo <dir>` | all | Checkout |
-| `--base <branch>` | all | Base branch |
-| `--dir <dir>` | all | [Graph](reference.md#which-graph-runs) |
-| `--tracker <name-or-dir>` | all | Plugin, including `github`, or tracker folder |
-| `--runner <name>` | all | [Runner](sandbox.md#runners); default `local` |
-| `--logs all\|failed\|off` | all | Retained check output |
-| `--provider <name>` | all | Provider |
-| `--save` | with `--provider` | Save choice |
-| `--harness <name>` | all | Override every agent's harness |
-| `--model <model>` | all | Override every agent's model |
-| `--label <label>` | `start`, `say` | Issue label; repeatable |
-| `--run-label <key>=<value>` | `start` | Run label; repeatable |
-| `--workflow <name>` | `start`, `check --runs` | Workflow |
-| `--step <step>` | `start --issue` | Starting step |
-| `--issue <n>` | `start`, `check --runs` | Issue to start on; issue filter |
-| `--parked` | `resume` | All runs parked by engine errors |
-| `--runs` | `check` | Ended runs |
-| `--line <path>:<line>` | `say` | Pull request line comment |
-| `--as <branch>` | `export` | Another `agentgraph/` branch |
-| `--patch <file>` | `export` | Patch; file must not exist |
-| `--read-only` | all | Persistently prevent repository writes |
-| `--once` | `loop` | One sync |
-| `--detach` | `loop` | Background; print PID after locking checkouts; logs under `<data root>/logs/` |
-| `--force` | `loop stop`, `loop restart` | SIGTERM immediately |
-| `--parallel <n>` | `loop`, `loop restart` | Cap sandbox commands across instances alongside `limits.parallel`; incompatible with `--once` |
-| `--apply` | `prune-logs` | Delete logs |
-| `--from <commit>` | `import` | Starting commit; default parent, or `HEAD` for patches |
-| `--meta <file>` | `import` | JSON for `meta.engine.origin.input` |
+| Commands | Flags |
+| --- | --- |
+| Instance selection | `--instance <name>`, `--data <root>`, `--repo <checkout>`, `--base <branch>`, `--dir <graph>`, `--tracker <plugin-or-folder>`, `--runner <name>`. |
+| Instance settings | `--read-only` saves the restriction on repository writes. `--logs all\|failed\|off` sets check log retention. |
+| Models | `--provider <name>`, `--save`, `--harness <name>`, `--model <name>`. Explicit harness and model choices override agent settings. |
+| `start`, `say` | Repeat `--label <label>` to add issue labels. Use `say --line <path>:<line>` for a pull request line comment. |
+| `start` | `--workflow <name>` selects a workflow. `--issue <n>` selects an existing issue and accepts `--step <name>`. Repeat `--run-label <key>=<value>` on a foreground start that files an issue. |
+| `export` | `--as <agentgraph/branch>` exports to another branch. `--patch <file>` writes to a new file. |
+| `loop` | `--once` runs one sync. `--detach` runs in the background. Repeat `--instance` to serve several instances. `--parallel <n>` limits concurrent sandbox commands in a continuous loop. |
+| `loop stop`, `loop restart` | `--force` sends SIGTERM. |
+| `resume`, `check --runs` | `resume --parked` queues all runs parked by engine errors. Filter end checks with `--issue` or `--workflow`. |
+| `prune-logs`, `import` | `--apply` deletes the reported logs. For imports, `--from <commit>` sets the base and `--meta <file>` reads JSON into `meta.engine.origin.input`. |
 
-Printed commands include `--repo`, `--data`, `--instance`. Inside repositories, `check --dir` validates against the saved provider. <!-- code: bin/cli.ts#readArgs src/status.ts#formatInstanceFlags bin/run.ts#checkGraph -->
+<!-- code: bin/cli.ts#readArgs bin/run.ts#runOnInstance src/instance.ts#writeImportedRun -->
 
-## Picking a provider
+## Provider selection
 
-The CLI selects a [provider](sandbox.md#providers) from `--provider`, the instance env file, `instance.yaml`, then the shell. Without a selection, it saves the only ready provider or asks you to choose. Unavailable providers and unsupported harnesses fail before filing an issue. `--save` retains an explicit choice. <!-- code: bin/run.ts#pickProvider -->
+Set `--provider`, the instance env file, `instance.yaml` or the shell, in that order. Without a selection the CLI checks each provider's readiness and login detection. It saves a single match. For several matches it prompts in a terminal or asks for an explicit choice. `--save` retains an explicit selection. <!-- code: bin/run.ts#pickProvider bin/run.ts#connect -->
 
 ## Environment
 
-See [settings precedence](local.md#named-instances-and-settings). Variables link to their behavior:
-
-| Variables | Reference |
+| Settings | Purpose |
 | --- | --- |
-| `AGENTGRAPH_APP_ENV`, `AGENTGRAPH_APP_ID`, `AGENTGRAPH_APP_KEY`, `AGENTGRAPH_APP_KEY_FILE` | [App credentials](github.md#the-key) |
-| `AGENTGRAPH_APP_WEBHOOK_SECRET`, `AGENTGRAPH_APP_WEBHOOK_SECRET_FILE` | [webhook secret](github.md#webhooks) |
-| `AGENTGRAPH_DATA`, `AGENTGRAPH_TRACKER`, `AGENTGRAPH_TRACKER_DIR`, `AGENTGRAPH_REPO`, `AGENTGRAPH_TRUST` | [Instance settings](local.md#named-instances-and-settings) |
-| `AGENTGRAPH_DIR` | [Graph selection](reference.md#which-graph-runs) |
-| `AGENTGRAPH_STATE` | [Host state](sandbox.md#environments) |
-| `AGENTGRAPH_EVERY` | [Loop polling](local.md#starting-and-stopping-a-loop) |
-| `AGENTGRAPH_COMPRESS_DAYS` | [Compression](runs.md#the-data-folder) |
-| `AGENTGRAPH_PROVIDER` | [Provider selection](#picking-a-provider) |
-| `AGENTGRAPH_HARNESS` | [Harnesses](sandbox.md#harnesses) |
-| `AGENTGRAPH_CONFIG` | Config file with harnesses, providers and [plugins](plugins.md) |
-| `AGENTGRAPH_MODELS`, `AGENTGRAPH_PROXY_URL`, `AGENTGRAPH_PROXY_KEYS`, `AGENTGRAPH_SESSION_ENV`, `AGENTGRAPH_PRICES` | [Model settings](sandbox.md#settings) |
-| `AGENTGRAPH_CHECK_LOGS` | [Check logs](runs.md#check-logs) |
-| `AGENTGRAPH_CACHE_VOLUME` | [Toolchains](sandbox.md#toolchains) |
-| `AGENTGRAPH_IMAGE` | [Images](sandbox.md#a-graphs-own-image) |
-| `AGENTGRAPH_RUNNER` | [Runners](sandbox.md#runners) |
-| `AGENTGRAPH_SANDBOX_URL` | [Hosting](hosting.md) |
-| `AGENTGRAPH_STUDIO_URL` | [Run links](runs.md#run-links) |
+| `AGENTGRAPH_DATA`, `AGENTGRAPH_TRACKER`, `AGENTGRAPH_TRACKER_DIR`, `AGENTGRAPH_REPO`, `AGENTGRAPH_TRUST`, `AGENTGRAPH_DIR` | [Instance settings](local.md#named-instances-and-settings). |
+| `AGENTGRAPH_CONFIG` | File that exports harnesses, providers and the [plugin list](plugins.md). |
+| `AGENTGRAPH_EVERY`, `AGENTGRAPH_STUDIO_URL` | Minutes between sweeps and the [base URL for run links](runs.md#run-links). |
+| `AGENTGRAPH_RUNNER`, `AGENTGRAPH_SANDBOX_URL`, `AGENTGRAPH_IMAGE` | Runner, remote box URL and [command image](sandbox.md#runners). |
+| `AGENTGRAPH_COMPRESS_DAYS`, `AGENTGRAPH_CHECK_LOGS` | [Store compression](runs.md#the-data-folder) and [check log retention](runs.md#check-logs). |
 
-Other settings: [script variables](checks.md#script-variables), [disk](sandbox.md#disk), [studio auth](plugins.md#auth).
+See [App credentials](github.md#the-key), [model settings](sandbox.md#settings), [disk](sandbox.md#disk), [script variables](checks.md#script-variables) and [Studio auth](plugins.md#auth). <!-- code: src/services.ts#readSettings src/main.ts#readInstanceEnv src/harnesses.ts#harnessChoice -->
