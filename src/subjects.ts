@@ -189,7 +189,7 @@ export const writeSubject = (issue: number, proposal: Proposal, work?: Checkout)
         ...(checkout && { checkout }),
       });
     })
-  );
+  ).pipe(Effect.uninterruptible);
 
 export const writeProposal = (issue: number, proposal: Proposal) =>
   writeSubject(issue, proposal).pipe(

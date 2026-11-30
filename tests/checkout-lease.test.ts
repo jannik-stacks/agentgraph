@@ -1,4 +1,4 @@
-import { Effect } from 'effect';
+import { Effect, Fiber } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import type { RequestHost } from '../src/define.ts';
@@ -47,4 +47,24 @@ it('hands the checkout to a tracker that imports its own copy of the engine modu
   );
   const applied = await Effect.runPromise(writeSubject(7, proposal, work).pipe(Effect.provide(layer)));
   expect(applied.id).toBe('/work');
+});
+
+it('keeps the checkout leased until an interrupted write settles', async () => {
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  let seen: string | undefined;
+  const layer = makeTracker(({ checkout }, host) =>
+    Effect.promise(async () => {
+      entered.resolve();
+      await gate.promise;
+      seen = readLeasedDir(checkout, host);
+      return { proposal, ok: true };
+    })
+  );
+  const fiber = Effect.runFork(writeSubject(7, proposal, work).pipe(Effect.provide(layer)));
+  await entered.promise;
+  const stopped = Effect.runPromise(Fiber.interrupt(fiber));
+  gate.resolve();
+  await stopped;
+  expect(seen).toBe('/work');
 });
