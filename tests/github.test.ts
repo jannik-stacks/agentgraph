@@ -19,7 +19,9 @@ import {
   SetStatus,
   SubjectReadData,
   SubjectWriteData,
+  readCheckout,
 } from '../src/subjects.ts';
+import type { SubjectBinding } from '../src/plugins/subjects.ts';
 import { makeProductionLayers, settings } from '../src/services.ts';
 import { tmp } from './kit.ts';
 import { type Checkout, TrackerError } from '../src/types.ts';
@@ -79,10 +81,7 @@ const board = (
   }
 ) => ({ data: { repository: { issue: { id: 'issue-7' } }, repositoryOwner: { projectV2 } } });
 const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
-  const handlers: Record<
-    string,
-    (payload: never, binding: { subject: Subject; operation: string }) => Effect.Effect<unknown, TrackerError>
-  > = {
+  const handlers: Record<string, (payload: never, binding: SubjectBinding) => Effect.Effect<unknown, TrackerError>> = {
     'subject.write': github.writes.write,
     'subject.findWrite': github.writes.findWrite,
     'subject.setStatus': github.writes.setStatus,
@@ -95,6 +94,7 @@ const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
       handlers[request._tag]!(payload as never, {
         subject: subject ?? makeSubject({ plugin: 'github' }, 0),
         operation: operation ?? link?.operation ?? randomUUID(),
+        readCheckout,
       })
     );
   return Subjects.of({
