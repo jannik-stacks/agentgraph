@@ -6,7 +6,14 @@ const Settings = Schema.Struct({ file: Schema.optionalKey(Schema.String), url: S
 
 const send = async ({ file, url }: typeof Settings.Type, line: string) => {
   if (file) await appendFile(file, `${line}\n`);
-  if (url) await fetch(url, { method: 'POST', body: JSON.stringify({ text: line }), signal: AbortSignal.timeout(5000) });
+  if (!url) return;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: line }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
 };
 
 export default makePlugin({

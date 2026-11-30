@@ -1,9 +1,14 @@
-import { makeHandler, makePlugin, RunCommand } from '@jannik-stacks/agi/plugins';
+import { makeRunnerPlugin, Runner } from '@jannik-stacks/agi/runners';
+import { Effect, Layer, Stream } from 'effect';
 
-export default makePlugin({
+export default makeRunnerPlugin({
   name: 'dry-run',
-  handles: makeHandler(RunCommand, async function* ({ argv }) {
-    yield { type: 'line' as const, text: `would run: ${argv.join(' ')}` };
-    yield { type: 'exit' as const, code: 0, used: { peak: 0, cpu: 0 } };
-  }),
+  runner: () =>
+    Layer.succeed(Runner, {
+      open: () =>
+        Effect.succeed({
+          lines: ({ cmd, args }) =>
+            Stream.make(`would run: ${[cmd, ...args].join(' ')}`, { code: 0, used: { peak: 0, cpu: 0 } }),
+        }),
+    }),
 });

@@ -1,7 +1,5 @@
-import { definePlugin } from '@jannik-stacks/agi/plugins';
+import { definePlugin, spendMeasures } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
-
-const measures = { usd: { op: 'sum', of: ['sessionEvent.usd', 'hook.usd', 'usd'] } } as const;
 
 export default definePlugin({
   name: 'spend-cap',
@@ -17,7 +15,7 @@ export default definePlugin({
       if (cap === undefined) return undefined;
       if (spend.usd > cap)
         return { call: { verb: 'stop' as const, input: { why: `Spent $${spend.usd}, over the $${cap} cap.` } } };
-      return { watch: { measures, pass: { properties: { usd: { maximum: cap } } } } };
+      return { watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: cap } } } } };
     },
   },
 });

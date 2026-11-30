@@ -1,6 +1,5 @@
-import { makePlugin } from '@jannik-stacks/agi/plugins';
+import { findSubjects, makePlugin } from '@jannik-stacks/agi/plugins';
 import { Effect } from 'effect';
-import { findSubjects } from '../../src/subjects.ts';
 
 export default makePlugin({
   name: 'open-list',

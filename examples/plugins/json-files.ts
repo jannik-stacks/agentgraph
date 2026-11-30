@@ -24,7 +24,12 @@ export default makePlugin({
         if (!found) throw new Error(`no ${subject.id}.json in ${tracker?.dir}`);
         return { ...found.issue, events: found.events };
       }),
-    find: (_, { tracker }) => Effect.sync(() => readSubjects(tracker?.dir).map(({ issue }) => issue)),
+    find: ({ query = '' }, { tracker }) =>
+      Effect.sync(() =>
+        readSubjects(tracker?.dir)
+          .map(({ issue }) => issue)
+          .filter(({ title, body }) => title.includes(query) || body.includes(query))
+      ),
     events: ({ cursor }, { tracker }) =>
       Effect.sync(() =>
         readSubjects(tracker?.dir)

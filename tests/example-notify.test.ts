@@ -2,52 +2,56 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { readPlugins } from '../src/plugin.ts';
-import { runSteps } from '../src/run/steps.ts';
-import type { Graph } from '../src/folder.ts';
-import { fakeDocker, reply, start } from './fixtures.ts';
-import { fresh, graph, services, w, world } from './world.ts';
-import { tmp } from './kit.ts';
+import { afterAll, describe, expect, it } from 'vitest';
+import { makeDispatch } from '../src/dispatch.ts';
+import { type HookContext, readPlugins } from '../src/plugin.ts';
+import { makeTestHookContext, tmp } from './kit.ts';
 
-const examples = join(import.meta.dirname, '../examples/plugins');
-
-const load = async (settings: object): Promise<Graph> => {
-  const loaded = await readPlugins([], { './notify.ts': settings }, { dir: examples });
-  return {
-    ...graph,
-    registry: {
-      ...graph.registry,
-      hooks: loaded.hooks,
-      contexts: { ...graph.registry.contexts, ...loaded.contexts },
-    },
-  };
+const notify = async (settings: object, statuses: string[]) => {
+  const registry = await readPlugins(
+    [],
+    { './notify.ts': settings },
+    { dir: join(import.meta.dirname, '../examples/plugins') }
+  );
+  const binding = { caller: 'engine', subject: { plugin: 'tracker', id: '7' }, operation: 'status' };
+  const context = makeDispatch(registry, plugin => ({
+    ...makeTestHookContext(),
+    ...registry.contexts[plugin]!({ data: tmp('notify'), env: {} }),
+  }))('notify', binding) as HookContext<unknown>;
+  for (const to of statuses) await registry.hooks[0]!.status!({ run: 'run-7', repo: 'acme/app', to }, context);
 };
 
-const ask = [start('t1'), reply({ kind: 'ask', question: 'Which greeting?' })];
+const posted: { type?: string; text: string }[] = [];
+const server = createServer((request, response) => {
+  let body = '';
+  request.on('data', chunk => (body += chunk));
+  request.on('end', () => {
+    posted.push({ type: request.headers['content-type'], text: JSON.parse(body).text });
+    response.statusCode = request.url === '/down' ? 500 : 200;
+    response.end();
+  });
+});
+const url = new Promise<string>(resolve =>
+  server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
+);
+afterAll(() => server.close());
 
 describe('the notify example', () => {
-  beforeAll(() => fakeDocker().restore);
-
-  it('writes a line to a file when a run starts and parks with a question', async () => {
+  it('writes a line to a file for each status a run moves through', async () => {
     const file = join(tmp('notify'), 'runs.log');
-    const where = world();
-    await services(where, [ask]).run(runSteps(w, fresh(), await load({ file })));
-    expect(readFileSync(file, 'utf8')).toBe('run-7 working\nrun-7 needs-answer\n');
+    await notify({ file }, ['working', 'needs-answer', 'working', 'done']);
+    await notify({ file }, ['stopped']);
+    expect(readFileSync(file, 'utf8')).toBe(
+      'run-7 working\nrun-7 needs-answer\nrun-7 working\nrun-7 done\nrun-7 stopped\n'
+    );
   });
 
-  it('posts each line to a webhook', async () => {
-    const posted: string[] = [];
-    const server = createServer((request, response) => {
-      let body = '';
-      request.on('data', chunk => (body += chunk));
-      request.on('end', () => (posted.push(JSON.parse(body).text), response.end()));
-    });
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-    const where = world();
-    await services(where, [ask]).run(runSteps(w, fresh(), await load({ url })));
-    server.close();
-    expect(posted).toEqual(['run-7 working', 'run-7 needs-answer']);
+  it('posts each line as JSON and fails when the webhook refuses it', async () => {
+    await notify({ url: `${await url}/ok` }, ['working']);
+    await expect(notify({ url: `${await url}/down` }, ['done'])).rejects.toThrow('answered 500');
+    expect(posted).toEqual([
+      { type: 'application/json', text: 'run-7 working' },
+      { type: 'application/json', text: 'run-7 done' },
+    ]);
   });
 });

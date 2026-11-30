@@ -38,4 +38,6 @@ it('serves subjects from one JSON file each', async () => {
   const open = await engine.need('subjects.find', { state: 'open' }, FindSubjects);
   expect(open).toMatchObject([{ number: 1, title: 'Crash' }]);
   expect(open).toHaveLength(1);
+  expect(await engine.need('subjects.find', { query: 'crashes', state: 'all' }, FindSubjects)).toHaveLength(2);
+  expect(await engine.need('subjects.find', { query: 'no such words' }, FindSubjects)).toEqual([]);
 });

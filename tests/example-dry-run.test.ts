@@ -1,37 +1,36 @@
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
-import { describe, expect, it } from 'vitest';
-import { readCommandLines, type RunCommandCall } from '../src/command.ts';
-import { makeDispatch } from '../src/dispatch.ts';
-import { readPicks, readPlugins } from '../src/plugin.ts';
+import { expect, it } from 'vitest';
+import { readCommandLines } from '../src/command.ts';
 import { RunCommand } from '../src/requests.ts';
-import { makeTestHookContext } from './kit.ts';
+import { makeRunner, readConfiguredPlugins } from '../src/services.ts';
+import { tmp } from './kit.ts';
 
-const load = async (): Promise<RunCommandCall> => {
-  const registry = await readPlugins(
-    [],
-    { './dry-run.ts': {} },
-    {
-      dir: join(import.meta.dirname, '../examples/plugins'),
-      picks: { ...readPicks({}), 'command.run': 'dry-run' },
-    }
+it('is picked as the runner by name and answers each command without running it', async () => {
+  const data = tmp('dry-run');
+  const config = join(data, 'agentgraph.config.ts');
+  const example = join(import.meta.dirname, '../examples/plugins/dry-run.ts');
+  writeFileSync(
+    config,
+    `import dryRun from ${JSON.stringify(example)};\nexport default { harnesses: [], plugins: [dryRun] };\n`
   );
-  return (payload, signal) =>
-    makeDispatch(registry, () => ({ ...makeTestHookContext(), signal }))('engine', {
-      caller: 'engine',
-      subject: undefined,
-      operation: 'op',
-    }).need('command.run', payload, RunCommand);
-};
-
-describe('the dry-run example', () => {
-  it('answers command.run with the argv and a clean exit instead of running it', async () => {
-    const run = await load();
-    const out = await Effect.runPromise(
-      Stream.runCollect(
-        readCommandLines(run, { cmd: 'rm', args: ['-rf', '/'], dir: '/work', env: {}, network: 'none', minutes: 1 })
+  const settings = { runner: 'dry-run', config, data, proxy: { url: 'http://127.0.0.1:4000' }, pluginEnv: {} };
+  const runner = await Effect.runPromise(makeRunner(settings as never));
+  const registry = await readConfiguredPlugins(config, { 'command.run': 'dry-run' });
+  const dir = join(data, 'work');
+  const lines = await Effect.runPromise(
+    Effect.scoped(
+      Effect.andThen(runner.open({ dir, base: 'main', git: { GIT_DIR: '', GIT_WORK_TREE: dir }, input: '' }), () =>
+        Stream.runCollect(
+          readCommandLines(
+            (payload, signal) =>
+              registry.openRequests('engine', { data, env: {} }, signal).need(RunCommand._tag, payload, RunCommand),
+            { cmd: 'rm', args: ['-rf', '/'], dir, env: {}, network: 'none', minutes: 1 }
+          )
+        )
       )
-    );
-    expect([...out]).toEqual(['would run: rm -rf /', { code: 0, used: { peak: 0, cpu: 0 } }]);
-  });
+    )
+  );
+  expect([...lines]).toEqual(['would run: rm -rf /', { code: 0, used: { peak: 0, cpu: 0 } }]);
 });
