@@ -73,8 +73,7 @@ export const issueDebounceMs = 30_000;
 
 const logged = (r: Run) => (e: StoreError) => Effect.as(Effect.logError(`run ${r.id}`, e), r);
 
-const findLastMove = (trace: readonly Trace[]) =>
-  trace.findLast(t => ('call' in t ? t.call.source.origin === 'run' : !('event' in t) && !('inputs' in t)))?.at;
+const findLastMove = (trace: Trace[]) => trace.findLast(t => !['call', 'event', 'inputs'].some(k => k in t))?.at;
 
 const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
 
@@ -116,9 +115,8 @@ const readSync = (
     const mine = (r: { issue: number }) => only === undefined || r.issue === only;
     const all = yield* store.list();
     const runs = all.filter(mine).filter(r => !isRetro(graph, r) || isParked(r));
-    const waiting = runs.filter(r => !isRunDone(r)).map(run => ({ run, at: run.eventCursor ?? run.started }));
-    const started = pickNewest(...runs.map(r => r.started));
-    const cursor = started === undefined ? '' : [started, ...waiting.map(p => p.at)].sort()[0]!;
+    const waiting = runs.filter(r => !isRunDone(r)).map(r => r.eventCursor ?? r.started);
+    const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
     const issues = yield* tracker.issues({ state: 'open' });
     const latest = [
       ...(yield* Stream.runCollect(tracker.readEvents(cursor, findTriggerColumns(graph))))
@@ -212,7 +210,8 @@ type SyncState = Effect.Success<ReturnType<typeof readSync>>;
 const deliverEventsToWaitingRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, store, events, unmove, young, used, issues } = s;
-    for (const { id } of s.runs.filter(r => !isRunDone(r)).toSorted((a, b) => b.started.localeCompare(a.started)))
+    const order = (a: Run, b: Run) => +isRetro(graph, a) - +isRetro(graph, b) || b.started.localeCompare(a.started);
+    for (const { id } of s.runs.filter(r => !isRunDone(r)).toSorted(order))
       yield* withLockedRun(id, run =>
         Effect.gen(function* () {
           if (isRunDone(run)) return;
@@ -483,9 +482,10 @@ const startFeedbackRuns = (s: SyncState) =>
       });
     for (const w of Object.values(graph.workflows).filter(w => w.on.feedback)) {
       const eventsByIssue = new Map<number, Event[]>();
-      for (const m of s.latest
-        .map(s.onRun)
-        .filter(m => feedback(m) && !('why' in (pickVerbTarget(graph, runs, m, s.router) ?? {})))) {
+      for (const m of s.latest.map(s.onRun).filter(m => {
+        const t = pickVerbTarget(graph, runs, m, s.router);
+        return feedback(m) && !(t && ('why' in t || (t.verb === 'stop' && t.run)));
+      })) {
         const issue = yield* workedOn(m);
         if (issue !== undefined && mine({ issue })) eventsByIssue.set(issue, [...(eventsByIssue.get(issue) ?? []), m]);
       }

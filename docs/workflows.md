@@ -85,7 +85,7 @@ A human can start any workflow on an open, in-scope issue without a live run. Re
 
 ### Routing
 
-The first `issue_comment` workflow with a step granted `tell` acts as a router. With a router, ordinary comments go directly to comment workflows. The router can forward a verb and input to another live run. It can also take unmarked feedback that a work run would answer. A tell with no recipient fails the try. [Tell fields](proposals.md#kinds) <!-- code: src/run/events.ts#findRouter src/run/events.ts#isDeliveredTo src/run/start.ts#pickCallRun src/run/sync.ts#startTriggeredRuns -->
+The first `issue_comment` workflow with a step granted `tell` acts as a router. With a router, ordinary comments go directly to comment workflows. The router can forward a verb and input to another live run. It can also take unmarked feedback that a work run would answer. A run parked by an engine error hears replies and `agi answer` directly, a work run before a retro, and the reply text becomes its retry feedback. A tell with no recipient fails the try. [Tell fields](proposals.md#kinds) <!-- code: src/run/events.ts#findRouter src/run/events.ts#isDeliveredTo src/run/start.ts#pickCallRun src/run/sync.ts#startTriggeredRuns src/run/events.ts#pickEventOutcome src/run/sync.ts#deliverEventsToWaitingRuns -->
 
 ## Tries and waits
 
@@ -109,7 +109,7 @@ The base update supplies commits, diffs and linked issues and pull requests. Scr
 
 ## Status on the issue
 
-Run states are `running`, `waiting`, `done` and `stopped`. For an issue, the engine gives `needs-answer` priority over `needs-review`, then `working`, then the newest ended run. A question or engine error needs an answer. A human wait with a pull request needs review. The status header follows work to its pull request. GitHub uses labels such as `agent:working`. The folder tracker uses directories. `status: false` disables the display. <!-- code: src/event.ts#issueStatuses src/context.ts#findIssueStatus src/context.ts#formatStatusHeader src/run/settle.ts#writeStatus -->
+Run states are `running`, `waiting`, `done` and `stopped`. For an issue, the engine gives `needs-answer` priority over `needs-review`, then `working`, then the newest ended run. A router run sets the ended status only when the issue has no other run. A question or engine error needs an answer. A human wait with a pull request needs review. The status header follows work to its pull request. GitHub uses labels such as `agent:working`. The folder tracker uses directories. `status: false` disables the display. <!-- code: src/event.ts#issueStatuses src/context.ts#findIssueStatus src/context.ts#formatStatusHeader src/run/settle.ts#writeStatus -->
 
 ## Order and limits
 
@@ -119,4 +119,4 @@ Commands and sessions take separate slots. Waiting or ended runs doing work have
 
 ## Retros
 
-`on: feedback` starts a retro after trusted feedback or a work run ends. The engine groups comments, reviews and commits after a quiet period. It excludes routers, other retros, and endings over one day old. Set `feedback: { restarts: true }` in the `on` map to include work stopped by restart. Retros skip setup and ordinary status updates. They can file follow-up issues and stop where work runs would wait. <!-- code: src/run/sync.ts#startFeedbackRuns src/run/events.ts#findSettledRuns src/workflow.ts#isQuiet src/workflow.ts#transition src/run/steps.ts#runSteps -->
+`on: feedback` starts a retro after trusted feedback or a work run ends. The reason of a stop that ends a live run reaches the retro through the run end only. The engine groups comments, reviews and commits after a quiet period. It excludes routers, other retros, and endings over one day old. Set `feedback: { restarts: true }` in the `on` map to include work stopped by restart. Retros skip setup and ordinary status updates. They can file follow-up issues and stop where work runs would wait. <!-- code: src/run/sync.ts#startFeedbackRuns src/run/events.ts#findSettledRuns src/workflow.ts#isQuiet src/workflow.ts#transition src/run/steps.ts#runSteps -->
