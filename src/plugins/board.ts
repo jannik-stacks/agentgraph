@@ -1,32 +1,35 @@
-import { Schema } from 'effect';
-import { issueStatuses } from '../event.ts';
-import { makePlugin } from '../plugin.ts';
+import { Effect, Record, Schema } from 'effect';
+import { Rpc } from 'effect/rpc';
+import { definePlugin, optional, Refused, Status } from '../plugin.ts';
 
-const settings = Schema.Struct({
+const Settings = Schema.Struct({
   project: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[^/]+\/\d+$/))),
-  fields: Schema.optionalKey(
-    Schema.Record(Schema.String, Schema.Record(Schema.Literals(issueStatuses), Schema.optionalKey(Schema.String)))
+  fields: Schema.Record(Schema.String, Schema.Record(Status, Schema.optionalKey(Schema.String))).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed({}))
   ),
 });
 
-const board = () =>
-  makePlugin<typeof settings.Type>({
-    name: 'board',
-    settingsSchema: settings,
-    on: {
-      status: async (change, { settings: { project, fields = {} }, write }) => {
-        if (project === undefined) return;
-        for (const [field, values] of Object.entries(fields)) {
-          const applied = await write(change.issue, {
-            kind: 'field',
-            project,
-            field,
-            value: values[change.to] ?? null,
-          });
-          if (!applied.ok) throw new Error(`the board plugin could not write ${field}: ${applied.reason}`);
-        }
-      },
-    },
-  });
+export const SetField = Rpc.make('board.setField', {
+  payload: { project: Schema.String, field: Schema.String, value: Schema.NullOr(Schema.String) },
+  error: Refused,
+});
 
-export default board;
+declare module '../plugin.ts' {
+  interface Requests {
+    'board.setField': typeof SetField;
+  }
+}
+
+export default definePlugin({
+  name: 'board',
+  keys: { board: Settings },
+  needs: { setField: optional(SetField) },
+  hooks: {
+    'status.changed': async ({ to }, { keys: { board }, needs }) => {
+      if (board.project === undefined) return;
+      if (!needs.setField) throw new Error('board.project is set, but no listed plugin handles board.setField');
+      for (const [field, values] of Record.toEntries(board.fields))
+        await needs.setField({ project: board.project, field, value: values[to] ?? null });
+    },
+  },
+});

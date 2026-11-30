@@ -103,7 +103,7 @@ Each claim names a place, a key and a schema. The engine registers `key` and `cl
 
 At workflow and step level the loader silently ignores a `plugins` value that is not a map. <!-- code: src/keys.ts#splitWorkflowKeys src/keys.ts#compileKeys -->
 
-The manifest printer rejects filters without a JSON Schema representation and value transforms such as decoding defaults. The board manifest describes `project` as a string. Its service also checks the `owner/number` format. <!-- code: src/plugin-service.ts#findLoss src/plugins/board.json src/plugins/board.ts#settings -->
+The manifest printer rejects filters without a JSON Schema representation and value transforms, except a decoding default on an object value such as board's `fields`. The board manifest describes `project` as a string. Its service also checks the `owner/number` format. <!-- code: src/plugin-service.ts#findLoss src/plugins/board.json src/plugins/board.ts#Settings -->
 
 Host values such as `github({ listen: { port: 5188 } })` and `limits({ max: { usdPerRun: 20 } })` are config arguments. To disable a plugin, omit it from the list. Each name must be unique and match `^[a-z][a-z0-9_-]*$`. The engine reserves `engine` and `run`. Each plugin context supplies `log`, declared `env` values (also read from `NAME_FILE`) and `files` for relative text files up to 1 MiB each. <!-- code: src/plugin.ts#PluginFile src/plugin.ts#readPluginEnv src/meta.ts#ownerPattern src/read.ts#readFileUnder src/plugins/limits.ts#limits src/plugins/github.ts#github -->
 
@@ -117,7 +117,7 @@ Host values such as `github({ listen: { port: 5188 } })` and `limits({ max: { us
 | `session` | Before and between attempts, at session start, on a pass condition change, after a timeout or a trusted event for a run waiting on a plugin | Optional `meta`, `minutes`, `costNote`, `call` and `watch`. |
 | `event` | A trusted event has a registered move | A move, `{ move, why, usd }`, or no decision. |
 
-For example, `plugins: { board: { project: acme/3, fields: { Status: { working: In progress, done: Done } } } }` sets two field values. An unmapped status clears the field. GitHub needs project write access. <!-- code: src/plugins/eyes.ts#eyes src/plugins/board.ts#board src/plugins/github.ts#readProjectToken -->
+For example, `plugins: { board: { project: acme/3, fields: { Status: { working: In progress, done: Done } } } }` sets two field values. An unmapped status clears the field. GitHub needs project write access. <!-- code: src/plugins/eyes.ts#eyes src/plugins/board.ts#Settings src/plugins/github.ts#readProjectToken -->
 
 Hooks run one at a time with a 30-second timeout per call. On delivery, status, end or admission, returned `meta` replaces the plugin's entry for that run. Read it with `meta.read()`. For data that follows an issue across runs, declare `data: { schema, reads }`. A hook can write its own entry and read entries whose owners it lists. The folder tracker stores entries in `data.json`. GitHub stores them in a hidden section of the issue body. Both expose their labels. <!-- code: src/run/events.ts#runHooks src/run/events.ts#callHook src/run/item.ts#makeItemData src/plugins/folder.ts#readItemData src/plugins/github.ts#readBodyData -->
 

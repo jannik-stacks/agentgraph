@@ -1,7 +1,6 @@
 import { extname } from 'node:path';
 import type { JsonValue } from '../meta.ts';
 import { makeRemotePlugin } from '../plugin.ts';
-import type boardPlugin from './board.ts';
 import type eyesPlugin from './eyes.ts';
 import type limitsPlugin from './limits.ts';
 import type schedulePlugin from './schedule.ts';
@@ -18,7 +17,7 @@ export { github } from './github.ts';
 export { box, local } from './runners.ts';
 
 const serveShipped =
-  <F extends (args?: never) => unknown>(manifest: { name: string }) =>
+  <F extends (args?: never) => unknown = () => unknown>(manifest: { name: string }) =>
   (args?: Parameters<F>[0] & JsonValue) =>
     makeRemotePlugin({
       manifest,
@@ -26,7 +25,7 @@ const serveShipped =
       ...(args !== undefined && { args }),
     });
 
-export const board = serveShipped<typeof boardPlugin>(boardManifest);
+export const board = serveShipped(boardManifest);
 export const eyes = serveShipped<typeof eyesPlugin>(eyesManifest);
 export const limits = serveShipped<typeof limitsPlugin>(limitsManifest);
 export const schedule = serveShipped<typeof schedulePlugin>(scheduleManifest);

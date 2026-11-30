@@ -51,6 +51,19 @@ it('orders hooks by the plugins list', async () => {
   expect(loaded.hooks.map(h => h.plugin)).toEqual(['d', 'a', 'c', 'b']);
 });
 
+const needs = (request: string, optional?: true) =>
+  serveManifest('pins', { needs: { pin: { request, ...(optional && { optional }) } } });
+
+it('fails the load on a needed request without a handler or with two handlers', async () => {
+  await expect(readPlugins([needs('pins.set')])).rejects.toThrow(
+    'plugin pins needs pins.set, which neither a listed plugin nor the engine handles'
+  );
+  await expect(readPlugins([needs('pins.set', true)])).resolves.toBeDefined();
+  await expect(readPlugins([serveManifest('rival', { handles: ['board.setField'] })])).rejects.toThrow(
+    'board.setField takes one handler, but plugin rival and the engine both handle it'
+  );
+});
+
 it('loads settings under a hyphenated plugin name', async () => {
   const loaded = await readCheckedPlugins([search('pr-img')], { 'pr-img': { limit: 10 } });
   expect(loaded.tools.issues!.context({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
