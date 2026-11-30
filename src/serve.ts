@@ -173,7 +173,6 @@ const makeWireHandler = (requests: Record.ReadonlyRecord<string, { stream?: true
 };
 
 const listenSocket = async (path: string, secret: string, handle: (request: Request) => Promise<Response>) => {
-  await rm(path, { force: true });
   const bearer = `Bearer ${secret}`;
   const server = createServer(async (incoming, outgoing) => {
     if (incoming.headers.authorization !== bearer) return void outgoing.writeHead(401).end();
@@ -194,8 +193,7 @@ const listenSocket = async (path: string, secret: string, handle: (request: Requ
       if (!response.body) return void outgoing.end();
       await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), outgoing);
     } catch {
-      if (outgoing.headersSent) outgoing.destroy();
-      else outgoing.writeHead(500).end();
+      outgoing.destroy();
     }
   });
   await once(server.listen(path), 'listening');
@@ -222,8 +220,7 @@ const fetchSocket = (path: string, secret: string) => async (input: RequestInfo 
           })
         )
     );
-    sent.on('error', reject);
-    sent.end(body);
+    sent.on('error', reject).end(body);
   });
 };
 
@@ -252,10 +249,7 @@ const openWireClient = async (path: string, secret: string, requests: WireReques
         return Effect.runPromise(Effect.mapBoth(sent, { onSuccess: a => a.value, onFailure: fail(tag) }), {
           signal,
         }).finally(end);
-      const stopped = Effect.callback<void>(resume => {
-        if (signal.aborted) return resume(Effect.void);
-        signal.addEventListener('abort', () => resume(Effect.void), { once: true });
-      });
+      const stopped = signal.aborted ? Effect.void : Effect.promise(stop => once(signal, 'abort', { signal: stop }));
       return Promise.resolve(
         Stream.toAsyncIterable(
           sent.pipe(Stream.mapError(fail(tag)), Stream.interruptWhen(stopped), Stream.ensuring(Effect.sync(end)))
@@ -332,12 +326,8 @@ const servePlugin = async (specifier: string) => {
         onExcessProperty: 'error',
       })(settings)
     : undefined;
-  const engine = await openWireClient(
-    join(sockets, 'engine.sock'),
-    secret,
-    Record.fromEntries(Record.values(plugin.needs).map(need => [need.request, need]))
-  );
-  const listed = new Set(Record.values(plugin.needs).map(need => need.request));
+  const listed = Record.fromEntries(Record.values(plugin.needs).map(need => [need.request, need]));
+  const engine = await openWireClient(join(sockets, 'engine.sock'), secret, listed);
   const openHost = (headers: Readonly<Record<string, string>>, signal: AbortSignal): RequestHost => {
     const context = parseJson(CallContext, headers[contextHeader] ?? '', `plugin ${plugin.name} call`);
     const call = { [callHeader]: headers[callHeader] ?? '' };
@@ -352,7 +342,7 @@ const servePlugin = async (specifier: string) => {
       meta: { read: () => context.meta },
       claim: async (_at, _name, key) => context.claims[key],
       need: (request, payload, schema) =>
-        listed.has(request)
+        Object.hasOwn(listed, request)
           ? runRequest(`${request} from plugin ${plugin.name}`, schema, 'encode', payload, encoded =>
               engine.call(request, encoded, call, signal)
             )
@@ -377,21 +367,11 @@ const plugins = new Map<string, Promise<unknown>>();
 export const makeProcessArgs = (launch: PluginLaunch) => [process.execPath, launch.serve, launch.module];
 
 const findModuleDirs = (dir: string): string[] =>
-  dirname(dir) === dir ? [] : [join(dir, 'node_modules'), ...findModuleDirs(dirname(dir))];
+  dirname(dir) === dir ? [] : [join(dir, 'node_modules'), ...findModuleDirs(dirname(dir))].filter(existsSync);
 
 export const makeDockerArgs = ({ module, serve, files, sockets, container }: PluginLaunch) => {
   const root = dirname(dirname(serve));
-  const runtime = [
-    dirname(serve),
-    join(root, 'package.json'),
-    dirname(module),
-    ...findModuleDirs(root).filter(existsSync),
-  ];
-  const mounts = [
-    `${files}:${files}`,
-    `${sockets}:${sockets}`,
-    ...[...new Set(runtime)].map(path => `${path}:${path}:ro`),
-  ];
+  const readable = new Set([dirname(serve), join(root, 'package.json'), dirname(module), ...findModuleDirs(root)]);
   return [
     'docker',
     ...dockerRunArgs,
@@ -400,7 +380,8 @@ export const makeDockerArgs = ({ module, serve, files, sockets, container }: Plu
     container.network_mode ?? 'none',
     ...(container.mem_limit ? ['--memory', container.mem_limit] : []),
     ...(container.cpus ? ['--cpus', String(container.cpus)] : []),
-    ...mounts.flatMap(mount => ['--volume', mount]),
+    ...[files, sockets].flatMap(path => ['--volume', `${path}:${path}`]),
+    ...[...readable].flatMap(path => ['--volume', `${path}:${path}:ro`]),
     '--workdir',
     files,
     ...[...pluginEnv, ...(container.environment ?? [])].flatMap(name => ['--env', name]),
@@ -450,8 +431,7 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
     }),
   ]);
   child.stderr.off('data', keepTail);
-  child.unref();
-  for (const pipe of [child.stdin, child.stdout, child.stderr]) (pipe as unknown as { unref(): void }).unref();
+  for (const handle of [child, child.stdin, child.stdout, child.stderr]) (handle as { unref(): void }).unref();
   const { name, needs, handles, settings, claims } = parseJson(PluginDescription, String(line), spec.module);
   for (const [tag, { digest }] of Record.toEntries(handles))
     if (Object.hasOwn(sent, tag) && digest !== readDigest(sent[tag as keyof typeof sent].request))
@@ -491,13 +471,8 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
           await Promise.all(keys.map(async key => [key, await host.claim?.('settings', '', key)] as const))
         ),
       };
-      return plugin.call(
-        tag,
-        payload,
-        { [callHeader]: call, [contextHeader]: JSON.stringify(context) },
-        host.signal,
-        () => calls.delete(call)
-      );
+      const headers = { [callHeader]: call, [contextHeader]: JSON.stringify(context) };
+      return plugin.call(tag, payload, headers, host.signal, () => calls.delete(call));
     };
   const on = Record.fromEntries(
     Record.collect(sent, (tag, { hook }) => (Object.hasOwn(handles, tag) ? [[hook, send(tag)] as const] : [])).flat()
@@ -521,9 +496,7 @@ export const startPlugin = (spec: PluginSpec, launch: (launch: PluginLaunch) => 
   const key = JSON.stringify([spec, launch.name]);
   const known = plugins.get(key);
   if (known) return known;
-  const evict = () => {
-    if (plugins.get(key) === started) plugins.delete(key);
-  };
+  const evict = () => void (plugins.get(key) === started && plugins.delete(key));
   const started = runPlugin(spec, launch, evict);
   plugins.set(key, started);
   started.catch(evict);

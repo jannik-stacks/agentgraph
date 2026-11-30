@@ -1,5 +1,5 @@
 import { basename, extname } from 'node:path';
-import { Result, Schema, SchemaIssue } from 'effect';
+import { Record, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { isRecord } from './meta.ts';
 
 export const keyLocations = ['settings', 'workflow', 'step', 'agent', 'check'] as const;
@@ -12,7 +12,7 @@ export type EngineKeys = Record<KeyLocation, readonly string[]>;
 
 const wrapping = new Set<KeyLocation>(['settings', 'workflow', 'step']);
 
-const omitContainer = ({ container: _container, ...rest }: Record<string, unknown>) => rest;
+const omitContainer = (value: unknown) => (isRecord(value) ? Struct.omit(value, ['container']) : value);
 
 export const readPluginName = (key: string) =>
   key.startsWith('./') ? basename(key, extname(key)) : key.startsWith('npm:') ? basename(key.slice(4)) : key;
@@ -28,12 +28,7 @@ export const splitKeys = (
     Object.fromEntries(Object.entries(data).filter(([key]) => engine[place.at].includes(key) === own))
   );
   const plugins = isRecord(data.plugins)
-    ? Object.fromEntries(
-        Object.entries(data.plugins).map(([key, value]) => [
-          readPluginName(key),
-          isRecord(value) ? omitContainer(value) : value,
-        ])
-      )
+    ? Record.mapEntries(data.plugins, (value, key) => [readPluginName(key), omitContainer(value)])
     : data.plugins;
   keys.push({ ...place, blocks: place.at === 'settings' ? { ...blocks, plugins } : blocks! });
   return own;
