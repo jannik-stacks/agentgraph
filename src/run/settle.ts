@@ -12,7 +12,7 @@ import { getSha } from '../hash.ts';
 import type { Applied } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
-import { readIssueWithPull, readRunSpend, runHooks } from './events.ts';
+import { findRouter, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
 import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
 
 export const useRunLink =
@@ -59,8 +59,9 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
         const of = graph.workflows[r.workflow];
         return r.id !== run.id && of !== undefined && !isQuiet(of);
       });
-      const from = findIssueStatus(run.statusUnsynced || !before ? others : [...others, before], pulled);
-      const to = findIssueStatus([...others, run], pulled)!;
+      const router = findRouter(graph)?.name;
+      const from = findIssueStatus(run.statusUnsynced || !before ? others : [...others, before], pulled, router);
+      const to = findIssueStatus([...others, run], pulled, router)!;
       if (to !== from && graph.status !== false && tracker.status)
         shown = yield* tracker.status(run.issue, to, graph.status).pipe(
           Effect.as(true),
@@ -88,7 +89,8 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
           pulled,
           r => graph.workflows[r.workflow]?.steps.map(s => s.name) ?? [],
           r => spent.get(r.id)!,
-          { ...(pull && { pull: pull.url }), ...(tracker.studio && { studio: tracker.studio }) }
+          { ...(pull && { pull: pull.url }), ...(tracker.studio && { studio: tracker.studio }) },
+          router
         );
         const on = pull?.number ?? run.issue;
         const write = tracker.writeStatusHeader;

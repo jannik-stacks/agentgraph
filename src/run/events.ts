@@ -114,11 +114,7 @@ export const writeReceivedEvents = (
     if (added.length) yield* store.trace(run.id, ...added);
   });
 
-export const pickNewest = (...times: (string | undefined)[]) =>
-  times
-    .filter(t => t !== undefined)
-    .toSorted()
-    .at(-1);
+export const pickNewest = (...times: (string | undefined)[]) => times.toSorted().findLast(t => t !== undefined);
 
 export const readContinuedRun = (run: Run, events: Event[]) =>
   Effect.gen(function* () {
@@ -155,7 +151,7 @@ export const pickEventOutcome = (
   const delivered = { ...m, issue: run.issue };
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
   const outcome =
-    tell || (isParked(run) && isQuiet(w)) || isDeliveredTo(graph, w.name, m) || isCommand(m)
+    tell || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m)
       ? (getEventOutcome(graph, w, run, delivered, lined, target, o.hooked?.get(m.id)) ??
         (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
       : undefined;

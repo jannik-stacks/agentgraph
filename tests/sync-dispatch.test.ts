@@ -504,9 +504,22 @@ describe('a tell to a run parked by an engine error', () => {
     waiting: { on: 'engine', error: 'SessionStop' },
     retried: true,
   };
-  const settle = async (lines: Trace[]) => {
+  const { on: _on, ...work } = small.workflows.issue!;
+  const routed = {
+    ...small,
+    workflows: {
+      issue: { ...work, on: { issues: { label: 'agent:ready' } } },
+      router: { ...work, name: 'router', on: { issue_comment: {} } },
+    },
+    agents: {
+      ...small.agents,
+      implementor: { ...small.agents.implementor!, returns: [...small.agents.implementor!.returns, 'tell' as const] },
+    },
+  };
+  const settle = async (lines: Trace[], said?: string) => {
     const where = world();
-    const { run, specs } = services(where, []);
+    if (said) where.human(said, minutesAgo(1));
+    const { run } = services(where, []);
     await run(
       Effect.flatMap(Store, s =>
         Effect.andThen(
@@ -515,21 +528,22 @@ describe('a tell to a run parked by an engine error', () => {
         )
       )
     );
-    await run(syncIssue(small, { issue: 7 }));
-    return { stored: await run(Effect.flatMap(Store, s => s.get('run-7'))), specs };
+    await run(syncIssue(said ? routed : small, { issue: 7 }));
+    const answers = readTrace(where.data, 'run-7').flatMap(t =>
+      'outcome' in t && t.outcome.kind === 'answer' ? [t.outcome.text] : []
+    );
+    return { answers, runs: (await run(Effect.flatMap(Store, s => s.list()))).map(r => r.id) };
   };
 
-  it('counts as a move, so the engine retry waits out its backoff from the tell', async () => {
-    const { stored, specs } = await settle([retry(minutesAgo(60)), tellLine(minutesAgo(1))]);
-    expect(stored).toMatchObject({ status: 'waiting', waiting: { on: 'engine' } });
-    expect(specs).toEqual([]);
+  it('wakes it with the told text, also after the engine retries ran out', async () => {
+    const lines = [5, 4, 3, 2, 1].map(n => retry(minutesAgo(60 + n)));
+    const { answers } = await settle([...lines, tellLine(minutesAgo(1))]);
+    expect(answers).toEqual([...lines.map(() => engineRetry), 'Use hello.txt.']);
   });
 
-  it('is not delivered when nothing moved after it', async () => {
-    const lines = [5, 4, 3, 2, 1].map(n => retry(minutesAgo(60 + n)));
-    const { stored, specs } = await settle([...lines, tellLine(minutesAgo(1))]);
-    expect(stored).toMatchObject({ step: 'implement', status: 'waiting', waiting: { on: 'engine' } });
-    expect(specs).toEqual([]);
+  it('wakes it with a reply on the issue instead of routing the reply', async () => {
+    const { answers, runs } = await settle([retry(minutesAgo(60))], '/agent Use hello.txt.');
+    expect([answers, runs]).toEqual([[engineRetry, 'Use hello.txt.'], ['run-7']]);
   });
 
   it('still accepts on: pull_request and starts nothing for a pull request or a comment on it', async () => {
