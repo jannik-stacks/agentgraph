@@ -447,7 +447,8 @@ describe('runner plugins', () => {
       'agentgraph.config.ts': `import config from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../agentgraph.config.ts')).href)};
 import { Effect, Layer } from '${import.meta.resolve('effect')}';
 import { Runner } from '${pathToFileURL(join(import.meta.dirname, '../src/sandbox.ts')).href}';
-export default { ...config, plugins: [...config.plugins, { name: 'mine', runner: () => ${runner} }] };
+import { makeRunnerPlugin } from '${pathToFileURL(join(import.meta.dirname, '../src/plugins/runners/serve.ts')).href}';
+export default { ...config, plugins: [...config.plugins, makeRunnerPlugin({ name: 'mine', runner: () => ${runner} })] };
 `,
     });
     return join(dir, 'agentgraph.config.ts');
@@ -470,7 +471,7 @@ export default { ...config, plugins: [...config.plugins, { name: 'mine', runner:
   });
 
   it('refuses a runner whose layer provides no Runner', async () => {
-    expect(await why('mine', await writeConfig('Layer.empty'))).toBe('runner mine provides no Runner');
+    await expect(why('mine', await writeConfig('Layer.empty'))).rejects.toThrow(/Runner/);
   });
 
   it('types the runner host and the layer a runner returns', () => {

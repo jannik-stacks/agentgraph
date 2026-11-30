@@ -163,7 +163,10 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       triggers: builtinTriggers,
       watches: {},
       runners: {},
-      auths: {},
+      offered: {},
+      openRequests: () => {
+        throw new Error('no requests in fixtures');
+      },
       env: {},
     },
   };

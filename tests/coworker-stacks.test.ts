@@ -8,7 +8,7 @@ import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { Sandbox, SandboxError } from '../src/sandbox.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
@@ -19,7 +19,7 @@ import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, services, readTrace, bodies, driveStored, fresh, say, comment } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
 import { runSteps } from '../src/run/steps.ts';
-import { type Run, type SessionEvent, type SessionSpec, type Trace } from '../src/types.ts';
+import { type Run, type SessionEvent, type SessionSpec, type Trace, SandboxError } from '../src/types.ts';
 
 const land = (where: ReturnType<typeof world>, head: string, squash: (clone: string) => void) => {
   const clone = join(where.root, 'clone');

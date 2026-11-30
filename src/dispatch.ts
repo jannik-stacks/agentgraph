@@ -42,7 +42,7 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
 ) => {
   const host = (plugin: string, binding: Binding): O & RequestHost => {
     const subject = binding.subject && Object.freeze({ ...binding.subject });
-    const handled = needs.get(plugin) ?? [];
+    const handled = plugin === 'engine' ? [...handlers.keys()] : (needs.get(plugin) ?? []);
     const self: O & RequestHost = {
       ...open(plugin, binding),
       ...binding,

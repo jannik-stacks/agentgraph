@@ -5,10 +5,11 @@ import { dockerRunner } from '../src/plugins/runners/docker.ts';
 import { getCheckoutPaths, makeSandbox } from '../src/mirror.ts';
 import { delimiter, join } from 'node:path';
 import { Runner, Sandbox } from '../src/sandbox.ts';
-import { git, tmp } from './kit.ts';
+import { git, runInProcess, tmp } from './kit.ts';
+import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import { type SandboxCommand, type CommandExit } from '../src/types.ts';
 
-export const dockerSandbox = (o: Parameters<typeof makeSandbox>[0] & Parameters<typeof dockerRunner>[0]) =>
+export const dockerSandbox = (o: Omit<Parameters<typeof makeSandbox>[0], 'run'> & Parameters<typeof dockerRunner>[0]) =>
   Layer.effect(
     Sandbox,
     Effect.gen(function* () {
@@ -44,7 +45,10 @@ export const dockerSandbox = (o: Parameters<typeof makeSandbox>[0] & Parameters<
               ),
       } satisfies Sandbox['Service'];
     })
-  ).pipe(Layer.provide(makeSandbox(o)), Layer.provideMerge(dockerRunner(o)));
+  ).pipe(
+    Layer.provide(makeSandbox({ ...o, run: runInProcess })),
+    Layer.provideMerge(makeSharedRunner(dockerRunner(o)))
+  );
 
 export const makeDockerOrigin = () => {
   const dir = tmp('origin');

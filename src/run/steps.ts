@@ -7,7 +7,7 @@ import { Tracker } from '../tracker.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { getEvents } from '../context.ts';
-import { Sandbox, SandboxError } from '../sandbox.ts';
+import { Sandbox } from '../sandbox.ts';
 import { ensureGraphRef, readGit, commitCheckout, readEngineVersions } from '../git.ts';
 import {
   readIssueWithPull,
@@ -25,7 +25,15 @@ import { readBaseGain, moveCheckoutOnto, moveSavedWork } from './pull/follow.ts'
 import { findStackBase } from './pull/branch.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
-import { type Outcome, type Run, type SessionStop, type StoreError, type TrackerError, formatCause } from '../types.ts';
+import {
+  type Outcome,
+  type Run,
+  type SessionStop,
+  type StoreError,
+  type TrackerError,
+  formatCause,
+  SandboxError,
+} from '../types.ts';
 
 const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 

@@ -7,7 +7,7 @@ import { makeSandbox } from '../src/mirror.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { makeFakeModal } from './doubles/modal.ts';
 import { makeTestGraph } from './fixtures.ts';
-import { git, makeTestContext, tmp } from './kit.ts';
+import { git, makeTestContext, runInProcess, serveSandbox, tmp } from './kit.ts';
 import { type SandboxCommand } from '../src/types.ts';
 
 const fake = makeFakeModal(tmp('modal'));
@@ -37,8 +37,9 @@ const use = <A, E>(
       ),
       Effect.scoped,
       Effect.provide(
-        makeSandbox({ data, origin: origin() }).pipe(
-          Layer.provide(Layer.orDie(makeModalRunner(fake.client, { image: 'unused' }, { data }, gateway)))
+        serveSandbox(
+          { data, origin: origin() },
+          Layer.orDie(makeModalRunner(fake.client, { image: 'unused' }, { data }, gateway))
         )
       )
     )
@@ -166,7 +167,7 @@ describe('the Modal runner', () => {
     'runs a command in a live Modal box',
     async () => {
       const data = tmp('data');
-      const layer = makeSandbox({ data, origin: origin() }).pipe(
+      const layer = makeSandbox({ data, origin: origin(), run: runInProcess }).pipe(
         Layer.provide(
           Layer.orDie(
             modal({ image: process.env.MODAL_IMAGE ?? 'buildpack-deps:bookworm-scm', app: 'agentgraph-smoke' }).runner!(

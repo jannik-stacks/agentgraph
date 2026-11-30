@@ -13,7 +13,7 @@ import {
   removeThreads,
   formatParagraphs,
 } from '../workflow.ts';
-import { sandboxPaths, SandboxError } from '../sandbox.ts';
+import { sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
 import { Tracker } from '../tracker.ts';
@@ -61,6 +61,7 @@ import {
   SessionStop,
   type StoreError,
   type TrackerError,
+  SandboxError,
 } from '../types.ts';
 
 const decodeProposal = Schema.decodeUnknownResult(AgentProposal, { onExcessProperty: 'error' });

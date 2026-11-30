@@ -166,10 +166,28 @@ describe('definePlugin', () => {
     ],
     [{ name: 'odder', needs: { odd: Odd } }, 'request test.odd has a check its digest cannot represent'],
     [
-      { name: 'ticks', handles: [Ticks], hooks: { async *'test.ticks'() {} } },
-      'plugin ticks: test.ticks streams; only events streams',
+      { name: 'ticks', handles: [Ticks], hooks: { 'test.ticks': async () => [] } },
+      'test.ticks streams; hook it with an async function*',
+    ],
+    [
+      { name: 'once', handles: [SetField], hooks: { async *'board.setField'() {} } },
+      'board.setField answers once; hook it without a generator',
     ],
   ])('rejects the declaration %#', (plugin, why) => {
     expect(() => definePlugin(plugin as never)).toThrow(why);
+  });
+
+  it('streams a request hooked with an async function*', async () => {
+    const ticks = definePlugin({
+      name: 'ticks',
+      handles: [Ticks],
+      hooks: {
+        async *'test.ticks'() {
+          yield* ['a', 'b'];
+        },
+      },
+    });
+    const items = (await ticks.handles['test.ticks'].hook(undefined, {} as never)) as AsyncIterable<unknown>;
+    expect(await Array.fromAsync(items)).toEqual(['a', 'b']);
   });
 });

@@ -19,7 +19,8 @@ import {
 type PluginKey =
   | Schema.Top
   | { at: readonly ('settings' | 'workflow' | 'step' | 'on')[]; schema: Schema.Codec<unknown, unknown> };
-type NeedCall<R> = (payload: Rpc.Payload<R>) => Promise<Rpc.Success<R>>;
+type Answer<R> = [Rpc.SuccessChunk<R>] extends [never] ? Promise<Rpc.Success<R>> : AsyncIterable<Rpc.SuccessChunk<R>>;
+type NeedCall<R> = (payload: Rpc.Payload<R>) => Promise<Awaited<Answer<R>>>;
 
 export type RequestContext<K, N> = Binding & {
   keys: {
@@ -40,7 +41,7 @@ type RequestHooks<K, N, T> = {
   [R in keyof T]?: (
     payload: Rpc.Payload<T[R]>,
     context: RequestContext<R extends 'events' ? { [P in keyof K as K[P] extends Schema.Top ? P : never]: K[P] } : K, N>
-  ) => [Rpc.SuccessChunk<T[R]>] extends [never] ? Promise<Rpc.Success<T[R]>> : AsyncIterable<Rpc.SuccessChunk<T[R]>>;
+  ) => Answer<T[R]>;
 };
 
 export type RequestHost = Omit<RequestContext<unknown, unknown>, 'keys' | 'needs' | 'meta'> & {
@@ -60,15 +61,23 @@ export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unkno
 
 export const optional = <R extends PluginRequest>(request: R) => ({ request, optional: true as const });
 
-const runHook =
-  (request: PluginRequest, run: (payload: unknown, host: RequestHost) => unknown): RequestHook =>
-  (input, host) =>
-    runRequest(request._tag, request, 'decode', input, async payload => run(payload, host));
+const runHook = (
+  request: PluginRequest,
+  run: (payload: unknown, host: RequestHost) => unknown,
+  hook: unknown
+): RequestHook => {
+  const stream = readRequest(request).stream;
+  if (stream !== (Object.prototype.toString.call(hook) === '[object AsyncGeneratorFunction]'))
+    throw new Error(
+      `${request._tag} ${stream ? 'streams; hook it with an async function*' : 'answers once; hook it without a generator'}`
+    );
+  return (input, host) => runRequest(request._tag, request, 'decode', input, async payload => run(payload, host));
+};
 
 export const makeHandler = <R extends PluginRequest>(
   request: R,
-  run: (payload: Rpc.Payload<R>, host: RequestHost) => Promise<Rpc.Success<R>>
-) => ({ [request._tag]: { digest: readDigest(request), hook: runHook(request, run as RequestHook) } });
+  run: (payload: Rpc.Payload<R>, host: RequestHost) => Answer<R>
+) => ({ [request._tag]: { digest: readDigest(request), hook: runHook(request, run as RequestHook, run) } });
 
 export const definePlugin = <
   K extends Record.ReadonlyRecord<string, PluginKey>,
@@ -89,8 +98,6 @@ export const definePlugin = <
       throw new Error(`plugin ${name}: key ${key} can sit in settings or on only; the key ${name} can sit anywhere`);
   const listed: Record.ReadonlyRecord<string, PluginRequest | { request: PluginRequest; optional: true }> = needs;
   const wanted = Record.map(listed, need => ('optional' in need ? need : { request: need }));
-  for (const request of [...handles, ...Record.values(wanted).map(need => need.request)])
-    if (readRequest(request).stream) throw new Error(`plugin ${name}: ${request._tag} streams; only events streams`);
   const declared = new Map(handles.map(request => [request._tag, request]));
   if (declared.size < handles.length) throw new Error(`plugin ${name} lists a request twice in handles`);
   const given = Record.filter(
@@ -123,7 +130,7 @@ export const definePlugin = <
     const shipped = Object.hasOwn(sent, tag) ? sent[tag as keyof typeof sent] : undefined;
     const request = shipped?.request ?? declared.get(tag);
     if (!request) throw new Error(`plugin ${name} hooks ${tag}; list its request in handles`);
-    const run = runHook(request, async (payload, host) => hook(payload, (await open(host)) as never));
+    const run = runHook(request, async (payload, host) => hook(payload, (await open(host)) as never), hook);
     if (shipped?.hook === 'watch') events = hook;
     else if (shipped) on[shipped.hook] = run;
     else handlers[tag] = { digest: readDigest(request), hook: run };

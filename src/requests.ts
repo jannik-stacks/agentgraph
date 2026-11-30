@@ -4,6 +4,7 @@ import { Event, issueStatuses, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { Watch } from './result.ts';
+import { CommandLimits, ResourceUsage, SandboxError } from './types.ts';
 
 export const Status = Schema.Literals(issueStatuses);
 
@@ -59,17 +60,36 @@ export const runRequest = async (
   run: (payload: unknown) => Promise<unknown>
 ) => {
   if (!request) return run(input);
-  const { payload, success, error } = readRequest(request);
-  const result = await run(runCodec(where, 'payload', payload, how, input)).catch((thrown: unknown) => {
+  const { payload, success, error, stream } = readRequest(request);
+  const fail = (thrown: unknown): never => {
     if (how === 'encode' && thrown instanceof RequestFailure)
       throw runCodec(where, 'error', error, 'decode', thrown.failure);
     if (how === 'decode' && Schema.is(error)(thrown))
       throw new RequestFailure(`${where} failed: ${String(thrown)}`, runCodec(where, 'error', error, 'encode', thrown));
     if (thrown instanceof StrayError) throw thrown;
     throw new StrayError(`${where} threw outside its error schema: ${String(thrown)}`, { cause: thrown });
-  });
-  return runCodec(where, 'result', success, how === 'encode' ? 'decode' : 'encode', result);
+  };
+  const result = await run(runCodec(where, 'payload', payload, how, input)).catch(fail);
+  const convert = (part: string, value: unknown) =>
+    runCodec(where, part, success, how === 'encode' ? 'decode' : 'encode', value);
+  return stream
+    ? mapItems(result as AsyncIterable<unknown>, item => convert('item', item), fail)
+    : convert('result', result);
 };
+
+async function* mapItems(
+  items: AsyncIterable<unknown>,
+  convert: (item: unknown) => unknown,
+  fail: (e: unknown) => never
+) {
+  const iterator = items[Symbol.asyncIterator]();
+  try {
+    for (let next = await iterator.next().catch(fail); !next.done; next = await iterator.next().catch(fail))
+      yield convert(next.value);
+  } finally {
+    await iterator.return?.();
+  }
+}
 
 const StatusChanged = Rpc.make('status.changed', {
   payload: { from: Schema.optionalKey(Status), to: Status },
@@ -110,6 +130,56 @@ export const Events = Rpc.make('events', {
 const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown));
 export const ReadInstances = Rpc.make('instances.read', {
   success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
+});
+
+const EnvName = Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/));
+const Reference = Schema.NonEmptyString;
+
+export const RunCommand = Rpc.make('command.run', {
+  payload: {
+    argv: Schema.NonEmptyArray(Schema.String),
+    workspace: Schema.Struct({
+      work: Reference,
+      home: Schema.optionalKey(Reference),
+      graph: Schema.optionalKey(Reference),
+      input: Schema.optionalKey(Reference),
+      output: Schema.optionalKey(Reference),
+    }),
+    profile: Schema.Struct({
+      network: Schema.Literals(['none', 'proxy', 'open']),
+      readonly: Schema.optionalKey(Schema.Literal(true)),
+      limits: Schema.optionalKey(CommandLimits),
+      tools: Schema.optionalKey(Schema.Struct({ url: Schema.String, host: Schema.String })),
+    }),
+    env: Schema.Record(EnvName, Schema.String),
+    credentials: Schema.Record(EnvName, Reference),
+    timeoutMs: Schema.Finite.check(Schema.isGreaterThan(0)),
+  },
+  success: Schema.Union([
+    Schema.Struct({ type: Schema.Literal('line'), text: Schema.String }),
+    Schema.Struct({ type: Schema.Literal('exit'), code: Schema.Int, used: ResourceUsage }),
+  ]),
+  error: SandboxError,
+  stream: true,
+});
+
+export const ReadCredential = Rpc.make('credential.read', {
+  payload: { reference: Reference },
+  success: Schema.String,
+  error: Refused,
+});
+
+export const CheckLogin = Rpc.make('login.check', {
+  payload: {
+    url: Schema.String,
+    headers: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+    form: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  },
+  success: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal('user'), user: Schema.String }),
+    Schema.Struct({ kind: Schema.Literal('login'), url: Schema.String }),
+    Schema.Struct({ kind: Schema.Literal('refuse'), why: Schema.String }),
+  ]),
 });
 
 export const sent = {

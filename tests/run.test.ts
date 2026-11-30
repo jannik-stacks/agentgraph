@@ -8,7 +8,7 @@ import { syncIssue } from '../src/run/sync.ts';
 import { harnessSession } from '../src/harnesses.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
-import { Sandbox, SandboxError } from '../src/sandbox.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { getEventOutcome, makeEventWithCall } from '../src/verbs.ts';
@@ -36,7 +36,7 @@ import { readEngineVersion } from '../src/git.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { board, github } from '../src/plugins/index.ts';
 import { writeStatus } from '../src/run/settle.ts';
-import { type Checkout, type SandboxCommand, type Run, type SessionEvent } from '../src/types.ts';
+import { type Checkout, type SandboxCommand, type Run, type SessionEvent, SandboxError } from '../src/types.ts';
 
 const registry = { registry: { triggers: builtinTriggers } };
 

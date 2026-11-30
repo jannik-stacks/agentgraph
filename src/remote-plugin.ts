@@ -108,6 +108,8 @@ const ServiceLine = Schema.Union([
   Ask,
   Schema.Struct({ done: Schema.Literal(true), result: Schema.optionalKey(Schema.Unknown) }),
   Schema.Struct({ error: Schema.String, failure: Schema.optionalKey(Schema.Unknown) }),
+  Schema.Struct({ stream: Schema.Literal(true) }),
+  Schema.Struct({ item: Schema.Unknown }),
 ]);
 export type ServiceLine = typeof ServiceLine.Encoded;
 
@@ -233,27 +235,42 @@ export const makeService = (entry: ServedEntry) => {
   ) => {
     const service = await openService(entry, context);
     const id = randomUUID();
+    const stop = new AbortController();
     const post = (route: string, payload: object) =>
       fetch(`${service.url}/${route}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...readAuth(service) },
         body: JSON.stringify(payload),
-        ...(signal && { signal }),
+        signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal,
       });
     const response = await post(path, { call: id, repo: context.repo, ...body });
     if (!response.ok || !response.body) throw new Error(`plugin ${manifest.name}: ${path} answered ${response.status}`);
-    for await (const text of createInterface({ input: Readable.fromWeb(response.body as ReadableStream) })) {
-      const line = parseJson(ServiceLine, text, `plugin ${manifest.name}`);
-      if ('failure' in line) throw new RequestFailure(line.error, line.failure);
-      if ('error' in line) throw new Error(`plugin ${manifest.name}: ${line.error}`);
-      if ('done' in line) return line.result;
-      const reply = await answer(line, context).then(
-        value => ({ value }),
-        (error: unknown) => ({ error: error instanceof Error ? error.message : String(error), ...readFailure(error) })
-      );
-      await post('answers', { call: id, ask: line.ask, ...reply });
-    }
-    throw new Error(`plugin ${manifest.name}: ${path} ended without a result`);
+    const lines = createInterface({ input: Readable.fromWeb(response.body as ReadableStream) })[Symbol.asyncIterator]();
+    const read = async () => {
+      for (let next = await lines.next(); !next.done; next = await lines.next()) {
+        const line = parseJson(ServiceLine, next.value, `plugin ${manifest.name}`);
+        if ('failure' in line) throw new RequestFailure(line.error, line.failure);
+        if ('error' in line) throw new Error(`plugin ${manifest.name}: ${line.error}`);
+        if (!('ask' in line)) return line;
+        const reply = await answer(line, context).then(
+          value => ({ value }),
+          (error: unknown) => ({ error: error instanceof Error ? error.message : String(error), ...readFailure(error) })
+        );
+        await post('answers', { call: id, ask: line.ask, ...reply });
+      }
+      throw new Error(`plugin ${manifest.name}: ${path} ended without a result`);
+    };
+    const first = await read();
+    if (!('stream' in first)) return 'done' in first ? first.result : undefined;
+    return (async function* () {
+      try {
+        for (let line = await read(); 'item' in line; line = await read()) yield line.item;
+      } catch (e) {
+        if (!signal?.aborted) throw e;
+      } finally {
+        stop.abort();
+      }
+    })();
   };
   const watch = async (context: CallContext) => {
     const stop = new AbortController();

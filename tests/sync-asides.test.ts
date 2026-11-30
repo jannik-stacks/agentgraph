@@ -7,7 +7,7 @@ import { syncIssue } from '../src/run/sync.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { Sandbox, SandboxError } from '../src/sandbox.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
@@ -19,7 +19,7 @@ import { world, push, pull, services, readTrace, reactions, bodies, fresh, say, 
 import { runSteps } from '../src/run/steps.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
-import { type Agent, type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
+import { type Agent, type SessionEvent, type SessionSpec, TrackerError, SandboxError } from '../src/types.ts';
 
 describe('syncIssue', () => {
   it('takes an approval that came before a later trace line of the waiting run, such as a rebase', async () => {

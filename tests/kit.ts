@@ -5,8 +5,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findIssueDir } from '../src/plugins/folder.ts';
-import { Schema } from 'effect';
+import { Layer, Schema } from 'effect';
+import { readCredential, type RunCommandCall } from '../src/command.ts';
+import { makeSandbox } from '../src/mirror.ts';
+import { RunCommand, runRequest } from '../src/requests.ts';
 import { type HookContext, type PluginContext, makeRemotePlugin } from '../src/plugin.ts';
+import { local } from '../src/plugins/runners.ts';
+import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
+import type { Runner } from '../src/sandbox.ts';
 import type { PluginManifest } from '../src/remote-plugin.ts';
 import type { RunRecord } from '../src/types.ts';
 
@@ -16,6 +22,18 @@ export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> =
   files: { dir: tmpdir(), read: async () => undefined, write: async () => {} },
   log: () => {},
 });
+
+export const runInProcess: RunCommandCall = (payload, signal) =>
+  runRequest(RunCommand._tag, RunCommand, 'encode', payload, encoded =>
+    local().handles!['command.run']!.hook(encoded, {
+      ...makeTestHookContext(),
+      signal,
+      need: async (_, asked) => readCredential((asked as { reference: string }).reference),
+    })
+  );
+
+export const serveSandbox = (o: Omit<Parameters<typeof makeSandbox>[0], 'run'>, runner: Layer.Layer<Runner>) =>
+  makeSandbox({ ...o, run: runInProcess }).pipe(Layer.provide(makeSharedRunner(runner)));
 
 export const makeTestHookContext = <S = undefined>(
   settings?: S,
