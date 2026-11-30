@@ -1,6 +1,6 @@
 import { type Context, Effect, Layer, Redacted, Stream } from 'effect';
 import { makeHandler, makePlugin, type PluginContext, type RunnerHost } from '../../plugin.ts';
-import { ReadCredential, readDigest, RunCommand } from '../../requests.ts';
+import { ReadCredential, RunCommand } from '../../requests.ts';
 import { Runner, type RunnerCheckout } from '../../sandbox.ts';
 import { SandboxError } from '../../types.ts';
 
@@ -65,6 +65,6 @@ export const makeRunnerPlugin = (definition: {
   makePlugin({
     ...definition,
     runner: host => makeSharedRunner(definition.runner(host)),
-    needs: { credential: { request: ReadCredential._tag, digest: readDigest(ReadCredential) } },
+    needs: { credential: ReadCredential },
     handles,
   });

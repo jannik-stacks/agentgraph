@@ -1,4 +1,4 @@
-import { type Step, type Workflow, getStepReturns } from '../../../src/workflow.ts';
+import { type Step, type Workflow, getStepReturns, getStepsTogether } from '../../../src/workflow.ts';
 import type { Agent, Check, Run } from '../../../src/types.ts';
 
 export type WorkflowGraph = {
@@ -9,6 +9,7 @@ export type WorkflowGraph = {
     checks: { name: string; mode: Check['mode']; agent?: string; traces?: true }[];
     tries: number;
     each?: string;
+    beside?: string[];
     dispatches?: true;
     writes?: Agent['returns'];
     model?: string;
@@ -53,7 +54,8 @@ export function makeWorkflowGraph(
   const visits = (k: number) => 1 + loops.reduce((n, l) => (l.to <= k && k <= l.from ? n + l.rounds : n), 0);
   const worst = w.steps.reduce((n, s, k) => n + ('agent' in s.does ? s.tries * visits(k) : 0), 0);
 
-  const current = run ? index(run.step) : -1;
+  const running = run ? getStepsTogether(w.steps, run.step).map(s => index(s.name)) : [];
+  const current = running.at(-1) ?? -1;
   const reached = run
     ? run.status === 'done'
       ? w.steps.length - 1
@@ -74,13 +76,18 @@ export function makeWorkflowGraph(
     }),
     tries: s.tries,
     ...(s.each !== undefined && { each: s.each }),
+    ...(getStepsTogether(w.steps, s.name).length > 1 && {
+      beside: getStepsTogether(w.steps, s.name).flatMap(o => (o === s ? [] : [o.name])),
+    }),
     ...(getStepReturns(s, agents).includes('run') && { dispatches: true as const }),
     ...('agent' in s.does &&
       agents[s.does.agent] && { writes: agents[s.does.agent]!.returns.filter(k => github.has(k)) }),
     ...('agent' in s.does && agents[s.does.agent]?.model !== undefined && { model: agents[s.does.agent]!.model }),
     ...('agent' in s.does && agents[s.does.agent]?.reads && { traces: true as const }),
     ...('wait' in s.does && s.back && { asides: true as const }),
-    ...(run && { run: { tries: k === current ? run.tries : 0, current: k === current, visited: k <= reached } }),
+    ...(run && {
+      run: { tries: running.includes(k) ? run.tries : 0, current: running.includes(k), visited: k <= reached },
+    }),
   }));
 
   const edges: WorkflowGraph['edges'] = [

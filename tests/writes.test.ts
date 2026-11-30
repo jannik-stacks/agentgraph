@@ -1,11 +1,11 @@
 import { Effect, Layer } from 'effect';
 import { expect, test } from 'vitest';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
-import { writeSubject } from '../src/tracker.ts';
-import { readSubject } from '../src/reads.ts';
-import { getOperationKey, useRunLink, writeOnce } from '../src/run/settle.ts';
+import { readSubject, writeSubject } from '../src/subjects.ts';
+import { getOperationKey, useRunLink, writeOnce, writeStatus } from '../src/run/settle.ts';
+import { transition } from '../src/workflow.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { bodies, fresh, world } from './world.ts';
+import { bodies, fresh, graph, w, world } from './world.ts';
 
 test('a retry after a crash between the post and its receipt posts once', async () => {
   const where = world();
@@ -29,5 +29,22 @@ test('a retry after a crash between the post and its receipt posts once', async 
   );
   expect(applied).toMatchObject({ ok: true, operation: key, issue: 7 });
   const issue = await Effect.runPromise(readSubject(7).pipe(Effect.provide(tracker)));
+  expect(bodies(issue).filter(body => body.includes('Which greeting?'))).toHaveLength(1);
+});
+
+test('a replayed status of a waiting run posts its question once before the run is saved', async () => {
+  const where = world();
+  const { statusUnsynced: _shown, ...running } = fresh();
+  const asked = transition(w, running, { kind: 'ask', question: 'Which greeting?' });
+  expect(asked.status).toBe('waiting');
+  const layer = Layer.merge(makeFolderLayer(where.tracker), fileStore(where.data));
+  const issue = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* Effect.flatMap(Store, s => s.put(running));
+      yield* writeStatus(w, asked, graph);
+      yield* writeStatus(w, asked, graph);
+      return yield* readSubject(7);
+    }).pipe(Effect.provide(layer))
+  );
   expect(bodies(issue).filter(body => body.includes('Which greeting?'))).toHaveLength(1);
 });

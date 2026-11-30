@@ -46,11 +46,11 @@ The clone lists `schedule()`, and the package build ships its service entry. <!-
 
 ### Project boards
 
-Set `issues.column` to a Status column. Set `project` to `owner/number` to select a board. Otherwise the GitHub tracker trusts columns on the repository owner's boards. With both `label` and `column`, either starts work. A column start also adds the label. Leaving the column keeps the run active. [Board credentials](github.md#project-boards) <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#githubTracker src/run/events.ts#makeColumnTrust src/run/sync.ts#startTriggeredRuns -->
+Set `issues.column` to a Status column. Set `project` to `owner/number` to select a board. Otherwise the GitHub tracker trusts columns on the repository owner's boards. With both `label` and `column`, either starts work. A column start also adds the label. Leaving the column keeps the run active. [Board credentials](github.md#project-boards) <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/run/events.ts#makeColumnTrust src/run/sync.ts#startTriggeredRuns -->
 
 ## Trust and scope
 
-The GitHub tracker requires write access and excludes bot accounts. An explicit instance trust list limits access to named writers. Without a list, a writer must be an owner, member or collaborator when GitHub supplies an association. The tracker caches successful permission lookups for ten minutes. It withholds text from untrusted authors. The graph's `milestone` limits new work. [Instance settings](local.md#named-instances-and-settings) <!-- code: src/plugins/github.ts#githubTracker src/harnesses.ts#getSettings src/run/events.ts#isInScope -->
+The GitHub tracker requires write access and excludes bot accounts. An explicit instance trust list limits access to named writers. Without a list, a writer must be an owner, member or collaborator when GitHub supplies an association. The tracker caches successful permission lookups for ten minutes. It withholds text from untrusted authors. The graph's `milestone` limits new work. [Instance settings](local.md#named-instances-and-settings) <!-- code: src/plugins/github.ts#makeGithub src/harnesses.ts#getSettings src/run/events.ts#isInScope -->
 
 ## Commands
 
@@ -89,11 +89,28 @@ The first `issue_comment` workflow with a step granted `tell` acts as a router. 
 
 ## Tries and waits
 
-An agent gets its role, skills, workflow text, issue and pull request, feedback and grants. It can read `/input/issue.md` and `/input/news.md`. News updates every minute. A script step passes on exit zero and may return granted proposals. A failed try returns findings. When `tries` or `rounds` run out, the engine waits. An answer grants another attempt or return. A step with `carry` passes its successful reply without proposal blocks. [Session reuse](reference.md#sessions) <!-- code: src/context.ts#context src/run/attempt.ts#runAttempt src/workflow.ts#transition -->
+An agent gets its role, skills, workflow text, issue and pull request, feedback and grants. It can read `/input/issue.md` and `/input/news.md`. News updates every minute. A script step passes on exit zero and may return granted proposals. A failed try returns findings. When `tries` or `rounds` run out, the engine waits. An answer grants another attempt or return. [Session reuse](reference.md#sessions) <!-- code: src/context.ts#context src/run/attempt.ts#runAttempt src/workflow.ts#transition -->
 
 At a human wait with a return step and an open pull request, an answer can start an aside. It forks the return step's session or opens a fresh one on the pull request head. The engine discards checkout edits. A granted `comment` posts a reply, `back` resumes work and an empty list keeps waiting. Without an open pull request, the answer can send the run back directly. <!-- code: src/run/aside.ts#runAside src/run/sync.ts#deliverEventsToWaitingRuns -->
 
 While a step works, `steer` sends comments through news and asks for another turn if the session missed one. `queue` waits until the try and checks finish. `cancel` interrupts the try and adds the feedback without counting the try. Answers combine in time order. The first non-answer outcome takes precedence. <!-- code: src/run/attempt.ts#runAttempt src/verbs.ts#mergeOutcomes -->
+
+## Needs and steps that run together
+
+A step lists earlier steps in `needs`. It is entered with one `## What the <step> step reported` section for each needed step that reported, in `needs` order. A step without `needs` follows the step before it and gets no report. A pass stores a step's reply only when some step needs it, and a restart at a step gives it the same sections. A step's `needs` must name earlier steps and must include the step before it, or equal that step's `needs`. A step's `needs` are separate from the `needs` of a plugin. <!-- code: src/workflow.ts#transition src/workflow.ts#begin -->
+
+Adjacent steps with the same `needs` run together. Their sessions start at once on the one shared checkout. Each writes its trace under its own step name, starts fresh and keeps no session. A pass moves to the step after them. Their proposals count as one reply, granted by the union of their agents' returns. A session error retries all of them, and a restart at any of them runs them all. These steps hold only `agent`, `skill` and `needs`. Each agent must be read-only and must not set `session: same`.
+
+```yaml
+steps:
+  implement: { agent: implementor, checks: [tests] }
+  review-a: { agent: reviewer-a, needs: [implement] }
+  review-b: { agent: reviewer-b, needs: [implement] }
+  triage: { agent: triager, needs: [review-a, review-b], back: implement, until: no finding survives triage }
+  merge: { wait: human, back: implement }
+```
+
+Both reviews name `implement` because they share its checkout and must follow it. <!-- code: src/workflow.ts#getStepsTogether src/workflow.ts#transition -->
 
 ## Limits on an issue
 

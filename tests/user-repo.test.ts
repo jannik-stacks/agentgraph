@@ -18,8 +18,8 @@ import { Effect, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { findDeadCheckouts } from '../src/mirror.ts';
-import { mergePull, writePullToRepo, makeFolderLayer } from '../src/plugins/folder.ts';
-import { writeReview } from './tracker-cli-fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { mergePull, writePullToRepo, writeReview } from './tracker-cli-fixtures.ts';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted } from '../bin/instance.ts';
 

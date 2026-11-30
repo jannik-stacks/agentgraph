@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findIssueDir } from '../src/plugins/folder.ts';
-import { Layer } from 'effect';
+import { Effect, Layer } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeSandbox } from '../src/mirror.ts';
 import { RunCommand, runRequest } from '../src/requests.ts';
 import type { HookContext, PluginContext } from '../src/plugin.ts';
 import { local } from '../src/plugins/runners.ts';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
+import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { Runner } from '../src/sandbox.ts';
 import type { RunRecord } from '../src/types.ts';
 
@@ -55,6 +56,16 @@ export const makeTestHookContext = <S = undefined>(
     throw new Error(`no handler for ${request}`);
   },
   readInstances: async () => [],
+});
+
+export const makeTestTracker = (name: string, number: number) => ({
+  name,
+  handles: makeSubjectHandlers({
+    read: () => Effect.die('unused'),
+    find: () => Effect.succeed([{ number, title: '', body: '', state: 'open', labels: [], author: name, url: '' }]),
+    events: () => Effect.succeed([]),
+    base: () => Effect.succeed('main'),
+  }),
 });
 
 export const makeIssueSubject = (n: number) => makeSubject({ plugin: 'folder' }, n);

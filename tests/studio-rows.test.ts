@@ -33,7 +33,7 @@ Object.assign(globalThis, { location: new URL('http://localhost/runs') });
 const rows = await studioModule<{
   runRow: (r: ServedRun, open?: boolean, expand?: boolean, target?: Trace) => Row;
 }>('runs/rows.tsx');
-const { lineAt, findTraceLinks, locatedLink, isGitHubRef, makeRunSummary } =
+const { lineAt, findTraceLinks, locatedLink, isGitHubRef, makeRunSummary, detail } =
   await studioModule<typeof TraceModule>('runs/trace.ts');
 const runRow = (r: ServedRun, ...rest: [open?: boolean, expand?: boolean, target?: Trace]) =>
   rows.runRow({ ...r, ...makeRunSummary(r.run as never, r.trace) }, ...rest);
@@ -77,6 +77,13 @@ const trace = [
 ] as Trace[];
 
 describe('a run as rows', () => {
+  it.each([
+    [{ triage: 'Edit hello.txt' }, 'Edit hello.txt'],
+    [{ 'review-a': 'finding A', 'review-b': 'finding B' }, 'review-a: finding A\nreview-b: finding B'],
+  ])('shows what a pass reported: %o', (reported, shown) => {
+    expect(detail({ kind: 'pass', reported })).toBe(shown);
+  });
+
   const row = runRow({ fixture: 'kit/issue', repo: 'o/r', labels: {}, run, trace }, true);
 
   it('labels an empty check skipped even when it does not block the workflow', () => {

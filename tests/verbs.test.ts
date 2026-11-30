@@ -11,8 +11,7 @@ import { runSteps } from '../src/run/steps.ts';
 import { queueVerbCall } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { begin } from '../src/workflow.ts';
-import type { Tracker } from '../src/tracker.ts';
-import { Subjects } from '../src/reads.ts';
+import { Subjects } from '../src/subjects.ts';
 import type { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -43,7 +42,7 @@ const makeEngine = (where: ReturnType<typeof world>, during: (spec: SessionSpec)
   const session = Layer.effect(
     Session,
     Effect.gen(function* () {
-      const context = yield* Effect.context<Tracker | Subjects | Store | Sandbox | Session>();
+      const context = yield* Effect.context<Subjects | Store | Sandbox | Session>();
       const s = yield* Session;
       return {
         open: (spec: SessionSpec) =>
@@ -54,7 +53,7 @@ const makeEngine = (where: ReturnType<typeof world>, during: (spec: SessionSpec)
     })
   ).pipe(Layer.provide(Layer.mergeAll(base, replaySession([asks('a'), asks('b')]))));
   const layer = Layer.mergeAll(base, session);
-  return <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>) =>
+  return <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>) =>
     Effect.runPromise(effect.pipe(Effect.provide(layer)));
 };
 

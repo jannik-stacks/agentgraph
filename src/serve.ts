@@ -88,6 +88,8 @@ const CallContext = Schema.Struct({
       plugin: Schema.String,
       dir: Schema.optionalKey(Schema.String),
       trust: Schema.optionalKey(Schema.Array(Schema.String)),
+      as: Schema.optionalKey(Schema.String),
+      studio: Schema.optionalKey(Schema.String),
     })
   ),
   meta: Schema.optionalKey(Schema.Unknown),

@@ -6,7 +6,7 @@ node bin/setup-app.ts --org acme
 
 Run setup from a clone. Omit `--org` for a personal account. Open the printed URL, create the App and install it on the repositories to serve. Setup writes `app.env` under `~/.config/agentgraph/<slug>/`. Use `--name`, `--dir` and `--port` to change the name, credentials root and setup port. <!-- code: bin/setup-app.ts#setupApp -->
 
-The App requests write access to contents, issues and pull requests. It requests read access to metadata, checks and statuses. [Run starts](workflows.md#run-starts) describes the events the tracker supplies. <!-- code: bin/setup-app.ts#makeGithubAppSetupManifest src/plugins/github.ts#githubTracker -->
+The App requests write access to contents, issues and pull requests. It requests read access to metadata, checks and statuses. [Run starts](workflows.md#run-starts) describes the events the tracker supplies. <!-- code: bin/setup-app.ts#makeGithubAppSetupManifest src/plugins/github.ts#makeGithub -->
 
 ## The key
 
@@ -34,7 +34,7 @@ Setup accepts HTTPS and rejects the public smee.io relay. It subscribes to issue
 
 ## Project boards
 
-Set `AGENTGRAPH_PROJECT_TOKEN` or log in with `gh`. Column reads require `read:project` scope. Field writes require `project`. Use `gh auth refresh -s read:project` or `gh auth refresh -s project` to grant it. <!-- code: src/plugins/github.ts#readProjectToken src/plugins/github.ts#githubTracker -->
+Set `AGENTGRAPH_PROJECT_TOKEN` or log in with `gh`. Column reads require `read:project` scope. Field writes require `project`. Use `gh auth refresh -s read:project` or `gh auth refresh -s project` to grant it. <!-- code: src/plugins/github.ts#readProjectToken src/plugins/github.ts#makeGithub -->
 
 <a name="start-the-engine"></a>
 

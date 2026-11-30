@@ -82,6 +82,22 @@ describe('agent tools', () => {
     expect(graph.agents.b!.readonly).toBeUndefined();
   });
 
+  it.each([
+    ['tools that write', 'tools: [read, edit]', 'b runs beside other steps, so give it only tools that read'],
+    ['session: same', 'tools: [read]\nsession: same', 'b runs beside other steps, so drop session: same'],
+  ])('rejects a step that runs beside others when its agent has %s', async (_case, front, reason) => {
+    const dir = await makeGraphDir({
+      ...files(['read', 'issues']),
+      'agents/b.md': `---\nharness: custom\n${front}\n---\n`,
+      'workflows/w.md':
+        '---\non: issues\nsteps:\n  x: { agent: a }\n  y: { agent: a, needs: [x] }\n  z: { agent: b, needs: [x] }\n---\n',
+    });
+    const classify = (name: string) => (name === 'edit' ? 'write' : name === 'read' ? 'read' : undefined);
+    await expect(readGraph(dir, [{ name: 'custom', package: 'custom', classify }])).rejects.toThrow(
+      `workflows/w.md: steps.z.agent: ${reason}`
+    );
+  });
+
   it.each(['missing', 'constructor', 'issues(pattern)'])('reports unknown tool %s plainly', async name => {
     const dir = await makeGraphDir(files(['read', name]));
     await expect(

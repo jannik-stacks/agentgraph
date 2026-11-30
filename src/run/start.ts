@@ -1,7 +1,6 @@
 import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
-import { Tracker, formatIssueLinks, writeSubject } from '../tracker.ts';
-import { findSubjects, readSubject, type Subjects } from '../reads.ts';
+import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
 import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { Store } from '../store.ts';
@@ -9,7 +8,7 @@ import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
 import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
-import { isCommand, makeCallEvent, pickVerbTarget } from '../verbs.ts';
+import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
@@ -55,7 +54,7 @@ const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerErro
 export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =>
   Effect.gen(function* () {
     if (children.length === 0) return [];
-    const tracker = yield* Tracker;
+    const { tracker } = yield* Subjects;
     const n = readIssueNumber(run.subject);
     const issue = yield* readSubject(n);
     const depth = yield* findIssueDepth(n);
@@ -94,10 +93,10 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
         continue;
       }
       const links = isPart(p)
-        ? formatIssueLinks({
-            ...(p.stacks_on !== undefined && { stacksOn: numbers[p.stacks_on - 1]! }),
-            dependsOn: (p.depends_on ?? []).map(k => numbers[k - 1]!),
-          })
+        ? [
+            ...(p.stacks_on === undefined ? [] : [`Stacks on #${numbers[p.stacks_on - 1]}`]),
+            ...(p.depends_on ?? []).map(k => `Depends on #${numbers[k - 1]}`),
+          ].join('\n')
         : `Found while working on #${n}`;
       const same = isPart(p) ? undefined : open.get(p.title.trim().toLowerCase());
       if (same !== undefined) {
@@ -190,7 +189,7 @@ export const startProposedRun = (
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
-    const subject = makeSubject(yield* Tracker, p.issue);
+    const subject = makeSubject((yield* Subjects).tracker, p.issue);
     for (let tries = 0; tries < 3; tries++) {
       const child: Run = {
         ...begin(
@@ -217,7 +216,7 @@ const findRecipient = (graph: Graph, issue: number, call: VerbCall) =>
             isRunOn(r, issue) &&
             !isRunDone(r) &&
             r.id !== call.source.actor &&
-            (call.source.origin === 'run' || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
+            (call.source.origin === 'run' || isParked(r) || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
         )
       ),
       Effect.map(rs => rs.find(r => !isRetro(graph, r)) ?? rs[0])

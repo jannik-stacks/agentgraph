@@ -8,7 +8,7 @@ import type { Graph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { transcript, formatSqueezed } from '../context.ts';
 import type { Proposal } from '../proposal.ts';
-import { type Step, getStepReturns, formatParagraphs } from '../workflow.ts';
+import { type Step, type Workflow, getStepReturns, formatParagraphs } from '../workflow.ts';
 import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getSha } from '../hash.ts';
@@ -350,7 +350,8 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
 export const runStepChecks = (
   step: Step,
   left: AttemptOutput,
-  given: Graph
+  given: Graph,
+  w?: Pick<Workflow, 'steps'>
 ): Effect.Effect<
   { outcome: Outcome; judges?: NonNullable<Run['judges']> },
   SandboxError | SessionStop | StoreError,
@@ -381,7 +382,7 @@ export const runStepChecks = (
       };
     const error = settled.find(Result.isFailure);
     if (error) return yield* error.failure;
-    const returns = getStepReturns(step, graph.agents);
+    const returns = getStepReturns(step, graph.agents, w);
     const marks = new Set(Object.values(graph.workflows).flatMap(w => w.on.issues?.label ?? []));
     const isHumanLabel = (l: string) => marks.has(l) || l.startsWith(labelPrefix);
     const refusal = (p: Proposal) => {

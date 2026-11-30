@@ -2,7 +2,7 @@ import { Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
 import type { PluginDescription } from './serve.ts';
-import { routed } from './reads.ts';
+import { isRouted } from './subjects.ts';
 import { type Binding, RunCommand, runRequest } from './requests.ts';
 
 type RequestHandler = { plugin: string; request: string; digest: string; handle: RequestHook };
@@ -18,7 +18,7 @@ export const makeHandlers = (
   const handlers = new Map<string, RequestHandler>();
   for (const { name, handles } of plugins)
     for (const [request, { digest, hook }] of Record.toEntries(handles)) {
-      const key = routed.has(request) ? `${name}/${request}` : request;
+      const key = isRouted(request) ? `${name}/${request}` : request;
       const known = handlers.get(key);
       if (known)
         throw new Error(`${request} takes one handler, but plugin ${known.plugin} and plugin ${name} both handle it`);
@@ -57,7 +57,7 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
       handled: [...allowed],
       need: (request, payload, schema, signal = self.signal) => {
         const handler = handlers.get(
-          routed.has(request) ? `${subject?.plugin ?? self.tracker?.plugin}/${request}` : request
+          isRouted(request) ? `${subject?.plugin ?? self.tracker?.plugin}/${request}` : request
         );
         if (!allowed.has(request) || !handler)
           return Promise.reject(
@@ -71,7 +71,8 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
           'encode',
           payload,
           encoded => {
-            const operation = getSha(JSON.stringify([binding.operation, request, encoded]));
+            const operation =
+              plugin === 'engine' ? binding.operation : getSha(JSON.stringify([binding.operation, request, encoded]));
             const next = { caller: plugin, subject, operation, signal };
             return handler.handle(
               encoded,

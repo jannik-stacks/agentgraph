@@ -35,7 +35,7 @@ The folder tracker supports local issue creation, comments, reviews, merges, clo
 
 | Commands | Flags |
 | --- | --- |
-| Instance selection | `--instance <name>`, `--data <root>`, `--repo <checkout>`, `--base <branch>`, `--dir <graph>`, `--tracker <plugin-or-folder>`, `--runner <name>`. |
+| Instance selection | `--instance <name>`, `--data <root>`, `--repo <checkout>`, `--base <branch>`, `--dir <graph>`, `--tracker <plugin-or-folder>`, `--runner <name>`, `--config <file>`. |
 | Instance settings | `--read-only` saves the restriction on repository writes. `--logs all\|failed\|off` sets check log retention. |
 | Models | `--provider <name>`, `--save`, `--harness <name>`, `--model <name>`. Explicit harness and model choices override agent settings. |
 | `start`, `say` | Repeat `--label <label>` to add issue labels. Use `say --line <path>:<line>` for a pull request line comment. |
@@ -57,7 +57,7 @@ Set `--provider`, the instance env file, `instance.yaml` or the shell, in that o
 | Settings | Purpose |
 | --- | --- |
 | `AGENTGRAPH_DATA`, `AGENTGRAPH_TRACKER`, `AGENTGRAPH_TRACKER_DIR`, `AGENTGRAPH_REPO`, `AGENTGRAPH_TRUST`, `AGENTGRAPH_DIR` | [Instance settings](local.md#named-instances-and-settings). |
-| `AGENTGRAPH_CONFIG` | File that exports harnesses, providers and the [plugin list](plugins.md). |
+| `AGENTGRAPH_CONFIG` | File that exports harnesses, providers and the [plugin list](plugins.md). `--config` overrides it. |
 | `AGENTGRAPH_EVERY`, `AGENTGRAPH_STUDIO_URL` | Minutes between sweeps and the [base URL for run links](runs.md#run-links). |
 | `AGENTGRAPH_RUNNER`, `AGENTGRAPH_SANDBOX_URL`, `AGENTGRAPH_IMAGE` | Runner, remote box URL and [command image](sandbox.md#runners). |
 | `AGENTGRAPH_COMPRESS_DAYS`, `AGENTGRAPH_CHECK_LOGS` | [Store compression](runs.md#the-data-folder) and [check log retention](runs.md#check-logs). |

@@ -4,14 +4,13 @@ import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { Tracker, writeSubject } from '../src/tracker.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { readSubject, Subjects } from '../src/reads.ts';
+import { readSubject, Subjects, writeSubject } from '../src/subjects.ts';
 import { reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -57,7 +56,6 @@ describe('syncIssue', () => {
     const session = Layer.effect(
       Session,
       Effect.gen(function* () {
-        const f = yield* Tracker;
         const subjects = yield* Subjects;
         const store = yield* Store;
         const sandbox = yield* Sandbox;
@@ -76,7 +74,6 @@ describe('syncIssue', () => {
                       ? runInstruction(kit, makeCliCall('stop', { issue: 7 }))
                       : syncIssue(kit, { issue: 7 });
                   yield* incoming.pipe(
-                    Effect.provideService(Tracker, f),
                     Effect.provideService(Subjects, subjects),
                     Effect.provideService(Store, store),
                     Effect.provideService(Sandbox, sandbox),
@@ -383,7 +380,7 @@ describe('syncIssue', () => {
     git(seed, 'push', '-q', where.origin, 'HEAD:agentgraph/7');
     let resurrected = false;
     let kept = !pending;
-    const next = services(where, [[start('b'), reply({ kind: 'ask', question: 'Ready?' })]], undefined, spec => {
+    const next = services(where, [[start('b'), reply({ kind: 'ask', question: 'Ready?' })]], spec => {
       resurrected = existsSync(join(spec.dir, 'hello.txt'));
       if (pending) kept = existsSync(join(spec.dir, 'pending.txt'));
     });
@@ -446,7 +443,6 @@ describe('syncIssue', () => {
     const session = Layer.effect(
       Session,
       Effect.gen(function* () {
-        const f = yield* Tracker;
         const subjects = yield* Subjects;
         const store = yield* Store;
         const sandbox = yield* Sandbox;
@@ -459,7 +455,6 @@ describe('syncIssue', () => {
                 if (event.type !== 'start' || sent) return Effect.void;
                 sent = true;
                 return runInstruction(kit, makeCliCall('stop', { issue: 8 })).pipe(
-                  Effect.provideService(Tracker, f),
                   Effect.provideService(Subjects, subjects),
                   Effect.provideService(Store, store),
                   Effect.provideService(Sandbox, sandbox),

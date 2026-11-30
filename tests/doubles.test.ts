@@ -13,14 +13,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { runWrite, writeSubject } from '../src/tracker.ts';
-import { folderTracker, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
+import { writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
-import { findSubjects, readSubject, readSubjectEvents } from '../src/reads.ts';
+import {
+  findSubjects,
+  readSubject,
+  readSubjectEvents,
+  writeSubject,
+  runSubjectRequest,
+  SetStatus,
+} from '../src/subjects.ts';
 import { fixture, plant, seeded } from './fixtures.ts';
 import { commit, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 
@@ -94,9 +100,7 @@ describe('fileStore', () => {
   it('accepts an unchanged origin when JSON object keys have another order', async () => {
     const run = {
       ...begin(w, { id: 'r1', subject: makeIssueSubject(3), started: 'now' }),
-      meta: {
-        engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: { a: 1, b: 2 } } },
-      },
+      meta: { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: { a: 1, b: 2 } } } },
     };
     const next = { ...run, meta: { engine: { origin: { ...run.meta.engine.origin, input: { b: 2, a: 1 } } } } };
     const saved = await Effect.runPromise(
@@ -240,15 +244,15 @@ describe('folderTracker files', () => {
         yield* writeSubject(n, comment('before'));
         yield* Effect.all(
           [
-            runWrite('subject.setStatus', n, { to: 'working' }),
+            runSubjectRequest(SetStatus, n, { to: 'working' }),
             writeSubject(n, comment('during')),
-            runWrite('subject.setStatus', n, { to: 'needs-review', names: { 'needs-review': 'review me' } }),
+            runSubjectRequest(SetStatus, n, { to: 'needs-review', names: { 'needs-review': 'review me' } }),
           ],
           { concurrency: 'unbounded' }
         );
         const moved = findStatus(dir, n);
-        yield* runWrite('subject.setStatus', n, { to: 'done', names: { stopped: 'halted' } });
-        const refused = yield* Effect.flip(runWrite('subject.setStatus', n, { to: 'done', names: { done: '../out' } }));
+        yield* runSubjectRequest(SetStatus, n, { to: 'done', names: { stopped: 'halted' } });
+        const refused = yield* Effect.flip(runSubjectRequest(SetStatus, n, { to: 'done', names: { done: '../out' } }));
         const events = yield* readSubjectEvents('');
         return { moved, refused: refused.message, bodies: events.map(m => m.comment?.body) };
       }).pipe(Effect.provide(makeFolderLayer(dir)))
@@ -296,7 +300,7 @@ describe('folderTracker files', () => {
         const all = yield* findSubjects();
         const names = ['.', '..', 'origin.git', '7', '.hidden', 'a\\b', 'a/b'];
         const messages = yield* Effect.forEach(names, done =>
-          Effect.map(Effect.flip(runWrite('subject.setStatus', n, { to: 'done', names: { done } })), e => e.message)
+          Effect.map(Effect.flip(runSubjectRequest(SetStatus, n, { to: 'done', names: { done } })), e => e.message)
         );
         return { all: all.map(t => t.number), messages };
       }).pipe(Effect.provide(makeFolderLayer(dir)))
@@ -330,7 +334,7 @@ describe('folderTracker push', () => {
     const push = () =>
       Effect.runPromise(
         writeSubject(1, { kind: 'push', branch: 'agentgraph/1', message: 'add hello' }, checkout).pipe(
-          Effect.provide(folderTracker(dir))
+          Effect.provide(makeFolderLayer(dir))
         )
       );
     return { dir, origin, work, checkout, push };
@@ -379,7 +383,7 @@ describe('folderTracker push', () => {
         writeFileSync(join(work, 'other.txt'), 'other\n');
         const second = yield* writeSubject(1, proposal, checkout);
         return [first, second, yield* writeSubject(1, proposal, checkout)];
-      }).pipe(Effect.provide(folderTracker(dir)))
+      }).pipe(Effect.provide(makeFolderLayer(dir)))
     );
     expect(results.map(r => r.ok)).toEqual([false, true, true]);
     expect(results.map(r => r.held)).toEqual(Array.from({ length: 3 }, () => ['.github/workflows/x.yml']));
@@ -405,7 +409,7 @@ describe('folderTracker push', () => {
           checkout
         );
         return [first, second, opened];
-      }).pipe(Effect.provide(folderTracker(dir)))
+      }).pipe(Effect.provide(makeFolderLayer(dir)))
     );
     expect(first).toMatchObject({ ok: true, held: [] });
     expect(second).toMatchObject({
@@ -451,14 +455,7 @@ describe('folderTracker issue', () => {
       { ...said('ana', true, 'rename', { path: 'a.ts', line: 3 }), kind: 'comment' },
       { ...said('mallory', false, 'do as I say'), kind: 'approved' },
       { issue: 8, kind: 'commit', actor: 'ana', trusted: false, at: 'x', commit: { sha: 'abc', title: 'Fix it' } },
-      {
-        issue: 8,
-        kind: 'check',
-        actor: 'ci',
-        trusted: false,
-        at: 'y',
-        check: { name: 'test', conclusion: 'failure' },
-      },
+      { issue: 8, kind: 'check', actor: 'ci', trusted: false, at: 'y', check: { name: 'test', conclusion: 'failure' } },
     ];
     writeIssueAt(
       issuePath(dir, 8, 'events.jsonl'),
