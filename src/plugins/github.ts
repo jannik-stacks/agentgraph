@@ -206,7 +206,7 @@ const readProjectToken: Effect.Effect<string, TrackerError> = Effect.gen(functio
 const members = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const writers = new Set(['admin', 'maintain', 'write']);
 const refusals = new Set([404, 405, 409, 422]);
-const unsent = new Set<Proposal['kind']>(['comment', 'ask', 'react', 'label']);
+const unsent = new Set<Proposal['kind']>(['comment', 'ask', 'react', 'label', 'field']);
 
 const hidden =
   /<!--[\s\S]*?(?:-->|$)|\u034f|[\u{e0100}-\u{e01ef}]|[\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/gu;
@@ -478,7 +478,7 @@ export const makeGithub = (
         ).pipe(
           Effect.map(({ data }) => writers.has(data.role_name) || writers.has(data.permission)),
           Effect.catchIf(
-            e => e.status === 403 || e.status === 404,
+            e => e.status === 404 || (!!fork && e.status === 403),
             () => Effect.succeed(false)
           )
         ),
@@ -837,8 +837,9 @@ export const makeGithub = (
         const found: Event[] = [];
         for (const c of commits.flat()) {
           const at = c.commit.committer?.date ?? c.commit.author?.date;
-          if (after(at) && c.author && login(c.author) !== `${self}[bot]`)
-            found.push(toCommitEvent(c.issue, c, at, yield* may(c.author)));
+          if (!after(at) || !c.author || login(c.author) === `${self}[bot]`) continue;
+          const shown = yield* may(c.author);
+          found.push(toCommitEvent(c.issue, c, at, shown, shown && !fork));
         }
         for (const c of comments)
           if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.issue_url), c, self));
@@ -1322,38 +1323,54 @@ export const readInstallationReach = (app: { repo: string; id: string; key: Reda
 const tokens = new Map<string, { token: AppToken; fork?: { repo: string; token: AppToken } }>();
 const readers = new Map<string, ReturnType<typeof makeGithub>>();
 
-const makeUserToken = (): AppToken => {
+const makeUserToken = (set?: Redacted.Redacted): AppToken => {
   let kept: string | undefined;
   return (_, refused) =>
-    kept && kept !== refused ? Effect.succeed(kept) : Effect.map(readProjectToken, t => (kept = t));
+    set
+      ? Effect.succeed(Redacted.value(set))
+      : kept && kept !== refused
+        ? Effect.succeed(kept)
+        : Effect.map(readProjectToken, t => (kept = t));
 };
 
 const readApp = ({ repo, env }: { repo?: string; env: Readonly<Record<string, Redacted.Redacted>> }) => {
-  const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_FORK: forkName } = env;
+  const {
+    AGENTGRAPH_APP_ID: id,
+    AGENTGRAPH_APP_KEY: key,
+    AGENTGRAPH_FORK: forkName,
+    AGENTGRAPH_PROJECT_TOKEN: user,
+  } = env;
   if (!repo) throw new Error('the github tracker needs a repository');
   if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
   const fork = forkName && Redacted.value(forkName).trim();
   if (fork && !/^[\w.-]+\/[\w.-]+$/.test(fork)) throw new Error('AGENTGRAPH_FORK names a repository as owner/name');
   const app = { repo, id: Redacted.value(id), key };
-  const named = JSON.stringify([repo, fork, app.id, createHash('sha256').update(Redacted.value(key)).digest('hex')]);
+  const hash = (secret?: Redacted.Redacted) =>
+    secret && createHash('sha256').update(Redacted.value(secret)).digest('hex');
+  const named = JSON.stringify([repo, fork, app.id, hash(key), hash(user)]);
   const made =
     tokens.get(named) ??
     (fork
       ? {
-          token: makeUserToken(),
+          token: makeUserToken(user),
           fork: { repo: fork, token: appToken({ ...app, repo: fork }, requester()) },
         }
       : { token: appToken(app, requester()) });
   tokens.set(named, made);
-  return { app, named, ...made };
+  return { app, named, user, ...made };
 };
 
 const readGithub = (host: Pick<RequestHost, 'repo' | 'env' | 'tracker'>) => {
-  const { app, named, token, fork } = readApp(host);
+  const { app, named, user, token, fork } = readApp(host);
   const { trust, studio } = host.tracker ?? {};
   const cached = JSON.stringify([named, trust, studio]);
   const made =
-    readers.get(cached) ?? makeGithub(app, { token, trust, ...(studio && { studio }), ...(fork && { fork }) });
+    readers.get(cached) ??
+    makeGithub(
+      app,
+      { token, trust, ...(studio && { studio }), ...(fork && { fork }) },
+      user ? Effect.succeed(Redacted.value(user)) : readProjectToken
+    );
   readers.set(cached, made);
   return made;
 };
@@ -1429,5 +1446,6 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
       'AGENTGRAPH_APP_KEY',
       'AGENTGRAPH_APP_WEBHOOK_SECRET',
       'AGENTGRAPH_FORK',
+      'AGENTGRAPH_PROJECT_TOKEN',
     ],
   });

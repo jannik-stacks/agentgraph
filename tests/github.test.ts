@@ -140,6 +140,17 @@ const fork = { repo: 'me/r', token: () => Effect.succeed('fork') };
 const asUser = () => Effect.succeed('user');
 const hidden: Route = () => ({ status: 403, body: { message: 'Must have push access' } });
 
+const readForkToken = (token: string) =>
+  github().handles!['checkout.token']!.hook(undefined, {
+    repo: 'o/r',
+    env: {
+      AGENTGRAPH_APP_ID: Redacted.make(app.id),
+      AGENTGRAPH_APP_KEY: app.key,
+      AGENTGRAPH_FORK: Redacted.make('me/r'),
+      AGENTGRAPH_PROJECT_TOKEN: Redacted.make(token),
+    },
+  } as never);
+
 const readForkTracker = (forkName: string) =>
   github()
     .handles!['tracker.read']!.hook(undefined, {
@@ -885,6 +896,51 @@ describe('githubTracker', () => {
       { origin: 'https://github.com/o/r.git', links: true },
       expect.stringContaining('AGENTGRAPH_FORK names a repository as owner/name'),
     ]);
+  });
+
+  it('reads the user token of a fork from the instance env, one per instance', async () => {
+    expect([await readForkToken('alice'), await readForkToken('bob')]).toEqual(['alice', 'bob']);
+    expect(github().env).toContain('AGENTGRAPH_PROJECT_TOKEN');
+  });
+
+  it('does not trust a commit on a fork branch by its author, and sends no field upstream', async () => {
+    const window = 'sort=updated&direction=asc&per_page=100';
+    const mine = pull(8, { head: { ref: 'agentgraph/8', sha: 'head8', repo: { full_name: 'me/r' } } });
+    const f = fake({
+      'GET /user': { login: 'me' },
+      [`GET /repos/o/r/issues/comments?${window}`]: [],
+      [`GET /repos/o/r/pulls/comments?${window}`]: [],
+      'GET /repos/o/r/issues/events?per_page=100': [],
+      'GET /repos/o/r/pulls?state=open&per_page=100': [mine],
+      'GET /repos/o/r/pulls/8/reviews?per_page=100': [],
+      'GET /repos/o/r/pulls/8/commits?per_page=100': [restCommit('c1', 'me')],
+    });
+    const events = await Effect.runPromise(
+      makeGithub(app, { fetch: f.fetch, token: asUser, fork, trust: ['me'] }).reads.readEvents('')
+    );
+    expect(events.map(m => [m.kind, m.actor, m.trusted, m.commit?.title])).toEqual([
+      ['commit', 'me', false, 'Change by me'],
+    ]);
+    const field = await Effect.runPromise(
+      writeSubject(7, { kind: 'field', project: 'acme/3', field: 'Status', value: 'Done' }).pipe(
+        Effect.provide(githubLayer(app, { fetch: f.fetch, token: asUser, fork }))
+      )
+    );
+    expect([field.ok, field.reason]).toEqual([true, 'not sent: o/r takes only pull requests']);
+    expect(f.calls.filter(c => c.method !== 'GET')).toEqual([]);
+  });
+
+  it('still fails a read outside a fork when GitHub hides a permission, so the read is retried', async () => {
+    const window = 'sort=updated&direction=asc&per_page=100';
+    const f = fake({
+      [`GET /repos/o/r/issues/comments?${window}`]: [comment(1, 'carol', 'MEMBER', '/agent go')],
+      [`GET /repos/o/r/pulls/comments?${window}`]: [],
+      'GET /repos/o/r/issues/events?per_page=100': [],
+      'GET /repos/o/r/pulls?state=open&per_page=100': [],
+      'GET /repos/o/r/collaborators/carol/permission': hidden,
+    });
+    const read = await Effect.runPromise(Effect.result(makeGithub(app, { fetch: f.fetch }).reads.readEvents('')));
+    expect(Result.isFailure(read) && read.failure.status).toBe(403);
   });
 
   it('reads upstream as the token user, knows its fork pull requests and survives a hidden permission', async () => {
