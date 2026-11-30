@@ -1,4 +1,4 @@
-import { Result, Schema, SchemaRepresentation } from 'effect';
+import { Predicate, Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
 import { Event, issueStatuses } from './event.ts';
 import { getSha } from './hash.ts';
@@ -40,6 +40,25 @@ export class RequestFailure extends Error {
   }
 }
 
+class StrayError extends Error {}
+
+export const runRequest = async (
+  where: string,
+  request: PluginRequest | undefined,
+  how: 'encode' | 'decode',
+  input: unknown,
+  run: (payload: unknown) => Promise<unknown>
+) => {
+  if (!request) return run(input);
+  const { payload, success, error } = readRequest(request);
+  const result = await run(runCodec(where, 'payload', payload, how, input)).catch((thrown: unknown) => {
+    if (thrown instanceof RequestFailure) throw runCodec(where, 'error', error, 'decode', thrown.failure);
+    if (thrown instanceof StrayError || Schema.is(error)(thrown)) throw thrown;
+    throw new StrayError(`${where} threw outside its error schema: ${String(thrown)}`, { cause: thrown });
+  });
+  return runCodec(where, 'result', success, how === 'encode' ? 'decode' : 'encode', result);
+};
+
 const StatusChanged = Rpc.make('status.changed', {
   payload: { from: Schema.optionalKey(Status), to: Status },
   error: Refused,
@@ -76,13 +95,9 @@ export const Events = Rpc.make('events', {
   stream: true,
 });
 
+const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown));
 export const ReadInstances = Rpc.make('instances.read', {
-  success: Schema.Array(
-    Schema.Struct({
-      name: Schema.String,
-      on: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown)),
-    })
-  ),
+  success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
 });
 
 export interface Requests {
@@ -103,6 +118,6 @@ export type Binding = { caller: string; subject: Subject | undefined; operation:
 export const readFailure = (error: unknown) =>
   error instanceof RequestFailure
     ? { failure: error.failure }
-    : typeof error === 'object' && error !== null && Object.hasOwn(error, '_tag')
+    : Predicate.hasProperty(error, '_tag')
       ? { failure: { ...error } }
       : {};

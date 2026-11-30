@@ -1,8 +1,8 @@
-import { Record, Schema } from 'effect';
+import { Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
 import type { PluginManifest } from './remote-plugin.ts';
-import { type Binding, runCodec, readRequest, type PluginRequest, RequestFailure } from './requests.ts';
+import { type Binding, runRequest } from './requests.ts';
 
 type Handler = { plugin: string; digest: string; handle: RequestHook };
 export type Handlers = ReadonlyMap<string, Handler>;
@@ -31,22 +31,6 @@ export const makeHandlers = (
   return handlers;
 };
 
-export const runRequest = async (
-  where: string,
-  schema: PluginRequest | undefined,
-  payload: unknown,
-  send: (encoded: unknown) => Promise<unknown>
-) => {
-  if (!schema) return send(payload);
-  const shape = readRequest(schema);
-  const result = await send(runCodec(where, 'payload', shape.payload, 'encode', payload)).catch((thrown: unknown) => {
-    if (thrown instanceof RequestFailure) throw runCodec(where, 'error', shape.error, 'decode', thrown.failure);
-    if (Schema.is(shape.error)(thrown)) throw thrown;
-    throw new Error(`${where} threw outside its error schema: ${String(thrown)}`, { cause: thrown });
-  });
-  return runCodec(where, 'result', shape.success, 'decode', result);
-};
-
 export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | keyof Binding>>(
   handlers: Handlers,
   open: (plugin: string, binding: Binding) => O
@@ -61,14 +45,20 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
         const handler = handlers.get(request);
         if (!handler)
           return Promise.reject(new Error(`plugin ${plugin} needs ${request}, which no listed plugin handles`));
-        return runRequest(`${request} from plugin ${plugin} to plugin ${handler.plugin}`, schema, payload, encoded => {
-          const operation = getSha(JSON.stringify([binding.operation, request, encoded]));
-          const next = { caller: plugin, subject: binding.subject, operation };
-          return handler.handle(
-            encoded,
-            handler.plugin === 'engine' ? { ...self, ...next } : host(handler.plugin, next)
-          );
-        });
+        return runRequest(
+          `${request} from plugin ${plugin} to plugin ${handler.plugin}`,
+          schema,
+          'encode',
+          payload,
+          encoded => {
+            const operation = getSha(JSON.stringify([binding.operation, request, encoded]));
+            const next = { caller: plugin, subject: binding.subject, operation };
+            return handler.handle(
+              encoded,
+              handler.plugin === 'engine' ? { ...self, ...next } : host(handler.plugin, next)
+            );
+          }
+        );
       },
     };
     return self;

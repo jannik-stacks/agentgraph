@@ -20,8 +20,7 @@ import { makePriceUsd, readPricesPath } from './prices.ts';
 import { parseJson, readFileUnder, writeFileUnder } from './read.ts';
 import { hookKinds, SchemaDocument, type AskFields, type PluginManifest, type ServiceLine } from './remote-plugin.ts';
 import { readRequestBody } from './tools.ts';
-import { runRequest } from './dispatch.ts';
-import { readFailure, RequestFailure } from './requests.ts';
+import { readFailure, RequestFailure, runRequest } from './requests.ts';
 
 type Definition = ReturnType<typeof makePlugin<unknown>>;
 
@@ -212,7 +211,7 @@ const server = createServer(async (request, response) => {
     operation,
     handled,
     need: (request, payload, schema) =>
-      runRequest(`${request} from plugin ${manifest.name}`, schema, payload, encoded =>
+      runRequest(`${request} from plugin ${manifest.name}`, schema, 'encode', payload, encoded =>
         ask({ op: 'need', request, payload: encoded })
       ),
     repo: body.repo ?? '',

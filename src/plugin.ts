@@ -148,11 +148,9 @@ export type ItemData = {
 };
 
 export type HookContext<S = undefined, K = undefined> = Omit<ToolContext<S, K>, 'readFile' | 'abortSignal'> &
-  Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'meta' | 'signal' | 'write'> & {
+  Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'meta' | 'write'> & {
     readonly meta: { readonly read: () => JsonValue | undefined };
-    readonly signal: AbortSignal;
     readonly data: ItemData;
-    readonly claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
     readonly write: (
       issue: number,
       proposal: Extract<Proposal, { kind: 'comment' | 'label' | 'react' | 'field' }>
@@ -459,7 +457,10 @@ export const readPlugins = async (
         ),
       });
     const handles = manifest?.handles ?? plugin.handles ?? {};
-    const ask = (request: string): [string, RequestHook] => [request, (input, c) => send(`requests/${request}`, input, c)];
+    const ask = (request: string): [string, RequestHook] => [
+      request,
+      (input, c) => send(`requests/${request}`, input, c),
+    ];
     const served = call ? Object.fromEntries(Object.keys(handles).map(ask)) : (plugin.hooks ?? {});
     handling.push({ name, needs: manifest?.needs ?? plugin.needs ?? {}, handles, hooks: served });
     if (call && manifest?.page)

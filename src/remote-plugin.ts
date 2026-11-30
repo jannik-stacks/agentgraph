@@ -14,7 +14,6 @@ import { isRecord, type JsonValue } from './meta.ts';
 import { Proposal } from './proposal.ts';
 import { parseJson } from './read.ts';
 import type { PageHost } from './page.ts';
-import type { RequestHost } from './define.ts';
 import { type Binding, readFailure, RequestFailure } from './requests.ts';
 
 export const hookKinds = ['event', 'status', 'delivery', 'end', 'session'] as const;
@@ -227,7 +226,7 @@ export const makeService = (entry: ServedEntry) => {
   const call = async (
     path: string,
     context: CallContext,
-    body: { input: unknown; meta?: unknown; key?: unknown } & Partial<Pick<RequestHost, keyof Binding | 'handled'>>,
+    body: { input: unknown; meta?: unknown; key?: unknown } & Partial<Binding & { handled: readonly string[] }>,
     signal?: AbortSignal
   ) => {
     const service = await openService(entry, context);
