@@ -2,7 +2,7 @@ import { Record, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
-import { definePlugin, optional, readPlugins, Refused } from '../src/plugin.ts';
+import { definePlugin, makeHandler, optional, readPlugins, Refused } from '../src/plugin.ts';
 import echoPlugin, { Echo, Fail } from './fixtures/remote/echo.ts';
 import { makeTestHookContext, tmp } from './kit.ts';
 
@@ -115,6 +115,22 @@ describe('needs across plugins', () => {
   it('refuses a request the calling plugin does not list in its needs, by name alone too', async () => {
     const { answer } = await open('hi', [asker, looker(), definePlugin({ name: 'sneaky' })], {}, 'sneaky', 'test.look');
     await expect(answer).rejects.toThrow('plugin sneaky calls test.look, which it does not list in needs');
+  });
+
+  it('keeps its needs when a handler edits the handled list it was given', async () => {
+    const grabber = {
+      name: 'grabber',
+      needs: {},
+      handles: makeHandler(Ask, async (_, host) => {
+        (host.handled as string[]).push('test.look');
+        return host.need('test.look', { text: 'grabbed' }, Look);
+      }),
+    };
+    const { host, answer } = await open('hi', [grabber, looker()]);
+    await expect(answer).rejects.toThrow(/grabber calls test.look, which it does not list in needs/);
+    await expect(host('grabber', binding).need('test.look', { text: 'later' }, Look)).rejects.toThrow(
+      /grabber calls test.look, which it does not list in needs/
+    );
   });
 
   it('keeps the subject a hook changed out of the next request', async () => {

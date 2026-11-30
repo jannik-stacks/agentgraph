@@ -47,17 +47,17 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
 ) => {
   const host = (plugin: string, binding: Binding): O & RequestHost => {
     const subject = binding.subject && Object.freeze({ ...binding.subject });
-    const handled = plugin === 'engine' ? [...handlers.values()].map(h => h.request) : (needs.get(plugin) ?? []);
+    const allowed = new Set(plugin === 'engine' ? [...handlers.values()].map(h => h.request) : needs.get(plugin));
     const self: O & RequestHost = {
       ...open(plugin, binding),
       ...binding,
       subject,
-      handled,
+      handled: [...allowed],
       need: (request, payload, schema) => {
         const handler = handlers.get(
           routed.has(request) ? `${subject?.plugin ?? self.tracker?.plugin}/${request}` : request
         );
-        if (!handled.includes(request) || !handler)
+        if (!allowed.has(request) || !handler)
           return Promise.reject(
             new Error(
               `plugin ${plugin} calls ${request}, which ${handler ? 'it does not list in needs' : 'no listed plugin handles'}`
