@@ -23,6 +23,7 @@ import { Effect, Schema, Semaphore } from 'effect';
 import { stringify } from 'yaml';
 import { type Applied, type Comment, Event, findBranchPull, Issue, isBotLogin, readIssueNumber } from '../event.ts';
 import type { Proposal } from '../proposal.ts';
+import type { PullExport, PullMerge, PullReview } from './pulls.ts';
 import { branchPrefix, hostGit, isAgentBranch, readGit, mergeTreeOnto, commitPublishedTree } from '../git.ts';
 import { waitForLock } from '../owner.ts';
 import { writeFileAtomic } from '../store.ts';
@@ -33,9 +34,6 @@ import {
   type FindWrite,
   makeSubjectsLayer,
   makeTrackerError,
-  type PullExport,
-  type PullMerge,
-  type PullReview,
   readLease,
   type SetHeader,
   type SetStatus,

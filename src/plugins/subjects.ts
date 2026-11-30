@@ -6,10 +6,6 @@ import {
   FindSubjects,
   FindWrite,
   makeTrackerError,
-  PullExport,
-  PullMerge,
-  PullRead,
-  PullReview,
   ReadBase,
   ReadCheckoutToken,
   ReadEvents,
@@ -24,6 +20,7 @@ import {
   WriteSubject,
 } from '../subjects.ts';
 import { TrackerError } from '../types.ts';
+import { PullExport, PullMerge, PullRead, PullReview } from './pulls.ts';
 import type { Binding } from '../requests.ts';
 
 export type SubjectBinding = Pick<Binding, 'operation'> & { subject: Subject };

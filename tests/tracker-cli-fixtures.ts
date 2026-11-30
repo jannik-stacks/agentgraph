@@ -7,13 +7,11 @@ import {
   findSubjects,
   readSubject,
   runSubjectRequest,
-  PullExport,
-  PullReview,
   SubjectClose,
   type Subjects,
   writeSubject,
 } from '../src/subjects.ts';
-import { mergePull as mergeEnginePull, runPullRequest } from '../src/engine.ts';
+import { mergePull as mergeEnginePull, PullExport, PullReview, runPullRequest } from '../src/plugins/pulls.ts';
 import { writeComment, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';

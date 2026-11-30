@@ -642,7 +642,10 @@ export default { name: 'mine', tracker: host => (writeFileSync(host.dir + '.pick
       config,
       `import config from ${JSON.stringify(join(import.meta.dirname, '..', 'agentgraph.config.ts'))};
 import { folder } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'))};
-const moved = { name: 'moved', tracker: host => folder().tracker({ ...host, dir: host.dir + '/issues' }) };
+const shipped = folder();
+const read = shipped.handles['tracker.read'];
+const moved = { ...shipped, name: 'moved', handles: { ...shipped.handles, 'tracker.read': { ...read,
+  hook: (payload, host) => read.hook(payload, { ...host, tracker: { ...host.tracker, dir: host.tracker.dir + '/issues' } }) } } };
 export default { ...config, plugins: [...config.plugins, moved] };`
     );
     const file = join(i.dir, 'instance.yaml');

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { ConfigProvider, Effect, type Layer } from 'effect';
 import { readGraphSource, readInstance, runGit, runRepoGit, writeInstance } from '../src/instance.ts';
-import { findBranch, findBranchIssue } from '../src/engine.ts';
+import { findBranch, findBranchIssue } from '../src/plugins/pulls.ts';
 import { findPull } from '../src/plugins/folder.ts';
 import { isCommittedGraph } from '../src/mirror.ts';
 import type { Instance } from '../src/settings.ts';

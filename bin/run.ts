@@ -20,13 +20,14 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ConfigProvider, Effect, Fiber, type Layer, Redacted, Schedule, Schema, Stream } from 'effect';
 import { readArgs } from './cli.ts';
-import { makeInstanceHost, readEngineErrors, runLocalActions, runPullRequest } from '../src/engine.ts';
+import { makeInstanceHost, readEngineErrors, runLocalActions } from '../src/engine.ts';
+import { PullExport, PullMerge, PullReview, runPullRequest } from '../src/plugins/pulls.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
 import type { PluginRequest } from '../src/requests.ts';
-import { PullExport, PullMerge, PullReview, SubjectClose, Subjects, writeSubject } from '../src/subjects.ts';
+import { SubjectClose, Subjects, writeSubject } from '../src/subjects.ts';
 import { readHarnessFile, readConfiguredGraph, splitNames, type Provider } from '../src/harnesses.ts';
 import {
   ensureBase,

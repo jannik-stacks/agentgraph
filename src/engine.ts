@@ -1,4 +1,4 @@
-import { isRunOn, readIssueNumber } from './event.ts';
+import { isRunOn } from './event.ts';
 import { randomUUID } from 'node:crypto';
 import type { Instance } from './settings.ts';
 import type { Syntax } from './plugin.ts';
@@ -9,20 +9,16 @@ import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
+import { findSubjects, readSubject, readSubjectEvents, SubjectClose, Subjects, writeProposal } from './subjects.ts';
 import {
-  findSubjects,
-  makeTrackerError,
+  mergePull,
   PullExport,
   PullMerge,
   PullRead,
   PullReview,
-  readSubject,
-  readSubjectEvents,
-  runSubjectRequest,
-  SubjectClose,
-  Subjects,
-  writeProposal,
-} from './subjects.ts';
+  runPullRequest,
+  writeClosedIssue,
+} from './trackers.ts';
 import type { PluginRequest } from './requests.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
@@ -39,56 +35,6 @@ export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, dat
     ),
     lines => lines.flat()
   );
-
-const readRuns = (data: string) =>
-  Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data)), Effect.mapError(makeTrackerError));
-
-export const findBranch = (data: string, issue: number) =>
-  Effect.map(
-    readRuns(data),
-    runs =>
-      runs
-        .filter(r => isRunOn(r, issue) && r.checkout?.branch)
-        .toSorted((a, b) => a.started.localeCompare(b.started))
-        .at(-1)?.checkout?.branch
-  );
-
-export const findBranchIssue = (data: string, branch: string) =>
-  Effect.map(
-    readRuns(data),
-    runs => runs.filter(r => r.checkout?.branch === branch).map(r => readIssueNumber(r.subject))[0]
-  );
-
-export const runPullRequest = <R extends PluginRequest>(
-  request: R,
-  data: string,
-  issue: number,
-  payload: Omit<Rpc.Payload<R>, 'branch'>
-) =>
-  Effect.flatMap(findBranch(data, issue), branch =>
-    runSubjectRequest(request, issue, { ...payload, ...(branch && { branch }) } as Rpc.Payload<R>)
-  );
-
-const writeBranchIssueClosed = (data: string, branch: string | undefined) =>
-  Effect.gen(function* () {
-    const issue = branch === undefined ? undefined : yield* findBranchIssue(data, branch);
-    return issue === undefined ? [] : yield* runSubjectRequest(SubjectClose, issue, {});
-  });
-
-export const mergePull = (data: string, issue: number) =>
-  Effect.gen(function* () {
-    const pull = yield* runPullRequest(PullMerge, data, issue, {});
-    yield* writeBranchIssueClosed(data, pull.branch);
-    return pull;
-  });
-
-export const writeClosedIssue = (data: string, issue: number) =>
-  Effect.gen(function* () {
-    const closed = yield* runPullRequest(SubjectClose, data, issue, {});
-    const own = yield* Effect.map(readSubject(issue), t => t.pull?.branch).pipe(Effect.orElseSucceed(() => undefined));
-    const moved = yield* writeBranchIssueClosed(data, own ?? (yield* findBranch(data, issue)));
-    return [...new Set([...closed, ...moved])];
-  });
 
 export const makeInstanceHost = (
   config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks']; format?: Syntax['format'] },

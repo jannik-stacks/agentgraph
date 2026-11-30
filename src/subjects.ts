@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { Context, Effect, Layer, Schema, Struct } from 'effect';
+import { Context, Effect, Layer, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
-import { Applied, Comment, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
+import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
 import { JsonValue } from './meta.ts';
 import { Proposal } from './proposal.ts';
 import { type PluginRequest, Status } from './requests.ts';
@@ -65,45 +65,7 @@ export const SetStatus = Rpc.make('subject.setStatus', {
 
 export const SetHeader = Rpc.make('subject.setHeader', { payload: { header: Schema.String }, error: TrackerError });
 
-const onBranch = { branch: Schema.optionalKey(Schema.String) };
-
-export const PullRead = Rpc.make('pull.read', {
-  payload: onBranch,
-  success: Schema.UndefinedOr(Schema.Struct({ number: PositiveInt, diff: Schema.String })),
-  error: TrackerError,
-});
-
-export const PullReview = Rpc.make('pull.review', {
-  payload: {
-    ...onBranch,
-    kind: Schema.Literals(['approved', 'changes_requested', 'comment']),
-    comment: Schema.Struct(Struct.pick(Comment.fields, ['body', 'path', 'line'])),
-  },
-  error: TrackerError,
-});
-
-export const PullMerge = Rpc.make('pull.merge', {
-  payload: onBranch,
-  success: Schema.Struct({ base: Schema.String, head: Schema.String, branch: Schema.String }),
-  error: TrackerError,
-});
-
-export const PullExport = Rpc.make('pull.export', {
-  payload: {
-    ...onBranch,
-    checkout: Schema.String,
-    as: Schema.optionalKey(Schema.String),
-    patch: Schema.optionalKey(Schema.String),
-    auto: Schema.optionalKey(Schema.Boolean),
-  },
-  success: Schema.UndefinedOr(
-    Schema.Union([
-      Schema.Struct({ ref: Schema.String, base: Schema.String, stat: Schema.String }),
-      Schema.Struct({ why: Schema.String }),
-    ])
-  ),
-  error: TrackerError,
-});
+export const onBranch = { branch: Schema.optionalKey(Schema.String) };
 
 export const SubjectClose = Rpc.make('subject.close', {
   payload: onBranch,
@@ -121,27 +83,8 @@ export const SubjectWriteData = Rpc.make('subject.writeData', {
   error: TrackerError,
 });
 
-export const routed: ReadonlySet<string> = new Set(
-  [
-    ReadSubject,
-    FindSubjects,
-    ReadEvents,
-    ReadBase,
-    ReadCheckoutToken,
-    ReadTracker,
-    WriteSubject,
-    FindWrite,
-    SetStatus,
-    SetHeader,
-    PullRead,
-    PullReview,
-    PullMerge,
-    PullExport,
-    SubjectClose,
-    SubjectReadData,
-    SubjectWriteData,
-  ].map(r => r._tag)
-);
+const trackerSpaces = new Set(['subject', 'subjects', 'checkout', 'tracker', 'pull']);
+export const isRouted = (tag: string) => trackerSpaces.has(tag.split('.')[0]!);
 export type SubjectFilter = Rpc.Payload<typeof FindSubjects>;
 
 type Sent<R extends PluginRequest> = Effect.Effect<Rpc.Success<R>, TrackerError>;

@@ -2,15 +2,7 @@ import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
 import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
-import {
-  type Applied,
-  type Issue,
-  type VerbCall,
-  isRunOn,
-  makeSubject,
-  readIssueNumber,
-  type Subject,
-} from '../event.ts';
+import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
@@ -18,12 +10,6 @@ import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './set
 import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
 import { isCommand, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
-
-const formatIssueLinks = (t: Pick<Issue, 'stacksOn' | 'dependsOn'>) =>
-  [
-    ...(t.stacksOn === undefined ? [] : [`Stacks on #${t.stacksOn}`]),
-    ...(t.dependsOn ?? []).map(n => `Depends on #${n}`),
-  ].join('\n');
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
   id: `${w.name}-${subject.id}-${at.replace(/\D/g, '')}`,
@@ -107,10 +93,10 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
         continue;
       }
       const links = isPart(p)
-        ? formatIssueLinks({
-            ...(p.stacks_on !== undefined && { stacksOn: numbers[p.stacks_on - 1]! }),
-            dependsOn: (p.depends_on ?? []).map(k => numbers[k - 1]!),
-          })
+        ? [
+            ...(p.stacks_on === undefined ? [] : [`Stacks on #${numbers[p.stacks_on - 1]}`]),
+            ...(p.depends_on ?? []).map(k => `Depends on #${numbers[k - 1]}`),
+          ].join('\n')
         : `Found while working on #${n}`;
       const same = isPart(p) ? undefined : open.get(p.title.trim().toLowerCase());
       if (same !== undefined) {
