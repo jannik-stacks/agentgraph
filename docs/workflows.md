@@ -40,9 +40,9 @@ on: { schedule: { every: 30m, issue: 7 } }
 
 Use a positive whole number followed by `s`, `m`, `h` or `d`, or set `cron: '0 3 * * *'` for 03:00 UTC. Both forms name an issue that someone has already opened. The manifest checks for a positive issue number and a string. The service parses the time expression when its watch runs. <!-- code: src/plugins/schedule.json src/plugins/schedule.ts#findNextSlot tests/schedule.test.ts -->
 
-The watch delivers the latest due slot since it started or last delivered. A fresh slot can start another run on the same issue after a run ends. A live work run holds the issue. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts#schedule src/run/sync.ts#startTriggeredRuns -->
+The watch delivers the latest due slot since it started or last delivered. A fresh slot can start another run on the same issue after a run ends. A live work run holds the issue. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts src/run/sync.ts#startTriggeredRuns -->
 
-The clone lists `schedule()`. The package build omits its service entry. <!-- code: agentgraph.config.ts package.json src/plugins/index.ts#schedule -->
+The clone lists `schedule()`, and the package build ships its service entry. <!-- code: agentgraph.config.ts package.json src/plugins/index.ts#schedule -->
 
 ### Project boards
 

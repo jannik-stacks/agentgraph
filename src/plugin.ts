@@ -10,12 +10,12 @@ import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './even
 import { type KeyClaim, type KeyLocation, makeKeyClaims } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { readPricesPath, type TokenCounts } from './prices.ts';
-import type { Hook, Host } from './define.ts';
-import { makeHandlers } from './dispatch.ts';
+import { type Hook, type Host, makeHandler } from './define.ts';
+import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { Run, Trace } from './types.ts';
-import type { SessionResult } from './requests.ts';
+import { ReadInstances, type SessionResult } from './requests.ts';
 import type { PageHost } from './page.ts';
 
 registerHooks({
@@ -88,7 +88,7 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
 
 export { issueStatuses } from './event.ts';
 export { type Context, definePlugin, makeHandler, optional } from './define.ts';
-export { readRequest, Refused, type Request, type Requests, Status } from './requests.ts';
+export { ReadInstances, readRequest, Refused, type Request, type Requests, Status } from './requests.ts';
 export type { Event, EventCall, Move, Issue };
 
 export type Syntax = {
@@ -382,7 +382,20 @@ export const readPlugins = async (
   const auths: Record<string, (host: PluginHost) => ReturnType<AuthFactory<unknown>>> = {};
   const env: Record<string, readonly string[]> = {};
   const contexts: Record<string, (h: PluginHost) => PluginContext<unknown>> = {};
-  const handling: Parameters<typeof makeHandlers>[0][number][] = [];
+  const handling: Parameters<typeof makeHandlers>[0][number][] = [
+    { name: 'engine', ...makeHandler(ReadInstances, (_, { readInstances }) => readInstances()) },
+  ];
+  const openWatch = (plugin: string, h: PluginHost & Pick<WatchContext, 'readInstances'>) =>
+    makeDispatch(handlers, other => ({
+      ...contexts[other]!(h),
+      readInstances: h.readInstances,
+      repo: '',
+      key: undefined,
+      claim: async () => undefined,
+      meta: { read: () => undefined },
+      signal: new AbortController().signal,
+      write: async (_, proposal) => ({ proposal, ok: false, reason: 'a watch writes to no issue' }),
+    }))(plugin, { caller: 'engine', subject: undefined, operation: 'watch' });
   const pages: Record<
     string,
     NonNullable<PluginManifest['page']> & { read: (host: PluginHost & PageHost) => Promise<unknown> }
@@ -430,7 +443,7 @@ export const readPlugins = async (
         throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${known.plugin}`);
       triggers[key] ??= { ...trigger, plugin: name };
     }
-    if (watch) watches[name] = h => watch({ ...h, ...context(h) });
+    if (watch) watches[name] = h => watch({ ...h, ...openWatch(name, h) });
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     if (auth) auths[name] = h => auth(context(h));
     const { call, manifest } = plugin;
@@ -469,8 +482,9 @@ export const readPlugins = async (
       tools[tool] = { tool: served as Tool, plugin: name, context };
     }
   }
+  const handlers = makeHandlers(handling);
   return {
-    handlers: makeHandlers(handling),
+    handlers,
     contexts,
     tools,
     pages,

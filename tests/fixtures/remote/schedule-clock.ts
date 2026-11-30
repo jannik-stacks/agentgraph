@@ -31,7 +31,7 @@ const advance = async (ms: number) => {
 };
 
 export default () => ({
-  ...schedule(),
+  ...schedule,
   tools: {
     advance: tool({
       description: 'Moves the fake clock forward.',

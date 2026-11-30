@@ -36,6 +36,7 @@ export const makeTestHookContext = <S = undefined>(
   need: async request => {
     throw new Error(`no handler for ${request}`);
   },
+  readInstances: async () => [],
 });
 
 export const makeRun = (run: Partial<RunRecord> & Pick<RunRecord, 'id'>): RunRecord => ({

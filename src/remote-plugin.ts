@@ -85,7 +85,12 @@ const Ask = Schema.Union([
     step: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readInstances') }),
-  Schema.Struct({ ask: Schema.Int, op: Schema.Literal('need'), request: Schema.String, payload: Schema.Unknown }),
+  Schema.Struct({
+    ask: Schema.Int,
+    op: Schema.Literal('need'),
+    request: Schema.String,
+    payload: Schema.optionalKey(Schema.Unknown),
+  }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readRuns') }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readRun'), run: Schema.String }),
   Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readEvents'), since: Schema.String }),
@@ -125,6 +130,7 @@ type CallContext = Partial<PageHost> & {
   readonly data?: { read(owner?: string): Promise<unknown>; write(value: unknown): Promise<void> };
   claim?(at: (typeof keyLocations)[number], name: string, key: string, step?: string): Promise<unknown>;
   need?(request: string, payload: unknown): Promise<unknown>;
+  handled?: readonly string[];
 };
 
 const serviceFile = fileURLToPath(
@@ -250,9 +256,12 @@ export const makeService = (entry: ServedEntry) => {
   };
   const watch = async (context: Omit<CallContext, 'repo'>) => {
     const stop = new AbortController();
-    call('watch', { ...context, repo: '' }, { input: {} }, stop.signal).catch(
-      (e: Error) => stop.signal.aborted || console.error(`${manifest.name}: watch ended: ${e.message}`)
-    );
+    call(
+      'watch',
+      { ...context, repo: '' },
+      { input: {}, ...(context.handled && { handled: context.handled }) },
+      stop.signal
+    ).catch((e: Error) => stop.signal.aborted || console.error(`${manifest.name}: watch ended: ${e.message}`));
     return async () => stop.abort();
   };
   return {

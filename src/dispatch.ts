@@ -52,19 +52,26 @@ export const makeDispatch = <O extends Omit<Host, 'handled' | 'need' | keyof Bin
   open: (plugin: string, binding: Binding) => O
 ) => {
   const handled = [...handlers.keys()];
-  const host = (plugin: string, binding: Binding): O & Host => ({
-    ...open(plugin, binding),
-    ...binding,
-    handled,
-    need: (request, payload, schema) => {
-      const handler = handlers.get(request);
-      if (!handler)
-        return Promise.reject(new Error(`plugin ${plugin} needs ${request}, which no listed plugin handles`));
-      return runRequest(`${request} from plugin ${plugin} to plugin ${handler.plugin}`, schema, payload, encoded => {
-        const operation = getSha(JSON.stringify([binding.operation, request, encoded]));
-        return handler.handle(encoded, host(handler.plugin, { caller: plugin, subject: binding.subject, operation }));
-      });
-    },
-  });
+  const host = (plugin: string, binding: Binding): O & Host => {
+    const self: O & Host = {
+      ...open(plugin, binding),
+      ...binding,
+      handled,
+      need: (request, payload, schema) => {
+        const handler = handlers.get(request);
+        if (!handler)
+          return Promise.reject(new Error(`plugin ${plugin} needs ${request}, which no listed plugin handles`));
+        return runRequest(`${request} from plugin ${plugin} to plugin ${handler.plugin}`, schema, payload, encoded => {
+          const operation = getSha(JSON.stringify([binding.operation, request, encoded]));
+          const next = { caller: plugin, subject: binding.subject, operation };
+          return handler.handle(
+            encoded,
+            handler.plugin === 'engine' ? { ...self, ...next } : host(handler.plugin, next)
+          );
+        });
+      },
+    };
+    return self;
+  };
   return host;
 };

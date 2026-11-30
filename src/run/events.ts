@@ -193,6 +193,7 @@ const readHooks = (graph: Graph) =>
           reach.includes(issue)
             ? runPromise(write(run, issue, proposal))
             : { proposal, ok: false, reason: `issue ${issue} is outside this call` },
+        readInstances: () => Promise.reject(new Error('instances.read is open to watches only')),
       });
     return graph.registry.hooks.map(hook => ({
       ...hook,

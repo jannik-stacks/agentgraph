@@ -1,5 +1,5 @@
 import { Result, Schema, SchemaRepresentation } from 'effect';
-import { Rpc } from 'effect/rpc';
+import { Rpc, RpcSchema } from 'effect/rpc';
 import { Event, issueStatuses } from './event.ts';
 import { getSha } from './hash.ts';
 import { JsonValue } from './meta.ts';
@@ -18,9 +18,11 @@ export type Request = Rpc.AnyWithProps;
 type Codec = Schema.Codec<unknown, unknown>;
 
 export const readRequest = ({ _tag, payloadSchema, successSchema, errorSchema }: Request) => {
-  const shape = SchemaRepresentation.toRepresentations([payloadSchema.ast, successSchema.ast, errorSchema.ast]);
-  const codecs = { payload: payloadSchema as Codec, success: successSchema as Codec, error: errorSchema as Codec };
-  return { name: _tag, ...codecs, digest: getSha(JSON.stringify(shape), 16) };
+  const stream = RpcSchema.isStreamSchema(successSchema);
+  const [success, error] = stream ? [successSchema.success, successSchema.error] : [successSchema, errorSchema];
+  const shape = SchemaRepresentation.toRepresentations([payloadSchema.ast, success.ast, error.ast]);
+  const codecs = { payload: payloadSchema as Codec, success: success as Codec, error: error as Codec };
+  return { name: _tag, ...codecs, stream, digest: getSha(JSON.stringify({ stream, shape }), 16) };
 };
 
 export const runCodec = (where: string, part: string, codec: Codec, how: 'encode' | 'decode', value: unknown) => {
@@ -69,14 +71,30 @@ const SessionChecked = Rpc.make('session.checked', {
   success: SessionResult,
 });
 
+export const Events = Rpc.make('events', {
+  success: Schema.Struct({ instance: Schema.String, event: Event }),
+  stream: true,
+});
+
+export const ReadInstances = Rpc.make('instances.read', {
+  success: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      on: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown)),
+    })
+  ),
+});
+
 export interface Requests {
   'status.changed': typeof StatusChanged;
   'session.checked': typeof SessionChecked;
+  events: typeof Events;
 }
 
-export const sent: Readonly<Record<string, { request: Request; hook: 'status' | 'session' }>> = {
+export const sent: Readonly<Record<string, { request: Request; hook: 'status' | 'session' | 'watch' }>> = {
   'status.changed': { request: StatusChanged, hook: 'status' },
   'session.checked': { request: SessionChecked, hook: 'session' },
+  events: { request: Events, hook: 'watch' },
 };
 
 export type Subject = { plugin: string; id: string };

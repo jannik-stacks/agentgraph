@@ -44,7 +44,7 @@
     "setField": {
       "optional": true,
       "request": "board.setField",
-      "digest": "1f908815123eb1ae"
+      "digest": "982b5c73dee0982d"
     }
   }
 }

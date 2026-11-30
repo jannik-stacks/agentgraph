@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
-import { readPlugins } from '../src/plugin.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { readInbox } from '../src/run/inbox.ts';
 import { scanInbox } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
@@ -56,4 +58,57 @@ it('starts a run when the schedule plugin delivers a slot from its own clock', a
     ['nightly'],
     'schedule',
   ]);
+});
+
+it('ends a stream hook on stop and checks each yielded value against the events schema', async () => {
+  const lines: string[] = [];
+  const delivered: unknown[] = [];
+  const event = { id: 'tick', issue: 7, kind: 'trigger' as const, actor: 'ticker', bot: true, trusted: true, at: '' };
+  const stream = (issues: number[]) =>
+    definePlugin({
+      name: 'ticker',
+      hooks: {
+        async *events(_, { signal }) {
+          try {
+            for (const issue of issues) yield { instance: 'a', event: { ...event, issue } };
+            await new Promise(resolve => signal.addEventListener('abort', resolve));
+          } finally {
+            lines.push(`finally ${signal.aborted}`);
+          }
+        },
+      },
+    }).watch!({
+      files: { dir: '/unused' },
+      log: line => lines.push(line),
+      handled: [],
+      need: async () => undefined,
+      readInstances: async () => [],
+      deliver: async delivery => delivered.push(delivery),
+    });
+  const stops = [await stream([7]), await stream([7, 0])];
+  await vi.waitFor(() => expect(delivered).toHaveLength(2));
+  for (const stop of stops) await stop();
+  expect([delivered, lines.map(line => line.split('\n')[0])]).toEqual([
+    [
+      { instance: 'a', events: [{ ...event, issue: 7 }] },
+      { instance: 'a', events: [{ ...event, issue: 7 }] },
+    ],
+    [expect.stringMatching(/^events ended: /), 'finally true', 'finally true'],
+  ]);
+});
+
+it('sends each item of a served stream and closes the stream when the watch stops', async () => {
+  const registry = await readPlugins([serveModule(new URL('./fixtures/remote/ticker.ts', import.meta.url))]);
+  const data = tmp('ticker');
+  const delivered: unknown[] = [];
+  const stop = await registry.watches.ticker!({
+    data,
+    env: {},
+    readInstances: async () => [],
+    deliver: async delivery => (delivered.push(delivery), { added: 1, dropped: 0 }),
+  });
+  await vi.waitFor(() => expect(delivered).toHaveLength(1));
+  await stop();
+  await vi.waitFor(() => expect(readFileSync(join(data, 'plugins/ticker/stopped'), 'utf8')).toBe('true'));
+  expect(delivered).toMatchObject([{ instance: 'a', events: [{ id: 'tick', issue: 7, kind: 'trigger' }] }]);
 });

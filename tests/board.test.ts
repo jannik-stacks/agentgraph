@@ -86,7 +86,7 @@ describe('the board plugin', () => {
 
   it('finds no handler for board.setField next to the folder tracker', async () => {
     const { calls, registry, context } = await fake(true, settings, [servedBoard(), folder()]);
-    expect(registry.handlers.size).toBe(0);
+    expect(registry.handlers.has('board.setField')).toBe(false);
     await expect(registry.hooks[0]!.status!(change('done'), context)).rejects.toThrow(
       'board.project is set, but no listed plugin handles board.setField'
     );
