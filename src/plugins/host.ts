@@ -1,4 +1,6 @@
+import { once } from 'node:events';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { Record, Schema, type SchemaAST, Struct } from 'effect';
@@ -76,9 +78,10 @@ const describePlugin = (plugin: DefinedPlugin): typeof PluginDescription.Type =>
 
 const serveGroup = async (modules: string[]) => {
   const { AGENTGRAPH_PLUGIN_SECRET: secret, AGENTGRAPH_PLUGIN_SOCKETS: sockets = process.cwd() } = process.env;
-  const settings: unknown[] = JSON.parse(process.env.AGENTGRAPH_PLUGIN_SETTINGS ?? '[]');
   for (const name of pluginEnv) delete process.env[name];
   if (!secret) throw new Error('set AGENTGRAPH_PLUGIN_SECRET; the plugin answers only requests that carry it');
+  const [line] = await once(createInterface({ input: process.stdin }), 'line');
+  const placed: { files: string; settings: unknown }[] = JSON.parse(String(line));
   const plugins: DefinedPlugin[] = await Promise.all(
     modules.map(async module => (await import(module.includes(':') ? module : pathToFileURL(module).href)).default)
   );
@@ -86,7 +89,7 @@ const serveGroup = async (modules: string[]) => {
   const engine = await makeWireClient(join(sockets, 'engine.sock'), secret, Record.fromEntries(needs));
   const requests = plugins.flatMap((plugin, i) => {
     const schema = plugin.settingsSchema as Schema.Codec<unknown, unknown> | undefined;
-    const decoded = schema && Schema.decodeUnknownSync(schema)(settings[i] ?? {}, { onExcessProperty: 'error' });
+    const decoded = schema && Schema.decodeUnknownSync(schema)(placed[i]!.settings, { onExcessProperty: 'error' });
     const listed = new Set(Record.values(plugin.needs).map(need => need.request));
     const openHost = (headers: Readonly<Record<string, string>>, signal: AbortSignal): RequestHost => {
       const context = parseJson(CallContext, headers[contextHeader] ?? '', `plugin ${plugin.name} call`);
@@ -94,7 +97,7 @@ const serveGroup = async (modules: string[]) => {
       return {
         ...Struct.pick(context, ['caller', 'operation', 'handled', 'key', 'repo', 'tracker']),
         subject: context.subject ?? undefined,
-        files: { dir: join(process.cwd(), plugin.name) },
+        files: { dir: placed[i]!.files },
         log: line => console.error(`${plugin.name}: ${line}`),
         signal,
         settings: decoded,
@@ -124,7 +127,7 @@ const serveGroup = async (modules: string[]) => {
   const handler = makeWireHandler(Record.fromEntries(requests));
   await startSocket(join(sockets, 'plugin.sock'), secret, request => handler.handler(request));
   process.stdout.write(`${JSON.stringify(plugins.map(describePlugin))}\n`);
-  process.stdin.on('end', () => process.exit(0)).resume();
+  process.stdin.on('end', () => process.exit(0));
 };
 
 if (process.argv[1] === import.meta.filename) void serveGroup(process.argv.slice(2));

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { createServer, request as sendRequest } from 'node:http';
 import { registerHooks } from 'node:module';
@@ -95,7 +95,7 @@ export const CallContext = Schema.Struct({
   claims: Schema.Record(Schema.String, Schema.Unknown),
 });
 
-export const pluginEnv = ['AGENTGRAPH_PLUGIN_SECRET', 'AGENTGRAPH_PLUGIN_SOCKETS', 'AGENTGRAPH_PLUGIN_SETTINGS'];
+export const pluginEnv = ['AGENTGRAPH_PLUGIN_SECRET', 'AGENTGRAPH_PLUGIN_SOCKETS'];
 export const callHeader = 'x-agentgraph-call';
 export const contextHeader = 'x-agentgraph-context';
 
@@ -267,8 +267,11 @@ export const makeWireClient = async (path: string, secret: string, requests: Wir
 
 const serveFile = fileURLToPath(new URL('./plugins/host' + extname(import.meta.filename), import.meta.url));
 const groups = new Map<string, Promise<ReturnType<typeof makeServedPlugin>[]>>();
-const running = new Set<() => Promise<void>>();
-process.on('beforeExit', () => void Promise.all([...running].map(close => close())));
+const running = new Map<string, () => Promise<void>>();
+process.on('beforeExit', () => void Promise.all([...running.values()].map(close => close())));
+process.on('exit', () => running.forEach((_, sockets) => rmSync(sockets, { recursive: true, force: true })));
+
+const readWorkdir = (files: string[]) => (files.length === 1 ? files[0]! : dirname(files[0]!));
 
 export const makeProcessArgs = (launch: GroupLaunch) => [process.execPath, launch.serve, ...launch.modules];
 
@@ -294,7 +297,7 @@ export const makeDockerArgs = ({ modules, serve, files, sockets, container }: Gr
     ...(container.volumes ?? []).flatMap(volume => ['--volume', volume]),
     ...[...readable].flatMap(path => ['--volume', `${path}:${path}:ro`]),
     '--workdir',
-    dirname(files[0]!),
+    readWorkdir(files),
     ...[...pluginEnv, ...(container.environment ?? [])].flatMap(name => ['--env', name]),
     container.image ?? sandboxImage,
     'node',
@@ -310,7 +313,12 @@ type GroupSpec = {
   data: string;
 };
 
-const openGroup = async (spec: GroupSpec, launch: (launch: GroupLaunch) => string[], evict: () => void) => {
+const openGroup = async (
+  spec: GroupSpec,
+  launch: (launch: GroupLaunch) => string[],
+  evict: () => void,
+  known?: readonly (typeof PluginDescription.Type)[]
+) => {
   const container = spec.container === true ? {} : (spec.container ?? {});
   const sockets = join(spec.data, 'sockets', randomUUID().slice(0, 8));
   const files = spec.plugins.map(plugin => join(spec.data, 'plugins', plugin.name));
@@ -319,7 +327,7 @@ const openGroup = async (spec: GroupSpec, launch: (launch: GroupLaunch) => strin
   const modules = spec.plugins.map(plugin => plugin.module);
   const [command, ...args] = launch({ modules, serve: serveFile, files, sockets, container });
   const child = spawn(command!, args, {
-    cwd: dirname(files[0]!),
+    cwd: readWorkdir(files),
     env: {
       PATH: process.env.PATH ?? '',
       ...Record.fromEntries(
@@ -327,10 +335,12 @@ const openGroup = async (spec: GroupSpec, launch: (launch: GroupLaunch) => strin
       ),
       AGENTGRAPH_PLUGIN_SECRET: secret,
       AGENTGRAPH_PLUGIN_SOCKETS: sockets,
-      AGENTGRAPH_PLUGIN_SETTINGS: JSON.stringify(spec.plugins.map(plugin => plugin.settings ?? {})),
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
+  child.stdin.write(
+    `${JSON.stringify(spec.plugins.map((plugin, i) => ({ files: files[i], settings: plugin.settings ?? {} })))}\n`
+  );
   const exited = once(child, 'close').catch((error: Error) => [error.message]);
   let tail = '';
   createInterface({ input: child.stderr }).on('line', line => {
@@ -338,14 +348,15 @@ const openGroup = async (spec: GroupSpec, launch: (launch: GroupLaunch) => strin
     console.error(`[${spec.name}] ${line}`);
   });
   const close = async () => {
-    running.delete(close);
+    running.delete(sockets);
     evict();
     child.ref();
     child.stdin.end();
+    setTimeout(() => child.kill('SIGKILL'), 3000).unref();
     await exited;
     await rm(sockets, { recursive: true, force: true });
   };
-  running.add(close);
+  running.set(sockets, close);
   try {
     const [line] = await Promise.race([
       once(createInterface({ input: child.stdout }), 'line'),
@@ -354,6 +365,10 @@ const openGroup = async (spec: GroupSpec, launch: (launch: GroupLaunch) => strin
       }),
     ]);
     const descriptions = parseJson(Schema.Array(PluginDescription), String(line), `plugin group ${spec.name}`);
+    const misnamed = spec.plugins.find(({ name }, i) => descriptions[i]?.name !== name);
+    if (misnamed) throw new Error(`${misnamed.module} serves no plugin named ${misnamed.name}`);
+    if (known && !isDeepStrictEqual(descriptions, known))
+      throw new Error(`plugin group ${spec.name} describes other plugins since it started again`);
     for (const { name, handles } of descriptions)
       for (const [tag, { digest }] of Record.toEntries(handles))
         if (Object.hasOwn(sent, tag) && digest !== readDigest(sent[tag as keyof typeof sent].request))
@@ -438,22 +453,14 @@ export const startGroup = (spec: GroupSpec, launch: (launch: GroupLaunch) => str
   const known = groups.get(key);
   if (known) return known;
   let open: Promise<ServedGroup> | undefined;
+  let first: ServedGroup['descriptions'] | undefined;
   const connect = () => {
     if (open) return open;
-    const opening: Promise<ServedGroup> = openGroup(spec, launch, () => void (open === opening && (open = undefined)));
+    const opening = openGroup(spec, launch, () => void (open === opening && (open = undefined)), first);
+    opening.catch(() => groups.get(key) === started && groups.delete(key));
     return (open = opening);
   };
-  const started = connect().then(({ descriptions }) =>
-    descriptions.map(description =>
-      makeServedPlugin(description, async () => {
-        const group = await connect();
-        if (!isDeepStrictEqual(group.descriptions, descriptions))
-          throw new Error(`plugin group ${spec.name} describes other plugins since it started again`);
-        return group;
-      })
-    )
-  );
+  const started = connect().then(group => (first = group.descriptions).map(d => makeServedPlugin(d, connect)));
   groups.set(key, started);
-  started.catch(() => groups.delete(key));
   return started;
 };

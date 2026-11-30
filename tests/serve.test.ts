@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { schedule } from '../src/plugins/index.ts';
-import { Exit, Pid } from './fixtures/remote/crash.ts';
+import { Cwd, Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
 import { First } from './fixtures/remote/relay.ts';
 import { Fail, PairPid } from './fixtures/remote/pair.ts';
@@ -290,17 +290,22 @@ await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { di
 
   it('stops a group and removes its sockets when the engine exits', () => {
     const own = tmp('exit');
-    const script = `import { readPlugins } from '${new URL('../src/plugin.ts', import.meta.url).pathname}';
-import { makeProcessArgs } from '${new URL('../src/serve.ts', import.meta.url).pathname}';
-const registry = await readPlugins([], { './crash.ts': { container: true } }, { dir: '${dir}', launch: makeProcessArgs });
-console.log(await registry.openRequests('engine', { data: '${own}', env: {} }).need('crash.pid', undefined));`;
-    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
-      env: { ...process.env, AGENTGRAPH_DATA: own },
-      encoding: 'utf8',
-      timeout: 10_000,
-    });
+    const run = runEngine(own, 'crash.ts');
     expect(run.stderr).toBe('');
+    expect(readdirSync(join(own, 'sockets'))).toEqual([]);
     expect(() => process.kill(Number(run.stdout.trim()), 0)).toThrow();
+  });
+
+  it('removes the sockets of a group when the engine calls process.exit', () => {
+    const own = tmp('exit');
+    expect(runEngine(own, 'crash.ts', 'process.exit(0);').stderr).toBe('');
+    expect(readdirSync(join(own, 'sockets'))).toEqual([]);
+  });
+
+  it('kills a group that does not exit after its stdin closes', () => {
+    const own = tmp('deaf');
+    const run = runEngine(own, 'deaf.ts');
+    expect(run.status).toBe(0);
     expect(readdirSync(join(own, 'sockets'))).toEqual([]);
   });
 
@@ -345,6 +350,19 @@ console.log(await registry.openRequests('engine', { data: '${own}', env: {} }).n
   });
 });
 
+const runEngine = (own: string, module: string, end = '') => {
+  const script = `import { readPlugins } from '${new URL('../src/plugin.ts', import.meta.url).pathname}';
+import { makeProcessArgs } from '${new URL('../src/serve.ts', import.meta.url).pathname}';
+const registry = await readPlugins([], { './${module}': { container: true } }, { dir: '${dir}', launch: makeProcessArgs });
+const host = registry.openRequests('engine', { data: '${own}', env: {} });
+if (registry.handlers.has('crash.pid')) console.log(await host.need('crash.pid', undefined));
+${end}`;
+  return spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, AGENTGRAPH_DATA: own },
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+};
 const load = (settings: Record<string, unknown>) =>
   readPlugins([], settings, { dir, launch: makeProcessArgs }).then(registry =>
     registry.openRequests('engine', { data, env: {} })
@@ -361,6 +379,10 @@ const waitGone = async (pid: number) => {
   return !alive();
 };
 
+const cwd = async (settings: Record<string, unknown>) => (await load(settings)).need('crash.cwd', undefined, Cwd);
+const source = (extra: string) =>
+  `import { Schema } from 'effect';\nimport { Rpc } from 'effect/rpc';\nimport { definePlugin } from '@jannik-stacks/agi/plugins';\nconst Pid = Rpc.make('shift.pid', { success: Schema.Int });\nconst Exit = Rpc.make('shift.exit');\n${extra}\nexport default definePlugin({ name: 'shift', handles: [Pid, Exit${extra ? ', More' : ''}], hooks: { 'shift.pid': async () => process.pid, 'shift.exit': async () => process.exit(1)${extra ? ", 'shift.more': async () => undefined" : ''} } });\n`;
+
 describe('a plugin group', () => {
   it('serves the plugins of one group from one process, each with its own files and settings', async () => {
     const host = await load({
@@ -371,10 +393,55 @@ describe('a plugin group', () => {
     const pid = await host.need('crash.pid', undefined, Pid);
     expect(await host.need('pair.pid', undefined, PairPid)).toBe(pid);
     expect(await host.need('echo.say', { text: 'hi' }, Echo)).toMatchObject({
-      dir: join(realpathSync(data), 'plugins', 'echo'),
+      dir: join(data, 'plugins', 'echo'),
       key: 'k',
     });
     expect(await (await load({ './crash.ts': { group: 'two' } })).need('crash.pid', undefined, Pid)).not.toBe(pid);
+  });
+
+  it('never puts a plugin with container and no group into an explicit group of the same name', async () => {
+    const host = await load({ './crash.ts': { container: true }, './pair.ts': { group: 'crash', container: true } });
+    expect(await host.need('crash.pid', undefined, Pid)).not.toBe(await host.need('pair.pid', undefined, PairPid));
+  });
+
+  it('runs a group of one in its files folder and a larger group in the plugins folder', async () => {
+    expect(await cwd({ './crash.ts': { container: true } })).toBe(join(realpathSync(data), 'plugins', 'crash'));
+    expect(await cwd({ './crash.ts': { group: 'cwd' }, './pair.ts': { group: 'cwd' } })).toBe(
+      join(realpathSync(data), 'plugins')
+    );
+  });
+
+  it('stops a group whose module serves another plugin name and leaves no sockets', async () => {
+    const own = tmp('misnamed-group');
+    write(own, {
+      'misnamed.ts':
+        "import { definePlugin } from '@jannik-stacks/agi/plugins';\nexport default definePlugin({ name: 'other' });\n",
+    });
+    const sockets = join(data, 'sockets');
+    mkdirSync(sockets, { recursive: true });
+    const before = readdirSync(sockets).length;
+    await expect(
+      readPlugins([], { './misnamed.ts': { container: true } }, { dir: own, launch: makeProcessArgs })
+    ).rejects.toThrow(/misnamed.ts serves no plugin named misnamed$/);
+    expect(readdirSync(sockets).length).toBe(before);
+  });
+
+  it('fails one call when a restarted group describes other plugins, then loads it again', async () => {
+    const own = tmp('shift');
+    write(own, { 'shift.ts': source('') });
+    const open = async () =>
+      (await readPlugins([], { './shift.ts': { group: 'shift' } }, { dir: own, launch: makeProcessArgs })).openRequests(
+        'engine',
+        { data, env: {} }
+      );
+    const host = await open();
+    const pid = (await host.need('shift.pid', undefined)) as number;
+    write(own, { 'shift.ts': source("const More = Rpc.make('shift.more');") });
+    await host.need('shift.exit', undefined).catch(() => {});
+    expect(await waitGone(pid)).toBe(true);
+    await sleep(100);
+    await expect(host.need('shift.pid', undefined)).rejects.toThrow('describes other plugins');
+    expect(await (await open()).need('shift.more', undefined)).toBeUndefined();
   });
 
   it('keeps answering one plugin after a handler of another fails', async () => {

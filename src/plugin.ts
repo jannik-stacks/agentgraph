@@ -396,7 +396,8 @@ export const readPlugins = async (
 ) => {
   const loaded = [...list];
   const configured: Record<string, unknown> = {};
-  const specs: Record<string, Parameters<typeof startGroup>[0]> = {};
+  const specs = new Map<string, Parameters<typeof startGroup>[0]>();
+  const dataDir = Effect.runSync(Effect.orDie(readDataDir));
   const entries = Object.entries(settings ?? {}).map(([key, value]) => {
     const module = findModule(key, dir);
     const name = readPluginName(key);
@@ -408,30 +409,20 @@ export const readPlugins = async (
         : (parseSettings(ContainerSettings, value.container, `${key}.container`) as typeof ContainerSettings.Type);
     const group =
       value.group === undefined ? name : (parseSettings(Schema.String, value.group, `${key}.group`) as string);
-    const spec = (specs[group] ??= {
-      name: group,
-      plugins: [],
-      container,
-      data: Effect.runSync(Effect.orDie(readDataDir)),
-    });
+    const at = value.group === undefined ? `plugin ${name}` : `group ${group}`;
+    const spec = specs.get(at) ?? { name: group, plugins: [], container, data: dataDir };
+    specs.set(at, spec);
     if (!isDeepStrictEqual(spec.container, container))
       throw new Error(
         `plugins.${key}.container: group ${group} runs with other container settings; set the same on every plugin in it`
       );
     spec.plugins.push({ name, module: module ?? findShipped(key), settings: configured[name] });
-    return { key, module, name, group, index: spec.plugins.length - 1 };
+    return { key, module, name, spec, index: spec.plugins.length - 1 };
   });
-  const started = Object.fromEntries(
-    await Promise.all(
-      Object.values(specs).map(
-        async spec =>
-          [spec.name, await startGroup(spec, spec.container === undefined ? makeProcessArgs : launch)] as const
-      )
-    )
-  );
-  for (const { key, module, name, group, index } of entries) {
-    const plugin: unknown =
-      group === undefined ? module && (await import(pathToFileURL(module).href)).default : started[group]![index];
+  for (const { key, module, name, spec, index } of entries) {
+    const plugin: unknown = spec
+      ? (await startGroup(spec, spec.container === undefined ? makeProcessArgs : launch))[index]
+      : module && (await import(pathToFileURL(module).href)).default;
     if (isNamed(plugin) && plugin.name !== name)
       throw new Error(`plugins.${key}: serves a plugin named ${plugin.name}`);
     if (module) loaded.push(plugin);
