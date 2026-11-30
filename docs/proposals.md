@@ -1,68 +1,49 @@
 # Proposals
 
-End replies with a fenced `agentgraph` block containing a JSON array, one object, or one object per line. A session may instead write the same JSON to `/output/result.json` (not on the `box` runner); it wins over the block, and a linked, oversized or unparsable file fails the try. See [Sandbox](sandbox.md#the-sandbox) for credential isolation. <!-- code: src/run/attempt.ts#parseProposals -->
-
 ```agentgraph
-[{"kind": "push", "branch": "agentgraph/42", "message": "Fix fee rounding"},
- {"kind": "pull_request", "branch": "agentgraph/42", "base": "main", "title": "Fix fee rounding", "body": "Closes #42"}]
+{"kind":"tell","issue":1,"verb":"answer","input":{"text":"Please include the test result."}}
 ```
+
+A session ends its reply with an `agentgraph` block. It can return one JSON object, an array, or one object per line. On a runner that shares the output folder, `/output/result.json` takes precedence. The engine rejects symlinks, files over 1 MiB and invalid JSON. On `box`, use the reply block. <!-- code: src/run/attempt.ts#proposalExamples src/run/attempt.ts#parseProposals src/run/execute.ts#readOutput src/read.ts#readFileUnder src/plugins/runners/remote.ts#boxRunner -->
 
 ## Kinds
 
-| `kind` | Fields | Action |
+| `kind` | Fields | Effect |
 | --- | --- | --- |
-| `comment` | `body`, optional `under` | [Reply](#comments) |
-| `label` | `add`, `remove` | Excludes trigger and `agent:` labels |
-| `push` | `branch`, `message` | [Commit and push](#pushes) |
-| `pull_request` | `branch`, `base`, `title`, `body` | Create or update by branch |
-| `merge` | `number`, `head` | Merge run's pull request with matching head |
-| `issue` | `relation`, `title`, `body`; parts require `size`, optional `stacks_on`, `depends_on` | [File](#filing-issues) |
-| `ask` | `question` | Ask and wait |
-| `ask` | `runner` | Report sandbox, checkout, network or tool [error](workflows.md#order-and-limits); asks nobody |
-| `back` | `why` | [Return](workflows.md#tries-and-going-back) |
-| `run` | `workflow`, `issue`, optional `step` | [Dispatch and wait](workflows.md#dispatch) |
-| `tell` | `issue`, `text` | [Forward](workflows.md#routing) |
+| `comment` | `body`, optional `under` | Reply where a person addressed the run, else on its open pull request or issue. Use the first review comment's ID for a thread reply. |
+| `label` | Optional lists `add`, `remove` | Change issue labels. Only a person can change a workflow trigger label or an `agent:` label through a work run. |
+| `push` | `branch`, `message` | Commit and push regular files. |
+| `pull_request` | `branch`, `base`, `title`, `body` | Open or update the pull request for the run's branch. |
+| `merge` | `number`, `head` | Merge the run's pull request at this head commit. |
+| `issue` | `relation`, `title`, `body` and part fields below | File an issue. |
+| `ask` | `question` or `runner` | Ask a person and wait, or report a runner problem for engine recovery. |
+| `back` | `why` | Return to the configured step with feedback. |
+| `run` | `workflow`, `issue`, optional `step` | Start a child and wait. [Dispatch](workflows.md#dispatch) |
+| `tell` | `issue`, `verb`, `input`, optional `workflow` | Send a verb call to a live run. |
 
-Agents may use their `returns`, plus `ask` and configured `back`. Script `returns` defaults to `run` and must grant `ask` and `back` explicitly. Only the engine uses `react` and `rebase`. <!-- code: src/proposal.ts#ProposalKind src/proposal.ts#Proposal src/proposal.ts#React src/proposal.ts#Rebase src/proposal.ts#AgentProposal -->
+An agent's `returns` grants proposal kinds. It can also ask or use a configured return step. A script step must grant every kind it uses and defaults to `[run]`. The host can also write `react`, `field` and `rebase` proposals. <!-- code: src/proposal.ts#AgentProposal src/proposal.ts#Proposal src/run/attempt.ts#findUngranted src/run/check.ts#runStepChecks src/run/settle.ts#writeProposals -->
 
-## Applying
+## Proposal order
 
-The engine validates proposals before applying anything. `ask` skips checks and other proposals. Otherwise, checks run first; blocking failures retry. Then `back` returns without writes. Remaining proposals apply in order: tells -> pushes -> other writes -> filings -> dispatch. Refusals fail tries; tracker errors retry, then park. <!-- code: src/run/attempt.ts#runAttempt src/run/settle.ts#writeProposals -->
-
-## Comments
-
-Tracker writes require grants. Replies without `comment` stay in the run. <!-- code: src/workflow.ts#transition -->
-
-Comments reply where a person woke the run, otherwise on its open pull request, otherwise on the issue. `under` selects a review thread by its first comment's ID, which holds only letters, digits, `_` and `-`. <!-- code: src/run/settle.ts#writeProposals -->
+The engine checks grants before it acts. A question skips checks and other writes. Otherwise checks run first. A blocking failure retries the step. A successful `back` returns without writes. The engine validates dispatch and tell targets, delivers tells, applies pushes before other tracker writes, files issues, then starts the child. It records successful writes so a retry can reuse them. A failed push can still deliver a thread reply that reports the failure. <!-- code: src/run/attempt.ts#pickTryOutcome src/run/attempt.ts#runAttempt src/run/settle.ts#writeOnce src/run/settle.ts#writeProposals -->
 
 ## Pushes
 
-`push` and `pull_request` require the run's `agentgraph/` branch. A `pull_request` goes into the base the engine names in the prompt. A stacked run's pull request is moved onto the stack parent's branch whatever base the agent names. Any other run must name the open pull request's base or the workflow base, or the proposal is refused. A moved branch refuses pushes; only engine rebases force updates. <!-- code: src/run/attempt.ts#pickTryOutcome src/plugins/folder.ts#folderTracker src/plugins/github.ts#githubTracker -->
+Use the run's `agentgraph/` branch and the base in its prompt. A stacked pull request targets its parent's branch. A changed remote head can cause a push refusal. A step granted `pull_request` needs an open or proposed pull request to pass unless it asks, returns, splits the issue or completes an answer-only request. <!-- code: src/run/attempt.ts#pickTryOutcome src/run/pull/branch.ts#findStackBase src/plugins/github.ts#githubTracker -->
 
-A step granted `pull_request` must propose one if none is open, unless it asks, goes back, splits the issue or only answers comments on a finished run. <!-- code: src/run/attempt.ts#runAttempt -->
+The tracker holds changes under `.github/` or `.git/`, and changes that need nonregular file modes. The first refusal for a path marks the push incomplete even if other files landed. The result lists the paths in `held`. File size limits belong in a graph check. [Size check](../examples/agentgraph/checks/size.md) <!-- code: src/tracker.ts#whyUnpushable src/tracker.ts#makePushResult -->
 
-Pushes carry regular files without a size cap. Use a [size check](../examples/agentgraph/checks/size.md). GitHub refusals name paths. `.github/` paths await maintainers and appear in `held`. The first push holding a path is incomplete even if other files landed. Later pushes can succeed. <!-- code: src/tracker.ts#whyUnpushable src/tracker.ts#writePushTree src/plugins/github.ts#githubTracker src/event.ts#Applied src/tracker.ts#makePushResult src/run/settle.ts#writeProposals examples/agentgraph/scripts/size.mjs -->
-
-## Filing issues
+## Issue filing
 
 | `relation` | Result |
 | --- | --- |
-| `part` | Sub-issue; required `size`: `XS`, `S`, `M`, `L`, `XL`; label `size/<size>` |
-| `follow-up` | Separate issue, label `follow-up` |
-| `graph` | Separate issue, label `graph` |
+| `part` | Sub-issue with a required `size` of `XS`, `S`, `M`, `L` or `XL` and a matching `size/<size>` label. |
+| `follow-up`, `graph` | Separate issue with the relation as its label and a link to the source issue. A matching open title gets a comment. |
 
-Each `body` requires `## Done when`. <!-- code: src/run/start.ts#createIssues -->
+Each body must contain a `## Done when` heading. The engine checks the batch before filing. It refuses withheld source text, a part with an existing open title, a split three levels deep or an invalid reference to an earlier issue. It posts a task list of parts to the parent and starts the workflow on eligible `XL` parts. <!-- code: src/run/start.ts#createIssues src/run/start.ts#deepest -->
 
-Parts add a `Split into:` task list on the parent; eligible `XL` parts restart the workflow. Other relations append `Found while working on #n`; matching open titles receive comments. Neither `follow-up` nor `graph` starts runs. Filing requires an issues-write token. <!-- code: src/run/start.ts#createIssues src/run/start.ts#readFiledIssues src/plugins/github.ts#scopes -->
+### Stacks on and depends on
 
-The engine rejects the batch for withheld text, parts duplicating open titles, invalid position references or parents already three levels deep. <!-- code: src/run/start.ts#deepest -->
+A part can use `stacks_on` for one earlier issue and `depends_on` for a list, by position in the filing batch starting at 1. Issue bodies can also contain `Stacks on #n` and `Depends on #n`. For workflows with a branch, an open dependency holds the run. With `stacks: true`, a child waits for the parent's pull request and builds on its branch. A parent closed without a merge holds the child. <!-- code: src/tracker.ts#parseIssueLinks src/run/start.ts#createIssues src/run/pull/branch.ts#findHold -->
 
-### Stacks on and Depends on
-
-`stacks_on` selects one earlier part; `depends_on` lists earlier parts, numbered from 1. Existing issues can use `Stacks on #n` and `Depends on #n` lines directly. Trackers read these once into `stacksOn` and `dependsOn`. GitHub includes recorded blockers; folder trackers also read frontmatter. <!-- code: src/run/start.ts#createIssues src/tracker.ts#parseIssueLinks src/plugins/github.ts#githubTracker -->
-
-`stacks: true` builds on a parent's open pull request, targets its branch and registers GitHub stacks where supported. <!-- code: src/run/pull/branch.ts#findStackBase src/plugins/github.ts#githubTracker -->
-
-For workflows with `branch`, dependencies hold runs until those issues close. With `stacks: true`, unstarted children await open parents' pull requests; otherwise stacking imposes no hold. Held runs stay `running` with reasons. After a parent merges, its child starts on the configured base. Unmerged closure keeps children held. <!-- code: src/run/pull/branch.ts#findHold src/run/pull/branch.ts#isWorkLanded src/run/steps.ts#runSteps -->
-
-When a stacked parent's head changes, children rebase onto it from the point where their branch forks, read from git on every follow. A conflict asks once per parent head and branch tip, when the run waits. When the parent merges, the child rebases onto the parent's base and its pull request moves there; a conflict then goes to the [catch-up](workflows.md#when-the-base-or-the-graph-moves). <!-- code: src/run/pull/follow.ts#runFollow -->
+When the parent's head changes, the engine rebases the child from its fork point. After the parent merges, the child follows the parent's base and the engine updates its pull request target. A conflict can require a manual update. [Base and graph changes](workflows.md#base-and-graph-changes) <!-- code: src/run/pull/follow.ts#runFollow -->

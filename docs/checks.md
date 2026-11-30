@@ -1,66 +1,56 @@
 # Checks and results
 
-Checks inspect tries or ended runs. Step checks run in parallel and return feedback together. <!-- code: src/run/check.ts#runStepChecks --> Use `run`, `agent` or both; see [fields](reference.md#checks). <!-- code: src/types.ts#Check src/result.ts#CheckMode -->
+```yaml
+mode: warn
+each: node "$AGENTGRAPH_DIR/scripts/tests.mjs" list
+run: node "$AGENTGRAPH_DIR/scripts/tests.mjs" run "$AGENTGRAPH_ITEM"
+```
 
-| Mode | Failure |
+This check runs once per changed test file. The engine records the fraction that pass as `share`. A step runs its checks in parallel and collects their findings before it moves. [Example check](../examples/bench/checks/tests-share.md) and [graph fields](reference.md#checks). <!-- code: src/run/check.ts#runOneCheck src/run/check.ts#runStepChecks -->
+
+| Mode | Effect on the step |
 | --- | --- |
-| `info` | Record only; never fails |
-| `warn` | Record; continue |
-| `block` | Fail try; feed findings back |
-| `stop` | Stop run |
+| `info` | Record a measurement. The check takes no `pass` condition. |
+| `warn` | Record a failure and continue. |
+| `block` | Fail the try and send the findings back to the step. |
+| `stop` | Stop the run on failure. |
 
 ## Results
 
-Without `returns`, results contain a boolean `pass` and findings in `why`. <!-- code: src/result.ts#defaultReturns --> Results must match `returns` and the `pass` schema; scripts must exit 0. The default schema requires `pass` to equal `true`. `why` never decides; `info` forbids `pass`. See [schema syntax](reference.md#checks). <!-- code: src/result.ts#defaultPass src/result.ts#findMismatch src/result.ts#whyPassUndecided -->
+A script check uses its exit code by default. Zero passes and the output supplies the findings. With `returns`, the script writes a JSON object on its last line. The engine validates the value against `returns` and tests it against `pass`. A nonzero exit still fails a script check that can fail. The default condition requires `pass` to be true. A result can include findings in `why`. <!-- code: src/result.ts#readScriptResult src/result.ts#defaultReturns src/result.ts#defaultPass src/run/check.ts#runOneCheck -->
 
-```yaml
-mode: block
-returns: { type: object, required: [calls], properties: { calls: { type: integer } } }
-pass: { properties: { calls: { maximum: 40 } } }
-run: jq -cs '{calls: map(select(.event.type == "tool")) | length}' "$AGENTGRAPH_RUN_TRACE"
-```
-
-Without `returns`, exit 0 passes; output supplies findings. Otherwise, the last line supplies JSON. <!-- code: src/result.ts#readScriptResult --> Custom results retain `value`; `each` records the passing `share`, except in `info` mode. <!-- code: src/run/check.ts#runOneCheck src/types.ts#CheckResult --> Invalid results fail except in `info` mode. They are marked `empty` and excluded from averages. An `each` check without items passes with an empty result and a reason. <!-- code: src/run/check.ts#runOneCheck src/run/check.ts#runStepChecks src/types.ts#CheckResult -->
+An unreadable result counts as `empty`. The Results page omits it from averages. An empty item list passes with a reason. A slicer error or a list over `max` yields an unreadable result. A check with `each` records a passing share only when every item gave a result and the mode can fail. <!-- code: src/run/check.ts#runOneCheck studio/src/results/result.ts -->
 
 ## Judges
 
-Judges submit validated `result` calls, or write `/output/result.json`, which wins over the call (not on the `box` runner). The engine requests missing results again and retries crashes once. Without a result, `block` and `stop` park the run; `info` and `warn` record failure. <!-- code: src/run/execute.ts#runJudge src/result.ts#makeResultServer src/result.ts#resultTool src/result.ts#getRecordedResult -->
+A check with `agent` gives the judge the script output, the item or the diff. The judge calls the `result` tool. On runners that mount `/output`, the judge can write `/output/result.json`, which takes precedence. The engine retries a failed judge session once and asks a judge with a session ID for a missing result once. A missing result on a blocking or stopping check enters the engine's failure retry path. On an informational or warning check it records an empty result. <!-- code: src/run/check.ts#runOneCheck src/run/execute.ts#runJudge src/result.ts#makeResultServer src/run/steps.ts#runSteps -->
 
-`each` judges items separately. Failed items, excess items above `max` or slicer errors fail the check. See [sessions](reference.md#sessions). Passed items may be reused while diffs and prompts match. Changed checks, answers and restarts invalidate reuse. Trace readers and custom schemas prevent reuse. <!-- code: src/run/check.ts#passes studio/src/graph/graph.ts#makeWorkflowGraph -->
+The engine can reuse a passing judgment for the same run, prompt, diff and judge settings. Trace reads and custom result schemas require a new judgment. [Judge sessions](reference.md#sessions). <!-- code: src/run/check.ts#runOneCheck -->
 
 ## Script variables
 
-Scripts use the checkout; see [network](sandbox.md#the-network). <!-- code: src/run/check.ts#runOneCheck src/run/check.ts#makeScriptEnv src/run/check.ts#getCheckFiles src/run/check.ts#getTraceFiles -->
+| Variable | Value in the sandbox |
+| --- | --- |
+| `AGENTGRAPH_BASE`, `AGENTGRAPH_DIR` | Base commit and mounted graph directory. Setup and step scripts can use them too. |
+| `AGENTGRAPH_ISSUE`, `AGENTGRAPH_FROM` | Issue number when present and previous base during [base changes](workflows.md#base-and-graph-changes). |
+| `AGENTGRAPH_PROPOSALS`, `AGENTGRAPH_CONTEXT`, `AGENTGRAPH_REPLY` | Paths to proposed writes in JSON, issue context with answers, and the step reply. |
+| `AGENTGRAPH_ITEM` | Current item from `each`. |
+| `AGENTGRAPH_TRACES`, `AGENTGRAPH_RUN_TRACE` | Issue transcript and this run's trace. |
 
-| Variable | Contents | Recipients |
-| --- | --- | --- |
-| `AGENTGRAPH_BASE` | Starting commit or branch fork point | All; sessions too |
-| `AGENTGRAPH_DIR` | Read-only graph | All |
-| `AGENTGRAPH_ISSUE` | Issue number | Checks, `run` steps |
-| `AGENTGRAPH_PROPOSALS` | Pending proposals JSON file | Checks |
-| `AGENTGRAPH_CONTEXT` | Issue, pull request, answers | Checks |
-| `AGENTGRAPH_REPLY` | Try reply | Checks |
-| `AGENTGRAPH_TRACES` | [Issue traces](#reading-traces) file | Checks; `run` with `reads: traces` |
-| `AGENTGRAPH_RUN_TRACE` | Run JSON events, one per line | Checks; `run` with `reads: traces` |
-| `AGENTGRAPH_ITEM` | `each` item | Checks |
-| `AGENTGRAPH_FROM` | [Previous base](workflows.md#when-the-base-or-the-graph-moves) | Checks |
-
-“All” means checks, `run` steps, slicers and setup.
-
-## End checks
-
-Workflow `checks` inspect kept changes in throwaway checkouts without tracker access. Only `info` and `warn` are allowed; neither changes run status. Inapplicable checks record n/a; checks that cannot run record `empty`. See [records](runs.md#the-check-record). <!-- code: src/workflow.ts#transition src/run/check.ts#runChecksOnEndedRun -->
-
-See [run limits](workflows.md#limits-on-an-issue).
-
-`agi check <name>... --runs` checks ended runs, keeping `info` mode and using `warn` otherwise. `--workflow` and `--issue` filter runs. Checks already evaluated later under their current version are skipped. The studio marks later results “checked later”. <!-- code: src/run/check.ts#runLaterChecks --> `reads: traces` uses an empty folder beside traces, even without kept files.
-
-## The Results tab
-
-`/results` shows the latest results under current check versions, falling back to results marked `older`. Labels group runs. <!-- code: bin/results.ts#readRunResults studio/src/results/ResultsPage.tsx#ResultsPage src/results.ts#ResultSheet src/trace.ts#findLatestChecks studio/src/results/ResultTable.tsx#RunResultLines --> Tables summarize fields and passing values; charts compare results over time or by labels. Dead runs are hidden by default. <!-- code: src/results.ts#findCheckFields bin/results.ts#findDeadReason -->
-
-`humans` counts people's `comments`, `reviews`, `labels` and `requests` once each. `waitSeconds` excludes waits for engine errors or child runs; `openWaitSeconds` counts ongoing human waits. Incomplete records show `coverage` as `missing` or `partial`, without values; otherwise it is `complete`. <!-- code: src/results.ts#sumHumanInteractions bin/results.ts#readRunResults src/types.ts#isWaitingOnPeople --> Run pages show failed gates, values and whether checks ran at run end or later.
+<!-- code: src/run/check.ts#makeScriptEnv src/run/check.ts#getCheckFiles src/run/checkout.ts#runSetup src/sandbox.ts -->
 
 ## Reading traces
 
-`reads: traces` supplies read-only `traces.md` with other issue runs, excluding retros: prompts, calls, replies, checks and outcomes. Line numbers support citations. Long histories are shortened and known secrets redacted. <!-- code: src/context.ts#transcript --> Scripts receive this file through `AGENTGRAPH_TRACES`. <!-- code: src/run/check.ts#writeTraces -->
+A check on an issue receives read-only trace files. A `run` step requests them with `reads: traces`. The transcript includes prompts, calls, replies, checks and outcomes from the issue's runs except retros. It gives line numbers for citations, shortens long entries and redacts known secrets. The run trace contains one JSON object per line. <!-- code: src/run/check.ts#writeTraces src/context.ts#transcript src/run/attempt.ts#runAttempt -->
+
+## End checks
+
+Workflow-level checks accept `info` and `warn`. The engine reopens the saved change in a temporary checkout. A check with `reads: traces` can inspect the trace without a saved change. The engine records `na` with a reason if a required change or session trace is missing. End checks leave the run's status in place. [Check records](runs.md#the-check-record). <!-- code: src/run/check.ts#runChecksOnEndedRun src/workflow.ts#transition src/folder.ts#loadGraph -->
+
+`agi check <name>... --runs` checks ended runs. Filter with `--workflow` or `--issue`. The engine skips a check if its current version already has a summary at or after run end. It keeps `info`, runs other modes as `warn` and marks the result `later`. <!-- code: src/run/check.ts#runLaterChecks bin/run.ts -->
+
+## The Results tab
+
+Studio serves `/results` for each instance, even if graph validation fails. Each cell uses the latest summary for the current check version. An `older` marker identifies the fallback when only another version exists. Group by labels or chart a field over time. The page hides ended issue runs with neither a session start nor a passing step by default. <!-- code: studio/plugins.ts#readResultsPage bin/results.ts#readRunResults src/trace.ts#findLatestChecks studio/src/results/ResultsPage.tsx#ResultsPage -->
+
+The `humans` result counts distinct human comments, reviews, label changes and review requests. It measures time waiting for people in `waitSeconds` and the ongoing wait in `openWaitSeconds`. Missing or partial input history marks these measurements empty. <!-- code: src/results.ts#sumHumanInteractions src/types.ts#isWaitingOnPeople bin/results.ts#readRunResults -->

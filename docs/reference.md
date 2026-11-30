@@ -1,175 +1,93 @@
-# The graph folder
+# Graph files
 
-`.agentgraph/` holds Markdown files. Frontmatter configures the engine; file bodies instruct agents.
-
-```text
-.agentgraph/
-  settings.yaml          settings
-  agents/implementor.md  agents
-  skills/implement.md    instructions
-  checks/tests.md        checks
-  workflows/issue.md     workflows
-  scripts/               commands
-  plugins/issues.ts      host plugins
+```yaml
+limits:
+  minutes: 30
+  parallel: 1
+plugins:
+  limits:
+    usd-per-run: 5
 ```
 
-`agi check --dir <dir>` validates graphs. Unknown keys, invalid references and unsupported values fail. Optional `fixtures/` holds fixtures. <!-- code: src/folder.ts#Graph src/folder.ts#loadGraph src/folder.ts#compile src/folder.ts#retiredIn src/workflow.ts#compileWorkflow -->
+The starter graph sets command limits in `settings.yaml`. The nested block sets a spend limit for the `limits` plugin. Markdown files in `agents/`, `skills/`, `checks/` and `workflows/` hold YAML frontmatter and a text body. Scripts go in `scripts/` and test inputs can go in `fixtures/`. [Starter graph](../examples/starter) <!-- code: examples/starter/settings.yaml src/folder.ts#loadGraph -->
 
-## Which graph runs
+## Graph selection
 
-Locally, the engine uses the first graph it finds in this order: <!-- code: src/instance.ts#ensureGraph -->
+Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` field to include working edits. Without one, the engine reads the committed `.agentgraph/` tree from the instance base. If the base has no graph, it reads the checkout's `.agentgraph/`. A missing graph produces copy instructions. A committed graph with symlinks or submodules fails to load. <!-- code: src/instance.ts#ensureGraph -->
 
-1. `--dir <dir>` or `AGENTGRAPH_DIR`; explicit selection includes uncommitted edits.
-2. Committed `.agentgraph/` at the base. Uncommitted graph edits produce a warning.
-3. Working-tree `.agentgraph/` if the base does not track it. The banner says `graph .agentgraph/ (not in git)`.
-
-The banner identifies the selected graph. <!-- code: bin/instance.ts#whyGraphUncommitted bin/instance.ts#formatGraphName -->
-
-Without a graph, the engine stops with copy instructions; see [First run](local.md#first-run). `agi show graph` prints the selected graph and its files.
-
-Committed graphs containing symlinks or submodules are refused. Each sync reloads the graph from the instance base branch. Inside the sandbox, `AGENTGRAPH_DIR` names the read-only graph copy. <!-- code: src/instance.ts#ensureGraph bin/instance.ts#formatGraphName bin/run.ts#serve src/sandbox.ts#sandboxPaths -->
+`agi show graph` shows the selected files. `agi check --dir <dir>` reports problems by file and field, including unknown keys, missing references and unused roles, skills or checks. Sessions see the graph read-only at `AGENTGRAPH_DIR`. <!-- code: bin/instance.ts#formatGraphName src/folder.ts#compile src/folder.ts#loadGraph src/sandbox.ts#sandboxPaths -->
 
 ## settings.yaml
 
-| Field | Type; default | Meaning |
-| --- | --- | --- |
-| `setup` | Shell; absent | [Dependencies](sandbox.md#environments) |
-| `toolchain` | Shell; absent | [Tool installs](sandbox.md#toolchains) |
-| `image` | Local image; `agentgraph-sandbox:local` | Command image |
-| `network` | `egress`, `models`; `egress` | [Network](sandbox.md#the-network) |
-| `stacks` | Boolean; `false` | [Stacking](proposals.md#stacks-on-and-depends-on) |
-| `milestone` | Title; absent | New-run scope; absent includes every open issue |
-| `commands` | Map to `true`, `false` or logins; each `true` | [Command authorization](workflows.md#commands) within `trust` |
-| `status` | Status-to-name map or `false`; `agent:<status>` | [Tracker status](workflows.md#status-on-the-issue) |
-| `plugins` | Map; absent | [Plugin settings](plugins.md#settings); key order is [hook order](plugins.md#run-hooks) |
-| `limits` | Map; below | Resource caps |
+| Field | Meaning and default |
+| --- | --- |
+| `setup`, `toolchain` | Optional shell commands for dependencies and tool installs. [Environments](sandbox.md#environments) |
+| `image`, `network` | Command image and network policy. Defaults are `agentgraph-sandbox:local` and `egress`. The other network policy is `models`. |
+| `stacks` | Use a parent's open pull request as a base. Defaults to false. [Stacks](proposals.md#stacks-on-and-depends-on) |
+| `milestone` | Limit new work to issues in this milestone. Omit to include all milestones. |
+| `commands` | Map a verb or comment workflow name to true, false or a list of logins. [Commands](workflows.md#commands) |
+| `status` | Map issue statuses to display names, or use false to turn off display. [Issue status](workflows.md#status-on-the-issue) |
+| `plugins` | Settings for plugins in the config list. [Plugin keys](plugins.md#settings) |
+| `limits.memory`, `limits.cpus` | Docker command limits. Memory accepts `6m` through `64g` and defaults to `4g`. CPUs accept 0.01 through 64 and default to 1.5. |
+| `limits.minutes` | Positive command timeout in minutes. Defaults to 30. |
+| `limits.parallel`, `limits.sessions` | Positive command and session slot counts. Each defaults to 2. [Scheduling](workflows.md#order-and-limits) |
 
-<!-- code: src/folder.ts#GraphSettings src/sandbox.ts#sandboxImage src/workflow.ts#CommandSettings src/verbs.ts#verbTable src/event.ts#issueStatuses src/tracker.ts#makeStatusLabel src/services.ts#pickAuth src/plugin.ts#readPlugins --> <!-- code: src/services.ts#pickAuth -->
-
-`limits`: <!-- code: src/folder.ts#Limits src/types.ts#CommandLimits src/plugins/runners/docker.ts#limits -->
-
-| Field | Type; default | Range or scope |
-| --- | --- | --- |
-| `memory` | Docker size; `4g` | `6m` to `64g`, per command |
-| `cpus` | Number; 1.5 | 0.01 to 64, per command |
-| `minutes` | Number; 30 | Above 0, per session, script or setup |
-| `parallel` | Integer; 2 | At least 1; concurrent scripts, check commands, setups and checkouts per instance |
-| `sessions` | Integer; 2 | At least 1; concurrent sessions and judges per instance |
-
-<!-- code: src/run/execute.ts#slotsRef -->
-
-`plugins.limits`, read by the shipped `limits` plugin. Settings, a workflow and a step may set it as `plugins: { limits: … }`; the nearest wins. The ceiling comes only from the host: `limits({ max: { usdPerRun, minutes } })` in `agentgraph.config.ts`. A value above it makes the run wait. Leave `limits()` out of the plugin list to turn spend caps and limit labels off. <!-- code: src/plugins/limits.ts#Key src/keys.ts#readKey -->
-
-| Field | Type; default | Range or scope |
-| --- | --- | --- |
-| `usd-per-run` | Number; 10 | Above 0, per run |
-| `minutes` | Number; `limits.minutes` | Above 0, never above `limits.minutes` |
-
-Step `limits` override the specified `memory` and `cpus` fields. See [shared slots](workflows.md#order-and-limits) and [`box` restrictions](sandbox.md#runners). <!-- code: src/types.ts#CommandLimits src/plugins/runners/remote.ts#whyBoxRefused src/run/check.ts#runStepChecks --> <!-- code: src/run/execute.ts#runShell src/run/execute.ts#runSession src/run/execute.ts#slotsRef src/run/check.ts#runStepChecks -->
+<!-- code: src/folder.ts#GraphSettings src/folder.ts#Limits src/types.ts#CommandLimits src/plugins/runners/docker.ts#limits src/sandbox.ts#sandboxImage -->
 
 ## Workflows
 
-`workflows/<name>.md` defines a workflow named after the file. Its body describes the workflow or prompts its single step. <!-- code: src/workflow.ts#WorkflowFrontmatter src/workflow.ts#compileWorkflow -->
-
-| Field | Type; default |
+| Field in `workflows/<name>.md` | Meaning and default |
 | --- | --- |
-| `on` | Required event or trigger map: `issues`, `issue_comment`, `pull_request`, `dispatch`, `feedback`, `conflict`; also `comment`, `approved`, `changes_requested`, `merged` |
-| `branch` | Template expanding `{issue}`, `{parent}`; absent means detached checkout |
-| `base` | Template; instance base, else repository default branch |
-| `concurrency` | `steer`, `queue`, `cancel`; `steer` ([behavior](workflows.md#comments-while-it-works)) |
-| `agent` | Agent name without `steps`; graph's only agent |
-| `steps` | Ordered step map; one agent step named after file |
-| `checks` | Check-name list; none ([end checks](checks.md#end-checks)) |
+| `on` | Required plugin key or map of keys and settings. [Run starts](workflows.md#run-starts) and [review events](workflows.md#review-events) |
+| `branch`, `base` | Branch templates can use `{issue}` and `{parent}`. Omit `branch` for a detached checkout. Omit `base` for the instance or repository base. |
+| `concurrency` | How to deliver comments during work. One of `steer` (default), `queue` or `cancel`. |
+| `steps`, `agent` | Ordered step map. Without it, the workflow body prompts one step named after the file. Set its agent if the graph has more than one. |
+| `checks` | End checks. Each uses mode `info` or `warn`. |
+| `plugins` | Plugin values for this workflow. |
 
-The `issues`, `issue_comment` and `pull_request` triggers hold: <!-- code: src/plugins/defaults.ts#IssueTrigger -->
-
-| Field | Type; meaning |
-| --- | --- |
-| `label` | Label name; adding starts work |
-| `column` | Board Status option; entering starts work, also adds configured label |
-| `project` | `owner/number`; unset reads any repo-owner board |
-| `branches` | Name list; starts nothing |
-
-See [Project boards](workflows.md#project-boards).
-
-`dispatch` has no fields and permits [agent dispatch](workflows.md#dispatch). Humans can dispatch any workflow.
-
-`feedback` starts [retros](workflows.md#retros). Optional `restarts: true` includes runs stopped by restart; it defaults to `false`. <!-- code: src/run/sync.ts#feedback src/run/events.ts#findSettledRuns src/workflow.ts#WorkflowFrontmatter -->
-
-`comment`, `approved`, `changes_requested` and `merged` start nothing. Each names what that trusted event does to a live run: `answer`, `back`, `pass`, `stop` or `none`. The `comments` plugin claims `comment`; the trackers that produce the other three, `github` and `folder`, both claim them with one shared trigger. Absent keys keep the [usual outcome](workflows.md#what-a-live-run-hears). <!-- code: src/plugins/defaults.ts#reviewTriggers src/event.ts#Move src/verbs.ts#pickEventMove -->
+<!-- code: src/workflow.ts#WorkflowFrontmatter src/workflow.ts#compileWorkflow src/workflow.ts#formatTemplate src/harnesses.ts#getSettings src/keys.ts#splitWorkflowKeys -->
 
 ## Steps
 
-A step names exactly one of `agent`, `run` and `wait`. <!-- code: src/workflow.ts#StepFile src/workflow.ts#compileWorkflow -->
+| Field | Meaning and default |
+| --- | --- |
+| `agent`, `run`, `wait` | Choose exactly one. Name an agent, give a shell command or set `wait: human`. |
+| `returns`, `reads` | A script can grant proposal kinds (default `[run]`) and read `traces`. An agent takes these fields from its role. |
+| `skill`, `carry` | An agent uses the named skill or a skill matching the step name. Set `carry: true` to pass the successful reply to the next step. |
+| `checks`, `tries` | Check names and attempt count. A step with checks gets three tries. Other steps and waits get one. A wait inherits the script-only checks of its `back` step unless it lists its own. |
+| `back`, `until`, `rounds` | Return to this or an earlier step. An agent with `back` requires a sentence in `until`. The default return cap is three, with no cap at a human wait. |
+| `each` | Split agent work by `files`, `hunks` or a command's output. Above 20 items the agent receives all items together. |
+| `limits`, `plugins` | Override command `memory` or `cpus` for the step and its checks, or set step-specific plugin values. |
+| `follow`, `conflict` | At a human wait, choose `merge` (default), `rebase` or `none` for base changes. Resolve conflicts with a named conflict workflow, `back` or `ask`. [Base and graph changes](workflows.md#base-and-graph-changes) |
 
-| Field | Type; default | Meaning |
-| --- | --- | --- |
-| `agent` | Agent name; absent | Session step |
-| `run` | Shell; absent | Script step |
-| `returns` | Proposal-kind list; `[run]` | `run` only; [grants](proposals.md) |
-| `wait` | `human`; absent | Wait for person |
-| `reads` | `traces`; absent | `run` only; [trace access](checks.md#reading-traces) |
-| `carry` | Boolean; `false` | Pass successful reply forward |
-| `skill` | Skill name; step name | Instructions |
-| `checks` | Check-name list; none | After each try; at `wait`, after base update; defaults there to `back` step's script checks |
-| `limits` | Map of `memory` and `cpus`; graph limits | Resources for the step and its checks |
-| `tries` | Positive integer | Attempts including first; 1 at `wait`, otherwise 3 with checks, else 1 |
-| `back` | Step name; absent | This or earlier step |
-| `until` | Sentence | Required for agent with `back` |
-| `rounds` | Positive integer; 3 | Return cap; uncapped at `wait` |
-| `each` | `files`, `hunks`, command; absent | Session per item; above 20, one handles all |
-| `follow` | `merge`, `rebase`, `none`; `merge` | `wait` only; [base following](workflows.md#when-the-base-or-the-graph-moves) |
-| `conflict` | `back`, `ask`, workflow name | `wait` only; defaults to `on: conflict` workflow, else `back` if configured, else `ask` |
-
-<!-- code: src/workflow.ts#StepFile src/workflow.ts#compileWorkflow --> <!-- code: src/workflow.ts#StepFile src/workflow.ts#compileWorkflow -->
+<!-- code: src/workflow.ts#StepFile src/workflow.ts#compileWorkflow src/run/attempt.ts#runAttempt src/run/checkout.ts#defaultEachMax -->
 
 ## Agents
 
-`agents/<name>.md`. The body is added to the harness's system prompt. <!-- code: src/types.ts#Agent -->
-
-| Field | Type; default |
-| --- | --- |
-| `harness` | [Harness name](sandbox.md#harnesses); provider's first, else config's first |
-| `model` | Model alias; `default`, or Claude Code's own |
-| `tools` | Built-in and [plugin tool](plugins.md) names; none |
-| `returns` | [Proposal kinds](proposals.md); `[comment]` |
-| `reads` | `traces`; absent; needs file-reading tool |
-| `session` | `fresh`, `same`; unset |
+An agent's body supplies its system prompt. Set `harness` and `model` to choose how it runs. A forced harness takes precedence. Otherwise an agent without a harness uses the first configured harness in provider order. `tools` defaults to an empty list. `returns` defaults to `[comment]`. Use `reads: traces` with a file-reading tool to inspect run history. [Harnesses](sandbox.md#harnesses) <!-- code: src/types.ts#Agent src/folder.ts#compile src/harnesses.ts#readHarnessFile -->
 
 ### Sessions
 
-Without `session`, a step reuses its session across tries, `back`, answers and asides. Forward re-entry starts a new session. Steps with `each` and judges start fresh per item.
+| `session` | Reuse within a run |
+| --- | --- |
+| Omitted | A step reuses its session for retries, answers and returns. Forward entry starts a new session. A step or judge that splits work starts a fresh session per item. Other judges start fresh on each check. |
+| `same` | Keep a session per step or judge across entries and tries. Process items in sequence. |
+| `fresh` | Start a session for each attempt. A judge missing its result may resume once. |
 
-`session: same` keeps one session per run for each step or check. Steps retain it through forward re-entry and receive the branch diff again. Steps with `each` process items as sequential turns. Judges reuse one session per check across items, tries and rounds. On later tries, they are told the change may have moved.
-
-`session: fresh` starts a new session each time. [Judges missing results](checks.md#judges) still resume once.
-
-If resuming fails before the harness starts, or another harness ran the session, the engine retries once fresh with the full prompt. <!-- code: src/run/attempt.ts#runAttempt src/run/check.ts#runOneCheck src/workflow.ts#transition -->
+If a resume fails before the harness starts, the engine can retry once with the full prompt in a fresh session. <!-- code: src/run/execute.ts#runSession src/run/attempt.ts#runAttempt src/run/check.ts#runOneCheck src/workflow.ts#transition -->
 
 ## Checks
 
-`checks/<name>.md`, with `run`, `agent` or both. The body is its description; see [Checks and results](checks.md). <!-- code: src/types.ts#Check src/result.ts#CheckMode src/run/checkout.ts#findFanOutItems src/run/checkout.ts#defaultEachMax -->
-
-| Field | Type; default |
+| Field in `checks/<name>.md` | Meaning |
 | --- | --- |
-| `mode` | Required: `info`, `warn`, `block`, `stop` ([behavior](checks.md)) |
-| `run` | Shell; absent; without own `returns`, exit 0 passes |
-| `agent` | Agent name; absent; judges through the `result` tool |
-| `each` | `files`, `hunks`, `merged`, command; absent; `merged` means hunks gained from base |
-| `max` | Positive integer; 20; excess items fail |
-| `returns` | JSON Schema subset; `{pass, why}` |
-| `pass` | JSON Schema subset; `pass` equals `true`; forbidden on `info` |
-| `reads` | `traces`; absent; [works on old runs](checks.md#end-checks) |
+| `mode` | Required. One of `info`, `warn`, `block` and `stop`. [Checks and results](checks.md) |
+| `run`, `agent` | Shell command, judge agent or both. The body describes the check. |
+| `each`, `max` | Check `files`, `hunks`, `merged` hunks gained from the base, or items from a command. The default cap is 20 items. |
+| `reads` | Set to `traces` to read stored runs. |
+| `returns`, `pass` | Describe the result and its passing values. The default result requires `pass` and allows `why`. An `info` check omits the pass condition. |
 
-The schema supports `type`, `properties`, `required`, `items`, `enum`, `const`, `minimum`, `maximum` and `description`. Numeric fields may set a display `unit`: `usd`, `minutes`, `seconds`, `tokens` or `share`. <!-- code: src/result.ts#ResultType -->
-
-The roots of `returns` and `pass` allow only `type: object`, `properties` and `required`. A field with `type` accepts only keywords for that type: objects use `properties` and `required`, arrays use `items`, and numbers and integers use `minimum` and `maximum`. Without `type`, each keyword applies only to values it fits. `enum` and `const` compare content, ignoring key order. <!-- code: src/types.ts#ResultRoot src/result.ts#findMismatch -->
+Both schema roots accept `type: object`, `properties` and `required`. Fields can use `type`, `enum`, `const` and `description`. Objects use `properties` and `required`, arrays use `items`, and numeric fields use `minimum` and `maximum`. A numeric display `unit` can be `usd`, `minutes`, `seconds`, `tokens` or `share`. <!-- code: src/types.ts#Check src/types.ts#ResultRoot src/result.ts#ResultType src/result.ts#findMismatch -->
 
 ## Skills
 
-`skills/<name>.md` or `skills/<name>/SKILL.md`. The body is the instruction; other frontmatter keys are ignored. <!-- code: src/folder.ts#SkillFile -->
-
-| Field | Type; default | Meaning |
-| --- | --- | --- |
-| `description` | Text; absent | Purpose |
-| `uses` | Skill-name list; absent | Bodies appended in listed order |
+Use `skills/<name>.md` or `skills/<name>/SKILL.md`. The body gives instructions. Optional `description` names their purpose. Optional `uses` lists other skills to append in order. The loader reads only those two frontmatter fields. <!-- code: src/folder.ts#SkillFile src/folder.ts#compile -->

@@ -1,74 +1,48 @@
-# Running on GitHub
-
-The GitHub App polls through the plugin's `watch`, every `AGENTGRAPH_EVERY` minutes. A [webhook](#webhooks) makes it read sooner. See [Workflows](workflows.md#what-starts-a-run) for triggers and [trust](workflows.md#trust-and-scope). <!-- code: src/plugins/defaults.ts#defaults src/run/sync.ts#syncIssue -->
-
-## Create the App
-
-From an agentgraph checkout:
+# GitHub tracker
 
 ```sh
-node bin/setup-app.ts
 node bin/setup-app.ts --org acme
 ```
 
-Open the printed URL, create the App, then install it on your repositories. Credentials go in `~/.config/agentgraph/<slug>/app.env`. Use `--name` to override the App name, `--dir` the credentials folder and `--port` the setup port. <!-- code: bin/setup-app.ts#setupApp -->
+Run setup from a clone. Omit `--org` for a personal account. Open the printed URL, create the App and install it on the repositories to serve. Setup writes `app.env` under `~/.config/agentgraph/<slug>/`. Use `--name`, `--dir` and `--port` to change the name, credentials root and setup port. <!-- code: bin/setup-app.ts#setupApp -->
 
-The App requests write access to contents, pull requests and issues, and read access to metadata, checks and statuses. It requests no workflows or administration access. <!-- code: bin/setup-app.ts#makeGithubAppSetupManifest -->
+The App requests write access to contents, issues and pull requests. It requests read access to metadata, checks and statuses. [Run starts](workflows.md#run-starts) describes the events the tracker supplies. <!-- code: bin/setup-app.ts#makeGithubAppSetupManifest src/plugins/github.ts#githubTracker -->
 
 ## The key
 
-Setup stores the private key in the macOS login Keychain or a private `key.pem` beside `app.env`. The wrapper passes Keychain keys through `/dev/fd/3`:
-
 ```sh
 npm run with-key -- <slug> loop --instance live --data ~/agentgraph-data
-npm run keychain-import -- <slug>
 ```
 
-`keychain-import` moves `key.pem` into the Keychain. On other hosts, set `AGENTGRAPH_APP_ID` and `AGENTGRAPH_APP_KEY_FILE`, or point `AGENTGRAPH_APP_ENV` at `app.env`. <!-- code: bin/setup-app.ts#saveKeyInKeychain src/main.ts#readEngineEnv -->
+Set `AGENTGRAPH_APP_ENV` to the generated `app.env` in the instance environment. On macOS, the wrapper reads the App key from the login Keychain and provides it on file descriptor 3. Use `npm run keychain-import -- <slug>` to import an existing key. With a file key, supply `AGENTGRAPH_APP_ID` and `AGENTGRAPH_APP_KEY_FILE` directly or through `app.env`. <!-- code: bin/setup-app.ts#saveKeyInKeychain infra/github/with-key.sh infra/github/keychain-import.sh src/main.ts#readEngineEnv -->
 
 ## Webhooks
 
-A webhook only tells the plugin to read now. The plugin never builds an event from a delivery: every event, and its trust, comes from the same API read as the poll. Reads of one instance stay at least 60 seconds apart, so a burst of deliveries costs one read.
-<!-- code: src/plugins/github.ts#github src/plugins/poll.ts#pollEvery -->
-
-Create the App with a webhook URL you control:
-
 ```sh
-node bin/setup-app.ts --webhook-url https://<host>/github
+node bin/setup-app.ts --webhook-url https://example.com/github
 ```
-
-Setup subscribes the App to `issues`, `issue_comment`, `pull_request`, `pull_request_review`, `pull_request_review_comment` and `push`, saves the secret GitHub generates as a 0600 `webhook-secret` file beside `app.env` and adds `AGENTGRAPH_APP_WEBHOOK_SECRET_FILE` to `app.env`. It refuses a URL that is not https, and refuses smee.io, which relays deliveries to anyone who knows the channel URL. For a laptop, run a tunnel you own, such as `ssh -R` to your own host, to `http://127.0.0.1:5188/github`.
-<!-- code: bin/setup-app.ts#setupApp bin/setup-app.ts#whyRefusedWebhookUrl -->
-
-Then turn the listener on in `agentgraph.config.ts`:
 
 ```ts
-github({ listen: { port: 5188 } }),
+github({ listen: { port: 5188, host: '0.0.0.0' } })
 ```
 
-A graph cannot set `listen`. The listener binds `127.0.0.1` unless `listen.host` is set, for example `0.0.0.0` inside a container. It needs `AGENTGRAPH_APP_ID`, `AGENTGRAPH_APP_KEY` and `AGENTGRAPH_APP_WEBHOOK_SECRET`; a missing one or a port that cannot bind fails the loop start. Without `listen` the plugin only polls.
-<!-- code: src/plugins/github.ts#github -->
+Set `listen` in the host config. The setup command prints `plugins.github.listen`, which the graph loader rejects. The [VPS config](../examples/deploy/vps/agentgraph.config.ts) uses the address above inside its container. The default listener address is loopback. Without a listener the tracker polls every `AGENTGRAPH_EVERY` minutes. A webhook requests an earlier API read. The tracker gets the events and their trust from that read. Webhook requests can advance a poll once per minute per instance. <!-- code: bin/setup-app.ts#setupApp src/plugin.ts#readPlugins src/plugins/github.ts#github src/plugins/poll.ts#pollEvery -->
 
-The listener answers `POST /github` and `GET /health` and 404 to anything else. It answers 413 to a body above 1 MiB, 401 unless `X-Hub-Signature-256` is the HMAC-SHA256 of the raw body with the secret, and 202 to a signed delivery. A delivery for a repo the loop does not serve, or sent by the App itself, reads nothing. It holds at most 32 connections and closes a request that takes longer than 10 seconds. Nothing from a delivery is stored or logged.
-<!-- code: src/plugins/webhook.ts#startGithubWebhook -->
+Setup accepts HTTPS and rejects the public smee.io relay. It subscribes to issues, issue comments, pull requests, reviews, review comments and pushes. It saves the returned secret in `webhook-secret` and records `AGENTGRAPH_APP_WEBHOOK_SECRET_FILE` in `app.env`. The listener reads `AGENTGRAPH_APP_ID`, `AGENTGRAPH_APP_KEY` and `AGENTGRAPH_APP_WEBHOOK_SECRET`. A missing credential or a bind error stops startup. <!-- code: bin/setup-app.ts#setupApp bin/setup-app.ts#whyRefusedWebhookUrl src/plugins/github.ts#github -->
+
+`POST /github` verifies the HMAC-SHA256 signature against the raw body. A valid delivery receives 202. The listener ignores its own App and repositories outside the loop. It sends 401 for a bad signature and 413 above 1 MiB. `GET /health` returns 200. The server limits connections to 32 and uses a ten-second request timeout. <!-- code: src/plugins/webhook.ts#startGithubWebhook -->
 
 ## Project boards
 
-[Column triggers](workflows.md#project-boards) need a user token with `read:project`. The engine reads `AGENTGRAPH_PROJECT_TOKEN`, then falls back to `gh auth token`.
+Set `AGENTGRAPH_PROJECT_TOKEN` or log in with `gh`. Column reads require `read:project` scope. Field writes require `project`. Use `gh auth refresh -s read:project` or `gh auth refresh -s project` to grant it. <!-- code: src/plugins/github.ts#readProjectToken src/plugins/github.ts#githubTracker -->
 
-```sh
-gh auth refresh -s read:project
-```
+<a name="start-the-engine"></a>
 
-[Board writes](plugins.md#run-hooks) need `project` scope instead. <!-- code: src/plugins/github.ts#readProjectToken -->
-
-## Start the engine
-
-Configure a [named instance](local.md#named-instances-and-settings) with a checkout, graph and `tracker: github`. Put App and [model settings](sandbox.md#models) in its env file. <!-- code: src/instance.ts#readInstance src/instance.ts#ensureGraph -->
+## Engine startup
 
 ```sh
 agi loop --instance live --data ~/agentgraph-data
 agi show --instance live --data ~/agentgraph-data
 ```
 
-`show` warns when the App reaches other repositories. See [Hosting](hosting.md) for deployment. <!-- code: src/plugins/github.ts#readInstallationReach -->
+Set `tracker: github`, the repository and checkout in the [instance record](runs.md#instanceyaml). Supply the App and model credentials in its env file. `show` reports other repositories the installation can reach. [Hosting recipes](hosting.md). <!-- code: src/settings.ts#InstanceFile src/plugins/github.ts#readInstallationReach -->

@@ -1,185 +1,122 @@
 # Workflows
 
-Workflows run ordered steps on issues. [Reference](reference.md#workflows) lists their fields.
-
-## Steps
-
-Define `workflows/<name>.md`:
-
 ```yaml
-on: issue_comment
+on: { issues: { label: agent:ready }, issue_comment: {} }
 branch: agentgraph/{issue}
 steps:
   implement:
     agent: implementor
+    tries: 3
     checks: [tests]
   review:
     agent: reviewer
     back: implement
-    until: the change meets the issue and tests cover it
+    rounds: 1
+    until: the change does everything the issue asks and nothing it does not need
   merge: { wait: human, back: implement }
 ```
 
-`steps` run in order: `agent`, `run` or `wait: human`. Without `steps`, the body prompts one agent step. See [skill defaults](reference.md#steps).
+The starter workflow accepts a label or a comment. The implementor has three attempts to pass the tests. The reviewer can send the change back once. The last step waits for a person. [Starter workflow](../examples/starter/workflows/issue.md) and [field reference](reference.md#steps) <!-- code: src/workflow.ts#compileWorkflow src/workflow.ts#transition -->
 
-### Gates
+## Run starts
 
-A `run` step passes on exit 0. Fenced proposals need [`returns` grants](proposals.md#kinds). An ungranted kind fails the try without applying proposals.
+| Key in `on` | Plugin | What starts work |
+| --- | --- | --- |
+| `issues` | `defaults` | A trusted label addition or entry into a board column. Removing the trigger label stops the run. |
+| `issue_comment` | `comments` | A trusted comment containing `/agent` or `@agent` outside quoted lines and fenced code. An edited comment can answer a run but cannot start one. |
+| `schedule` | `schedule` | The plugin delivers a due time for a named workflow and issue. |
+| `dispatch` | `defaults` | A step proposes a child run. |
+| `feedback`, `conflict` | `defaults` | The engine starts a retro or a conflict workflow. |
 
-Conditional `run` proposals start children; parents wait, then repeat the step. See [trace access](checks.md#reading-traces). <!-- code: src/workflow.ts#getStepReturns --> <!-- code: src/run/attempt.ts#runAttempt src/workflow.ts#compileWorkflow -->
+An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key and `branches` field have no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/shipped.json src/plugins/defaults.ts#defaults src/plugins/comments.ts#comments src/verbs.ts#findTriggerCalls src/run/sync.ts#startTriggeredRuns -->
 
-## What starts a run
+A watch delivers a trigger event with `kind: "trigger"`, an issue number and `trigger: { workflow, key }`. The engine checks that the sender owns the key. Only the selected tracker may send other event kinds. An ownership error refuses the whole batch. For accepted events the engine sets `plugin` to the sender and marks trigger events trusted. To start a run, the named workflow must list the key. <!-- code: src/run/watch.ts#makeWatchHost src/run/watch.ts#whyRefused src/verbs.ts#findTriggerCalls -->
 
-- `issue_comment`: a trusted comment contains `/agent` or `@agent` outside quotes and code.
-- `issues.label`: a trusted person adds the configured label to an open issue.
-- `issues.column`: an open issue enters the configured Status column.
-
-Runs also start through human or [agent dispatch](#dispatch), [retros](#retros) and [conflict handling](#when-the-base-or-the-graph-moves). `pull_request` and `branches` start nothing.
-
-`/agent` selects the first comment workflow. Unmarked comments supply context unless a workflow [hears them](#what-a-live-run-hears); pull request comments belong to their issue. Taken comments retain eyes reactions.
-
-A label starts its workflow once per issue; restart starts it again. An edited comment can answer a waiting run but never starts or restarts one. One work run holds the issue. Removing its trigger label stops it. <!-- code: src/plugins/defaults.ts#defaults --> <!-- code: src/run/instruction.ts#runInstruction --> <!-- code: src/workflow.ts#WorkflowFrontmatter --> <!-- code: src/run/sync.ts#syncIssue -->
-
-### Commands
-
-Every way to steer a run is a verb call: `start`, `answer`, `stop`, `cancel`, `restart` and `resume`, each with its own input. A tracker comment, the [CLI](cli.md#verbs), a router `tell` and a removed trigger label all reach the same verb table. <!-- code: src/verbs.ts#verbTable src/run/instruction.ts#runVerb -->
-
-The shipped `comments` [plugin](plugins.md#comment-syntax) reads comments as calls. `/agent <text>` answers; colons join a workflow, a verb and a step:
-
-| Comment                             | Call                            |
-| ----------------------------------- | ------------------------------- |
-| `/agent:stop [why]`                 | `stop`                          |
-| `/agent:cancel`                     | `cancel`                        |
-| `/agent:restart[:<step>]`           | `restart`                       |
-| `/agent:<workflow> [text]`          | `answer`, or start the workflow |
-| `/agent:<workflow>:<verb>[:<step>]` | The verb on that workflow's run |
-
-[`commands`](reference.md#settingsyaml) gates trusted users for each verb and comment workflow, whatever the source. Unknown, disabled or unauthorized calls do nothing, with reasons. <!-- code: src/verbs.ts#pickVerbTarget src/workflow.ts#CommandSettings -->
-
-Calls prefer work over routers. Restart retains answers and branch, except closed unmerged pull requests get suffixed branches. Verb names are reserved workflow names. <!-- code: src/verbs.ts#pickVerbTarget src/folder.ts#compile --> <!-- code: src/run/pull/closed.ts#readOwnBranch src/run/pull/branch.ts#readEarlierBranch src/run/attempt.ts#pickTryOutcome --> <!-- code: src/run/sync.ts#syncIssue -->
-
-An answer-only request needs no code change. Otherwise, a first session granted `push` fails if it changes nothing. <!-- code: src/context.ts#formatRequest src/run/attempt.ts#pickTryOutcome --> <!-- code: src/verbs.ts#getEventOutcome -->
-
-### What a live run hears
-
-A workflow's `on` map can say what a trusted event does to its live runs:
+### Schedule
 
 ```yaml
-on: { issues: { label: agent:ready }, comment: answer, changes_requested: answer }
+on: { schedule: { every: 30m, issue: 7 } }
 ```
 
-Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome that the claiming plugin gives: with `comments` listed, a marked comment answers; with a tracker listed, approval or merge passes at a human wait and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome src/plugins/defaults.ts#reviewTriggers src/plugins/comments.ts#comments -->
+Use a positive whole number followed by `s`, `m`, `h` or `d`, or set `cron: '0 3 * * *'` for 03:00 UTC. Both forms name an issue that someone has already opened. The manifest checks for a positive issue number and a string. The service parses the time expression when its watch runs. <!-- code: src/plugins/schedule.json src/plugins/schedule.ts#findNextSlot tests/schedule.test.ts -->
 
-With `comment: answer`, any trusted comment on the issue or its pull request wakes the run, without `/agent`. The prompt says the comment may be meant for someone else; the agent then proposes nothing. With a router, the comment starts the router instead. An answered review carries its body and line comments. Per issue, per person or by a classifier, [event hooks](plugins.md#event-hooks) decide in code. <!-- code: src/verbs.ts#unmarkedNote src/run/events.ts#pickEventOutcome src/run/sync.ts#syncIssue src/run/aside.ts#runAside -->
+The watch delivers the latest due slot since it started or last delivered. A fresh slot can start another run on the same issue after a run ends. A live work run holds the issue. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts#schedule src/run/sync.ts#startTriggeredRuns -->
 
-## Project boards
+The clone lists `schedule()`. The package build omits its service entry. <!-- code: agentgraph.config.ts package.json src/plugins/index.ts#schedule -->
 
-Column triggers are read on each sync. `project` selects a board; otherwise only the repository owner's boards count. Either `label` or `column` can trigger work; the column also adds the configured label. Leaving the column does not stop work. <!-- code: src/plugins/github.ts#githubTracker src/run/sync.ts#syncIssue --> <!-- code: src/plugins/defaults.ts#defaults --> <!-- code: src/run/sync.ts#syncIssue -->
+### Project boards
 
-Missing access is reported; other triggers work. See [credentials](github.md#project-boards) and [board writes](plugins.md#run-hooks). <!-- code: src/plugins/github.ts#readProjectToken --> <!-- code: src/plugins/board.ts#board src/plugins/github.ts#githubTracker -->
+Set `issues.column` to a Status column. Set `project` to `owner/number` to select a board. Otherwise the GitHub tracker trusts columns on the repository owner's boards. With both `label` and `column`, either starts work. A column start also adds the label. Leaving the column keeps the run active. [Board credentials](github.md#project-boards) <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#githubTracker src/run/events.ts#makeColumnTrust src/run/sync.ts#startTriggeredRuns -->
 
 ## Trust and scope
 
-[Instance trust](local.md#named-instances-and-settings) covers owners, members and collaborators, or the logins a `trust` list names; every actor also needs write access. On GitHub the engine keeps each write-access answer for 10 minutes, so a revoked writer stays trusted up to that long. Graphs reject `trust`. Text from anyone not trusted is withheld; invalid graphs trust nobody. <!-- code: src/plugins/github.ts#githubTracker src/harnesses.ts#getSettings src/services.ts#readSettings src/settings.ts#InstanceFile src/folder.ts#GraphSettings -->
+The GitHub tracker requires write access and excludes bot accounts. An explicit instance trust list limits access to named writers. Without a list, a writer must be an owner, member or collaborator when GitHub supplies an association. The tracker caches successful permission lookups for ten minutes. It withholds text from untrusted authors. The graph's `milestone` limits new work. [Instance settings](local.md#named-instances-and-settings) <!-- code: src/plugins/github.ts#githubTracker src/harnesses.ts#getSettings src/run/events.ts#isInScope -->
 
-Bots start nothing except engine-filed `XL` parts restarting triage. `milestone` scopes new runs. See [label restrictions](proposals.md#kinds). <!-- code: src/run/check.ts#runStepChecks src/run/events.ts#isInScope -->
+## Commands
+
+| Comment | Effect |
+| --- | --- |
+| `/agent <text>` | Answer the run, or start the first comment workflow. |
+| `/agent:stop [why]`, `/agent:cancel` | End the run, or interrupt work and wait for an answer. |
+| `/agent:restart[:<step>]` | Start again, optionally from a named step. |
+| `/agent:<workflow> [text]`, `/agent:<workflow>:<verb>[:<step>]` | Select a comment workflow and send the answer or command to it. |
+
+The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `restart`, `resume` and the session hook's `wait`. A comment can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows and verbs such as `restart`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/plugins/comments.ts#comments src/run/pull/closed.ts#readOwnBranch src/run/sync.ts#startWorkflowRun -->
+
+## Review events
+
+```yaml
+on: { issues: { label: ready }, comment: answer, changes_requested: answer, merged: none }
+```
+
+| Key | Owner | Default move when the workflow omits the key |
+| --- | --- | --- |
+| `approved`, `merged` | `github` and `folder` share these definitions | `pass` at a human wait. Adding the `approved` label also passes a human wait. |
+| `changes_requested` | `github` and `folder` | `back` at a human wait with a return step. |
+| `comment` | `comments` | `answer` for a marked comment. |
+
+The first claimant owns a shared trigger. The registry accepts a duplicate only when its schema and all three optional functions match by identity. <!-- code: src/plugin.ts#readPlugins -->
+
+Each value can be `answer`, `back`, `pass`, `stop` or `none`. For a trusted event the engine considers the event hook's move, the configured moves and then the plugin defaults. It accepts `pass` and `back` only at human waits. In the example, any trusted comment can answer the run. A requested change supplies review text and line comments. A merge leaves the run in place. [Event hooks](plugins.md#event-hooks) <!-- code: tests/load.test.ts src/plugins/defaults.ts#reviewTriggers src/plugins/comments.ts#comments src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome -->
 
 ## Dispatch
 
-Human [`start --issue`](cli.md#verbs) needs an open, in-scope issue without live runs. Text becomes the request, recorded as a [`call`](runs.md#the-trace). A `start` call may carry `files`, plain relative paths up to 1 MiB in total; sessions read them under `/input/files`. Agents granted `run` need `on: dispatch`. <!-- code: src/run/instruction.ts#runVerb src/run/instruction.ts#startVerbRun src/context.ts#formatRequest -->
-
-Optional `step` selects the starting step. Each try allows one `run` proposal. The parent waits until the child asks, awaits review, finishes or stops, then receives its outcome as an answer. <!-- code: src/run/start.ts#findUndispatchable src/run/start.ts#startProposedRun src/run/start.ts#formatSettled -->
+A human can start any workflow on an open, in-scope issue without a live run. Request text enters the trace. A start can include files with plain relative paths, up to 1 MiB in total. The session reads them in `/input/files`. A step may propose one `run` per try, targeting a workflow with `on: dispatch`. An optional `step` selects the child's first step. An unknown step name starts the child at the workflow's first step. The parent waits for the child's question, review, completion or stop, then repeats the step with the outcome. <!-- code: src/run/instruction.ts#startVerbRun src/run/start.ts#findUndispatchable src/run/start.ts#startProposedRun src/workflow.ts#begin src/run/sync.ts#wakeParentRuns -->
 
 ### Routing
 
-An `issue_comment` workflow whose agent has `tell` acts as a router beside work runs. When a router exists, only comment workflows hear `/agent` directly; others receive forwarded text. <!-- code: src/run/events.ts#pickEventOutcome -->
+The first `issue_comment` workflow with a step granted `tell` acts as a router. With a router, ordinary comments go directly to comment workflows. The router can forward a verb and input to another live run. It can also take unmarked feedback that a work run would answer. A tell with no recipient fails the try. [Tell fields](proposals.md#kinds) <!-- code: src/run/events.ts#findRouter src/run/events.ts#isDeliveredTo src/run/start.ts#pickCallRun src/run/sync.ts#startTriggeredRuns -->
 
-`tell` delivers maintainer feedback, answers or commands. Work precedes retros; missing recipients fail. The recipient records it as an [`event`](runs.md#the-trace) from the run. <!-- code: src/run/start.ts#findRecipient src/run/attempt.ts#runAttempt src/run/sync.ts#syncIssue -->
+## Tries and waits
 
-## The session
+An agent gets its role, skills, workflow text, issue and pull request, feedback and grants. It can read `/input/issue.md` and `/input/news.md`. News updates every minute. A script step passes on exit zero and may return granted proposals. A failed try returns findings. When `tries` or `rounds` run out, the engine waits. An answer grants another attempt or return. A step with `carry` passes its successful reply without proposal blocks. [Session reuse](reference.md#sessions) <!-- code: src/context.ts#context src/run/attempt.ts#runAttempt src/workflow.ts#transition -->
 
-Prompts combine agent instructions, skills, workflow text, issue and pull request context, feedback, checks and grants. Fresh steps with `back` also receive the branch diff. <!-- code: src/context.ts#context -->
+At a human wait with a return step and an open pull request, an answer can start an aside. It forks the return step's session or opens a fresh one on the pull request head. The engine discards checkout edits. A granted `comment` posts a reply, `back` resumes work and an empty list keeps waiting. Without an open pull request, the answer can send the run back directly. <!-- code: src/run/aside.ts#runAside src/run/sync.ts#deliverEventsToWaitingRuns -->
 
-Each session gets its own `/input` and `/output`. `/input/issue.md` holds the issue and `/input/news.md` updates every minute. Resumes receive feedback, changed context and its path. <!-- code: src/context.ts#formatNews src/sandbox.ts#sandboxPaths src/run/execute.ts#openSession -->
-
-## Tries and going back
-
-`carry` forwards successful replies without proposal blocks; otherwise replies are omitted. <!-- code: src/run/sync.ts#syncIssue src/workflow.ts#transition src/workflow.ts#StepFile -->
-
-Failed checks or proposals retry with findings. Exhausted `tries` make the run wait. `back` returns with a reason; agent steps with `back` require `until`. `rounds` caps returns. See [session policies and resume fallback](reference.md#sessions). <!-- code: src/workflow.ts#transition --> <!-- code: src/workflow.ts#compileWorkflow src/workflow.ts#transition -->
-
-At `wait: human` with `back`, requested changes return to work. Approval, the `approved` label or merge passes the wait. Other comments use asides. <!-- code: src/verbs.ts#getEventOutcome -->
-
-## Waiting
-
-Runs wait at human steps, on `ask` or after exhausting `tries` or `rounds`. Questions go to the issue, then its pull request once available. `/agent` answers stay paired with questions for steps and checks. A reply after exhausted rounds grants one more. A stop command or issue closure ends the run. <!-- code: src/run/check.ts#formatAnswers src/context.ts#proposeQuestion -->
+While a step works, `steer` sends comments through news and asks for another turn if the session missed one. `queue` waits until the try and checks finish. `cancel` interrupts the try and adds the feedback without counting the try. Answers combine in time order. The first non-answer outcome takes precedence. <!-- code: src/run/attempt.ts#runAttempt src/verbs.ts#mergeOutcomes -->
 
 ## Limits on an issue
 
-`agent:usd-per-run:<n>` and `agent:minutes:<n>` apply when their last label event came from a trusted person. Duplicate limits, values that are not numbers above 0, or values above the host `limits({ max })` make the run wait with a reason. Values are never clamped. The shipped [`limits` plugin](plugins.md#run-hooks) does this. <!-- code: src/plugins/limits.ts#readLimits src/workflow.ts#findTrustedLabel src/run/check.ts#runStepChecks -->
+The `limits` plugin starts with the nearest `plugins.limits` block. Its default `usd-per-run` is 10. Its `minutes` defaults to the engine command timeout. A trusted label such as `agent:usd-per-run:5` or `agent:minutes:20` replaces that value. The plugin records the value and who set the label. Duplicate or invalid labels and values above the host ceiling make the run wait. <!-- code: src/plugins/limits.ts#readLimits src/plugins/limits.ts#limits src/keys.ts#readKey -->
 
-The engine reads labels before setup and every try. End checks, asides, follows and catch-ups use the recorded `minutes`, which limit each command. <!-- code: src/run/steps.ts#runSteps src/folder.ts#makeRunGraph -->
+Spending above the limit makes the run wait. Spending exactly the limit still passes. A timeout needs a higher minute limit. Change the label or host ceiling as the recorded reason directs. A trusted event can clear the wait once the new values pass. [Session hooks and totals](plugins.md#reactive-totals) <!-- code: src/plugins/limits.ts#formatRaise src/run/events.ts#readHookMoves src/run/steps.ts#runSteps -->
 
-Session, check and [event hook](plugins.md#event-hooks) costs count toward `usd-per-run`. Reaching it or timing out makes the run wait with instructions. <!-- code: src/run/events.ts#readRunSpend src/run/steps.ts#runSteps --> <!-- code: src/plugins/limits.ts#formatRaise src/context.ts#proposeQuestion -->
+## Base and graph changes
 
-A trusted label change that lifts the limit, or `/agent`, resumes the run with spend, sessions and feedback retained. Limits are checked before sessions; timeouts require higher `minutes`. Retros and conflict follows stop instead. Add a label to change a limit; repository label renames produce no issue events. <!-- code: src/run/events.ts#readHookMoves src/workflow.ts#transition -->
+At a human wait, or after completion with an open pull request, the engine can follow the base and run checks. If the work diff stays the same, wait-step scripts run before judges. Changed work, or a changed graph at the wait, uses the return step's checks. A failed check can reopen a completed run. A run waiting for an answer can follow the base and receive the gains on its next turn. The graph hash covers settings, role and workflow files, checks, skills and scripts. <!-- code: src/run/pull/follow.ts#runCatchUp src/run/sync.ts#catchUpWaitingRuns src/folder.ts#loadGraph -->
 
-## Asides
-
-At human waits, asides use throwaway checkouts of the pull request head. They fork the `back` target's session or start fresh with the thread. Edits are discarded. Only granted `comment` and `back` proposals apply: `comment` keeps waiting; `back` resumes work; an empty proposal list keeps waiting without a reply. Without an open pull request, feedback returns directly to work. <!-- code: src/run/aside.ts#runAside -->
-
-## Comments while it works
-
-`concurrency` handles trusted comments:
-
-- `steer`: deliver through news; missed comments get another turn.
-- `queue`: apply the answer after the try and checks.
-- `cancel`: interrupt and resume with feedback; interrupted tries do not count. <!-- code: src/run/attempt.ts#runAttempt -->
-
-`/agent:cancel` parks the step; `/agent:stop` ends the run. Consecutive comments combine; the first command wins. Starts and wakeups need 30 quiet seconds. <!-- code: src/verbs.ts#getEventOutcome src/verbs.ts#mergeOutcomes src/run/sync.ts#issueDebounceMs src/run/events.ts#readEventOutcome -->
-
-## When the base or the graph moves
-
-Human waits configure [`follow`, `checks`, `conflict`](reference.md#steps). <!-- code: src/workflow.ts#Step src/run/pull/follow.ts#runCatchUp -->
-
-Runs at human waits and done runs with open pull requests follow and check. Scripts precede judges. Changed work or graphs use all `back` checks; failures return to work, reopening done runs. Runs waiting on questions only follow; their next session hears what the base gained. [Stacks](proposals.md#stacks-on-and-depends-on) follow parents without checks. Graph hashes cover settings, prompts, scripts and plugins. <!-- code: src/run/sync.ts#syncIssue --> <!-- code: src/run/pull/follow.ts#runFollow src/types.ts#Run --> <!-- code: src/run/pull/follow.ts#runCatchUp src/folder.ts#loadGraph -->
-
-The base's gains include commits, the diff, issues and pull requests named as `#N` in merged commits, and issues those pull requests close. Judges receive these with the change's diff; scripts get the old base as `AGENTGRAPH_FROM`. Return feedback includes the gains. The followed range stays until checks decide, so each base head is checked once. <!-- code: src/run/pull/follow.ts#readBaseGain src/run/checkout.ts#findFanOutItems -->
-
-On conflict, `back` supplies a checkout with conflict markers; leftover markers fail the try. A named `on: conflict` workflow handles them quietly. `ask` or a second conflict at the same base requests a manual update. <!-- code: src/run/pull/follow.ts#moveCheckoutOnto src/run/steps.ts#runSteps -->
-
-Catch-up errors retry after the base, branch or graph changes. Refused stacked follows retry three times, then await a branch tip change. Parked runs and older restarts never catch up. <!-- code: src/run/pull/follow.ts#runCatchUp src/workflow.ts#isQuiet -->
+The base update supplies commits, diffs and linked issues and pull requests. Scripts get the old base in `AGENTGRAPH_FROM`. On conflict, the default is a workflow with `on: conflict`, then `back` if the step has a return target, else `ask`. A resolver starts with conflict markers. A push with remaining markers fails. A repeated conflict can require a manual update. The engine retries a blocked catch-up when the base, head or graph changes. [Stacked branches](proposals.md#stacks-on-and-depends-on) <!-- code: src/run/pull/follow.ts#readBaseGain src/run/pull/follow.ts#runCatchUp src/run/attempt.ts#pickTryOutcome src/run/sync.ts#catchUpWaitingRuns -->
 
 ## Status on the issue
 
-Run states are `running`, `waiting`, `done` and `stopped`. Issue status takes the first available: question, review, work, newest ended run. Quiet runs contribute nothing. GitHub shows labels; the folder tracker moves issues into status folders. <!-- code: src/plugins/github.ts#githubTracker src/plugins/folder.ts#folderTracker --> <!-- code: src/context.ts#findIssueStatus src/run/settle.ts#writeStatus -->
-
-Status headers move from the issue to its pull request and track status changes, preserving other body text. See [spend records](runs.md#runjson). <!-- code: src/context.ts#formatStatusHeader --> <!-- code: src/context.ts#formatStatusHeader src/run/settle.ts#writeStatus src/event.ts#makeBodyWithStatus -->
-
-[`status` mappings](reference.md#settingsyaml) rename/disable display; hooks still fire. <!-- code: src/folder.ts#GraphSettings src/tracker.ts#makeStatusLabel -->
-
-| Label                | Cause                                             |
-| -------------------- | ------------------------------------------------- |
-| `agent:working`      | Step or child running                             |
-| `agent:needs-review` | Human wait with pull request                      |
-| `agent:needs-answer` | Question, no pull request, limits or engine error |
-| `agent:done`         | Latest run finished                               |
-| `agent:stopped`      | Latest run stopped                                |
-
-<!-- code: src/event.ts#issueStatuses src/context.ts#findIssueStatus src/run/settle.ts#writeStatus src/tracker.ts#makeStatusLabel --> <!-- code: src/context.ts#proposeQuestion -->
+Run states are `running`, `waiting`, `done` and `stopped`. For an issue, the engine gives `needs-answer` priority over `needs-review`, then `working`, then the newest ended run. A question or engine error needs an answer. A human wait with a pull request needs review. The status header follows work to its pull request. GitHub uses labels such as `agent:working`. The folder tracker uses directories. `status: false` disables the display. <!-- code: src/event.ts#issueStatuses src/context.ts#findIssueStatus src/context.ts#formatStatusHeader src/run/settle.ts#writeStatus -->
 
 ## Order and limits
 
-A loop does not cap drives; a run takes a slot only while it works. A single pass without a loop looks at `limits.parallel` issues at a time. `limits.parallel` caps commands in the sandbox: scripts, check commands, setups and checkouts. `limits.sessions` caps sessions, including judges. `agi loop --parallel <n>` caps commands across instances. A freed slot goes to the run at the latest step of its workflow, then to the one started first, so new issues wait behind runs that are nearly done. Work on ended or waiting runs goes before both. Routers take no slot. See [limits](reference.md#settingsyaml). <!-- code: src/run/sync.ts#syncIssue src/run/pool.ts#syncTracker src/run/execute.ts#makeSlots src/run/execute.ts#waitForSlot src/run/steps.ts#runSteps -->
+A loop sweeps on its configured interval. Its watches also deliver events into a durable inbox. The engine drives the named issues after a 30-second quiet period and acknowledges processed events. An unavailable issue lock leaves the delivery pending. On startup the engine discards acknowledgments older than a day and asks the tracker for stale pending history. [Loop controls](local.md#loop-controls) <!-- code: src/run/watch.ts#makeWatchHost src/run/scan.ts#scanInbox src/run/inbox.ts#removeOldInboxEvents src/run/sync.ts#issueDebounceMs -->
 
-A loop sweeps every `every` minutes. Tracker plugins deliver events between sweeps through a `watch` member into a durable inbox under `<data>/inbox/`; the loop drives the issues those events name, and a pending event replays after a crash. While events wait on a busy issue, the loop looks again every 30 seconds. On start the inbox forgets taken events older than a day. GitHub polls; folder edits wake the sweep. Background drives run oldest first under run locks. Interrupted runs resume on the next drive. `agi start` and `loop --once` run in the foreground. See [loop controls](local.md#starting-and-stopping-a-loop). <!-- code: bin/run.ts#serve src/main.ts#start src/run/scan.ts#scanInbox src/run/inbox.ts#appendInboxEvents src/run/watch.ts#makeWatchHost --> <!-- code: src/run/scan.ts#scanInbox src/run/scan.ts#scanIssuesAndRunningRuns --> <!-- code: src/run/pool.ts#syncTracker src/run/pool.ts#makeDrivePool src/main.ts#start --> <!-- code: src/run/pool.ts#syncTracker -->
-
-Engine errors retry once, then park visibly; missing images park immediately. Rejected credentials stop. Replies or `resume --parked` retry, including quiet runs. <!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runAttempt src/main.ts#start --> <!-- code: src/run/steps.ts#runSteps src/context.ts#proposeQuestion -->
+Commands and sessions take separate slots. Waiting or ended runs doing work have priority, then the latest step, then the earliest start. Routers bypass the slot queue. A failed engine operation usually retries once, then parks the run. A missing image parks immediately. Rejected credentials stop the run. An answer or `resume --parked` can retry parked work. <!-- code: src/run/execute.ts#makeSlots src/run/steps.ts#runSteps src/run/pool.ts#syncTracker src/run/instruction.ts#runVerb -->
 
 ## Retros
 
-`on: feedback` starts retros on trusted comments, reviews, commits and ended work runs. Outsider text remains withheld. Restarts need `restarts: true`. <!-- code: src/run/sync.ts#feedback src/run/events.ts#findSettledRuns --> <!-- code: src/run/events.ts#readIssueWithPull -->
-
-Feedback is batched after 30 quiet seconds. Routers, retros, runs ended over a day ago and waiting alone trigger none. <!-- code: src/run/sync.ts#feedback src/run/sync.ts#issueDebounceMs --> <!-- code: src/run/events.ts#findSettledRuns -->
-
-Retros skip setup, never hold issues or change status, and post no comments. They stop where ordinary runs wait. They can file graph or follow-up issues. The studio and `show` expose problems. <!-- code: src/run/sync.ts#syncIssue src/workflow.ts#isRunDone --> <!-- code: src/workflow.ts#transition -->
+`on: feedback` starts a retro after trusted feedback or a work run ends. The engine groups comments, reviews and commits after a quiet period. It excludes routers, other retros, and endings over one day old. Set `feedback: { restarts: true }` in the `on` map to include work stopped by restart. Retros skip setup and ordinary status updates. They can file follow-up issues and stop where work runs would wait. <!-- code: src/run/sync.ts#startFeedbackRuns src/run/events.ts#findSettledRuns src/workflow.ts#isQuiet src/workflow.ts#transition src/run/steps.ts#runSteps -->

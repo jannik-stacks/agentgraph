@@ -2,171 +2,115 @@
 
 ## The data folder
 
-`--data` selects the data root, falling back to `AGENTGRAPH_DATA`, then `~/.agentgraph`. Instance names default to checkout basenames; `--instance` overrides.
+| Path under `<root>/<instance>/` | Contents |
+| --- | --- |
+| `instance.yaml`, `tracker/` | Instance settings and folder tracker. |
+| `data/<id>/run.json` | Current run state. |
+| `data/<id>/trace.jsonl`, `checks.jsonl`, `labels.jsonl` | Run events, check results and label changes in the run folder. |
+| `data/<id>/totals/<hash>.json` | Saved measure values and read positions for one run. |
+| `data/<id>/files/`, `data/<id>/<session>/output/` | Start files for each session's `/input/files` and saved session output. The engine keeps regular output files up to 64 MiB in total per session. |
+| `data/files/`, `data/logs/`, `data/homes/` | Files and compressed logs by content hash, plus harness homes for session resumes and forks. |
+| `data/inbox/events.jsonl`, `data/plugins/<name>/` | Delivered events and their acknowledgments, and the plugin's files for this instance. |
+| `data/mirror.git`, `data/cache/`, `data/.envs/refs.jsonl`, `data/.locks/` | Hosted tracker mirror, working files, environment references and locks. |
 
-```text
-<root>/<name>/
-  instance.yaml
-  tracker/                 issues, timelines, origin.git
-  data/
-    <id>/run.json
-    <id>/checks.jsonl       or .zst
-    <id>/trace.jsonl        or .zst
-    <id>/labels.jsonl
-    <id>/files/             start files, copied to each session's /input/files
-    <id>/<session>/output/  session output, kept when not empty; regular files only, 64 MiB in all
-    mirror.git
-    .envs/refs.jsonl
-    files/<sha256>
-    homes/<id>/
-    logs/<sha256>.gz
-    .locks/
-    cache/                 graphs/, work/, index/, input/, scratch/, sync/
-```
-
-Keep data outside the repo. Update `checkout` when moving a checkout. Local trackers require `tracker/origin.git`. Homes support resumes and forks; caches can be rebuilt. <!-- code: src/instance.ts#readInstance --> <!-- code: src/plugins/runners/disk.ts#readEnvRefs src/plugins/runners/disk.ts#writeEnvRefs src/mirror.ts#makeSandbox src/services.ts#hostSettings src/mirror.ts#getCachePath src/mirror.ts#getCheckoutPaths --> <!-- code: src/instance.ts#ensureInstance -->
-
-`AGENTGRAPH_COMPRESS_DAYS` sets the idle days before ended runs' traces and checks compress: 14 by default, 0 to disable. Readers handle compression; appending unpacks first. <!-- code: src/store.ts#writeIdleRunsCompressed src/store.ts#readRecord -->
+Keep instance data outside the repository. For ended runs, the store compresses idle trace and check files to `.zst`. `AGENTGRAPH_COMPRESS_DAYS` defaults to 14. Zero disables compression. Readers unpack compressed records, and an append restores the plain file first. [Instance selection](local.md#named-instances-and-settings). <!-- code: src/instance.ts#ensureInstance src/store.ts#fileStore src/store.ts#writeIdleRunsCompressed src/run/execute.ts#runSession src/run/inbox.ts#readInbox src/plugin.ts#makePluginFiles src/plugins/runners/disk.ts#readEnvRefs src/services.ts#hostSettings -->
 
 ## Backup and restore
 
-Stop drives and loops before backup. Include harness SQLite `-wal` files. Caches, Docker images and dependency volumes can be rebuilt.
-
-```sh
-tar -czf left-pad.tgz -C ~/.agentgraph --exclude left-pad/data/cache left-pad
-```
-
-Restore under the data root; preserve checkout paths or update `instance.yaml`. <!-- code: src/mirror.ts#makeSandbox src/instance.ts#ensureGraph -->
+Stop drives and loops before copying the instance folder. Include harness SQLite write-ahead logs. You can omit the working cache. Restore the folder under the data root and update `checkout` in `instance.yaml` if the repository moved. <!-- code: src/instance.ts#readInstance src/mirror.ts#getCachePath src/mirror.ts#makeSandbox -->
 
 ## instance.yaml
 
-The first command creates this file. Unknown fields fail. `checkout`, `graph` and `env` paths resolve against the instance folder. See [selection and precedence](local.md#named-instances-and-settings).
-
-| Field | Default; purpose |
+| Fields | Use |
 | --- | --- |
-| `repo` | Empty; tracker repository |
-| `checkout` | Checkout path; repository for base sync and branch exports |
-| `graph` | Checkout `.agentgraph/`; graph folder |
-| `env` | None; env file |
-| `loop` | `false`; outside-repo loop inclusion without `--instance` |
-| `trust` | Instance owner; trusted logins |
-| `image` | Graph image; override |
-| `limits.parallel` | Graph limit; concurrent sandbox commands |
-| `base` | First checked-out branch; fast-forward target |
-| `owner` | First command's `git config user.name`, else OS user; local author and trusted login |
-| `tracker` | `folder`; a listed tracker plugin; stores files in `tracker/`; paths refused |
-| `runner` | `local`; a listed runner plugin |
-| `provider` | None; saved provider |
-| `exported` | None; last exported refs |
-| `readonly` | Off; `true` prevents repo writes; `--read-only` sets it |
+| `checkout`, `base`, `exported` | Repository path, base branch and last exported refs. Creation uses the checkout branch when available. |
+| `graph`, `env` | Optional graph directory and environment file. Relative paths, including `checkout`, resolve against the instance folder. |
+| `owner`, `trust`, `repo` | Local author, trusted logins and tracker repository. The owner defaults to the Git user name or OS user. Trust defaults to that owner. |
+| `tracker`, `runner`, `provider` | Saved selections. An instance uses the folder tracker by default. |
+| `loop`, `readonly` | Include the instance in an outside-repository loop. Set `readonly` to prevent writes to the user's repository. |
+| `image`, `limits.parallel` | Instance image and concurrent command limit. |
 
-<!-- code: src/settings.ts#Instance src/settings.ts#InstanceFile -->
+The loader rejects unknown fields. <!-- code: src/settings.ts#InstanceFile src/instance.ts#ensureInstance src/instance.ts#readInstance src/main.ts#readInstanceEnv -->
 
 ## The tracker folder
 
-Issues have `<n>/issue.md`, `events.jsonl` and reactions; pull requests have `pull.json` and `diff.patch`. Branches live in `origin.git`; [push restrictions](proposals.md#pushes) apply. Graph `status` renames or disables issue parent folders. Open, closed and merged states remain in frontmatter.
+The folder tracker stores `issue.md` in numbered folders. It keeps the timeline in `events.jsonl`, reactions in `reactions`, plugin item data in `data.json`, and branches in `origin.git`. Pull requests add `pull.json` and `diff.patch`. Graph `status` settings control the parent folder. Frontmatter records the issue state. <!-- code: src/plugins/folder.ts#folderTracker -->
 
-Manual `labels` edits act as the issue author; trusted authors can trigger work or set `agent:` limits. `labels.json` tracks prior labels. Issues filed by the engine emit no label events; its label edits are attributed to it. <!-- code: src/plugins/folder.ts#folderTracker -->
-
-Create `issue.md` under an unused number or use `agi start`. A trusted author and trigger label start work on the next sync.
-
-<!-- code: src/plugins/folder.ts#folderTracker --> <!-- code: src/plugins/folder.ts#findIssueDir src/plugins/folder.ts#runLocked --> <!-- code: src/plugins/folder.ts#writeIssueFile -->
+To file an issue, write `issue.md` under an unused number or use `agi start`. The tracker compares manual label edits with `labels.json` and attributes changes to the issue author. Trusted labels can start workflows. The engine's own issues and label edits cannot supply a trusted trigger label. <!-- code: src/plugins/folder.ts#folderTracker src/plugins/folder.ts#writeIssueFile src/workflow.ts#findTrustedLabel -->
 
 ## run.json
 
-Initial saves hold run locks. Readers validate runs, traces and checks against schemas. Errors name files and lines; run lists skip invalid runs with reasons. Incomplete final lines are skipped and reported. <!-- code: src/read.ts#parseJsonlRows src/store.ts#readRunSync src/read.ts#parseJson -->
-
 | Field | Meaning |
 | --- | --- |
-| `id`, `workflow`, `issue` | Identity; imports lack issues |
-| `title`, `body` | Last-seen issue text |
-| `step`, `status` | Current state |
-| `tries`, `rounds` | Attempts, returns per step |
-| `sessions`, `judges` | Kept sessions for steps and agent judges, respectively |
-| `feedback`, `reason` | Context for retries or retros; reason for waiting or stopping |
-| `waiting` | `on`: `run` with `id`, `engine` with `error`, or a plugin name such as `limits` with `why`; supplies shown reason |
-| `reported` | Carried step reports |
-| `restarted` | Human restart |
-| `retried` | Failure retry used; next failure waits |
-| `minutes`, `costNote` | Timeout in force for this run and the text after its cost in the status header, both from session hooks |
-| `answers` | Human answers with their questions |
-| `replyTo`, `statusUnsynced` | Where people last spoke; status not yet shown |
-| `eventCursor` | Last event intake |
-| `stackBase`, `onto` | Stacked parent's pull request; destination after a conflicted follow |
-| `moved` | Catch-up starting commit and target base |
-| `blocked` | Base, head and graph at failed catch-up; changes allow retry |
-| `checkout` | Branch and original base |
-| `graph`, `parent` | Last-checked graph; dispatching run |
-| `graphTree` | Immutable starting tree at `refs/agentgraph/graphs/<tree>` |
-| `versions` | Immutable `engine` version from `git describe` or the package; `config` hash of `AGENTGRAPH_CONFIG`; Docker `image` ID; installed `harnesses` versions (`unknown` if absent). Box and plugin runners omit image and harness versions |
-| `started`, `ended` | Times |
-| `startCommit` | Measurement base |
-| `meta` | Public JSON keyed by owner, including provenance |
-| `pendingChecks` | Pending [end checks](checks.md#end-checks) |
+| `id`, `workflow`, `issue`, `parent` | Run ID, workflow, tracker item and optional dispatching run. |
+| `title`, `body`, `eventCursor` | Last issue text and event intake position. |
+| `step`, `status`, `tries`, `rounds` | Current step, run state, failed tries in the step and returns per step. |
+| `sessions`, `judges`, `reported` | Saved step and judge sessions, and step reports for later steps. |
+| `waiting`, `reason`, `feedback` | Wait target, reason for waiting or stopping, and context for the next try. A wait target holds a child run ID, an engine error or a plugin name and reason. |
+| `retried`, `restarted` | Engine failure retry used and run stopped for a restart. |
+| `minutes`, `costNote` | Session hook timeout in minutes and cost annotation for status. |
+| `answers`, `replyTo`, `statusUnsynced` | Questions with answers, reply destinations and pending status write. |
+| `checkout`, `startCommit` | Branch and base reference, and the commit used to measure the change. |
+| `stackBase`, `onto`, `moved`, `blocked` | Stacked parent pull request, target commit, old and new base, and base, head and graph of a failed catch-up. |
+| `graph`, `graphTree`, `versions` | Last graph hash, starting graph tree, engine version and optional config hash, Docker image ID and harness versions. |
+| `started`, `ended`, `pendingChecks` | Timestamps and remaining [end checks](checks.md#end-checks). |
+| `meta` | Public [metadata](#metadata) by owner. |
 
-<!-- code: src/types.ts#Run src/git.ts#readEngineVersions --> <!-- code: src/run/start.ts#startRun --> <!-- code: src/run/start.ts#startProposedRun -->
+The engine locks a run for its first save. The store checks record schemas on read. Run lists report invalid records as skips. JSONL readers report an incomplete final row with its file and line. <!-- code: src/types.ts#Run src/run/start.ts#startRun src/store.ts#fileStore src/read.ts#parseJsonlRows src/run/steps.ts#runSteps src/git.ts#readEngineVersions -->
 
 ## Imported runs
 
-[CLI](cli.md) `import` saves independent ended runs for `check --runs`. Commits use their parent as base; patches use `--from`, else `HEAD`. Optional issue text and `--meta` supply context. Imports use workflow `import`, with no issue or session trace; trace checks are n/a. Results, studio and checks include imports; loops and issue commands exclude them. <!-- code: src/instance.ts#writeImportedRun --> <!-- code: src/store.ts#fileStore src/types.ts#isOnIssue -->
+`agi import` saves a commit or patch as an ended `import` run. The base defaults to the commit's parent or, for a patch, `HEAD`. Set it with `--from`. Optional issue text and `--meta` supply context. Imports have no tracker item or sessions. Results and checks include them. Issue loops skip them, and trace checks record them as inapplicable. <!-- code: src/instance.ts#writeImportedRun src/store.ts#fileStore src/run/check.ts#runChecksOnEndedRun -->
 
 ## Metadata
 
-Run and result `meta` holds public JSON keyed by owner. Owners decode schemas. Immutable `meta.engine.origin` stores `plugin`, `version`, `job` and `input`; `meta.engine.continued` stores the latest accepted input.
-
-Limits are 8 KiB per owner, 32 KiB total and 32 containers deep. Invalid or oversized JSON fails. Studio and traces expose metadata. Validation does not detect secrets; owner names grant no permissions. <!-- code: src/meta.ts#PluginMetadata src/meta.ts#getRunOrigin src/store.ts#fileStore -->
-
-`start({ graph, issue, data, meta })` and `instruct(graph, instruction, meta)` attach metadata before saving. Only accepted inputs update continuation. <!-- code: src/main.ts#start src/run/instruction.ts#runInstruction src/run/sync.ts#syncIssue src/meta.ts#makeContinuedMeta -->
+`meta.engine.origin` records the originating `plugin`, `version`, `job` and JSON `input`. The store fixes it at creation. Accepted continuation input can set `meta.engine.continued` with the time of acceptance. The engine accepts metadata on `start` and `instruct`. Each owner has 8 KiB and the whole record has 32 KiB, with a nesting depth limit of 32. Store only public data. Studio can expose it. <!-- code: src/meta.ts#PluginMetadata src/meta.ts#makeContinuedMeta src/store.ts#fileStore src/main.ts#start src/run/instruction.ts#runInstruction bin/results.ts#readRunResults -->
 
 ## Run labels
 
-Append-only `labels.jsonl` stores `key=value` without affecting workflows. Keys allow lowercase letters, digits and hyphens, up to 32 characters. Values allow one line, up to 128 characters. Writes hold locks. Truncated final lines count as skips; other malformed lines fail. <!-- code: src/owner.ts#waitForLock --> <!-- code: src/read.ts#readJsonlRows src/store.ts#appendJsonlRows -->
-
-Readers derive `engine`, `image`, `config` and `harnesses` labels from `versions`; explicit labels override them. Studio filters and result groups use labels. See [CLI](cli.md) `label` and `--run-label`. <!-- code: src/labels.ts#makeVersionLabels bin/results.ts --> <!-- code: src/labels.ts#writeRunLabels src/main.ts#start -->
+`agi label` appends a key and value to `labels.jsonl` under a lock. A null value removes the label. Keys start with a lowercase letter, allow lowercase letters, digits and hyphens, and have at most 32 characters. Values have 1 to 128 characters on one line. Result groups can use explicit labels or derive `engine`, `image`, `config` and `harnesses` from the run versions. Explicit values win. <!-- code: src/labels.ts#writeRunLabels src/labels.ts#makeVersionLabels src/store.ts#appendJsonlRows bin/results.ts#readRunResults -->
 
 ## The trace
 
-`trace.jsonl` entries carry `at`, `step` and an event kind. Entries from one session share a `key`.
-
-| Kind | Contents |
+| Fields after `at` and `step` | What happened |
 | --- | --- |
-| `prompt` | Harness, model, prompts and tools |
-| `sessionEvent` | Start with provider and model, text, tool calls with `ms`, usage and end |
-| `session` | End reason, resume status, dropped-resume reason, cost and `used` |
-| `setup` | `ms`, `exit` and `used` |
-| `env`, `cache` | Environment and cached files |
-| `applied` | Proposal with URL or failure reason |
-| `outcome` | Pass, failure, back, ask, answer or stop; next state |
-| `saved` | Changes; removals in `cleared` |
-| `event` | Tracker event, with the verb call a comment syntax read from it |
-| `call` | Verb call from the CLI or another run's `tell`: `verb`, `workflow`, `input` and `source` |
-| `inputs` | When input recording began |
-| `hook` | What one [event hook](plugins.md#event-hooks) made of one event: `plugin`, `move`, `why`, `usd` |
+| `prompt`, `sessionEvent`, `session` | Session input, streamed messages and final summary. A `key` joins them. Messages include model choice, text, thinking, tool calls, usage and exit. |
+| `setup`, `env`, `cache` | Setup duration, exit and resource use, environment choice and count of cached files. |
+| `applied`, `outcome`, `saved` | Proposal result, next state and changed fields. `cleared` lists field removals. |
+| `inputs`, `event`, `call` | Start of input recording, received tracker events and verb calls with their source. |
+| `hook` | Plugin decision for an event, with optional move, reason and cost. |
 
-After `inputs`, `event` records each tracker event once per revision, with its `id` and `bot` flag. A `call` line is written once per call `id`, so a replayed call changes nothing. <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#getEventKey src/run/sync.ts#syncIssue src/run/start.ts#queueVerbCall src/event.ts#VerbCall -->
+The engine records an event once per revision and a verb call once per ID. For a cumulative harness, it subtracts previous usage on resume. A `used` record gives peak memory, CPU time and out-of-memory status when the runner reports them. <!-- code: src/types.ts#Trace src/types.ts#SessionEvent src/run/events.ts#writeReceivedEvents src/run/start.ts#queueVerbCall src/harnesses.ts#subtractUsage -->
 
-Resumed sessions count only new usage and cost. The engine saves cumulative harness totals and subtracts the previous total. See [pricing](sandbox.md#settings). `used` reports peak memory, CPU time and OOM status when available. <!-- code: src/types.ts#Trace src/store.ts#fileStore --> <!-- code: src/types.ts#SessionEvent src/harnesses.ts#priced src/harnesses.ts#subtractUsage harnesses/codex.ts#makeCodexHarness harnesses/claude.ts#claude harnesses/pi.ts#pi --> <!-- code: src/plugins/runners/docker.ts#dockerArgs src/types.ts#CommandExit src/plugins/runners/remote.ts#makeBoxRunner studio/src/runs/rows.tsx -->
+## Totals
+
+```ts
+export const Total = Schema.Struct({
+  scope: Schema.Struct({ run: Schema.String }),
+  read: Schema.Struct({ trace: Schema.Finite, checks: Schema.Finite }),
+  measures: Schema.Record(Schema.String, Measure),
+  value: Schema.Record(Schema.String, Schema.Unknown),
+});
+```
+
+The engine keeps one total file per run and measure definition. It reads complete lines after the two saved byte offsets, first from the trace and then from checks. It saves the new offsets and values together. An unfinished line waits for its newline. If a saved total fails to decode or an offset loses its newline boundary, the engine starts again from the beginning. <!-- code: src/run/totals.ts#Total src/run/totals.ts#readTotal src/run/totals.ts#readTotalTail -->
+
+Run spend sums usage events, event hook charges and check entries. The final session summary repeats usage and adds no charge to this total. Session hooks and the status header read stored spend. <!-- code: src/result.ts#spendMeasures src/run/events.ts#readRunSpend src/run/settle.ts#writeStatus -->
 
 ## The check record
 
-`checks.jsonl` records version, result, findings, `value` or `share`, `empty` and n/a flags, cost, and optional exit, resource use and output log. `later` marks `check --runs` results. Versions hash the check, judge, harness, model and graph scripts. Session and check costs stay separate; run spend includes both. <!-- code: src/run/events.ts#readRunSpend --> See [result selection](checks.md#the-results-tab). <!-- code: src/types.ts#CheckEntry src/store.ts#fileStore --> <!-- code: src/folder.ts#loadGraph src/trace.ts#findLatestChecks -->
-
-## Run links
-
-Tracker posts carry a hidden run marker and a visible ⁂ on its own line after the text. `AGENTGRAPH_STUDIO_URL` links it to the trace entry. `/<instance>/runs?gh=<link or comment id>` finds the run. <!-- code: src/tracker.ts#formatBodyWithRunLink src/event.ts#formatRunMark src/store.ts#locate src/store.ts#Located src/main.ts#readInstanceEnv -->
-
-Operation keys prevent duplicate posts after interruption. <!-- code: src/run/settle.ts#findAppliedBefore -->
+Each `checks.jsonl` entry carries its version, result, findings, cost and duration. A check can record `value`, `share`, `empty`, `na`, exit code, resource use and an output log. A `later` flag marks a later evaluation. The version hashes the check file, judge file, judge harness and model, and graph scripts. [Result selection](checks.md#the-results-tab). <!-- code: src/types.ts#CheckEntry src/folder.ts#loadGraph src/trace.ts#findLatestChecks -->
 
 ## Check logs
 
-Full check output is gzipped by content in `logs/`. `AGENTGRAPH_CHECK_LOGS` selects `all` (default), `failed` or `off`. Stop drives before `agi prune-logs --data <dir>`; it reports unreferenced logs. `--apply` deletes them. <!-- code: src/store.ts#checkLogs src/types.ts#StoredLog src/store.ts#pruneLogs -->
+`AGENTGRAPH_CHECK_LOGS` selects `all` (default), `failed` or `off`. The store saves full output as `logs/<hash>.gz`. Stop drives before running `agi prune-logs --data <dir>`. It reports unreferenced logs. Add `--apply` to delete them. <!-- code: src/store.ts#checkLogs src/store.ts#pruneLogs src/services.ts#hostSettings -->
+
+## Run links
+
+Tracker posts include a hidden run marker. `AGENTGRAPH_STUDIO_URL` turns the visible ⁂ into a link to its trace entry. Open `/<instance>/runs?gh=<link-or-comment-id>` to locate the run. The engine checks operation IDs before retrying a post. <!-- code: src/tracker.ts#formatBodyWithRunLink src/store.ts#locate src/run/settle.ts#findAppliedBefore studio/src/runs/RunsPage.tsx -->
 
 ## Checkouts
 
-Worktrees in `cache/work/` use the local tracker's `origin.git` or hosted tracker's `mirror.git`. Refs retain run files at `refs/agentgraph/runs/<id>`, every attempt including failures, and the starting `graphTree`. <!-- code: src/types.ts#Checkout --> <!-- code: src/git.ts#ensureGraphRef --> <!-- code: src/mirror.ts#makeSandbox src/run/steps.ts#runSteps src/git.ts#commitCheckout src/git.ts#commitCheckoutOnce src/mirror.ts#findDeadCheckouts src/mirror.ts#removeCheckout -->
+The sandbox opens worktrees under `data/cache/work/`. Git refs retain the run files under `refs/agentgraph/runs/<id>`, attempts under `refs/agentgraph/attempts/<id>/`, and the starting graph under `refs/agentgraph/graphs/<tree>`. Startup saves abandoned checkouts under `refs/agentgraph/reaped/<id>` before removal. A failed save keeps the checkout. <!-- code: src/mirror.ts#makeSandbox src/run/steps.ts#runSteps src/git.ts#ensureGraphRef -->
 
-Startup saves dead owners' checkouts at `refs/agentgraph/reaped/<id>` before removal. Failed saves warn and retain checkouts. Cleanup uses recorded branches and bases. Live runs, pending checks, dirty files, unmerged commits and worktrees outside the engine root retain branches. Run data and attempt refs remain. <!-- code: src/types.ts#Run src/run/steps.ts#runSteps src/git.ts#readBranches src/mirror.ts#makeSandbox src/run/scan.ts#scanIssuesAndRunningRuns src/tracker.ts#makeIssueFilter src/plugins/github.ts#githubTracker -->
-
-Cleanup skips unsafe or redirected worktree metadata with reasons. It never removes symlink targets. <!-- code: src/mirror.ts#removeBranch src/git.ts#hostGit src/git.ts#readWorktreeAdmin -->
-
-Cleanup removes ignored files with landed checkouts. Keep no manual work there; concurrent edits can be lost. <!-- code: src/mirror.ts#removeBranch -->
+Cleanup keeps branches for live runs or pending checks. It reports skipped worktrees with dirty files, unmerged commits, unsafe metadata or paths outside the engine root. Landed worktrees lose ignored files during cleanup. Keep manual work in the user's checkout. <!-- code: src/mirror.ts#removeBranch src/run/scan.ts#scanIssuesAndRunningRuns -->

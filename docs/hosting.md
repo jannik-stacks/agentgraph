@@ -1,67 +1,25 @@
 # Hosting <!-- untested -->
 
-The host keeps state; [runners](sandbox.md#runners) execute commands. <!-- code: src/services.ts#makeProductionLayers -->
-
-These deployment recipes are untested on live accounts.
-
-| Recipe | Host |
-| --- | --- |
-| [VPS](../examples/deploy/vps) | Docker Compose |
-| [Engine](../examples/deploy/engine) | Container |
-| [Kubernetes](../examples/deploy/k8s/agentgraph.yaml) | Cluster |
-| [AWS](../examples/deploy/aws) | EC2 |
-| [Cloudflare](../examples/deploy/cloudflare/up) | Workers, Containers, R2 |
-
-Supply App credentials, `AGENTGRAPH_REPO`, `GATEWAY_URL`, `GATEWAY_HEADERS` and [model settings](sandbox.md#models).
-
-## Named instance
-
-Entrypoints select `loop --instance live`.
-
 ```text
 live/
   checkout/
   instance.yaml
 ```
 
-Persist both across restarts. Configure the [record](runs.md#instanceyaml). <!-- code: src/instance.ts#readInstance -->
+The example entrypoints start `loop --instance live`. Persist its checkout, including `.git`, and its [instance record](runs.md#instanceyaml) under `AGENTGRAPH_DATA`. Configure the tracker repository and App credentials. The relay sends model requests to `GATEWAY_URL` with `GATEWAY_HEADERS`. The deployment recipes lack live-account verification. <!-- code: examples/deploy/engine/start.sh examples/deploy/cloudflare/engine.sh examples/deploy/gateway/forward.ts#forwardToGateway -->
 
-Containers use uid 1000. Keep credentials in service environments or secret files.
+| Recipe | Runtime and storage |
+| --- | --- |
+| [VPS](../examples/deploy/vps/compose.yaml) | Compose mounts the Docker socket and `/var/lib/agentgraph`. Set `DOCKER_GID` to the socket group. Keep mount paths the same on host and engine. |
+| [Engine image](../examples/deploy/engine/Dockerfile) | The engine runs as uid 1000. The entrypoint for the local runner starts the gateway and egress services and builds the stock sandbox image if needed. |
+| [Kubernetes](../examples/deploy/k8s/agentgraph.yaml) | One replica shares persistent data with a privileged Docker-in-Docker sidecar. |
+| [AWS](../examples/deploy/aws) | EC2 user data installs Docker and prepares the VPS recipe. Provision its credentials before starting Compose. |
+| [Modal runner](../examples/plugins/modal/modal.ts) | List the plugin and set `AGENTGRAPH_RUNNER=modal`, `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`. The sandbox uses one network policy for its lifetime and requires a public HTTPS model gateway. |
 
-## VPS
-
-Follow the [recipe](../examples/deploy/vps) for commands and socket-group configuration.
-
-The recipe turns on the [webhook listener](github.md#webhooks) and publishes it on `127.0.0.1:5188` only. Put a TLS proxy in front, point the App webhook at `https://<host>/github` and keep the App's `webhook-secret` beside `app.pem`. The container health check fetches `/health`. The recipe's [config](../examples/deploy/vps/agentgraph.config.ts) passes `listen` to `github()`.
-
-The Docker socket grants host control. Use matching data paths on the host and in containers. Use a separate Docker daemon from `infra/local`.
-
-## One image
-
-The [engine recipe](../examples/deploy/engine) covers builds and required mounts.
-
-## Kubernetes
-
-The [manifest](../examples/deploy/k8s/agentgraph.yaml) requires privileged Docker-in-Docker and persistent storage.
-
-## AWS
-
-The [EC2 recipe](../examples/deploy/aws) runs the VPS recipe. Keep secrets outside Terraform.
+The VPS recipe exposes the webhook on `127.0.0.1:5188` and checks `/health`. Put `app.pem` and `webhook-secret` beside the Compose file. Route the App's HTTPS webhook URL to the listener. Docker socket access grants control over the host. [Webhook setup](github.md#webhooks). <!-- code: examples/deploy/vps/agentgraph.config.ts examples/deploy/vps/compose.yaml -->
 
 ## Cloudflare
 
-Follow the [provisioning recipe](../examples/deploy/cloudflare/up).
+Seed the R2 bucket `agentgraph-data` with `data.tar.gz` containing the layout above. The Worker routes requests between the engine container, model gateway and remote box. A fresh box restores checkout files and session homes and provisions the toolchain. [Provisioning script](../examples/deploy/cloudflare/up) and [runner limits](sandbox.md#runners). <!-- code: examples/deploy/cloudflare/worker.ts src/plugins/runners/remote.ts#makeBoxRunner -->
 
-Seed the R2 bucket `agentgraph-data` with `data.tar.gz` containing `live/instance.yaml` and the complete `live/checkout`, including `.git`.
-
-See [box capabilities](sandbox.md#runners).
-
-Restarts restore files and toolchains without rerunning `setup`. <!-- code: src/plugins/runners/remote.ts#whyBoxRefused -->
-
-R2 checkpoints run every five minutes and on stop. A crash can lose changes since the last checkpoint. A failed restore stops startup. The recipe does not serve the studio.
-
-## Modal
-
-Use the [plugin recipe](../examples/plugins/modal/modal.ts) with `AGENTGRAPH_RUNNER=modal`, `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`.
-
-Networks stay fixed for each sandbox's lifetime; the plugin validates command networks. The model gateway requires public HTTPS. <!-- code: examples/plugins/modal/modal.ts#whyModalRefuses -->
+The engine writes an R2 checkpoint every five minutes and on SIGTERM or SIGINT. A crash can lose changes since the last checkpoint. A failed restore stops startup. The recipe serves the engine only. <!-- code: examples/deploy/cloudflare/engine.sh -->
