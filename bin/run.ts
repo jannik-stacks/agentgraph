@@ -292,6 +292,7 @@ const commandEnv = {
   ...(values.logs !== undefined && { AGENTGRAPH_CHECK_LOGS: values.logs }),
   ...(values.tracker !== undefined && { AGENTGRAPH_TRACKER: values.tracker }),
   ...(values.runner !== undefined && { AGENTGRAPH_RUNNER: values.runner }),
+  ...(values.config !== undefined && { AGENTGRAPH_CONFIG: resolve(values.config) }),
 };
 const named = values.instance ?? [];
 if (verb === 'loop' && rest.length && !['stop', 'restart'].includes(rest[0]!))
@@ -691,12 +692,13 @@ function openStudio(i: Instance) {
       fail('the studio install failed', 1);
   }
   const flags = ['--instance', basename(i.dir), '--data', root, ...(values.dir ? ['--dir', resolve(values.dir)] : [])];
+  const config = values.config ?? process.env.AGENTGRAPH_CONFIG;
   const { status } = spawnSync(process.execPath, [join(dir, 'watch.ts'), '--repo', i.checkout, ...flags], {
     cwd: dir,
     stdio: 'inherit',
     env: {
       ...process.env,
-      ...(process.env.AGENTGRAPH_CONFIG && { AGENTGRAPH_CONFIG: resolve(process.env.AGENTGRAPH_CONFIG) }),
+      ...(config && { AGENTGRAPH_CONFIG: resolve(config) }),
       AGI_STUDIO_HARNESS_CHOICE: JSON.stringify(makeHarnessChoice(values.provider)),
     },
   });
