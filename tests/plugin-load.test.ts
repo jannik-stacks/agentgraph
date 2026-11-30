@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Effect } from 'effect';
 import { afterAll, describe, expect, it } from 'vitest';
 import { readPlugins, type HookContext, type PluginHost } from '../src/plugin.ts';
 import { limits } from '../src/plugins/index.ts';
-import type { Issue } from '../src/event.ts';
+import { makeReadHandlers } from '../src/plugins/subjects.ts';
 import peek from './fixtures/remote/peek.ts';
 import { makeTestHookContext, tmp } from './kit.ts';
 
@@ -11,6 +12,16 @@ const saved = { ...process.env };
 const data = join(tmp('plugin-load'), 'engine-data');
 Object.assign(process.env, { PEEK_KEY: 'granted', AGENTGRAPH_DATA: data });
 const host: PluginHost = { data, env: process.env };
+const tracker = {
+  name: 'alpha',
+  handles: makeReadHandlers({
+    read: () => Effect.die('unused'),
+    find: (_, { repo }) =>
+      Effect.succeed([{ number: 4, title: '', body: '', state: 'open', labels: [], author: String(repo), url: '' }]),
+    events: () => Effect.succeed([]),
+    base: () => Effect.succeed('main'),
+  }),
+};
 afterAll(() => {
   process.env = saved;
 });
@@ -24,8 +35,8 @@ describe('a plugin listed in the process', () => {
   });
 
   it('runs the tool with its declared env and its own folder', async () => {
-    const { tool, context } = (await readPlugins([peek])).tools.peek!;
-    const issue = { number: 4 } as Issue;
+    const registry = await readPlugins([peek, tracker]);
+    const { tool, context } = registry.tools.peek!;
     const seen = (await tool.execute!(
       { query: 'bug' },
       {
@@ -34,14 +45,14 @@ describe('a plugin listed in the process', () => {
         context: {
           ...context(host),
           repo: 'acme/app',
-          tracker: { searchIssues: async () => [issue] },
+          need: registry.openRequests('peek', { ...host, repo: 'acme/app', tracker: { plugin: 'alpha' } }).need,
           readFile: async () => {
             throw new Error('no files');
           },
         },
       }
-    )) as { files: string[]; found: number[] };
-    expect(seen.found).toEqual([4]);
+    )) as { files: string[]; found: { number: number }[] };
+    expect(seen.found.map(found => found.number)).toEqual([4]);
     expect(Object.keys(context(host).env)).toEqual(['PEEK_KEY']);
     expect(readFileSync(join(data, 'plugins', 'peek', 'seen.txt'), 'utf8')).toBe('seen');
   });
