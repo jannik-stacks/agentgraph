@@ -368,7 +368,8 @@ const findModuleDirs = (dir: string): string[] =>
 
 export const makeDockerArgs = ({ module, serve, files, sockets, container }: PluginLaunch) => {
   const root = dirname(dirname(serve));
-  const readable = new Set([dirname(serve), join(root, 'package.json'), dirname(module), ...findModuleDirs(root)]);
+  const modules = [join(root, 'node_modules'), ...findModuleDirs(dirname(root)).slice(0, 1)].filter(existsSync);
+  const readable = new Set([dirname(serve), join(root, 'package.json'), dirname(module), ...modules]);
   return [
     'docker',
     ...dockerRunArgs,

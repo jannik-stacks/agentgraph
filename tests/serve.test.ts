@@ -361,17 +361,20 @@ describe('the docker launch', () => {
       makeDockerArgs({ module, serve, files: '/d/f', sockets: '/d/s', container: {} }).flatMap((arg, i, argv) =>
         argv[i - 1] === '--volume' ? [arg.replace(/:.*/, '')] : []
       );
-    const app = tmp('npm-layout');
+    const home = tmp('npm-layout');
+    const app = join(home, 'app');
     const engine = join(app, 'node_modules/@jannik-stacks/agi');
-    write(app, { '.env': 'SECRET=1', 'node_modules/effect/package.json': '{}', 'plugins/limits.ts': '' });
-    expect(volumes(join(engine, 'dist/serve.mjs'), join(app, 'plugins/limits.ts'))).toEqual([
-      '/d/f',
-      '/d/s',
-      join(engine, 'dist'),
-      join(engine, 'package.json'),
-      join(app, 'plugins'),
-      join(app, 'node_modules'),
-    ]);
+    write(home, {
+      'node_modules/far/package.json': '{}',
+      'app/.env': 'SECRET=1',
+      'app/node_modules/effect/package.json': '{}',
+      'app/plugins/limits.ts': '',
+    });
+    const npm = () => volumes(join(engine, 'dist/serve.mjs'), join(app, 'plugins/limits.ts'));
+    const runtime = ['/d/f', '/d/s', join(engine, 'dist'), join(engine, 'package.json'), join(app, 'plugins')];
+    expect(npm()).toEqual([...runtime, join(app, 'node_modules')]);
+    write(engine, { 'node_modules/own/package.json': '{}' });
+    expect(npm()).toEqual([...runtime, join(engine, 'node_modules'), join(app, 'node_modules')]);
     const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
     const checkout = volumes(join(root, 'src/serve.ts'), join(root, 'src/plugins/limits.ts'));
     expect(checkout).toEqual(expect.arrayContaining([join(root, 'src'), join(root, 'node_modules')]));
