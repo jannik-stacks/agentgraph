@@ -20,7 +20,7 @@ import {
   SubjectWriteData,
   WriteSubject,
 } from '../subjects.ts';
-import { type Checkout, TrackerError } from '../types.ts';
+import { TrackerError } from '../types.ts';
 import { PullExport, PullMerge, PullRead, PullReview } from './pulls.ts';
 import type { Binding } from '../requests.ts';
 
@@ -48,8 +48,7 @@ type Handlers<T, H> = {
     : never;
 };
 
-const refuseHiddenCheckout = (payload: unknown) => {
-  const checkout = (payload as { checkout?: typeof Checkout.Type } | undefined)?.checkout;
+const refuseHiddenCheckout = ({ checkout }: Rpc.Payload<typeof WriteSubject>) => {
   const hidden = checkout ? [checkout.dir, checkout.git.GIT_DIR].filter(path => !existsSync(path)) : [];
   return hidden.length
     ? new TrackerError({
@@ -76,7 +75,9 @@ export const makeSubjectHandlers = (
               try: () =>
                 Object.hasOwn(scoped, name) && !host.subject
                   ? Effect.fail(new TrackerError({ message: `${request._tag} needs a subject` }))
-                  : (refuseHiddenCheckout(payload) ??
+                  : ((name === 'write'
+                      ? refuseHiddenCheckout(payload as Rpc.Payload<typeof WriteSubject>)
+                      : undefined) ??
                     (name === 'find'
                       ? Effect.map(handle(payload, host) as Effect.Effect<Issue[], TrackerError>, found =>
                           found
