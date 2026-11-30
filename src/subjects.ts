@@ -98,16 +98,6 @@ export const currentRunLinkRef = Context.Reference<RunLink | undefined>('agentgr
 
 const leases = new Map<string, Checkout>();
 
-export const useCheckoutLease = (work: Checkout) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const lease = randomUUID();
-      leases.set(lease, work);
-      return lease;
-    }),
-    lease => Effect.sync(() => leases.delete(lease))
-  );
-
 export const readCheckout = (lease: string) => leases.get(lease);
 
 export const readLease = (lease: string | undefined, host: Pick<RequestHost, 'readCheckout'>) => {
@@ -182,11 +172,15 @@ export const writeSubject = (issue: number, proposal: Proposal, work?: Checkout)
   Effect.scoped(
     Effect.gen(function* () {
       const link = yield* currentRunLinkRef;
-      const checkout = work && (yield* useCheckoutLease(work));
+      const checkout = randomUUID();
+      if (work) {
+        leases.set(checkout, work);
+        yield* Effect.addFinalizer(() => Effect.sync(() => leases.delete(checkout)));
+      }
       return yield* runSubjectRequest(WriteSubject, issue, {
         proposal,
         ...(link && { link }),
-        ...(checkout && { checkout }),
+        ...(work && { checkout }),
       });
     })
   ).pipe(Effect.uninterruptible);
