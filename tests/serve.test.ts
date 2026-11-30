@@ -627,6 +627,17 @@ describe('the shared plugin process', () => {
     );
   });
 
+  it('serves a ./path trigger that is only a settings schema and refuses one with functions', async () => {
+    const registry = await readPlugins([], { './keyed.ts': {} }, { dir });
+    const ready = registry.triggers.ready!;
+    expect(ready.plugin).toBe('keyed');
+    expect(Schema.decodeUnknownSync(ready.settingsSchema)({ label: 'go' })).toEqual({ label: 'go' });
+    expect(() => Schema.decodeUnknownSync(ready.settingsSchema)({ label: 7 })).toThrow();
+    await expect(readPlugins([], { './matcher.ts': {} }, { dir })).rejects.toThrow(
+      'plugin matcher defines triggers.ready.match, which a plugin process does not serve'
+    );
+  });
+
   it('refuses two module keys of one plugin name and a grouped plugin that is not listed, before starting any', async () => {
     const before = count();
     await expect(readPlugins([], { './crash.ts': {}, './twin/crash.ts': {} }, { dir })).rejects.toThrow(

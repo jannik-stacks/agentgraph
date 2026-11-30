@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Record, Schema, type SchemaAST, Struct } from 'effect';
 import type { definePlugin, RequestHook } from '../define.ts';
 import { isRecord } from '../meta.ts';
+import type { Trigger } from '../plugin.ts';
 import { readDigest, sent } from '../requests.ts';
 import { type PluginDescription, SchemaDocument } from '../serve.ts';
 
@@ -44,24 +45,41 @@ export const readHooks = (plugin: DefinedPlugin) => {
   for (const [tag, { request, hook }] of Record.toEntries(sent)) {
     const run = plugin.on?.[hook];
     if (run)
-      hooks[tag] = { digest: readDigest(request), ...(tag === 'events' && { stream: true as const }), hook: run };
+      hooks[tag] = {
+        digest: readDigest(request),
+        ...(tag === 'events' && { stream: true as const }),
+        hook: run,
+      };
   }
   return hooks;
 };
 
-export const makeDescription = (plugin: DefinedPlugin): typeof PluginDescription.Type => ({
+export const makeDescription = (
+  plugin: DefinedPlugin & {
+    triggers?: Record<string, Pick<Trigger, 'settingsSchema'>>;
+  }
+): typeof PluginDescription.Type => ({
   name: plugin.name,
   needs: plugin.needs ?? {},
   handles: Record.map(readHooks(plugin), hook => Struct.pick(hook, ['digest', 'stream'])),
-  ...(plugin.settingsSchema && { settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`) }),
-  claims: (plugin.claims ?? []).map(({ at, key, schema }) => ({
+  ...(plugin.settingsSchema && {
+    settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`),
+  }),
+  claims: [
+    ...(plugin.claims ?? []),
+    ...Record.collect(plugin.triggers ?? {}, (key, { settingsSchema }) => ({
+      at: 'on' as const,
+      key,
+      schema: settingsSchema,
+    })),
+  ].map(({ at, key, schema }) => ({
     at,
     key,
     schema: toDocument(schema, `plugin ${plugin.name} key ${key} in ${at}`),
   })),
 });
 
-const served = new Set(['name', 'settingsSchema', 'claims', 'on', 'needs', 'handles']);
+const served = new Set(['name', 'settingsSchema', 'claims', 'on', 'needs', 'handles', 'triggers']);
 const shipped = Symbol.for('agentgraph.shipped');
 const hooks = new Set<string>(Record.collect(sent, (_, { hook }) => hook));
 
@@ -72,6 +90,9 @@ export const whyUnserved = (plugin: Record<string, unknown>) => {
       .values()
       .filter(key => plugin[key] !== undefined && !served.has(key)),
     ...Object.keys(on).flatMap(hook => (hooks.has(hook) ? [] : [`on.${hook}`])),
+    ...Object.entries(isRecord(plugin.triggers) ? plugin.triggers : {}).flatMap(([key, trigger]) =>
+      Object.keys(Object(trigger)).flatMap(part => (part === 'settingsSchema' ? [] : [`triggers.${key}.${part}`]))
+    ),
   ];
   return parts.length
     ? `plugin ${String(plugin.name)} defines ${parts.join(', ')}, which a plugin process does not serve`
