@@ -25,15 +25,17 @@ export const PluginManifest = Schema.Struct({
   name: Schema.String,
   env: Schema.Array(Schema.String),
   settings: Schema.optionalKey(SchemaDocument),
-  triggers: Schema.Record(Schema.String, SchemaDocument),
   tools: Schema.Record(
     Schema.String,
     Schema.Struct({ description: Schema.String, inputSchema: Schema.Record(Schema.String, Schema.Unknown) })
   ),
   hooks: Schema.Array(Schema.Literals(hookKinds)),
+  watch: Schema.optionalKey(Schema.Literal(true)),
   key: Schema.optionalKey(SchemaDocument),
   claims: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ at: Schema.Literals(keyLocations), key: Schema.String, schema: SchemaDocument }))
+    Schema.Array(
+      Schema.Struct({ at: Schema.Literals([...keyLocations, 'on']), key: Schema.String, schema: SchemaDocument })
+    )
   ),
   data: Schema.optionalKey(
     Schema.Struct({ schema: SchemaDocument, reads: Schema.optionalKey(Schema.Array(Schema.String)) })
@@ -65,6 +67,14 @@ const Ask = Schema.Union([
     key: Schema.String,
     step: Schema.optionalKey(Schema.String),
   }),
+  Schema.Struct({ ask: Schema.Int, op: Schema.Literal('readInstances') }),
+  Schema.Struct({
+    ask: Schema.Int,
+    op: Schema.Literal('deliver'),
+    instance: Schema.String,
+    events: Schema.Array(Schema.Unknown),
+    sweep: Schema.optionalKey(Schema.Literal(true)),
+  }),
 ]);
 type Ask = typeof Ask.Type;
 export type AskFields = { [K in Ask['op']]: Omit<Extract<Ask, { op: K }>, 'ask'> }[Ask['op']];
@@ -84,9 +94,11 @@ type CallContext = {
   readonly files: { readonly dir: string };
   readonly prices?: string | undefined;
   readonly repo: string;
-  readonly tracker: {
+  readonly tracker?: {
     searchIssues(query: string, options?: Extract<Ask, { op: 'searchIssues' }>['options']): Promise<unknown>;
   };
+  readInstances?(): Promise<unknown>;
+  deliver?(delivery: Omit<Extract<Ask, { op: 'deliver' }>, 'ask' | 'op'>): Promise<unknown>;
   write?(issue: number, proposal: Proposal): Promise<unknown>;
   readFile?(ref: string): Promise<{ bytes: Uint8Array; type: string }>;
   readonly data?: { read(owner?: string): Promise<unknown>; write(value: unknown): Promise<void> };
@@ -138,18 +150,11 @@ const startService = async (
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stderr = '';
-  child.stderr.on('data', (chunk: Buffer) => {
-    stderr += chunk;
-    process.stderr.write(chunk);
-  });
+  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk)).pipe(process.stderr, { end: false });
   const [line] = await Promise.race([
     once(createInterface({ input: child.stdout }), 'line'),
     once(child, 'exit').then(([code]) => {
-      const error = stderr
-        .split('\n')
-        .find(line => /^\w*Error: /.test(line))
-        ?.replace(/^\w*Error: /, '');
-      throw new Error(error ?? `plugin service ${module.href} exited ${code}`);
+      throw new Error(/^\w*Error: (.*)$/m.exec(stderr)?.[1] ?? `plugin service ${module.href} exited ${code}`);
     }),
   ]);
   child.unref();
@@ -158,9 +163,11 @@ const startService = async (
   return { url: `http://127.0.0.1:${port}`, secret };
 };
 
+const readAuth = (service: Service) => (service.secret ? { authorization: `Bearer ${service.secret}` } : {});
+
 const checkManifest = async (service: Service, manifest: unknown) => {
   const response = await fetch(`${service.url}/manifest`, {
-    headers: service.secret ? { authorization: `Bearer ${service.secret}` } : {},
+    headers: readAuth(service),
     signal: AbortSignal.timeout(10_000),
   });
   if (!isDeepStrictEqual(await response.json(), manifest))
@@ -184,76 +191,69 @@ const openService = (entry: ServedEntry, context: CallContext) => {
 };
 
 const answer = async (ask: Ask, context: CallContext, issues: Set<number>) => {
-  if (ask.op === 'searchIssues') return context.tracker.searchIssues(ask.query, ask.options);
-  if (ask.op === 'readFile') {
-    if (!context.readFile) throw new Error('readFile is open to tools only');
-    const file = await context.readFile(ask.ref);
-    return { type: file.type, bytes: Buffer.from(file.bytes).toString('base64') };
-  }
-  if (ask.op === 'readClaim') {
-    if (!context.claim) throw new Error('readClaim is open to hooks only');
-    return context.claim(ask.at, ask.name, ask.key, ask.step);
-  }
-  if (ask.op === 'readData' || ask.op === 'writeData') {
-    if (!context.data) throw new Error(`${ask.op} is open to hooks only`);
-    return ask.op === 'readData' ? context.data.read(ask.owner) : context.data.write(ask.value);
-  }
-  if (!context.write || !writable.has(ask.proposal.kind)) throw new Error(`a plugin cannot write ${ask.proposal.kind}`);
+  const { tracker, readInstances, deliver, data, claim, readFile, write } = context;
+  if (ask.op === 'searchIssues' && tracker) return tracker.searchIssues(ask.query, ask.options);
+  if (ask.op === 'readInstances' && readInstances) return readInstances();
+  if (ask.op === 'deliver' && deliver) return deliver(ask);
+  if (ask.op === 'readClaim' && claim) return claim(ask.at, ask.name, ask.key, ask.step);
+  if (ask.op === 'readData' && data) return data.read(ask.owner);
+  if (ask.op === 'writeData' && data) return data.write(ask.value);
+  if (ask.op === 'readFile' && readFile)
+    return readFile(ask.ref).then(file => ({ type: file.type, bytes: Buffer.from(file.bytes).toString('base64') }));
+  if (ask.op !== 'write' || !write) throw new Error(`${ask.op} is not open to this call`);
+  if (!writable.has(ask.proposal.kind)) throw new Error(`a plugin cannot write ${ask.proposal.kind}`);
   if (!issues.has(ask.issue))
     return { proposal: ask.proposal, ok: false, reason: `issue ${ask.issue} is outside this call` };
-  return context.write(ask.issue, ask.proposal);
-};
-
-const callService = async (
-  entry: ServedEntry,
-  name: string,
-  path: string,
-  context: CallContext,
-  body: { input: unknown; meta?: unknown; key?: unknown },
-  signal?: AbortSignal
-) => {
-  const service = await openService(entry, context);
-  const call = randomUUID();
-  const post = (route: string, payload: object) =>
-    fetch(`${service.url}/${route}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(service.secret && { authorization: `Bearer ${service.secret}` }),
-      },
-      body: JSON.stringify(payload),
-      ...(signal && { signal }),
-    });
-  const response = await post(path, { call, repo: context.repo, ...body });
-  if (!response.ok || !response.body) throw new Error(`plugin ${name}: ${path} answered ${response.status}`);
-  const issues = new Set(listIssues(body.input));
-  for await (const text of createInterface({ input: Readable.fromWeb(response.body as ReadableStream) })) {
-    const line = parseJson(ServiceLine, text, `plugin ${name}`);
-    if ('error' in line) throw new Error(`plugin ${name}: ${line.error}`);
-    if ('done' in line) return line.result;
-    const reply = await answer(line, context, issues).then(
-      value => ({ value }),
-      (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })
-    );
-    await post('answers', { call, ask: line.ask, ...reply });
-  }
-  throw new Error(`plugin ${name}: ${path} ended without a result`);
+  return write(ask.issue, ask.proposal);
 };
 
 export const makeService = (entry: ServedEntry) => {
   const manifest = Schema.decodeUnknownSync(PluginManifest)(entry.manifest);
+  const call = async (
+    path: string,
+    context: CallContext,
+    body: { input: unknown; meta?: unknown; key?: unknown },
+    signal?: AbortSignal
+  ) => {
+    const service = await openService(entry, context);
+    const id = randomUUID();
+    const post = (route: string, payload: object) =>
+      fetch(`${service.url}/${route}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...readAuth(service) },
+        body: JSON.stringify(payload),
+        ...(signal && { signal }),
+      });
+    const response = await post(path, { call: id, repo: context.repo, ...body });
+    if (!response.ok || !response.body) throw new Error(`plugin ${manifest.name}: ${path} answered ${response.status}`);
+    const issues = new Set(listIssues(body.input));
+    for await (const text of createInterface({ input: Readable.fromWeb(response.body as ReadableStream) })) {
+      const line = parseJson(ServiceLine, text, `plugin ${manifest.name}`);
+      if ('error' in line) throw new Error(`plugin ${manifest.name}: ${line.error}`);
+      if ('done' in line) return line.result;
+      const reply = await answer(line, context, issues).then(
+        value => ({ value }),
+        (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })
+      );
+      await post('answers', { call: id, ask: line.ask, ...reply });
+    }
+    throw new Error(`plugin ${manifest.name}: ${path} ended without a result`);
+  };
+  const watch = async (context: Omit<CallContext, 'repo'>) => {
+    const stop = new AbortController();
+    call('watch', { ...context, repo: '' }, { input: {} }, stop.signal).catch(
+      (e: Error) => stop.signal.aborted || console.error(`${manifest.name}: watch ended: ${e.message}`)
+    );
+    return async () => stop.abort();
+  };
   return {
     manifest,
     settingsSchema: manifest.settings && readSchema(manifest.settings),
     triggers: Object.fromEntries(
-      Object.entries(manifest.triggers).map(([key, document]) => [key, { settingsSchema: readSchema(document) }])
+      (manifest.claims ?? []).flatMap(c => (c.at === 'on' ? [[c.key, { settingsSchema: readSchema(c.schema) }]] : []))
     ),
     data: manifest.data && { ...manifest.data, schema: readSchema(manifest.data.schema) },
-    call: (
-      path: string,
-      context: CallContext,
-      body: { input: unknown; meta?: unknown; key?: unknown },
-      signal?: AbortSignal
-    ) => callService(entry, manifest.name, path, context, body, signal),
+    call,
+    ...(manifest.watch && { watch }),
   };
 };

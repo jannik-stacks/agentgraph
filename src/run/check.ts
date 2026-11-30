@@ -14,7 +14,7 @@ import { sumSpend } from '../stats.ts';
 import { getSha } from '../hash.ts';
 import type { Session } from '../session.ts';
 import { type Applied, labelPrefix } from '../event.ts';
-import { isRetro } from './events.ts';
+import { isRetro, readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
 import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
 import {
@@ -57,11 +57,12 @@ export const writeTraces = (graph: Graph, issue: number, run: string, work: Chec
       .filter(r => !isRetro(graph, r))
       .toSorted((a, b) => a.started.localeCompare(b.started));
     const read = yield* Effect.forEach(runs, run =>
-      Effect.zipWith(Stream.runCollect(store.read(run.id)), store.readChecks(run.id), (lines, checks) => ({
-        run,
-        lines,
-        checks,
-      }))
+      Effect.all({
+        run: Effect.succeed(run),
+        lines: Stream.runCollect(store.read(run.id)),
+        checks: store.readChecks(run.id),
+        spend: readRunSpend(run.id),
+      })
     );
     const own = yield* Stream.runCollect(store.read(run));
     const files = getTraceFiles(work.input);

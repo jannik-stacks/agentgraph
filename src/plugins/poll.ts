@@ -34,7 +34,7 @@ export const pollEvery = (
   };
   const loop = (async () => {
     while (!stopped.signal.aborted) {
-      for (const i of context.readInstances()) {
+      for (const i of await context.readInstances()) {
         if (!isDue(i, Date.now())) continue;
         poked.delete(i.name);
         reading.set(

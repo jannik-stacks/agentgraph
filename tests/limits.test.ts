@@ -105,9 +105,10 @@ describe('issue limits', () => {
   });
 });
 
+const capped = await withLimits(graph, { 'usd-per-run': 0.4 }, { usdPerRun: 5 });
+
 describe('a run at its limits', { timeout: 60_000 }, () => {
   beforeAll(() => fakeDocker().restore);
-  const capped = withLimits(graph, { usdPerRun: 0.4 }, { usdPerRun: 5 });
   const spent = [
     start('t1'),
     { type: 'usage', input: 1, output: 1, usd: 0.5 } as const,
@@ -226,7 +227,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
   it('waits on minutes after a timeout until a higher minutes label', async () => {
     const where = world();
     const { seen, drive } = timingOut(where);
-    const timed = withLimits(graph, { usdPerRun: 0.4 }, { minutes: 5 });
+    const timed = await withLimits(graph, { 'usd-per-run': 0.4 }, { minutes: 5 });
     const waited = await drive(fresh(), timed);
     const why =
       'A command ran past the 1-minute limit, from the limits key. Add agent:minutes:2, up to the max of 5, to continue.';
@@ -249,7 +250,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
   it('waits when the limits max minutes is below limits.minutes', async () => {
     const where = world();
     const { specs, run } = services(where, []);
-    const low = withLimits(graph, { usdPerRun: 10 }, { minutes: 0.5 });
+    const low = await withLimits(graph, { 'usd-per-run': 10 }, { minutes: 0.5 });
     const waited = await run(runSteps(w, fresh(), low));
     expect(waited.waiting).toEqual({ on: 'limits', why: 'The limits max minutes is below limits.minutes 1.' });
     expect(specs).toHaveLength(0);
@@ -317,7 +318,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const where = world();
     const { drive, layer } = timingOut(where);
     const raiser = { name: 'raiser', on: { session: () => ({ minutes: 99 }) } };
-    const timed = withHook(withLimits(graph, { usdPerRun: 0.4 }, { minutes: 5 }), raiser);
+    const timed = withHook(await withLimits(graph, { 'usd-per-run': 0.4 }, { minutes: 5 }), raiser);
     const waited = await drive(fresh(), timed);
     expect([waited.waiting?.on, waited.minutes]).toEqual(['limits', 1]);
     const said = makeTestEvent({

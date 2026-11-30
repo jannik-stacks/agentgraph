@@ -1,11 +1,14 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
+import type { Graph } from '../folder.ts';
 import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
 import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
 
-export type ServedInstance = Omit<WatchInstance, 'files'> & {
-  plugin: string;
-  watch?: (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
+type Watch = (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
+
+export type ServedInstance = Omit<WatchInstance, 'files' | 'on'> & {
+  watches: Record<string, Watch>;
+  graph: Pick<Graph, 'workflows'>;
   data: string;
   lap: () => void;
   sweep: () => void;
@@ -29,18 +32,20 @@ export const makeWatchHost = () => {
     (plugin: string): WatchContext['deliver'] =>
     async ({ instance, events, sweep }) => {
       const i = served.get(instance);
-      if (i?.plugin !== plugin) return { why: `plugin ${plugin} does not serve ${instance}` };
-      const { pending, ...result } = await Effect.runPromise(appendInboxEvents(i.data, events));
+      if (!i || !Object.hasOwn(i.watches, plugin)) return { why: `plugin ${plugin} does not serve ${instance}` };
+      const stamped = events.map(m => (m.trigger ? { ...m, trusted: true, trigger: { ...m.trigger, plugin } } : m));
+      const { pending, ...result } = await Effect.runPromise(appendInboxEvents(i.data, stamped));
       if (sweep) i.sweep();
       if (pending) lap(i);
       return result;
     };
   const makeContext = (plugin: string): Pick<WatchContext, 'readInstances' | 'deliver'> => ({
-    readInstances: () =>
+    readInstances: async () =>
       [...served.values()]
-        .filter(i => i.plugin === plugin)
-        .map(({ plugin: _, watch: _w, lap: _l, sweep: _s, data, ...i }) => ({
+        .filter(i => Object.hasOwn(i.watches, plugin))
+        .map(({ watches: _, graph, lap: _l, sweep: _s, data, ...i }) => ({
           ...i,
+          on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
           files: makePluginFiles(data, plugin),
         })),
     deliver: deliver(plugin),
@@ -48,12 +53,13 @@ export const makeWatchHost = () => {
   return {
     serve: async (i: ServedInstance) => {
       served.set(i.name, i);
-      if (i.watch && !stops.has(i.plugin)) stops.set(i.plugin, await i.watch(makeContext(i.plugin)));
+      for (const [plugin, watch] of Object.entries(i.watches))
+        if (!stops.has(plugin)) stops.set(plugin, await watch(makeContext(plugin)));
       const stale = await Effect.runPromise(removeOldInboxEvents(i.data, i.every * 60_000));
       if (stale)
         await i
           .readEvents(new Date(Date.parse(stale) - 300_000).toISOString())
-          .then(events => deliver(i.plugin)({ instance: i.name, events }))
+          .then(events => appendInboxEvents(i.data, events).pipe(Effect.runPromise))
           .catch((e: Error) => console.error(`${i.name}: the stale inbox was not read again: ${e.message}`));
       lap(i);
       return () => served.get(i.name) === i && served.delete(i.name);

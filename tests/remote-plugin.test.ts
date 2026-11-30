@@ -94,11 +94,8 @@ describe('a plugin behind a plugin service', () => {
     ).rejects.toThrow('differs from its entry');
   });
 
-  it('checks settings against the manifest schema, and the host max in the service', async () => {
+  it('checks the host max in the service', async () => {
     const limits = new URL('../src/plugins/limits.ts', import.meta.url);
-    const entry = makeRemotePlugin({ manifest: readManifest(limits), spawn: limits });
-    await expect(readRegistry(entry, { limits: { 'usd-per-run': -1 } })).rejects.toThrow('plugins.limits.usd-per-run');
-    await expect(readRegistry(entry, { limits: { max: { minutes: 3 } } })).rejects.toThrow('plugins.limits.max');
     const capped = makeRemotePlugin({
       manifest: readManifest(limits),
       spawn: limits,
@@ -116,7 +113,7 @@ describe('a plugin behind a plugin service', () => {
     await expect(readPlugins([plugin])).rejects.toThrow('plugin peek: tools and hooks run in a plugin service');
   });
 
-  it.each(['limits', 'eyes', 'board'])('ships the manifest the %s module describes', name => {
+  it.each(['limits', 'eyes', 'board', 'schedule'])('ships the manifest the %s module describes', name => {
     const path = new URL(`../src/plugins/${name}`, import.meta.url).pathname;
     expect(JSON.parse(readFileSync(`${path}.json`, 'utf8'))).toEqual(readManifest(new URL(`file://${path}.ts`)));
   });

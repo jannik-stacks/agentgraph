@@ -69,7 +69,6 @@ const wait = (why: string) => ({ verb: 'wait' as const, input: { why } });
 const limits = ({ max = {} }: { max?: Key } = {}) =>
   makePlugin({
     name: 'limits',
-    settingsSchema: Key,
     key: Key,
     on: {
       session: ({ issue, spend, minutes, stop }, { key, meta }) => {

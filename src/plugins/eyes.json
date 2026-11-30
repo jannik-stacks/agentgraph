@@ -1,7 +1,6 @@
 {
   "name": "eyes",
   "env": [],
-  "triggers": {},
   "tools": {},
   "hooks": ["delivery"]
 }

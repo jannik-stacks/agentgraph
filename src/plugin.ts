@@ -97,17 +97,19 @@ export type Trigger<W = unknown> = {
   settingsSchema: Schema.Codec<W, unknown>;
   columns?: (settings: W) => string[] | undefined;
   match?: (event: Event, settings: W) => EventCall | undefined;
+  move?: (event: Event, settings: W) => Move | undefined;
 };
 export type WatchInstance = {
   name: string;
   repo: string;
   every: number;
   dir?: string;
+  on: Record<string, Record<string, unknown>>;
   files: PluginFiles;
   readEvents: (since: string) => Promise<Event[]>;
 };
 export type WatchContext<S = undefined> = PluginContext<S> & {
-  readInstances: () => WatchInstance[];
+  readInstances: () => Promise<WatchInstance[]>;
   deliver: (delivery: {
     instance: string;
     events: readonly Event[];
@@ -286,7 +288,7 @@ export const makePlugin = <
     'settingsSchema' | 'manifest' | 'tools' | 'on' | (typeof members)[number]
   > & {
     key?: Schema.Codec<K, unknown>;
-    claims?: readonly { at: KeyLocation; key: string; schema: Schema.Top }[];
+    claims?: readonly { at: KeyLocation | 'on'; key: string; schema: Schema.Top }[];
     data?: typeof PluginFile.Type.data;
     tracker?: TrackerMember<S, T>;
     syntax?: Syntax;
@@ -307,13 +309,14 @@ export const makePlugin = <
 ) => definition;
 
 export const makeRemotePlugin = (entry: ServedEntry) => {
-  const { manifest, settingsSchema, triggers, data, call } = makeService(entry);
+  const { manifest, settingsSchema, triggers, data, call, watch } = makeService(entry);
   return {
     name: manifest.name,
     manifest,
     call,
     env: manifest.env,
     triggers,
+    ...(watch && { watch }),
     ...(settingsSchema && { settingsSchema }),
     ...(data && { data }),
   };
@@ -363,6 +366,7 @@ const PluginFile = Schema.Struct({
         settingsSchema: Codec,
         columns: Schema.optionalKey(Fn<NonNullable<Trigger['columns']>>()),
         match: Schema.optionalKey(Fn<NonNullable<Trigger['match']>>()),
+        move: Schema.optionalKey(Fn<NonNullable<Trigger['move']>>()),
       })
     )
   ),
@@ -424,7 +428,7 @@ export const readPlugins = async (
     const { name } = plugin;
     if (Object.hasOwn(env, name)) throw new Error(`plugin ${name} is listed twice`);
     const configured = settings?.[name];
-    if (!plugin.settingsSchema && configured !== undefined && JSON.stringify(configured) !== '{}')
+    if (!(plugin.settingsSchema ?? plugin.manifest?.key) && JSON.stringify(configured ?? {}) !== '{}')
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
     const decoded = settings && plugin.settingsSchema && parseSettings(plugin.settingsSchema, configured ?? {}, name);
     const { tracker, runner, auth, watch } = plugin;
@@ -441,7 +445,7 @@ export const readPlugins = async (
     if (plugin.syntax) syntaxes.push(plugin.syntax);
     const { key, claims: claimed = [] } = plugin.manifest ?? {};
     const own = key ? (['settings', 'workflow', 'step'] as const).map(at => ({ at, key: name, schema: key })) : [];
-    claims.push(...[...own, ...claimed].map(claim => ({ ...claim, plugin: name })));
+    claims.push(...[...own, ...claimed].flatMap(c => (c.at === 'on' ? [] : [{ ...c, at: c.at, plugin: name }])));
     if (plugin.data) data[name] = plugin.data;
     for (const [key, trigger] of Object.entries(plugin.triggers ?? {})) {
       if (Object.hasOwn(triggers, key))

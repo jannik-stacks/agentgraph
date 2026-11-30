@@ -109,11 +109,12 @@ describe('folder watch', () => {
     const sweeps: unknown[] = [];
     const stop = await folder().watch!({
       ...makeTestContext(),
-      readInstances: () => [
+      readInstances: async () => [
         {
           name: 'a',
           repo: 'o/r',
           every: 5,
+          on: {},
           dir,
           files: { dir, read: async () => undefined, write: async () => {} },
           readEvents: async () => [],

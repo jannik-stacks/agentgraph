@@ -18,7 +18,8 @@ import { makeWatchHost } from '../src/run/watch.ts';
 import { makeTestContext } from './kit.ts';
 import { makeTestEvent } from './world.ts';
 
-type WatchHostContext = Parameters<NonNullable<Parameters<ReturnType<typeof makeWatchHost>['serve']>[0]['watch']>>[0];
+type WatchHostContext = Parameters<Parameters<ReturnType<typeof makeWatchHost>['serve']>[0]['watches'][string]>[0];
+const graph = { workflows: {}, registry: { triggers: {} } };
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'agentgraph-watch-'));
 
@@ -27,15 +28,15 @@ const makePluginFiles = async (data: string) => {
   await makeWatchHost().serve({
     name: 'a',
     repo: 'o/r',
-    plugin: 'p',
     every: 5,
     data,
+    graph,
     readEvents: async () => [],
     lap: () => {},
     sweep: () => {},
-    watch: async c => ((context = c), async () => {}),
+    watches: { p: async c => ((context = c), async () => {}) },
   });
-  return context!.readInstances()[0]!.files;
+  return (await context!.readInstances())[0]!.files;
 };
 
 const commit = (at: string, n: number): Event =>
@@ -59,6 +60,7 @@ const watchOnce = async (events: Event[], cursor?: string) => {
     name: 'a',
     repo: 'o/r',
     every: 5,
+    on: {},
     files: {
       dir: files.dir,
       read: files.read,
@@ -68,7 +70,7 @@ const watchOnce = async (events: Event[], cursor?: string) => {
   };
   const context: WatchContext = {
     ...makeTestContext(),
-    readInstances: () => [instance],
+    readInstances: async () => [instance],
     deliver: async ({ events: chunk }) => (chunks.push(chunk.length), { added: chunk.length, dropped: 0 }),
   };
   const start = Date.now();
@@ -110,12 +112,13 @@ describe('pollEvery', () => {
       name: 'a',
       repo: 'o/r',
       every: 5,
+      on: {},
       files: await makePluginFiles(tmp()),
       readEvents: async () => [],
     };
     const context: WatchContext = {
       ...makeTestContext(),
-      readInstances: () => [instance],
+      readInstances: async () => [instance],
       deliver: async () => ({ added: 0, dropped: 0 }),
     };
     const poll = pollEvery(context, async (_, since) => (reads.push(since), []), { gapMs: 20, tickMs: 5 });
@@ -170,13 +173,13 @@ describe('plugin files', () => {
 const makeServed = (plugin: string, name: string, watch?: WatchMember) => ({
   name,
   repo: 'o/r',
-  plugin,
   every: 5,
   data: tmp(),
+  graph,
   readEvents: async () => [],
   lap: () => {},
   sweep: () => {},
-  ...(watch && { watch: (more: WatchHostContext) => watch({ ...makeTestContext(), ...more }) }),
+  watches: watch ? { [plugin]: (more: WatchHostContext) => watch({ ...makeTestContext(), ...more }) } : {},
 });
 
 const broken: WatchMember = async () => {
@@ -199,7 +202,7 @@ describe('watch', () => {
     const m = commit(new Date().toISOString(), 1);
     expect([
       contexts.length,
-      contexts[0]!.readInstances().map(i => i.name),
+      (await contexts[0]!.readInstances()).map(i => i.name),
       await contexts[0]!.deliver({ instance: 'c', events: [m] }),
       readInbox(other.data).pending,
     ]).toEqual([1, ['a', 'b'], { why: 'plugin mine does not serve c' }, []]);
@@ -217,7 +220,8 @@ describe('watch', () => {
     const served = {
       name: 'a',
       repo: 'o/r',
-      plugin: 'github',
+      watches: {},
+      graph,
       every: 5,
       data,
       readEvents: async (at: string) => (since.push(at), [{ ...old, trusted: false }]),

@@ -1,7 +1,6 @@
 import { Schema } from 'effect';
 import { Move } from '../event.ts';
-import { makePlugin } from '../plugin.ts';
-import { moveKinds } from '../workflow.ts';
+import { makePlugin, type Trigger } from '../plugin.ts';
 
 const Names = Schema.mutable(Schema.Array(Schema.String));
 
@@ -13,6 +12,8 @@ export const IssueTrigger = Schema.NullOr(
     branches: Schema.optionalKey(Names),
   })
 );
+
+export const moveTrigger: Trigger<Move> = { settingsSchema: Move, move: (_, move) => move };
 
 const Issues = IssueTrigger.check(
   Schema.makeFilter(t => t?.project === undefined || t.column !== undefined || 'project needs column')
@@ -45,6 +46,5 @@ export const defaults = () =>
         settingsSchema: Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) })),
       },
       conflict: { settingsSchema: Schema.Null },
-      ...Object.fromEntries(moveKinds.map(kind => [kind, { settingsSchema: Move }])),
     },
   });

@@ -79,8 +79,8 @@ export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A>
 
 const watchTrackerEdits: WatchMember = async context => {
   const watchers = new Map<string, FSWatcher>();
-  const update = () => {
-    const live = new Map(context.readInstances().flatMap(i => (i.dir ? [[i.name, i.dir] as const] : [])));
+  const update = async () => {
+    const live = new Map((await context.readInstances()).flatMap(i => (i.dir ? [[i.name, i.dir] as const] : [])));
     for (const [name, watcher] of watchers)
       if (!live.has(name)) {
         watcher.close();
@@ -96,8 +96,8 @@ const watchTrackerEdits: WatchMember = async context => {
           })
         );
   };
-  update();
-  const timer = setInterval(update, 1000);
+  await update();
+  const timer = setInterval(() => void update(), 1000);
   return async () => {
     clearInterval(timer);
     for (const watcher of watchers.values()) watcher.close();

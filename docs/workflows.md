@@ -68,7 +68,7 @@ A workflow's `on` map can say what a trusted event does to its live runs:
 on: { issues: { label: agent:ready }, comment: answer, changes_requested: answer }
 ```
 
-Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome: a marked comment answers; at a human wait, approval or merge passes and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome src/workflow.ts#moveKinds -->
+Keys are `comment`, `approved`, `changes_requested` and `merged`. Values are `answer`, `back`, `pass`, `stop` and `none`. Absent keys keep the usual outcome: a marked comment answers; at a human wait, approval or merge passes and requested changes go back. `pass` and `back` apply only at a human wait; elsewhere the usual outcome stays. Commands, closing, the trigger label and limit labels work the same with any map. Bot and engine comments never reach a run. <!-- code: src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome src/plugins/defaults.ts#moveTrigger -->
 
 With `comment: answer`, any trusted comment on the issue or its pull request wakes the run, without `/agent`. The prompt says the comment may be meant for someone else; the agent then proposes nothing. With a router, the comment starts the router instead. An answered review carries its body and line comments. Per issue, per person or by a classifier, [event hooks](plugins.md#event-hooks) decide in code. <!-- code: src/verbs.ts#unmarkedNote src/run/events.ts#pickEventOutcome src/run/sync.ts#syncIssue src/run/aside.ts#runAside -->
 
@@ -120,7 +120,7 @@ Runs wait at human steps, on `ask` or after exhausting `tries` or `rounds`. Ques
 
 The engine reads labels before setup and every try. End checks, asides, follows and catch-ups use the recorded `minutes`, which limit each command. <!-- code: src/run/steps.ts#runSteps src/folder.ts#makeRunGraph -->
 
-Session, check and [event hook](plugins.md#event-hooks) costs count toward `usd-per-run`. Reaching it or timing out makes the run wait with instructions. <!-- code: src/run/events.ts#readRunSpend src/trace.ts#getRunSpend src/run/steps.ts#runSteps --> <!-- code: src/plugins/limits.ts#formatRaise src/context.ts#proposeQuestion -->
+Session, check and [event hook](plugins.md#event-hooks) costs count toward `usd-per-run`. Reaching it or timing out makes the run wait with instructions. <!-- code: src/run/events.ts#readRunSpend src/run/steps.ts#runSteps --> <!-- code: src/plugins/limits.ts#formatRaise src/context.ts#proposeQuestion -->
 
 A trusted label change that lifts the limit, or `/agent`, resumes the run with spend, sessions and feedback retained. Limits are checked before sessions; timeouts require higher `minutes`. Retros and conflict follows stop instead. Add a label to change a limit; repository label renames produce no issue events. <!-- code: src/run/events.ts#readHookMoves src/workflow.ts#transition -->
 

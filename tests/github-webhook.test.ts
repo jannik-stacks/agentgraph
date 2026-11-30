@@ -16,6 +16,7 @@ const makeInstance = (name: string, repo: string): WatchInstance => ({
   name,
   repo,
   every: 5,
+  on: {},
   files: { dir: '', read: async () => undefined, write: async path => void writes.push(path) },
   readEvents: async () => [],
 });
@@ -32,7 +33,7 @@ const startWebhook = async ({ timeoutMs, failLogin = false }: { timeoutMs?: numb
   const webhook = await startGithubWebhook(
     { port: 0, secret: Redacted.make(secret), ...(timeoutMs && { timeoutMs }) },
     {
-      readInstances: () => [makeInstance('a', 'acme/app'), makeInstance('b', 'acme/other')],
+      readInstances: async () => [makeInstance('a', 'acme/app'), makeInstance('b', 'acme/other')],
       log: line => void logs.push(line),
     },
     {
@@ -224,7 +225,7 @@ describe('github watch', () => {
   const watchContext = (env: Record<string, string>) => ({
     ...makeTestContext(),
     env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
-    readInstances: () => [],
+    readInstances: async () => [],
     deliver: async () => ({ added: 0, dropped: 0 }),
   });
   const env = { AGENTGRAPH_APP_ID: '1', AGENTGRAPH_APP_KEY: 'key', AGENTGRAPH_APP_WEBHOOK_SECRET: secret };

@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -11,6 +12,8 @@ import {
   type makePlugin,
   type PluginContext,
   type ToolContext,
+  type WatchMember,
+  type WatchInstance,
 } from './plugin.ts';
 import { makePriceUsd, readPricesPath } from './prices.ts';
 import { parseJson, readFileUnder, writeFileUnder } from './read.ts';
@@ -68,8 +71,8 @@ const Body = Schema.Struct({
 
 const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
   const engine = [
-    ...(['studio', 'tracker', 'runner', 'auth', 'syntax', 'watch'] as const).filter(member => plugin[member]),
-    ...Object.entries(plugin.triggers ?? {}).flatMap(([key, t]) => (t.match || t.columns ? [`trigger ${key}`] : [])),
+    ...(['studio', 'tracker', 'runner', 'auth', 'syntax'] as const).filter(member => plugin[member]),
+    ...Object.keys(plugin.triggers ?? {}).map(key => `trigger ${key}`),
   ];
   if (engine.length)
     throw new Error(
@@ -79,12 +82,6 @@ const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
     name: plugin.name,
     env: plugin.env ?? [],
     ...(plugin.settingsSchema && { settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`) }),
-    triggers: Object.fromEntries(
-      Object.entries(plugin.triggers ?? {}).map(([key, t]) => [
-        key,
-        toDocument(t.settingsSchema, `plugin ${plugin.name} trigger ${key}`),
-      ])
-    ),
     tools: Object.fromEntries(
       await Promise.all(
         Object.entries((plugin.tools ?? {}) as Record<string, Tool>).map(async ([name, t]) => [
@@ -94,6 +91,7 @@ const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
       )
     ),
     hooks: hookKinds.filter(kind => plugin.on?.[kind]),
+    ...(plugin.watch && { watch: true }),
     ...(plugin.key && { key: toDocument(plugin.key, `plugin ${plugin.name} key`) }),
     ...(plugin.claims && {
       claims: plugin.claims.map(({ at, key, schema }) => ({
@@ -114,30 +112,18 @@ const args = process.env.AGENTGRAPH_PLUGIN_ARGS;
 const exported = (await import(module.includes(':') ? module : pathToFileURL(module).href)).default as
   | Definition
   | ((args: unknown) => Definition);
-const definition =
-  typeof exported === 'function'
-    ? exported(args && parseJson(Schema.Unknown, args, 'AGENTGRAPH_PLUGIN_ARGS'))
-    : exported;
+const definition = typeof exported === 'function' ? exported(args && JSON.parse(args)) : exported;
 const manifest = await describePlugin(definition);
 if (mode === '--manifest') {
   process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`);
   process.exit(0);
 }
 
-const settings = parseJson(
-  Schema.Unknown,
-  process.env.AGENTGRAPH_PLUGIN_SETTINGS ?? '{}',
-  'AGENTGRAPH_PLUGIN_SETTINGS'
-);
+const settings: unknown = JSON.parse(process.env.AGENTGRAPH_PLUGIN_SETTINGS ?? '{}');
 const secret = process.env.AGENTGRAPH_PLUGIN_SECRET;
 const priceUsd = makePriceUsd(Effect.runSync(Effect.orDie(readPricesPath)));
-for (const name of [
-  'AGENTGRAPH_PLUGIN_SETTINGS',
-  'AGENTGRAPH_PLUGIN_ARGS',
-  'AGENTGRAPH_PLUGIN_SECRET',
-  'AGENTGRAPH_PRICES',
-])
-  delete process.env[name];
+for (const name of ['PLUGIN_SETTINGS', 'PLUGIN_ARGS', 'PLUGIN_SECRET', 'PRICES'])
+  delete process.env[`AGENTGRAPH_${name}`];
 const dir = process.cwd();
 const env = Effect.runSync(Effect.orDie(readPluginEnv(manifest.env)));
 const files = {
@@ -153,8 +139,10 @@ const base: PluginContext<unknown> = {
   files,
   log: message => console.error(`${manifest.name}: ${message}`),
 };
-type Context = ToolContext<unknown, unknown> & HookContext<unknown, unknown>;
+type Context = ToolContext<unknown, unknown> & HookContext<unknown, unknown> & Parameters<WatchMember<unknown>>[0];
 type Route = (input: unknown, context: Context, call: string) => unknown;
+const watchUntilClosed: Route = (_, context) =>
+  definition.watch!(context).then(stop => once(context.signal, 'abort').then(stop));
 const routes = new Map<string, Route>([
   ...Object.entries((definition.tools ?? {}) as Record<string, Tool>).map(([name, t]): [string, Route] => [
     `/tools/${name}`,
@@ -168,6 +156,7 @@ const routes = new Map<string, Route>([
     const run = definition.on?.[kind] as Route | undefined;
     return run ? [[`/hooks/${kind}`, run]] : [];
   }),
+  ...(definition.watch ? [['/watch', watchUntilClosed] as const] : []),
 ]);
 
 const server = createServer(async (request, response) => {
@@ -177,13 +166,9 @@ const server = createServer(async (request, response) => {
     return void response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(manifest));
   const text = request.method === 'POST' ? await readRequestBody(request, 16 * 1024 * 1024) : undefined;
   if (text === undefined) return void response.writeHead(400).end();
-  const body = (() => {
-    try {
-      return parseJson(Body, text, path);
-    } catch {
-      return undefined;
-    }
-  })();
+  const body = await Promise.resolve(text)
+    .then(t => parseJson(Body, t, path))
+    .catch(() => undefined);
   if (!body) return void response.writeHead(400).end();
   if (path === '/answers') {
     const waiting = pending.get(`${body.call}/${body.ask}`);
@@ -228,6 +213,13 @@ const server = createServer(async (request, response) => {
     claim: (at, name, key, step) => ask({ op: 'readClaim', at, name, key, ...(step !== undefined && { step }) }),
     tracker: { searchIssues: (query, options) => ask({ op: 'searchIssues', query, ...(options && { options }) }) },
     write: (issue, proposal) => ask({ op: 'write', issue, proposal }),
+    readInstances: async () =>
+      ((await ask({ op: 'readInstances' })) as WatchInstance[]).map(i => ({
+        ...i,
+        files,
+        readEvents: () => Promise.reject(new Error('readEvents is open to the tracker only')),
+      })),
+    deliver: delivery => ask({ op: 'deliver', ...delivery }),
     readFile: ref =>
       ask({ op: 'readFile', ref }).then((file: { type: 'image/png' | 'image/jpeg'; bytes: string }) => ({
         type: file.type,
