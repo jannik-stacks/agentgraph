@@ -7,26 +7,25 @@ Plugins supply tools, hooks, a comment syntax, triggers, trackers, runners, auth
 import { makePlugin, tool } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 
-export const issues = () =>
-  makePlugin({
-    name: 'issues',
-    tools: {
-      issues: tool({
-        description: 'Search issues in this repository by keywords',
-        inputSchema: Schema.Struct({ query: Schema.String }),
-        execute: async ({ query }, ctx) =>
-          (await ctx.tracker.searchIssues(query, { limit: 10 })).map(({ number, title, url, body }) => ({
-            number,
-            title,
-            url,
-            body: body.slice(0, 500),
-          })),
-      }),
-    },
-  });
+export default makePlugin({
+  name: 'issues',
+  tools: {
+    issues: tool({
+      description: 'Search issues in this repository by keywords',
+      inputSchema: Schema.Struct({ query: Schema.String }),
+      execute: async ({ query }, ctx) =>
+        (await ctx.tracker.searchIssues(query, { limit: 10 })).map(({ number, title, url, body }) => ({
+          number,
+          title,
+          url,
+          body: body.slice(0, 500),
+        })),
+    }),
+  },
+});
 ```
 
-Add `issues()` to `plugins` in `agentgraph.config.ts`. To keep your own config apart, write a file that spreads the clone's config and set `AGENTGRAPH_CONFIG` to it, like the [examples config](../examples/plugins/agentgraph.config.ts). The engine, `agi check` and the studio all read plugins from that one config. Without `AGENTGRAPH_CONFIG`, they use the clone's config, which lists every shipped plugin. An empty list means no plugins.
+Tools run in a [plugin service](#plugin-service). Print the manifest with `node src/plugin-service.ts issues.ts --manifest > issues.json` and add `makeRemotePlugin({ manifest, spawn: new URL('./issues.ts', import.meta.url) })` to `plugins` in `agentgraph.config.ts`. To keep your own config apart, write a file that spreads the clone's config and set `AGENTGRAPH_CONFIG` to it, like the [examples config](../examples/plugins/agentgraph.config.ts). The engine, `agi check` and the studio all read plugins from that one config. Without `AGENTGRAPH_CONFIG`, they use the clone's config, which lists every shipped plugin. An empty list means no plugins.
 <!-- code: src/harnesses.ts#readConfigFile src/services.ts#readConfiguredPlugins examples/plugins/agentgraph.config.ts -->
 
 Select it in `agents/triager.md`:
@@ -78,9 +77,21 @@ The context supplies settings, tracker search, `meta.read()`, which returns the 
 
 Hooks run one at a time, in the order of the `plugins` list. Each hook has 30 seconds. A throw, a timeout or an invalid result is logged and the run goes on, except for `on.session`.
 
-`on.session` gets the run (`id`, `workflow`, `step`, `status`, `tries`, `rounds`, `waiting`), the `issue` with its `labels` and `events` when the tracker answered, the run's `spend`, `limits.minutes` as `minutes`, and `stop: 'timeout'` after a timeout. It may return `{ meta, minutes, costNote, call }`. `minutes` is the timeout for the run's next sessions and commands; the lowest value wins. `costNote` follows the cost in the status header. `call: { verb: 'wait', input: { why } }` makes the run wait with `waiting: { on: <plugin>, why }`; the last plugin that calls wins. When trusted events reach a run that waits on a plugin, the session hooks run again; when none calls `wait`, the run goes on. A throw or a timeout makes the run wait on that plugin. People cannot call `wait`. <!-- code: src/plugin.ts#SessionHook src/run/events.ts#runSessionHooks src/run/events.ts#readHookMoves src/verbs.ts#verbTable -->
+`on.session` gets the run (`id`, `workflow`, `step`, `status`, `tries`, `rounds`, `waiting`), the `issue` with its `labels` and `events` when the tracker answered, the run's `spend`, `limits.minutes` as `minutes`, and `stop: 'timeout'` after a timeout. It may return `{ meta, minutes, costNote, call }`. `minutes` is the timeout for the run's next sessions and commands; the lowest value wins. `costNote` follows the cost in the status header. `call: { verb: 'wait', input: { why } }` makes the run wait with `waiting: { on: <plugin>, why }`; the last plugin that calls wins. When trusted events reach a run that waits on a plugin, the session hooks run again; when none calls `wait`, the run goes on. A throw or a timeout makes the run wait on that plugin. People cannot call `wait`. `call.verb` may also be `stop` or `cancel`.
 
-The shipped `limits` plugin holds `usd-per-run`, `max` and the [limit labels](workflows.md#limits-on-an-issue). It keeps the values in force, who set them, and the timeout in `meta.limits`.
+A session hook may return `watch: { measures, pass }` instead of a call. `measures` fold trace lines into a stored total (`sum`, `count`, `max`, `min` or `last` of the first path in `of` that has a value, on lines that match `where`). `pass` is a result type the total must meet. While a session runs, the engine folds each new line in its own process and calls the session hooks again only when the total starts or stops meeting `pass`. A call returned then ends the session. The `limits` plugin watches `usd` with `maximum` set to its limit, and uses the same `pass` between attempts. <!-- code: src/result.ts#Watch src/result.ts#makeNextValue src/run/totals.ts#readTotal src/run/live.ts#startSessionWatch -->
+
+<!-- code: src/plugin.ts#SessionHook src/run/events.ts#runSessionHooks src/run/events.ts#readHookMoves src/verbs.ts#verbTable -->
+
+The shipped `limits` plugin holds `usd-per-run`, `minutes` and the [limit labels](workflows.md#limits-on-an-issue). Its ceiling is the `max` factory argument. It keeps the values in force, who set them, and the timeout in `meta.limits`.
+
+## Keys and item data
+
+A plugin with a `key` schema owns `plugins.<name>` in settings, a workflow and a step. `claims: [{ at, key, schema }]` adds a bare key where the engine reads: `settings`, `workflow`, `step`, `agent` or `check`. Both come from the plugin's manifest as JSON Schema, and the engine checks every key from that alone when the graph loads. A key no listed plugin claims, a claim on an engine key and two plugins on the same key are graph problems. A filter or a decoding default that JSON Schema cannot hold stops the manifest from printing, with the plugin and key named; restate it in plain fields. Hooks and tools get `key`, the nearest of step, workflow and settings; `claim(at, name, key, step?)` reads any key the plugin claims.
+
+`data: { schema, reads }` gives the plugin one entry on each tracker item. `data.read()` returns its own entry, `data.read(owner)` another plugin's entry when `reads` lists it, and `data.write(value)` replaces its own. The folder tracker keeps entries in `data.json` beside the issue and the GitHub tracker in a hidden section at the end of the body; each shows its labels as its own entry.
+
+<!-- code: src/keys.ts#compileKeys src/keys.ts#readKey src/run/item.ts#makeItemData src/plugins/folder.ts#readItemData src/plugins/github.ts#readBodyData src/plugin-service.ts#findLoss -->
 
 The shipped `eyes` plugin puts 👀 on each comment, label or column event a run takes and keeps the latest ones in `meta.eyes.reactions`. Leave `eyes()` out of the list to turn it off. The shipped `board` plugin moves issues on a project board:
 
@@ -197,6 +208,22 @@ See [dashboard widgets](../examples/dashboard/README.md). [Results](checks.md#th
 
 [Bench](../examples/plugins/bench/README.md) is an example plugin in the examples config.
 <!-- code: studio/plugins.ts#makeResultsPlugin studio/src/results/data.ts#ResultsData studio/src/results/ResultsPage.tsx#ResultsPage examples/plugins/bench/bench.ts#bench -->
+
+## Plugin service
+
+Tools and hooks run in a plugin service, a separate process. The engine never imports them. `agentgraph.config.ts` lists the service with `makeRemotePlugin({ manifest, spawn, args })` or `makeRemotePlugin({ manifest, url, secret })`. The manifest is data: name, env names, settings and trigger schemas as JSON Schema, tool schemas and hook kinds. `node src/plugin-service.ts <module> --manifest` prints it. A module's default export is the plugin or a factory; `args` go to the factory. Trackers, runners, auth, syntax, pages, watch and triggers with `match` or `columns` load in the engine. A module that mixes both kinds fails.
+
+The engine starts the service with only the plugin's declared env, and its folder as the working directory. The service reads its own setup from env:
+
+| Variable | Meaning |
+|---|---|
+| `AGENTGRAPH_PLUGIN_SETTINGS` | The plugin's settings as JSON |
+| `AGENTGRAPH_PLUGIN_ARGS` | The factory arguments from the entry as JSON |
+| `AGENTGRAPH_PLUGIN_SECRET` | Bearer token every request must carry |
+| `AGENTGRAPH_PLUGIN_PORT` | Listen on this port on all interfaces; unset, it listens on a free local port and exits when stdin closes |
+
+A call streams JSON lines back. Tracker search, file reads and writes go back to the engine as asks. The engine allows writes only to the issues named in that call. `examples/deploy/plugin/compose.yaml` runs a service in its own container.
+<!-- code: src/remote-plugin.ts#PluginManifest src/plugin.ts#makeRemotePlugin src/remote-plugin.ts#makeService src/plugin-service.ts -->
 
 ## Engine access
 

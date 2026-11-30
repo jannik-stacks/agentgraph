@@ -6,10 +6,9 @@ import { readLocalHttp } from './doubles/http.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { loadShippedGraph } from './fixtures.ts';
 import { rmSync } from 'node:fs';
-import { Effect, Schema } from 'effect';
-import { makePlugin, tool as pluginTool } from '../src/plugin.ts';
+import { Effect } from 'effect';
 
-import { makeTestContext, tmp, write } from './kit.ts';
+import { makeTestContext, serveManifest, tmp, write } from './kit.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { startTools } from '../src/tools.ts';
 
@@ -28,16 +27,11 @@ const startRegistered = async (
   const available: typeof definitions = { private: first, ...definitions };
   const dir = tmp('endpoint');
   directories.push(dir);
-  const fixture = makePlugin({
-    name: 'fixture',
+  const fixture = serveManifest('fixture', {
     tools: Object.fromEntries(
       Object.keys(available).map(name => [
         name,
-        pluginTool({
-          description: 'Registered tool',
-          inputSchema: Schema.Struct({ query: Schema.String }),
-          execute: async () => 'registered',
-        }),
+        { description: 'Registered tool', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } },
       ])
     ),
   });

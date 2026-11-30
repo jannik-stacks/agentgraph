@@ -1,6 +1,6 @@
 import { comments } from '../src/plugins/comments.ts';
 import { defaults } from '../src/plugins/defaults.ts';
-import { eyes } from '../src/plugins/eyes.ts';
+import { eyes } from '../src/plugins/index.ts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,9 +11,9 @@ import { readHookMoves, readEventOutcome, readIssueWithPull, readRunSpend } from
 import { unmarkedNote } from '../src/verbs.ts';
 import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
-import { mention } from './fixtures/triggers/mention.ts';
+import { mention as mentionPlugin } from './fixtures/triggers/mention.ts';
 import { reply, start } from './fixtures.ts';
-import { git, issuePath, makeTestHookContext, tmp, writeIssueAt } from './kit.ts';
+import { git, issuePath, makeTestHookContext, serveModule, tmp, writeIssueAt } from './kit.ts';
 import { world, services, say, comment, makeTestEvent, readTrace } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
@@ -137,18 +137,17 @@ export default makePlugin<typeof settings.Type>({
   },
 });
 `;
+const mention = () => serveModule(new URL('./fixtures/triggers/mention.ts', import.meta.url));
 const importPlugins = (dir: string, files: Record<string, string>) =>
-  Promise.all(
-    Object.entries(files).map(([name, text]) => {
-      writeFileSync(join(dir, `${name}.ts`), text);
-      return import(pathToFileURL(join(dir, `${name}.ts`)).href).then(m => m.default);
-    })
-  );
+  Object.entries(files).map(([name, text]) => {
+    writeFileSync(join(dir, `${name}.ts`), text);
+    return serveModule(pathToFileURL(join(dir, `${name}.ts`)));
+  });
 
 const hooked = async (files: Record<string, string>) => {
   const dir = tmp('hook-plugins');
   const log = join(dir, 'log');
-  const loaded = await importPlugins(
+  const loaded = importPlugins(
     dir,
     Object.fromEntries(Object.entries(files).map(([name, body]) => [name, source(name, body)]))
   );
@@ -421,7 +420,7 @@ export default makePlugin<typeof settings.Type>({
     const dir = tmp('delivery-plugins');
     const log = join(dir, 'log');
     const registry = await readPlugins(
-      [...shipped, ...(await importPlugins(dir, files))],
+      [...shipped, ...importPlugins(dir, files)],
       Object.fromEntries(Object.keys(files).map(name => [name, { log }]))
     );
     const graph = { ...all, dir, registry };
@@ -501,6 +500,6 @@ describe('the mention plugin', () => {
     ['> @kit-bot rename it', {}, 'none'],
     ['merged', { kind: 'merged' }, undefined],
   ])('hears %s as %s', (body, more, move) => {
-    expect(mention().on!.event!(makeHookInput(body, more), context)).toBe(move);
+    expect(mentionPlugin().on!.event!(makeHookInput(body, more), context)).toBe(move);
   });
 });

@@ -1561,6 +1561,48 @@ describe('githubTracker', () => {
     expect(f.calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
   });
 
+  it('keeps item data in a hidden section at the end of the body and shows the labels as the github entry', async () => {
+    let body = 'Human text.';
+    const f = fake({
+      'GET /repos/o/r/issues/7': () => ({ body: { ...issue(7, { body }), labels: [{ name: 'agent:usd-per-run:3' }] } }),
+      'GET /repos/o/r/issues/7/comments': [],
+      'GET /repos/o/r/issues/7/events': [],
+      'PATCH /repos/o/r/issues/7': (next: Body) => {
+        body = next.body ?? '';
+        return { body: {} };
+      },
+    });
+    await run(
+      f,
+      Effect.flatMap(Tracker, t => t.writeData!(7, 'bench', { case: 'c1', note: 'a -- b' }))
+    );
+    await run(
+      f,
+      Effect.flatMap(Tracker, t => t.writeStatusHeader!(7, '※ done'))
+    );
+    await run(
+      f,
+      Effect.flatMap(Tracker, t => t.writeData!(7, 'budget', { usd: 1 }))
+    );
+    const data = await run(
+      f,
+      Effect.flatMap(Tracker, t => t.readData!(7))
+    );
+    const shown = await run(
+      f,
+      Effect.flatMap(Tracker, t => t.issue(7))
+    );
+    expect(data).toEqual({
+      bench: { case: 'c1', note: 'a -- b' },
+      budget: { usd: 1 },
+      github: { labels: ['agent:usd-per-run:3'] },
+    });
+    expect(body).toMatch(
+      /^<!-- agentgraph status -->\n※ done\n<!-- end agentgraph status -->\n\nHuman text\.\n\n<!-- agentgraph data \{.*\} -->$/
+    );
+    expect([body.includes('a -- b'), shown.body]).toEqual([false, 'Human text.']);
+  });
+
   describe('stacks', () => {
     const chained = {
       'POST /repos/o/r/pulls': { number: 12, html_url: 'https://github.com/o/r/pull/12' },

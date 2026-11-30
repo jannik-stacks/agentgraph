@@ -8,23 +8,24 @@ import { findCheckFields, type ResultSheet } from '../src/results.ts';
 import { readChecksSync, readRunSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { getSha } from '../src/hash.ts';
 import { readDirOrEmpty, readRecordSync } from '../src/read.ts';
-import { Effect, Schema } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import { readStoredRuns } from '../src/engine.ts';
 import { readRealPath, writeImportedRun } from '../src/instance.ts';
 import { makeVersionLabels, parseLabels, writeRunLabels } from '../src/labels.ts';
 import type * as MainModule from '../src/main.ts';
-import { getRunOrigin, type JsonValue, PluginMetadata } from '../src/meta.ts';
+import { PluginMetadata } from '../src/meta.ts';
 import { type CheckEntry, type InstanceHost, type InstanceHosts, type RunRecord } from '../src/types.ts';
 
-export type BenchInput = {
-  case: string;
-  arm: string;
-  repeat: number;
-  point?: string;
-  graph?: string;
-  labels?: Record<string, string>;
-  attempt?: number;
-};
+export const BenchRun = Schema.Struct({
+  case: Schema.String,
+  arm: Schema.String,
+  repeat: Schema.Int,
+  point: Schema.optionalKey(Schema.String),
+  graph: Schema.optionalKey(Schema.String),
+  labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  attempt: Schema.optionalKey(Schema.Int),
+});
+export type BenchInput = typeof BenchRun.Type;
 
 type BenchStoreSettings = {
   readonly name: string;
@@ -42,7 +43,7 @@ export type EngineHost = {
   readonly readRuns: (config: string) => ReturnType<InstanceHost['readRuns']>;
   readonly submit: (
     config: string,
-    origin: { job: string; version: string; input: JsonValue; labels?: Record<string, string> },
+    origin: { job: string; version: string; input: BenchInput; labels?: Record<string, string> },
     submission: Submission
   ) => Promise<RunRecord[]>;
 };
@@ -67,11 +68,14 @@ export const makeEngineHost = (configs: readonly BenchStoreSettings[], submittin
       if (!submitting) throw new Error('bench cannot submit runs from here');
       const { data } = pick(name);
       const labels = parseLabels(given);
-      const origin = { plugin: 'bench', ...from };
-      const meta = Schema.decodeUnknownSync(PluginMetadata)({ engine: { origin } });
+      const origin = { plugin: 'bench', ...from, input: null };
+      const meta = Schema.decodeUnknownSync(PluginMetadata)({
+        engine: { origin },
+        bench: Schema.encodeSync(BenchRun)(from.input),
+      });
       if ('import' in submission) {
         const { checkout, tracker, change, ...more } = submission.import;
-        const id = await writeImportedRun({ checkout, tracker, data }, change, { ...more, ...origin });
+        const id = await writeImportedRun({ checkout, tracker, data }, change, { ...more, ...origin, meta });
         await Effect.runPromise(writeRunLabels(data, id, labels));
         return [readRunSync(data, id)!];
       }
@@ -91,8 +95,8 @@ export const findAttemptDir = (set: string, attempt: number) => join(set, 'attem
 
 export const findSlotLock = (set: string, input: BenchInput) => join(set, 'locks', getBenchSlot(input));
 
-const readBenchInput = (run: Pick<RunRecord, 'meta'>) =>
-  (getRunOrigin(run.meta)?.input ?? undefined) as Partial<BenchInput> | undefined;
+export const readBenchInput = (run: Pick<RunRecord, 'meta'>): Partial<BenchInput> | undefined =>
+  Option.getOrUndefined(Schema.decodeUnknownOption(BenchRun)(run.meta?.bench));
 
 const readAttemptNumbers = (root: string) =>
   readDirOrEmpty(root)

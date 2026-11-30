@@ -71,3 +71,15 @@ export const getListPriceUsd = (prices: Prices, models: string[], tokens: TokenC
     tokens.output * p.output_cost_per_token!
   );
 };
+
+export const makePriceUsd = (path: string) => {
+  let prices: Prices | undefined;
+  return (model: string, tokens: Partial<TokenCounts>) =>
+    getListPriceUsd((prices ??= readPrices(path)), [model], {
+      input: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      output: 0,
+      ...tokens,
+    });
+};

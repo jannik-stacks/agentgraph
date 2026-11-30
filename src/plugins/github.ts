@@ -1,7 +1,20 @@
 import { execFile } from 'node:child_process';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { promisify } from 'node:util';
-import { Cache, Clock, Config, Effect, Exit, Layer, Option, Redacted, Schedule, Stream, Semaphore } from 'effect';
+import {
+  Cache,
+  Clock,
+  Config,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Redacted,
+  Schedule,
+  Schema,
+  Stream,
+  Semaphore,
+} from 'effect';
 import {
   parseIssueLinks,
   isBotLogin,
@@ -30,6 +43,8 @@ import {
 } from '../event.ts';
 import { makePlugin } from '../plugin.ts';
 import { pollEvery } from './poll.ts';
+import { parseJson } from '../read.ts';
+import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import type { SandboxError } from '../sandbox.ts';
@@ -1241,6 +1256,20 @@ export const githubTracker = (
             }
           )
         ),
+      readData: number =>
+        Effect.map(
+          gh<{ body?: string | null; labels: ({ name?: string } | string)[] }>('GET', `${repo}/issues/${number}`),
+          issue => ({
+            ...readBodyData(issue.body ?? ''),
+            github: { labels: issue.labels.map(l => (typeof l === 'string' ? l : (l.name ?? ''))) },
+          })
+        ),
+      writeData: (number, owner, value) =>
+        Effect.gen(function* () {
+          const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
+          const next = makeBodyWithData(body ?? '', { ...readBodyData(body ?? ''), [owner]: value });
+          yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
+        }),
       findPost,
       slug: me,
       ...(studio && { studio }),
@@ -1269,9 +1298,20 @@ export const readInstallationReach = (app: { repo: string; id: string; key: Reda
 
 const setups = new Map<string, TrackerSetup>();
 
+const dataSection = /\n*<!-- agentgraph data (\{.*\}) -->\s*$/;
+
+const readBodyData = (body: string): Record<string, JsonValue> => {
+  const text = dataSection.exec(body)?.[1];
+  return text ? parseJson(Schema.Record(Schema.String, JsonValue), text, 'the data section of the issue body') : {};
+};
+
+const makeBodyWithData = (body: string, data: Record<string, JsonValue>) =>
+  `${body.replace(dataSection, '')}\n\n<!-- agentgraph data ${JSON.stringify(data).replaceAll('--', '\\u002d\\u002d')} -->`;
+
 export const github = ({ listen }: { listen?: { port: number; host?: string } } = {}) =>
   makePlugin({
     name: 'github',
+    data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     watch: async context => {
       const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
       const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };

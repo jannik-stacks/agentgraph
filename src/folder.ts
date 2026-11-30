@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { PositiveInt, issueStatuses } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { readPlugins } from './plugin.ts';
+import { compileKeys, type EngineKeys, type GraphKeys, splitKeys, splitWorkflowKeys } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { formatRetiredAdvice, retiredWords } from './retired.ts';
 import { defaultPass, defaultReturns, whyPassUndecided } from './result.ts';
@@ -14,6 +15,7 @@ import {
   CommandSettings,
   compileWorkflow,
   splitFrontmatter,
+  StepFile,
   WorkflowFrontmatter,
   type Doc,
   type Problem,
@@ -35,6 +37,7 @@ export type Graph = Omit<typeof GraphSettings.Type, 'plugins'> & {
   dir: string;
   repo: string;
   registry: Awaited<ReturnType<typeof readPlugins>>;
+  keys: GraphKeys;
   sha: string;
   trust?: string[];
   agents: Record<string, Doc<Agent> & { readonly?: true; package?: string }>;
@@ -67,14 +70,26 @@ export const GraphSettings = Schema.Struct({
   limits: Limits.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 
-export const parseGraphSettings = (text: string | undefined, say: (message: string) => void) => {
+const engineKeys = {
+  settings: Object.keys(GraphSettings.fields),
+  workflow: Object.keys(WorkflowFrontmatter.fields),
+  step: Object.keys(StepFile.fields),
+  agent: Object.keys(Agent.fields),
+  check: Object.keys(Check.fields),
+} satisfies EngineKeys;
+
+export const parseGraphSettings = (text: string | undefined, say: (message: string) => void, keys?: GraphKeys) => {
   let data: unknown = {};
   try {
     data = (text && parse(text)) ?? {};
   } catch (e) {
     say(`yaml: ${(e as Error).message}`);
   }
-  return decode(GraphSettings, data, say);
+  return decode(
+    GraphSettings,
+    splitKeys(keys, { at: 'settings', name: '', path: 'settings.yaml' }, data, engineKeys),
+    say
+  );
 };
 
 const SkillFile = Schema.Struct({
@@ -150,7 +165,7 @@ const getDocName = (path: string) => (path.endsWith('/SKILL.md') ? basename(path
 const readDocs = <T>(
   files: File[],
   problems: Problem[],
-  read: (data: unknown, say: (m: string) => void, name: string) => T | undefined
+  read: (data: unknown, say: (m: string) => void, name: string, path: string) => T | undefined
 ) => {
   const out: Record<string, Doc<T>> = {};
   for (const file of files) {
@@ -162,16 +177,21 @@ const readDocs = <T>(
     } catch (e) {
       say(`frontmatter: ${(e as Error).message}`);
     }
-    const value = parsed && read(parsed.data, say, name);
+    const value = parsed && read(parsed.data, say, name, file.path);
     if (name in out) say(`${name} is defined twice`);
     if (value !== undefined) out[name] = { ...value, name, path: file.path, body: parsed!.body };
   }
   return out;
 };
 
-export const compileWorkflows = (files: File[], problems: Problem[], names: Parameters<typeof compileWorkflow>[2]) =>
+export const compileWorkflows = (
+  files: File[],
+  problems: Problem[],
+  names: Parameters<typeof compileWorkflow>[2],
+  keys?: GraphKeys
+) =>
   readDocs(files, problems, (data, say, name) => {
-    const front = decode(WorkflowFrontmatter, data, say);
+    const front = decode(WorkflowFrontmatter, splitWorkflowKeys(keys, name, data, engineKeys), say);
     return front && compileWorkflow(front, name, names, say);
   });
 
@@ -204,9 +224,10 @@ const compile = (
 ) => {
   const problems: Problem[] = [];
   const sayer = (path: string) => (message: string) => problems.push({ path, message });
-  const settings = parseGraphSettings(settingsText, sayer('settings.yaml'));
-  const agents = readDocs(groups.agents, problems, (data, say) => {
-    const decoded = decode(Agent, data, say);
+  const keys: GraphKeys = [];
+  const settings = parseGraphSettings(settingsText, sayer('settings.yaml'), keys);
+  const agents = readDocs(groups.agents, problems, (data, say, name, path) => {
+    const decoded = decode(Agent, splitKeys(keys, { at: 'agent', name, path }, data, engineKeys), say);
     const agent = decoded && { ...decoded, harness: forced || decoded.harness || (harnesses[0]?.name ?? '') };
     const harness = agent && harnesses.find(h => h.name === agent.harness);
     if (agent && !harness)
@@ -226,8 +247,8 @@ const compile = (
   const used = new Set(Object.values(skills).flatMap(s => s.uses ?? []));
   for (const skill of Object.values(skills))
     for (const name of skill.uses ?? []) if (!(name in skills)) sayer(skill.path)(`uses: unknown skill ${name}`);
-  const checks = readDocs(groups.checks, problems, (data, say): Check | undefined => {
-    const check = decode(Check, data, say);
+  const checks = readDocs(groups.checks, problems, (data, say, name, path): Check | undefined => {
+    const check = decode(Check, splitKeys(keys, { at: 'check', name, path }, data, engineKeys), say);
     if (!check) return;
     if (check.run === undefined && check.agent === undefined) say('name run, agent or both');
     if (check.agent !== undefined && !(check.agent in agents)) say(`agent: unknown agent ${check.agent}`);
@@ -249,7 +270,7 @@ const compile = (
     judged: Object.values(checks).flatMap(c => (c.agent === undefined ? [] : [c.name])),
     warned: Object.values(checks).flatMap(c => (c.mode === 'warn' || c.mode === 'info' ? [c.name] : [])),
   };
-  const workflows: Record<string, Workflow> = compileWorkflows(groups.workflows, problems, names);
+  const workflows: Record<string, Workflow> = compileWorkflows(groups.workflows, problems, names, keys);
   for (const w of Object.values(workflows))
     for (const step of w.steps) {
       if ('agent' in step.does && step.does.skill) used.add(step.does.skill);
@@ -280,7 +301,7 @@ const compile = (
       if (!usedAgents.has(agent.name))
         sayer(agent.path)(`no step or check names ${agent.name} as its agent; name it in a step or remove it`);
   }
-  return { settings, agents, skills, checks, workflows, problems };
+  return { settings, agents, skills, checks, workflows, keys, problems };
 };
 
 export type HarnessCheck = {
@@ -382,6 +403,7 @@ export const loadGraph = (
         problems.push({ path: agent.path, message: `harness: ${harness.name} ${message}` });
     }
     if (registry) compileTriggers(parts.workflows, registry.triggers, problems);
+    compileKeys(parts.keys, registry?.keys ?? {}, engineKeys, problems);
     if (problems.length > 0 || !settings || !registry) return yield* new GraphError({ problems });
     const { plugins: _plugins, ...rest } = settings;
     const scripts = read.scripts.map(f => `${f.path}\0${f.text}`).join('\0');

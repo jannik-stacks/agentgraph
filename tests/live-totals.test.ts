@@ -1,0 +1,185 @@
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { Effect } from 'effect';
+import { readTotal } from '../src/run/totals.ts';
+import { makeNextValue, spendMeasures } from '../src/result.ts';
+import { runSteps } from '../src/run/steps.ts';
+import { readRunSpend } from '../src/run/events.ts';
+import { fileStore } from '../src/store.ts';
+import type { Graph } from '../src/folder.ts';
+import type { SessionEvent } from '../src/types.ts';
+import { fakeDocker, makeTestHook, reply, start, withLimits } from './fixtures.ts';
+import { fresh, graph, readTrace, services, w, world } from './world.ts';
+
+const usage = (usd: number): SessionEvent => ({ type: 'usage', input: 1, output: 1, usd });
+const tool = (id: string): SessionEvent => ({ type: 'tool', id, name: 'bash', input: {}, ok: true, output: '' });
+
+describe('measures', () => {
+  it('sums, counts, keeps max, min and last, and filters by where', () => {
+    const measures = {
+      usd: { op: 'sum', of: ['sessionEvent.usd', 'usd'] },
+      tools: { op: 'count', where: { 'sessionEvent.type': 'tool' } },
+      first: { op: 'min', of: ['at'] },
+      latest: { op: 'max', of: ['at'] },
+      model: { op: 'last', of: ['sessionEvent.model'] },
+    } as const;
+    const lines = [
+      { at: '2026-11-27T10:00:09Z', sessionEvent: { type: 'usage', usd: 0.25, model: 'a' } },
+      { at: '2026-11-27T10:00:10Z', sessionEvent: { type: 'tool' } },
+      { at: '2026-11-27T10:00:02Z', usd: 1 },
+      { at: '2026-11-27T10:00:11Z', sessionEvent: { type: 'usage', usd: 0.5, model: 'b' } },
+    ];
+    expect(lines.reduce((v, line) => makeNextValue(v, line, measures), {})).toEqual({
+      usd: 1.75,
+      tools: 1,
+      first: '2026-11-27T10:00:02Z',
+      latest: '2026-11-27T10:00:11Z',
+      model: 'b',
+    });
+  });
+});
+
+describe('stored totals', () => {
+  const dir = () => {
+    const runDir = join(world().data, 'run-1');
+    mkdirSync(runDir, { recursive: true });
+    return runDir;
+  };
+  const line = (usd: number) =>
+    `${JSON.stringify({ at: '2026-11-27T10:00:00Z', step: 's', sessionEvent: usage(usd) })}\n`;
+  const read = (runDir: string) => Effect.runPromise(readTotal(runDir, spendMeasures));
+
+  it('continues from the stored offset after a crash between append and total, counting each line once', async () => {
+    const runDir = dir();
+    const trace = join(runDir, 'trace.jsonl');
+    writeFileSync(trace, line(1));
+    expect((await read(runDir)).value).toEqual({ usd: 1 });
+    appendFileSync(trace, line(2));
+    expect((await read(runDir)).value).toEqual({ usd: 3 });
+    expect((await read(runDir)).value).toEqual({ usd: 3 });
+  });
+
+  it('never rereads lines before the offset and waits for a torn line to end', async () => {
+    const runDir = dir();
+    const trace = join(runDir, 'trace.jsonl');
+    writeFileSync(trace, line(1));
+    const first = await read(runDir);
+    const path = join(runDir, 'totals', readdirSync(join(runDir, 'totals'))[0]!);
+    writeFileSync(path, JSON.stringify({ ...first, value: { usd: 40 } }));
+    const torn = line(2);
+    appendFileSync(trace, torn.slice(0, 20));
+    expect((await read(runDir)).value).toEqual({ usd: 40 });
+    appendFileSync(trace, torn.slice(20));
+    expect((await read(runDir)).value).toEqual({ usd: 42 });
+  });
+
+  it('refolds the whole trace when the trace was rewritten under the offset', async () => {
+    const runDir = dir();
+    const trace = join(runDir, 'trace.jsonl');
+    writeFileSync(trace, line(1) + line(2));
+    await read(runDir);
+    writeFileSync(trace, line(4));
+    expect((await read(runDir)).value).toEqual({ usd: 4 });
+    writeFileSync(trace, line(10) + line(20) + line(30));
+    expect((await read(runDir)).value).toEqual({ usd: 60 });
+  });
+
+  it('refolds the whole trace when the stored total is unreadable', async () => {
+    const runDir = dir();
+    const trace = join(runDir, 'trace.jsonl');
+    writeFileSync(trace, line(1) + line(2));
+    await read(runDir);
+    const path = join(runDir, 'totals', readdirSync(join(runDir, 'totals'))[0]!);
+    writeFileSync(path, '{"read":');
+    expect((await read(runDir)).value).toEqual({ usd: 3 });
+  });
+});
+
+describe('a session over its live limit', { timeout: 60_000 }, () => {
+  beforeAll(() => fakeDocker().restore);
+  const capped = withLimits(graph, { usdPerRun: 0.4 }, { usdPerRun: 5 });
+  const long = [
+    start('t1'),
+    usage(0.3),
+    tool('a'),
+    usage(0.3),
+    tool('b'),
+    usage(0.3),
+    reply({ kind: 'comment', body: 'Brief' }),
+  ];
+
+  it('parks the run mid-session and writes nothing after the crossing line', async () => {
+    const where = world();
+    const { specs, run } = services(where, [long]);
+    const waited = await run(runSteps(w, fresh(), capped));
+    expect(waited).toMatchObject({ status: 'waiting', step: 'triage', waiting: { on: 'limits' } });
+    const trace = readTrace(where.data, 'run-7');
+    const events = trace.flatMap(t => ('sessionEvent' in t ? [t.sessionEvent.type] : []));
+    expect(events).toEqual(['start', 'usage', 'tool', 'usage']);
+    expect(trace.flatMap(t => ('session' in t ? [[t.session.ended, t.session.usd]] : []))).toEqual([['budget', 0.6]]);
+    expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.6 });
+    expect(specs).toHaveLength(1);
+  });
+
+  const counting = (verb: 'stop' | 'wait' | undefined) => {
+    const calls: number[] = [];
+    const hook = {
+      name: 'cap',
+      on: {
+        session: ({ spend }: { spend: { usd: number } }) => {
+          calls.push(spend.usd);
+          return spend.usd > 0.5 && verb
+            ? { call: { verb, input: { why: `spent ${spend.usd}` } } }
+            : { watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: 0.5 } } } } };
+        },
+      },
+    };
+    const hooked: Graph = {
+      ...graph,
+      registry: {
+        ...graph.registry,
+        hooks: [makeTestHook(hook), ...graph.registry.hooks.filter(h => h.plugin !== 'limits')],
+      },
+    };
+    return { calls, hooked };
+  };
+
+  it('calls the plugin only when the condition flips, and applies the verb it returns', async () => {
+    const where = world();
+    const { calls, hooked } = counting('stop');
+    const { run } = services(where, [long]);
+    const stopped = await run(runSteps(w, fresh(), hooked));
+    expect(stopped).toMatchObject({ status: 'stopped', reason: 'spent 0.6' });
+    expect(calls).toEqual([0, 0, 0.6, 0.6]);
+  });
+
+  it('lets the session go on when the plugin answers the crossing with nothing', async () => {
+    const where = world();
+    const { calls, hooked } = counting(undefined);
+    const { run } = services(where, [long, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
+    await run(runSteps(w, fresh(), hooked));
+    const events = readTrace(where.data, 'run-7').flatMap(t => ('sessionEvent' in t ? [t.sessionEvent.type] : []));
+    expect(events.filter(e => e === 'usage')).toHaveLength(3);
+    expect(calls.slice(0, 3)).toEqual([0, 0, 0.6]);
+  });
+
+  it('keeps counting after a restart from the stored total', async () => {
+    const where = world();
+    const { run } = services(where, [long]);
+    await run(runSteps(w, fresh(), capped));
+    const totals = join(where.data, 'run-7', 'totals');
+    const name = readdirSync(totals)[0]!;
+    const saved = JSON.parse(readFileSync(join(totals, name), 'utf8'));
+    expect(saved).toMatchObject({ scope: { run: 'run-7' }, value: { usd: 0.6 } });
+    const size = () => readFileSync(join(where.data, 'run-7', 'trace.jsonl')).length;
+    expect(saved.read.trace).toBeLessThan(size());
+    appendFileSync(
+      join(where.data, 'run-7', 'trace.jsonl'),
+      `${JSON.stringify({ at: '2026-11-27T10:00:00Z', step: 'triage', sessionEvent: usage(0.1) })}\n`
+    );
+    const restarted = Effect.provide(readRunSpend('run-7'), fileStore(where.data));
+    expect(await Effect.runPromise(restarted)).toEqual({ usd: 0.7 });
+    expect(JSON.parse(readFileSync(join(totals, name), 'utf8')).read.trace).toBe(size());
+  });
+});

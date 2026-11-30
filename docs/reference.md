@@ -58,12 +58,12 @@ Committed graphs containing symlinks or submodules are refused. Each sync reload
 
 <!-- code: src/run/execute.ts#slotsRef -->
 
-`plugins.limits`, read by the shipped `limits` plugin. A repo graph may set it; host values win per key. `plugins: { limits: false }` in host settings turns spend caps and limit labels off. <!-- code: src/plugins/limits.ts#settings -->
+`plugins.limits`, read by the shipped `limits` plugin. Settings, a workflow and a step may set it as `plugins: { limits: … }`; the nearest wins. The ceiling comes only from the host: `limits({ max: { usdPerRun, minutes } })` in `agentgraph.config.ts`. A value above it makes the run wait. Leave `limits()` out of the plugin list to turn spend caps and limit labels off. <!-- code: src/plugins/limits.ts#Key src/keys.ts#readKey -->
 
 | Field | Type; default | Range or scope |
 | --- | --- | --- |
 | `usd-per-run` | Number; 10 | Above 0, per run |
-| `max` | Map; absent | Issue-label ceilings for `minutes` and `usd-per-run`; each defaults to its limit |
+| `minutes` | Number; `limits.minutes` | Above 0, never above `limits.minutes` |
 
 Step `limits` override the specified `memory` and `cpus` fields. See [shared slots](workflows.md#order-and-limits) and [`box` restrictions](sandbox.md#runners). <!-- code: src/types.ts#CommandLimits src/plugins/runners/remote.ts#whyBoxRefused src/run/check.ts#runStepChecks --> <!-- code: src/run/execute.ts#runShell src/run/execute.ts#runSession src/run/execute.ts#slotsRef src/run/check.ts#runStepChecks -->
 

@@ -1,8 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { join } from 'node:path';
-import { ConfigProvider, Effect, Layer, Schema, Stream } from 'effect';
-import { makePlugin, tool } from '../src/plugin.ts';
+import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runSteps } from '../src/run/steps.ts';
 
@@ -13,7 +12,7 @@ import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { reply, start, loadShippedGraph } from './fixtures.ts';
-import { write } from './kit.ts';
+import { makeRemotePluginSource, write } from './kit.ts';
 import { readTrace, world } from './world.ts';
 import { type SessionSpec } from '../src/types.ts';
 
@@ -26,15 +25,21 @@ describe('custom tools in a run', () => {
       'agents/triager.md': '---\nharness: test\ntools: [issues]\n---\nSearch before commenting.\n',
       'workflows/triage.md': '---\non: issues\nagent: triager\n---\nFind related issues.\n',
     });
-    const search = tool({
-      description: 'Search this repository',
-      inputSchema: Schema.Struct({ query: Schema.String }),
-      execute: async ({ query }, ctx) => ({
-        repo: ctx.repo,
-        issues: (await ctx.tracker.searchIssues(query, { state: 'all' })).map(issue => issue.number),
-      }),
-    });
-    const plugin = makePlugin({ name: 'search', tools: { issues: search, private: search } });
+    const plugin = makeRemotePluginSource(
+      'search',
+      `import { Schema } from 'effect';
+import { makePlugin, tool } from '@jannik-stacks/agi/plugins';
+const search = tool({
+  description: 'Search this repository',
+  inputSchema: Schema.Struct({ query: Schema.String }),
+  execute: async ({ query }, ctx) => ({
+    repo: ctx.repo,
+    issues: (await ctx.tracker.searchIssues(query, { state: 'all' })).map(issue => issue.number),
+  }),
+});
+export default makePlugin({ name: 'search', tools: { issues: search, private: search } });
+`
+    );
     write(join(where.root, 'other-tracker'), {
       '99/issue.md':
         '---\ntitle: Another greeting\nstate: open\nauthor: morgan\nlabels: []\n---\nOutside the selected tracker.\n',

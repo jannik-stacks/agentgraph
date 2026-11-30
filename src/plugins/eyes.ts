@@ -12,7 +12,7 @@ const makeReaction = (m: Event) =>
       }
     : undefined;
 
-export const eyes = () =>
+const eyes = () =>
   makePlugin({
     name: 'eyes',
     on: {
@@ -28,3 +28,5 @@ export const eyes = () =>
       },
     },
   });
+
+export default eyes;

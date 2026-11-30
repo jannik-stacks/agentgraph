@@ -18,7 +18,6 @@ import {
 } from '../src/plugins/runners/env.ts';
 import { removeStaleCaches, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '../src/plugins/runners/disk.ts';
 import { getMean, getRounded } from '../src/stats.ts';
-import { getRunOrigin } from '../src/meta.ts';
 import { isRunDone } from '../src/workflow.ts';
 import type * as MainModule from '../src/main.ts';
 import { writeComment, writeIssueFile } from '../src/plugins/folder.ts';
@@ -56,6 +55,7 @@ import {
   readLatestRunChecks,
   readRunChange,
   readSlotRun,
+  readBenchInput,
   makeEngineHost,
   referenceArms,
   type Submission,
@@ -456,19 +456,6 @@ const readInput = (c: Pick<Case, 'id' | 'repo'>, arm: string, repeat = options.r
 
 const readGateRun = (set: string, c: Pick<Case, 'id'>, arm: string) => readSlotRun(set, { case: c.id, arm, repeat: 1 });
 
-const makeArmRunLabels = (set: string, input: BenchInput) => {
-  const [harness, model] = input.point?.split(':') ?? [];
-  return parseLabels({
-    set: basename(set),
-    case: input.case,
-    arm: input.arm,
-    ...(harness && model && { harness, model }),
-    repeat: String(input.repeat),
-    ...(input.attempt !== undefined && { attempt: String(input.attempt) }),
-    ...options.labels,
-  });
-};
-
 const submitBenchRun = (set: string, input: BenchInput, submission: Submission) =>
   makeEngineHost([{ name: basename(set), data: join(set, 'data') }], true).submit(
     basename(set),
@@ -476,7 +463,7 @@ const submitBenchRun = (set: string, input: BenchInput, submission: Submission) 
       job: basename(set),
       version: hash(readFileSync(new URL(import.meta.url), 'utf8')),
       input,
-      labels: makeArmRunLabels(set, input),
+      labels: parseLabels(options.labels ?? {}),
     },
     submission
   );
@@ -1210,7 +1197,7 @@ const scoreRuns = async (c: Case & Commands, set: string, repo: string, inputs: 
       const found = readSlotRun(set, wanted);
       if (!found || isCurrent(found, wantedResults(c), version)) continue;
       const diff = readRunChange(found.at, found.run);
-      const input = getRunOrigin(found.run.meta)?.input as BenchInput;
+      const input = readBenchInput(found.run) as BenchInput;
       if (!existsSync(tree)) sh('git', ['clone', '-q', '--shared', '--no-checkout', resolve(repo), tree]);
       const tests = await step(set, { step: 'score', case: c.id, arm: input.arm, slot: getBenchSlot(input) }, () =>
         c.test || c.suite || c.typecheck ? check(c, tree, diff, findHiddenTests(c), resolve(repo)) : {}
@@ -1266,7 +1253,7 @@ const writeCaseValid = async (c: Case & Commands, set: string, repo: string) => 
         name => `${name}=${tests[name] ? (tests[name].ok ? 'pass' : 'fail') : 'not run'}`
       );
       const measured = tests.hidden ? counts(tests.hidden.tail) : { passed: 0, total: 0 };
-      return `${(getRunOrigin(found.run.meta)?.input as BenchInput | undefined)?.arm} ${names.join(' ')} tests=${JSON.stringify(measured ?? 'unreported')}`;
+      return `${readBenchInput(found.run)?.arm} ${names.join(' ')} tests=${JSON.stringify(measured ?? 'unreported')}`;
     })
     .join(', ');
   const skipped = c.hasTests === false && c.why;

@@ -335,9 +335,15 @@ describe('the bench page data', () => {
     const input = { case: 'c', arm: 'v2', repeat: 1, attempt: 1 };
     const data = join(out, 'data');
     mkdirSync(join(data, 'issue-1'), { recursive: true });
-    const origin = { plugin: 'bench', version: 'v', job: 'set', input };
+    const origin = { plugin: 'bench', version: 'v', job: 'set', input: null };
     const versions = { engine: 'abc123', harnesses: { opencode: '1.19.0' } };
-    const run = makeRun({ id: 'issue-1', started: at, workflow: 'issue', meta: { engine: { origin } }, versions });
+    const run = makeRun({
+      id: 'issue-1',
+      started: at,
+      workflow: 'issue',
+      meta: { engine: { origin }, bench: input },
+      versions,
+    });
     writeFileSync(join(data, 'issue-1', 'run.json'), '{');
     writeFileSync(join(data, 'issue-1', 'labels.jsonl'), '{"key":"engine","value":"written"}\n');
     serveBench(out, [out]);

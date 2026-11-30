@@ -14,23 +14,20 @@ import { makePlugin, readPluginEnv, readPlugins, type RunnerHost, tool } from '.
 import { Runner } from '../src/sandbox.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
+import { makeSettingsDocument, serveManifest } from './kit.ts';
 
 const pluginModule = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
 
-const search = (name = 'search', toolName = 'issues') => {
-  const settings = Schema.Struct({ limit: Schema.FiniteFromString });
-  return makePlugin<typeof settings.Type>({
-    name,
-    settingsSchema: settings,
+const search = (name = 'search', toolName = 'issues') =>
+  serveManifest(name, {
+    settings: makeSettingsDocument(Schema.Struct({ limit: Schema.Finite })),
     tools: {
-      [toolName]: tool({
+      [toolName]: {
         description: 'Search issues',
-        inputSchema: Schema.Struct({ query: Schema.String }),
-        execute: ({ query }, ctx) => ctx.tracker.searchIssues(query, { limit: ctx.settings.limit }),
-      }),
+        inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      },
     },
   });
-};
 
 const makeDir = async (files: Record<string, string>) => {
   const dir = await mkdtemp(join(tmpdir(), 'agentgraph-plugins-'));
@@ -48,7 +45,7 @@ const readCheckedPlugins = async (plugins: readonly unknown[], settings: Record<
   return (await Effect.runPromise(loadGraph(dir, [], undefined, plugins))).registry;
 };
 
-const hook = (name: string) => makePlugin({ name, on: { event: () => undefined, status: () => undefined } });
+const hook = (name: string) => serveManifest(name, { hooks: ['event', 'status'] });
 
 it('orders hooks by the plugins list', async () => {
   const loaded = await readPlugins([hook('d'), hook('a'), hook('c'), hook('b')]);
@@ -56,7 +53,7 @@ it('orders hooks by the plugins list', async () => {
 });
 
 it('loads settings under a hyphenated plugin name', async () => {
-  const loaded = await readCheckedPlugins([search('pr-img')], { 'pr-img': { limit: '10' } });
+  const loaded = await readCheckedPlugins([search('pr-img')], { 'pr-img': { limit: 10 } });
   expect(loaded.tools.issues!.context({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
 });
 
@@ -102,16 +99,14 @@ const readExternalPlugin = (dir: string) =>
         `
 import { Schema } from 'effect';
 import { asSchema, tool as aiTool } from 'ai';
-import { readPlugins } from ${JSON.stringify(pluginModule)};
+await import(${JSON.stringify(pluginModule)});
 const plugin = await import(${JSON.stringify(pathToFileURL(join(dir, 'external.ts')).href)});
-const registry = await readPlugins([plugin.default], { external: { query: 'cache' } });
 console.log(JSON.stringify({
   isSharedEffect: plugin.Input.fields.query === Schema.String,
   isSharedAi: plugin.sdkTool === aiTool,
   isSharedLazy: await plugin.getScalar() === Schema.String,
   decoded: Schema.decodeUnknownSync(plugin.Input)({ query: 'retry' }),
-  settings: registry.tools.issues.context({ data: '/unused', env: {} }).settings,
-  validation: await asSchema(registry.tools.issues.tool.inputSchema).validate({ query: 'retry' }),
+  validation: await asSchema(plugin.default.tools.issues.inputSchema).validate({ query: 'retry' }),
   local: plugin.local,
   cjs: plugin.cjsScalar && { isSharedEffect: plugin.cjsScalar === Schema.String, isSharedAi: plugin.cjsTool === aiTool },
 }));
@@ -200,7 +195,6 @@ describe('listed plugins', () => {
       isSharedAi: true,
       isSharedLazy: true,
       decoded: { query: 'retry' },
-      settings: { query: 'cache' },
       validation: { success: true, value: { query: 'retry' } },
     });
   });
@@ -228,7 +222,6 @@ exports.cjsTool = require('ai').tool;
       isSharedAi: true,
       isSharedLazy: true,
       decoded: { query: 'retry' },
-      settings: { query: 'cache' },
       local: 'graph package',
       cjs: { isSharedEffect: true, isSharedAi: true },
     });
@@ -253,14 +246,14 @@ exports.cjsTool = require('ai').tool;
         }),
       },
     });
-    const schema = asSchema(plugin.tools.issues!.inputSchema);
+    const schema = asSchema(plugin.tools!.issues!.inputSchema);
     expect(await schema.validate!({ query: 'cache' })).toEqual({ success: true, value: { query: 'cache' } });
     expect((await schema.validate!({ query: 'cache', extra: true })).success).toBe(false);
   });
 
   it.each([
-    ['unknown namespace', { search: { limit: '10' }, ghost: {} }, 'unknown plugin'],
-    ['unknown setting', { search: { limit: '10', extra: true } }, 'extra'],
+    ['unknown namespace', { search: { limit: 10 }, ghost: {} }, 'unknown plugin'],
+    ['unknown setting', { search: { limit: 10, extra: true } }, 'extra'],
     ['invalid setting', { search: { limit: 'no' } }, 'plugins.search.limit'],
   ])('rejects %s', async (_name, settings, error) => {
     await expect(readCheckedPlugins([search()], settings)).rejects.toThrow(error);
@@ -268,22 +261,22 @@ exports.cjsTool = require('ai').tool;
 
   it.each([
     ['plugin name', search('search', 'other'), {}, 'plugin search is listed twice'],
-    ['tool name', search('other'), { other: { limit: '10' } }, 'tool issues already defined'],
+    ['tool name', search('other'), { other: { limit: 10 } }, 'tool issues already defined'],
   ])('rejects a colliding %s', async (_name, second, more, error) => {
-    await expect(readCheckedPlugins([search(), second], { search: { limit: '10' }, ...more })).rejects.toThrow(error);
+    await expect(readCheckedPlugins([search(), second], { search: { limit: 10 }, ...more })).rejects.toThrow(error);
   });
 
   it('checks plugin settings in the graph and keeps tool schemas out of the graph data', async () => {
-    const registry = await readCheckedPlugins([search()], { search: { limit: '10' } });
+    const registry = await readCheckedPlugins([search()], { search: { limit: 10 } });
     expect(registry.tools.issues!.context({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
-    const dir = await makeDir({ 'settings.yaml': 'plugins: { search: { limit: "10" } }\n' });
+    const dir = await makeDir({ 'settings.yaml': 'plugins: { search: { limit: 10 } }\n' });
     const graph = await Effect.runPromise(loadGraph(dir, [], undefined, [search()]));
     expect(JSON.stringify({ ...graph, registry: undefined })).not.toContain('inputSchema');
   });
 
   it('accepts selected plugin tools without requiring a harness classification', async () => {
     const dir = await makeDir({
-      'settings.yaml': 'plugins: { search: { limit: "10" } }\n',
+      'settings.yaml': 'plugins: { search: { limit: 10 } }\n',
       'agents/reader.md': '---\nharness: custom\ntools: [read, issues]\n---\n',
       'workflows/search.md': '---\non: issues\nagent: reader\n---\n',
     });
@@ -306,7 +299,7 @@ exports.cjsTool = require('ai').tool;
   });
 
   it('reserves tools classified by any harness during graph checks', async () => {
-    const dir = await makeDir({ 'settings.yaml': 'plugins: { search: { limit: "10" } }\n' });
+    const dir = await makeDir({ 'settings.yaml': 'plugins: { search: { limit: 10 } }\n' });
     await expect(
       Effect.runPromise(
         loadGraph(
@@ -334,8 +327,11 @@ exports.cjsTool = require('ai').tool;
 
   it('gives each plugin the env it declares, shared or not', async () => {
     const host = { data: '/unused', env: { AGENTGRAPH_X: 'secret' } };
-    const owner = (name: string) => makePlugin({ name, env: ['AGENTGRAPH_X'], on: { status: () => undefined } });
-    const loaded = await readPlugins([owner('a'), owner('b'), hook('c')]);
+    const loaded = await readPlugins([
+      serveManifest('a', { env: ['AGENTGRAPH_X'], hooks: ['status'] }),
+      serveManifest('b', { env: ['AGENTGRAPH_X'], hooks: ['status'] }),
+      hook('c'),
+    ]);
     expect(loaded.hooks.map(h => Redacted.value(h.context(host).env.AGENTGRAPH_X ?? Redacted.make('')))).toEqual([
       'secret',
       'secret',

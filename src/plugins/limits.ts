@@ -1,25 +1,16 @@
-import { Effect, Option, Schema } from 'effect';
+import { Option, Schema } from 'effect';
 import { type Event, type Issue, labelPrefix } from '../event.ts';
+import { findMismatch, spendMeasures } from '../result.ts';
 import { makePlugin } from '../plugin.ts';
 import { formatSpend } from '../trace.ts';
 import { findTrustedLabel } from '../workflow.ts';
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
-const settings = Schema.Struct({
-  usdPerRun: Positive.pipe(Schema.withDecodingDefaultType(Effect.succeed(10))),
-  max: Schema.optionalKey(
-    Schema.Struct({ minutes: Schema.optionalKey(Positive), usdPerRun: Schema.optionalKey(Positive) }).pipe(
-      Schema.encodeKeys({ usdPerRun: 'usd-per-run' })
-    )
-  ),
-})
-  .pipe(Schema.encodeKeys({ usdPerRun: 'usd-per-run' }))
-  .check(
-    Schema.makeFilter(
-      s => (s.max?.usdPerRun ?? s.usdPerRun) >= s.usdPerRun || `max usd-per-run is below usd-per-run ${s.usdPerRun}`
-    )
-  );
+const Key = Schema.Struct({ usdPerRun: Schema.optionalKey(Positive), minutes: Schema.optionalKey(Positive) }).pipe(
+  Schema.encodeKeys({ usdPerRun: 'usd-per-run' })
+);
+type Key = typeof Key.Type;
 
 const Limit = Schema.Struct({
   value: Positive,
@@ -52,7 +43,7 @@ export const readLimits = (
     if (value <= 0) return { why: `${label.name} is not a number above 0.` };
     if (value > max[field])
       return {
-        why: `${label.name} is over the max ${key} of ${max[field]}. Use ${max[field]} or less, or raise plugins.limits.max in settings.yaml and answer the run.`,
+        why: `${label.name} is over the max ${key} of ${max[field]}. Use ${max[field]} or less, or raise the limits max in agentgraph.config.ts and answer the run.`,
       };
     return { value, label };
   };
@@ -66,41 +57,50 @@ export const readLimits = (
 export const formatRaise = (max: Values, run: Meta, key: keyof typeof keys) => {
   const field = keys[key];
   const { value, label } = run[field];
-  const from = label ? `from ${label.name}` : 'from settings.yaml';
+  const from = label ? `from ${label.name}` : 'from the limits key';
   if (value >= max[field])
-    return `${from}, the max. Raise plugins.limits.max ${key} in settings.yaml, then add a higher ${labelPrefix}${key} label to continue.`;
+    return `${from}, the max. Raise the limits max ${key} in agentgraph.config.ts, then add a higher ${labelPrefix}${key} label to continue.`;
   const next = `${labelPrefix}${key}:${Math.min(max[field], Math.ceil(value * 1.5))}`;
   return `${from}. ${label ? `Replace ${label.name} with ${next}` : `Add ${next}`}, up to the max of ${max[field]}, to continue.`;
 };
 
 const wait = (why: string) => ({ verb: 'wait' as const, input: { why } });
 
-export const limits = () =>
-  makePlugin<typeof settings.Type>({
+const limits = ({ max = {} }: { max?: Key } = {}) =>
+  makePlugin({
     name: 'limits',
-    settingsSchema: settings,
+    settingsSchema: Key,
+    key: Key,
     on: {
-      session: ({ issue, spend, minutes, stop }, { settings: s, meta }) => {
+      session: ({ issue, spend, minutes, stop }, { key, meta }) => {
         const before = Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(meta.read()));
         const shown = (m?: Meta) => m && { minutes: m.minutes.value, costNote: `of $${m.usdPerRun.value}` };
-        const max = { usdPerRun: s.max?.usdPerRun ?? s.usdPerRun, minutes: s.max?.minutes ?? minutes };
-        if (max.minutes < minutes)
-          return { ...shown(before), call: wait(`plugins.limits.max minutes is below limits.minutes ${minutes}.`) };
-        const base = { usdPerRun: s.usdPerRun, minutes };
+        const base = { usdPerRun: key?.usdPerRun ?? 10, minutes: Math.min(key?.minutes ?? minutes, minutes) };
+        const ceiling = { usdPerRun: max.usdPerRun ?? base.usdPerRun, minutes: max.minutes ?? minutes };
+        if (ceiling.minutes < minutes)
+          return { ...shown(before), call: wait(`The limits max minutes is below limits.minutes ${minutes}.`) };
+        if (base.usdPerRun > ceiling.usdPerRun)
+          return {
+            ...shown(before),
+            call: wait(`usd-per-run ${base.usdPerRun} is over the limits max of ${ceiling.usdPerRun}.`),
+          };
         const read = issue
-          ? readLimits(base, max, issue)
-          : (before ?? readLimits(base, max, { labels: [], events: [] }));
+          ? readLimits(base, ceiling, issue)
+          : (before ?? readLimits(base, ceiling, { labels: [], events: [] }));
         if ('why' in read) return { ...shown(before), call: wait(read.why) };
         const timeout = stop === 'timeout' || (before?.timeout && read.minutes.value <= before.minutes.value);
         const next: Meta = timeout ? { ...read, timeout: true } : read;
+        const watch = { measures: spendMeasures, pass: { properties: { usd: { maximum: next.usdPerRun.value } } } };
         const call = timeout
-          ? wait(`A command ran past the ${next.minutes.value}-minute limit, ${formatRaise(max, next, 'minutes')}`)
-          : spend.usd >= next.usdPerRun.value
+          ? wait(`A command ran past the ${next.minutes.value}-minute limit, ${formatRaise(ceiling, next, 'minutes')}`)
+          : findMismatch(watch.pass, spend)
             ? wait(
-                `Spent ${formatSpend(spend)} of the $${next.usdPerRun.value} usd-per-run limit, ${formatRaise(max, next, 'usd-per-run')}`
+                `Spent ${formatSpend(spend)} of the $${next.usdPerRun.value} usd-per-run limit, ${formatRaise(ceiling, next, 'usd-per-run')}`
               )
             : undefined;
-        return { meta: next, ...shown(next), ...(call && { call }) };
+        return { meta: next, ...shown(next), ...(call ? { call } : { watch }) };
       },
     },
   });
+
+export default limits;

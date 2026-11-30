@@ -71,7 +71,11 @@ export const writeFlatSet = async (set: string, plan: ReturnType<typeof readFlat
       rmSync(join(to, 'run.json.zst'), { force: true });
       writeFileAtomic(join(to, 'run.json'), {
         ...run,
-        meta: { ...run.meta, engine: { ...(run.meta?.engine as object), origin: { ...origin, input } } },
+        meta: {
+          ...run.meta,
+          engine: { ...(run.meta?.engine as object), origin: { ...origin, input: null } },
+          bench: input,
+        },
       } satisfies RunRecord);
       const labels = readRunLabels(data, run.id);
       await Effect.runPromise(

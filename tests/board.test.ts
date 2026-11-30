@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { board } from '../src/plugins/board.ts';
+import board from '../src/plugins/board.ts';
 import type { HookContext } from '../src/plugin.ts';
 import { makeTestHookContext } from './kit.ts';
 

@@ -15,7 +15,7 @@ import { getEventOutcome, makeEventWithCall } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { fakeDocker, harnesses, makeTestGraph, reply, start, wrote } from './fixtures.ts';
-import { findStatus, git, issuePath, tmp, writeIssueAt } from './kit.ts';
+import { findStatus, git, issuePath, makeRemotePluginSource, tmp, writeIssueAt } from './kit.ts';
 import { startTime } from './setup/global.ts';
 import {
   graph,
@@ -33,9 +33,15 @@ import {
 } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { readEngineVersion } from '../src/git.ts';
-import { makePlugin, readPlugins } from '../src/plugin.ts';
+import { readPlugins } from '../src/plugin.ts';
 import { writeStatus } from '../src/run/settle.ts';
 import { type Checkout, type SandboxCommand, type Run, type SessionEvent } from '../src/types.ts';
+
+const writeStatusHook = (name: string, body: string) =>
+  makeRemotePluginSource(
+    name,
+    `import { makePlugin } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', on: { status: async (change, ctx) => { ${body} } } });\n`
+  );
 
 describe('drive', () => {
   beforeAll(() => fakeDocker().restore);
@@ -230,24 +236,11 @@ describe('drive', () => {
 
   it('tells status hooks about the label change, and a failing hook does not stop the run', async () => {
     const where = world();
-    const b = makePlugin({
-      name: 'b',
-      on: {
-        status: async (change, ctx) => {
-          ((globalThis as { statusChanges?: unknown[] }).statusChanges ??= []).push(change);
-          (globalThis as { found?: unknown }).found = await ctx.tracker!.searchIssues('hello');
-          await ctx.write!(change.issue, { kind: 'field', project: 'acme/3', field: 'Status', value: change.to });
-        },
-      },
-    });
-    const a = makePlugin({
-      name: 'a',
-      on: {
-        status: async () => {
-          throw new Error('board down');
-        },
-      },
-    });
+    const a = writeStatusHook('a', "throw new Error('board down');");
+    const b = writeStatusHook(
+      'b',
+      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.tracker.searchIssues('hello') })); await ctx.write(change.issue, { kind: 'field', project: 'acme/3', field: 'Status', value: change.to });"
+    );
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
     const registry = await readPlugins([a, b]);
@@ -266,22 +259,17 @@ describe('drive', () => {
     );
     expect(asked).toMatchObject({ status: 'waiting', reason: 'Continue?' });
     expect(fields.at(-1)).toEqual([7, { kind: 'field', project: 'acme/3', field: 'Status', value: 'needs-answer' }]);
-    expect((globalThis as { statusChanges?: unknown[] }).statusChanges?.at(-1)).toEqual({
-      run: asked.id,
-      issue: 7,
-      repo: graph.repo,
-      from: 'working',
-      to: 'needs-answer',
-    });
-    expect((globalThis as { found?: unknown }).found).toEqual(expect.any(Array));
+    const seen = JSON.parse(readFileSync(join(where.data, 'plugins', 'b', 'seen.json'), 'utf8'));
+    expect(seen.change).toEqual({ run: asked.id, issue: 7, repo: graph.repo, from: 'working', to: 'needs-answer' });
+    expect(seen.found).toEqual(expect.any(Array));
   });
 
   it('calls on.end once when an ended run is shown twice before anything stores it', async () => {
     const where = world();
-    const ends = makePlugin({
-      name: 'ends',
-      on: { end: async ({ run }) => void ((globalThis as { ended?: unknown[] }).ended ??= []).push(run) },
-    });
+    const ends = makeRemotePluginSource(
+      'ends',
+      `import { makePlugin } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: 'ends', on: { end: async ({ run }, ctx) => { await ctx.files.write('ended.txt', ((await ctx.files.read('ended.txt')) ?? '') + run + '\\n'); } } });\n`
+    );
     const { run } = services(where, []);
     const { statusUnsynced: _shown, ...running } = fresh();
     const done = { ...running, status: 'done' as const };
@@ -289,7 +277,7 @@ describe('drive', () => {
     await run(Effect.flatMap(Store, s => s.put(running)));
     await run(writeStatus(w, done, withEnds));
     await run(writeStatus(w, done, withEnds));
-    expect((globalThis as { ended?: unknown[] }).ended).toEqual([running.id]);
+    expect(readFileSync(join(where.data, 'plugins', 'ends', 'ended.txt'), 'utf8')).toBe(`${running.id}\n`);
   });
 
   it('stamps the image and the harness versions it holds', async () => {

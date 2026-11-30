@@ -9,7 +9,7 @@ const settings = Schema.Struct({
   ),
 });
 
-export const board = () =>
+const board = () =>
   makePlugin<typeof settings.Type>({
     name: 'board',
     settingsSchema: settings,
@@ -28,3 +28,5 @@ export const board = () =>
       },
     },
   });
+
+export default board;

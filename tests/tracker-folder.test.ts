@@ -115,7 +115,7 @@ describe('folder watch', () => {
           repo: 'o/r',
           every: 5,
           dir,
-          files: { read: async () => undefined, write: async () => {} },
+          files: { dir, read: async () => undefined, write: async () => {} },
           readEvents: async () => [],
         },
       ],

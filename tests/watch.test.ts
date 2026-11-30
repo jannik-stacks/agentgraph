@@ -59,7 +59,11 @@ const watchOnce = async (events: Event[], cursor?: string) => {
     name: 'a',
     repo: 'o/r',
     every: 5,
-    files: { read: files.read, write: async (path, text) => (writes.push(text), files.write(path, text)) },
+    files: {
+      dir: files.dir,
+      read: files.read,
+      write: async (path, text) => (writes.push(text), files.write(path, text)),
+    },
     readEvents: async () => [],
   };
   const context: WatchContext = {
