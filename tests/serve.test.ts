@@ -237,6 +237,17 @@ describe('a plugin listed with container', () => {
     expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'wire' });
   });
 
+  it('lets the engine exit while a served plugin is loaded', () => {
+    const script = `import { readPlugins } from '${new URL('../src/plugin.ts', import.meta.url).pathname}';
+import { makeProcessArgs } from '${new URL('../src/serve.ts', import.meta.url).pathname}';
+await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { dir: '${dir}', launch: makeProcessArgs });`;
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, AGENTGRAPH_DATA: data },
+      timeout: 10_000,
+    });
+    expect(run.status).toBe(0);
+  });
+
   it('serves nothing without a secret', () => {
     const served = spawnSync(
       process.execPath,

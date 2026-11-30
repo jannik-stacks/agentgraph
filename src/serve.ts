@@ -199,6 +199,7 @@ const listenSocket = async (path: string, secret: string, handle: (request: Requ
     }
   });
   await once(server.listen(path), 'listening');
+  return server.unref();
 };
 
 const fetchSocket = (path: string, secret: string) => async (input: RequestInfo | URL, init?: RequestInit) => {
