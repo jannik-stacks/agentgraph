@@ -362,11 +362,10 @@ const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, kno
   const late = Promise.withResolvers<never>();
   const kill = () => (child.kill('SIGKILL'), late.reject(fail(`did not start within ${wait! / 1000} s`)));
   const bound = wait && setTimeout(kill, wait);
+  const ready = once(createInterface({ input: child.stdout }), 'line');
   void exited.then(([code]) => late.reject(fail(`exited ${code}`)));
   try {
-    const [line] = await Promise.race([once(createInterface({ input: child.stdout }), 'line'), late.promise]).finally(
-      () => clearTimeout(bound)
-    );
+    const [line] = await Promise.race([ready, late.promise]).finally(() => clearTimeout(bound));
     const descriptions = parseJson(Schema.Array(PluginDescription), String(line), `plugin group ${spec.name}`);
     const misnamed = spec.plugins.find(({ name }, i) => descriptions[i]?.name !== name);
     if (misnamed) throw new Error(`${misnamed.module} serves no plugin named ${misnamed.name}`);
@@ -397,7 +396,8 @@ const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, kno
     void exited.then(() => (server.close(), close()));
     return { descriptions, calls, call: plugin.call };
   } catch (error) {
-    await close();
+    if (child.killed) for (const pipe of child.stdio) pipe?.destroy();
+    await (child.killed ? Promise.race([close(), rm(sockets, { recursive: true, force: true })]) : close());
     throw error;
   }
 };

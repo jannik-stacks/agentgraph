@@ -470,6 +470,22 @@ describe('a plugin group', () => {
     expect(readdirSync(sockets).length).toBe(before);
   });
 
+  it('fails the start at the bound while a grandchild holds the pipes, and leaves no sockets', async () => {
+    const sockets = join(data, 'sockets');
+    mkdirSync(sockets, { recursive: true });
+    const before = readdirSync(sockets).length;
+    const plugins = [{ name: 'holder', module: `${dir}holder.ts`, settings: {} }];
+    const started = Date.now();
+    await expect(
+      startGroup(
+        { name: 'holder', plugins, container: undefined, data, startMs: 1000, stopMs: 60_000 },
+        makeProcessArgs
+      )
+    ).rejects.toThrow('plugin group holder did not start within 1 s');
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(readdirSync(sockets).length).toBe(before);
+  });
+
   it('compares the plugins the engine described on the first start, also beside a ./path plugin', async () => {
     const described = { name: 'pair', needs: {}, handles: {}, claims: [] };
     const plugins = [
@@ -561,8 +577,9 @@ describe('the shared plugin process', () => {
       wait
     );
     expect(count()).toBe(before);
+    expect(() => Object.assign(limits().on!, { session: async () => wait })).toThrow(TypeError);
     await expect(readPlugins([changed], { limits: { group: 'mine' } })).rejects.toThrow(
-      'plugins.limits: limits as listed does not ship with the engine; key it by its ./path or npm: package'
+      'plugins.limits: limits is not listed as it ships; key it by its ./path or npm: package'
     );
   });
 
@@ -588,6 +605,20 @@ describe('the shared plugin process', () => {
     await expect(readPlugins([], { './watcher.ts': {} }, { dir })).rejects.toThrow(
       'plugin watcher defines watch, which a plugin process does not serve'
     );
+    await expect(readPlugins([], { './hidden.ts': {} }, { dir })).rejects.toThrow(
+      'plugin hidden defines watch, which a plugin process does not serve'
+    );
+  });
+
+  it('refuses two module keys of one plugin name and a grouped plugin that is not listed, before starting any', async () => {
+    const before = count();
+    await expect(readPlugins([], { './crash.ts': {}, './twin/crash.ts': {} }, { dir })).rejects.toThrow(
+      'plugins../twin/crash.ts: crash is also keyed by ./crash.ts'
+    );
+    await expect(readPlugins([], { board: { group: 'x' } }, { dir })).rejects.toThrow(
+      'plugins.board: board is not listed as it ships; key it by its ./path or npm: package'
+    );
+    expect(count()).toBe(before);
   });
 });
 

@@ -68,7 +68,9 @@ const hooks = new Set<string>(Record.collect(sent, (_, { hook }) => hook));
 export const whyUnserved = (plugin: Record<string, unknown>) => {
   const on = isRecord(plugin.on) ? plugin.on : {};
   const parts = [
-    ...Object.keys(plugin).filter(key => plugin[key] !== undefined && !served.has(key)),
+    ...new Set([...Object.keys(plugin), ...('watch' in plugin ? ['watch'] : [])])
+      .values()
+      .filter(key => plugin[key] !== undefined && !served.has(key)),
     ...Object.keys(on).flatMap(hook => (hooks.has(hook) ? [] : [`on.${hook}`])),
   ];
   return parts.length
@@ -76,7 +78,12 @@ export const whyUnserved = (plugin: Record<string, unknown>) => {
     : undefined;
 };
 
-export const defineShipped = <T extends object>(plugin: T) => Object.defineProperty(plugin, shipped, { value: true });
+export const defineShipped = <T extends Pick<DefinedPlugin, 'on' | 'handles'>>(plugin: T) => {
+  Object.defineProperty(plugin, shipped, { value: true });
+  for (const part of [plugin.on, ...Object.values(plugin.handles ?? {}), plugin.handles, plugin])
+    if (part) Object.freeze(part);
+  return plugin;
+};
 
 export const isShipped = (plugin: object) => Object.hasOwn(plugin, shipped);
 

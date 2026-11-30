@@ -428,7 +428,7 @@ export const readPlugins = async (
   const configured: Record<string, unknown> = {};
   const base = { data: Effect.runSync(Effect.orDie(readDataDir)), stopMs };
   const specs = new Map<string, Parameters<typeof startGroup>[0]>();
-  const placed = new Map<string, boolean>();
+  const placed = new Map<string, string>();
   const listed = new Map(list.filter(isNamed).map(plugin => [plugin.name, plugin]));
   const place = (key: string, name: string, module: string, { container, group, described }: Placed) => {
     const at = group === undefined && container !== undefined ? `plugin ${name}` : `group ${group ?? 'shared'}`;
@@ -445,12 +445,12 @@ export const readPlugins = async (
     configured[name] = isRecord(value) ? Struct.omit(value, ['container', 'group']) : value;
     if (!module && parsed.container === undefined && parsed.group === undefined) continue;
     const shipped = module ?? findShipped(key);
-    if (!shipped || (!module && listed.has(name) && !isShipped(listed.get(name)!)))
-      throw new Error(
-        `plugins.${name}: ${name} as listed does not ship with the engine; key it by its ./path or npm: package`
-      );
-    placed.set(name, Boolean(module));
-    place(key, name, shipped, parsed);
+    const own = listed.get(name);
+    if (placed.has(name)) throw new Error(`plugins.${key}: ${name} is also keyed by ${placed.get(name) || name}`);
+    if (!shipped || (!module && !isShipped(own ?? {})))
+      throw new Error(`plugins.${name}: ${name} is not listed as it ships; key it by its ./path or npm: package`);
+    placed.set(name, module ? key : '');
+    place(key, name, shipped, { ...parsed, described: module ? undefined : findDescription(own!) });
   }
   for (const [name, plugin] of listed) {
     const module = !placed.has(name) && specs.get('group shared')?.container === undefined && findShipped(name);
@@ -461,10 +461,10 @@ export const readPlugins = async (
   const served = new Map((await Promise.all(groups)).flat().map(plugin => [plugin.name, plugin]));
   const loaded = [
     ...list.map(p => {
-      const own = isNamed(p) && placed.get(p.name) !== true && served.get(p.name);
+      const own = isNamed(p) && !placed.get(p.name) && served.get(p.name);
       return own ? { ...p, ...Struct.pick(own, ['on', 'handles']) } : p;
     }),
-    ...[...placed].flatMap(([name, module]) => (module ? [served.get(name)] : [])),
+    ...[...placed].flatMap(([name, key]) => (key ? [served.get(name)] : [])),
   ];
   const tools: Record<string, { tool: Tool; plugin: string; context: (h: PluginHost) => PluginContext<unknown> }> = {};
   const hooks: ({ plugin: string } & Partial<Record<(typeof hookKinds)[number], HookRun>>)[] = [];
