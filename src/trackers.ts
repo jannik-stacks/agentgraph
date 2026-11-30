@@ -2,7 +2,7 @@ export { folder, makeFolderLayer } from './plugins/folder.ts';
 export { github } from './plugins/github.ts';
 export { pollEvery } from './plugins/poll.ts';
 export { makeSubjectHandlers } from './plugins/subjects.ts';
-export { ReadCheckoutToken, readLease, ReadTracker } from './subjects.ts';
+export { ReadCheckoutToken, ReadTracker } from './subjects.ts';
 export {
   mergePull,
   PullExport,

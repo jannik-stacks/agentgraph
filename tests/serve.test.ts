@@ -345,6 +345,27 @@ describe('the docker launch', () => {
     );
   });
 
+  it('mounts the instance data read-write in place of the files and sockets when given', () => {
+    const launch = { module: '/src/p/x.ts', serve: '/engine/src/serve.ts', files: '/d/plugins/x', sockets: '/d/s/1' };
+    const argv = makeDockerArgs({ ...launch, data: '/d', container: {} }).join(' ');
+    expect(argv).toContain('--volume /d:/d ');
+    expect(argv).not.toContain('/d/plugins/x:');
+  });
+
+  it('relaunches a plugin that handles subject.write once, with the instance data', async () => {
+    const launches: { data?: string }[] = [];
+    const registry = await readPlugins(
+      [],
+      { './folder.ts': { container: true } },
+      {
+        dir,
+        launch: launch => (launches.push(launch), [...makeProcessArgs(launch), ...(launch.data ? [launch.data] : [])]),
+      }
+    );
+    expect([launches[0]?.data, launches.at(-1)?.data]).toEqual([undefined, data]);
+    expect(registry.handlers.has('folder/subject.write')).toBe(true);
+  });
+
   it('mounts only the runtime, its package file and the node_modules it resolves from', () => {
     const volumes = (serve: string, module: string) =>
       makeDockerArgs({ module, serve, files: '/d/f', sockets: '/d/s', container: {} }).flatMap((arg, i, argv) =>

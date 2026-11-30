@@ -206,12 +206,7 @@ export const commitCheckoutOnce = (git: Checkout['git'], name: string, parents: 
     yield* commitCheckout({ git }, name, '', parents);
   });
 
-export const commitPublishedTree = (work: Checkout, tree: string) =>
-  Effect.map(readGit(work.git, [...gitIdentity, 'commit-tree', tree, '-m', 'Published work']), out => {
-    work.published = out;
-  });
-
-export const mergeTreeOnto = (work: Checkout, onto: string, head: string, base?: string) =>
+export const mergeTreeOnto = (work: Pick<Checkout, 'git'>, onto: string, head: string, base?: string) =>
   Effect.map(
     readGit(
       work.git,

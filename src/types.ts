@@ -223,15 +223,17 @@ export const ResourceUsage = Schema.optionalKey(Schema.Struct({ peak: Schema.Num
 
 export type CommandExit = { code: number; output: string; used?: typeof ResourceUsage.Type };
 
-export type Checkout = {
-  dir: string;
-  base: string;
-  head?: string;
+export const Checkout = Schema.Struct({
+  dir: Schema.String,
+  base: Schema.mutableKey(Schema.String),
+  head: Schema.mutableKey(OptionalText),
+  published: Schema.mutableKey(OptionalText),
+  git: Schema.Struct({ GIT_DIR: Schema.String, GIT_WORK_TREE: Schema.String, GIT_INDEX_FILE: OptionalText }),
+});
+export type Checkout = typeof Checkout.Type & {
   saved?: string;
-  published?: string;
   ready?: boolean;
   env?: Extract<Trace, { env: unknown }>['env'];
-  git: { GIT_DIR: string; GIT_WORK_TREE: string; GIT_INDEX_FILE?: string };
   input: string;
   written?: () => Promise<number | undefined>;
   image?: { id: string; packages: Record<string, string> };

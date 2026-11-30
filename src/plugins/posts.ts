@@ -7,7 +7,7 @@ import {
   makeStudioRunUrl,
   type RunLink,
 } from '../event.ts';
-import { readGit } from '../git.ts';
+import { gitIdentity, readGit } from '../git.ts';
 import type { Proposal } from '../proposal.ts';
 import type { Checkout } from '../types.ts';
 
@@ -50,7 +50,20 @@ export const whyUnpushable = (path: string, modes: string[]) =>
       ? `${path} is under .github/ or .git/`
       : undefined;
 
-export const writePushTree = (work: Checkout, from: string) =>
+export const commitPublishedTree = (work: typeof Checkout.Type, tree: string, head: string) =>
+  Effect.map(readGit(work.git, [...gitIdentity, 'commit-tree', tree, '-m', `Published work\n\n${head}`]), out => {
+    work.published = out;
+  });
+
+export const readPublished = (work: typeof Checkout.Type) =>
+  work.published === undefined
+    ? Effect.succeed(undefined)
+    : Effect.map(readGit(work.git, ['log', '-1', '--format=%T %b', work.published]), out => {
+        const [tree = '', sha = ''] = out.split(' ');
+        return { tree, sha };
+      });
+
+export const writePushTree = (work: Pick<Checkout, 'git'>, from: string) =>
   Effect.gen(function* () {
     yield* readGit(work.git, ['add', '-A']);
     const tree = yield* readGit(work.git, ['write-tree']);
