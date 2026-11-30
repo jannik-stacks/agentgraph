@@ -182,3 +182,32 @@ describe('an answer to an issue with a parked work run', () => {
     expect([answered, started]).toEqual([[['Use hello.txt.'], ...runs.slice(1).map(() => [])], []]);
   });
 });
+
+describe('a stop with a reason', () => {
+  it('starts one retro, for the run end, while the stop waits for the run driver', async () => {
+    const issueFlow = {
+      ...small.workflows.issue!,
+      steps: small.workflows.issue!.steps.map(s => ({ ...s, checks: [] })),
+    };
+    const kit = { ...small, workflows: { issue: issueFlow, retro: flow } };
+    const { run } = services(world(), []);
+    const working: Run = { ...begin(issueFlow, { id: 'issue-7', issue: 7, started: '2026-10-16T00:00:00.000Z' }) };
+    await run(Effect.flatMap(Store, store => store.put(working)));
+    const stop = makeCliCall('stop', { issue: 7, input: { why: 'Not needed.' } });
+    await run(
+      Effect.scoped(
+        Effect.andThen(
+          Effect.flatMap(Store, store => store.lock('issue-7')),
+          runInstruction(kit, stop)
+        )
+      )
+    );
+    const ended = new Date().toISOString();
+    await run(
+      Effect.flatMap(Store, store => store.put({ ...working, status: 'stopped', reason: 'Not needed.', ended }))
+    );
+    await run(syncIssue(kit, { issue: 7 }));
+    const retros = (await run(Effect.flatMap(Store, store => store.list()))).filter(r => r.workflow === 'retro');
+    expect(retros.map(r => r.feedback)).toEqual(['## How the runs ended\n\nissue-7: issue on #7 stopped: Not needed.']);
+  });
+});

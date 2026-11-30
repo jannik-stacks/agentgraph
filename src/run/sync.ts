@@ -67,7 +67,7 @@ const feedback = (m: Event) =>
     m.kind === 'changes_requested' ||
     m.kind === 'commit' ||
     (m.kind === 'approved' && !!m.comment?.body.trim())) &&
-  (!isCommand(m) || !!(m.call?.input.text ?? m.call?.input.why));
+  (!isCommand(m) || !!m.call?.input.text);
 
 export const issueDebounceMs = 30_000;
 
