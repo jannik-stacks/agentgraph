@@ -8,7 +8,7 @@ import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
 import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
-import { isCommand, makeCallEvent, pickVerbTarget } from '../verbs.ts';
+import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
@@ -216,7 +216,7 @@ const findRecipient = (graph: Graph, issue: number, call: VerbCall) =>
             isRunOn(r, issue) &&
             !isRunDone(r) &&
             r.id !== call.source.actor &&
-            (call.source.origin === 'run' || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
+            (call.source.origin === 'run' || isParked(r) || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
         )
       ),
       Effect.map(rs => rs.find(r => !isRetro(graph, r)) ?? rs[0])

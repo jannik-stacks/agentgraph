@@ -23,6 +23,7 @@ const shared = {
   repo: text(Flag.String('repo')),
   base: text(Flag.String('base')),
   dir: text(Flag.String('dir')),
+  config: text(Flag.String('config').pipe(Flag.withDescription('<file>'))),
   tracker: text(Flag.String('tracker').pipe(Flag.withDescription('<name>|<dir>'))),
   runner: text(Flag.String('runner').pipe(Flag.withDescription('<name>'))),
   logs: text(Flag.String('logs').pipe(Flag.withDescription('all|failed|off'))),
