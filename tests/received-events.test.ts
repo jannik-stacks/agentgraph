@@ -1,5 +1,5 @@
 import { makeCliCall } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { Effect, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { Store, fileStore } from '../src/store.ts';

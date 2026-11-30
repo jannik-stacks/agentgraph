@@ -15,7 +15,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, spySubjects, wrapRequest } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Graph } from '../src/folder.ts';
 import { closing, comment, fresh, readChecks, readTrace, say, services, world, makeTestEvent } from './world.ts';

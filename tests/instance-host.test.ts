@@ -7,12 +7,11 @@ import { afterEach, expect, it } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
 import { comments } from '../src/plugins/comments.ts';
-import { writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
+import { writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 
 import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
-import type { Instance } from '../src/settings.ts';
 import { findSubjects } from '../src/subjects.ts';
 import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
 import { services, world } from './world.ts';
@@ -122,7 +121,6 @@ it('resumes a parked run through the engine services the host was given', async 
     )
   );
   const host = makeInstanceHost({ data: where.data }, undefined, {
-    instance: { tracker: where.tracker, owner: 'local' } as Instance,
     drive: instruction => run(runInstruction(graph, instruction)),
   });
   const resumed = await callLocal(host, client => client.instruct(makeCliCall('resume')));
@@ -169,21 +167,9 @@ it('keeps engine writes to the local CLI and lets a studio user say and label', 
     ).catch((e: Error) => e.message);
   expect([
     await asStudio(client => client.instruct(makeCliCall('resume'))),
-    await asStudio(client => client.review({ issue: 1, verdict: 'approved', text: '' })),
-    await asStudio(client => client.merge({ issue: 1 })),
-    await asStudio(client => client.export({ issue: 1 })),
-    await asStudio(client => client.close({ issue: 1 })),
     await asStudio(client => client.prune({ apply: true })),
     await asStudio(client => client.label({ id: 'r1', patch: { arm: 'x' } })),
-  ]).toEqual([
-    'instruct runs only from the agi CLI',
-    'review runs only from the agi CLI',
-    'merge runs only from the agi CLI',
-    'export runs only from the agi CLI',
-    'close runs only from the agi CLI',
-    'prune runs only from the agi CLI',
-    { arm: 'x' },
-  ]);
+  ]).toEqual(['instruct runs only from the agi CLI', 'prune runs only from the agi CLI', { arm: 'x' }]);
 });
 
 it('watches runs, sending a list only when it changed', async () => {

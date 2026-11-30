@@ -13,7 +13,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, readSubjectEvents, Subjects, WriteSubject } from '../src/subjects.ts';
 import { reply, start, wrote, makeCliCall, makeTell, wrapRequest } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, reactions, bodies, fresh, say, comment } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';

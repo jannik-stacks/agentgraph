@@ -9,7 +9,13 @@ let html: string;
 let renderRuns: (path: string, groups: Record<string, object>, results?: Record<string, object>) => string;
 let renderApp: (path: string, runs: Record<string, object | null>) => string;
 let makeInstanceHref: (href: string) => string;
-const served = (name: string, local = false) => ({ name, title: name, local, problems: [] });
+const served = (name: string, local = false) => ({
+  name,
+  title: name,
+  local,
+  verbs: local ? ['say', 'merge', 'review'] : [],
+  problems: [],
+});
 const base = { workflow: 'issue', step: 'merge', tries: 0, rounds: {}, usd: 0, started: '2026-10-25T10:00:00Z' };
 const listed = (instance: string, run: object) => ({
   fixture: `${instance}/issue`,

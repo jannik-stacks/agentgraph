@@ -1,6 +1,37 @@
-import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../read.ts';
-import { makePlugin, makePluginFiles, type PluginWatch } from '../plugin.ts';
-import type { RequestHost } from '../define.ts';
+import { existsSync, type FSWatcher, watch as watchFolder } from 'node:fs';
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { basename, dirname, join, resolve } from 'node:path';
+import { Effect, Schema, Semaphore, Struct } from 'effect';
+import type { Rpc } from 'effect/rpc';
+import { stringify } from 'yaml';
+import type { RequestHost } from '../../../src/define.ts';
+import { makeDispatch, makeHandlers } from '../../../src/dispatch.ts';
+import { type Applied, type Comment, Event, Issue, isBotLogin, readIssueNumber } from '../../../src/event.ts';
+import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, readGit } from '../../../src/git.ts';
+import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
+import { JsonValue } from '../../../src/meta.ts';
+import { waitForLock } from '../../../src/owner.ts';
+import { makePlugin, makePluginFiles, type PluginWatch } from '../../../src/plugin.ts';
+import type { Proposal } from '../../../src/proposal.ts';
+import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../../../src/read.ts';
+import { formatInstanceFlags } from '../../../src/status.ts';
+import { writeFileAtomic } from '../../../src/store.ts';
+import {
+  type FindWrite,
+  makeSubjectsLayer,
+  makeTrackerError,
+  type SetHeader,
+  type SetStatus,
+  type SubjectClose,
+  type SubjectFilter,
+  type SubjectWriteData,
+  type WriteSubject,
+} from '../../../src/subjects.ts';
+import { type Checkout, TrackerError } from '../../../src/types.ts';
+import { splitFrontmatter } from '../../../src/workflow.ts';
+import { reviewTriggers } from '../../../src/plugins/defaults.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -13,66 +44,24 @@ import {
   writePushTree,
   writeRebasedTree,
   commitPublishedTree,
-} from './posts.ts';
-import { reviewTriggers } from './defaults.ts';
-import { runRepoGit, runTrackerGit, isAncestor, readInstance, runGit, writeInstance } from '../instance.ts';
-import { formatInstanceFlags } from '../status.ts';
-import { existsSync, type FSWatcher, watch as watchFolder } from 'node:fs';
-import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { basename, dirname, join, resolve } from 'node:path';
-import { Effect, Schema, Semaphore, Struct } from 'effect';
-import { stringify } from 'yaml';
-import { type Applied, type Comment, Event, findBranchPull, Issue, isBotLogin, readIssueNumber } from '../event.ts';
-import type { Proposal } from '../proposal.ts';
-import type { PullExport, PullMerge, PullReview } from './pulls.ts';
-import { branchPrefix, hostGit, isAgentBranch, readGit, mergeTreeOnto } from '../git.ts';
-import { waitForLock } from '../owner.ts';
-import { writeFileAtomic } from '../store.ts';
-import { splitFrontmatter } from '../workflow.ts';
-import { JsonValue } from '../meta.ts';
-import { type Checkout, TrackerError } from '../types.ts';
-import {
-  type FindWrite,
-  makeSubjectsLayer,
-  makeTrackerError,
-  type SetHeader,
-  type SetStatus,
-  type SubjectClose,
-  type SubjectFilter,
-  type SubjectWriteData,
-  type WriteSubject,
-} from '../subjects.ts';
-import type { Rpc } from 'effect/rpc';
-
+} from '../../../src/plugins/posts.ts';
+import { findPull, type PullExport, type PullMerge, type PullReview } from '../../../src/plugins/pulls.ts';
 import {
   formatWithheldNote,
   makeIssueFilter,
   makeSubjectHandlers,
-  type SubjectBinding,
   parseIssueLinks,
   parseIssueSearch,
-} from './subjects.ts';
-import { makeDispatch, makeHandlers } from '../dispatch.ts';
+  type SubjectBinding,
+} from '../../../src/plugins/subjects.ts';
+import { verbs } from './folder-cli.ts';
 
-export const findPull = (issues: readonly Issue[], n: number, branch: string | undefined) => {
-  const own = issues.find(t => t.number === n && t.pull);
-  return findBranchPull(own ? [own] : [...issues], own?.pull?.branch ?? branch);
-};
-
-const parseIssueFile = (text: string) => {
-  const { data, body } = splitFrontmatter(text);
-  return { front: data as Partial<Issue>, body };
-};
-
-const formatIssueFile = (front: Partial<Issue>, body: string) => `---\n${stringify(front)}---\n\n${body}\n`;
+const me = 'agentgraph[bot]';
 
 const attempt = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: makeTrackerError });
 
 const holding = new AsyncLocalStorage<readonly { dir: string; held: boolean }[]>();
 
-/** @internal */
 export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A> => {
   const tokens = holding.getStore() ?? [];
   if (tokens.some(t => t.held && t.dir === resolve(dir))) return f();
@@ -121,52 +110,41 @@ const isIssueFolder = (name: string) => /^\d+$/.test(name);
 const isStatusFolder = (name: string) =>
   !isIssueFolder(name) && !/[/\\]/.test(name) && !['', '.', '..', 'origin.git'].includes(name) && !name.startsWith('.');
 
-const findFolders = (entries: ReturnType<typeof readDirEntriesOrEmpty>) =>
-  entries.flatMap(f => (f.isDirectory() ? [f.name] : []));
+const findFolders = (dir: string) => readDirEntriesOrEmpty(dir).flatMap(f => (f.isDirectory() ? [f.name] : []));
 
-const readStatusFolders = (dir: string) => findFolders(readDirEntriesOrEmpty(dir)).filter(isStatusFolder);
-
-/** @internal */
 export const findIssueNumbers = (dir: string) => {
-  const folders = findFolders(readDirEntriesOrEmpty(dir));
-  return [
-    ...new Set(
-      [...folders, ...folders.filter(isStatusFolder).flatMap(s => findFolders(readDirEntriesOrEmpty(join(dir, s))))]
-        .filter(isIssueFolder)
-        .map(Number)
-    ),
-  ].toSorted((a, b) => a - b);
+  const folders = findFolders(dir);
+  const nested = folders.filter(isStatusFolder).flatMap(s => findFolders(join(dir, s)));
+  return [...new Set([...folders, ...nested].filter(isIssueFolder).map(Number))].toSorted((a, b) => a - b);
 };
 
-/** @internal */
 export const findIssueDir = (dir: string, n: number) => {
   const top = join(dir, String(n));
   if (existsSync(top)) return top;
   return (
-    readStatusFolders(dir)
+    findFolders(dir)
+      .filter(isStatusFolder)
       .map(s => join(dir, s, String(n)))
       .find(existsSync) ?? top
   );
 };
 
-const fileIssue = async (dir: string, front: IssueFrontmatter, body: string, first = 1): Promise<number> => {
-  const draft = join(dir, `.new-${randomUUID()}`);
-  await mkdir(draft, { recursive: true });
-  await writeFile(join(draft, 'issue.md'), formatIssueFile({ state: 'open', ...front }, body));
-  for (;;) {
-    const number = Math.max(first - 1, ...findIssueNumbers(dir)) + 1;
-    const made = await rename(draft, join(dir, String(number))).then(
-      () => true,
-      (e: NodeJS.ErrnoException) => (['EEXIST', 'ENOTEMPTY'].includes(e.code ?? '') ? false : Promise.reject(e))
-    );
-    if (made) return number;
-  }
-};
+const formatIssueFile = (front: Partial<Issue>, body: string) => `---\n${stringify(front)}---\n\n${body}\n`;
 
-export const writeIssueFile = (dir: string, front: IssueFrontmatter, body: string, first?: number) =>
-  runLocked(dir, () => fileIssue(dir, front, body, first));
-
-const me = 'agentgraph[bot]';
+export const writeIssueFile = (dir: string, front: IssueFrontmatter, body: string, first = 1) =>
+  runLocked(dir, async () => {
+    const draft = join(dir, `.new-${randomUUID()}`);
+    await mkdir(draft, { recursive: true });
+    await writeFile(join(draft, 'issue.md'), formatIssueFile({ state: 'open', ...front }, body));
+    for (;;) {
+      const number = Math.max(first - 1, ...findIssueNumbers(dir)) + 1;
+      const made = await rename(draft, join(dir, String(number))).then(
+        () => true,
+        (e: NodeJS.ErrnoException) => (['EEXIST', 'ENOTEMPTY'].includes(e.code ?? '') ? false : Promise.reject(e))
+      );
+      if (made) return number;
+    }
+  });
 
 const getIssuePath = (dir: string, n: number, name = 'issue.md') => join(findIssueDir(dir, n), name);
 
@@ -176,7 +154,8 @@ const readIssueFile = (dir: string, n: number, name: string) =>
 const readIssue = async (dir: string, n: number): Promise<Issue | undefined> => {
   const text = await readIssueFile(dir, n, 'issue.md');
   if (text === undefined) return undefined;
-  const { front, body } = parseIssueFile(text);
+  const { data, body } = splitFrontmatter(text);
+  const front = data as Partial<Issue>;
   const [, first = '', rest = ''] = /^#*\s*(.*)\n?([\s\S]*)$/.exec(body.trim()) ?? [];
   const pull = await readIssueFile(dir, n, 'pull.json');
   return {
@@ -206,6 +185,13 @@ const writeIssue = (dir: string, { number, body, url: _url, pull, ...front }: Is
   writePull(dir, number, pull);
 };
 
+const readItemData = async (dir: string, n: number) =>
+  parseJson(
+    Schema.Record(Schema.String, JsonValue),
+    (await readIssueFile(dir, n, 'data.json')) ?? '{}',
+    getIssuePath(dir, n, 'data.json')
+  );
+
 export const writeTimelineEvent = async (
   dir: string,
   m: Omit<Event, 'id' | 'bot' | 'at' | 'comment'> & { comment?: Pick<Comment, 'body' | 'path' | 'line' | 'under'> }
@@ -218,7 +204,15 @@ export const writeTimelineEvent = async (
   return id;
 };
 
-const makeFolderReads = (dir: string, trust?: readonly string[]) => {
+const folders = new Map<string, { lock: Semaphore.Semaphore; held: Map<string, Set<string>> }>();
+
+const makeFolder = (tracker: RequestHost['tracker']) => {
+  if (!tracker?.dir) throw new TrackerError({ message: 'the folder tracker needs the folder of an instance' });
+  const { dir, trust } = tracker;
+  const kept = folders.get(resolve(dir)) ?? { lock: Semaphore.makeUnsafe(1), held: new Map() };
+  folders.set(resolve(dir), kept);
+  const { lock, held } = kept;
+  const who = tracker.as ?? me;
   const shown = (t: Issue): Issue =>
     t.author === me || (trust ? trust.includes(t.author) : !isBotLogin(t.author))
       ? parseIssueLinks({ ...t, body: removeRunLink(t.body) })
@@ -271,60 +265,8 @@ const makeFolderReads = (dir: string, trust?: readonly string[]) => {
     if (!t) throw new TrackerError({ status: 404, message: `no issue #${n}` });
     return t;
   };
-  const io = <A>(f: () => Promise<A>) =>
-    Effect.tryPromise({
-      try: () => runLocked(dir, f),
-      catch: makeTrackerError,
-    });
-  const find = ({ query, limit, ...filter }: SubjectFilter) =>
-    query === undefined
-      ? io(async () => (await readIssues(dir)).filter(makeIssueFilter(filter)).map(shown))
-      : Effect.flatMap(parseIssueSearch(query, { ...filter, ...(limit && { limit }) }), ({ terms, state, limit }) =>
-          io(async () =>
-            (await readIssues(dir))
-              .filter(issue => !issue.pull)
-              .filter(issue => state === 'all' || issue.state === state)
-              .filter(issue =>
-                terms.every(term => `${issue.title}\n${issue.body}`.toLowerCase().includes(term.toLowerCase()))
-              )
-              .slice(0, limit)
-              .map(shown)
-          )
-        );
-  return {
-    readEvents,
-    labelsPath,
-    adopt,
-    readTimeline,
-    must,
-    find,
-    issue: (n: number) => io(async () => ({ ...shown(await must(n)), events: await readIssueEvents(n) })),
-    events: (cursor: string) =>
-      io(async () =>
-        (await Promise.all(findIssueNumbers(dir).map(readIssueEvents)))
-          .flat()
-          .filter(m => m.at > cursor)
-          .toSorted((a, b) => a.at.localeCompare(b.at))
-      ),
-    pull: (n: number, branch: string | undefined) =>
-      attempt(async () => {
-        const pull = findPull(await readIssues(dir), n, branch);
-        return pull && { number: pull.number, diff: readRecordSync(getIssuePath(dir, pull.number, 'diff.patch')) };
-      }),
-    base: readGit({ GIT_DIR: join(dir, 'origin.git') }, ['symbolic-ref', 'HEAD']).pipe(
-      Effect.map(out => out.replace(/^refs\/heads\//, '')),
-      Effect.mapError(e => new TrackerError({ message: e.detail }))
-    ),
-  };
-};
-
-const folders = new Map<string, { lock: Semaphore.Semaphore; held: Map<string, Set<string>> }>();
-
-const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) => {
-  const kept = folders.get(resolve(dir)) ?? { lock: Semaphore.makeUnsafe(1), held: new Map() };
-  folders.set(resolve(dir), kept);
-  const { lock, held } = kept;
-  const who = as ?? me;
+  const io = <A>(f: () => Promise<A>) => attempt(() => runLocked(dir, f));
+  const locked = <A>(f: () => Promise<A>) => lock.withPermits(1)(Effect.uninterruptible(io(f)));
   const git = (work: typeof Checkout.Type, ...args: string[]) =>
     Effect.runPromise(
       Effect.mapError(
@@ -349,7 +291,6 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
     }
     return undefined;
   };
-  const { readEvents, labelsPath, adopt, readTimeline, must } = makeFolderReads(dir, trust);
   const say = (m: Omit<Parameters<typeof writeTimelineEvent>[1], 'actor' | 'trusted'>) =>
     writeTimelineEvent(dir, { ...m, actor: who, trusted: who !== me });
   const tip = async (work: typeof Checkout.Type, branch: string) => {
@@ -363,41 +304,26 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
     return head;
   };
   const open = async ({ body, pull, ...front }: Pick<Issue, 'title' | 'body'> & Partial<Issue>) => {
-    const number = await fileIssue(dir, { labels: [], author: who, ...front }, body);
+    const number = await writeIssueFile(dir, { labels: [], author: who, ...front }, body);
     writePull(dir, number, pull);
     return number;
   };
-
   const writeDiff = async (work: typeof Checkout.Type, k: number, base: string, head: string) =>
     writeFile(getIssuePath(dir, k, 'diff.patch'), await git(work, 'diff', `${await tip(work, base)}...${head}`));
-  const moved = async (work: typeof Checkout.Type, branch: string, head: string) => {
+  const publish = async (work: typeof Checkout.Type, branch: string, was: string | undefined, head: string, tree: string) => {
+    const lease = `--force-with-lease=refs/heads/${branch}:${was ?? ''}`;
+    await git(work, 'push', '-q', lease, 'origin', `${head}:refs/heads/${branch}`);
+    await Effect.runPromise(commitPublishedTree(work, tree, head));
     for (const pr of await readIssues(dir)) {
       if (pr.pull?.branch !== branch || pr.state !== 'open') continue;
       writeIssue(dir, { ...pr, pull: { ...pr.pull, head } });
       await writeDiff(work, pr.number, pr.pull.base, head);
     }
-    return head;
-  };
-  const publish = async (
-    work: typeof Checkout.Type,
-    branch: string,
-    was: string | undefined,
-    head: string,
-    tree: string
-  ) => {
-    const lease = `--force-with-lease=refs/heads/${branch}:${was ?? ''}`;
-    await git(work, 'push', '-q', lease, 'origin', `${head}:refs/heads/${branch}`);
-    await Effect.runPromise(commitPublishedTree(work, tree, head));
-    return `${branch}@${await moved(work, branch, head)}`;
+    return `${branch}@${head}`;
   };
 
   const apply = async (n: number, p: Proposal, work?: typeof Checkout.Type): Promise<Applied> => {
-    const no = (reason: string, away?: true): Applied => ({
-      proposal: p,
-      ok: false,
-      reason,
-      ...(away && { moved: away }),
-    });
+    const no = (reason: string, away?: true): Applied => ({ proposal: p, ok: false, reason, ...(away && { moved: away }) });
     if (p.kind === 'issue') {
       const k = await open({
         title: p.title,
@@ -412,10 +338,9 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
     await adopt(n);
     switch (p.kind) {
       case 'comment': {
-        const all = await readEvents(n);
-        const parent = p.under === undefined ? undefined : all.find(m => m.comment?.id === p.under)?.comment;
+        const parent = p.under === undefined ? undefined : (await readEvents(n)).find(m => m.comment?.id === p.under);
         if (p.under !== undefined && !parent) return no(`no review comment ${p.under} on #${n}`);
-        const { path, line } = parent ?? {};
+        const { path, line } = parent?.comment ?? {};
         const placed = { ...(path && { path }), ...(line && { line }), ...(p.under && { under: p.under }) };
         const id = await say({ issue: n, kind: 'comment', comment: { body: p.body, ...placed } });
         return { proposal: p, ok: true, id, url: `${getIssuePath(dir, n)}#${id}` };
@@ -542,16 +467,40 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
     }
   };
 
-  const writeClosed = async (n: number) => {
-    const t = await readIssue(dir, n);
-    if (!t) throw new Error(`no issue #${n}`);
-    writeIssue(dir, { ...t, state: 'closed' });
-    await say({ issue: n, kind: 'closed' });
-  };
-  const locked = <A>(f: () => Promise<A>) =>
-    lock.withPermits(1)(Effect.uninterruptible(attempt(() => runLocked(dir, f))));
-
   return {
+    dir,
+    read: (n: number) => io(async () => ({ ...shown(await must(n)), events: await readIssueEvents(n) })),
+    find: ({ query, limit, ...filter }: SubjectFilter) =>
+      query === undefined
+        ? io(async () => (await readIssues(dir)).filter(makeIssueFilter(filter)).map(shown))
+        : Effect.flatMap(parseIssueSearch(query, { ...filter, ...(limit && { limit }) }), ({ terms, state, limit }) =>
+            io(async () =>
+              (await readIssues(dir))
+                .filter(issue => !issue.pull)
+                .filter(issue => state === 'all' || issue.state === state)
+                .filter(issue =>
+                  terms.every(term => `${issue.title}\n${issue.body}`.toLowerCase().includes(term.toLowerCase()))
+                )
+                .slice(0, limit)
+                .map(shown)
+            )
+          ),
+    events: (cursor: string) =>
+      io(async () =>
+        (await Promise.all(findIssueNumbers(dir).map(readIssueEvents)))
+          .flat()
+          .filter(m => m.at > cursor)
+          .toSorted((a, b) => a.at.localeCompare(b.at))
+      ),
+    readPull: (n: number, branch: string | undefined) =>
+      attempt(async () => {
+        const pull = findPull(await readIssues(dir), n, branch);
+        return pull && { number: pull.number, diff: readRecordSync(getIssuePath(dir, pull.number, 'diff.patch')) };
+      }),
+    base: readGit({ GIT_DIR: join(dir, 'origin.git') }, ['symbolic-ref', 'HEAD']).pipe(
+      Effect.map(out => out.replace(/^refs\/heads\//, '')),
+      Effect.mapError(e => new TrackerError({ message: e.detail }))
+    ),
     write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, host: SubjectBinding) =>
       Effect.map(
         locked(() => apply(Number(host.subject.id), makePostableProposal(proposal, link).posted, checkout)),
@@ -587,7 +536,7 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
         const body = makeBodyWithStatus(t.body, header);
         if (body !== t.body) writeIssue(dir, { ...t, body });
       }),
-    readData: (_: undefined, { subject }: SubjectBinding) =>
+    readData: ({ subject }: SubjectBinding) =>
       locked(async () => {
         const n = Number(subject.id);
         return { ...(await readItemData(dir, n)), folder: { labels: (await must(n)).labels } };
@@ -612,11 +561,11 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
         const pr = findPull(await readIssues(dir), n, branch);
         if (!pr || pr.state !== 'open') throw new Error(`#${n} has no open pull request`);
         const { base, branch: from, head } = pr.pull;
-        const git = { tracker: dir };
-        const at = await runTrackerGit(git, ['rev-parse', `refs/heads/${base}`]);
-        if (!(await isAncestor(git, at, head)))
+        const i = { tracker: dir };
+        const at = await runTrackerGit(i, ['rev-parse', `refs/heads/${base}`]);
+        if (!(await isAncestor(i, at, head)))
           throw new Error(`${base} moved since ${from} branched; review ${n} changes "rebase" first`);
-        await runTrackerGit(git, ['update-ref', `refs/heads/${base}`, head, at]);
+        await runTrackerGit(i, ['update-ref', `refs/heads/${base}`, head, at]);
         const merged = await apply(pr.number, { kind: 'merge', number: pr.number, head });
         if (!merged.ok) throw new Error(merged.reason ?? 'merge was refused');
         for (const t of (await readIssues(dir)).filter(t => t.state === 'open'))
@@ -629,7 +578,10 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
         const issues = await readIssues(dir);
         const open = new Set(issues.filter(t => t.state === 'open').map(t => t.number));
         const closed = [...new Set([n, findPull(issues, n, branch)?.number ?? n])].filter(k => open.has(k));
-        for (const k of closed) await writeClosed(k);
+        for (const k of closed) {
+          writeIssue(dir, { ...(await must(k)), state: 'closed' });
+          await say({ issue: k, kind: 'closed' });
+        }
         return closed;
       }),
     exportPull: ({ branch, checkout, ...to }: Rpc.Payload<typeof PullExport>, { subject }: SubjectBinding) =>
@@ -640,20 +592,11 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
   };
 };
 
-const apply = (dir: string, as: string, n: number, p: Proposal) =>
-  Effect.runPromise(
-    makeFolderWriter(dir, as)
-      .write({ proposal: p }, { subject: { plugin: 'folder', id: String(n) }, operation: randomUUID() })
-      .pipe(
-        Effect.filterOrFail(
-          applied => applied.ok,
-          applied => new TrackerError({ message: applied.reason ?? `${p.kind} was refused` })
-        )
-      )
+const succeeds = (run: Promise<unknown>) =>
+  run.then(
+    () => true,
+    () => false
   );
-
-export const writeComment = (dir: string, as: string, n: number, body: string) =>
-  apply(dir, as, n, { kind: 'comment', body });
 
 const writePullToRepo = async (
   dir: string,
@@ -664,13 +607,7 @@ const writePullToRepo = async (
   const i = { tracker: dir };
   const home = dirname(dir);
   const { branch, base, head } = pr.pull;
-  const stat = await runTrackerGit(i, [
-    'diff',
-    '--stat',
-    '--no-ext-diff',
-    '--no-textconv',
-    `refs/heads/${base}...${head}`,
-  ]);
+  const stat = await runTrackerGit(i, ['diff', '--stat', '--no-ext-diff', '--no-textconv', `refs/heads/${base}...${head}`]);
   if (to.patch && pr.state === 'merged') return { why: `#${pr.number} is merged into ${base}` };
   if (to.patch) {
     const patch = await runTrackerGit(i, ['format-patch', '--stdout', `refs/heads/${base}..${head}`]);
@@ -711,12 +648,6 @@ const writePullToRepo = async (
   return { ref: name, base, stat };
 };
 
-const succeeds = (run: Promise<unknown>) =>
-  run.then(
-    () => true,
-    () => false
-  );
-
 const sendPack = async (dir: string, checkout: string, list: string) => {
   const packs = await runRepoGit(checkout, ['rev-parse', '--path-format=absolute', '--git-path', 'objects/pack']);
   const pack = await Effect.runPromise(
@@ -730,45 +661,32 @@ const sendPack = async (dir: string, checkout: string, list: string) => {
   return join(packs, `pack-${id}.keep`);
 };
 
-const readItemData = async (dir: string, n: number) =>
-  parseJson(
-    Schema.Record(Schema.String, JsonValue),
-    (await readIssueFile(dir, n, 'data.json')) ?? '{}',
-    getIssuePath(dir, n, 'data.json')
-  );
-
-const readFolderDir = (tracker: RequestHost['tracker']) => {
-  if (!tracker?.dir) throw new TrackerError({ message: 'the folder tracker needs a folder: --tracker <dir>' });
-  return tracker.dir;
-};
-const readFolder = (tracker: RequestHost['tracker']) => makeFolderReads(readFolderDir(tracker), tracker?.trust);
-const writeFolder = (tracker: RequestHost['tracker']) =>
-  makeFolderWriter(readFolderDir(tracker), tracker?.as, tracker?.trust);
-
 export const folder = () =>
   makePlugin({
     name: 'folder',
+    env: ['AGENTGRAPH_TRACKER_DIR'],
     data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     triggers: reviewTriggers,
     watch: watchTrackerEdits,
+    cli: verbs,
     handles: makeSubjectHandlers({
-      read: (_, { tracker, subject }) => readFolder(tracker).issue(readIssueNumber(subject)),
-      find: (filter, { tracker }) => readFolder(tracker).find(filter),
-      events: ({ cursor }, { tracker }) => readFolder(tracker).events(cursor),
-      base: (_, { tracker }) => readFolder(tracker).base,
-      write: (payload, host) => writeFolder(host.tracker).write(payload, host),
-      findWrite: (payload, host) => writeFolder(host.tracker).findWrite(payload, host),
-      setStatus: (payload, host) => writeFolder(host.tracker).setStatus(payload, host),
-      setHeader: (payload, host) => writeFolder(host.tracker).setHeader(payload, host),
-      readPull: ({ branch }, { tracker, subject }) => readFolder(tracker).pull(readIssueNumber(subject), branch),
-      reviewPull: (payload, host) => writeFolder(host.tracker).reviewPull(payload, host),
-      mergePull: (payload, host) => writeFolder(host.tracker).mergePull(payload, host),
-      exportPull: (payload, host) => writeFolder(host.tracker).exportPull(payload, host),
-      close: (payload, host) => writeFolder(host.tracker).close(payload, host),
-      readData: (_, host) => writeFolder(host.tracker).readData(undefined, host),
-      writeData: (payload, host) => writeFolder(host.tracker).writeData(payload, host),
+      read: (_, { tracker, subject }) => makeFolder(tracker).read(readIssueNumber(subject)),
+      find: (filter, { tracker }) => makeFolder(tracker).find(filter),
+      events: ({ cursor }, { tracker }) => makeFolder(tracker).events(cursor),
+      base: (_, { tracker }) => makeFolder(tracker).base,
+      readPull: ({ branch }, { tracker, subject }) => makeFolder(tracker).readPull(readIssueNumber(subject), branch),
+      write: (payload, host) => makeFolder(host.tracker).write(payload, host),
+      findWrite: (payload, host) => makeFolder(host.tracker).findWrite(payload, host),
+      setStatus: (payload, host) => makeFolder(host.tracker).setStatus(payload, host),
+      setHeader: (payload, host) => makeFolder(host.tracker).setHeader(payload, host),
+      reviewPull: (payload, host) => makeFolder(host.tracker).reviewPull(payload, host),
+      mergePull: (payload, host) => makeFolder(host.tracker).mergePull(payload, host),
+      exportPull: (payload, host) => makeFolder(host.tracker).exportPull(payload, host),
+      close: (payload, host) => makeFolder(host.tracker).close(payload, host),
+      readData: (_, host) => makeFolder(host.tracker).readData(host),
+      writeData: (payload, host) => makeFolder(host.tracker).writeData(payload, host),
       tracker: (_, { tracker }) => {
-        const mirror = join(readFolderDir(tracker), 'origin.git');
+        const mirror = join(makeFolder(tracker).dir, 'origin.git');
         return Effect.succeed({ origin: mirror, mirror, local: true as const });
       },
     }),
@@ -793,3 +711,15 @@ export const makeFolderLayer = (dir: string, as?: string, trust?: readonly strin
     request => Object.hasOwn(handles, request._tag)
   );
 };
+
+export const writeComment = (dir: string, as: string, n: number, body: string) =>
+  Effect.runPromise(
+    makeFolder({ plugin: 'folder', dir, as })
+      .write({ proposal: { kind: 'comment', body } }, { subject: { plugin: 'folder', id: String(n) }, operation: randomUUID() })
+      .pipe(
+        Effect.filterOrFail(
+          applied => applied.ok,
+          applied => new TrackerError({ message: applied.reason ?? 'comment was refused' })
+        )
+      )
+  );

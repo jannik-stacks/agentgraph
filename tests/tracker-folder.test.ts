@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { folder, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
+import { folder, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
 import { findBranchPull } from '../src/event.ts';

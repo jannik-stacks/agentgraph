@@ -5,7 +5,7 @@ import { Effect, Exit, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { readSubject } from '../src/subjects.ts';
-import { findIssueNumbers } from '../src/plugins/folder.ts';
+import { findIssueNumbers } from '../examples/plugins/trackers/folder.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';

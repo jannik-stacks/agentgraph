@@ -10,7 +10,7 @@ const eventType = /\btype: '([\w-]+)';/;
 
 const hits = (pattern, ...flags) => {
   try {
-    return execFileSync('git', ['grep', '-n', '--untracked', ...flags, '-e', pattern, '--', 'src', 'harnesses', 'agentgraph.config.ts', 'studio', 'bin', 'tests'], {
+    return execFileSync('git', ['grep', '-n', '--untracked', ...flags, '-e', pattern, '--', 'src', 'harnesses', 'agentgraph.config.ts', 'studio', 'bin', 'tests', 'examples/plugins'], {
       encoding: 'utf8',
     })
       .split('\n')

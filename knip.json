@@ -23,6 +23,7 @@
     "tune/**!",
     "studio/src/**/*.{ts,tsx}!",
     "studio/*.ts!",
+    "examples/plugins/trackers/{folder,folder-cli,agentgraph.config}.ts!",
     "examples/*/scripts/**"
   ],
   "vitest": false,

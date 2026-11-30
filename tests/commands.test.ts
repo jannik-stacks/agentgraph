@@ -14,6 +14,7 @@ describe('commands', () => {
       'bin/usage.mjs',
       'bin/run.ts',
       'bin/cli.ts',
+      'examples/plugins/trackers/folder-cli.ts',
       'package.json',
       'studio/package.json',
     ])

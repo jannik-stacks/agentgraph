@@ -1,6 +1,5 @@
 import { isRunOn } from './event.ts';
 import { randomUUID } from 'node:crypto';
-import type { Instance } from './settings.ts';
 import type { Syntax } from './plugin.ts';
 import { Effect, Layer, Schedule, Stream } from 'effect';
 import { HttpRouter } from 'effect/http';
@@ -9,17 +8,8 @@ import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
-import { findSubjects, readSubject, readSubjectEvents, SubjectClose, Subjects, writeProposal } from './subjects.ts';
-import {
-  mergePull,
-  PullExport,
-  PullMerge,
-  PullRead,
-  PullReview,
-  runPullRequest,
-  writeClosedIssue,
-} from './trackers.ts';
-import type { PluginRequest } from './requests.ts';
+import { findSubjects, readSubject, readSubjectEvents, Subjects, writeProposal } from './subjects.ts';
+import { PullRead, runPullRequest } from './trackers.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
@@ -39,7 +29,7 @@ export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, dat
 export const makeInstanceHost = (
   config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks']; format?: Syntax['format'] },
   tracker?: { layer: Layer.Layer<Subjects>; local?: true | undefined },
-  local?: { instance: Instance; drive: (instruction: Instruction) => Promise<RunRecord[]> }
+  local?: { drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
   const { data } = config;
   const store: InstanceHost['store'] = Effect.runSync(Store.pipe(Effect.provide(fileStore(data))));
@@ -50,16 +40,6 @@ export const makeInstanceHost = (
   const fail = (e: unknown) => ActionError.make({ message: e instanceof Error ? e.message : String(e) });
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });
   const refuse = Effect.fail(ActionError.make({ message: 'this host serves no instance' }));
-  const own = <A>(request: PluginRequest, act: (i: Instance) => Effect.Effect<A, TrackerError, Subjects>) =>
-    local && services
-      ? provided(
-          Effect.flatMap(Subjects, subjects =>
-            subjects.handles(request)
-              ? act(local.instance)
-              : Effect.fail(new TrackerError({ message: 'this host serves no instance' }))
-          )
-        ).pipe(Effect.mapError(fail))
-      : refuse;
   const listOn = (issue?: number) => Effect.map(store.list(), runs => runs.filter(r => isRunOn(r, issue)));
   const actions = Actions.of({
     runs: () => refuse,
@@ -113,15 +93,7 @@ export const makeInstanceHost = (
       }).pipe(Effect.mapError(fail)),
     label: ({ id, patch }) => writeStoredRunLabels(data, id, patch).pipe(Effect.mapError(fail)),
     instruct: instruction => (local ? attempt(() => local.drive(instruction)) : refuse),
-    review: ({ issue, verdict, text }) =>
-      own(PullReview, i => runPullRequest(PullReview, i.data, issue, { kind: verdict, comment: { body: text } })),
-    merge: ({ issue }) => own(PullMerge, i => mergePull(i.data, issue)),
-    export: ({ issue, ...to }) =>
-      own(PullExport, i =>
-        Effect.map(runPullRequest(PullExport, i.data, issue, { checkout: i.checkout, ...to }), result => result ?? null)
-      ),
     prune: ({ apply }) => attempt(() => pruneLogs(data, apply)),
-    close: ({ issue }) => own(SubjectClose, i => writeClosedIssue(i.data, issue)),
   });
   return {
     data,
@@ -135,7 +107,7 @@ export const makeInstanceHost = (
 };
 
 const userHeader = 'x-agentgraph-user';
-const localActions = new Set(['instruct', 'review', 'merge', 'export', 'close', 'prune']);
+const localActions = new Set(['instruct', 'prune']);
 const writeActions = new Set([...localActions, 'say', 'label']);
 
 export const makeActionWebHandler = (

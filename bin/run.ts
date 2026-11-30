@@ -21,13 +21,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { ConfigProvider, Effect, Fiber, type Layer, Redacted, Schedule, Schema, Stream } from 'effect';
 import { readArgs } from './cli.ts';
 import { makeInstanceHost, readEngineErrors, runLocalActions } from '../src/engine.ts';
-import { PullExport, PullMerge, PullReview, runPullRequest } from '../src/plugins/pulls.ts';
+import { PullExport, runPullRequest } from '../src/plugins/pulls.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
 import type { PluginRequest } from '../src/requests.ts';
-import { SubjectClose, Subjects, writeSubject } from '../src/subjects.ts';
+import { Subjects } from '../src/subjects.ts';
 import { readHarnessFile, readConfiguredGraph, splitNames, type Provider } from '../src/harnesses.ts';
 import {
   ensureBase,
@@ -40,10 +40,10 @@ import {
   findRepo,
   writeImportedRun,
 } from '../src/instance.ts';
-import { findPullIssue, formatGraphName, whyGraphUncommitted, writeInstanceProvider } from './instance.ts';
+import { formatGraphName, readInstanceVerbs, whyGraphUncommitted, writeInstanceProvider } from './instance.ts';
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
-import { removeShellSettings, readInstanceEnv, readTrackerEvents, start, writeTriggeringIssue } from '../src/main.ts';
+import { removeShellSettings, readInstanceEnv, readTrackerEvents, start } from '../src/main.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
@@ -57,7 +57,7 @@ import {
   whyRunnerRefuses,
 } from '../src/services.ts';
 import { fileStore, Store, writeIdleRunsCompressed } from '../src/store.ts';
-import { parseLabelPatch, parseLabels, writeStoredRunLabels } from '../src/labels.ts';
+import { parseLabelPatch, writeStoredRunLabels } from '../src/labels.ts';
 import { formatReason, type RunRecord, isOnSubject, sandboxImage } from '../src/types.ts';
 
 const manifest = new URL('../package.json', import.meta.url);
@@ -66,9 +66,14 @@ const { version } = parseJson(
   readFileSync(manifest, 'utf8'),
   manifest.pathname
 );
-const parsed = await readArgs(process.argv.slice(2), version);
+const argv = process.argv.slice(2);
+const verbs = await readInstanceVerbs(argv).catch((e: Error) => {
+  console.error(e.message);
+  return process.exit(1);
+});
+const parsed = await readArgs(argv, version, verbs);
 if (typeof parsed === 'number') process.exit(parsed);
-const { values, rest } = parsed;
+const { values, rest, flags } = parsed;
 const { verb } = parsed;
 const overrides = values.base === undefined ? {} : { base: values.base };
 const usage = `see agi ${verb} --help`;
@@ -93,13 +98,6 @@ const isIssueNumber = (k: number) => Number.isInteger(k) && k > 0;
 const n = Number(rest[0]);
 const numbered = () => (isIssueNumber(n) ? n : fail(`${verb} takes an issue number\n${usage}`));
 const readText = () => rest.slice(1).join(' ').trim();
-const startLabels = (() => {
-  try {
-    return parseLabels(parseLabelPatch(values['run-label'] ?? []));
-  } catch (e) {
-    return fail((e as Error).message);
-  }
-})();
 const relabel = async (data: string, id = rest[0] ?? '') => {
   try {
     const labels = await Effect.runPromise(writeStoredRunLabels(data, id, parseLabelPatch(rest.slice(1))));
@@ -128,7 +126,8 @@ const makeHarnessChoice = (provider: string | undefined) => ({
 const formatUnserved = (provider: Provider, harness: string) =>
   `${provider.name} does not serve ${harness}. It serves ${provider.harnesses.join(' and ')}.`;
 const checkGraph = async (graph: string, i: Instance | undefined) => {
-  const picked = selection && existsSync(graph) && (await pickTracker(selection, scope.settings.config));
+  const picked =
+    existsSync(graph) && pickTracker(await readConfiguredPlugins(scope.settings.config), scope.settings.pluginEnv);
   const problems = await Effect.runPromise(
     Effect.all([readHarnessFile(scope.settings), readConfiguredGraph(graph, scope.settings, i, overrides)]).pipe(
       Effect.flatMap(([{ providers = [], provider: named }, loaded]) => {
@@ -282,17 +281,12 @@ const trapInterrupt = (release?: () => Promise<void>) => {
 let trackerSetup: Awaited<ReturnType<typeof makeTrackerSetup>>;
 
 const callVerbs = ['stop', 'cancel', 'restart', 'answer', 'resume'];
-if (verb === 'start' && values.issue === undefined && values.step !== undefined)
-  fail('start takes --step only with --issue');
 const instruction =
-  (verb === 'check' && values.runs) || callVerbs.includes(verb) || (verb === 'start' && values.issue !== undefined)
-    ? instructed()
-    : undefined;
+  (verb === 'check' && values.runs) || callVerbs.includes(verb) || verb === 'start' ? instructed() : undefined;
 const host = await readHostSettings({ data: values.data }).catch((e: Error) => fail(e.message));
 const root = host.data;
 const commandEnv = {
   ...(values.logs !== undefined && { AGENTGRAPH_CHECK_LOGS: values.logs }),
-  ...(values.tracker !== undefined && { AGENTGRAPH_TRACKER: values.tracker }),
   ...(values.runner !== undefined && { AGENTGRAPH_RUNNER: values.runner }),
   ...(values.config !== undefined && { AGENTGRAPH_CONFIG: resolve(values.config) }),
 };
@@ -317,7 +311,7 @@ if (control) {
 }
 if (named.length > 1 && verb !== 'loop') fail(`${verb} takes one --instance\n${usage}`);
 if (verb === 'loop' && (named.length > 1 || (!named.length && !values.repo && !(await findRepo(resolve('.')))))) {
-  for (const flag of ['repo', 'dir', 'base', 'tracker', 'runner', 'read-only'] as const)
+  for (const flag of ['repo', 'dir', 'base', 'runner', 'read-only'] as const)
     if (values[flag]) fail(`--${flag} applies to one instance; set it in each instance.yaml`);
   const served = named.length
     ? await Promise.all(named.map(name => readPickedInstance(root, name, false))).catch((e: Error) => fail(e.message))
@@ -339,7 +333,6 @@ const i = isGraphCheck
 let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), {}, commandEnv);
 const graphDir = values.dir ?? scope.settings.graph;
 const selected = i ? formatInstanceFlags(i.checkout, root, basename(i.dir)) : '';
-const selection = scope.settings.tracker;
 if (isGraphCheck) await checkGraph(resolve(values.dir!), i);
 if (!i) {
   if (verb === 'show') await showInstances(root);
@@ -356,21 +349,8 @@ if (!i) {
     await relabel(i.data);
     process.exit(0);
   }
-  if (
-    verb === 'show' &&
-    rest[0] !== 'graph' &&
-    !['folder', 'github'].includes(selection) &&
-    !existsSync(join(resolve(selection), 'origin.git'))
-  ) {
-    const runs = await listRuns(i.data, rest[0] ? numbered() : undefined);
-    printRuns(runs);
-    for (const line of findRunsWaitingOnPeople(runs).flatMap(run => formatNextSteps(run, undefined, selected)))
-      console.log(line);
-    process.exit(0);
-  }
   const graph =
-    ((verb === 'show' && rest[0] !== 'graph') || ['export', 'close', 'import'].includes(verb)) &&
-    ['folder', 'github'].includes(selection)
+    (verb === 'show' && rest[0] !== 'graph') || verb === 'import' || Object.hasOwn(verbs, verb)
       ? ''
       : await ensureInstanceGraph(i, graphDir).catch((e: Error) => fail(e.message, 1));
   scope.settings.graph = graph;
@@ -387,7 +367,7 @@ async function openTracker(instance: Instance, scope: InstanceEnv) {
   const setup = await makeTrackerSetup(current).catch((e: Error) => fail(e.message, 1));
   if (setup.mirror && !existsSync(setup.mirror))
     fail(
-      `the tracker folder ${instance.tracker} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
+      `the tracker folder ${dirname(setup.mirror)} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
     );
   return { setup, current };
 }
@@ -405,7 +385,7 @@ function instructed() {
   }
   if (verb === 'start') {
     const issue = Number(values.issue);
-    if (!isIssueNumber(issue) || !values.workflow) fail('start --issue takes an issue number and --workflow <name>');
+    if (!isIssueNumber(issue) || !values.workflow) fail(`start takes --issue <n> and --workflow <name>\n${usage}`);
     const text = rest.join(' ').trim();
     return {
       ...call,
@@ -466,7 +446,8 @@ async function exportToRepo(
   ).catch((e: Error) => ({ why: e.message }));
 }
 
-async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType<typeof openTracker>>, graph: string) {
+async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType<typeof openTracker>>, known: string) {
+  let graph = known;
   trackerSetup = setup;
   const writer = setup.layer(current.trust, i.owner);
   const format = (await readConfiguredPlugins(current.config)).syntaxes[0]?.format;
@@ -494,118 +475,40 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         makeInstanceHost(
           { data: i.data, ...(format && { format }) },
           { layer: writer, local: setup.local },
-          { instance: i, drive: startInstruction }
+          { drive: startInstruction }
         ),
         call
       )
     ).catch((e: Error) => fail(e.message, 1));
   const synced = async () => {
+    graph ||= scope.settings.graph = await ensureInstanceGraph(i, graphDir).catch((e: Error) => fail(e.message, 1));
     const why = await ensureMirrorBase(setup, i);
     if (why) fail(why, 1);
     const uncommitted = await whyGraphUncommitted(i, graph);
     if (uncommitted) console.error(uncommitted);
     return graph;
   };
+  const plugin = verbs[verb];
+  if (plugin)
+    return plugin.run(
+      { args: rest, flags },
+      {
+        instance: i,
+        layer: trust => setup.layer(trust ?? current.trust, i.owner),
+        ...(format && { format }),
+        sync: async () => void (await synced()),
+        prepare: async nothing => (await prepare(i, await synced(), nothing)).loaded,
+        drive: (issue, labels) => runIssueInForeground(i, issue, graph, labels),
+        report: (issue, merged, written) => report(i, issue, merged, written),
+        fail,
+      }
+    );
   switch (verb) {
     case 'studio':
       await synced();
       return openStudio(i);
-    case 'start': {
-      if (instruction) return printRuns(await act(client => client.instruct(instruction)));
-      if (!setup.local) fail("open the issue on the tracker; the App's own issues do not start runs");
-      const text = rest.join(' ').trim();
-      if (!text) fail(`start takes the issue text\n${usage}`);
-      const graph = await synced();
-      const { loaded } = await prepare(i, graph, 'Nothing was filed.');
-      if (values['run-label'] && readLoopHolder(i.checkout))
-        fail(
-          `a loop drives this repo, so the run is not started here: start without --run-label, then agi label <run id>${selected}`
-        );
-      const issue = await writeTriggeringIssue(
-        loaded,
-        setup.layer(loaded.trust, i.owner),
-        text,
-        i.owner,
-        values.workflow,
-        values.label
-      ).catch((e: Error) => fail(e.message));
-      console.log(`#${issue} ${text.split('\n')[0]}`);
-      return runIssueInForeground(i, issue, graph);
-    }
-    case 'say': {
-      const tracker = setup.local ? writer : fail("comment on the tracker; the App's own comments do not reach runs");
-      if (!readText()) fail(`say takes text\n${usage}`);
-      const issue = await findPullIssue(tracker, i.data, numbered(), scope.config);
-      const graph = await synced();
-      await prepare(i, graph, 'Nothing was posted.');
-      if (values.line) {
-        const [, path, line] = /^(.+):(\d+)$/.exec(values.line) ?? fail('--line takes <path>:<line>');
-        if (await handles(tracker, PullReview, scope.config))
-          await Effect.runPromise(
-            runPullRequest(PullReview, i.data, n, {
-              kind: 'comment',
-              comment: {
-                body: format?.({ verb: 'answer', input: { text: readText() } }) ?? readText(),
-                path: path!,
-                line: Number(line),
-              },
-            }).pipe(Effect.provide(tracker), Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-          );
-      } else await act(client => client.say({ issue: n, text: readText() }));
-      if (values.label)
-        await Effect.runPromise(
-          writeSubject(issue, { kind: 'label', add: values.label, remove: [] }).pipe(Effect.provide(tracker))
-        );
-      return runIssueInForeground(i, issue, graph);
-    }
-    case 'review': {
-      if (!(await handles(setup.layer(current.trust), PullReview, scope.config)))
-        fail('review this pull request on the tracker');
-      const verdict = ({ approve: 'approved', changes: 'changes_requested' } as const)[
-        rest[1] as 'approve' | 'changes'
-      ];
-      if (!verdict) fail('review takes approve or changes');
-      const text = rest.slice(2).join(' ').trim();
-      const issue = await findPullIssue(setup.layer(current.trust), i.data, numbered(), scope.config);
-      const graph = await synced();
-      const prepared = verdict === 'changes_requested' && (await prepare(i, graph, 'Nothing was posted.'));
-      await act(client => client.review({ issue: n, verdict, text }));
-      if (prepared) return runIssueInForeground(i, issue, graph);
-      console.log(`approved #${n}`);
-      return;
-    }
-    case 'merge': {
-      if (!(await handles(setup.layer(current.trust), PullMerge, scope.config)))
-        fail('merge this pull request on the tracker');
-      await synced();
-      const pull = await act(client => client.merge({ issue: numbered() }));
-      console.log(`${pull.base} at ${pull.head.slice(0, 7)} in agentgraph`);
-      return report(i, n, true);
-    }
-    case 'export': {
-      if (!(await handles(setup.layer(current.trust), PullExport, scope.config)))
-        fail('export applies to a local tracker');
-      const result = await act(client =>
-        client.export({
-          issue: numbered(),
-          ...(values.as && { as: values.as }),
-          ...(values.patch && { patch: values.patch }),
-        })
-      );
-      if (!result) return fail(`#${n} has no pull request`, 1);
-      if ('why' in result)
-        return fail(values.patch ? result.why : `${result.why}; try --as <branch> or --patch <file>`, 1);
-      if (!values.patch) return report(i, n, false, result);
-      console.log(`${result.stat}\nPatch: ${result.ref}    git am ${formatShellWord(result.ref)}`);
-      return;
-    }
-    case 'close': {
-      if (!(await handles(setup.layer(current.trust), SubjectClose, scope.config)))
-        fail('close this issue on the tracker');
-      const closed = await act(client => client.close({ issue: numbered() }));
-      console.log(closed.length ? `closed #${closed.join(' and #')}` : `nothing open on #${n}`);
-      return;
-    }
+    case 'start':
+      return printRuns(await act(client => client.instruct(instruction!)));
     case 'show': {
       const { issues, runs, notes } = await act(client => client.show(rest[0] ? { issue: numbered() } : {}));
       if (rest[0]) {
@@ -624,7 +527,12 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
             )
           : []),
         ...findRunsWaitingOnPeople(runs).flatMap(run =>
-          formatNextSteps(run, scope.settings.tracker === 'github' ? scope.settings.repo : undefined, selected)
+          formatNextSteps(
+            run,
+            scope.settings.tracker === 'github' ? scope.settings.repo : undefined,
+            selected,
+            Object.keys(verbs)
+          )
         ),
         ...notes,
       ];
@@ -686,7 +594,7 @@ function watchRuns(i: Instance, issue: number) {
   };
 }
 
-async function runIssueInForeground(i: Instance, issue: number, graph: string) {
+async function runIssueInForeground(i: Instance, issue: number, graph: string, labels: Record<string, string> = {}) {
   trapInterrupt();
   if (readLoopHolder(i.checkout)) {
     console.log(`a loop drives this repo and takes #${issue} on its next sync; agi show ${issue}${selected}`);
@@ -702,7 +610,7 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string) {
       instance: i,
       ...overrides,
       setup: { ...scope, tracker: trackerSetup },
-      labels: startLabels,
+      labels,
     },
     undefined,
     stopping.signal
@@ -712,7 +620,7 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string) {
   });
   await stop();
   if (!runs) {
-    console.log(`stopped; agi say ${issue} "go on"${selected} resumes it`);
+    console.log(Object.hasOwn(verbs, 'say') ? `stopped; agi say ${issue} "go on"${selected} resumes it` : 'stopped');
     process.exit(130);
   }
   if (runs.length === 0) console.log(`nothing to do on #${issue}`);
@@ -748,7 +656,7 @@ async function report(i: Instance, issue: number, merged = false, written?: Awai
   const result = written ?? (await exportToRepo(trackerSetup.layer(scope.settings.trust), i, issue, scope.config));
   if (result && 'why' in result)
     console.log(
-      `not written to your repo: ${result.why}\n  agi export ${issue} ${i.readonly ? '--patch <file>' : '--as <branch>'}${selected}`
+      `not written to your repo: ${result.why}${Object.hasOwn(verbs, 'export') ? `\n  agi export ${issue} ${i.readonly ? '--patch <file>' : '--as <branch>'}${selected}` : ''}`
     );
   else if (result) {
     const { ref, base, stat } = result;
@@ -760,7 +668,12 @@ async function report(i: Instance, issue: number, merged = false, written?: Awai
   }
   const runs = await listRuns(i.data, issue);
   const waiting = findRunsWaitingOnPeople(runs).flatMap(run =>
-    formatNextSteps(run, scope.settings.tracker === 'github' ? scope.settings.repo : undefined, selected)
+    formatNextSteps(
+      run,
+      scope.settings.tracker === 'github' ? scope.settings.repo : undefined,
+      selected,
+      Object.keys(verbs)
+    )
   );
   for (const line of waiting.filter(l => !l.startsWith('  '))) console.log(line);
   const last = runs.toSorted((a, b) => a.started.localeCompare(b.started)).at(-1);
@@ -1003,7 +916,7 @@ async function serveLocked(
             console.log(
               tag +
                 ('why' in result
-                  ? `#${issue} not written: ${result.why}; agi export ${issue} --as <branch>${selected}`
+                  ? `#${issue} not written: ${result.why}${Object.hasOwn(verbs, 'export') ? `; agi export ${issue} --as <branch>${selected}` : ''}`
                   : `#${issue} in your repo as ${result.ref}`)
             );
         }
@@ -1051,8 +964,9 @@ async function showInstances(root: string) {
     const waiting = findRunsWaitingOnPeople(await listRuns(i.data)).flatMap(run =>
       formatNextSteps(
         run,
-        i.trackerName === 'github' ? i.repo : undefined,
-        formatInstanceFlags(i.checkout, root, basename(i.dir))
+        run.subject.plugin === 'github' ? i.repo : undefined,
+        formatInstanceFlags(i.checkout, root, basename(i.dir)),
+        Object.keys(verbs)
       )
     );
     console.log(`${i.checkout}${existsSync(i.checkout) ? '' : ' (gone)'}  ${i.dir}`);

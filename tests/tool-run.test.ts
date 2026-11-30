@@ -11,7 +11,7 @@ import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { reply, start, loadShippedGraph } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { write, writePlugin, makeIssueSubject } from './kit.ts';
 import { readTrace, world } from './world.ts';
 import { type SessionSpec } from '../src/types.ts';

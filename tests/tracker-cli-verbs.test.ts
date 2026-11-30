@@ -4,8 +4,8 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Proposal } from '../src/proposal.ts';
 
-import { writeTriggeringIssue } from '../src/main.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
@@ -33,7 +33,7 @@ describe('the human verbs on a tracker folder', () => {
       [start('i'), wrote('hello.txt', 'hello\n'), reply(push('feat: add hello'), pull)],
       [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
     ]);
-    expect(w.seen[0]!.tracker).toBe(w.dir);
+    expect(w.seen[0]!.trackerDir).toBe(w.dir);
     expect(first.map(r => [r.step, r.status])).toEqual([['merge', 'waiting']]);
     expect(readFileSync(issuePath(w.dir, 2, 'diff.patch'), 'utf8')).toContain('+hello');
     expect(await w.tracker('show')).toBe(

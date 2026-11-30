@@ -1,6 +1,7 @@
 import type { Subject, VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
-import { eyes, folder, github, limits } from '../src/plugins/index.ts';
+import { eyes, github, limits } from '../src/plugins/index.ts';
+import { folder } from '../examples/plugins/trackers/folder.ts';
 import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';
 import { Subjects } from '../src/subjects.ts';
 import type { Rpc } from 'effect/rpc';
@@ -11,7 +12,7 @@ import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
-import settings from '../agentgraph.config.ts';
+import settings from '../examples/plugins/trackers/agentgraph.config.ts';
 import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src/folder.ts';
 import { readInstanceEnv } from '../src/main.ts';
 import type { makeTrackerSetup } from '../src/services.ts';
@@ -177,6 +178,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       ),
       tools: {},
       pages: {},
+      verbs: {},
       hooks: shared.hooks,
       keys: shared.keys,
       data: { folder: folder().data!, github: github().data! },

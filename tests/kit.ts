@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { findIssueDir } from '../src/plugins/folder.ts';
+import { findIssueDir } from '../examples/plugins/trackers/folder.ts';
 import { Effect, Layer } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeSandbox } from '../src/mirror.ts';

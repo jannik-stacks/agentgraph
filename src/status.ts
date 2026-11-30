@@ -20,7 +20,8 @@ export const formatInstanceFlags = (repo?: string, data?: string, name?: string)
 export const formatNextSteps = (
   run: Pick<Run, 'id' | 'workflow' | 'subject' | 'status' | 'reason' | 'waiting'>,
   github?: string,
-  flags = ''
+  flags = '',
+  verbs: readonly string[] = []
 ) => {
   const reason = formatReason(run);
   const issue = github && `https://github.com/${github}/issues/${run.subject.id}`;
@@ -29,8 +30,8 @@ export const formatNextSteps = (
     `${run.id} ${run.workflow} #${n} is ${run.status}${reason ? `: ${reason}` : ''}`,
     ...(issue
       ? [reason ? `  Answer at ${issue}` : `  Review the PR linked from ${issue}`]
-      : reason
-        ? [`  agi say ${n} "<answer>"${flags}`]
-        : [`  agi merge ${n}${flags}`, `  agi review ${n} changes "<why>"${flags}`]),
+      : (reason ? [`say ${n} "<answer>"`] : [`merge ${n}`, `review ${n} changes "<why>"`])
+          .filter(step => verbs.includes(step.split(' ')[0]!))
+          .map(step => `  agi ${step}${flags}`)),
   ];
 };

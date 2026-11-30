@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readArgs } from '../bin/cli.ts';
+import { verbs } from '../examples/plugins/trackers/folder-cli.ts';
 import { git, tmp } from './kit.ts';
 
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
@@ -13,8 +14,11 @@ const quietly = (argv: string[]) => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-  return readArgs(argv, '1.2.3');
+  return readArgs(argv, '1.2.3', verbs);
 };
+
+const listVerbs = (help: string) =>
+  ['open', 'say', 'review', 'merge', 'export', 'close'].filter(v => help.includes(`  ${v} `));
 
 describe('agi arguments', () => {
   it.each([
@@ -30,7 +34,10 @@ describe('agi arguments', () => {
     ],
     [['loop', '--once', '--logs', 'off'], { verb: 'loop', values: { once: true, logs: 'off' } }],
     [['loop'], { verb: 'loop', values: { once: false } }],
-    [['export', '3', '--as', 'mine', '--patch', 'p.diff'], { verb: 'export', values: { as: 'mine', patch: 'p.diff' } }],
+    [
+      ['export', '3', '--as', 'mine', '--patch', 'p.diff'],
+      { verb: 'export', flags: { as: ['mine'], patch: ['p.diff'] } },
+    ],
     [
       ['start', 'go', '--issue', '3', '--workflow', 'w', '--step', 's'],
       {
@@ -41,33 +48,21 @@ describe('agi arguments', () => {
     ],
     [['resume', '--parked'], { verb: 'resume', rest: [], values: { parked: true } }],
     [['prune-logs', '--apply'], { verb: 'prune-logs', values: { apply: true } }],
-    [['say', '3', 'hi', '--line', 'a.ts:1', '--label', 'x'], { verb: 'say', values: { line: 'a.ts:1', label: ['x'] } }],
     [
-      ['start', 'Fix it', '--label', 'a', '--label', 'b', '--workflow', 'w'],
+      ['say', '3', 'hi', '--line', 'a.ts:1', '--label', 'x'],
+      { verb: 'say', flags: { line: ['a.ts:1'], label: ['x'] } },
+    ],
+    [
+      ['open', 'Fix it', '--label', 'a', '--label', 'b', '--workflow', 'w'],
       {
-        verb: 'start',
+        verb: 'open',
         rest: ['Fix it'],
-        values: { label: ['a', 'b'], workflow: 'w' },
+        flags: { label: ['a', 'b'], workflow: ['w'] },
       },
     ],
-    [['start', 'Fix it'], { verb: 'start', values: { label: undefined } }],
+    [['open', 'Fix it'], { verb: 'open', flags: { label: undefined } }],
     [
-      [
-        'show',
-        '--provider',
-        'p',
-        '--harness',
-        'h',
-        '--model',
-        'm',
-        '--save',
-        '--base',
-        'main',
-        '--repo',
-        'r',
-        '--tracker',
-        'f',
-      ],
+      ['show', '--provider', 'p', '--harness', 'h', '--model', 'm', '--save', '--base', 'main', '--repo', 'r'],
       {
         verb: 'show',
         values: {
@@ -77,19 +72,18 @@ describe('agi arguments', () => {
           save: true,
           base: 'main',
           repo: 'r',
-          tracker: 'f',
         },
       },
     ],
     [
-      ['start', 'Fix it', '--run-label', 'arm=v2', '--run-label', 'old-'],
+      ['open', 'Fix it', '--run-label', 'arm=v2', '--run-label', 'old-'],
       {
-        verb: 'start',
+        verb: 'open',
         rest: ['Fix it'],
-        values: { 'run-label': ['arm=v2', 'old-'] },
+        flags: { 'run-label': ['arm=v2', 'old-'] },
       },
     ],
-    [['start', 'Fix it'], { verb: 'start', values: { 'run-label': undefined } }],
+    [['open', 'Fix it'], { verb: 'open', flags: { 'run-label': undefined } }],
     [['label', 'run-1', 'arm=v2', 'old-'], { verb: 'label', rest: ['run-1', 'arm=v2', 'old-'] }],
     [['label', 'run-1'], { verb: 'label', rest: ['run-1'] }],
     [
@@ -108,15 +102,13 @@ describe('agi arguments', () => {
         values: { from: undefined, meta: undefined },
       },
     ],
-    [['--tracker', 'github', 'loop', '--tracker', '/local'], { verb: 'loop', values: { tracker: '/local' } }],
-    [['loop', '--tracker', 'a', '--tracker', 'b'], { verb: 'loop', values: { tracker: 'b' } }],
     [
       ['--data', 'd1', '--data', 'd2', 'show', '--dir', 'g1', '--dir=g2'],
       { verb: 'show', values: { data: 'd2', dir: 'g2' } },
     ],
     [
       [
-        'start',
+        'open',
         'x',
         '--workflow',
         'a',
@@ -132,9 +124,9 @@ describe('agi arguments', () => {
         'j=2',
       ],
       {
-        verb: 'start',
-        values: {
-          workflow: 'b',
+        verb: 'open',
+        flags: {
+          workflow: ['a', 'b'],
           label: ['l1', 'l2'],
           'run-label': ['k=1', 'j=2'],
         },
@@ -171,6 +163,8 @@ describe('agi arguments', () => {
     [['status']],
     [['merge', '--nope']],
     [['say', '3', 'hi', '--run-label', 'arm=v2']],
+    [['loop', '--tracker', 'a']],
+    [['start', 'Fix it', '--label', 'x']],
     [['label', 'run-1', '--run-label', 'arm=v2']],
     [['label', 'run-1', '--from', 'x']],
     [['import', 'HEAD', '--label', 'x']],
@@ -183,6 +177,16 @@ describe('agi arguments', () => {
     [['show', '--forge', 'f']],
   ])('refuses %j with exit 2', async argv => {
     expect(await quietly(argv)).toBe(2);
+  });
+
+  it('offers plugin verbs only when a listed plugin brings them, and never over an agi verb', async () => {
+    expect(await quietly(['merge', '3'])).toMatchObject({ verb: 'merge' });
+    vi.restoreAllMocks();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await readArgs(['merge', '3'], '1.2.3')).toBe(2);
+    await expect(readArgs(['show'], '1.2.3', { show: verbs.close! })).rejects.toThrow(
+      'a plugin verb show shadows the agi verb'
+    );
   });
 
   it.each([[[]], [['--help']], [['-h']], [['--version']], [['check', '--help']]])(
@@ -206,7 +210,6 @@ describe('the agi command', () => {
         ...process.env,
         NODE_OPTIONS: '',
         AGENTGRAPH_DATA: data,
-        AGENTGRAPH_TRACKER: '',
         AGENTGRAPH_DIR: '',
       },
     });
@@ -215,14 +218,14 @@ describe('the agi command', () => {
 
   it.each([
     [['merge', '3', '--once'], 'Unrecognized flag: --once'],
-    [['start', 'Fix it', '--parked'], 'Unrecognized flag: --parked'],
+    [['open', 'Fix it', '--parked'], 'Unrecognized flag: --parked'],
     [['loop', '--apply'], 'Unrecognized flag: --apply'],
     [['prune-logs', '--label', 'x'], 'Unrecognized flag: --label'],
     [['say', '3', 'hi', '--run-label', 'arm=v2'], 'Unrecognized flag: --run-label'],
     [['import', 'HEAD', '--workflow', 'w'], 'Unrecognized flag: --workflow'],
   ])('refuses %j with exit 2 before it writes anything', (args, message) => {
     const ran = run(...args);
-    const again = run(...args, '--tracker', ran.tracker);
+    const again = run(...args, '--data', ran.data);
     const seen = [ran, again].map(r => [
       r.status,
       r.stderr,
@@ -236,9 +239,10 @@ describe('the agi command', () => {
 
   it.each([
     ['check', ['--runs', '--issue', '--workflow', '--data'], ['--once', '--label']],
-    ['start', ['--workflow', '--label', '--run-label', '--dir'], ['--runs', '--apply', '--from']],
-    ['merge', ['--data', '--tracker'], ['--once', '--workflow', '--run-label']],
-    ['label', ['--data', '--tracker'], ['--run-label', '--workflow', '--meta']],
+    ['start', ['--workflow', '--issue', '--step', '--dir'], ['--label', '--run-label', '--runs', '--tracker']],
+    ['open', ['--workflow', '--label', '--run-label', '--dir'], ['--runs', '--apply', '--from']],
+    ['merge', ['--data', '--config'], ['--once', '--workflow', '--run-label', '--tracker']],
+    ['label', ['--data', '--config'], ['--run-label', '--workflow', '--meta']],
     ['import', ['--from', '--meta', '--data'], ['--run-label', '--workflow', '--once']],
   ])('prints the flags %s takes', (verb, shown, hidden) => {
     const ran = run(verb, '--help');
@@ -258,6 +262,22 @@ describe('the agi command', () => {
       env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_CONFIG: 'env.config.ts', AGENTGRAPH_DATA: tmp('cli-data') },
     });
     expect([ran.stderr.includes('flag.config.ts'), ran.stderr.includes('env.config.ts')]).toEqual([true, false]);
+  });
+
+  it('lists the folder verbs in --help only when the plugin list has the folder tracker', () => {
+    const listed = run('--help').stdout;
+    const unlisted = spawnSync(process.execPath, [runTs, '--help'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        NODE_OPTIONS: '',
+        AGENTGRAPH_CONFIG: join(import.meta.dirname, '..', 'agentgraph.config.ts'),
+      },
+    }).stdout;
+    expect([listVerbs(listed), listVerbs(unlisted)]).toEqual([
+      ['open', 'say', 'review', 'merge', 'export', 'close'],
+      [],
+    ]);
   });
 
   it.each([
