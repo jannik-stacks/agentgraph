@@ -1,7 +1,6 @@
 import type { VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
 import { eyes, folder, github, limits } from '../src/plugins/index.ts';
-import type limitsPlugin from '../src/plugins/limits.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -118,20 +117,13 @@ export const makeTestHook = (plugin: { name: string; on?: object }): Graph['regi
   ...plugin.on,
 });
 
-type LimitsKey = NonNullable<NonNullable<Parameters<typeof limitsPlugin>[0]>['max']>;
-
 const sharedHost = { data: tmp('plugins'), env: {} };
-const readSharedHooks = async (plugins: unknown[]) =>
-  (await readPlugins(plugins)).hooks.map(h => ({ ...h, context: () => h.context(sharedHost) }));
-const hooks = await readSharedHooks([eyes(), limits()]);
+const shared = await readPlugins([eyes(), limits()]);
+const hooks = shared.hooks.map(h => ({ ...h, context: () => h.context(sharedHost) }));
 
-export const withLimits = async (graph: Graph, key: Record<string, number>, max: LimitsKey = {}): Promise<Graph> => ({
+export const withLimits = (graph: Graph, key: Record<string, number>, max: Record<string, number> = {}): Graph => ({
   ...graph,
-  registry: {
-    ...graph.registry,
-    hooks: [...graph.registry.hooks.filter(h => h.plugin !== 'limits'), ...(await readSharedHooks([limits({ max })]))],
-  },
-  keys: [{ at: 'settings', name: '', path: 'settings.yaml', blocks: { plugins: { limits: key } } }],
+  keys: [{ at: 'settings', name: '', path: 'settings.yaml', blocks: { plugins: { limits: key }, 'limits-max': max } }],
 });
 
 export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 'mode'>> = {}): Graph => {
@@ -161,7 +153,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       tools: {},
       pages: {},
       hooks,
-      keys: claimKey('limits', limits().manifest.key!),
+      keys: shared.keys,
       data: { folder: folder().data!, github: github().data! },
       trackers: {},
       syntaxes: [comments().syntax!],

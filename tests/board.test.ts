@@ -103,6 +103,13 @@ describe('definePlugin', () => {
     );
   });
 
+  it('refuses an invalid payload before the hook runs', async () => {
+    let ran = false;
+    const plugin = definePlugin({ name: 'strict', hooks: { 'status.changed': async () => void (ran = true) } });
+    const failed = await plugin.on.status!(change('bogus'), fake().context).catch((e: Error) => e.message);
+    expect([ran, failed]).toEqual([false, expect.stringMatching(/^Expected "working" \| /)]);
+  });
+
   it('refuses a hook for a request the engine does not send', () => {
     expect(() => definePlugin({ name: 'mirror', hooks: { 'board.setField': async () => {} } })).toThrow(
       'plugin mirror hooks board.setField, which the engine does not send'

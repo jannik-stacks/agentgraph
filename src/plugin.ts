@@ -14,7 +14,7 @@ import { ensureHandlers } from './define.ts';
 import type { Proposal } from './proposal.ts';
 import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { Run, Trace } from './types.ts';
-import { Watch } from './result.ts';
+import type { SessionResult } from './requests.ts';
 import type { PageHost } from './page.ts';
 
 registerHooks({
@@ -182,27 +182,15 @@ export type EventHook<S = undefined, K = undefined> = (
 export type SessionHook<S = undefined, K = undefined> = (
   input: {
     run: Pick<Run, 'id' | 'issue' | 'workflow' | 'step' | 'status' | 'tries' | 'rounds' | 'waiting'>;
-    issue?: Pick<Issue, 'number' | 'labels'> & { events: readonly Event[] };
+    issue: number;
+    labels?: readonly string[];
+    events?: readonly Event[];
     spend: { usd: number; unpriced?: string };
     minutes: number;
     stop?: 'timeout';
   },
   context: HookContext<S, K>
 ) => typeof SessionResult.Encoded | void | Promise<typeof SessionResult.Encoded | void>;
-export const SessionResult = Schema.UndefinedOr(
-  Schema.Struct({
-    ...Patch.fields,
-    call: Schema.optionalKey(
-      Schema.Struct({
-        verb: Schema.Literals(['wait', 'stop', 'cancel']),
-        input: Schema.Struct({ why: Schema.NonEmptyString }),
-      })
-    ),
-    minutes: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
-    costNote: Schema.optionalKey(Schema.String),
-    watch: Schema.optionalKey(Watch),
-  })
-);
 
 type Node = Record<string, unknown>;
 const map = (node: unknown, f: (node: Node) => unknown): unknown =>
@@ -407,7 +395,8 @@ export const readPlugins = async (
     const { name } = plugin;
     if (Object.hasOwn(env, name)) throw new Error(`plugin ${name} is listed twice`);
     const configured = settings?.[name];
-    if (!(plugin.settingsSchema ?? plugin.manifest?.key) && JSON.stringify(configured ?? {}) !== '{}')
+    const placed = plugin.manifest?.claims?.some(c => c.at === 'settings' && c.key === name);
+    if (!(plugin.settingsSchema ?? plugin.manifest?.key ?? placed) && JSON.stringify(configured ?? {}) !== '{}')
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
     const decoded = settings && plugin.settingsSchema && parseSettings(plugin.settingsSchema, configured ?? {}, name);
     const { tracker, runner, auth, watch } = plugin;

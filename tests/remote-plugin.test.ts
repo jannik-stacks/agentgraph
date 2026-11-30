@@ -94,17 +94,17 @@ describe('a plugin behind a plugin service', () => {
     ).rejects.toThrow('differs from its entry');
   });
 
-  it('checks the host max in the service', async () => {
+  it('reads its own key and limits-max in the service', async () => {
     const limits = new URL('../src/plugins/limits.ts', import.meta.url);
-    const capped = makeRemotePlugin({
-      manifest: readManifest(limits),
-      spawn: limits,
-      args: { max: { usdPerRun: 10 } },
-    });
-    const [hook] = (await readRegistry(capped, {})).hooks;
-    const context = { ...makeTestHookContext(), ...hook!.context(host), key: { 'usd-per-run': 20 } };
-    await expect(hook!.session!({ minutes: 30, spend: { usd: 0 } } as never, context)).resolves.toMatchObject({
-      call: { verb: 'wait', input: { why: 'usd-per-run 20 is over the limits max of 10.' } },
+    const [hook] = (await readRegistry(makeRemotePlugin({ manifest: readManifest(limits), spawn: limits }))).hooks;
+    const context = {
+      ...makeTestHookContext(),
+      ...hook!.context(host),
+      key: { 'usd-per-run': 20 },
+      claim: async () => ({ 'usd-per-run': 10 }),
+    };
+    await expect(hook!.session!({ issue: 7, minutes: 30, spend: { usd: 0 } }, context)).resolves.toMatchObject({
+      call: { verb: 'wait', input: { why: 'usd-per-run 20 is over limits-max 10.' } },
     });
   });
 
