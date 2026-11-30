@@ -221,6 +221,7 @@ const DaysCard = ({ days }: { days: Days }) => {
             {totals.map(({ name, value }) => (
               <div
                 key={name}
+                title={`${name} ${value.toLocaleString()}`}
                 style={{ flexGrow: value }}
                 className={`basis-0 bg-current transition-[flex-grow] ${motion} ${readTone(days, name)}`}
               />
