@@ -455,10 +455,10 @@ export default { ...config, plugins: [...config.plugins, { name: 'mine', runner:
   });
 
   it('types the runner host and the layer a runner returns', () => {
-    type Member = NonNullable<Parameters<typeof makePlugin>[0]['runner']>;
+    type RunnerFactory = NonNullable<Parameters<typeof makePlugin>[0]['runner']>;
     const runner = Layer.succeed(Runner, { open: () => Effect.die('unused') });
-    expectTypeOf<(host: Pick<RunnerHost, 'data'>) => typeof runner>().toExtend<Member>();
-    expectTypeOf<(host: { url: string }) => typeof runner>().not.toExtend<Member>();
-    expectTypeOf<(host: RunnerHost) => string>().not.toExtend<Member>();
+    expectTypeOf<(host: Pick<RunnerHost, 'data'>) => typeof runner>().toExtend<RunnerFactory>();
+    expectTypeOf<(host: { url: string }) => typeof runner>().not.toExtend<RunnerFactory>();
+    expectTypeOf<(host: RunnerHost) => string>().not.toExtend<RunnerFactory>();
   });
 });

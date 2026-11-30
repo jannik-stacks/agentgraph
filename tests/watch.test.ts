@@ -9,7 +9,7 @@ import {
   type Event,
   type WatchContext,
   type WatchInstance,
-  type WatchMember,
+  type PluginWatch,
 } from '../src/plugin.ts';
 import { pollEvery } from '../src/plugins/poll.ts';
 import { findPathUnder, readFileUnder } from '../src/read.ts';
@@ -171,7 +171,7 @@ describe('plugin files', () => {
   });
 });
 
-const makeServed = (plugin: string, name: string, watch?: WatchMember) => ({
+const makeServed = (plugin: string, name: string, watch?: PluginWatch) => ({
   name,
   repo: 'o/r',
   every: 5,
@@ -184,7 +184,7 @@ const makeServed = (plugin: string, name: string, watch?: WatchMember) => ({
   watches: watch ? { [plugin]: (more: WatchHostContext) => watch({ ...makeTestContext(), ...more }) } : {},
 });
 
-const broken: WatchMember = async () => {
+const broken: PluginWatch = async () => {
   throw new Error('no port');
 };
 
@@ -195,7 +195,7 @@ describe('watch', () => {
     expect(Object.keys((await readPlugins([watcher])).watches)).toEqual(['watcher']);
     await expect(makeWatchHost().serve(makeServed('broken', 'a', broken))).rejects.toThrow('no port');
     const contexts: WatchContext[] = [];
-    const mine: WatchMember = async c => (contexts.push(c), async () => {});
+    const mine: PluginWatch = async c => (contexts.push(c), async () => {});
     const watching = makeWatchHost();
     await watching.serve(makeServed('mine', 'a', mine));
     await watching.serve(makeServed('mine', 'b', mine));
@@ -213,7 +213,7 @@ describe('watch', () => {
 
   it('stamps each delivered event with its plugin and refuses events the plugin may not send', async () => {
     const contexts: Record<string, WatchContext> = {};
-    const keep: (name: string) => WatchMember = name => async c => ((contexts[name] = c), async () => {});
+    const keep: (name: string) => PluginWatch = name => async c => ((contexts[name] = c), async () => {});
     const served = {
       ...makeServed('github', 'a', keep('github')),
       watches: {},

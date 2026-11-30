@@ -1,5 +1,5 @@
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../read.ts';
-import { makePlugin, type WatchMember } from '../plugin.ts';
+import { makePlugin, type PluginWatch } from '../plugin.ts';
 import { reviewTriggers } from './defaults.ts';
 import {
   ensureBase,
@@ -78,7 +78,7 @@ export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A>
   }
 };
 
-const watchTrackerEdits: WatchMember = async context => {
+const watchTrackerEdits: PluginWatch = async context => {
   const watchers = new Map<string, FSWatcher>();
   const update = async () => {
     const live = new Map((await context.readInstances()).flatMap(i => (i.dir ? [[i.name, i.dir] as const] : [])));

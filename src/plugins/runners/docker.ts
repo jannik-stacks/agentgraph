@@ -354,14 +354,14 @@ export const ensureDockerHost = (o: Pick<RunnerHost, 'image' | 'direct' | 'data'
             ]);
         if ((o.image ?? sandboxImage) === sandboxImage) yield* ensureImage(sandboxImage, true, sayHost);
         if (yield* ensureImage('agentgraph-egress:local', true, sayHost)) yield* has(['rm', '-f', 'agentgraph-egress']);
-        const members = yield* docker([
+        const containers = yield* docker([
           'network',
           'inspect',
           '--format',
           '{{range .Containers}}{{.Name}} {{end}}',
           networks.egress,
         ]);
-        if (!members.includes('egress') && !(yield* has(['start', 'agentgraph-egress']))) {
+        if (!containers.includes('egress') && !(yield* has(['start', 'agentgraph-egress']))) {
           const extra = join(o.data, 'egress');
           yield* Effect.promise(() => mkdir(extra, { recursive: true }));
           const flags = `run -d --name agentgraph-egress --restart unless-stopped --read-only --tmpfs /tmp:size=1m

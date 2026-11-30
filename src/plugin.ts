@@ -115,17 +115,17 @@ export type WatchContext<S = undefined> = PluginContext<S> & {
     sweep?: true;
   }) => Promise<{ added: number; dropped: number } | { why: string }>;
 };
-export type WatchMember<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
+export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
 
 export type TrackerHost = { repo: string; studio: string; dir?: string };
 
-type TrackerMember<S, T = unknown> = (context: PluginContext<S> & TrackerHost) => T;
+type TrackerFactory<S, T = unknown> = (context: PluginContext<S> & TrackerHost) => T;
 
 export type RunnerHost = { data: string; image?: string; cache?: string; direct?: string[] };
 
-type RunnerMember<S, L = Layer.Layer<never, unknown>> = (context: PluginContext<S> & RunnerHost) => L;
+type RunnerFactory<S, L = Layer.Layer<never, unknown>> = (context: PluginContext<S> & RunnerHost) => L;
 
 export type AuthRequest = Pick<IncomingMessage, 'headers'> & { url: URL; form?: URLSearchParams };
 
@@ -134,7 +134,7 @@ export type AuthResult =
   | { kind: 'login'; url: string }
   | { kind: 'refuse'; why: string };
 
-type AuthMember<S> = (context: PluginContext<S>) => (request: AuthRequest) => AuthResult | Promise<AuthResult>;
+type AuthFactory<S> = (context: PluginContext<S>) => (request: AuthRequest) => AuthResult | Promise<AuthResult>;
 
 export type StatusChange = { issue: number; repo: string; from?: IssueStatus; to: IssueStatus };
 
@@ -259,7 +259,7 @@ type PluginHooks<S, K> = {
   session?: SessionHook<S, K>;
 };
 
-const members = ['tracker', 'runner', 'auth', 'syntax', 'triggers', 'watch', 'key', 'claims', 'data'] as const;
+const fields = ['tracker', 'runner', 'auth', 'syntax', 'triggers', 'watch', 'key', 'claims', 'data'] as const;
 
 export const makePlugin = <
   S = undefined,
@@ -270,17 +270,14 @@ export const makePlugin = <
   W extends Record<string, unknown> = Record<string, unknown>,
   K = undefined,
 >(
-  definition: Omit<
-    typeof PluginFile.Type,
-    'settingsSchema' | 'manifest' | 'tools' | 'on' | (typeof members)[number]
-  > & {
+  definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'manifest' | 'tools' | 'on' | (typeof fields)[number]> & {
     key?: Schema.Codec<K, unknown>;
     claims?: readonly { at: KeyLocation | 'on'; key: string; schema: Schema.Top }[];
     data?: typeof PluginFile.Type.data;
-    tracker?: TrackerMember<S, T>;
+    tracker?: TrackerFactory<S, T>;
     syntax?: Syntax;
-    runner?: RunnerMember<S, L>;
-    auth?: AuthMember<S>;
+    runner?: RunnerFactory<S, L>;
+    auth?: AuthFactory<S>;
     page?: {
       title: string;
       schema: Schema.Codec<D, I>;
@@ -290,7 +287,7 @@ export const makePlugin = <
     tools?: Record<string, Tool<Parameters<NonNullable<Tool['execute']>>[0], unknown, ToolContext<S, K>>>;
     on?: PluginHooks<S, K>;
     triggers?: { [K in keyof W]: Trigger<W[K]> };
-    watch?: WatchMember<S>;
+    watch?: PluginWatch<S>;
   } & ([S] extends [undefined]
       ? { settingsSchema?: Schema.Codec<S, unknown> }
       : { settingsSchema: Schema.Codec<S, unknown> })
@@ -326,7 +323,7 @@ const PluginFile = Schema.Struct({
       reads: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(ownerPattern)))),
     })
   ),
-  tracker: Schema.optional(Fn<TrackerMember<unknown>>()),
+  tracker: Schema.optional(Fn<TrackerFactory<unknown>>()),
   env: Schema.optional(Schema.Array(Schema.String)),
   syntax: Schema.optional(
     Schema.Struct({
@@ -335,9 +332,9 @@ const PluginFile = Schema.Struct({
       refuse: Schema.optionalKey(Fn<NonNullable<Syntax['refuse']>>()),
     })
   ),
-  runner: Schema.optional(Fn<RunnerMember<unknown>>()),
-  auth: Schema.optional(Fn<AuthMember<unknown>>()),
-  watch: Schema.optional(Fn<WatchMember<unknown>>()),
+  runner: Schema.optional(Fn<RunnerFactory<unknown>>()),
+  auth: Schema.optional(Fn<AuthFactory<unknown>>()),
+  watch: Schema.optional(Fn<PluginWatch<unknown>>()),
   triggers: Schema.optional(
     Schema.Record(
       Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)),
@@ -384,14 +381,14 @@ export const readPlugins = async (
     (host: PluginHost & Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>
   > = {};
   const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
-  const auths: Record<string, (host: PluginHost) => ReturnType<AuthMember<unknown>>> = {};
+  const auths: Record<string, (host: PluginHost) => ReturnType<AuthFactory<unknown>>> = {};
   const env: Record<string, readonly string[]> = {};
   const pages: Record<
     string,
     NonNullable<PluginManifest['page']> & { read: (host: PluginHost & PageHost) => Promise<unknown> }
   > = {};
   const plugins = list.map((definition, i) => {
-    if (isRecord(definition) && ['tools', 'on', 'page'].some(member => member in definition && !('call' in definition)))
+    if (isRecord(definition) && ['tools', 'on', 'page'].some(field => field in definition && !('call' in definition)))
       throw new Error(
         `plugin ${String(definition.name)}: tools, hooks and pages run in a plugin service; list it with makeRemotePlugin`
       );

@@ -11,7 +11,7 @@ export default {
 } satisfies HarnessSettings;
 ```
 
-The host imports these factories in `agentgraph.config.ts`. A plugin is a named entry that supplies one or more members in the table below. The engine builds a registry from this list and calls hooks in list order. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
+The host imports these factories in `agentgraph.config.ts`. A plugin is a named entry that can supply a tracker, a runner, auth, comment syntax, triggers, a watch, tools, hooks or a page. The table below shows where each runs. The engine builds a registry from this list and calls hooks in list order. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
 
 ## Run
 
@@ -25,9 +25,9 @@ The host imports these factories in `agentgraph.config.ts`. A plugin is a named 
 
 <!-- code: src/workflow.ts#compileWorkflow src/main.ts#start src/run/scan.ts#scanInbox src/run/pool.ts#syncTracker src/workflow.ts#transition src/run/steps.ts#runSteps src/run/execute.ts#waitForSlot src/run/settle.ts#writeProposals src/store.ts#fileStore -->
 
-## Plugin members
+## Where plugin code runs
 
-| Member | Where the member runs | Examples |
+| Plugin field | Where it runs | Examples |
 | --- | --- | --- |
 | `tracker` | Runs in engine | `github`, `folder` read issues and apply writes. |
 | `runner` | Runs in engine | `local`, `box` create the sandbox where commands execute. |

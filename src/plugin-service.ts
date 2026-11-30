@@ -68,7 +68,7 @@ const Body = Schema.Struct({
 
 const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
   const engine = [
-    ...(['tracker', 'runner', 'auth', 'syntax'] as const).filter(member => plugin[member]),
+    ...(['tracker', 'runner', 'auth', 'syntax'] as const).filter(field => plugin[field]),
     ...Object.keys(plugin.triggers ?? {}).map(key => `trigger ${key}`),
   ];
   if (engine.length)
