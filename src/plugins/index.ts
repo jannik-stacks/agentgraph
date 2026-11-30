@@ -1,7 +1,5 @@
 import { extname } from 'node:path';
-import type { JsonValue } from '../meta.ts';
 import { makeRemotePlugin } from '../plugin.ts';
-import type eyesPlugin from './eyes.ts';
 import boardManifest from './board.json' with { type: 'json' };
 import eyesManifest from './eyes.json' with { type: 'json' };
 import limitsManifest from './limits.json' with { type: 'json' };
@@ -14,16 +12,24 @@ export { folder } from './folder.ts';
 export { github } from './github.ts';
 export { box, local } from './runners.ts';
 
+type ShippedManifest = { name: string; settings?: unknown; claims?: readonly { at: string; key: string }[] };
+
 const serveShipped =
-  <F extends (args?: never) => unknown = () => unknown>(manifest: { name: string }) =>
-  (args?: Parameters<F>[0] & JsonValue) =>
-    makeRemotePlugin({
+  (manifest: ShippedManifest) =>
+  (...args: never[]) => {
+    const keys = [
+      ...(manifest.settings ? [`plugins.${manifest.name}`] : []),
+      ...(manifest.claims ?? []).flatMap(({ at, key }) => (at === 'settings' ? [key] : [])),
+    ];
+    if (args.length)
+      throw new Error(`${manifest.name}() takes no arguments; set ${keys.join(' or ')} in settings.yaml`);
+    return makeRemotePlugin({
       manifest,
       spawn: new URL(`./${manifest.name}${extname(import.meta.filename)}`, import.meta.url),
-      ...(args !== undefined && { args }),
     });
+  };
 
 export const board = serveShipped(boardManifest);
-export const eyes = serveShipped<typeof eyesPlugin>(eyesManifest);
+export const eyes = serveShipped(eyesManifest);
 export const limits = serveShipped(limitsManifest);
 export const schedule = serveShipped(scheduleManifest);
