@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { definePlugin } from '@jannik-stacks/agi/plugins';
 
@@ -12,6 +12,7 @@ export default definePlugin({
         yield { instance: 'a', event };
         await new Promise(resolve => signal.addEventListener('abort', resolve));
       } finally {
+        mkdirSync(files.dir, { recursive: true });
         writeFileSync(join(files.dir, 'stopped'), String(signal.aborted));
       }
     },

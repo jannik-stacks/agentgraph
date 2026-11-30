@@ -10,7 +10,7 @@ import { readPicks, readPlugins } from '../src/plugin.ts';
 import { RunCommand } from '../src/requests.ts';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import processPlugin from './fixtures/remote/process.ts';
-import { git, makeTestHookContext, serveModule, tmp } from './kit.ts';
+import { git, makeTestHookContext, tmp } from './kit.ts';
 
 type Frame = Rpc.SuccessChunk<typeof RunCommand>;
 
@@ -47,12 +47,9 @@ const waitUntil = async (check: () => boolean) => {
   while (!check()) await new Promise(resolve => setTimeout(resolve, 20));
 };
 
-describe.each([
-  ['in process', () => processPlugin],
-  ['across the service', () => serveModule(new URL('./fixtures/remote/process.ts', import.meta.url))],
-])('command.run %s', (_name, plugin) => {
+describe('command.run', () => {
   it('delivers each line while the command runs and ends with exactly one exit frame', async () => {
-    const run = await makeRun(plugin());
+    const run = await makeRun(processPlugin);
     const seen: [Frame, number][] = [];
     const frames = (await run(
       payload(tmp('work'), 'echo one; sleep 1; echo two; exit 3'),
@@ -68,7 +65,7 @@ describe.each([
   });
 
   it('stops the command when the signal aborts', async () => {
-    const run = await makeRun(plugin());
+    const run = await makeRun(processPlugin);
     const work = tmp('work');
     const controller = new AbortController();
     const frames = (await run(

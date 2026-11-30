@@ -3,8 +3,8 @@ import { Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
 import { definePlugin, optional, readPlugins, Refused } from '../src/plugin.ts';
-import { Echo, Fail } from './fixtures/remote/echo.ts';
-import { makeTestHookContext, serveManifest, serveModule, tmp } from './kit.ts';
+import echoPlugin, { Echo, Fail } from './fixtures/remote/echo.ts';
+import { makeTestHookContext, tmp } from './kit.ts';
 
 const Ask = Rpc.make('test.ask', {
   payload: { text: Schema.String, subject: Schema.optionalKey(Schema.String) },
@@ -87,16 +87,15 @@ describe('needs across plugins', () => {
     expect(again.operation).toBe(first.operation);
   });
 
-  it('runs a served handler in its own process with its own keys and folder, and keeps its refusal', async () => {
-    const echo = serveModule(new URL('./fixtures/remote/echo.ts', import.meta.url));
-    await expect(ask('echo', [asker, echo])).resolves.toEqual({
+  it('runs a handler with its own keys and folder, and keeps its refusal', async () => {
+    await expect(ask('echo', [asker, echoPlugin])).resolves.toEqual({
       text: 'echo',
       caller: 'asker',
       dir: expect.stringContaining('plugins/echo'),
       key: 'echo-own',
     });
-    const refused = await ask('refuse', [asker, echo]).catch((e: unknown) => e);
-    const failed = await ask('fail', [asker, echo]).catch((e: unknown) => e);
+    const refused = await ask('refuse', [asker, echoPlugin]).catch((e: unknown) => e);
+    const failed = await ask('fail', [asker, echoPlugin]).catch((e: unknown) => e);
     expect([refused instanceof Refused, String(refused), failed]).toEqual([
       true,
       'Refused: echo refuses asker',
@@ -123,16 +122,13 @@ describe('needs across plugins', () => {
     expect(JSON.parse(answer.text).subject).toEqual({ plugin: 'tracker', id: '7' });
   });
 
-  it('fails the load on a missing handler, a second handler and a manifest under another name', async () => {
+  it('fails the load on a missing handler, and a second handler', async () => {
     const lonely = definePlugin({ name: 'lonely', needs: { look: Look } });
     await expect(readPlugins([lonely])).rejects.toThrow(
       'plugin lonely needs test.look, which no listed plugin handles'
     );
     await expect(readPlugins([looker(), looker('other')])).rejects.toThrow(
       'test.look takes one handler, but plugin looker and plugin other both handle it'
-    );
-    await expect(readPlugins([{ ...serveManifest('pins'), name: 'board' }])).rejects.toThrow(
-      'plugin board serves a manifest named pins'
     );
   });
 });

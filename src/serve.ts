@@ -17,6 +17,7 @@ import {
   Layer,
   Record,
   Schema,
+  Scope,
   type SchemaAST,
   SchemaRepresentation,
   Stream,
@@ -60,7 +61,7 @@ const SchemaDocument = Schema.declare(
 const readSchema = (document: JsonSchema.Document<'draft-2020-12'>) =>
   SchemaRepresentation.fromJsonSchemaDocument(document, { patterns: 'apply' }) as Schema.Codec<unknown, unknown>;
 
-const Handle = Schema.Struct({ digest: Schema.String, stream: Schema.optionalKey(Schema.Literal(true)) });
+export const Handle = Schema.Struct({ digest: Schema.String, stream: Schema.optionalKey(Schema.Literal(true)) });
 
 export const PluginDescription = Schema.Struct({
   name: Schema.String,
@@ -111,14 +112,17 @@ type PluginLaunch = {
 const makeWireGroup = (requests: WireRequests) =>
   RpcGroup.make(
     ...Record.collect(requests, (tag, { stream }) => {
-      const fields = { payload: Schema.Any, success: Schema.Any, error: Schema.Any };
-      return stream ? Rpc.make(tag, { ...fields, stream: true }) : Rpc.make(tag, fields);
+      const fields = { payload: Schema.Any, error: Schema.Any };
+      return stream
+        ? Rpc.make(tag, { ...fields, success: Schema.Any, stream: true })
+        : Rpc.make(tag, { ...fields, success: Schema.Struct({ value: Schema.optionalKey(Schema.Any) }) });
     })
   );
 
 const settle = (promise: Promise<unknown>) =>
-  promise.then(Exit.succeed, (error: unknown) =>
-    error instanceof RequestFailure ? Exit.fail(error.failure) : Exit.die(error)
+  promise.then(
+    value => Exit.succeed({ value }),
+    (error: unknown) => (error instanceof RequestFailure ? Exit.fail(error.failure) : Exit.die(error))
   );
 
 const makeWireHandler = (requests: Record.ReadonlyRecord<string, { stream?: true; run: WireRun }>) => {
@@ -205,28 +209,22 @@ const openWireClient = async (path: string, secret: string, requests: WireReques
       RpcSerialization.layerNdjson,
     ])
   );
-  const opened = Promise.withResolvers<Record<string, (payload: unknown, options: object) => unknown>>();
-  Effect.runFork(
-    Effect.scoped(
-      Effect.flatMap(RpcClient.make(makeWireGroup(requests)), client =>
-        Effect.andThen(
-          Effect.sync(() => opened.resolve(client as never)),
-          Effect.never
-        )
-      )
-    ).pipe(Effect.provide(protocol))
+  const client = await Effect.runPromise(
+    RpcClient.make(makeWireGroup(requests)).pipe(Scope.provide(Scope.makeUnsafe()), Effect.provide(protocol))
   );
-  const client = await opened.promise;
   const fail = (tag: string) => (error: unknown) =>
     error instanceof RpcClientError.RpcClientError
       ? new Error(`${tag}: ${error.message}`)
       : new RequestFailure(`${tag} failed`, error);
   return {
     call: (tag: string, payload: unknown, headers: Record<string, string>, signal: AbortSignal, end = () => {}) => {
-      const sent = client[tag]!(payload, { headers }) as
-        | Effect.Effect<unknown, unknown>
-        | Stream.Stream<unknown, unknown>;
-      if (!Stream.isStream(sent)) return Effect.runPromise(Effect.mapError(sent, fail(tag)), { signal }).finally(end);
+      const sent = (client as Record<string, (payload: unknown, options: object) => unknown>)[tag]!(payload, {
+        headers,
+      }) as Effect.Effect<{ value?: unknown }, unknown> | Stream.Stream<unknown, unknown>;
+      if (!Stream.isStream(sent))
+        return Effect.runPromise(Effect.mapBoth(sent, { onSuccess: a => a.value, onFailure: fail(tag) }), {
+          signal,
+        }).finally(end);
       const stopped = Effect.callback<void>(resume => {
         if (signal.aborted) return resume(Effect.void);
         signal.addEventListener('abort', () => resume(Effect.void), { once: true });
@@ -359,12 +357,7 @@ export const makeDockerArgs = ({ module, serve, files, sockets, container }: Plu
   return [
     'docker',
     ...dockerRunArgs,
-    '--rm',
-    '-i',
-    '--init',
-    '--read-only',
-    '--user',
-    `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
+    ...`--rm -i --init --read-only --user ${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`.split(' '),
     '--network',
     container.network_mode ?? 'none',
     ...(container.mem_limit ? ['--memory', container.mem_limit] : []),

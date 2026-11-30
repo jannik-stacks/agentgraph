@@ -24,7 +24,7 @@ import { makePriceUsd, readPricesPath, type TokenCounts } from './prices.ts';
 import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
-import { ContainerSettings, makeDockerArgs, PluginDescription, startPlugin } from './serve.ts';
+import { ContainerSettings, Handle, makeDockerArgs, PluginDescription, startPlugin } from './serve.ts';
 import type { Run, Trace } from './types.ts';
 import { type CheckLogin, ReadCredential, ReadInstances, type Requests, type SessionResult } from './requests.ts';
 import type { Rpc } from 'effect/rpc';
@@ -346,16 +346,7 @@ const PluginFile = Schema.Struct({
     )
   ),
   needs: Schema.optional(PluginDescription.fields.needs),
-  handles: Schema.optional(
-    Schema.Record(
-      Schema.String,
-      Schema.Struct({
-        digest: Schema.String,
-        stream: Schema.optionalKey(Schema.Literal(true)),
-        hook: Fn<RequestHook>(),
-      })
-    )
-  ),
+  handles: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ ...Handle.fields, hook: Fn<RequestHook>() }))),
 });
 
 export const parseSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
@@ -385,6 +376,8 @@ const findShipped = (name: string) => {
 
 const isNamed = (value: unknown): value is { name: string } => isRecord(value) && typeof value.name === 'string';
 
+const defaultPrices = () => Effect.runSync(Effect.orDie(readPricesPath));
+
 export const readPlugins = async (
   list: readonly unknown[],
   settings?: Record<string, unknown>,
@@ -401,7 +394,6 @@ export const readPlugins = async (
   }> = {}
 ) => {
   const loaded = [...list];
-  const priceUsd = makePriceUsd(Effect.runSync(Effect.orDie(readPricesPath)));
   const configured: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(settings ?? {})) {
     const module = findModule(key, dir);
@@ -496,6 +488,8 @@ export const readPlugins = async (
       files: makePluginFiles(h.data, name),
       log: message => console.error(`${name}: ${message}`),
     });
+    const readKey = (key: unknown) =>
+      plugin.key && key !== undefined ? Schema.decodeUnknownSync(plugin.key)(key) : key;
     if (tracker) trackers[name] = h => tracker({ ...h, ...context(h) });
     if (plugin.syntax) syntaxes.push(plugin.syntax);
     const own = plugin.key
@@ -522,12 +516,9 @@ export const readPlugins = async (
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     contexts[name] = context;
     const on = plugin.on ?? {};
-    const hooked = hookKinds.flatMap(kind => {
-      const run = on[kind];
-      return run
-        ? [[kind, (input: unknown, c: HookContext<unknown, unknown>) => run(input, { ...c, priceUsd } as RequestHost)]]
-        : [];
-    });
+    const wrap = (run: RequestHook) => (input: unknown, c: HookContext<unknown, unknown> & { prices?: string }) =>
+      run(input, { ...c, key: readKey(c.key), priceUsd: makePriceUsd(c.prices ?? defaultPrices()) } as RequestHost);
+    const hooked = hookKinds.flatMap(kind => (on[kind] ? [[kind, wrap(on[kind])]] : []));
     if (hooked.length > 0) hooks.push({ plugin: name, context, ...Object.fromEntries(hooked) });
     const handles = plugin.handles ?? {};
     for (const request of Object.keys(handles)) if (Object.hasOwn(picks, request)) (offered[request] ??= []).push(name);
@@ -549,7 +540,16 @@ export const readPlugins = async (
       if (isReserved(tool)) throw new Error(`plugin ${name}: tool ${tool} is a harness built-in`);
       if (Object.hasOwn(tools, tool))
         throw new Error(`plugin ${name}: tool ${tool} already defined in plugin ${tools[tool]!.plugin}`);
-      tools[tool] = { tool: served, plugin: name, context };
+      const execute = served.execute!;
+      const decodeKey = ({ context: c }: ToolExecutionOptions<unknown>) => ({
+        ...(c as ToolContext),
+        key: readKey((c as ToolContext).key),
+      });
+      tools[tool] = {
+        tool: { ...served, execute: (input, options) => execute(input, { ...options, context: decodeKey(options) }) },
+        plugin: name,
+        context,
+      };
     }
   }
   const table = makeHandlers(handling);

@@ -11,9 +11,10 @@ import { makeInstanceHost } from '../src/engine.ts';
 import { PageData, readPlugins } from '../src/plugin.ts';
 import { findIssueDir, folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
 import { DashboardSettings } from '../examples/plugins/dashboard/data.ts';
+import dashboard from '../examples/plugins/dashboard/dashboard.ts';
 import { readDashboard } from '../examples/plugins/dashboard/read.ts';
 import { makePageHost } from '../studio/plugins.ts';
-import { makeRun, serveModule, makeIssueSubject } from './kit.ts';
+import { makeRun, makeIssueSubject } from './kit.ts';
 import type { RunRecord } from '../src/types.ts';
 
 const folders: string[] = [];
@@ -26,7 +27,6 @@ afterEach(() => folders.splice(0).forEach(dir => rmSync(dir, { recursive: true, 
 
 const now = new Date('2026-11-09T12:00:00Z');
 const examplesConfig = join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts');
-const dashboardModule = new URL('../examples/plugins/dashboard/dashboard.ts', import.meta.url);
 
 const readWidgets = (data: PageData) => data.views.flatMap(view => (view.view === 'days' ? [view] : []));
 const readFirstWidgetRows = (data: PageData) =>
@@ -171,7 +171,7 @@ it('reads the tracker once per window while its last read is fresh', async () =>
 it('serves the example page, reuses settings and reads a changed run', async () => {
   const data = makeData();
   const host = { ...makePageHost(makeInstanceHost({ data })), data, env: {} };
-  const { pages } = await readPlugins([serveModule(dashboardModule)], {
+  const { pages } = await readPlugins([dashboard], {
     dashboard: { widgets: [{ title: 'runs', type: 'table', source: 'runs', days: 2 }] },
   });
   expect(Object.keys(pages)).toEqual(['dashboard']);

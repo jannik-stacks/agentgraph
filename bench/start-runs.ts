@@ -9,7 +9,7 @@ import { Effect } from 'effect';
 import { parseLabelPatch, parseLabels } from '../src/labels.ts';
 import { readEngineVersions } from '../src/git.ts';
 import { readImage } from '../src/plugins/runners/docker.ts';
-import { sandboxImage } from '../src/sandbox.ts';
+import { sandboxImage } from '../src/types.ts';
 import { readHarnessSettings } from '../src/harnesses.ts';
 import type { RunRecord } from '../src/types.ts';
 import { isBenchCaseValid, isBenchRunDone, readBenchSlots, readSlotRun } from './runs.ts';

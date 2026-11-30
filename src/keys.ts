@@ -92,8 +92,7 @@ export const compileKeys = (
         say(`: is unexpected, no listed plugin claims it${known.length ? `, expected: "${known.join('" | "')}"` : ''}`);
       } else {
         const decoded = Schema.decodeUnknownResult(claim.schema, { onExcessProperty: 'error', errors: 'all' })(value);
-        if (Result.isSuccess(decoded)) into[key] = decoded.success;
-        else
+        if (Result.isFailure(decoded))
           for (const issue of SchemaIssue.makeFormatterStandardSchemaV1()(decoded.failure.issue).issues)
             say(`${(issue.path ?? []).map(p => `.${String(p)}`).join('')}: ${issue.message}`);
       }

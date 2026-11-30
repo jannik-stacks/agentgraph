@@ -15,7 +15,7 @@ import { getEventOutcome, makeEventWithCall } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { builtinTriggers, fakeDocker, harnesses, makeTestGraph, reply, start, wrote } from './fixtures.ts';
-import { findStatus, git, issuePath, makeRemotePluginSource, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
+import { findStatus, git, issuePath, tmp, writePlugin, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { startTime } from './setup/global.ts';
 import {
   graph,
@@ -41,7 +41,7 @@ import { type Checkout, type SandboxCommand, type Run, type SessionEvent, Sandbo
 const registry = { registry: { triggers: builtinTriggers } };
 
 const writeStatusHook = (name: string, body: string) =>
-  makeRemotePluginSource(
+  writePlugin(
     name,
     `import { makePlugin } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', on: { status: async (change, ctx) => { ${body} } } });\n`
   );
@@ -241,8 +241,8 @@ describe('drive', () => {
 
   it('tells status hooks about the label change, and a failing hook does not stop the run', async () => {
     const where = world();
-    const a = writeStatusHook('a', "throw new Error('board down');");
-    const b = writeStatusHook(
+    const a = await writeStatusHook('a', "throw new Error('board down');");
+    const b = await writeStatusHook(
       'b',
       "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.tracker.searchIssues('hello') })); await ctx.write(Number(ctx.subject.id), { kind: 'field', project: 'acme/3', field: 'Status', value: change.to }); await ctx.files.write('stray.json', JSON.stringify(await ctx.write(Number(ctx.subject.id) + 1, { kind: 'field', project: 'acme/3', field: 'Status', value: 'stray' })));"
     );
@@ -314,7 +314,7 @@ describe('drive', () => {
 
   it('calls on.end once when an ended run is shown twice before anything stores it', async () => {
     const where = world();
-    const ends = makeRemotePluginSource(
+    const ends = await writePlugin(
       'ends',
       `import { makePlugin } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: 'ends', on: { end: async ({ run }, ctx) => { await ctx.files.write('ended.txt', ((await ctx.files.read('ended.txt')) ?? '') + run + '\\n'); } } });\n`
     );

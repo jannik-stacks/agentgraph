@@ -4,19 +4,30 @@ import { Effect, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { expect, it, vi } from 'vitest';
 import { definePlugin, readPlugins } from '../src/plugin.ts';
+import { makeProcessArgs } from '../src/serve.ts';
+import { Advance } from './fixtures/clock/advance.ts';
 import { readInbox } from '../src/run/inbox.ts';
 import { scanInbox } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
 import { reply, start } from './fixtures.ts';
-import { makeTestHookContext, serveModule, tmp, makeIssueSubject } from './kit.ts';
+import ticker from './fixtures/remote/ticker.ts';
+import { makeTestHookContext, tmp, makeIssueSubject } from './kit.ts';
 import { small } from './tick-fixtures.ts';
 import { services, world } from './world.ts';
 
+const clock = new URL('./fixtures/clock/', import.meta.url).pathname;
+
 it('starts a run when the schedule plugin delivers a slot from its own clock', async () => {
   const where = world();
-  const registry = await readPlugins([serveModule(new URL('./fixtures/remote/schedule-clock.ts', import.meta.url))]);
+  const registry = await readPlugins(
+    [],
+    { './schedule.ts': { container: true } },
+    { dir: clock, launch: makeProcessArgs }
+  );
   const host = { data: tmp('schedule'), env: {} };
+  const advance = (minutes: number) =>
+    registry.openRequests('engine', host, new AbortController().signal).need('clock.advance', { minutes }, Advance);
   const nightly = { ...small.workflows.issue!, name: 'nightly', on: { schedule: { every: '30m', issue: 7 } } };
   const graph = {
     ...small,
@@ -36,16 +47,6 @@ it('starts a run when the schedule plugin delivers a slot from its own clock', a
     lap: () => {},
     sweep: () => {},
   });
-  const { tool, context } = registry.tools.advance!;
-  const advance = (minutes: number) =>
-    tool.execute!(
-      { minutes },
-      {
-        toolCallId: 'advance',
-        messages: [],
-        context: { ...makeTestHookContext(), ...context(host) } as never,
-      }
-    );
   await advance(29);
   expect(readInbox(where.data).pending).toEqual([]);
   await advance(1);
@@ -142,8 +143,8 @@ it('aborts a request a stream waits on when the watch stops, and opens its setti
   expect(seen).toEqual(['5m', true]);
 });
 
-it('sends each item of a served stream and closes the stream when the watch stops', async () => {
-  const registry = await readPlugins([serveModule(new URL('./fixtures/remote/ticker.ts', import.meta.url))]);
+it('sends each item of a stream and closes the stream when the watch stops', async () => {
+  const registry = await readPlugins([ticker]);
   const data = tmp('ticker');
   const delivered: unknown[] = [];
   const stop = await registry.watches.ticker!({

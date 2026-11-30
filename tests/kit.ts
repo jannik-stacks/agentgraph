@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findIssueDir } from '../src/plugins/folder.ts';
-import type { Layer } from 'effect';
+import { Layer } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeSandbox } from '../src/mirror.ts';
 import { RunCommand, runRequest } from '../src/requests.ts';

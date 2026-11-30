@@ -12,7 +12,7 @@ import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { reply, start, loadShippedGraph } from './fixtures.ts';
-import { makeRemotePluginSource, write, makeIssueSubject } from './kit.ts';
+import { write, writePlugin, makeIssueSubject } from './kit.ts';
 import { readTrace, world } from './world.ts';
 import { type SessionSpec } from '../src/types.ts';
 
@@ -25,7 +25,7 @@ describe('custom tools in a run', () => {
       'agents/triager.md': '---\nharness: test\ntools: [issues]\n---\nSearch before commenting.\n',
       'workflows/triage.md': '---\non: issues\nagent: triager\n---\nFind related issues.\n',
     });
-    const plugin = makeRemotePluginSource(
+    const plugin = await writePlugin(
       'search',
       `import { Schema } from 'effect';
 import { makePlugin, tool } from '@jannik-stacks/agi/plugins';

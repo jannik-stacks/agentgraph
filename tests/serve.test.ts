@@ -29,7 +29,7 @@ const connect = (list: unknown[] = [echo], settings: Record<string, unknown> = {
     { dir, launch: makeProcessArgs }
   );
 
-const waitFor = async (path: string, text = 'true') => {
+const readMarker = async (path: string, text = 'true') => {
   for (let i = 0; i < 100 && !(existsSync(path) && readFileSync(path, 'utf8') === text); i++) await sleep(50);
   return readFileSync(path, 'utf8');
 };
@@ -44,7 +44,7 @@ describe('a plugin listed with container', () => {
     expect(await iterator.next()).toEqual({ done: false, value: 3 });
     controller.abort();
     await iterator.return?.();
-    expect(await waitFor(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
+    expect(await readMarker(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
   });
 
   it('interrupts a served handler that answers once when the call aborts', async () => {
@@ -52,10 +52,10 @@ describe('a plugin listed with container', () => {
     const controller = new AbortController();
     const host = registry.openRequests('engine', { data, env: {} }, controller.signal);
     const waited = host.need('wire.wait', { marker: 'waited' }, Wait).catch((e: unknown) => e);
-    await waitFor(join(data, 'plugins', 'wire', 'waited'), 'started');
+    await readMarker(join(data, 'plugins', 'wire', 'waited'), 'started');
     controller.abort();
     await waited;
-    expect(await waitFor(join(data, 'plugins', 'wire', 'waited'))).toBe('true');
+    expect(await readMarker(join(data, 'plugins', 'wire', 'waited'))).toBe('true');
   });
 
   it('carries a declared error back as its class', async () => {
@@ -106,7 +106,7 @@ describe('a plugin listed with container', () => {
     });
     expect(await delivered.promise).toMatchObject({ instance: 'a', events: [{ id: 'tick', issue: 7 }] });
     await stop();
-    expect(await waitFor(join(data, 'plugins', 'ticker', 'stopped'))).toBe('true');
+    expect(await readMarker(join(data, 'plugins', 'ticker', 'stopped'))).toBe('true');
   });
 
   it('runs a shipped plugin by its bare name', async () => {
