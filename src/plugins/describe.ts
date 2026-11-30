@@ -51,7 +51,7 @@ export const readHooks = (plugin: DefinedPlugin) => {
 
 export const makeDescription = (plugin: DefinedPlugin): typeof PluginDescription.Type => ({
   name: plugin.name,
-  needs: plugin.needs,
+  needs: plugin.needs ?? {},
   handles: Record.map(readHooks(plugin), hook => Struct.pick(hook, ['digest', 'stream'])),
   ...(plugin.settingsSchema && { settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`) }),
   claims: (plugin.claims ?? []).map(({ at, key, schema }) => ({
@@ -61,7 +61,8 @@ export const makeDescription = (plugin: DefinedPlugin): typeof PluginDescription
   })),
 });
 
-const served = new Set(['name', 'settingsSchema', 'claims', 'on', 'watch', 'needs', 'handles']);
+const served = new Set(['name', 'settingsSchema', 'claims', 'on', 'needs', 'handles']);
+const shipped = Symbol.for('agentgraph.shipped');
 const hooks = new Set<string>(Record.collect(sent, (_, { hook }) => hook));
 
 export const whyUnserved = (plugin: Record<string, unknown>) => {
@@ -69,12 +70,17 @@ export const whyUnserved = (plugin: Record<string, unknown>) => {
   const parts = [
     ...Object.keys(plugin).filter(key => plugin[key] !== undefined && !served.has(key)),
     ...Object.keys(on).flatMap(hook => (hooks.has(hook) ? [] : [`on.${hook}`])),
-    ...(plugin.watch && !on.events ? ['watch'] : []),
   ];
   return parts.length
     ? `plugin ${String(plugin.name)} defines ${parts.join(', ')}, which a plugin process does not serve`
     : undefined;
 };
 
-export const findDescription = (plugin: unknown) =>
-  isRecord(plugin) && !whyUnserved(plugin) ? makeDescription(plugin as DefinedPlugin) : undefined;
+export const defineShipped = <T extends object>(plugin: T) => Object.defineProperty(plugin, shipped, { value: true });
+
+export const isShipped = (plugin: object) => Object.hasOwn(plugin, shipped);
+
+export const findDescription = (plugin: object) =>
+  isShipped(plugin) && !whyUnserved(plugin as Record<string, unknown>)
+    ? makeDescription(plugin as DefinedPlugin)
+    : undefined;

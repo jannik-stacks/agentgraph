@@ -25,7 +25,7 @@ import {
 } from 'effect';
 import { FetchHttpClient, HttpRouter } from 'effect/http';
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
-import { makeWatch, type RequestHook, type RequestHost } from './define.ts';
+import type { RequestHook, RequestHost } from './define.ts';
 import { Subject } from './event.ts';
 import { keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
@@ -358,19 +358,19 @@ const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, kno
   };
   running.set(sockets, close);
   const wait = spec.container === undefined ? (spec.startMs ?? 30_000) : undefined;
-  const bound = wait && setTimeout(() => child.kill(), wait);
+  const fail = (why: string) => new Error(`plugin group ${spec.name} ${why}: ${tail.trimEnd()}`);
+  const late = Promise.withResolvers<never>();
+  const kill = () => (child.kill('SIGKILL'), late.reject(fail(`did not start within ${wait! / 1000} s`)));
+  const bound = wait && setTimeout(kill, wait);
+  void exited.then(([code]) => late.reject(fail(`exited ${code}`)));
   try {
-    const [line] = await Promise.race([
-      once(createInterface({ input: child.stdout }), 'line'),
-      exited.then(([code, signal]) => {
-        const why = bound && signal === 'SIGTERM' ? `did not start within ${wait / 1000} s` : `exited ${code}`;
-        throw new Error(`plugin group ${spec.name} ${why}: ${tail.trimEnd()}`);
-      }),
-    ]).finally(() => clearTimeout(bound));
+    const [line] = await Promise.race([once(createInterface({ input: child.stdout }), 'line'), late.promise]).finally(
+      () => clearTimeout(bound)
+    );
     const descriptions = parseJson(Schema.Array(PluginDescription), String(line), `plugin group ${spec.name}`);
     const misnamed = spec.plugins.find(({ name }, i) => descriptions[i]?.name !== name);
     if (misnamed) throw new Error(`${misnamed.module} serves no plugin named ${misnamed.name}`);
-    if (known && !isDeepStrictEqual(descriptions, known))
+    if ((known ?? spec.plugins.map(p => p.described)).some((d, i) => d && !isDeepStrictEqual(descriptions[i], d)))
       throw new Error(`plugin group ${spec.name} describes other plugins than the engine loaded`);
     for (const { name, handles } of descriptions)
       for (const [tag, { digest }] of Record.toEntries(handles))
@@ -435,7 +435,6 @@ const makeServedPlugin = (
     ...(settings && { settingsSchema: readSchema(settings) }),
     ...(claims.length > 0 && { claims: claims.map(claim => ({ ...claim, schema: readSchema(claim.schema) })) }),
     ...(!Record.isEmptyRecord(on) && { on }),
-    ...(on.events && { watch: makeWatch(on.events) }),
     needs,
     handles: Record.map(
       Record.filter(handles, (_, tag) => !Object.hasOwn(sent, tag)),

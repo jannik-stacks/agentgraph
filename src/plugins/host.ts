@@ -28,12 +28,12 @@ const serveGroup = async (modules: string[]) => {
   );
   const why = plugins.map(whyUnserved).find(Boolean);
   if (why) throw new Error(why);
-  const needs = plugins.flatMap(plugin => Record.values(plugin.needs).map(need => [need.request, need] as const));
+  const needs = plugins.flatMap(plugin => Record.values(plugin.needs ?? {}).map(need => [need.request, need] as const));
   const engine = await makeWireClient(join(sockets, 'engine.sock'), secret, Record.fromEntries(needs));
   const requests = plugins.flatMap((plugin, i) => {
     const schema = plugin.settingsSchema as Schema.Codec<unknown, unknown> | undefined;
     const decoded = schema && Schema.decodeUnknownSync(schema)(placed[i]!.settings, { onExcessProperty: 'error' });
-    const listed = new Set(Record.values(plugin.needs).map(need => need.request));
+    const listed = new Set(Record.values(plugin.needs ?? {}).map(need => need.request));
     const openHost = (headers: Readonly<Record<string, string>>, signal: AbortSignal): RequestHost => {
       const context = parseJson(CallContext, headers[contextHeader] ?? '', `plugin ${plugin.name} call`);
       const call = { [callHeader]: headers[callHeader] ?? '' };

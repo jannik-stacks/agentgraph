@@ -8,7 +8,7 @@ import { Rpc } from 'effect/rpc';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, type HookContext, type PluginHost, readPlugins, Refused } from '../src/plugin.ts';
-import { eyes, schedule } from '../src/plugins/index.ts';
+import { eyes, limits, schedule } from '../src/plugins/index.ts';
 import config from '../agentgraph.config.ts';
 import { Cwd, Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
@@ -457,21 +457,34 @@ describe('a plugin group', () => {
     expect(await host.need('crash.pid', undefined, Pid)).toBe(next);
   });
 
-  it('stops a process group whose module hangs while importing and leaves no sockets', async () => {
+  it('stops a process group whose module ignores SIGTERM and hangs while importing, and leaves no sockets', async () => {
     const sockets = join(data, 'sockets');
     mkdirSync(sockets, { recursive: true });
     const before = readdirSync(sockets).length;
     const plugins = [{ name: 'hang', module: `${dir}hang.ts`, settings: {} }];
+    const started = Date.now();
     await expect(
-      startGroup({ name: 'hang', plugins, container: undefined, data, startMs: 1000, stopMs: 3000 }, makeProcessArgs)
+      startGroup({ name: 'hang', plugins, container: undefined, data, startMs: 1000, stopMs: 60_000 }, makeProcessArgs)
     ).rejects.toThrow('plugin group hang did not start within 1 s');
+    expect(Date.now() - started).toBeLessThan(10_000);
     expect(readdirSync(sockets).length).toBe(before);
+  });
+
+  it('compares the plugins the engine described on the first start, also beside a ./path plugin', async () => {
+    const described = { name: 'pair', needs: {}, handles: {}, claims: [] };
+    const plugins = [
+      { name: 'crash', module: `${dir}crash.ts`, settings: {} },
+      { name: 'pair', module: `${dir}pair.ts`, settings: {}, described },
+    ];
+    await expect(
+      startGroup({ name: 'known', plugins, container: undefined, data, stopMs: 3000 }, makeProcessArgs)
+    ).rejects.toThrow('plugin group known describes other plugins than the engine loaded');
   });
 
   it('refuses plugins of one group with different container settings', async () => {
     await expect(
       readPlugins([], { './crash.ts': { group: 'mixed', container: true }, './pair.ts': { group: 'mixed' } }, { dir })
-    ).rejects.toThrow('plugins../pair.ts.container: group mixed runs with other container settings');
+    ).rejects.toThrow('plugins../pair.ts.container: differs in group mixed; set the same on every plugin in it');
   });
 
   it('reports the group, exit status and stderr tail when a group fails to start, and leaves no sockets', async () => {
@@ -529,6 +542,51 @@ describe('the shared plugin process', () => {
     expect(writes).toEqual([7]);
     await expect(readPlugins([], { './worded.ts': {} }, { dir })).rejects.toThrow(
       'plugin worded defines syntax, which a plugin process does not serve'
+    );
+  });
+
+  it('checks the settings of a listed plugin with its own schema at load', async () => {
+    await expect(readPlugins([...config.plugins], { board: { project: 'invalid' } })).rejects.toThrow(
+      'plugins.board.project: Expected a string matching'
+    );
+  });
+
+  it('runs a changed shipped plugin in the engine and refuses to place it in a group', async () => {
+    const wait = { call: { verb: 'wait', input: { why: 'mine' } } };
+    const changed = { ...limits(), on: { session: async () => wait } };
+    const before = count();
+    const registry = await readPlugins([changed], { limits: {} });
+    const context = { ...makeTestHookContext(), ...registry.contexts.limits!(host) };
+    await expect(registry.hooks[0]!.session!({ issue: 7, minutes: 30, spend: { usd: 30 } }, context)).resolves.toEqual(
+      wait
+    );
+    expect(count()).toBe(before);
+    await expect(readPlugins([changed], { limits: { group: 'mine' } })).rejects.toThrow(
+      'plugins.limits: limits as listed does not ship with the engine; key it by its ./path or npm: package'
+    );
+  });
+
+  it('runs a group named shared in a container and keeps the settings order of plugins', async () => {
+    const boxed = { group: 'shared', container: true };
+    await expect(
+      readPlugins([], { './crash.ts': boxed, './pair.ts': boxed }, { dir, launch: makeProcessArgs })
+    ).resolves.toBeDefined();
+    const registry = await readPlugins(
+      [],
+      { './crash.ts': { group: 'x' }, './pair.ts': {}, './ticker.ts': { group: 'x' } },
+      { dir }
+    );
+    expect(Object.keys(registry.env)).toEqual(['crash', 'pair', 'ticker']);
+  });
+
+  it('serves a ./path hook without needs and refuses a custom watch beside events', async () => {
+    const registry = await readPlugins([], { './needless.ts': {} }, { dir });
+    const context = { ...makeTestHookContext(), ...registry.contexts.needless!(host) };
+    await expect(
+      registry.hooks[0]!.status!({ run: 'run-7', issue: 7, repo: 'acme/app', to: 'working' }, context)
+    ).resolves.toBeUndefined();
+    await expect(readPlugins([], { './watcher.ts': {} }, { dir })).rejects.toThrow(
+      'plugin watcher defines watch, which a plugin process does not serve'
     );
   });
 });
