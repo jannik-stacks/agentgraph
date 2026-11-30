@@ -18,7 +18,7 @@ import {
   pickVerbTarget,
 } from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
-import { Tracker } from '../tracker.ts';
+import { Tracker, writeSubject } from '../tracker.ts';
 import { Store } from '../store.ts';
 import { type KeyLocation, readClaim, readKey } from '../keys.ts';
 import { makeDispatch } from '../dispatch.ts';
@@ -166,7 +166,7 @@ const readHooks = (graph: Graph) =>
     const runPromise = Effect.runPromiseWith(yield* Effect.context<Tracker | Store>());
     const write = (run: Run, issue: number, proposal: Proposal) =>
       Effect.gen(function* () {
-        const applied = yield* tracker.apply(issue, proposal);
+        const applied = yield* writeSubject(issue, proposal);
         yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
         return applied;
       }).pipe(

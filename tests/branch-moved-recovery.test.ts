@@ -2,9 +2,8 @@ import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Tracker } from '../src/tracker.ts';
+import { Tracker, writeSubject } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
-import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
@@ -73,10 +72,18 @@ describe('a run branch that moved', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) =>
-          p.kind === 'push' && !refused
-            ? Effect.sync(() => ((refused = true), { proposal: p, ok: false, moved: true as const, reason: 'gone' }))
-            : f.apply(n, p, work),
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) =>
+            payload.proposal.kind === 'push' && !refused
+              ? Effect.sync(
+                  () => (
+                    (refused = true),
+                    { proposal: payload.proposal, ok: false, moved: true as const, reason: 'gone' }
+                  )
+                )
+              : f.writes['subject.write']!(payload, binding),
+        },
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));
     const layer = Layer.mergeAll(
@@ -157,9 +164,8 @@ describe('a run branch that moved', () => {
       Effect.scoped(
         Effect.gen(function* () {
           const sandbox = yield* Sandbox;
-          const tracker = yield* Tracker;
           const work = yield* sandbox.checkout('main', 'agentgraph/7');
-          expect(yield* tracker.apply(7, { kind: 'rebase', branch: 'agentgraph/7', from, onto }, work)).toMatchObject({
+          expect(yield* writeSubject(7, { kind: 'rebase', branch: 'agentgraph/7', from, onto }, work)).toMatchObject({
             ok: true,
           });
         })

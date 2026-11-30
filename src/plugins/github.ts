@@ -19,29 +19,27 @@ import {
   parseIssueLinks,
   isBotLogin,
   isAgentBranch,
-  isPostedBy,
   branchPrefix,
-  whyUnpushable,
   Tracker,
-  makePostableProposal,
   makeIssueFilter,
   parseIssueSearch,
   formatWithheldNote,
-  makePushResult,
-  writePushTree,
-  makeStatusLabel,
   type TrackerSetup,
 } from '../tracker.ts';
+import { type Applied, type Comment, type Event, type Issue } from '../event.ts';
 import {
-  removeRunLink,
-  makeBodyWithStatus,
   getStatusHeader,
-  type Applied,
-  type Comment,
-  type Event,
-  type Issue,
-} from '../event.ts';
+  isPostedBy,
+  makeBodyWithStatus,
+  makePostableProposal,
+  makePushResult,
+  makeStatusLabel,
+  removeRunLink,
+  whyUnpushable,
+  writePushTree,
+} from './posts.ts';
 import { makeHandler, makePlugin, Refused } from '../plugin.ts';
+import type { WriteHandlers } from '../writes.ts';
 import { SetField } from './board.ts';
 import { reviewTriggers } from './defaults.ts';
 import { pollEvery } from './poll.ts';
@@ -1207,44 +1205,43 @@ export const githubTracker = (
       }
     };
 
-    const apply: Tracker['Service']['apply'] = (number, proposal, work) =>
-      Effect.flatMap(makePostableProposal(proposal, studio), ({ posted, at }) =>
-        Effect.map(act(number, posted, work), (done): Applied => ({ proposal, ok: true, ...done, ...(at && { at }) }))
-      ).pipe(
-        Effect.catchIf(
-          e => e.status !== undefined && refusals.has(e.status),
-          e => Effect.succeed<Applied>({ proposal, ok: false, reason: e.message, ...(e.moved && { moved: e.moved }) })
-        )
-      );
-
     const refused = new Set<number>();
 
-    const findPost: Tracker['Service']['findPost'] = (number, p, operation) => {
-      type Posted = { id: number; number: number; html_url: string; body?: string | null };
-      const find = (posts: Posted[], id: (post: Posted) => number) => {
-        const post = posts.find(c => isPostedBy(c.body ?? '', operation));
-        return post && { proposal: p, ok: true, url: post.html_url, id: String(id(post)) };
-      };
-      if (p.kind === 'issue')
-        return Effect.map(gh<Posted[]>('GET', `${repo}/issues?state=all&sort=created&direction=desc&per_page=100`), i =>
-          find(i, post => post.number)
+    const writes: WriteHandlers = {
+      'subject.write': ({ proposal, link, work }, { subject }) => {
+        const { posted, at } = makePostableProposal(proposal, link, studio);
+        return Effect.map(act(Number(subject.id), posted, work), (done): Applied => ({
+          proposal,
+          ok: true,
+          ...done,
+          ...(at && { at }),
+        })).pipe(
+          Effect.catchIf(
+            e => e.status !== undefined && refusals.has(e.status),
+            e => Effect.succeed<Applied>({ proposal, ok: false, reason: e.message, ...(e.moved && { moved: e.moved }) })
+          )
         );
-      if (p.kind !== 'comment') return Effect.succeed(undefined);
-      const thread = p.under === undefined ? `issues/${number}` : `pulls/${number}`;
-      return Effect.map(all<Posted>(`${repo}/${thread}/comments?per_page=100`), c => find(c, post => post.id));
-    };
-
-    return {
-      plugin: 'github',
-      base: Effect.map(gh<{ default_branch: string }>('GET', repo), r => r.default_branch),
-      issues,
-      searchIssues,
-      issue,
-      readEvents,
-      apply,
-      status: (number, to, names) => Effect.asVoid(act(number, makeStatusLabel(to, names))),
-      writeStatusHeader: (number, header) =>
-        Effect.gen(function* () {
+      },
+      'subject.findWrite': ({ proposal: p }, { subject, operation }) => {
+        type Posted = { id: number; number: number; html_url: string; body?: string | null };
+        const find = (posts: Posted[], id: (post: Posted) => number) => {
+          const post = posts.find(c => isPostedBy(c.body ?? '', operation));
+          return post && { proposal: p, ok: true, url: post.html_url, id: String(id(post)) };
+        };
+        if (p.kind === 'issue')
+          return Effect.map(
+            gh<Posted[]>('GET', `${repo}/issues?state=all&sort=created&direction=desc&per_page=100`),
+            i => find(i, post => post.number)
+          );
+        if (p.kind !== 'comment') return Effect.succeed(undefined);
+        const thread = p.under === undefined ? `issues/${subject.id}` : `pulls/${subject.id}`;
+        return Effect.map(all<Posted>(`${repo}/${thread}/comments?per_page=100`), c => find(c, post => post.id));
+      },
+      'subject.setStatus': ({ to, names }, { subject }) =>
+        Effect.asVoid(act(Number(subject.id), makeStatusLabel(to, names))),
+      'subject.setHeader': ({ header }, { subject }) => {
+        const number = Number(subject.id);
+        return Effect.gen(function* () {
           if (refused.has(number)) return;
           const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
           const next = makeBodyWithStatus(body ?? '', header);
@@ -1257,7 +1254,18 @@ export const githubTracker = (
               return Effect.logWarning(`cannot edit the body of #${number}; its status header stays as it is`, e);
             }
           )
-        ),
+        );
+      },
+    };
+
+    return {
+      plugin: 'github',
+      base: Effect.map(gh<{ default_branch: string }>('GET', repo), r => r.default_branch),
+      issues,
+      searchIssues,
+      issue,
+      readEvents,
+      writes,
       readData: number =>
         Effect.map(
           gh<{ body?: string | null; labels: ({ name?: string } | string)[] }>('GET', `${repo}/issues/${number}`),
@@ -1272,7 +1280,6 @@ export const githubTracker = (
           const next = makeBodyWithData(body ?? '', { ...readBodyData(body ?? ''), [owner]: value });
           yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
         }),
-      findPost,
       slug: me,
       ...(studio && { studio }),
     };

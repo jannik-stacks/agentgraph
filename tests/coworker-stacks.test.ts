@@ -7,7 +7,6 @@ import { syncIssue } from '../src/run/sync.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
-import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -226,12 +225,16 @@ describe('stacks', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) => {
-          if (p.kind === 'rebase' && !p.head && refused) {
-            refused = false;
-            return Effect.succeed({ proposal: p, ok: false, reason: 'temporary ref refusal', moved: true as const });
-          }
-          return f.apply(n, p, work);
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) => {
+            const p = payload.proposal;
+            if (p.kind === 'rebase' && !p.head && refused) {
+              refused = false;
+              return Effect.succeed({ proposal: p, ok: false, reason: 'temporary ref refusal', moved: true as const });
+            }
+            return f.writes['subject.write']!(payload, binding);
+          },
         },
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));
@@ -258,10 +261,13 @@ describe('stacks', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) =>
-          p.kind === 'rebase' && !p.head
-            ? Effect.succeed({ proposal: p, ok: false, reason: 'ref refusal', moved: true as const })
-            : f.apply(n, p, work),
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) =>
+            payload.proposal.kind === 'rebase' && !payload.proposal.head
+              ? Effect.succeed({ proposal: payload.proposal, ok: false, reason: 'ref refusal', moved: true as const })
+              : f.writes['subject.write']!(payload, binding),
+        },
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
@@ -431,10 +437,15 @@ describe('stacks', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) => {
-          if (p.kind !== 'pull_request' || rejected || p.base !== 'main') return f.apply(n, p, work);
-          rejected = true;
-          return Effect.succeed({ proposal: p, ok: false, reason: 'HTTP 422' });
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) => {
+            const p = payload.proposal;
+            if (p.kind !== 'pull_request' || rejected || p.base !== 'main')
+              return f.writes['subject.write']!(payload, binding);
+            rejected = true;
+            return Effect.succeed({ proposal: p, ok: false, reason: 'HTTP 422' });
+          },
         },
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));

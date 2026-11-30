@@ -8,7 +8,7 @@ import { syncIssue } from '../src/run/sync.ts';
 import { Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
 import type { HookContext } from '../src/plugin.ts';
-import { Tracker } from '../src/tracker.ts';
+import { writeSubject, Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { SessionStop } from '../src/types.ts';
@@ -145,7 +145,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     'Spent $0.50 of the $0.4 usd-per-run limit, from the limits key. Add agent:usd-per-run:1, up to the max of 5, to continue.';
   const label = (where: ReturnType<typeof world>, name: string, as = 'morgan') =>
     Effect.runPromise(
-      Effect.flatMap(Tracker, t => Effect.andThen(t.apply(7, { kind: 'label', add: [name] }), t.issue(7))).pipe(
+      Effect.flatMap(Tracker, t => Effect.andThen(writeSubject(7, { kind: 'label', add: [name] }), t.issue(7))).pipe(
         Effect.provide(folderTracker(where.tracker, as))
       )
     ).then(i => i.events.at(-1)!);

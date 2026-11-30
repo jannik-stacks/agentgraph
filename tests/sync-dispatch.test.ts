@@ -4,7 +4,7 @@ import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { Tracker } from '../src/tracker.ts';
+import { Tracker, writeSubject } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
@@ -166,7 +166,7 @@ describe('syncIssue', () => {
     const [picked] = await run(syncIssue(small, { fork: () => Effect.void }));
     expect(picked).toMatchObject({ status: 'running', step: 'implement' });
     expect(header()).toBe('\n> ※ Working on implement');
-    await run(Effect.flatMap(Tracker, f => f.apply(7, { kind: 'react', comment: '2026-10-17T00:00:00.000Z' })));
+    await run(writeSubject(7, { kind: 'react', comment: '2026-10-17T00:00:00.000Z' }));
     expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe(
       'eyes 2026-10-16T00:00:00.000Z\neyes 2026-10-17T00:00:00.000Z\n'
     );

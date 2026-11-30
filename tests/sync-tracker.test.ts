@@ -74,14 +74,17 @@ const setup = (sessions: number, holdSweep = false) => {
           looked.push(n);
           return t.issue(n);
         }),
-      apply: (...args) =>
-        Effect.gen(function* () {
-          if (args[0] === 7 && holdSweep && args[1].kind === 'react') {
-            hold();
-            yield* Effect.promise(() => sweepHeld);
-          }
-          return yield* t.apply(...args);
-        }),
+      writes: {
+        ...t.writes,
+        'subject.write': (payload, binding) =>
+          Effect.gen(function* () {
+            if (Number(binding.subject.id) === 7 && holdSweep && payload.proposal.kind === 'react') {
+              hold();
+              yield* Effect.promise(() => sweepHeld);
+            }
+            return yield* t.writes['subject.write']!(payload, binding);
+          }),
+      },
     }))
   ).pipe(Layer.provide(folderTracker(where.tracker)));
   let reads = 0;

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { isDeliveredTo } from '../src/run/events.ts';
-import { Tracker } from '../src/tracker.ts';
+import { Tracker, writeSubject } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 
 import { type Event, readIssueNumber } from '../src/event.ts';
@@ -174,14 +174,17 @@ describe('triage', () => {
             Tracker,
             Effect.map(Tracker, f => ({
               ...f,
-              apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) =>
-                f
-                  .apply(n, p, work)
-                  .pipe(
+              writes: {
+                ...f.writes,
+                'subject.write': (payload, binding) =>
+                  f.writes['subject.write']!(payload, binding).pipe(
                     Effect.tap(() =>
-                      after(p) ? Effect.andThen(Deferred.succeed(posted, 'posted'), Effect.never) : Effect.void
+                      after(payload.proposal)
+                        ? Effect.andThen(Deferred.succeed(posted, 'posted'), Effect.never)
+                        : Effect.void
                     )
                   ),
+              },
             }))
           ).pipe(Layer.provide(folderTracker(where.tracker)));
           const layer = Layer.mergeAll(
@@ -244,9 +247,10 @@ describe('triage', () => {
 
     const bot = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data));
     await Effect.runPromise(
-      Effect.flatMap(Tracker, f =>
-        Effect.all([f.apply(2, { kind: 'label', add: ['triage'] }), f.apply(2, { kind: 'comment', body: '/agent' })])
-      ).pipe(Effect.provide(bot))
+      Effect.all([
+        writeSubject(2, { kind: 'label', add: ['triage'] }),
+        writeSubject(2, { kind: 'comment', body: '/agent' }),
+      ]).pipe(Effect.provide(bot))
     );
     expect((await run(where, [], syncIssue(graph))).value).toEqual([]);
     expect((await run(where, [], scanIssuesAndRunningRuns(graph))).value).toEqual([]);

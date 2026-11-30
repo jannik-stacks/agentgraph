@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Tracker } from '../src/tracker.ts';
+import { Tracker, runWrite, writeSubject } from '../src/tracker.ts';
 import { folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -200,9 +200,9 @@ describe('folderTracker', () => {
     const out = await Effect.runPromise(
       Effect.gen(function* () {
         const tracker = yield* Tracker;
-        yield* tracker.apply(1, { kind: 'label', add: ['size:M'], remove: ['ready'] });
-        const child = yield* tracker.apply(1, { kind: 'issue', title: 'Part', body: 'A part.', parent: 1 });
-        const merge = yield* tracker.apply(1, { kind: 'merge', number: 1, head: 'x' });
+        yield* writeSubject(1, { kind: 'label', add: ['size:M'], remove: ['ready'] });
+        const child = yield* writeSubject(1, { kind: 'issue', title: 'Part', body: 'A part.', parent: 1 });
+        const merge = yield* writeSubject(1, { kind: 'merge', number: 1, head: 'x' });
         const missing = yield* Effect.result(tracker.issue(9));
         return {
           labelled: (yield* tracker.issues({ labels: ['size:M'] })).map(t => t.number),
@@ -238,18 +238,18 @@ describe('folderTracker files', () => {
     const seen = await Effect.runPromise(
       Effect.gen(function* () {
         const tracker = yield* Tracker;
-        yield* tracker.apply(n, comment('before'));
+        yield* writeSubject(n, comment('before'));
         yield* Effect.all(
           [
-            tracker.status!(n, 'working'),
-            tracker.apply(n, comment('during')),
-            tracker.status!(n, 'needs-review', { 'needs-review': 'review me' }),
+            runWrite('subject.setStatus', n, { to: 'working' }),
+            writeSubject(n, comment('during')),
+            runWrite('subject.setStatus', n, { to: 'needs-review', names: { 'needs-review': 'review me' } }),
           ],
           { concurrency: 'unbounded' }
         );
         const moved = findStatus(dir, n);
-        yield* tracker.status!(n, 'done', { stopped: 'halted' });
-        const refused = yield* Effect.flip(tracker.status!(n, 'done', { done: '../out' }));
+        yield* runWrite('subject.setStatus', n, { to: 'done', names: { stopped: 'halted' } });
+        const refused = yield* Effect.flip(runWrite('subject.setStatus', n, { to: 'done', names: { done: '../out' } }));
         const events = yield* Stream.runCollect(tracker.readEvents(''));
         return { moved, refused: refused.message, bodies: events.map(m => m.comment?.body) };
       }).pipe(Effect.provide(folderTracker(dir)))
@@ -270,7 +270,7 @@ describe('folderTracker files', () => {
         const tracker = yield* Tracker;
         const [, ...events] = yield* Effect.all(
           [
-            Effect.forEach([1, 2, 3], () => tracker.apply(1, { kind: 'issue', title: 'Part', body: '' }), {
+            Effect.forEach([1, 2, 3], () => writeSubject(1, { kind: 'issue', title: 'Part', body: '' }), {
               concurrency: 'unbounded',
             }),
             ...[1, 2, 3].map(() => Effect.map(tracker.issue(1), t => t.events.length)),
@@ -299,7 +299,7 @@ describe('folderTracker files', () => {
         const all = yield* tracker.issues();
         const names = ['.', '..', 'origin.git', '7', '.hidden', 'a\\b', 'a/b'];
         const messages = yield* Effect.forEach(names, done =>
-          Effect.map(Effect.flip(tracker.status!(n, 'done', { done })), e => e.message)
+          Effect.map(Effect.flip(runWrite('subject.setStatus', n, { to: 'done', names: { done } })), e => e.message)
         );
         return { all: all.map(t => t.number), messages };
       }).pipe(Effect.provide(folderTracker(dir)))
@@ -332,9 +332,9 @@ describe('folderTracker push', () => {
     };
     const push = () =>
       Effect.runPromise(
-        Effect.flatMap(Tracker, f =>
-          f.apply(1, { kind: 'push', branch: 'agentgraph/1', message: 'add hello' }, checkout)
-        ).pipe(Effect.provide(folderTracker(dir)))
+        writeSubject(1, { kind: 'push', branch: 'agentgraph/1', message: 'add hello' }, checkout).pipe(
+          Effect.provide(folderTracker(dir))
+        )
       );
     return { dir, origin, work, checkout, push };
   };
@@ -377,12 +377,11 @@ describe('folderTracker push', () => {
     writeFileSync(join(work, '.github/workflows/x.yml'), 'on: push\n');
     const results = await Effect.runPromise(
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
         const proposal = { kind: 'push', branch: 'agentgraph/1', message: 'Add hello' } as const;
-        const first = yield* tracker.apply(1, proposal, checkout);
+        const first = yield* writeSubject(1, proposal, checkout);
         writeFileSync(join(work, 'other.txt'), 'other\n');
-        const second = yield* tracker.apply(1, proposal, checkout);
-        return [first, second, yield* tracker.apply(1, proposal, checkout)];
+        const second = yield* writeSubject(1, proposal, checkout);
+        return [first, second, yield* writeSubject(1, proposal, checkout)];
       }).pipe(Effect.provide(folderTracker(dir)))
     );
     expect(results.map(r => r.ok)).toEqual([false, true, true]);
@@ -398,13 +397,12 @@ describe('folderTracker push', () => {
     const { dir, origin, work, checkout } = setup();
     const [first, second, opened] = await Effect.runPromise(
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
         const proposal = { kind: 'push', branch: 'agentgraph/1', message: 'Add hello' } as const;
-        const first = yield* tracker.apply(1, proposal, checkout);
+        const first = yield* writeSubject(1, proposal, checkout);
         mkdirSync(join(work, '.github/workflows'), { recursive: true });
         writeFileSync(join(work, '.github/workflows/x.yml'), 'on: push\n');
-        const second = yield* tracker.apply(1, proposal, checkout);
-        const opened = yield* tracker.apply(
+        const second = yield* writeSubject(1, proposal, checkout);
+        const opened = yield* writeSubject(
           1,
           { kind: 'pull_request', branch: proposal.branch, base: 'main', title: 'Hello', body: 'Closes #1' },
           checkout

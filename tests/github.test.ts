@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Fiber, Logger, Redacted, Result, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { Tracker, currentRunLinkRef } from '../src/tracker.ts';
+import { Tracker, currentRunLinkRef, runWrite, writeSubject } from '../src/tracker.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { githubTracker } from '../src/plugins/github.ts';
 import { makeProductionLayers, settings } from '../src/services.ts';
@@ -75,7 +75,7 @@ const writeField = (
   field = 'Status'
 ) =>
   Effect.runPromiseExit(
-    Effect.flatMap(Tracker, t => t.apply(7, { kind: 'field', project: 'acme/3', field, value })).pipe(
+    writeSubject(7, { kind: 'field', project: 'acme/3', field, value }).pipe(
       Effect.provide(githubTracker(app, { fetch: f.fetch }, token))
     )
   );
@@ -1285,7 +1285,7 @@ describe('githubTracker', () => {
       const f = fake(routes);
       const result = await run(
         f,
-        Effect.result(Effect.flatMap(Tracker, t => t.status!(7, 'done', { done: 'shipped', working: 'busy' })))
+        Effect.result(runWrite('subject.setStatus', 7, { to: 'done', names: { done: 'shipped', working: 'busy' } }))
       );
       return { result, writes: f.calls.filter(c => c.method !== 'GET' && !c.path.startsWith('/app')) };
     };
@@ -1316,7 +1316,6 @@ describe('githubTracker', () => {
     const applied = await run(
       f,
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
         return yield* Effect.forEach(
           [
             { kind: 'comment', body: 'done' },
@@ -1325,7 +1324,7 @@ describe('githubTracker', () => {
             { kind: 'issue', title: 'Follow up', body: 'later', parent: 7, labels: ['size/M'] },
             { kind: 'back', why: 'no' },
           ] satisfies Proposal[],
-          p => tracker.apply(7, p)
+          p => writeSubject(7, p)
         );
       })
     );
@@ -1358,14 +1357,12 @@ describe('githubTracker', () => {
     });
     const result = await run(
       f,
-      Effect.flatMap(Tracker, t =>
-        t.apply(0, {
-          kind: 'issue',
-          title: 'Work',
-          body: 'Ready',
-          milestone: 'release',
-        })
-      )
+      writeSubject(0, {
+        kind: 'issue',
+        title: 'Work',
+        body: 'Ready',
+        milestone: 'release',
+      })
     );
     expect(result).toMatchObject({ ok: true, id: '10' });
     expect(f.calls.find(c => c.method === 'POST' && c.path === '/repos/o/r/issues')?.body).toEqual({
@@ -1379,15 +1376,13 @@ describe('githubTracker', () => {
     const f = fake({ 'GET /repos/o/r/milestones?state=all&per_page=100': [] });
     const failure = await run(
       f,
-      Effect.flatMap(Tracker, t =>
-        Effect.flip(
-          t.apply(0, {
-            kind: 'issue',
-            title: 'Work',
-            body: 'Ready',
-            milestone: 'missing',
-          })
-        )
+      Effect.flip(
+        writeSubject(0, {
+          kind: 'issue',
+          title: 'Work',
+          body: 'Ready',
+          milestone: 'missing',
+        })
       )
     );
     expect(failure.message).toBe('no milestone missing');
@@ -1401,9 +1396,7 @@ describe('githubTracker', () => {
     });
     const applied = await run(
       f,
-      Effect.flatMap(Tracker, tracker =>
-        tracker.apply(7, { kind: 'issue', title: 'Part', body: 'Done when complete', parent: 7 })
-      )
+      writeSubject(7, { kind: 'issue', title: 'Part', body: 'Done when complete', parent: 7 })
     );
     expect(applied).toMatchObject({
       ok: true,
@@ -1430,7 +1423,7 @@ describe('githubTracker', () => {
           [7, { kind: 'react', comment: '3' }],
           [8, { kind: 'react', comment: '5', review: true }],
         ] satisfies [number, Proposal][],
-        ([n, p]) => Effect.flatMap(Tracker, tracker => tracker.apply(n, p))
+        ([n, p]) => writeSubject(n, p)
       )
     );
     expect(applied.map(a => [a.ok, a.id])).toEqual([
@@ -1464,7 +1457,7 @@ describe('githubTracker', () => {
           [8, { kind: 'comment', body: 'Fixed.', under: '5' }],
           [7, { kind: 'react' }],
         ] satisfies [number, Proposal][],
-        ([n, p]) => Effect.flatMap(Tracker, tracker => tracker.apply(n, p))
+        ([n, p]) => writeSubject(n, p)
       ).pipe(
         Effect.provideService(currentRunLinkRef, mark),
         Effect.provide(githubTracker(app, { fetch: f.fetch, studio: 'http://studio:5492/' }))
@@ -1496,10 +1489,7 @@ describe('githubTracker', () => {
       ],
     });
     const find = (n: number, p: Proposal, operation: string) =>
-      run(
-        f,
-        Effect.flatMap(Tracker, tracker => tracker.findPost(n, p, operation))
-      );
+      run(f, runWrite('subject.findWrite', n, { proposal: p }, operation));
     const comment: Proposal = { kind: 'comment', body: 'Done.' };
     expect(await find(7, comment, 'aa')).toMatchObject({ ok: true, id: '31', url: 'u31' });
     expect(await find(7, comment, 'a')).toBeUndefined();
@@ -1512,9 +1502,9 @@ describe('githubTracker', () => {
 
   it('keeps a plain ⁂ without a studio URL, and nothing extra outside a run', async () => {
     const f = fake({ 'POST /repos/o/r/issues/7/comments': { id: 31, html_url: 'u31' } });
-    const say = (body: string) => Effect.flatMap(Tracker, tracker => tracker.apply(7, { kind: 'comment', body }));
-    await run(f, Effect.provideService(say('Hi.'), currentRunLinkRef, { run: 'r', step: 's' }));
-    await run(f, say('Plain. <!-- agentgraph run=fake -->'));
+    const hi = writeSubject(7, { kind: 'comment', body: 'Hi.' });
+    await run(f, Effect.provideService(hi, currentRunLinkRef, { run: 'r', step: 's' }));
+    await run(f, writeSubject(7, { kind: 'comment', body: 'Plain. <!-- agentgraph run=fake -->' }));
     const [marked, plain] = f.calls.filter(c => c.method === 'POST' && c.body?.body).map(c => c.body?.body);
     expect(marked).toMatch(/^Hi\.\n\n⁂\n<!-- agentgraph run=r step=s at=\S+ -->$/);
     expect(plain).toBe('Plain.');
@@ -1531,11 +1521,7 @@ describe('githubTracker', () => {
         return { body: {} };
       },
     });
-    const write = (header: string) =>
-      run(
-        f,
-        Effect.flatMap(Tracker, t => t.writeStatusHeader!(7, header))
-      );
+    const write = (header: string) => run(f, runWrite('subject.setHeader', 7, { header }));
     await write('※ working on implement');
     body = body.replace('Human text.', 'Human text, edited.');
     await write('※ done');
@@ -1554,8 +1540,9 @@ describe('githubTracker', () => {
       'GET /repos/o/r/issues/7': { number: 7, body: 'x' },
       'PATCH /repos/o/r/issues/7': () => ({ status: 403, body: { message: 'Resource not accessible by integration' } }),
     });
-    const write = Effect.flatMap(Tracker, t =>
-      Effect.andThen(t.writeStatusHeader!(7, '※ done'), t.writeStatusHeader!(7, '※ done'))
+    const write = Effect.andThen(
+      runWrite('subject.setHeader', 7, { header: '※ done' }),
+      runWrite('subject.setHeader', 7, { header: '※ done' })
     );
     await run(f, write);
     expect(f.calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
@@ -1576,10 +1563,7 @@ describe('githubTracker', () => {
       f,
       Effect.flatMap(Tracker, t => t.writeData!(7, 'bench', { case: 'c1', note: 'a -- b' }))
     );
-    await run(
-      f,
-      Effect.flatMap(Tracker, t => t.writeStatusHeader!(7, '※ done'))
-    );
+    await run(f, runWrite('subject.setHeader', 7, { header: '※ done' }));
     await run(
       f,
       Effect.flatMap(Tracker, t => t.writeData!(7, 'budget', { usd: 1 }))
@@ -1616,15 +1600,13 @@ describe('githubTracker', () => {
     const open = (f: ReturnType<typeof fake>) =>
       run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(9, {
-            kind: 'pull_request',
-            branch: 'agentgraph/12',
-            base: 'agentgraph/11',
-            title: 'T',
-            body: 'B',
-          })
-        )
+        writeSubject(9, {
+          kind: 'pull_request',
+          branch: 'agentgraph/12',
+          base: 'agentgraph/11',
+          title: 'T',
+          body: 'B',
+        })
       );
     const stackCalls = (f: ReturnType<typeof fake>) =>
       f.calls.filter(c => c.path.includes('/stacks')).map(c => [c.method, c.path, c.body]);
@@ -1690,10 +1672,10 @@ describe('githubTracker', () => {
       Effect.gen(function* () {
         const tracker = yield* Tracker;
         yield* tracker.issue(7);
-        yield* tracker.apply(7, { kind: 'comment', body: 'a' });
-        yield* tracker.apply(7, { kind: 'comment', body: 'b' });
-        yield* tracker.apply(7, { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 't', body: 'b' });
-        yield* tracker.apply(8, { kind: 'merge', number: 8, head: 'h' });
+        yield* writeSubject(7, { kind: 'comment', body: 'a' });
+        yield* writeSubject(7, { kind: 'comment', body: 'b' });
+        yield* writeSubject(7, { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 't', body: 'b' });
+        yield* writeSubject(8, { kind: 'merge', number: 8, head: 'h' });
       })
     );
     const permissions = [
@@ -1716,17 +1698,11 @@ describe('githubTracker', () => {
       'PUT /repos/o/r/pulls/8/merge': () => ({ status: 409, body: { message: 'Head branch was modified' } }),
       'POST /repos/o/r/issues/7/comments': () => ({ status: 502, body: {} }),
     });
-    const merged = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.apply(8, { kind: 'merge', number: 8, head: 'stale' }))
-    );
+    const merged = await run(f, writeSubject(8, { kind: 'merge', number: 8, head: 'stale' }));
     expect(merged.ok).toBe(false);
     expect(merged.reason).toMatch(/409/);
     expect(f.calls.at(-1)!.body).toEqual({ sha: 'stale' });
-    const failed = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => Effect.flip(tracker.apply(7, { kind: 'comment', body: 'x' })))
-    );
+    const failed = await run(f, Effect.flip(writeSubject(7, { kind: 'comment', body: 'x' })));
     expect(failed._tag).toBe('TrackerError');
     expect(failed.status).toBe(502);
   });
@@ -1753,7 +1729,7 @@ describe('githubTracker', () => {
             signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
           });
         };
-        const request = Effect.flatMap(Tracker, tracker => tracker.apply(7, { kind: 'comment', body: 'Hello' })).pipe(
+        const request = writeSubject(7, { kind: 'comment', body: 'Hello' }).pipe(
           Effect.provide(githubTracker(app, { fetch: stalled })),
           Effect.result
         );
@@ -1776,10 +1752,7 @@ describe('githubTracker', () => {
     const flaky = (url: string, init?: RequestInit) =>
       down-- > 0 ? Promise.reject(new TypeError('fetch failed')) : f.fetch(url, init);
     const failed = await Effect.runPromise(
-      Effect.provide(
-        Effect.flatMap(Tracker, tracker => Effect.flip(tracker.apply(7, { kind: 'comment', body: 'x' }))),
-        githubTracker(app, { fetch: flaky })
-      )
+      Effect.provide(Effect.flip(writeSubject(7, { kind: 'comment', body: 'x' })), githubTracker(app, { fetch: flaky }))
     );
     expect(failed.status).toBe(503);
     expect(f.calls.map(c => `${c.method} ${c.path}`)).toEqual([
@@ -1872,10 +1845,7 @@ describe('githubTracker', () => {
       return { ...api, remote };
     };
     const pushTo = (f: ReturnType<typeof fake>, work: Checkout, branch = 'agentgraph/7', message = 'Fix the typo') =>
-      run(
-        f,
-        Effect.flatMap(Tracker, tracker => tracker.apply(7, { kind: 'push', branch, message }, work))
-      );
+      run(f, writeSubject(7, { kind: 'push', branch, message }, work));
     const writes = (f: ReturnType<typeof fake>) =>
       f.calls.filter(c => c.method !== 'GET' && (c.path.includes('/git/') || c.path === '/graphql'));
 
@@ -1898,8 +1868,7 @@ describe('githubTracker', () => {
       const { dir, base, work } = repo();
       const f = dataApi(work);
       writeFileSync(join(dir, 'a.txt'), 'two\n');
-      const push = (message: string) =>
-        Effect.flatMap(Tracker, tracker => tracker.apply(7, { kind: 'push', branch: 'agentgraph/7', message }, work));
+      const push = (message: string) => writeSubject(7, { kind: 'push', branch: 'agentgraph/7', message }, work);
       const [first, second] = await run(
         f,
         Effect.gen(function* () {
@@ -1959,10 +1928,7 @@ describe('githubTracker', () => {
         kind === 'push'
           ? { kind: 'push', branch: 'agentgraph/7', onto, message: 'Rewrite' }
           : { kind: 'rebase', branch: 'agentgraph/7', from: base, onto };
-      const applied = await run(
-        f,
-        Effect.flatMap(Tracker, tracker => tracker.apply(7, proposal, work))
-      );
+      const applied = await run(f, writeSubject(7, proposal, work));
       expect(applied).toMatchObject({ ok: false, reason: expect.stringMatching(/moved/) });
       expect(f.remote(['rev-parse', 'refs/heads/agentgraph/7'])).toBe(human);
       expect(f.calls.filter(c => c.method === 'PATCH' && c.body?.force)).toEqual([]);
@@ -1982,9 +1948,7 @@ describe('githubTracker', () => {
       });
       const applied = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(7, { kind: 'push', branch: 'agentgraph/7', message: 'Rewrite', onto: base }, work)
-        )
+        writeSubject(7, { kind: 'push', branch: 'agentgraph/7', message: 'Rewrite', onto: base }, work)
       );
       expect(applied).toMatchObject({ ok: false, moved: true, reason: expect.stringMatching(/moved/) });
       expect(f.calls.filter(c => c.method === 'PATCH')).toEqual([]);
@@ -2017,12 +1981,7 @@ describe('githubTracker', () => {
       git('reset', '-q', '--hard', base);
       const f = dataApi(work);
       f.remote(['update-ref', 'refs/heads/agentgraph/9', tip]);
-      const applied = await run(
-        f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(9, { kind: 'rebase', branch: 'agentgraph/9', from: base, onto }, work)
-        )
-      );
+      const applied = await run(f, writeSubject(9, { kind: 'rebase', branch: 'agentgraph/9', from: base, onto }, work));
       expect(applied.ok).toBe(true);
       const commit = f.calls.find(c => c.path === '/repos/o/r/git/commits')!.body!;
       expect(commit).toMatchObject({ message: 'Child', parents: [onto] });
@@ -2061,12 +2020,7 @@ describe('githubTracker', () => {
         'GET /repos/o/r/git/ref/heads/agentgraph/7': { object: { sha: tip } },
         'PATCH /repos/o/r/git/refs/heads/agentgraph/7': {},
       });
-      const applied = await run(
-        f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(7, { kind: 'rebase', branch: 'agentgraph/7', from: base, onto }, work)
-        )
-      );
+      const applied = await run(f, writeSubject(7, { kind: 'rebase', branch: 'agentgraph/7', from: base, onto }, work));
       expect(applied).toMatchObject({ ok: false, reason: expect.stringMatching(/merge commit/) });
       expect(writes(f)).toEqual([]);
     });
@@ -2089,18 +2043,16 @@ describe('githubTracker', () => {
       });
       const applied = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(
-            7,
-            {
-              kind: 'rebase',
-              branch: 'agentgraph/7',
-              from: base,
-              onto,
-              head,
-            },
-            work
-          )
+        writeSubject(
+          7,
+          {
+            kind: 'rebase',
+            branch: 'agentgraph/7',
+            from: base,
+            onto,
+            head,
+          },
+          work
         )
       );
       expect(applied.ok).toBe(!conflict);
@@ -2178,12 +2130,10 @@ describe('githubTracker', () => {
       } as const;
       const [pushed, opened] = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          Effect.all([
-            tracker.apply(7, { kind: 'push', branch: 'agentgraph/7', message: 'Fix' }, work),
-            tracker.apply(7, pr),
-          ])
-        )
+        Effect.all([
+          writeSubject(7, { kind: 'push', branch: 'agentgraph/7', message: 'Fix' }, work),
+          writeSubject(7, pr),
+        ])
       );
       expect([pushed.ok, opened.ok]).toEqual([false, true]);
       expect(pushed).toMatchObject({
@@ -2202,23 +2152,16 @@ describe('githubTracker', () => {
       workflow(dir);
       writeFileSync(join(dir, 'a.txt'), 'two\n');
       const f = dataApi(work, { 'POST /repos/o/r/pulls': () => ({ status: 201, body: { number: 9, html_url: 'u' } }) });
-      const pushed = await run(
-        f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(7, { kind: 'push', branch: 'agentgraph/7', message: 'Fix' }, work)
-        )
-      );
+      const pushed = await run(f, writeSubject(7, { kind: 'push', branch: 'agentgraph/7', message: 'Fix' }, work));
       const opened = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(7, {
-            kind: 'pull_request',
-            branch: 'agentgraph/7',
-            base: 'main',
-            title: 'Fix',
-            body: 'Closes #7',
-          })
-        )
+        writeSubject(7, {
+          kind: 'pull_request',
+          branch: 'agentgraph/7',
+          base: 'main',
+          title: 'Fix',
+          body: 'Closes #7',
+        })
       );
       expect([pushed.held, opened.ok]).toEqual([['.github/workflows/x.yml'], true]);
       expect(f.calls.find(c => c.path === '/repos/o/r/pulls')!.body?.body).toBe('Closes #7');
@@ -2231,15 +2174,13 @@ describe('githubTracker', () => {
       const f = dataApi(work);
       const results = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          Effect.gen(function* () {
-            const proposal = { kind: 'push', branch: 'agentgraph/7', message: 'Fix' } as const;
-            const first = yield* tracker.apply(7, proposal, work);
-            writeFileSync(join(dir, 'a.txt'), 'three\n');
-            const second = yield* tracker.apply(7, proposal, work);
-            return [first, second, yield* tracker.apply(7, proposal, work)];
-          })
-        )
+        Effect.gen(function* () {
+          const proposal = { kind: 'push', branch: 'agentgraph/7', message: 'Fix' } as const;
+          const first = yield* writeSubject(7, proposal, work);
+          writeFileSync(join(dir, 'a.txt'), 'three\n');
+          const second = yield* writeSubject(7, proposal, work);
+          return [first, second, yield* writeSubject(7, proposal, work)];
+        })
       );
       expect(results.map(r => r.ok)).toEqual([false, true, true]);
       expect(results.map(r => r.held)).toEqual(Array.from({ length: 3 }, () => ['.github/workflows/x.yml']));
@@ -2256,14 +2197,12 @@ describe('githubTracker', () => {
       const f = dataApi(work);
       const [first, second] = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          Effect.gen(function* () {
-            const proposal = { kind: 'push', branch: 'agentgraph/7', message: 'Fix' } as const;
-            const first = yield* tracker.apply(7, proposal, work);
-            workflow(dir);
-            return [first, yield* tracker.apply(7, proposal, work)];
-          })
-        )
+        Effect.gen(function* () {
+          const proposal = { kind: 'push', branch: 'agentgraph/7', message: 'Fix' } as const;
+          const first = yield* writeSubject(7, proposal, work);
+          workflow(dir);
+          return [first, yield* writeSubject(7, proposal, work)];
+        })
       );
       expect(first).toMatchObject({ ok: true, held: [] });
       expect(second).toMatchObject({
