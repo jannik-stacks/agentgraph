@@ -39,7 +39,6 @@ import {
 import type { Rpc } from 'effect/rpc';
 import { readCredential } from './command.ts';
 import type { PageHost } from './page.ts';
-import type { PullExport } from './plugins/pulls.ts';
 
 export type PluginFiles = {
   dir: string;
@@ -135,6 +134,7 @@ export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<(
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
 
+type Written = { why: string } | Record<'ref' | 'base' | 'stat', string>;
 export type CliHost = {
   instance: { data: string; dir: string; checkout: string; owner: string };
   layer: (trust?: readonly string[]) => Layer.Layer<Subjects>;
@@ -142,7 +142,7 @@ export type CliHost = {
   sync: () => Promise<void>;
   prepare: (nothing: string) => Promise<unknown>;
   drive: (issue: number, labels?: Record<string, string>) => Promise<void>;
-  report: (issue: number, merged?: boolean, written?: typeof PullExport.successSchema.Type) => Promise<void>;
+  report: (issue: number, merged?: boolean, written?: Written) => Promise<void>;
   fail: (message: string, code?: number) => never;
 };
 type CliRun = (input: { args: string[]; flags: Record<string, string[] | undefined> }, host: CliHost) => Promise<void>;
