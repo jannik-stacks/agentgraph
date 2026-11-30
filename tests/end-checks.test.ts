@@ -303,11 +303,10 @@ describe('a judge', () => {
       lines: measure('wc -l < $AGENTGRAPH_RUN_TRACE'),
     });
     const { run } = services(where, []);
+    const session = { resumed: false, ended: 'stop' as const, usd: 0 };
+    await run(Effect.flatMap(Store, s => s.trace('run-7', { at: '2026-10-16T00:00:02.000Z', step: 'merge', session })));
     await run(runStepChecks({ ...step, checks: ['lines'] }, left(where), traced));
-    expect(results(where.data)[0]).toMatchObject({
-      pass: true,
-      value: { n: expect.any(Number) },
-    });
+    expect(results(where.data)[0]).toMatchObject({ pass: true, value: { n: 1 } });
   });
 
   it('could not be judged when the resumed session still gives none, counting a refused call as none', async () => {

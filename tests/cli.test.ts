@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readArgs } from '../bin/cli.ts';
 import { verbs } from '../examples/plugins/trackers/folder-cli.ts';
 import { git, tmp } from './kit.ts';
+import manifest from '../package.json' with { type: 'json' };
 
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
 
@@ -282,7 +283,7 @@ describe('the agi command', () => {
 
   it.each([
     [[], 0, 'agi <subcommand>'],
-    [['--version'], 0, ''],
+    [['--version'], 0, manifest.version],
     [['nope'], 2, 'Unknown subcommand'],
   ] as const)('exits %j with %i', (args, code, text) => {
     const ran = run(...args);
