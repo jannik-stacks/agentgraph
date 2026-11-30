@@ -17,7 +17,7 @@ import { type Graph, makeRunGraph } from '../folder.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Proposal } from '../proposal.ts';
 import { getSha } from '../hash.ts';
-import { type Applied, readIssueNumber } from '../event.ts';
+import { type Applied, makeSubject, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
 import { findRouter, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
@@ -72,7 +72,7 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
       const from = findIssueStatus(run.statusUnsynced || !before ? others : [...others, before], pulled, router);
       const to = findIssueStatus([...others, run], pulled, router)!;
       if (to !== from && graph.status !== false && subjects.handles(SetStatus))
-        shown = yield* runSubjectRequest(SetStatus, n, { to, ...(graph.status && { names: graph.status }) }).pipe(
+        shown = yield* subjects.send(SetStatus, { to, ...(graph.status && { names: graph.status }) }, run.subject).pipe(
           Effect.as(true),
           Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of issue ${n}`, e), false))
         );
@@ -110,9 +110,9 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
         );
         const on = pull?.number ?? n;
         yield* Effect.forEach(on === n ? [on] : [on, n], k =>
-          runSubjectRequest(SetHeader, k, { header: k === on ? header : '' }).pipe(
-            Effect.catchTag('TrackerError', e => Effect.logWarning(`status header of #${k}`, e))
-          )
+          subjects
+            .send(SetHeader, { header: k === on ? header : '' }, makeSubject(run.subject, k))
+            .pipe(Effect.catchTag('TrackerError', e => Effect.logWarning(`status header of #${k}`, e)))
         );
       }
     }

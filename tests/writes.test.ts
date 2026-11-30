@@ -1,7 +1,7 @@
 import { Effect, Layer } from 'effect';
 import { expect, test } from 'vitest';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
-import { readSubject, writeSubject } from '../src/subjects.ts';
+import { readSubject, Subjects, writeSubject } from '../src/subjects.ts';
 import { getOperationKey, useRunLink, writeOnce, writeStatus } from '../src/run/settle.ts';
 import { transition } from '../src/workflow.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -47,4 +47,16 @@ test('a replayed status of a waiting run posts its question once before the run 
     }).pipe(Effect.provide(layer))
   );
   expect(bodies(issue).filter(body => body.includes('Which greeting?'))).toHaveLength(1);
+});
+
+test('a status goes to the tracker that holds the run subject, not the one selected now', async () => {
+  const where = world();
+  const switched = Layer.effect(
+    Subjects,
+    Effect.map(Subjects, s => ({ ...s, tracker: { ...s.tracker, plugin: 'other' } }))
+  ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
+  const saved = await Effect.runPromise(
+    writeStatus(w, fresh(), graph).pipe(Effect.provide(Layer.merge(switched, fileStore(where.data))))
+  );
+  expect(saved.statusUnsynced).toBeUndefined();
 });
