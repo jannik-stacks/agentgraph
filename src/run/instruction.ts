@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { findSubjects, readSubject, Subjects } from '../reads.ts';
+import { findSubjects, readSubject, Subjects } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { Store } from '../store.ts';

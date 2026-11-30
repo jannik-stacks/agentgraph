@@ -1,12 +1,16 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConfigProvider, Effect, Result, Redacted } from 'effect';
+import { ConfigProvider, Effect, Layer, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { makeEnvProvider } from '../src/harnesses.ts';
 import { makeProductionLayers, makeTrackerSetup, pickTracker, readHostSettings, settings } from '../src/services.ts';
-import { findSubjects } from '../src/reads.ts';
-import { writeIssueFile } from '../src/plugins/folder.ts';
-import { tmp } from './kit.ts';
+import { findSubjects, Subjects } from '../src/subjects.ts';
+import { folderTracker, makeFolderLayer, makeFolderSubjects, writeIssueFile } from '../src/plugins/folder.ts';
+import type { Subject } from '../src/event.ts';
+import { fileStore } from '../src/store.ts';
+import { readIssueWithPull } from '../src/run/events.ts';
+import { fresh, graph, w, world } from './world.ts';
+import { makeIssueSubject, tmp } from './kit.ts';
 
 const read = (name: string) =>
   Effect.runPromise(
@@ -197,4 +201,38 @@ const spy = (name, variable) => ({ name, env: [variable], tracker: host => {
   expect(await setup(writeConfig("spy('github', 'AGENTGRAPH_APP_ID')", head), 'github')).toMatch(
     'plugin github is listed twice'
   );
+});
+
+it('finds only the subjects that match the labels, and no more than the limit', async () => {
+  const dir = tmp('find');
+  await writeIssueFile(dir, { title: 'plain greeting', author: 'alice', labels: [] }, 'hello');
+  await writeIssueFile(dir, { title: 'tagged greeting', author: 'alice', labels: ['bug'] }, 'hello');
+  await writeIssueFile(dir, { title: 'another greeting', author: 'alice', labels: ['bug'] }, 'hello');
+  const titles = (filter: Parameters<typeof findSubjects>[0]) =>
+    Effect.runPromise(findSubjects(filter).pipe(Effect.provide(makeFolderLayer(dir)))).then(all =>
+      all.map(i => i.title)
+    );
+  expect(await titles({ labels: ['bug'] })).toEqual(['tagged greeting', 'another greeting']);
+  expect(await titles({ labels: ['bug'], query: 'greeting' })).toEqual(['tagged greeting', 'another greeting']);
+  expect(await titles({ limit: 1 })).toHaveLength(1);
+  expect(await titles({ limit: 1, query: 'greeting' })).toHaveLength(1);
+});
+
+it('reads a run subject through its own plugin, not the active tracker', async () => {
+  const where = world();
+  const seen: Subject[] = [];
+  const recording = Layer.effect(
+    Subjects,
+    Effect.map(Subjects, s => ({
+      ...s,
+      read: (subject: Subject) => (seen.push(subject), s.read(makeIssueSubject(7))),
+    }))
+  ).pipe(Layer.provide(makeFolderSubjects(where.tracker)));
+  const run = { ...fresh(), subject: { plugin: 'elsewhere', id: '7' } };
+  await Effect.runPromise(
+    readIssueWithPull(w, run, graph).pipe(
+      Effect.provide(Layer.mergeAll(recording, folderTracker(where.tracker), fileStore(where.data)))
+    )
+  );
+  expect(seen[0]).toEqual({ plugin: 'elsewhere', id: '7' });
 });

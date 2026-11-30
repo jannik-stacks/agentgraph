@@ -8,8 +8,8 @@ import { issueDebounceMs, syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
 import { findTriggerColumns } from './run/events.ts';
-import { type Tracker, isBotLogin, writeSubject } from './tracker.ts';
-import { readSubjectEvents } from './reads.ts';
+import { isBotLogin } from './tracker.ts';
+import { readSubjectEvents, type Subjects, writeSubject } from './subjects.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
@@ -109,7 +109,7 @@ export const readInstanceEnv = async (
 
 export const writeTriggeringIssue = async (
   graph: Graph,
-  tracker: Layer.Layer<Tracker>,
+  tracker: Layer.Layer<Subjects>,
   text: string,
   author: string,
   workflow?: string,

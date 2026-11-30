@@ -67,11 +67,12 @@ describe('a plugin behind a plugin service', () => {
   });
 
   it('runs a hook in the child and leaves the issue check to the engine', async () => {
-    const hook = (await readRegistry()).hooks[0]!;
+    const registry = await readRegistry();
+    const hook = registry.hooks[0]!;
     const writes: number[] = [];
     const context: HookContext<unknown> = {
       ...makeTestHookContext(),
-      ...hook.context(host),
+      ...registry.contexts[hook.plugin]!(host),
       write: async (issue, proposal) => (writes.push(issue), { proposal, ok: true }),
     };
     const patch = await hook.status!({ run: 'run-7', issue: 7, repo: 'acme/app', to: 'done' }, context);
@@ -102,10 +103,11 @@ describe('a plugin behind a plugin service', () => {
 
   it('reads its own key and limits-max in the service', async () => {
     const limits = new URL('../src/plugins/limits.ts', import.meta.url);
-    const [hook] = (await readRegistry(makeRemotePlugin({ manifest: readManifest(limits), spawn: limits }))).hooks;
+    const registry = await readRegistry(makeRemotePlugin({ manifest: readManifest(limits), spawn: limits }));
+    const [hook] = registry.hooks;
     const context = {
       ...makeTestHookContext(),
-      ...hook!.context(host),
+      ...registry.contexts[hook!.plugin]!(host),
       key: { 'usd-per-run': 20 },
       claim: async () => ({ 'usd-per-run': 10 }),
     };

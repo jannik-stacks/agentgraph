@@ -2,10 +2,9 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach } from 'vitest';
-import { findSubjects, readSubject } from '../src/reads.ts';
-import { writeSubject, type TrackerSetup } from '../src/tracker.ts';
+import { findSubjects, readSubject, writeSubject } from '../src/subjects.ts';
+import { type TrackerSetup } from '../src/tracker.ts';
 import {
-  folderTracker,
   makeFolderSetup,
   mergePull,
   writeClosed,
@@ -52,7 +51,7 @@ export const writeReview = (
 ) => writePullEvent(i, n, { kind: verdict, comment: { body: text } });
 
 export const writeLabels = (dir: string, as: string, n: number, add: string[]) =>
-  Effect.runPromise(writeSubject(n, { kind: 'label', add, remove: [] }).pipe(Effect.provide(folderTracker(dir, as))));
+  Effect.runPromise(writeSubject(n, { kind: 'label', add, remove: [] }).pipe(Effect.provide(makeFolderLayer(dir, as))));
 
 export const dirs: string[] = [];
 afterEach(() => {
@@ -90,7 +89,7 @@ export const makeTrackerWorld = () => {
       }
       case 'label':
         await Effect.runPromise(
-          writeSubject(n, { kind: 'label', add: [args[1]!] }).pipe(Effect.provide(folderTracker(dir, as)))
+          writeSubject(n, { kind: 'label', add: [args[1]!] }).pipe(Effect.provide(makeFolderLayer(dir, as)))
         );
         return '';
       case 'comment': {

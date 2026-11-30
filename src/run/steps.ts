@@ -3,7 +3,7 @@ import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, fo
 import { type Event, type Issue } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
-import { findSubjects, readCheckoutBase, readSubject, type Subjects } from '../reads.ts';
+import { findSubjects, readCheckoutBase, readSubject, type Subjects } from '../subjects.ts';
 import type { Tracker } from '../tracker.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';

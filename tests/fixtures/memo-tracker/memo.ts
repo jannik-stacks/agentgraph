@@ -1,6 +1,6 @@
 import { Effect, Layer } from 'effect';
 import { makePlugin } from '@jannik-stacks/agi/plugins';
-import { makeReadHandlers, Tracker, type TrackerSetup } from '@jannik-stacks/agi/trackers';
+import { makeSubjectHandlers, Tracker, type TrackerSetup } from '@jannik-stacks/agi/trackers';
 
 type Note = {
   number: number;
@@ -16,42 +16,33 @@ const notes = ((globalThis as { memoNotes?: Note[] }).memoNotes ??= []);
 
 const toIssue = ({ comments: _, ...note }: Note) => ({ ...note, url: `memo:${note.number}` });
 
-const makeMemoTracker = (as = 'memo') =>
-  Layer.succeed(
-    Tracker,
-    Tracker.of({
-      plugin: 'memo',
-      writes: {
-        'subject.findWrite': () => Effect.succeed(undefined),
-        'subject.write': ({ proposal }, { subject }) =>
-          Effect.sync(() => {
-            if (proposal.kind === 'issue') {
-              const { title, body, labels = [] } = proposal;
-              notes.push({ number: notes.length + 1, title, body, labels, author: as, state: 'open', comments: [] });
-              return { proposal, ok: true, id: String(notes.length) };
-            }
-            if (proposal.kind === 'comment') {
-              notes[Number(subject.id) - 1]!.comments.push(proposal.body);
-              return { proposal, ok: true };
-            }
-            return { proposal, ok: false, reason: `memo cannot ${proposal.kind}` };
-          }),
-      },
-    })
-  );
-
 export const memo = () =>
   makePlugin({
     name: 'memo',
-    handles: makeReadHandlers({
-      read: ({ id }) => Effect.succeed({ ...toIssue(notes[Number(id) - 1]!), events: [] }),
+    handles: makeSubjectHandlers({
+      read: (_, { subject }) => Effect.succeed({ ...toIssue(notes[Number(subject.id) - 1]!), events: [] }),
       find: ({ query }) => Effect.succeed(query === undefined ? notes.map(toIssue) : []),
       events: () => Effect.succeed([]),
       base: () => Effect.succeed('main'),
+      findWrite: () => Effect.succeed(undefined),
+      write: ({ proposal }, { subject, tracker }) =>
+        Effect.sync(() => {
+          if (proposal.kind === 'issue') {
+            const { title, body, labels = [] } = proposal;
+            const author = tracker?.as ?? 'memo';
+            notes.push({ number: notes.length + 1, title, body, labels, author, state: 'open', comments: [] });
+            return { proposal, ok: true, id: String(notes.length) };
+          }
+          if (proposal.kind === 'comment') {
+            notes[Number(subject.id) - 1]!.comments.push(proposal.body);
+            return { proposal, ok: true };
+          }
+          return { proposal, ok: false, reason: `memo cannot ${proposal.kind}` };
+        }),
     }),
     tracker: (): TrackerSetup => ({
-      layer: () => makeMemoTracker(),
-      writeAs: as => makeMemoTracker(as),
+      layer: () => Layer.succeed(Tracker, Tracker.of({ plugin: 'memo' })),
+      writeAs: () => Layer.succeed(Tracker, Tracker.of({ plugin: 'memo' })),
       origin: { origin: 'memo:' },
       close: async (_, n) => {
         const note = notes[n - 1];

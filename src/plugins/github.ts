@@ -29,7 +29,7 @@ import {
   writePushTree,
 } from './posts.ts';
 import { makeHandler, makePlugin, Refused } from '../plugin.ts';
-import type { WriteHandlers } from '../writes.ts';
+import type { Rpc } from 'effect/rpc';
 import { SetField } from './board.ts';
 import { reviewTriggers } from './defaults.ts';
 import { pollEvery } from './poll.ts';
@@ -38,11 +38,19 @@ import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Checkout, TrackerError, type SandboxError } from '../types.ts';
-import { type SubjectFilter } from '../reads.ts';
+import {
+  type FindWrite,
+  readLease,
+  type SetHeader,
+  type SetStatus,
+  type SubjectFilter,
+  type WriteSubject,
+} from '../subjects.ts';
 import {
   formatWithheldNote,
   makeIssueFilter,
-  makeReadHandlers,
+  makeSubjectHandlers,
+  type SubjectBinding,
   parseIssueLinks,
   parseIssueSearch,
 } from './subjects.ts';
@@ -1202,10 +1210,10 @@ export const makeGithub = (
 
     const refused = new Set<number>();
 
-    const writes: WriteHandlers = {
-      'subject.write': ({ proposal, link, work }, { subject }) => {
+    const writes = {
+      write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, { subject }: SubjectBinding) => {
         const { posted, at } = makePostableProposal(proposal, link, studio);
-        return Effect.map(act(Number(subject.id), posted, work), (done): Applied => ({
+        return Effect.map(act(Number(subject.id), posted, readLease(checkout)), (done): Applied => ({
           proposal,
           ok: true,
           ...done,
@@ -1217,7 +1225,7 @@ export const makeGithub = (
           )
         );
       },
-      'subject.findWrite': ({ proposal: p }, { subject, operation }) => {
+      findWrite: ({ proposal: p }: Rpc.Payload<typeof FindWrite>, { subject, operation }: SubjectBinding) => {
         type Posted = { id: number; number: number; html_url: string; body?: string | null };
         const find = (posts: Posted[], id: (post: Posted) => number) => {
           const post = posts.find(c => isPostedBy(c.body ?? '', operation));
@@ -1232,9 +1240,9 @@ export const makeGithub = (
         const thread = p.under === undefined ? `issues/${subject.id}` : `pulls/${subject.id}`;
         return Effect.map(all<Posted>(`${repo}/${thread}/comments?per_page=100`), c => find(c, post => post.id));
       },
-      'subject.setStatus': ({ to, names }, { subject }) =>
+      setStatus: ({ to, names }: Rpc.Payload<typeof SetStatus>, { subject }: SubjectBinding) =>
         Effect.asVoid(act(Number(subject.id), makeStatusLabel(to, names))),
-      'subject.setHeader': ({ header }, { subject }) => {
+      setHeader: ({ header }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) => {
         const number = Number(subject.id);
         return Effect.gen(function* () {
           if (refused.has(number)) return;
@@ -1262,7 +1270,6 @@ export const makeGithub = (
     };
     const tracker: Tracker['Service'] = {
       plugin: 'github',
-      writes,
       readData: number =>
         Effect.map(
           gh<{ body?: string | null; labels: ({ name?: string } | string)[] }>('GET', `${repo}/issues/${number}`),
@@ -1280,7 +1287,7 @@ export const makeGithub = (
       slug: me,
       ...(studio && { studio }),
     };
-    return { reads, tracker };
+    return { reads, writes, tracker };
   }
 };
 
@@ -1309,7 +1316,7 @@ export const readInstallationReach = (app: { repo: string; id: string; key: Reda
 
 const setups = new Map<string, TrackerSetup>();
 const tokens = new Map<string, AppToken>();
-const readers = new Map<string, ReturnType<typeof makeGithub>['reads']>();
+const readers = new Map<string, ReturnType<typeof makeGithub>>();
 
 const readApp = ({ repo, env }: { repo?: string; env: Readonly<Record<string, Redacted.Redacted>> }) => {
   const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = env;
@@ -1324,11 +1331,11 @@ const readApp = ({ repo, env }: { repo?: string; env: Readonly<Record<string, Re
 
 const readGithub = (host: Pick<RequestHost, 'repo' | 'env' | 'tracker'>) => {
   const { app, named, token } = readApp(host);
-  const trust = host.tracker?.trust;
-  const cached = JSON.stringify([named, trust]);
-  const reads = readers.get(cached) ?? makeGithub(app, { token, trust }).reads;
-  readers.set(cached, reads);
-  return reads;
+  const { trust, studio } = host.tracker ?? {};
+  const cached = JSON.stringify([named, trust, studio]);
+  const made = readers.get(cached) ?? makeGithub(app, { token, trust, ...(studio && { studio }) });
+  readers.set(cached, made);
+  return made;
 };
 
 const dataSection = /\n*<!-- agentgraph data (\{.*\}) -->\s*$/;
@@ -1353,11 +1360,15 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
         if (!applied.ok)
           throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
       }),
-      ...makeReadHandlers({
-        read: (subject, host) => readGithub(host).issue(readIssueNumber(subject)),
-        find: (filter, host) => readGithub(host).find(filter),
-        events: ({ cursor, columns }, host) => readGithub(host).readEvents(cursor, columns),
-        base: (_, host) => readGithub(host).base,
+      ...makeSubjectHandlers({
+        read: (_, host) => readGithub(host).reads.issue(readIssueNumber(host.subject)),
+        find: (filter, host) => readGithub(host).reads.find(filter),
+        events: ({ cursor, columns }, host) => readGithub(host).reads.readEvents(cursor, columns),
+        base: (_, host) => readGithub(host).reads.base,
+        write: (payload, host) => readGithub(host).writes.write(payload, host),
+        findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
+        setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),
+        setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
       }),
     },
     watch: async context => {

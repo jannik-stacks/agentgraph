@@ -4,7 +4,6 @@ import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { Tracker } from '../src/tracker.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
@@ -12,8 +11,8 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { readSubject, readSubjectEvents } from '../src/reads.ts';
-import { reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
+import { readSubject, readSubjectEvents, Subjects, WriteSubject } from '../src/subjects.ts';
+import { reply, start, wrote, makeCliCall, makeTell, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, reactions, bodies, fresh, say, comment } from './world.ts';
@@ -76,17 +75,14 @@ describe('syncIssue', () => {
   it('applies the push, then retries and parks as an engine error when a reply fails on the tracker', async () => {
     const where = world();
     const failing = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, f => ({
-        ...f,
-        writes: {
-          ...f.writes,
-          'subject.write': (payload, binding) =>
-            payload.proposal.kind === 'comment' && payload.proposal.body === 'boom'
-              ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
-              : f.writes['subject.write']!(payload, binding),
-        },
-      }))
+      Subjects,
+      Effect.map(Subjects, s =>
+        wrapRequest(WriteSubject, (payload, _, send) =>
+          payload.proposal.kind === 'comment' && payload.proposal.body === 'boom'
+            ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
+            : send
+        )(s)
+      )
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const flow = small.workflows.issue!;
     const specs: SessionSpec[] = [];
@@ -222,11 +218,7 @@ describe('syncIssue', () => {
     const touched = await run(Effect.andThen(waiting(where), syncIssue(configured, { issue: 7 })));
     expect(touched).toMatchObject([{ id: 'run-7', step: 'merge', status: 'waiting' }]);
     expect(specs).toHaveLength(1);
-    expect(specs[0]).toMatchObject({
-      resume: { id: 'a' },
-      fork: true,
-      limits: { memory: '8g', cpus: 3 },
-    });
+    expect(specs[0]).toMatchObject({ resume: { id: 'a' }, fork: true, limits: { memory: '8g', cpus: 3 } });
     expect(configured.limits).toMatchObject({ memory: '4g', cpus: 3 });
   });
 
@@ -366,17 +358,14 @@ describe('syncIssue', () => {
     say(where, comment(8, 'morgan', true, '/agent drop the example', '2026-10-16T00:00:05.000Z'));
     const specs: unknown[] = [];
     const failing = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, f => ({
-        ...f,
-        writes: {
-          ...f.writes,
-          'subject.write': (payload, binding) =>
-            payload.proposal.kind === 'comment' && payload.proposal.body === 'boom'
-              ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
-              : f.writes['subject.write']!(payload, binding),
-        },
-      }))
+      Subjects,
+      Effect.map(Subjects, s =>
+        wrapRequest(WriteSubject, (payload, _, send) =>
+          payload.proposal.kind === 'comment' && payload.proposal.body === 'boom'
+            ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
+            : send
+        )(s)
+      )
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const recording = Layer.effect(
       Session,
@@ -506,12 +495,7 @@ describe('syncIssue', () => {
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
     await run(syncIssue(merging, { issue: 7 }));
     const second = await stored();
-    expect(second).toMatchObject({
-      step: 'merge',
-      status: 'waiting',
-      waiting: { on: 'engine' },
-      retried: true,
-    });
+    expect(second).toMatchObject({ step: 'merge', status: 'waiting', waiting: { on: 'engine' }, retried: true });
     expect(second.eventCursor).not.toBe('2026-10-16T00:00:05.000Z');
     expect(specs.map(s => !!s.resume)).toEqual([true, false, true, false]);
     await run(syncIssue(merging, { issue: 7 }));

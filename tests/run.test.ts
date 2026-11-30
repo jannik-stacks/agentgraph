@@ -6,15 +6,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { harnessSession } from '../src/harnesses.ts';
-import { Tracker, writeSubject } from '../src/tracker.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { getEventOutcome, makeEventWithCall } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { readSubject, readSubjectEvents } from '../src/reads.ts';
-import { builtinTriggers, fakeDocker, harnesses, makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { readSubject, readSubjectEvents, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { builtinTriggers, fakeDocker, harnesses, makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
 import { folder, makeFolderLayer } from '../src/plugins/folder.ts';
 import { findStatus, git, issuePath, makeRemotePluginSource, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { startTime } from './setup/global.ts';
@@ -251,23 +250,21 @@ describe('drive', () => {
     const fields: unknown[] = [];
     const registry = await readPlugins([folder(), a, b]);
     const asked = await run(
-      Effect.flatMap(Tracker, f =>
+      Effect.flatMap(Subjects, s =>
         runSteps(w, fresh(), { ...graph, registry }).pipe(
-          Effect.provideService(Tracker, {
-            ...f,
-            writes: {
-              ...f.writes,
-              'subject.write': (payload, binding) =>
-                payload.proposal.kind === 'field'
-                  ? Effect.sync(
-                      () => (
-                        fields.push([Number(binding.subject.id), payload.proposal]),
-                        { proposal: payload.proposal, ok: true }
-                      )
+          Effect.provideService(
+            Subjects,
+            wrapRequest(WriteSubject, (payload, subject, send) =>
+              payload.proposal.kind === 'field'
+                ? Effect.sync(
+                    () => (
+                      fields.push([Number(subject?.id), payload.proposal]),
+                      { proposal: payload.proposal, ok: true }
                     )
-                  : f.writes['subject.write']!(payload, binding),
-            },
-          })
+                  )
+                : send
+            )(s)
+          )
         )
       )
     );
@@ -290,23 +287,21 @@ describe('drive', () => {
     const settings = { board: { project: 'acme/3', fields: { Status: { 'needs-answer': 'Stuck' } } } };
     const registry = await readPlugins([board(), github()], settings);
     await run(
-      Effect.flatMap(Tracker, f =>
+      Effect.flatMap(Subjects, s =>
         runSteps(w, fresh(), { ...graph, registry }).pipe(
-          Effect.provideService(Tracker, {
-            ...f,
-            writes: {
-              ...f.writes,
-              'subject.write': (payload, binding) =>
-                payload.proposal.kind === 'field'
-                  ? Effect.sync(
-                      () => (
-                        fields.push([Number(binding.subject.id), payload.proposal]),
-                        { proposal: payload.proposal, ok: true }
-                      )
+          Effect.provideService(
+            Subjects,
+            wrapRequest(WriteSubject, (payload, subject, send) =>
+              payload.proposal.kind === 'field'
+                ? Effect.sync(
+                    () => (
+                      fields.push([Number(subject?.id), payload.proposal]),
+                      { proposal: payload.proposal, ok: true }
                     )
-                  : f.writes['subject.write']!(payload, binding),
-            },
-          })
+                  )
+                : send
+            )(s)
+          )
         )
       )
     );
@@ -393,10 +388,7 @@ describe('drive', () => {
       checks: {
         ...graph.checks,
         types: { ...graph.checks.types!, run: 'grep -q second input.txt' },
-        claims: {
-          ...graph.checks.claims!,
-          each: 'cp input.txt generated.txt; echo generated.txt',
-        },
+        claims: { ...graph.checks.claims!, each: 'cp input.txt generated.txt; echo generated.txt' },
       },
     };
     const flow = { ...w, steps: [w.steps.find(s => s.name === 'implement')!] };
@@ -539,9 +531,7 @@ describe('drive', () => {
       trusted: true,
       at: '2026-10-18T00:00:00.000Z',
     } as const;
-    expect(transition(w, waiting, getEventOutcome(registry, w, waiting, merged)!)).toMatchObject({
-      status: 'done',
-    });
+    expect(transition(w, waiting, getEventOutcome(registry, w, waiting, merged)!)).toMatchObject({ status: 'done' });
   });
 
   it('starts a fresh agent anew every try and keeps a same agent and judge in one session per run', async () => {
@@ -597,10 +587,7 @@ describe('drive', () => {
       [start('r'), reply({ kind: 'comment', body: 'One.' })],
       [start('r'), reply({ kind: 'comment', body: 'Two.' })],
     ]);
-    const fan = {
-      ...w,
-      steps: [{ name: 'review', does: { agent: 'reviewer' }, checks: [], tries: 1, each: 'seq 2' }],
-    };
+    const fan = { ...w, steps: [{ name: 'review', does: { agent: 'reviewer' }, checks: [], tries: 1, each: 'seq 2' }] };
     const same = {
       ...graph,
       agents: { ...graph.agents, reviewer: { ...graph.agents.reviewer!, session: 'same' as const } },
@@ -702,10 +689,7 @@ describe('drive', () => {
       [start('d1'), reply({ ...pull, title: 'feat: greet', body: 'Adds `hello.txt`.' })],
     ]);
     expect(await run(runSteps(describing, fresh(), graph))).toMatchObject({ step: 'merge', status: 'waiting' });
-    expect(await run(readSubject(8))).toMatchObject({
-      title: 'feat: greet',
-      body: 'Adds `hello.txt`.',
-    });
+    expect(await run(readSubject(8))).toMatchObject({ title: 'feat: greet', body: 'Adds `hello.txt`.' });
     await run(writeSubject(7, { ...pull, title: 'feat: greet', body: 'Rewritten.' }));
     expect(readFileSync(issuePath(where.tracker, 8), 'utf8')).toMatch(
       /\n<!-- agentgraph status -->\n> ※ Waiting for review at merge, [^]*<!-- end agentgraph status -->\n\nRewritten\.\n$/
@@ -976,17 +960,11 @@ describe('drive', () => {
       'The image ghcr.io/x/sandbox:1 is missing on the runner host. Run `docker pull ghcr.io/x/sandbox:1` there.';
     const missing = Layer.effect(
       Sandbox,
-      Effect.map(Sandbox, s => ({
-        ...s,
-        checkout: () => Effect.fail(new SandboxError({ reason: 'host', detail })),
-      }))
+      Effect.map(Sandbox, s => ({ ...s, checkout: () => Effect.fail(new SandboxError({ reason: 'host', detail })) }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), missing, replaySession([]));
     const parked = await Effect.runPromise(runSteps(w, fresh(), graph).pipe(Effect.provide(layer)));
-    expect(parked).toMatchObject({
-      status: 'waiting',
-      waiting: { on: 'engine', error: 'SandboxError' },
-    });
+    expect(parked).toMatchObject({ status: 'waiting', waiting: { on: 'engine', error: 'SandboxError' } });
     expect(readTrace(where.data, 'run-7').filter(t => 'outcome' in t)).toHaveLength(1);
   });
 

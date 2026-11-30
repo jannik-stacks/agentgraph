@@ -7,6 +7,7 @@ import { startProposedRun, startRun } from '../src/run/start.ts';
 import { tmp, makeIssueSubject } from './kit.ts';
 import { StoreError } from '../src/types.ts';
 import { Tracker } from '../src/tracker.ts';
+import { Subjects } from '../src/subjects.ts';
 
 const w = {
   name: 'issue',
@@ -77,9 +78,21 @@ it.each([
   const started = await Effect.runPromise(
     startProposedRun(graph, { id: 'parent' }, proposal).pipe(
       Effect.provide(taken(dir, times)),
-      Effect.provideService(Tracker, { plugin: 'folder' } as Tracker['Service'])
+      Effect.provideService(Tracker, { plugin: 'folder' } as Tracker['Service']),
+      Effect.provideService(Subjects, { tracker: { plugin: 'folder' } } as Subjects['Service'])
     )
   );
   const saved = await Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(dir))));
   expect({ by: started?.parent, saved: saved.map(r => r.parent) }).toEqual({ by, saved: by ? [by] : [] });
+});
+
+it('records the listed tracker plugin as the subject of a proposed run', async () => {
+  const started = await Effect.runPromise(
+    startProposedRun(graph, { id: 'parent' }, proposal).pipe(
+      Effect.provide(fileStore(tmp('start-run'))),
+      Effect.provideService(Tracker, { plugin: 'folder' } as Tracker['Service']),
+      Effect.provideService(Subjects, { tracker: { plugin: 'my-folder' } } as Subjects['Service'])
+    )
+  );
+  expect(started?.subject).toEqual({ plugin: 'my-folder', id: '1' });
 });

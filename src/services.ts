@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
 import type { Tracker, TrackerSetup } from './tracker.ts';
-import { makeSubjectsLayer, type Subjects } from './reads.ts';
+import { makeSubjectsLayer, type Subjects } from './subjects.ts';
 import type { RunCommandCall } from './command.ts';
 import { CheckLogin, RunCommand } from './requests.ts';
 import { makeSandbox } from './mirror.ts';
@@ -237,17 +237,26 @@ export const makeTrackerSetup = async (
     throw new Error(
       `tracker ${s.tracker} keeps its issues outside ${s.trackerDir}; an instance tracker wraps the folder it is given`
     );
-  const reads = (trust?: readonly string[]) => {
-    const tracker = { plugin: picked.plugin, ...(dir && { dir }), ...(trust && { trust }) };
-    return makeSubjectsLayer(tracker, subject =>
-      picked.registry.openRequests('engine', { ...host, repo: s.repo, tracker }, undefined, subject)
+  const reads = (trust?: readonly string[], as?: string) => {
+    const tracker = {
+      plugin: picked.plugin,
+      ...(dir && { dir }),
+      ...(trust && { trust }),
+      ...(as && { as }),
+      ...(s.studio && { studio: s.studio }),
+    };
+    return makeSubjectsLayer(
+      tracker,
+      (subject, operation) =>
+        picked.registry.openRequests('engine', { ...host, repo: s.repo, tracker }, undefined, subject, operation),
+      request => picked.registry.handlers.has(`${picked.plugin}/${request._tag}`)
     );
   };
   const { layer, writeAs, ...rest } = setup;
   return {
     ...rest,
     layer: trust => Layer.merge(layer(trust), reads(trust)),
-    ...(writeAs && { writeAs: (as, trust) => Layer.merge(writeAs(as, trust), reads(trust)) }),
+    ...(writeAs && { writeAs: (as, trust) => Layer.merge(writeAs(as, trust), reads(trust, as)) }),
     watches: Object.fromEntries(picked.watches.map(([plugin, watch]) => [plugin, more => watch({ ...host, ...more })])),
     tracker: picked.plugin,
     ...(dir && { dir }),

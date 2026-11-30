@@ -12,7 +12,7 @@ import { queueVerbCall } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { begin } from '../src/workflow.ts';
 import type { Tracker } from '../src/tracker.ts';
-import { Subjects } from '../src/reads.ts';
+import { Subjects } from '../src/subjects.ts';
 import type { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';

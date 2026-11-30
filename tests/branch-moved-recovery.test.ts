@@ -2,14 +2,13 @@ import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Tracker, writeSubject } from '../src/tracker.ts';
-import { readSubject } from '../src/reads.ts';
+import { readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, driveStored, fresh, pullRequest } from './world.ts';
@@ -70,22 +69,19 @@ describe('a run branch that moved', () => {
     const where = world();
     let refused = false;
     const tracker = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, f => ({
-        ...f,
-        writes: {
-          ...f.writes,
-          'subject.write': (payload, binding) =>
-            payload.proposal.kind === 'push' && !refused
-              ? Effect.sync(
-                  () => (
-                    (refused = true),
-                    { proposal: payload.proposal, ok: false, moved: true as const, reason: 'gone' }
-                  )
+      Subjects,
+      Effect.map(Subjects, s =>
+        wrapRequest(WriteSubject, (payload, _, send) =>
+          payload.proposal.kind === 'push' && !refused
+            ? Effect.sync(
+                () => (
+                  (refused = true),
+                  { proposal: payload.proposal, ok: false, moved: true as const, reason: 'gone' }
                 )
-              : f.writes['subject.write']!(payload, binding),
-        },
-      }))
+              )
+            : send
+        )(s)
+      )
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(
       tracker,

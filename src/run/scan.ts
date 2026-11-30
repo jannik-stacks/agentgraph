@@ -1,8 +1,8 @@
-import { Cache, Duration, Effect, Option, Semaphore } from 'effect';
+import { Cache, Duration, Effect, Option, Schema, Semaphore } from 'effect';
 import { readInbox, writeInboxAcks } from './inbox.ts';
 import { Tracker, isAgentBranch } from '../tracker.ts';
-import { findSubjects, Subjects } from '../reads.ts';
-import { type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
+import { findSubjects, Subjects } from '../subjects.ts';
+import { Applied, type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { Store } from '../store.ts';
@@ -49,7 +49,6 @@ const readIssueScan = (
           ).toISOString()
         : '');
     const columns = findTriggerColumns(graph);
-    const write = tracker.writes['subject.write'];
     const latest = yield* Effect.cached(poll?.latest ?? subjects.events(cursor, columns));
     const history = cursor && !poll ? yield* Effect.cached(subjects.events('', columns)) : latest;
     const deferred = new Set<number>();
@@ -67,25 +66,19 @@ const readIssueScan = (
       }).pipe(
         Effect.provideService(Subjects, {
           ...subjects,
+          send: (request, payload, subject, operation) =>
+            Effect.tap(subjects.send(request, payload, subject, operation), a =>
+              Schema.is(Applied)(a) &&
+              a.ok &&
+              ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
+                ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
+                : Effect.void
+            ),
           read: subject =>
             subject.plugin === subjects.tracker.plugin ? read(readIssueNumber(subject)) : subjects.read(subject),
           find: filter =>
             Object.keys(filter).join() === 'state' && filter.state === 'open' ? listing : subjects.find(filter),
           events: at => Effect.map(at < cursor ? history : latest, events => events.filter(m => m.at > at)),
-        }),
-        Effect.provideService(Tracker, {
-          ...tracker,
-          writes: {
-            ...tracker.writes,
-            ...(write && {
-              'subject.write': (payload, binding) =>
-                Effect.tap(write(payload, binding), a =>
-                  a.ok && ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
-                    ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
-                    : Effect.void
-                ),
-            }),
-          },
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
       );

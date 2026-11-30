@@ -9,7 +9,6 @@ import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
 import { readEngineEnv, readEnvFile, start as main, findTemporaryPaths } from '../src/main.ts';
-import { Tracker } from '../src/tracker.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import { removeRunLink } from '../src/plugins/posts.ts';
 import type { Proposal } from '../src/proposal.ts';
@@ -19,8 +18,8 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { readSubject } from '../src/reads.ts';
-import { makeTestGraph, reply, start, wrote, readTestSetup, spySubjects } from './fixtures.ts';
+import { readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { makeTestGraph, reply, start, wrote, readTestSetup, spySubjects, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
@@ -88,28 +87,25 @@ describe('syncIssue', () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const stopped: string[] = [];
-    const racing = Effect.map(Effect.all([Tracker, Store]), ([f, store]) => ({
-      ...f,
-      writes: {
-        ...f.writes,
-        'subject.write': (...[payload, binding]: Parameters<NonNullable<(typeof f.writes)['subject.write']>>) =>
-          Effect.andThen(
-            payload.proposal.kind === 'react'
-              ? Effect.flatMap(store.list({ subject: makeIssueSubject(7) }), rs =>
-                  Effect.forEach(rs, r =>
-                    Effect.gen(function* () {
-                      yield* store.lock(r.id);
-                      stopped.push(r.id);
-                      yield* store.put({ ...r, status: 'stopped' });
-                    }).pipe(Effect.scoped, Effect.ignore)
-                  )
-                ).pipe(Effect.orDie)
-              : Effect.void,
-            f.writes['subject.write']!(payload, binding)
-          ),
-      },
-    }));
-    const [asked] = await run(syncIssue(small, { issue: 7 }).pipe(Effect.provideServiceEffect(Tracker, racing)));
+    const racing = Effect.map(Effect.all([Subjects, Store]), ([s, store]) =>
+      wrapRequest(WriteSubject, (payload, _, send) =>
+        Effect.andThen(
+          payload.proposal.kind === 'react'
+            ? Effect.flatMap(store.list({ subject: makeIssueSubject(7) }), rs =>
+                Effect.forEach(rs, r =>
+                  Effect.gen(function* () {
+                    yield* store.lock(r.id);
+                    stopped.push(r.id);
+                    yield* store.put({ ...r, status: 'stopped' });
+                  }).pipe(Effect.scoped, Effect.ignore)
+                )
+              ).pipe(Effect.orDie)
+            : Effect.void,
+          send
+        )
+      )(s)
+    );
+    const [asked] = await run(syncIssue(small, { issue: 7 }).pipe(Effect.provideServiceEffect(Subjects, racing)));
     expect([stopped, asked!.status, reactions(where.data, asked!.id)]).toEqual([[], 'waiting', [true]]);
   });
 
@@ -492,11 +488,7 @@ describe('start with one issue', () => {
     });
     const started = readRunLabels(where.data, parked[0]!.id);
     await Effect.runPromise(writeRunLabels(where.data, parked[0]!.id, { arm: null, note: 'flaky' }));
-    expect(seen[0]).toMatchObject({
-      repo: 'acme/sandbox',
-      data: where.data,
-      tracker: 'github',
-    });
+    expect(seen[0]).toMatchObject({ repo: 'acme/sandbox', data: where.data, tracker: 'github' });
     expect(seen[0]!.pluginEnv.AGENTGRAPH_APP_KEY).toBe('PEM');
     expect(Redacted.value(seen[0]!.proxy.keys)).toBe('implementor=k1,reviewer=k2');
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
@@ -678,10 +670,7 @@ describe('readEngineEnv', () => {
       await withShell({ AGENTGRAPH_REPO: 'command/repository' }, async () =>
         readEngineEnv([process.env, await readEnvFile(env)])
       )
-    ).toMatchObject({
-      AGENTGRAPH_REPO: 'instance/repository',
-      AGENTGRAPH_IMAGE: 'instance:image',
-    });
+    ).toMatchObject({ AGENTGRAPH_REPO: 'instance/repository', AGENTGRAPH_IMAGE: 'instance:image' });
     expect(process.env.AGENTGRAPH_IMAGE).toBe(before);
   });
 

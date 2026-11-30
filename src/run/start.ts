@@ -1,7 +1,7 @@
 import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
-import { Tracker, formatIssueLinks, writeSubject } from '../tracker.ts';
-import { findSubjects, readSubject, type Subjects } from '../reads.ts';
+import { formatIssueLinks } from '../tracker.ts';
+import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
 import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { Store } from '../store.ts';
@@ -55,7 +55,7 @@ const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerErro
 export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =>
   Effect.gen(function* () {
     if (children.length === 0) return [];
-    const tracker = yield* Tracker;
+    const { tracker } = yield* Subjects;
     const n = readIssueNumber(run.subject);
     const issue = yield* readSubject(n);
     const depth = yield* findIssueDepth(n);
@@ -190,7 +190,7 @@ export const startProposedRun = (
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
-    const subject = makeSubject(yield* Tracker, p.issue);
+    const subject = makeSubject((yield* Subjects).tracker, p.issue);
     for (let tries = 0; tries < 3; tries++) {
       const child: Run = {
         ...begin(

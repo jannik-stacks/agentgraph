@@ -5,7 +5,7 @@ import { readGraphSource, readInstance, runGit, runRepoGit, writeInstance } from
 import { findBranchIssue, findPull } from '../src/plugins/folder.ts';
 import { isCommittedGraph } from '../src/mirror.ts';
 import type { Instance } from '../src/settings.ts';
-import { findSubjects, type Subjects } from '../src/reads.ts';
+import { findSubjects, type Subjects } from '../src/subjects.ts';
 
 export const writeInstanceProvider = (i: Instance, provider: string) => {
   i.provider = provider;

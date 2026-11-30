@@ -2,7 +2,7 @@ import { Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
 import type { PluginManifest } from './remote-plugin.ts';
-import { routed } from './reads.ts';
+import { routed } from './subjects.ts';
 import { type Binding, runRequest } from './requests.ts';
 
 type RequestHandler = { plugin: string; request: string; digest: string; handle: RequestHook };
@@ -67,7 +67,8 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
           'encode',
           payload,
           encoded => {
-            const operation = getSha(JSON.stringify([binding.operation, request, encoded]));
+            const operation =
+              plugin === 'engine' ? binding.operation : getSha(JSON.stringify([binding.operation, request, encoded]));
             const next = { caller: plugin, subject, operation };
             return handler.handle(
               encoded,

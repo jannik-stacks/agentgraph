@@ -4,7 +4,7 @@ import { readTotal, readTotalTail, writeTotal } from './totals.ts';
 import { findMismatch, type Watch } from '../result.ts';
 import { Store } from '../store.ts';
 import { Tracker } from '../tracker.ts';
-import { Subjects } from '../reads.ts';
+import { Subjects } from '../subjects.ts';
 import { SessionStop, type StoreError } from '../types.ts';
 import { runSessionHooks } from './events.ts';
 

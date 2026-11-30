@@ -3,7 +3,7 @@ import { type Issue, isRunOn, readIssueNumber } from '../../event.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
 import { findBranchPull } from '../../tracker.ts';
-import { findSubjects, readSubject } from '../../reads.ts';
+import { findSubjects, readSubject } from '../../subjects.ts';
 import { type Workflow, formatTemplate } from '../../workflow.ts';
 import type { Run, RunRecord } from '../../types.ts';
 

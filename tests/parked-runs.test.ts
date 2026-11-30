@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { readSubject } from '../src/reads.ts';
+import { readSubject } from '../src/subjects.ts';
 import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';

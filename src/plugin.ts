@@ -85,7 +85,7 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
 
 export { issueStatuses } from './event.ts';
 export { type RequestContext, definePlugin, makeHandler, optional } from './define.ts';
-export { FindSubjects, ReadBase, ReadEvents, ReadSubject } from './reads.ts';
+export { FindSubjects, ReadBase, ReadEvents, ReadSubject } from './subjects.ts';
 export {
   CheckLogin,
   ReadInstances,
@@ -365,7 +365,6 @@ export const readPlugins = async (
   const tools: Record<string, { tool: Tool; plugin: string; context: (h: PluginHost) => PluginContext<unknown> }> = {};
   const hooks: ({
     plugin: string;
-    context: (host: PluginHost) => PluginContext<unknown>;
   } & Partial<
     Record<(typeof hookKinds)[number], (input: unknown, context: HookContext<unknown, unknown>) => Promise<unknown>>
   >)[] = [];
@@ -399,13 +398,14 @@ export const readPlugins = async (
     plugin: string,
     h: PluginHost & Partial<Pick<WatchContext, 'readInstances'> & Pick<RequestHost, 'repo' | 'tracker'>>,
     signal = new AbortController().signal,
-    subject?: Subject
+    subject?: Subject,
+    operation = plugin
   ) =>
     makeDispatch(table, other => ({
       ...contexts[other]!(h),
       ...Struct.pick(h, ['readInstances', 'repo', 'tracker']),
       signal,
-    }))(plugin, { caller: 'engine', subject, operation: plugin });
+    }))(plugin, { caller: 'engine', subject, operation });
   const pages: Record<
     string,
     NonNullable<PluginManifest['page']> & { read: (host: PluginHost & PageHost) => Promise<unknown> }
@@ -472,7 +472,6 @@ export const readPlugins = async (
     if (call && manifest?.hooks.length)
       hooks.push({
         plugin: name,
-        context,
         ...Object.fromEntries(
           manifest.hooks.map(kind => [kind, (input: unknown, c: RequestHost) => send(`hooks/${kind}`, input, c)])
         ),

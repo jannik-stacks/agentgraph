@@ -9,8 +9,8 @@ import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
-import { type Tracker, type TrackerSetup, writeProposal } from './tracker.ts';
-import { findSubjects, readSubject, readSubjectEvents, type Subjects } from './reads.ts';
+import { type Tracker, type TrackerSetup } from './tracker.ts';
+import { findSubjects, readSubject, readSubjectEvents, type Subjects, writeProposal } from './subjects.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 

@@ -136,4 +136,73 @@ export default makePlugin({
       })
     ).rejects.toThrow();
   });
+
+  it('gives a plugin tool the subject of the run it serves', async () => {
+    const where = world();
+    const dir = join(where.root, 'graph');
+    write(dir, {
+      'settings.yaml': '{}',
+      'agents/triager.md': '---\nharness: test\ntools: [current]\n---\nLook at the issue.\n',
+      'workflows/triage.md': '---\non: issues\nagent: triager\n---\nRead the issue.\n',
+    });
+    const plugin = makeRemotePluginSource(
+      'current',
+      `import { Schema } from 'effect';
+import { definePlugin, ReadSubject, makePlugin, tool } from '@jannik-stacks/agi/plugins';
+const current = tool({
+  description: 'Read the issue of this run',
+  inputSchema: Schema.Struct({ note: Schema.optionalKey(Schema.String) }),
+  execute: async (_, ctx) => (await ctx.need('subject.read', undefined)).number,
+});
+export default makePlugin({
+  name: 'current',
+  needs: definePlugin({ name: 'current', needs: { read: ReadSubject } }).needs,
+  tools: { current },
+});
+`
+    );
+    const graph = await Effect.runPromise(
+      loadShippedGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }], undefined, [plugin]).pipe(
+        Effect.map(graph => ({ ...graph, repo: 'owner/repository' })),
+        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
+      )
+    );
+    const workflow = graph.workflows.triage!;
+    const results: unknown[] = [];
+    const session = Layer.succeed(Session, {
+      open: spec =>
+        Stream.concat(
+          Stream.make(start('triage-session')),
+          Stream.fromEffect(
+            Effect.promise(async () => {
+              const client = new Client({ name: 'agentgraph-run-test', version: '1.0.0' });
+              try {
+                await client.connect(
+                  new StreamableHTTPClientTransport(new URL(spec.mcp!.url), {
+                    fetch: readLocalHttp,
+                    requestInit: { headers: { Authorization: `Bearer ${spec.mcp!.secret}` } },
+                  }) as Parameters<Client['connect']>[0]
+                );
+                results.push(await client.callTool({ name: 'current', arguments: {} }));
+              } finally {
+                await client.close();
+              }
+              return reply({ kind: 'comment', body: 'Read it.' });
+            })
+          )
+        ),
+    });
+    await Effect.runPromise(
+      runSteps(
+        workflow,
+        begin(workflow, { id: 'tool-subject', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+        graph
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
+        )
+      )
+    );
+    expect(results).toEqual([expect.objectContaining({ content: [{ type: 'text', text: '7' }], isError: false })]);
+  });
 });

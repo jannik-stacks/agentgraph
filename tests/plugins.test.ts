@@ -327,11 +327,9 @@ exports.cjsTool = require('ai').tool;
       serveManifest('b', { env: ['AGENTGRAPH_X'], hooks: ['status'] }),
       hook('c'),
     ]);
-    expect(loaded.hooks.map(h => Redacted.value(h.context(host).env.AGENTGRAPH_X ?? Redacted.make('')))).toEqual([
-      'secret',
-      'secret',
-      '',
-    ]);
+    expect(
+      loaded.hooks.map(h => Redacted.value(loaded.contexts[h.plugin]!(host).env.AGENTGRAPH_X ?? Redacted.make('')))
+    ).toEqual(['secret', 'secret', '']);
     expect(loaded.env).toEqual({ a: ['AGENTGRAPH_X'], b: ['AGENTGRAPH_X'], c: [] });
   });
 

@@ -9,7 +9,7 @@ import { harnesses, loadShippedGraph } from './fixtures.ts';
 import { writeTriggeringIssue } from '../src/main.ts';
 import { makeTrackerSetup } from '../src/services.ts';
 import type { Instance } from '../src/settings.ts';
-import { findSubjects } from '../src/reads.ts';
+import { findSubjects } from '../src/subjects.ts';
 
 it('starts, says and closes on a third tracker plugin that core does not know', async () => {
   const setup = await makeTrackerSetup({

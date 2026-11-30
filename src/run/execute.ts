@@ -4,7 +4,7 @@ import { cp, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Context, Deferred, Effect, Exit, Stream, Option, Result } from 'effect';
 import type { Tracker } from '../tracker.ts';
-import { Subjects } from '../reads.ts';
+import { Subjects } from '../subjects.ts';
 import { Store } from '../store.ts';
 import { Session } from '../session.ts';
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
@@ -239,7 +239,8 @@ const openSession = <A, R>(
     const box = yield* Effect.serviceOption(Sandbox);
     const custom = spec.tools.filter(name => Object.hasOwn(graph.registry.tools, name));
     const host = custom.length ? yield* Effect.orDie(readPluginHost(graph.registry.env)) : undefined;
-    const workflow = custom.length && typeof into === 'string' ? (yield* store.get(into))?.workflow : undefined;
+    const bound = custom.length && typeof into === 'string' ? yield* store.get(into) : undefined;
+    const workflow = bound?.workflow;
     const server = custom.length
       ? yield* Effect.acquireRelease(
           Effect.tryPromise({
@@ -253,8 +254,12 @@ const openSession = <A, R>(
                 {
                   repo: graph.repo,
                   need: plugin =>
-                    graph.registry.openRequests(plugin, { ...host!, repo: graph.repo, tracker: subjects.value.tracker })
-                      .need,
+                    graph.registry.openRequests(
+                      plugin,
+                      { ...host!, repo: graph.repo, tracker: subjects.value.tracker },
+                      undefined,
+                      bound?.subject
+                    ).need,
                   host: host!,
                   key: plugin => readKey(graph.keys, plugin, { workflow, step }),
                 },

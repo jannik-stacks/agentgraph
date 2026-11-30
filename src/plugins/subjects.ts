@@ -1,32 +1,70 @@
-import { Effect } from 'effect';
+import { Effect, Record } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { makeHandler, type RequestHost } from '../define.ts';
 import type { Issue, Subject } from '../event.ts';
-import { FindSubjects, ReadBase, ReadEvents, ReadSubject, type SubjectFilter, makeTrackerError } from '../reads.ts';
+import {
+  FindSubjects,
+  FindWrite,
+  makeTrackerError,
+  ReadBase,
+  ReadEvents,
+  ReadSubject,
+  SetHeader,
+  SetStatus,
+  type SubjectFilter,
+  WriteSubject,
+} from '../subjects.ts';
 import { TrackerError } from '../types.ts';
+import type { Binding } from '../requests.ts';
 
-type Read<P, R> = (payload: P, host: RequestHost) => Effect.Effect<Rpc.Success<R>, TrackerError>;
+export type SubjectBinding = Pick<Binding, 'operation'> & { subject: Subject };
 
-const runRead = <A>(read: () => Effect.Effect<A, TrackerError>) =>
-  Effect.runPromise(Effect.try({ try: read, catch: makeTrackerError }).pipe(Effect.flatten));
+const scoped = {
+  read: ReadSubject,
+  write: WriteSubject,
+  findWrite: FindWrite,
+  setStatus: SetStatus,
+  setHeader: SetHeader,
+};
+const open = { find: FindSubjects, events: ReadEvents, base: ReadBase };
 
-export const makeReadHandlers = (handlers: {
-  read: Read<Subject, typeof ReadSubject>;
-  find: Read<SubjectFilter, typeof FindSubjects>;
-  events: Read<Rpc.Payload<typeof ReadEvents>, typeof ReadEvents>;
-  base: Read<void, typeof ReadBase>;
-}) => ({
-  ...makeHandler(ReadSubject, (_, host) =>
-    runRead(() =>
-      host.subject
-        ? handlers.read(host.subject, host)
-        : Effect.fail(new TrackerError({ message: `${ReadSubject._tag} needs a subject` }))
-    )
-  ),
-  ...makeHandler(FindSubjects, (filter, host) => runRead(() => handlers.find(filter, host))),
-  ...makeHandler(ReadEvents, (payload, host) => runRead(() => handlers.events(payload, host))),
-  ...makeHandler(ReadBase, (_, host) => runRead(() => handlers.base(undefined, host))),
-});
+type Handlers<T, H> = {
+  [K in keyof T]?: T[K] extends infer R extends Rpc.AnyWithProps
+    ? (payload: Rpc.Payload<R>, host: H) => Effect.Effect<Rpc.Success<R>, TrackerError>
+    : never;
+};
+
+export const makeSubjectHandlers = (
+  handlers: Handlers<typeof scoped, RequestHost & { subject: Subject }> & Handlers<typeof open, RequestHost>
+) =>
+  Object.assign(
+    {},
+    ...Record.collect({ ...scoped, ...open }, (name, request) => {
+      const handle = handlers[name] as
+        | ((payload: unknown, host: RequestHost) => Effect.Effect<unknown, TrackerError>)
+        | undefined;
+      if (!handle) return {};
+      return makeHandler(
+        request as Rpc.AnyWithProps,
+        (payload, host) =>
+          Effect.runPromise(
+            Effect.try({
+              try: () =>
+                Object.hasOwn(scoped, name) && !host.subject
+                  ? Effect.fail(new TrackerError({ message: `${request._tag} needs a subject` }))
+                  : name === 'find'
+                    ? Effect.map(handle(payload, host) as Effect.Effect<Issue[], TrackerError>, found =>
+                        found
+                          .filter(makeIssueFilter(payload as SubjectFilter))
+                          .slice(0, (payload as SubjectFilter).limit)
+                      )
+                    : handle(payload, host),
+              catch: makeTrackerError,
+            }).pipe(Effect.flatten)
+          ) as never
+      );
+    })
+  ) as Record<string, { digest: string; hook: (payload: unknown, host: RequestHost) => Promise<unknown> }>;
 
 export const parseIssueSearch = (
   query: string,

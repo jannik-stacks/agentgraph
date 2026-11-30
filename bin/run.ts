@@ -26,7 +26,7 @@ import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
 import type { TrackerSetup } from '../src/tracker.ts';
-import { writeSubject } from '../src/tracker.ts';
+import { writeSubject } from '../src/subjects.ts';
 import { readHarnessFile, readConfiguredGraph, splitNames, type Provider } from '../src/harnesses.ts';
 import {
   ensureInstanceGraph,

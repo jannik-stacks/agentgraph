@@ -13,7 +13,7 @@ import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import type { Instance } from '../src/settings.ts';
-import { findSubjects } from '../src/reads.ts';
+import { findSubjects } from '../src/subjects.ts';
 import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
 import { services, world } from './world.ts';
 

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Proposal } from '../src/proposal.ts';
 
 import { writeTriggeringIssue } from '../src/main.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
+import { makeFolderSubjects } from '../src/plugins/folder.ts';
 import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
@@ -111,18 +111,18 @@ describe('the human verbs on a tracker folder', () => {
     await w.tracker('init', w.seed);
     const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     await expect(
-      writeTriggeringIssue(graph, folderTracker(w.dir, 'morgan'), 'Add a greeting', 'morgan', 'router')
+      writeTriggeringIssue(graph, makeFolderSubjects(w.dir, undefined, 'morgan'), 'Add a greeting', 'morgan', 'router')
     ).rejects.toThrow('name one workflow with a label: --workflow <name>');
     await expect(
-      writeTriggeringIssue(graph, folderTracker(w.dir, 'morgan'), 'Add a greeting', 'morgan')
+      writeTriggeringIssue(graph, makeFolderSubjects(w.dir, undefined, 'morgan'), 'Add a greeting', 'morgan')
     ).rejects.toThrow('issue|triage');
     await expect(
-      writeTriggeringIssue(graph, folderTracker(w.dir, 'morgan'), 'Add a greeting', 'x[bot]', 'issue')
+      writeTriggeringIssue(graph, makeFolderSubjects(w.dir, undefined, 'morgan'), 'Add a greeting', 'x[bot]', 'issue')
     ).rejects.toThrow('x[bot] may not');
     await expect(
       writeTriggeringIssue(
         { ...graph, trust: ['ann'] },
-        folderTracker(w.dir, 'morgan'),
+        makeFolderSubjects(w.dir, undefined, 'morgan'),
         'Add a greeting',
         'morgan',
         'issue'
@@ -131,7 +131,7 @@ describe('the human verbs on a tracker folder', () => {
     expect(
       await writeTriggeringIssue(
         graph,
-        folderTracker(w.dir, 'morgan'),
+        makeFolderSubjects(w.dir, undefined, 'morgan'),
         'Add a greeting\n\nAdd hello.txt.',
         'morgan',
         'issue'

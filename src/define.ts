@@ -51,7 +51,7 @@ export type RequestHost = Omit<RequestContext<unknown, unknown>, 'keys' | 'needs
   need: (request: string, payload: unknown, schema?: PluginRequest) => Promise<unknown>;
 } & Partial<{
     repo: string;
-    tracker: { plugin: string; dir?: string; trust?: readonly string[] };
+    tracker: { plugin: string; dir?: string; trust?: readonly string[]; as?: string; studio?: string };
     key: unknown;
     meta: RequestContext<unknown, unknown>['meta'];
     claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;

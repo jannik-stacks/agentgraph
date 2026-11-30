@@ -7,7 +7,7 @@ import { getCheckoutPaths, removeBranch } from '../src/mirror.ts';
 import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
-import { Subjects } from '../src/reads.ts';
+import { Subjects } from '../src/subjects.ts';
 import { readIssueNumber } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
