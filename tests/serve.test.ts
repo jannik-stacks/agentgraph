@@ -270,6 +270,12 @@ await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { di
     expect(await (await open()).need('crash.pid', undefined, Pid)).not.toBe(pid);
   });
 
+  it('reports the last error a plugin prints before it exits', async () => {
+    await expect(
+      readPlugins([], { './noisy.ts': { container: true } }, { dir, launch: makeProcessArgs })
+    ).rejects.toThrow('the plugin failed to load');
+  });
+
   it('serves nothing without a secret', () => {
     const served = spawnSync(
       process.execPath,

@@ -441,13 +441,15 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
   });
   const exited = once(child, 'exit');
   let stderr = '';
-  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk)).pipe(process.stderr, { end: false });
+  const keepTail = (chunk: Buffer) => (stderr = (stderr + chunk).slice(-4096));
+  child.stderr.on('data', keepTail).pipe(process.stderr, { end: false });
   const [line] = await Promise.race([
     once(createInterface({ input: child.stdout }), 'line'),
     exited.then(([code]) => {
       throw new Error(/^\w*Error: (.*)$/m.exec(stderr)?.[1] ?? `plugin ${spec.module} exited ${code}`);
     }),
   ]);
+  child.stderr.off('data', keepTail);
   child.unref();
   for (const pipe of [child.stdin, child.stdout, child.stderr]) (pipe as unknown as { unref(): void }).unref();
   const { name, needs, handles, settings, claims } = parseJson(PluginDescription, String(line), spec.module);
