@@ -324,8 +324,7 @@ export const DataPage = ({ name, title }: { name: string; title: string }) => (
         <header>
           <h1 className="text-lg font-semibold">{title}</h1>
           <p className="text-xs text-zinc-500">
-            {value.at ? `Live snapshot, last read ${new Date(value.at).toLocaleString()}. ` : ''}
-            {value.views.some(view => view.view === 'days') ? 'Days use UTC.' : ''}
+            Live snapshot, last read {new Date(value.at ?? Date.now()).toLocaleString()}. Days use UTC.
           </p>
         </header>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,28rem),1fr))] items-start gap-4">
