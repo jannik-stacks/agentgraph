@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt, type Event, type Issue } from './event.ts';
+import { PositiveInt, type Event } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { isRecord } from './meta.ts';
 import { type Agent, CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
@@ -411,7 +411,7 @@ export const findTrustedLabel = (events: readonly Event[], label: string) => {
   return last?.kind === 'label' && last.trusted ? last : undefined;
 };
 
-export const formatTemplate = (template: string, t: Pick<Issue, 'number' | 'parent'>) =>
+export const formatTemplate = (template: string, t: { number: number; parent?: number | undefined }) =>
   template.replaceAll('{issue}', String(t.number)).replaceAll('{parent}', String(t.parent ?? ''));
 
 export const isTemplateBranch = (template: string, branch: string, issue?: number) =>

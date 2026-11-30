@@ -45,7 +45,7 @@ The host imports these factories in `agentgraph.config.ts`. A plugin is a named 
 | `runner`                | Runs in engine             | `local`, `box` open the sandbox workspace for a checkout.                                  |
 | `command.run` handler   | Runs where the plugin runs | `local`, `box` run each command and stream its lines.                                      |
 | `login.check` handler   | Runs where the plugin runs | `token`, `password`, `none` decide who can use Studio.                                     |
-| `branches.read` handler | Runs where the plugin runs | `pulls` finds the branch and pull request of each run.                                     |
+| `branches.read` handler | Runs where the plugin runs | `pulls` finds the branch and pull requests of each run.                                    |
 | `syntax`                | Runs in engine             | `comments` parses and formats commands.                                                    |
 | `triggers`              | Runs in engine             | `match` returns a call, `move` selects a review response, `columns` requests tracker data. |
 | `watch`                 | Runs in engine             | The selected tracker watches for changes.                                                  |

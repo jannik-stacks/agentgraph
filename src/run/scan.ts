@@ -172,7 +172,7 @@ export const scanInbox = (
         );
         const branches = yield* readRunBranches(graph, all, fetched);
         for (const r of all) {
-          const pull = branches[r.id]?.subject;
+          const pull = branches[r.id]?.pulls[0]?.number;
           if (pull === undefined || !issues.has(pull)) continue;
           const n = readIssueNumber(r.subject);
           owners.set(pull, [...(owners.get(pull) ?? []), n]);

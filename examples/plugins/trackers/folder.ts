@@ -708,7 +708,7 @@ export const makeFolderLayer = (dir: string, as?: string, trust?: readonly strin
         tracker,
         signal: new AbortController().signal,
       }))('engine', { caller: 'engine', subject, operation }),
-    request => Object.hasOwn(handles, request._tag)
+    request => Object.hasOwn({ ...handles, ...pulls.handles }, request._tag)
   );
 };
 

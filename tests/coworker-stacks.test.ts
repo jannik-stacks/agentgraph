@@ -175,6 +175,17 @@ describe('stacks', () => {
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
   });
 
+  it('follows #8 with a stacked run that has not saved its checkout yet', async () => {
+    const where = world();
+    const { move } = parent(where);
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
+    const { checkout: _, ...unsaved } = await run(runSteps(flow, run9(), merging));
+    await run(Effect.flatMap(Store, s => s.put(unsaved)));
+    const moved = move('more.txt', 'more\n');
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(saved(where)).toMatchObject({ status: 'waiting', stackBase: { sha: moved } });
+  });
+
   it('rebases the branch onto the new head when #8 moves, keeping its own commit on top', async () => {
     const where = world();
     const { move } = parent(where);
@@ -834,6 +845,28 @@ describe('compound engineering', () => {
     const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, readIssueNumber(r.subject)])).toEqual([['retro', 7]]);
     expect(specs[0]!.prompt).toContain('@morgan: Next time reuse the helper.');
+  });
+
+  it('takes what is said on two closed pull requests of one branch as feedback on the issue its branch worked on', async () => {
+    const where = world();
+    for (const n of [8, 10]) {
+      writeIssueAt(
+        issuePath(where.tracker, n),
+        `---\ntitle: Add hello ${n}\nstate: closed\nauthor: agentgraph[bot]\n---\n\nCloses #7\n`
+      );
+      writeIssueAt(
+        issuePath(where.tracker, n, 'pull.json'),
+        JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: 'x', baseSha: 'b1' })
+      );
+    }
+    say(where, comment(8, 'morgan', true, 'Reuse the helper.', '2026-10-16T00:00:05.000Z'));
+    say(where, comment(10, 'morgan', true, 'Name the field.', '2026-10-16T00:00:06.000Z'));
+    const { specs, run } = services(where, [[start('r'), reply()]]);
+    await run(done());
+    const touched = await run(syncIssue(looking));
+    expect(touched.map(r => [r.workflow, readIssueNumber(r.subject)])).toEqual([['retro', 7]]);
+    expect(specs[0]!.prompt).toContain('@morgan: Reuse the helper.');
+    expect(specs[0]!.prompt).toContain('@morgan: Name the field.');
   });
 
   it('shows a retro the whole thread of the newest pull request of the newest run on its issue, outsiders withheld', async () => {

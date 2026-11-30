@@ -1,6 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
-import { makeSubjectsLayer, ReadCheckoutToken, ReadSubject, ReadTracker, Subjects } from './subjects.ts';
+import { isRouted, makeSubjectsLayer, ReadCheckoutToken, ReadSubject, ReadTracker, Subjects } from './subjects.ts';
 import type { Rpc } from 'effect/rpc';
 import type { RunCommandCall } from './command.ts';
 import { CheckLogin, type PluginRequest, RunCommand } from './requests.ts';
@@ -231,7 +231,7 @@ export const makeTrackerSetup = async (
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = s.trackerDir;
   const host = { data: s.data, env: s.pluginEnv };
-  const handles = (request: PluginRequest) => registry.handlers.has(`${picked.plugin}/${request._tag}`);
+  const handles = ({ _tag: t }: PluginRequest) => registry.handlers.has(isRouted(t) ? `${picked.plugin}/${t}` : t);
   const makeLayer = (studio: string, trust?: readonly string[], as?: string) => {
     const tracker = {
       plugin: picked.plugin,

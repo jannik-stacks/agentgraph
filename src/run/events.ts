@@ -62,9 +62,9 @@ export const readIssueWithPull = (
       ? undefined
       : w.branch === undefined
         ? (run.replyTo?.find(s => s.issue !== n)?.issue ??
-          (w.on.feedback ? yield* readWorkedPull(graph, n) : undefined))
+          (w.on.feedback ? yield* readWorkedPull(graph, issue) : undefined))
         : (yield* readRunBranches(graph, [run], yield* findSubjects(isRunDone(run) ? {} : { state: 'open' })))[run.id]
-            ?.subject;
+            ?.pulls[0]?.number;
     const typed = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), 'cli');
     const review = pull !== undefined ? yield* readSubject(pull) : undefined;
     const add = (t: Issue & { events: Event[] }) => ({

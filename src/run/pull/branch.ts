@@ -1,31 +1,26 @@
-import { Effect, Record, Struct } from 'effect';
+import { Effect } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { findBranchPull, type Issue, isRunOn, readIssueNumber } from '../../event.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { findSubjects, ReadBranches, readSubject, Subjects } from '../../subjects.ts';
+import { findSubjects, makePulls, ReadBranches, readSubject, Subjects } from '../../subjects.ts';
 import { type Workflow, formatTemplate } from '../../workflow.ts';
 import type { Run } from '../../types.ts';
 
-export const readRunBranches = (graph: Pick<Graph, 'workflows'>, runs: readonly Run[], subjects?: readonly Issue[]) =>
-  runs.length === 0 || subjects?.length === 0
-    ? Effect.succeed<Rpc.Success<typeof ReadBranches>>({})
-    : Effect.flatMap(Subjects, s =>
-        s.send(ReadBranches, {
-          runs: runs.map(r => Struct.pick(r, ['id', 'subject', 'workflow', 'checkout'])),
-          templates: Record.map(graph.workflows, w => w.branch),
-          ...(subjects && { subjects }),
+export const readRunBranches = (graph: Graph, runs: readonly Run[], issues: readonly Issue[], search = false) =>
+  Effect.flatMap(Subjects, s =>
+    !s.handles(ReadBranches)
+      ? Effect.succeed<Rpc.Success<typeof ReadBranches>>({})
+      : s.send(ReadBranches, {
+          runs: runs.map(r => ({
+            id: r.id,
+            issue: readIssueNumber(r.subject),
+            parent: issues.find(t => isRunOn(r, t.number))?.parent,
+            branch: r.checkout?.branch,
+            template: graph.workflows[r.workflow]?.branch,
+          })),
+          ...(!search && { pulls: makePulls(issues) }),
         })
-      );
-
-const readNewestRun = (issue: number, keep: (r: Run) => boolean) =>
-  Effect.map(
-    Effect.flatMap(Store, s => s.list()),
-    runs =>
-      runs
-        .filter(r => isRunOn(r, issue) && keep(r))
-        .toSorted((a, b) => a.started.localeCompare(b.started))
-        .at(-1)
   );
 
 const readNewestBranch = <B extends string | undefined>(
@@ -34,7 +29,10 @@ const readNewestBranch = <B extends string | undefined>(
   named: (r?: Run) => B
 ) =>
   Effect.gen(function* () {
-    const run = yield* readNewestRun(issue, keep);
+    const run = (yield* (yield* Store).list())
+      .filter(r => isRunOn(r, issue) && keep(r))
+      .toSorted((a, b) => a.started.localeCompare(b.started))
+      .at(-1);
     const branch = named(run);
     return { run, branch, pulls: branch === undefined ? [] : yield* findSubjects({ branch }) };
   });
@@ -49,10 +47,11 @@ export const readEarlierBranch = (w: Workflow, run: Run, named: string) =>
     ({ run: before, branch, pulls }) => ({ before, branch, pull: findBranchPull(pulls, branch) })
   );
 
-export const readWorkedPull = (graph: Graph, n: number) =>
+export const readWorkedPull = (graph: Graph, issue: Issue) =>
   Effect.gen(function* () {
-    const run = yield* readNewestRun(n, r => (r.checkout?.branch ?? graph.workflows[r.workflow]?.branch) !== undefined);
-    return run && (yield* readRunBranches(graph, [run]))[run.id]?.subject;
+    const named = (r: Run) => (r.checkout?.branch ?? graph.workflows[r.workflow]?.branch) !== undefined;
+    const { run } = yield* readNewestBranch(issue.number, named, () => undefined);
+    return run && (yield* readRunBranches(graph, [run], [issue], true))[run.id]?.pulls[0]?.number;
   });
 
 export const findStackBase = (w: Workflow, stacksOn: number, open: Issue[]): Run['stackBase'] => {

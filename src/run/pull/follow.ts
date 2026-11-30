@@ -11,7 +11,7 @@ import {
 } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { type Branch, findSubjects, readSubject, writeSubject } from '../../subjects.ts';
+import { findSubjects, type Pull, readSubject, writeSubject } from '../../subjects.ts';
 import { findBranchPull, type Issue, type Applied, readIssueNumber } from '../../event.ts';
 import type { Proposal } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../../context.ts';
@@ -21,6 +21,7 @@ import { startProposedRun } from '../start.ts';
 import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
 import type { Checkout, Run } from '../../types.ts';
+import { readRunBranches } from './branch.ts';
 
 const writeSavedWork = (git: Checkout['git'], tree: string, parent: string) =>
   readGit(git, [...gitIdentity, 'commit-tree', tree, '-p', parent, '-m', 'Saved work']);
@@ -65,8 +66,8 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     const store = yield* Store;
     const sandbox = yield* Sandbox;
     const stacked = given.stackBase;
-    const branch = given.checkout?.branch;
-    if (!stacked || !branch) return;
+    const named = stacked && (yield* readRunBranches(graph, [given], issues))[given.id];
+    if (!stacked || !named) return;
     const on = issues.find(t => t.number === stacked.pull) ?? (yield* readSubject(stacked.pull));
     const merged = on.state === 'merged';
     if (!on.pull || (on.state !== 'open' && !merged)) return;
@@ -78,13 +79,12 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
         }
       : { branch: stacked.branch, sha: on.pull.head, pull: stacked.pull };
     const tipSha =
-      (yield* sandbox.readHead(branch).pipe(Effect.orElseSucceed(() => undefined))) ??
-      findBranchPull(issues, branch)?.pull.head ??
-      '';
+      (yield* sandbox.readHead(named.branch).pipe(Effect.orElseSucceed(() => undefined))) ?? named.pulls[0]?.head ?? '';
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;
     const run = (yield* store.get(given.id)) ?? given;
     const base = run.stackBase;
-    if (isRunDone(run) || !base) return;
+    const branch = (yield* readRunBranches(graph, [run], issues))[run.id]?.branch;
+    if (isRunDone(run) || !base || !branch) return;
     const landed = to.branch !== base.branch;
     const stuck = `#${base.pull} moved and`;
     const unprompted = base.from !== undefined && run.status === 'waiting' && !run.reason?.includes(stuck);
@@ -186,7 +186,7 @@ export const readBaseGain = (git: Checkout['git'], base: string, from: string, o
     ].join('\n\n');
   });
 
-export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: Branch) =>
+export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: Pull) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const at = w.steps.find(s => s.name === run.step)!;

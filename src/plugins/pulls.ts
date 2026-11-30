@@ -6,6 +6,7 @@ import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import {
   FindSubjects,
+  makePulls,
   makeTrackerError,
   onBranch,
   ReadBranches,
@@ -109,31 +110,22 @@ export const writeClosedIssue = (data: string, issue: number) =>
     return [...new Set([...closed, ...moved])];
   });
 
-const nameBranch = (
-  { subject, workflow, checkout }: Rpc.Payload<typeof ReadBranches>['runs'][number],
-  templates: Rpc.Payload<typeof ReadBranches>['templates'],
-  issues: readonly Issue[],
-  n = readIssueNumber(subject)
-) =>
-  checkout?.branch ??
-  (templates[workflow] === undefined
-    ? undefined
-    : formatTemplate(templates[workflow], issues.find(t => t.number === n) ?? { number: n }));
-
 export default definePlugin({
   name: 'pulls',
   needs: { find: optional(FindSubjects) },
   handles: [ReadBranches],
   hooks: {
-    'branches.read': async ({ runs, templates, subjects }, { needs }) => {
-      const named = runs.map(r => [r.id, nameBranch(r, templates, subjects ?? [])] as const);
-      const wanted = [...new Set(named.flatMap(([, branch]) => (branch === undefined ? [] : [branch])))];
-      const found = subjects ?? (await Promise.all(wanted.map(branch => needs.find!({ branch })))).flat();
+    'branches.read': async ({ runs, pulls }, { needs: { find } }) => {
+      const named = runs.flatMap(r => {
+        const branch = r.branch ?? (r.template && formatTemplate(r.template, { number: r.issue, parent: r.parent }));
+        return branch ? [[r.id, branch] as const] : [];
+      });
+      const branches = [...new Set(named.map(([, branch]) => branch))];
+      const found =
+        pulls ?? (find ? makePulls((await Promise.all(branches.map(branch => find({ branch })))).flat()) : []);
+      const ranked = found.toSorted((a, b) => Number(b.open) - Number(a.open) || b.number - a.number);
       return Object.fromEntries(
-        named.flatMap(([id, branch]) => {
-          const pull = findBranchPull(found, branch);
-          return pull ? [[id, { ...Struct.pick(pull.pull, ['branch', 'base', 'head']), subject: pull.number }]] : [];
-        })
+        named.map(([id, branch]) => [id, { branch, pulls: ranked.filter(p => p.branch === branch) }])
       );
     },
   },

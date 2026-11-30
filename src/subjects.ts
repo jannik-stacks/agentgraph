@@ -6,7 +6,7 @@ import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject 
 import { JsonValue } from './meta.ts';
 import { Proposal } from './proposal.ts';
 import { type PluginRequest, Status } from './requests.ts';
-import { Checkout, Run, TrackerError } from './types.ts';
+import { Checkout, TrackerError } from './types.ts';
 
 export const ReadSubject = Rpc.make('subject.read', {
   success: Schema.Struct({ ...Issue.fields, events: Schema.mutable(Schema.Array(Event)) }),
@@ -26,19 +26,20 @@ export const FindSubjects = Rpc.make('subjects.find', {
   error: TrackerError,
 });
 
+const Pull = Schema.Struct({ number: PositiveInt, open: Schema.Boolean, ...Issue.fields.pull.schema.fields });
+export type Pull = typeof Pull.Type;
+export const makePulls = (issues: readonly Issue[]): Pull[] =>
+  issues.flatMap(({ number, pull, state }) => (pull ? [{ number, ...pull, open: state === 'open' }] : []));
+
+const naming = Struct.map({ parent: PositiveInt, branch: Schema.String, template: Schema.String }, Schema.optional);
 export const ReadBranches = Rpc.make('branches.read', {
   payload: {
-    runs: Schema.Array(Run.mapFields(Struct.pick(['id', 'subject', 'workflow', 'checkout']))),
-    templates: Schema.Record(Schema.String, Schema.UndefinedOr(Schema.String)),
-    subjects: Schema.optionalKey(Schema.Array(Issue)),
+    runs: Schema.Array(Schema.Struct({ id: Schema.String, issue: PositiveInt, ...naming })),
+    pulls: Schema.optionalKey(Schema.Array(Pull)),
   },
-  success: Schema.Record(
-    Schema.String,
-    Schema.Struct({ ...Struct.pick(Issue.fields.pull.schema.fields, ['branch', 'base', 'head']), subject: PositiveInt })
-  ),
+  success: Schema.Record(Schema.String, Schema.Struct({ branch: Schema.String, pulls: Schema.Array(Pull) })),
   error: TrackerError,
 });
-export type Branch = Rpc.Success<typeof ReadBranches>[string];
 
 export const ReadEvents = Rpc.make('subjects.events', {
   payload: { cursor: Schema.String, columns: Schema.optionalKey(Schema.Array(Schema.String)) },

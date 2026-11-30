@@ -148,15 +148,13 @@ const readSync = (
     };
     const unmove = (m: Event) => ({ ...m, issue: origin.get(m) ?? m.issue });
     const branches = yield* readRunBranches(graph, all, [...issues, ...merged]);
-    const isOpen = (n?: number) => issues.some(t => t.number === n);
     const onRun = (m: Event): Event => {
       const r = all.find(
         r =>
           !isRunOn(r, m.issue) &&
           graph.workflows[r.workflow] &&
           !isRetro(graph, r) &&
-          branches[r.id]?.subject === m.issue &&
-          (m.kind !== 'comment' || isOpen(m.issue))
+          branches[r.id]?.pulls.find(p => p.open || m.kind !== 'comment')?.number === m.issue
       );
       return r ? moveTo(m, readIssueNumber(r.subject)) : m;
     };
@@ -184,8 +182,8 @@ const readSync = (
       unmove,
       onRun,
       young,
-      isOpen,
-      published: (r: Run) => (isOpen(branches[r.id]?.subject) ? branches[r.id] : undefined),
+      published: (r: Run) =>
+        Effect.map(readRunBranches(graph, [r], [...issues, ...merged]), b => b[r.id]?.pulls.find(p => p.open)),
       touched,
       events: latest.map(onRun).filter(m => only === undefined || m.issue === only),
       triggered: Object.values(graph.workflows).filter(w => w.on.issue_comment),
@@ -263,7 +261,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             replyTo: s.findReplyThreads([m, ...took.filter(a => a !== m)]),
           });
           const step = w.steps.find(s => s.name === run.step);
-          const pr = s.published(run);
+          const pr = yield* s.published(run);
           const aside: { run: Run; outcome?: Outcome; again?: boolean } | undefined =
             outcome.kind !== 'answer' || !step || !isHumanWaitStep(step)
               ? undefined
@@ -484,12 +482,14 @@ const startFeedbackRuns = (s: SyncState) =>
       return feedback(m) && !(t && ('why' in t || (t.verb === 'stop' && t.run)));
     });
     const isOwn = (n: number) => all.some(r => isRunOn(r, n) && !isRetro(graph, r));
-    const others = new Set(remarks.map(m => m.issue).filter(n => !isOwn(n) && !s.isOpen(n)));
+    const others = new Set(remarks.map(m => m.issue).filter(n => !isOwn(n) && !s.issues.some(t => t.number === n)));
     const [read] = yield* Effect.partition(others, readSubject);
     const named = all.filter(r => !isRetro(graph, r) && graph.workflows[r.workflow]?.branch !== undefined);
     const branches = yield* readRunBranches(graph, named, read);
     const workedOn = (n: number) =>
-      isOwn(n) ? n : named.filter(r => branches[r.id]?.subject === n).map(r => readIssueNumber(r.subject))[0];
+      isOwn(n)
+        ? n
+        : named.filter(r => branches[r.id]?.pulls.some(p => p.number === n)).map(r => readIssueNumber(r.subject))[0];
     for (const w of flows) {
       const eventsByIssue = new Map<number, Event[]>();
       for (const m of remarks) {
@@ -553,7 +553,7 @@ const catchUpWaitingRuns = (s: SyncState) =>
           if ((r.status !== 'waiting' && r.status !== 'done') || r.onto || isParked(r) || !newest(r)) return;
           if (r.waiting && 'why' in r.waiting) return;
           const w = graph.workflows[r.workflow];
-          const pull = w && s.published(r);
+          const pull = w && (yield* s.published(r));
           if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c))) return;
           const sandbox = yield* Sandbox;
           const base = yield* sandbox.readHead(pull.base);

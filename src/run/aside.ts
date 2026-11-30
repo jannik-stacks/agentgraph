@@ -4,14 +4,14 @@ import { type Workflow, getStepReturns, removeThreads, formatParagraphs } from '
 import { Sandbox } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import type { Event } from '../event.ts';
-import type { Branch } from '../subjects.ts';
+import type { Pull } from '../subjects.ts';
 import { readIssueWithPull, writeReceivedEvents } from './events.ts';
 import { makeAgentSessionSpec, runSession } from './execute.ts';
 import { writeAppliedTrace, writeProposals, useRunLink } from './settle.ts';
 import { findUngranted, parseProposals, proposalExamples } from './attempt.ts';
 import { SessionStop, type Run } from '../types.ts';
 
-export const runAside = (w: Workflow, run: Run, graph: Graph, text: string, pull: Branch, m: Event) =>
+export const runAside = (w: Workflow, run: Run, graph: Graph, text: string, pull: Pull, m: Event) =>
   Effect.gen(function* () {
     const step = w.steps.find(s => s.name === run.step)!;
     const to = w.steps.find(s => s.name === step.back?.to);
@@ -61,7 +61,7 @@ export const runAside = (w: Workflow, run: Run, graph: Graph, text: string, pull
     const landed = yield* writeProposals(
       run,
       proposals.filter(p => p.kind === 'comment'),
-      pull.subject
+      pull.number
     ).pipe(
       useRunLink(run, r.id),
       Effect.catchTag('TrackerError', e =>

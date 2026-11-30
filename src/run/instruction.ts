@@ -40,7 +40,7 @@ const findPullOwner = (graph: Graph, issue: number) =>
   Effect.gen(function* () {
     const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(r => graph.workflows[r.workflow]);
     const branches = yield* readRunBranches(graph, runs, yield* findSubjects({ state: 'open' }));
-    const owner = runs.find(r => branches[r.id]?.subject === issue);
+    const owner = runs.find(r => branches[r.id]?.pulls[0]?.number === issue);
     return owner ? readIssueNumber(owner.subject) : issue;
   });
 
