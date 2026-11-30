@@ -1198,9 +1198,9 @@ export const makeGithub = (
     const refused = new Set<number>();
 
     const writes = {
-      write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, { subject }: SubjectBinding) => {
+      write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, host: SubjectBinding) => {
         const { posted, at } = makePostableProposal(proposal, link, studio);
-        return Effect.map(act(Number(subject.id), posted, readLease(checkout)), (done): Applied => ({
+        return Effect.map(act(Number(host.subject.id), posted, readLease(checkout, host)), (done): Applied => ({
           proposal,
           ok: true,
           ...done,

@@ -2,7 +2,7 @@ import { Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
 import type { PluginDescription } from './serve.ts';
-import { isRouted } from './subjects.ts';
+import { isRouted, readCheckout } from './subjects.ts';
 import { type Binding, RunCommand, runRequest } from './requests.ts';
 
 type RequestHandler = { plugin: string; request: string; digest: string; handle: RequestHook };
@@ -54,6 +54,7 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
       ...open(plugin, binding),
       ...binding,
       subject,
+      readCheckout,
       handled: [...allowed],
       need: (request, payload, schema, signal = self.signal) => {
         const handler = handlers.get(

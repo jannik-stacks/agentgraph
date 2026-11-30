@@ -552,9 +552,11 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
     lock.withPermits(1)(Effect.uninterruptible(attempt(() => runLocked(dir, f))));
 
   return {
-    write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, { subject }: SubjectBinding) =>
+    write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, host: SubjectBinding) =>
       Effect.map(
-        locked(() => apply(Number(subject.id), makePostableProposal(proposal, link).posted, readLease(checkout))),
+        locked(() =>
+          apply(Number(host.subject.id), makePostableProposal(proposal, link).posted, readLease(checkout, host))
+        ),
         a => ({ ...a, proposal })
       ),
     findWrite: ({ proposal: p }: Rpc.Payload<typeof FindWrite>, { subject, operation }: SubjectBinding) =>

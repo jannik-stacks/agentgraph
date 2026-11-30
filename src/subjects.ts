@@ -108,9 +108,11 @@ export const useCheckoutLease = (work: Checkout) =>
     lease => Effect.sync(() => leases.delete(lease))
   );
 
-export const readLease = (lease: string | undefined) => {
+export const readCheckout = (lease: string) => leases.get(lease);
+
+export const readLease = (lease: string | undefined, host: Pick<RequestHost, 'readCheckout'>) => {
   if (lease === undefined) return undefined;
-  const work = leases.get(lease);
+  const work = host.readCheckout?.(lease);
   if (!work) throw new TrackerError({ message: `the checkout lease ${lease} is not held` });
   return work;
 };
