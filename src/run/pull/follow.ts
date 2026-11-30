@@ -93,6 +93,7 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     if (!landed && !unprompted && base.sha === to.sha && (base.tip ?? '') === tipSha) return;
     const branch = formatRunBranch(w, run, [yield* readSubject(run.subject)])!;
     const work = yield* sandbox.checkout(to.branch, branch);
+    if ((work.head ?? '') !== tipSha) return;
     const last = base.from ?? base.sha;
     const fork = (a: string, b: string) => readGit(work.git, ['merge-base', a, b]);
     const common = work.head && (yield* fork(work.head, to.sha));

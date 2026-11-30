@@ -44,6 +44,7 @@ import {
   type SetHeader,
   type SetStatus,
   type SubjectFilter,
+  type SubjectWriteData,
   type WriteSubject,
 } from '../subjects.ts';
 import {
@@ -1259,6 +1260,13 @@ export const makeGithub = (
           )
         );
       },
+      writeData: ({ owner, value }: Rpc.Payload<typeof SubjectWriteData>, { subject }: SubjectBinding) =>
+        Effect.gen(function* () {
+          const number = Number(subject.id);
+          const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
+          const next = makeBodyWithData(body ?? '', { ...readBodyData(body ?? ''), [owner]: value });
+          yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
+        }),
     };
 
     const reads = {
@@ -1267,10 +1275,7 @@ export const makeGithub = (
         query === undefined ? issues(filter) : searchIssues(query, { ...filter, ...(limit && { limit }) }),
       issue,
       readEvents,
-    };
-    const tracker: Tracker['Service'] = {
-      plugin: 'github',
-      readData: number =>
+      readData: (number: number) =>
         Effect.map(
           gh<{ body?: string | null; labels: ({ name?: string } | string)[] }>('GET', `${repo}/issues/${number}`),
           issue => ({
@@ -1278,12 +1283,9 @@ export const makeGithub = (
             github: { labels: issue.labels.map(l => (typeof l === 'string' ? l : (l.name ?? ''))) },
           })
         ),
-      writeData: (number, owner, value) =>
-        Effect.gen(function* () {
-          const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
-          const next = makeBodyWithData(body ?? '', { ...readBodyData(body ?? ''), [owner]: value });
-          yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
-        }),
+    };
+    const tracker: Tracker['Service'] = {
+      plugin: 'github',
       slug: me,
       ...(studio && { studio }),
     };
@@ -1369,6 +1371,8 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
         findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
         setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),
         setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
+        readData: (_, host) => readGithub(host).reads.readData(readIssueNumber(host.subject)),
+        writeData: (payload, host) => readGithub(host).writes.writeData(payload, host),
       }),
     },
     watch: async context => {

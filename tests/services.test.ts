@@ -231,7 +231,7 @@ it('reads a run subject through its own plugin, not the active tracker', async (
   const run = { ...fresh(), subject: { plugin: 'elsewhere', id: '7' } };
   await Effect.runPromise(
     readIssueWithPull(w, run, graph).pipe(
-      Effect.provide(Layer.mergeAll(recording, folderTracker(where.tracker), fileStore(where.data)))
+      Effect.provide(Layer.mergeAll(recording, folderTracker(), fileStore(where.data)))
     )
   );
   expect(seen[0]).toEqual({ plugin: 'elsewhere', id: '7' });

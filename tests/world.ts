@@ -118,7 +118,7 @@ export const services = (
       ].reduce((service, wrap) => wrap(service), s)
     )
   ).pipe(Layer.provide(makeFolderSubjects(where.tracker)));
-  const layer = Layer.mergeAll(named, folderTracker(where.tracker), fileStore(where.data), sandbox, recording);
+  const layer = Layer.mergeAll(named, folderTracker(), fileStore(where.data), sandbox, recording);
   const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>) =>
     Effect.runPromise(
       effect.pipe(

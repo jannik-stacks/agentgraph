@@ -18,6 +18,8 @@ import {
   FindWrite,
   SetHeader,
   SetStatus,
+  SubjectReadData,
+  SubjectWriteData,
 } from '../src/subjects.ts';
 import { makeProductionLayers, settings } from '../src/services.ts';
 import { tmp } from './kit.ts';
@@ -86,6 +88,8 @@ const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
     'subject.findWrite': github.writes.findWrite,
     'subject.setStatus': github.writes.setStatus,
     'subject.setHeader': github.writes.setHeader,
+    'subject.readData': (_, { subject }) => github.reads.readData(Number(subject.id)),
+    'subject.writeData': github.writes.writeData,
   };
   const send = (request: { _tag: string }, payload: unknown, subject?: Subject, operation?: string) =>
     Effect.flatMap(currentRunLinkRef, link =>
@@ -1512,19 +1516,10 @@ describe('githubTracker', () => {
         return { body: {} };
       },
     });
-    await run(
-      f,
-      Effect.flatMap(Tracker, t => t.writeData!(7, 'bench', { case: 'c1', note: 'a -- b' }))
-    );
+    await run(f, runSubjectRequest(SubjectWriteData, 7, { owner: 'bench', value: { case: 'c1', note: 'a -- b' } }));
     await run(f, runSubjectRequest(SetHeader, 7, { header: '※ done' }));
-    await run(
-      f,
-      Effect.flatMap(Tracker, t => t.writeData!(7, 'budget', { usd: 1 }))
-    );
-    const data = await run(
-      f,
-      Effect.flatMap(Tracker, t => t.readData!(7))
-    );
+    await run(f, runSubjectRequest(SubjectWriteData, 7, { owner: 'budget', value: { usd: 1 } }));
+    const data = await run(f, runSubjectRequest(SubjectReadData, 7, undefined));
     const shown = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.issue(7));
     expect(data).toEqual({
       bench: { case: 'c1', note: 'a -- b' },

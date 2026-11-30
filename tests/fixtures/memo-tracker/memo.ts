@@ -25,6 +25,14 @@ export const memo = () =>
       events: () => Effect.succeed([]),
       base: () => Effect.succeed('main'),
       findWrite: () => Effect.succeed(undefined),
+      close: (_, { subject }) =>
+        Effect.sync(() => {
+          const n = Number(subject.id);
+          const note = notes[n - 1];
+          if (note?.state !== 'open') return [];
+          note.state = 'closed';
+          return [n];
+        }),
       write: ({ proposal }, { subject, tracker }) =>
         Effect.sync(() => {
           if (proposal.kind === 'issue') {
@@ -44,11 +52,5 @@ export const memo = () =>
       layer: () => Layer.succeed(Tracker, Tracker.of({ plugin: 'memo' })),
       writeAs: () => Layer.succeed(Tracker, Tracker.of({ plugin: 'memo' })),
       origin: { origin: 'memo:' },
-      close: async (_, n) => {
-        const note = notes[n - 1];
-        if (note?.state !== 'open') return [];
-        note.state = 'closed';
-        return [n];
-      },
     }),
   });

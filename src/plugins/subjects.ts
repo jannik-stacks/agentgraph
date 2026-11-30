@@ -6,12 +6,19 @@ import {
   FindSubjects,
   FindWrite,
   makeTrackerError,
+  PullExport,
+  PullMerge,
+  PullRead,
+  PullReview,
   ReadBase,
   ReadEvents,
   ReadSubject,
   SetHeader,
   SetStatus,
+  SubjectClose,
   type SubjectFilter,
+  SubjectReadData,
+  SubjectWriteData,
   WriteSubject,
 } from '../subjects.ts';
 import { TrackerError } from '../types.ts';
@@ -25,6 +32,13 @@ const scoped = {
   findWrite: FindWrite,
   setStatus: SetStatus,
   setHeader: SetHeader,
+  readPull: PullRead,
+  reviewPull: PullReview,
+  mergePull: PullMerge,
+  exportPull: PullExport,
+  close: SubjectClose,
+  readData: SubjectReadData,
+  writeData: SubjectWriteData,
 };
 const open = { find: FindSubjects, events: ReadEvents, base: ReadBase };
 

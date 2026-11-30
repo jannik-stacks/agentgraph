@@ -1,4 +1,4 @@
-import { isRunOn } from './event.ts';
+import { isRunOn, readIssueNumber } from './event.ts';
 import { randomUUID } from 'node:crypto';
 import type { Instance } from './settings.ts';
 import type { Syntax } from './plugin.ts';
@@ -10,7 +10,21 @@ import { writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
 import { type Tracker, type TrackerSetup } from './tracker.ts';
-import { findSubjects, readSubject, readSubjectEvents, type Subjects, writeProposal } from './subjects.ts';
+import {
+  findSubjects,
+  makeTrackerError,
+  PullExport,
+  PullMerge,
+  PullRead,
+  PullReview,
+  readSubject,
+  readSubjectEvents,
+  runSubjectRequest,
+  SubjectClose,
+  Subjects,
+  writeProposal,
+} from './subjects.ts';
+import type { PluginRequest } from './requests.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
@@ -27,6 +41,56 @@ export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, dat
     lines => lines.flat()
   );
 
+const readRuns = (data: string) =>
+  Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data)), Effect.mapError(makeTrackerError));
+
+export const findBranch = (data: string, issue: number) =>
+  Effect.map(
+    readRuns(data),
+    runs =>
+      runs
+        .filter(r => isRunOn(r, issue) && r.checkout?.branch)
+        .toSorted((a, b) => a.started.localeCompare(b.started))
+        .at(-1)?.checkout?.branch
+  );
+
+export const findBranchIssue = (data: string, branch: string) =>
+  Effect.map(
+    readRuns(data),
+    runs => runs.filter(r => r.checkout?.branch === branch).map(r => readIssueNumber(r.subject))[0]
+  );
+
+export const runPullRequest = <R extends PluginRequest>(
+  request: R,
+  data: string,
+  issue: number,
+  payload: Omit<Rpc.Payload<R>, 'branch'>
+) =>
+  Effect.flatMap(findBranch(data, issue), branch =>
+    runSubjectRequest(request, issue, { ...payload, ...(branch && { branch }) } as Rpc.Payload<R>)
+  );
+
+const writeBranchIssueClosed = (data: string, branch: string | undefined) =>
+  Effect.gen(function* () {
+    const issue = branch === undefined ? undefined : yield* findBranchIssue(data, branch);
+    return issue === undefined ? [] : yield* runSubjectRequest(SubjectClose, issue, {});
+  });
+
+export const mergePull = (data: string, issue: number) =>
+  Effect.gen(function* () {
+    const pull = yield* runPullRequest(PullMerge, data, issue, {});
+    yield* writeBranchIssueClosed(data, pull.branch);
+    return pull;
+  });
+
+export const writeClosedIssue = (data: string, issue: number) =>
+  Effect.gen(function* () {
+    const closed = yield* runPullRequest(SubjectClose, data, issue, {});
+    const own = yield* Effect.map(readSubject(issue), t => t.pull?.branch).pipe(Effect.orElseSucceed(() => undefined));
+    const moved = yield* writeBranchIssueClosed(data, own ?? (yield* findBranch(data, issue)));
+    return [...new Set([...closed, ...moved])];
+  });
+
 export const makeInstanceHost = (
   config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks']; format?: Syntax['format'] },
   tracker?: Omit<TrackerSetup, 'layer'> & { layer: Layer.Layer<Tracker | Subjects> },
@@ -42,8 +106,16 @@ export const makeInstanceHost = (
   const fail = (e: unknown) => ActionError.make({ message: e instanceof Error ? e.message : String(e) });
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });
   const refuse = Effect.fail(ActionError.make({ message: 'this host serves no instance' }));
-  const own = <A>(act: ((i: Instance) => Promise<A>) | false | undefined) =>
-    local && act ? attempt(() => act(local.instance)) : refuse;
+  const own = <A>(request: PluginRequest, act: (i: Instance) => Effect.Effect<A, TrackerError, Subjects>) =>
+    local && services
+      ? provided(
+          Effect.flatMap(Subjects, subjects =>
+            subjects.handles(request)
+              ? act(local.instance)
+              : Effect.fail(new TrackerError({ message: 'this host serves no instance' }))
+          )
+        ).pipe(Effect.mapError(fail))
+      : refuse;
   const listOn = (issue?: number) => Effect.map(store.list(), runs => runs.filter(r => isRunOn(r, issue)));
   const actions = Actions.of({
     runs: () => refuse,
@@ -58,7 +130,13 @@ export const makeInstanceHost = (
     show: ({ issue }) =>
       Effect.gen(function* () {
         const runs = yield* listOn(issue);
-        const pull = issue && tracker?.readPull ? yield* attempt(() => tracker.readPull!(data, issue)) : undefined;
+        const pull = issue
+          ? yield* provided(
+              Effect.flatMap(Subjects, subjects =>
+                subjects.handles(PullRead) ? runPullRequest(PullRead, data, issue, {}) : Effect.succeed(undefined)
+              )
+            )
+          : undefined;
         const issues =
           issue === undefined
             ? yield* provided(findSubjects())
@@ -92,13 +170,14 @@ export const makeInstanceHost = (
     label: ({ id, patch }) => writeStoredRunLabels(data, id, patch).pipe(Effect.mapError(fail)),
     instruct: instruction => (local ? attempt(() => local.drive(instruction)) : refuse),
     review: ({ issue, verdict, text }) =>
-      own(
-        tracker?.writePullEvent && (i => tracker.writePullEvent!(i, issue, { kind: verdict, comment: { body: text } }))
+      own(PullReview, i => runPullRequest(PullReview, i.data, issue, { kind: verdict, comment: { body: text } })),
+    merge: ({ issue }) => own(PullMerge, i => mergePull(i.data, issue)),
+    export: ({ issue, ...to }) =>
+      own(PullExport, i =>
+        Effect.map(runPullRequest(PullExport, i.data, issue, { checkout: i.checkout, ...to }), result => result ?? null)
       ),
-    merge: ({ issue }) => own(tracker?.merge && (i => tracker.merge!(i, issue))),
-    export: ({ issue, ...to }) => own(tracker?.export && (async i => (await tracker.export!(i, issue, to)) ?? null)),
     prune: ({ apply }) => attempt(() => pruneLogs(data, apply)),
-    close: ({ issue }) => own(tracker?.close && (i => tracker.close!(i, issue))),
+    close: ({ issue }) => own(SubjectClose, i => writeClosedIssue(i.data, issue)),
   });
   return {
     data,

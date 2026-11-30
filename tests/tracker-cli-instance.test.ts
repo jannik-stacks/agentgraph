@@ -3,16 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlin
 import { delimiter, dirname, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  findIssueNumbers,
-  mergePull,
-  runLocked,
-  writeClosed,
-  writeComment,
-  writeIssueFile,
-  writePullToRepo,
-  makeFolderLayer,
-} from '../src/plugins/folder.ts';
+import { findIssueNumbers, runLocked, writeComment, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { ensureGraph, ensureInstance, ensureBase } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted, writeInstanceProvider } from '../bin/instance.ts';
@@ -32,7 +23,16 @@ import { harnesses, reply, start, wrote, makeCliCall, readTestSetup, loadShipped
 import type { Services } from '../src/run/execute.ts';
 import { findStatus, git, issuePath, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
 
-import { dirs, makeTrackerWorld as world, writeLabels, writeLineComment, writeReview } from './tracker-cli-fixtures.ts';
+import {
+  dirs,
+  makeTrackerWorld as world,
+  mergePull,
+  writeClosed,
+  writeLabels,
+  writeLineComment,
+  writePullToRepo,
+  writeReview,
+} from './tracker-cli-fixtures.ts';
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 const holdLock = async (dir: string) => {
