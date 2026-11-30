@@ -60,7 +60,7 @@ describe('a plugin behind a plugin service', () => {
     expect(readFileSync(join(own, 'seen.txt'), 'utf8')).toBe('seen');
   });
 
-  it('runs a hook in the child and writes only to the issue of the call', async () => {
+  it('runs a hook in the child and leaves the issue check to the engine', async () => {
     const hook = (await readRegistry()).hooks[0]!;
     const writes: number[] = [];
     const context: HookContext<unknown> = {
@@ -73,9 +73,9 @@ describe('a plugin behind a plugin service', () => {
     expect(dropAdded(env)).toEqual({ PEEK_KEY: 'granted' });
     expect(meta).toMatchObject({
       own: true,
-      other: { ok: false, reason: 'issue 8 is outside this call' },
+      other: { ok: true },
     });
-    expect(writes).toEqual([7]);
+    expect(writes).toEqual([7, 8]);
   });
 
   it('refuses a service whose manifest differs from its entry', async () => {

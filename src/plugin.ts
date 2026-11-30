@@ -5,12 +5,13 @@ import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
 import { registerHooks } from 'node:module';
 import { tool as aiTool, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
-import { Config, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
+import { Config, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation, Struct } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
 import { type KeyClaim, type KeyLocation, makeKeyClaims } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { readPricesPath, type TokenCounts } from './prices.ts';
-import { ensureHandlers } from './define.ts';
+import type { Hook, Host } from './define.ts';
+import { makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { Run, Trace } from './types.ts';
@@ -86,7 +87,7 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
 } & Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
 export { issueStatuses } from './event.ts';
-export { type Context, definePlugin, optional } from './define.ts';
+export { type Context, definePlugin, makeHandler, optional } from './define.ts';
 export { readRequest, Refused, type Request, type Requests, Status } from './requests.ts';
 export type { Event, EventCall, Move, Issue };
 
@@ -146,16 +147,17 @@ export type ItemData = {
   readonly write: (value: unknown) => Promise<void>;
 };
 
-export type HookContext<S = undefined, K = undefined> = Omit<ToolContext<S, K>, 'readFile' | 'abortSignal'> & {
-  readonly meta: { readonly read: () => JsonValue | undefined };
-  readonly signal: AbortSignal;
-  readonly data: ItemData;
-  readonly claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
-  readonly write: (
-    issue: number,
-    proposal: Extract<Proposal, { kind: 'comment' | 'label' | 'react' | 'field' }>
-  ) => Promise<Applied>;
-};
+export type HookContext<S = undefined, K = undefined> = Omit<ToolContext<S, K>, 'readFile' | 'abortSignal'> &
+  Omit<Host, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'meta' | 'signal' | 'write'> & {
+    readonly meta: { readonly read: () => JsonValue | undefined };
+    readonly signal: AbortSignal;
+    readonly data: ItemData;
+    readonly claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
+    readonly write: (
+      issue: number,
+      proposal: Extract<Proposal, { kind: 'comment' | 'label' | 'react' | 'field' }>
+    ) => Promise<Applied>;
+  };
 
 export const Patch = Schema.Struct({ meta: Schema.optionalKey(JsonValue) });
 export type Patch = typeof Patch.Type;
@@ -276,8 +278,6 @@ export const makePlugin = <
   definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'manifest' | 'tools' | 'on' | (typeof fields)[number]> & {
     key?: Schema.Codec<K, unknown>;
     claims?: readonly { at: KeyLocation | 'on'; key: string; schema: Schema.Top }[];
-    needs?: PluginManifest['needs'];
-    handles?: PluginManifest['handles'];
     data?: typeof PluginFile.Type.data;
     tracker?: TrackerFactory<S, T>;
     syntax?: Syntax;
@@ -352,6 +352,9 @@ const PluginFile = Schema.Struct({
     )
   ),
   call: Schema.optional(Fn<ReturnType<typeof makeService>['call']>()),
+  needs: PluginManifest.fields.needs,
+  handles: PluginManifest.fields.handles,
+  hooks: Schema.optional(Schema.Record(Schema.String, Fn<Hook>())),
 });
 
 export const parseSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
@@ -363,6 +366,8 @@ export const parseSettings = (schema: Schema.Codec<unknown, unknown>, value: unk
       .join('\n')
   );
 };
+
+const bound = ['caller', 'subject', 'operation', 'handled'] as const;
 
 export const readPlugins = async (
   list: readonly unknown[],
@@ -388,6 +393,8 @@ export const readPlugins = async (
   const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
   const auths: Record<string, (host: PluginHost) => ReturnType<AuthFactory<unknown>>> = {};
   const env: Record<string, readonly string[]> = {};
+  const contexts: Record<string, (h: PluginHost) => PluginContext<unknown>> = {};
+  const handling: Parameters<typeof makeHandlers>[0][number][] = [];
   const pages: Record<
     string,
     NonNullable<PluginManifest['page']> & { read: (host: PluginHost & PageHost) => Promise<unknown> }
@@ -406,6 +413,8 @@ export const readPlugins = async (
   for (const plugin of plugins) {
     const { name } = plugin;
     if (Object.hasOwn(env, name)) throw new Error(`plugin ${name} is listed twice`);
+    if (plugin.manifest && plugin.manifest.name !== name)
+      throw new Error(`plugin ${name} serves a manifest named ${plugin.manifest.name}`);
     const configured = settings?.[name];
     if (!(plugin.settingsSchema ?? plugin.manifest?.key) && JSON.stringify(configured ?? {}) !== '{}')
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
@@ -436,18 +445,21 @@ export const readPlugins = async (
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     if (auth) auths[name] = h => auth(context(h));
     const { call, manifest } = plugin;
+    contexts[name] = context;
+    const send = (path: string, input: unknown, c: Host & { key?: unknown }) =>
+      call!(path, c, { input, meta: c.meta.read(), key: c.key, ...Struct.pick(c, bound) }, c.signal);
     if (call && manifest?.hooks.length)
       hooks.push({
         plugin: name,
         context,
         ...Object.fromEntries(
-          manifest.hooks.map(kind => [
-            kind,
-            (input: unknown, c: HookContext<unknown, unknown>) =>
-              call(`hooks/${kind}`, c, { input, meta: c.meta.read(), key: c.key }, c.signal),
-          ])
+          manifest.hooks.map(kind => [kind, (input: unknown, c: Host) => send(`hooks/${kind}`, input, c)])
         ),
       });
+    const handles = manifest?.handles ?? plugin.handles ?? {};
+    const ask = (request: string): [string, Hook] => [request, (input, c) => send(`requests/${request}`, input, c)];
+    const served = call ? Object.fromEntries(Object.keys(handles).map(ask)) : (plugin.hooks ?? {});
+    handling.push({ name, needs: manifest?.needs ?? plugin.needs ?? {}, handles, hooks: served });
     if (call && manifest?.page)
       pages[name] = {
         ...manifest.page,
@@ -468,8 +480,9 @@ export const readPlugins = async (
       tools[tool] = { tool: served as Tool, plugin: name, context };
     }
   }
-  ensureHandlers(plugins.map(({ name, manifest }) => ({ name, ...manifest })));
   return {
+    handlers: makeHandlers(handling),
+    contexts,
     tools,
     pages,
     hooks,

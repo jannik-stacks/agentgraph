@@ -20,6 +20,8 @@ import { makePriceUsd, readPricesPath } from './prices.ts';
 import { parseJson, readFileUnder, writeFileUnder } from './read.ts';
 import { hookKinds, SchemaDocument, type AskFields, type PluginManifest, type ServiceLine } from './remote-plugin.ts';
 import { readRequestBody } from './tools.ts';
+import { runRequest } from './dispatch.ts';
+import { readFailure, RequestFailure } from './requests.ts';
 
 type Definition = ReturnType<typeof makePlugin<unknown>>;
 
@@ -60,10 +62,15 @@ const Body = Schema.Struct({
   ask: Schema.optionalKey(Schema.Int),
   value: Schema.optionalKey(Schema.Unknown),
   error: Schema.optionalKey(Schema.String),
+  failure: Schema.optionalKey(Schema.Unknown),
   input: Schema.optionalKey(Schema.Unknown),
   repo: Schema.optionalKey(Schema.String),
   meta: Schema.optionalKey(Schema.Unknown),
   key: Schema.optionalKey(Schema.Unknown),
+  caller: Schema.optionalKey(Schema.String),
+  subject: Schema.optionalKey(Schema.UndefinedOr(Schema.Struct({ plugin: Schema.String, id: Schema.String }))),
+  operation: Schema.optionalKey(Schema.String),
+  handled: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
@@ -160,6 +167,7 @@ const routes = new Map<string, Route>([
     const run = definition.on?.[kind] as Route | undefined;
     return run ? [[`/hooks/${kind}`, run]] : [];
   }),
+  ...Object.entries(definition.hooks ?? {}).map(([request, hook]): [string, Route] => [`/requests/${request}`, hook]),
   ...(definition.watch ? [['/watch', watchUntilClosed] as const] : []),
   ...(definition.page ? [['/page', readPage] as const] : []),
 ]);
@@ -179,7 +187,8 @@ const server = createServer(async (request, response) => {
     const waiting = pending.get(`${body.call}/${body.ask}`);
     pending.delete(`${body.call}/${body.ask}`);
     if (body.error === undefined) waiting?.resolve(body.value);
-    else waiting?.reject(new Error(body.error));
+    else if (body.failure === undefined) waiting?.reject(new Error(body.error));
+    else waiting?.reject(new RequestFailure(body.error, body.failure));
     return void response.writeHead(204).end();
   }
   const found = routes.get(path);
@@ -195,8 +204,17 @@ const server = createServer(async (request, response) => {
       controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
       send({ ask: id, ...fields } as ServiceLine);
     });
+  const { caller = 'engine', subject, operation = body.call, handled = [] } = body;
   const context: Context & { priceUsd: typeof priceUsd } = {
     ...base,
+    caller,
+    subject,
+    operation,
+    handled,
+    need: (request, payload, schema) =>
+      runRequest(`${request} from plugin ${manifest.name}`, schema, payload, encoded =>
+        ask({ op: 'need', request, payload: encoded })
+      ),
     repo: body.repo ?? '',
     signal: controller.signal,
     abortSignal: controller.signal,
@@ -240,7 +258,8 @@ const server = createServer(async (request, response) => {
     const result = await found(body.input, context, body.call);
     response.end(`${JSON.stringify({ done: true, result })}\n`);
   } catch (error) {
-    response.end(`${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`);
+    const message = error instanceof Error ? error.message : String(error);
+    response.end(`${JSON.stringify({ error: message, ...readFailure(error) })}\n`);
   }
 });
 
