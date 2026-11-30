@@ -18,6 +18,7 @@ const asked = (instance = 'bench') => fetched.filter(url => url === `/api/topic?
 beforeAll(async () => {
   Object.assign(globalThis, {
     studioServed: [served('live'), served('bench')],
+    studioPages: [{ name: 'count', title: 'Count', view: 'data', href: '/plugins/count', instance: 'bench' }],
     location: { pathname: '/bench/runs/run-1', search: '', origin: 'http://127.0.0.1' },
     requestIdleCallback: () => 0,
     fetch: (url: string) => {
@@ -37,10 +38,8 @@ it('reads the instance from the first path segment and keeps every in-app link u
   const hrefs = [...html.matchAll(/<a\b[^>]*\bhref="([^"]*)"/g)].map(m => m[1]);
   expect(hrefs).toContain('/bench/runs');
   expect(hrefs).toContain('/bench/graph');
-  expect(hrefs.filter(href => href?.startsWith('/') && !href.startsWith('/bench/'))).toEqual([
-    '/runs',
-    '/plugins/count',
-  ]);
+  expect(hrefs).toContain('/bench/plugins/count');
+  expect(hrefs.filter(href => href?.startsWith('/') && !href.startsWith('/bench/'))).toEqual(['/runs']);
   expect(html).not.toContain('<select');
 });
 

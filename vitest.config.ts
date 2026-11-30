@@ -122,7 +122,7 @@ export default defineConfig({
       resolveId: id => (id === 'virtual:agentgraph-pages' || id === 'virtual:served' ? `\0${id}` : undefined),
       load: id =>
         id === '\0virtual:agentgraph-pages'
-          ? 'export const pages = globalThis.studioPages ?? [{ name: "count", title: "Count", href: "/plugins/count", load: async () => ({ default: () => "the count page" }) }];'
+          ? 'export const pages = globalThis.studioPages ?? [{ name: "count", title: "Count", view: "data", href: "/plugins/count", instance: "" }];'
           : id === '\0virtual:served'
             ? 'export const served = globalThis.studioServed ?? [];'
             : undefined,

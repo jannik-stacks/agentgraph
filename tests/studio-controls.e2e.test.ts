@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ServerResponse } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BenchRow } from '../examples/plugins/bench/data.ts';
+import type { BenchRow } from '../studio/src/bench/data.ts';
 import { tmp } from './kit.ts';
 import { createStudioServer } from './studio.ts';
 

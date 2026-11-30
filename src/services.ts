@@ -196,7 +196,7 @@ export const pickTracker = async (name: string, config: string) => {
 
 export const makeTrackerSetup = async (
   s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'config' | 'tracker' | 'trackerDir'>
-): Promise<TrackerSetup & Partial<Pick<ServedInstance, 'watches' | 'dir'>>> => {
+): Promise<TrackerSetup & Partial<Pick<ServedInstance, 'watches' | 'dir' | 'tracker'>>> => {
   const picked = await pickTracker(s.tracker, s.config);
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = picked.dir ?? s.trackerDir;
@@ -209,6 +209,7 @@ export const makeTrackerSetup = async (
   return {
     ...setup,
     watches: Object.fromEntries(picked.watches.map(([plugin, watch]) => [plugin, more => watch({ ...host, ...more })])),
+    tracker: picked.plugin,
     ...(dir && { dir }),
   };
 };

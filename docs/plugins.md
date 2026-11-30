@@ -1,6 +1,6 @@
 # Plugins
 
-Plugins supply tools, hooks, a comment syntax, triggers, trackers, runners, auth and studio pages. Each one is a value in the `plugins` list of `agentgraph.config.ts`. Effect Schema validates tool inputs; `tool` delegates to the AI SDK.
+Plugins supply tools, hooks, a comment syntax, triggers, trackers, runners, auth and data pages. Each one is a value in the `plugins` list of `agentgraph.config.ts`. Effect Schema validates tool inputs; `tool` delegates to the AI SDK.
 <!-- code: src/plugin.ts#makePlugin src/plugin.ts#readPlugins src/plugin.ts#tool src/harnesses.ts#readConfigFile -->
 
 ```ts
@@ -79,7 +79,7 @@ Hooks run one at a time, in the order of the `plugins` list. Each hook has 30 se
 
 `on.session` gets the run (`id`, `workflow`, `step`, `status`, `tries`, `rounds`, `waiting`), the `issue` with its `labels` and `events` when the tracker answered, the run's `spend`, `limits.minutes` as `minutes`, and `stop: 'timeout'` after a timeout. It may return `{ meta, minutes, costNote, call }`. `minutes` is the timeout for the run's next sessions and commands; the lowest value wins. `costNote` follows the cost in the status header. `call: { verb: 'wait', input: { why } }` makes the run wait with `waiting: { on: <plugin>, why }`; the last plugin that calls wins. When trusted events reach a run that waits on a plugin, the session hooks run again; when none calls `wait`, the run goes on. A throw or a timeout makes the run wait on that plugin. People cannot call `wait`. `call.verb` may also be `stop` or `cancel`.
 
-A session hook may return `watch: { measures, pass }` instead of a call. `measures` fold trace lines into a stored total (`sum`, `count`, `max`, `min` or `last` of the first path in `of` that has a value, on lines that match `where`). `pass` is a result type the total must meet. While a session runs, the engine folds each new line in its own process and calls the session hooks again only when the total starts or stops meeting `pass`. A call returned then ends the session. The `limits` plugin watches `usd` with `maximum` set to its limit, and uses the same `pass` between attempts. <!-- code: src/result.ts#Watch src/result.ts#makeNextValue src/run/totals.ts#readTotal src/run/live.ts#startSessionWatch -->
+A session hook may return `watch: { measures, pass }` instead of a call. `measures` fold trace lines into a stored total (`sum`, `count`, `max`, `min` or `last` of the first path in `of` that has a value, on lines that match `where`). `pass` is a result type the total must meet. While a session runs, the engine folds each new line in its own process and calls the session hooks again only when the total starts or stops meeting `pass`. A call returned then ends the session. To start a workflow instead, a served plugin delivers a trigger event from that hook through its own watch, the path every trigger takes; the session goes on. The `limits` plugin watches `usd` with `maximum` set to its limit, and uses the same `pass` between attempts. <!-- code: src/result.ts#Watch src/result.ts#makeNextValue src/run/totals.ts#readTotal src/run/live.ts#startSessionWatch -->
 
 <!-- code: src/plugin.ts#SessionHook src/run/events.ts#runSessionHooks src/run/events.ts#readHookMoves src/verbs.ts#verbTable -->
 
@@ -124,7 +124,7 @@ The trace keeps one [`hook`](runs.md#the-trace) line per hook and event, so a pa
 
 ## Triggers
 
-`triggers` registers `on` keys. Each key holds a `settingsSchema` that decodes `on.<key>`, an optional `columns(settings)` that names the board projects the tracker read needs, an optional `match(event, settings)` that returns `{ verb, workflow?, input }` or nothing, and an optional `move(event, settings)` that returns the move for a trusted event of the kind named like the key on a live run (`answer`, `back`, `pass`, `stop` or `none`). Without a move from a hook or a key, the engine keeps the usual outcome. The engine stamps the call's source: the origin is the plugin, actor and trust come from the event, and only trusted events start runs. A key that no loaded plugin registers fails the graph load. The shipped `defaults` and `comments` plugins register the keys in [Workflows](reference.md#workflows).
+`triggers` registers `on` keys. Each key holds a `settingsSchema` that decodes `on.<key>`, an optional `columns(settings)` that names the board projects the tracker read needs, an optional `match(event, settings)` that returns `{ verb, workflow?, input }` or nothing, and an optional `move(event, settings)` that returns the move for a trusted event of the kind named like the key on a live run (`answer`, `back`, `pass`, `stop` or `none`). Without a move from a hook or a key, the engine keeps the usual outcome. The engine stamps the call's source: the origin is the plugin, actor and trust come from the event, and only trusted events start runs. Two plugins may claim one key only with the same trigger object, as the trackers share the review keys. A key that no listed plugin claims fails the graph load, and the error names the shipped plugin to list. The shipped `defaults` and `comments` plugins register the keys in [Workflows](reference.md#workflows).
 
 ```ts
 triggers: {
@@ -165,9 +165,9 @@ Wrap `folder()` or `github()` from `@jannik-stacks/agi/trackers`; see the [examp
 
 ### Watch
 
-`watch(context)` runs once per loop process for every listed plugin that has one, except trackers other than the instance's own, and returns a stop function. A served plugin's watch runs in its service; `readInstances` and `deliver` cross as asks, its `readEvents` refuses, and the engine never runs its timers. Its settings and `files` come from the first instance. `await context.readInstances()` lists the instances it serves, each with `name`, `every`, the tracker `dir`, `on` (each workflow's `on` keys), `files` (a folder under the instance data for cursors; plain relative paths only, no symlinks, at most 1 MiB per file) and `readEvents(since)`. `context.deliver({ instance, events, sweep })` appends events to the instance inbox and answers `{ added, dropped }`. It drops events with a CLI or run source, a call, a missing field, a bad date or a date more than 5 minutes ahead, and adds an event already delivered only once. `sweep: true` wakes a sleeping loop.
+`watch(context)` runs once per loop process for every listed plugin that has one, except trackers other than the instance's own, and returns a stop function. A served plugin's watch runs in its service; `readInstances` and `deliver` cross as asks, its `readEvents` refuses, and the engine never runs its timers. Its settings and `files` come from the first instance. `await context.readInstances()` lists the instances it serves, each with `name`, `every`, the tracker `dir`, `on` (each workflow's `on` keys), `files` (a folder under the instance data for cursors; plain relative paths only, no symlinks, at most 1 MiB per file) and `readEvents(since)`. `context.deliver({ instance, events, sweep })` appends events to the instance inbox and answers `{ added, dropped }`. The engine stamps each event's `plugin` with the delivering plugin. Only the instance's tracker delivers tracker events, and any plugin delivers only trigger events for `on` keys it claims; any other delivery is refused whole with `{ why }` naming the plugin. It drops events with a CLI or run source, a call, a missing field, a bad date or a date more than 5 minutes ahead, and adds an event already delivered only once. `sweep: true` wakes a sleeping loop.
 
-A trigger event starts a workflow: `kind: 'trigger'` with `trigger: { workflow, key }`. The engine stamps the delivering plugin into `trigger.plugin` and marks it trusted, and starts the run only when that workflow has the key and the plugin claims it under `on`. The item is the event's `issue`; a done run of the same workflow does not block the next start. The shipped `schedule` plugin claims `on.schedule: { every: '30m' | cron: '0 3 * * *', issue }` and delivers one event per slot after its watch starts; missed slots while the loop is down are skipped. <!-- code: src/verbs.ts#findTriggerCalls src/plugins/schedule.ts -->
+A trigger event starts a workflow: `kind: 'trigger'` with `trigger: { workflow, key }`. The engine marks it trusted and starts the run only when that workflow has the key and the plugin claims it under `on`. The item is the event's `issue`; a done run of the same workflow does not block the next start. The shipped `schedule` plugin claims `on.schedule: { every: '30m' | cron: '0 3 * * *', issue }` and delivers one event per slot after its watch starts; missed slots while the loop is down are skipped. <!-- code: src/verbs.ts#findTriggerCalls src/plugins/schedule.ts -->
 
 `pollEvery(context, read)` from `@jannik-stacks/agi/trackers` returns `{ poke, stop }`. It reads each instance every `every` minutes, and once more a minute after `poke(instance)`, from its stored cursor minus 5 minutes, and delivers the events sorted in chunks of 500. The cursor never passes the time the read started. The shipped `github` plugin polls this way; `folder` watches its folder and asks for a sweep on an edit.
 <!-- code: src/plugin.ts#WatchMember src/plugin.ts#WatchContext src/run/watch.ts#makeWatchHost src/run/inbox.ts#appendInboxEvents src/plugins/poll.ts#pollEvery src/read.ts#findPathUnder -->
@@ -193,27 +193,30 @@ Auth selection uses the first value: `npm run dev -- --auth <name>`, instance en
 
 ## Studio pages
 
-`studio` declares a title, local TSX page URL, data schema and `read(settings, hosts)` effect. Optional `watch(settings, hosts)` returns folders to watch. `InstanceHosts` maps instance names to hosts that read runs, checks and tracker data, or `{ why }` for failures. Default-export a React component and set `page: new URL('./Page.tsx', import.meta.url)`. Call `usePluginData` from `@jannik-stacks/agi/studio` with the plugin name and shared browser-safe schema.
-<!-- code: src/plugin.ts#makePlugin src/plugin.ts#readPlugins src/types.ts#InstanceHosts src/types.ts#InstanceHost src/engine.ts#makeInstanceHost studio/src/plugins.ts#usePluginData -->
+A served plugin declares a page with `page: { title, schema, read }`. The manifest carries the title and the JSON Schema of the data. The studio calls `read` in the plugin service, checks the reply against `PageData` and renders it with views the studio owns. The studio never imports plugin code. `read` gets the plugin context plus `readRuns()`, `readRun(id)` for checks and trace, and `readEvents(since)` for tracker events. Each one is an ask the studio answers from that instance's host.
+<!-- code: src/page.ts#PageData src/plugin.ts#makePlugin src/plugin.ts#readPlugins src/plugin-service.ts#readPage studio/plugins.ts#makePageHost studio/src/DataPage.tsx#DataPage -->
 
-Each served instance gets the pages of the listed plugins, with its own settings and only its own host. Pages live at `/<instance>/plugins/<name>`.
-<!-- code: studio/plugins.ts#readStudioPages studio/plugins.ts#readHosts studio/src/App.tsx#official studio/src/App.tsx#custom -->
+| View | Shows |
+|---|---|
+| `text` | A line of text; `tone` is `muted` or `warn` |
+| `days` | Day rows per series as a `counter`, `bar`, `line` or `table` chart, with series totals, optional USD values, series tones and a skipped count with a reason |
+| `action` | A button that runs the `say` or `label` action with `input` |
 
-Review pages as trusted code: they share the studio's origin and API authority. Browser users may read, post comments and set labels through typed RPC. Other actions require the CLI. Stores opened through `?data=` are read-only.
+A page that needs more stays a studio page in `studio/src`. Each served instance gets the pages of its listed plugins, with its own settings and only its own host. Pages live at `/<instance>/plugins/<name>`.
+<!-- code: studio/plugins.ts#readStudioPages studio/plugins.ts#readDataPages studio/src/App.tsx#official studio/src/App.tsx#custom -->
+
+Browser users may read, post comments and set labels through typed RPC; an `action` view uses the same RPC and the same checks. Other actions require the CLI. Stores opened through `?data=` are read-only.
 <!-- code: src/actions.ts#Actions src/engine.ts#makeActionWebHandler src/engine.ts#runLocalActions studio/fixtures.ts#makeStudioDevApiPlugin studio/src/state.ts#runAction -->
 
-`/api/plugins/<name>/data` serves snapshots capped at 16 MiB. Watched changes refresh the page. A failed refresh keeps the previous snapshot and shows an error. Readers and settings stay server-side. See [reload rules](#plugins).
+`/api/plugins/<name>/data` serves snapshots capped at 16 MiB. Changes in the instance's data folder refresh the page. `page: { watch: ['notes'] }` names more folders that refresh it. Each one is a plain relative path inside the plugin's own files folder, the folder `files.read` reads; any other path fails the studio start. A failed refresh keeps the previous snapshot and shows an error. Readers and settings stay server-side. See [reload rules](#plugins).
 <!-- code: studio/plugins.ts#makeStudioPagesPlugin studio/plugins.ts#readStudioPages studio/plugins.ts#readWatchRoots -->
 
-See [dashboard widgets](../examples/dashboard/README.md). [Results](checks.md#the-results-tab) uses the same descriptor and data hook at `/results`, even when the graph fails to load.
-<!-- code: examples/plugins/dashboard/dashboard.ts#dashboard examples/plugins/dashboard/data.ts#DashboardSettings examples/plugins/dashboard/data.ts#sources examples/plugins/dashboard/read.ts#readDashboard -->
-
-[Bench](../examples/plugins/bench/README.md) is an example plugin in the examples config.
-<!-- code: studio/plugins.ts#makeResultsPlugin studio/src/results/data.ts#ResultsData studio/src/results/ResultsPage.tsx#ResultsPage examples/plugins/bench/bench.ts#bench -->
+See [dashboard widgets](../examples/dashboard/README.md). [Results](checks.md#the-results-tab) at `/results` and [Bench](bench.md#cost-against-quality) at `/plugins/bench` are studio pages; Results shows even when the graph fails to load.
+<!-- code: examples/plugins/dashboard/dashboard.ts examples/plugins/dashboard/data.ts#DashboardSettings examples/plugins/dashboard/data.ts#sources examples/plugins/dashboard/read.ts#readDashboard studio/plugins.ts#readResultsPage studio/plugins.ts#readBenchPages studio/src/results/data.ts#ResultsData studio/src/bench/BenchPage.tsx#BenchPage -->
 
 ## Plugin service
 
-Tools and hooks run in a plugin service, a separate process. The engine never imports them. `agentgraph.config.ts` lists the service with `makeRemotePlugin({ manifest, spawn, args })` or `makeRemotePlugin({ manifest, url, secret })`. The manifest is data: name, env names, settings and claim schemas as JSON Schema, tool schemas, hook kinds and whether it watches. `node src/plugin-service.ts <module> --manifest` prints it. A module's default export is the plugin or a factory; `args` go to the factory. Trackers, runners, auth, syntax, pages and triggers load in the engine. A module that mixes both kinds fails.
+Tools, hooks and pages run in a plugin service, a separate process. The engine never imports them. `agentgraph.config.ts` lists the service with `makeRemotePlugin({ manifest, spawn, args })` or `makeRemotePlugin({ manifest, url, secret })`. The manifest is data: name, env names, settings and claim schemas as JSON Schema, tool schemas, hook kinds, whether it watches and its page. `node src/plugin-service.ts <module> --manifest` prints it. A module's default export is the plugin or a factory; `args` go to the factory. Trackers, runners, auth, syntax and triggers load in the engine. A module that mixes both kinds fails.
 
 The engine starts the service with only the plugin's declared env, and its folder as the working directory. The service reads its own setup from env:
 
@@ -224,7 +227,7 @@ The engine starts the service with only the plugin's declared env, and its folde
 | `AGENTGRAPH_PLUGIN_SECRET` | Bearer token every request must carry |
 | `AGENTGRAPH_PLUGIN_PORT` | Listen on this port on all interfaces; unset, it listens on a free local port and exits when stdin closes |
 
-A call streams JSON lines back. Tracker search, file reads and writes go back to the engine as asks. The engine allows writes only to the issues named in that call. `examples/deploy/plugin/compose.yaml` runs a service in its own container.
+A call streams JSON lines back. Tracker search, file reads, writes and page reads go back to the engine or studio as asks. The engine allows writes only to the issues named in that call. `examples/deploy/plugin/compose.yaml` runs a service in its own container.
 <!-- code: src/remote-plugin.ts#PluginManifest src/plugin.ts#makeRemotePlugin src/remote-plugin.ts#makeService src/plugin-service.ts -->
 
 ## Engine access

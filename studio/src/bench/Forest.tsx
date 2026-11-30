@@ -1,7 +1,8 @@
 import { scaleLinear } from 'd3-scale';
 import { Fragment, type ReactNode, useState } from 'react';
 import { Effect } from 'effect';
-import { atLink, Button, cx, Link, Muted, Tooltip } from '@jannik-stacks/agi/studio';
+import { Button, cx, Link, Muted, Tooltip } from '../ui.tsx';
+import { atLink } from '../runs/trace.ts';
 import { runActions } from '../../../src/actions.ts';
 import { getMean } from '../../../src/stats.ts';
 import type { BenchRow } from './data.ts';

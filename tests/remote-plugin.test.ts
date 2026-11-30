@@ -110,7 +110,9 @@ describe('a plugin behind a plugin service', () => {
 
   it('refuses tools and hooks listed in the engine process', async () => {
     const { default: plugin } = await import('./fixtures/remote/peek.ts');
-    await expect(readPlugins([plugin])).rejects.toThrow('plugin peek: tools and hooks run in a plugin service');
+    await expect(readPlugins([plugin])).rejects.toThrow(
+      'plugin peek: tools, hooks and pages run in a plugin service; list it with makeRemotePlugin'
+    );
   });
 
   it.each(['limits', 'eyes', 'board', 'schedule'])('ships the manifest the %s module describes', name => {

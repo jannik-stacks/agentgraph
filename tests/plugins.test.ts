@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { access, mkdtemp, mkdir, writeFile, realpath } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,12 +9,11 @@ import { ConfigProvider, Effect, Layer, Redacted, Schema } from 'effect';
 import { asSchema } from 'ai';
 import config from '../agentgraph.config.ts';
 import { loadGraph } from '../src/folder.ts';
-import { makeInstanceHost } from '../src/engine.ts';
 import { makePlugin, readPluginEnv, readPlugins, type RunnerHost, tool } from '../src/plugin.ts';
 import { Runner } from '../src/sandbox.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
-import { makeSettingsDocument, serveManifest } from './kit.ts';
+import { makeRemotePluginSource, makeRun, makeSettingsDocument, serveManifest } from './kit.ts';
 
 const pluginModule = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
 
@@ -117,74 +116,52 @@ console.log(JSON.stringify({
   );
 
 describe('listed plugins', () => {
-  it('loads a page-only plugin with decoded settings without reading its data', async () => {
-    const dir = await makeDir({ 'pages/count.tsx': 'throw new Error("Node must never import a page");' });
-    const count = makePlugin({
-      name: 'count',
-      settingsSchema: Schema.Struct({ limit: Schema.NumberFromString }),
-      studio: {
-        title: 'Count',
-        page: pathToFileURL(join(dir, 'pages/count.tsx')),
-        dataSchema: Schema.NumberFromString,
-        read: settings => {
-          expectTypeOf(settings.limit).toEqualTypeOf<number>();
-          return Effect.succeed(settings.limit);
-        },
-        watch: settings => [String(settings.limit)],
-      },
-    });
-    expect(await Effect.runPromise(count.studio!.read({ limit: 2 }, { live: makeInstanceHost({ data: dir }) }))).toBe(
-      2
+  it('reads a served page through the store asks and refuses a page in the engine', async () => {
+    const count = makeRemotePluginSource(
+      'count',
+      `import { Schema } from 'effect';
+import { makePlugin, PageData } from '@jannik-stacks/agi/plugins';
+export default makePlugin({
+  name: 'count',
+  settingsSchema: Schema.Struct({ label: Schema.String }),
+  page: {
+    title: 'Count',
+    schema: PageData,
+    read: async ({ settings, readRuns, readRun, readEvents }) => {
+      const runs = await readRuns();
+      const { trace } = await readRun(runs[0].id);
+      const events = await readEvents('2026');
+      return {
+        views: [
+          { view: 'text', text: \`\${settings.label} \${runs.length} \${trace.length} \${events.length}\` },
+          { view: 'action', text: 'Say hi', action: 'say', input: { issue: 1, text: 'hi' } },
+        ],
+      };
+    },
+  },
+});
+`
     );
-    const registry = await readCheckedPlugins([count], { count: { limit: '7' } });
-    const page = registry.pages[0]!;
-    const data = await Effect.runPromise(page.read({}));
-    expect(registry.tools).toEqual({});
-    expect({ ...page, watch: page.watch({}) }).toMatchObject({ name: 'count', title: 'Count', watch: ['7'] });
-    expect(page.page.pathname).toBe(await realpath(join(dir, 'pages/count.tsx')));
-    expect(await Effect.runPromise(Schema.encodeEffect(page.dataSchema)(data))).toBe('7');
-  });
-
-  it('refuses a plugin listed twice and a page with an unknown key', async () => {
-    const dir = await makeDir({ 'Page.tsx': 'export default () => null;' });
-    const page = makePlugin({
-      name: 'results',
-      studio: {
-        title: 'Results',
-        page: pathToFileURL(join(dir, 'Page.tsx')),
-        dataSchema: Schema.String,
-        read: settings => {
-          expectTypeOf(settings).toEqualTypeOf<undefined>();
-          return Effect.succeed('ok');
-        },
+    const { pages } = await readCheckedPlugins([count], { count: { label: 'runs' } });
+    const data = await pages.count!.read({
+      data: await mkdtemp(join(tmpdir(), 'page-')),
+      env: {},
+      readRuns: async () => [makeRun({ id: 'r1' })],
+      readRun: async () => ({ checks: [], trace: [] }),
+      readEvents: async since => (since === '2026' ? [] : Promise.reject(new Error(since))),
+    });
+    expect({ title: pages.count!.title, data }).toEqual({
+      title: 'Count',
+      data: {
+        views: [
+          { view: 'text', text: 'runs 1 0 0' },
+          { view: 'action', text: 'Say hi', action: 'say', input: { issue: 1, text: 'hi' } },
+        ],
       },
     });
-    const loaded = await readPlugins([page]);
-    expect(await Effect.runPromise(loaded.pages[0]!.read({}))).toBe('ok');
-    await expect(readPlugins([page, page])).rejects.toThrow('plugin results is listed twice');
-    await expect(readPlugins([{ ...page, studio: { ...page.studio, extra: true } }])).rejects.toThrow('extra');
-  });
-
-  it.each([
-    [
-      'remote',
-      {
-        studio: {
-          title: 'Page',
-          page: new URL('https://example.com/Page.tsx'),
-          dataSchema: Schema.String,
-          read: () => Effect.succeed('ok'),
-        },
-      },
-      'filter',
-    ],
-    [
-      'missing reader',
-      { studio: { title: 'Page', page: pathToFileURL('/Page.tsx'), dataSchema: Schema.String } },
-      'read',
-    ],
-  ])('rejects an invalid page: %s', async (_name, parts, error) => {
-    await expect(readPlugins([{ name: 'page', ...parts }])).rejects.toThrow(error);
+    await expect(
+      readPlugins([{ name: 'page', page: { title: 'Page', schema: Schema.String, read: async () => '' } }])
+    ).rejects.toThrow('plugin page: tools, hooks and pages run in a plugin service; list it with makeRemotePlugin');
   });
 
   it('loads engine packages for a plugin outside the clone without node_modules and shares Effect schemas', async () => {

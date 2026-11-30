@@ -1,5 +1,7 @@
 import config from '../../agentgraph.config.ts';
-import { bench } from './bench/bench.ts';
-import { dashboard } from './dashboard/dashboard.ts';
+import { makeRemotePlugin } from '../../src/plugin.ts';
+import manifest from './dashboard/dashboard.json' with { type: 'json' };
 
-export default { ...config, plugins: [...config.plugins, dashboard(), bench()] };
+const dashboard = makeRemotePlugin({ manifest, spawn: new URL('./dashboard/dashboard.ts', import.meta.url) });
+
+export default { ...config, plugins: [...config.plugins, dashboard], bench: { sets: [] } };

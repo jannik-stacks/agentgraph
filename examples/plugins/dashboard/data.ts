@@ -1,4 +1,4 @@
-import { Effect, Schema, Struct } from 'effect';
+import { Effect, Schema } from 'effect';
 
 export const sources = {
   runs: { series: ['running', 'waiting', 'done', 'stopped'], note: 'Current state by start day' },
@@ -13,6 +13,17 @@ export const sources = {
   waiting: { series: ['minutes'], note: 'Time runs waited for a person, by run start day' },
 } as const;
 
+export const tones = {
+  waiting: 'amber',
+  done: 'emerald',
+  stopped: 'zinc',
+  pass: 'emerald',
+  fail: 'rose',
+  output: 'violet',
+  closed: 'zinc',
+  merged: 'violet',
+} as const;
+
 const DashboardWidget = Schema.Struct({
   title: Schema.String.check(Schema.isNonEmpty()),
   type: Schema.Literals(['counter', 'line', 'bar', 'table']),
@@ -22,33 +33,19 @@ const DashboardWidget = Schema.Struct({
   step: Schema.optionalKey(Schema.String),
 });
 
+export const ManifestSettings = Schema.Struct({
+  widgets: Schema.optionalKey(Schema.Array(DashboardWidget).check(Schema.isMaxLength(24))),
+});
+
 export const DashboardSettings = Schema.Struct({
   widgets: Schema.Array(
     DashboardWidget.check(
-      Schema.makeFilter(widget => widget.source !== 'issues' || (!widget.workflow && !widget.step), {
-        message: 'issues widgets take no workflow or step',
+      Schema.makeFilter(widget => {
+        const set = (['workflow', 'step'] as const).filter(field => widget.source === 'issues' && field in widget);
+        return !set.length || `widget "${widget.title}" sets ${set.join(' and ')}, but issues widgets take no workflow or step`;
       })
     )
   )
     .check(Schema.isMaxLength(24))
     .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
-
-export const DashboardSnapshot = Schema.Struct({
-  at: Schema.String,
-  widgets: Schema.Array(
-    Schema.Struct({
-      ...Struct.pick(DashboardWidget.fields, ['title', 'type', 'source']),
-      rows: Schema.Array(Schema.Struct({ day: Schema.String, series: Schema.String, value: Schema.Finite })),
-      skipped: Schema.Int,
-      why: Schema.String,
-    })
-  ),
-});
-
-export const DashboardData = Schema.Array(
-  Schema.Union([
-    Schema.Struct({ instance: Schema.String, ...DashboardSnapshot.fields }),
-    Schema.Struct({ instance: Schema.String, why: Schema.String }),
-  ])
-);

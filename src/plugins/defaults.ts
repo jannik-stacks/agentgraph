@@ -13,7 +13,24 @@ export const IssueTrigger = Schema.NullOr(
   })
 );
 
-export const moveTrigger: Trigger<Move> = { settingsSchema: Move, move: (_, move) => move };
+const moveOn = (kind: string, usual: Move): Trigger<Move> => ({
+  settingsSchema: Move,
+  move: (m, move) => (m.kind === kind ? (move ?? usual) : undefined),
+});
+
+export const reviewTriggers = {
+  approved: {
+    settingsSchema: Move,
+    move: (m, move) =>
+      m.kind === 'approved'
+        ? (move ?? 'pass')
+        : m.label === 'approved' && m.kind === 'label' && !move
+          ? 'pass'
+          : undefined,
+  } satisfies Trigger<Move>,
+  changes_requested: moveOn('changes_requested', 'back'),
+  merged: moveOn('merged', 'pass'),
+};
 
 const Issues = IssueTrigger.check(
   Schema.makeFilter(t => t?.project === undefined || t.column !== undefined || 'project needs column')

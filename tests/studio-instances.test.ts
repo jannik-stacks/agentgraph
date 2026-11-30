@@ -94,8 +94,8 @@ it('serves each named instance under its own name, with no run crossing over', a
     expect(served).toContain('"name":"live","title":"live","problems":[],"local":true');
     expect(served).toContain('"name":"bench"');
     const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
-    expect(manifest).toContain('instance:"live",load:()=>import("/@id/__x00__virtual:agentgraph-page/live/results")');
-    expect(manifest).toContain('instance:"bench"');
+    expect(manifest).toContain('"view":"results","href":"/results","instance":"live"');
+    expect(manifest).toContain('"instance":"bench"');
     const fixtures = await (await fetch(`${base}/@id/__x00__virtual:fixtures`)).text();
     expect(fixtures).toContain('"id":"live/issue"');
     expect(fixtures).toContain('"id":"bench/issue"');

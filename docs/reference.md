@@ -96,7 +96,7 @@ See [Project boards](workflows.md#project-boards).
 
 `feedback` starts [retros](workflows.md#retros). Optional `restarts: true` includes runs stopped by restart; it defaults to `false`. <!-- code: src/run/sync.ts#feedback src/run/events.ts#findSettledRuns src/workflow.ts#WorkflowFrontmatter -->
 
-`comment`, `approved`, `changes_requested` and `merged` start nothing. Each names what that trusted event does to a live run: `answer`, `back`, `pass`, `stop` or `none`. The `comments` plugin owns `comment` and the `github` plugin owns the other three. Absent keys keep the [usual outcome](workflows.md#what-a-live-run-hears). <!-- code: src/plugins/defaults.ts#moveTrigger src/event.ts#Move src/verbs.ts#pickEventMove -->
+`comment`, `approved`, `changes_requested` and `merged` start nothing. Each names what that trusted event does to a live run: `answer`, `back`, `pass`, `stop` or `none`. The `comments` plugin claims `comment`; the trackers that produce the other three, `github` and `folder`, both claim them with one shared trigger. Absent keys keep the [usual outcome](workflows.md#what-a-live-run-hears). <!-- code: src/plugins/defaults.ts#reviewTriggers src/event.ts#Move src/verbs.ts#pickEventMove -->
 
 ## Steps
 

@@ -60,11 +60,10 @@ const findSyntax = (
   const workflows = Object.values(graph.workflows)
     .filter(w => w.on.issue_comment)
     .map(w => w.name);
-  for (const syntax of graph.registry.syntaxes) {
+  return graph.registry.syntaxes.flatMap(syntax => {
     const call = syntax.match(m, { workflows });
-    if (call) return { syntax, call };
-  }
-  return undefined;
+    return call ? [{ syntax, call }] : [];
+  })[0];
 };
 
 export const makeEventWithCall = (graph: Parameters<typeof findSyntax>[0], m: Event): Event => {
@@ -84,7 +83,8 @@ export const findTriggerCalls = (graph: Triggers, w: Pick<Workflow, 'on' | 'name
   Object.entries(w.on).flatMap(([key, settings]) => {
     const trigger = graph.registry.triggers[key];
     try {
-      const named = m.trigger && isDeepStrictEqual(m.trigger, { plugin: trigger?.plugin, workflow: w.name, key });
+      const named =
+        m.trigger && m.plugin === trigger?.plugin && isDeepStrictEqual(m.trigger, { workflow: w.name, key });
       const call = named ? { verb: 'start', input: {} } : m.trigger ? undefined : trigger?.match?.(m, settings);
       return trigger && call
         ? [
@@ -185,15 +185,9 @@ export function pickEventMove(graph: Triggers, w: Workflow, run: Run, m: Event, 
   const step = w.steps.find(s => s.name === run.step);
   const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
   const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
-  const claimed =
-    !m.bot && Object.hasOwn(w.on, m.kind) ? graph.registry.triggers[m.kind]?.move?.(m, w.on[m.kind]) : undefined;
-  const usual =
-    m.kind === 'merged' || m.kind === 'approved' || (m.kind === 'label' && m.label === 'approved')
-      ? 'pass'
-      : m.kind === 'changes_requested'
-        ? 'back'
-        : m.call && 'answer';
-  return usable(hooked) ?? usable(claimed) ?? usable(usual);
+  const triggers = Object.entries(graph.registry.triggers);
+  const listed = triggers.map(([key, t]) => (!m.bot && Object.hasOwn(w.on, key) ? t.move?.(m, w.on[key]) : undefined));
+  return [hooked, ...listed, ...triggers.map(([, t]) => t.move?.(m))].map(usable).find(Boolean);
 }
 
 export function getEventOutcome(

@@ -1,16 +1,21 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Effect } from 'effect';
 import { readTotal } from '../src/run/totals.ts';
 import { makeNextValue, spendMeasures } from '../src/result.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { readRunSpend } from '../src/run/events.ts';
-import { fileStore } from '../src/store.ts';
+import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import type { SessionEvent } from '../src/types.ts';
 import { fakeDocker, makeTestHook, reply, start, withLimits } from './fixtures.ts';
 import { fresh, graph, readTrace, services, w, world } from './world.ts';
+import { readPlugins } from '../src/plugin.ts';
+import { readInbox } from '../src/run/inbox.ts';
+import { scanInbox } from '../src/run/scan.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
+import { issuePath, serveModule, writeIssueAt } from './kit.ts';
 
 const usage = (usd: number): SessionEvent => ({ type: 'usage', input: 1, output: 1, usd });
 const tool = (id: string): SessionEvent => ({ type: 'tool', id, name: 'bash', input: {}, ok: true, output: '' });
@@ -163,6 +168,50 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     const events = readTrace(where.data, 'run-7').flatMap(t => ('sessionEvent' in t ? [t.sessionEvent.type] : []));
     expect(events.filter(e => e === 'usage')).toHaveLength(3);
     expect(calls.slice(0, 3)).toEqual([0, 0, 0.6]);
+  });
+
+  it('starts a workflow when a served plugin answers the crossing with a trigger event', async () => {
+    const where = world();
+    const registry = await readPlugins([serveModule(new URL('./fixtures/remote/overrun.ts', import.meta.url))]);
+    const followup = { ...w, name: 'followup', on: { overrun: { issue: 8 } } };
+    writeIssueAt(
+      issuePath(where.tracker, 8),
+      '---\ntitle: Spend report\nstate: open\nauthor: morgan\nlabels: []\n---\n'
+    );
+    const hooked: Graph = {
+      ...graph,
+      workflows: { ...graph.workflows, followup },
+      registry: {
+        ...graph.registry,
+        triggers: { ...graph.registry.triggers, ...registry.triggers },
+        hooks: registry.hooks,
+      },
+    };
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'a',
+      repo: graph.repo,
+      every: 5,
+      data: where.data,
+      graph: hooked,
+      tracker: 'folder',
+      watches: { overrun: more => registry.watches.overrun!({ data: where.data, env: {}, ...more }) },
+      readEvents: async () => [],
+      lap: () => {},
+      sweep: () => {},
+    });
+    const { run } = services(where, [long, [start('f1'), reply({ kind: 'ask', question: 'Done?' })]]);
+    await run(runSteps(w, fresh(), hooked));
+    const pending = readInbox(where.data).pending.map(p => [p.event.plugin, p.event.trigger]);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    await run(scanInbox(hooked, where.data, undefined, new Map()));
+    vi.restoreAllMocks();
+    const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 8 })));
+    await watching.stop();
+    expect([pending, runs.map(r => r.workflow).toSorted()]).toEqual([
+      [['overrun', { workflow: 'followup', key: 'overrun' }]],
+      ['followup'],
+    ]);
   });
 
   it('keeps counting after a restart from the stored total', async () => {

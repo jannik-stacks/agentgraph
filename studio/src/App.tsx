@@ -1,6 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai';
-import { Component, lazy, type ReactNode, Suspense, useEffect } from 'react';
-import { connectedAtom, dataParam, instances, navigateAtom, pageAtom, shown, studioPages } from './state.ts';
+import { Component, type ComponentType, lazy, type ReactNode, Suspense, useEffect } from 'react';
+import { connectedAtom, dataParam, instances, navigateAtom, pageAtom, shown } from './state.ts';
 import { AgentgraphLogo } from './icons.tsx';
 import { NotFound } from './NotFound.tsx';
 import { pages as declared } from 'virtual:agentgraph-pages';
@@ -12,19 +12,25 @@ const pages = {
   docs: lazy(() => import('./docs/DocsPage.tsx').then(m => ({ default: m.DocsPage }))),
 };
 
+const views: Record<(typeof declared)[number]['view'], ComponentType<{ name: string; title: string }>> = {
+  results: lazy(() => import('./results/ResultsPage.tsx')),
+  bench: lazy(() => import('./bench/BenchPage.tsx')),
+  data: lazy(() => import('./DataPage.tsx').then(m => ({ default: m.DataPage }))),
+};
+
 const instance = shown?.name ?? '';
 
 const across = instances.length > 0 && !shown;
 
 const own = declared.filter(page => page.instance === instance);
 
-const custom = own.filter(page => !page.builtin);
+const custom = own.filter(page => page.view !== 'results');
 
 const official = across
   ? [{ href: '/runs', title: 'runs' }]
   : [
       ...(['graph', 'runs'] as const).map(r => ({ href: `/${r}`, title: r })),
-      ...own.filter(page => page.builtin),
+      ...own.filter(page => page.view === 'results'),
       { href: '/docs', title: 'docs' },
     ];
 
@@ -33,22 +39,19 @@ const NavTabs = ({
   links,
   here,
   className,
-  reload,
 }: {
   label: string;
   links: readonly { href: string; title: string }[];
   here: string;
   className: string;
-  reload?: boolean;
 }) => {
-  const Anchor = reload ? 'a' : Link;
   return (
     <nav
       aria-label={label}
       className={cx('inline-flex min-w-0 gap-0.5 overflow-x-auto rounded-lg p-0.5 text-[13px] leading-5', className)}
     >
       {links.map(({ href, title }) => (
-        <Anchor
+        <Link
           key={href}
           href={href}
           aria-current={href === here ? 'page' : undefined}
@@ -60,13 +63,18 @@ const NavTabs = ({
           )}
         >
           {title}
-        </Anchor>
+        </Link>
       ))}
     </nav>
   );
 };
 
-const plugins = new Map([...own, ...(instance ? [] : studioPages)].map(page => [page.href, lazy(page.load)]));
+const plugins = new Map(
+  own.map(({ href, view, name, title }) => {
+    const View = views[view];
+    return [href, () => <View name={name} title={title} />];
+  })
+);
 
 class Boundary extends Component<{ children: ReactNode }, { error?: Error | undefined }> {
   override state: { error?: Error | undefined } = {};
@@ -117,15 +125,6 @@ export const App = () => {
             links={custom}
             here={here}
             className="border border-dashed border-zinc-300 dark:border-zinc-700"
-          />
-        )}
-        {studioPages.length > 0 && (
-          <NavTabs
-            label="Studio pages"
-            links={studioPages}
-            here={instance ? '' : here}
-            reload={!!instance}
-            className="border border-zinc-200 dark:border-zinc-800"
           />
         )}
         {!connected && (

@@ -27,6 +27,7 @@ it('starts a run when the schedule plugin delivers a slot from its own clock', a
     every: 5,
     data: where.data,
     graph,
+    tracker: 'folder',
     watches: { schedule: more => registry.watches.schedule!({ ...host, ...more }) },
     readEvents: async () => [],
     lap: () => {},

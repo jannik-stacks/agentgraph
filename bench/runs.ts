@@ -9,12 +9,11 @@ import { readChecksSync, readRunSync, readTraceSync, writeFileAtomic } from '../
 import { getSha } from '../src/hash.ts';
 import { readDirOrEmpty, readRecordSync } from '../src/read.ts';
 import { Effect, Option, Schema } from 'effect';
-import { readStoredRuns } from '../src/engine.ts';
 import { readRealPath, writeImportedRun } from '../src/instance.ts';
-import { makeVersionLabels, parseLabels, writeRunLabels } from '../src/labels.ts';
+import { makeVersionLabels, parseLabels, readRunLabels, writeRunLabels } from '../src/labels.ts';
 import type * as MainModule from '../src/main.ts';
 import { PluginMetadata } from '../src/meta.ts';
-import { type CheckEntry, type InstanceHost, type InstanceHosts, type RunRecord } from '../src/types.ts';
+import { type CheckEntry, type InstanceHost, type RunRecord } from '../src/types.ts';
 
 export const BenchRun = Schema.Struct({
   case: Schema.String,
@@ -34,13 +33,24 @@ type BenchStoreSettings = {
   readonly checks?: InstanceHost['checks'];
 };
 
+export const readStoredRuns = ({ data, checks = {} }: { data: string; checks?: InstanceHost['checks'] }) => {
+  const versions = Object.fromEntries(Object.entries(checks).map(([check, c]) => [check, c.version]));
+  return readDirOrEmpty(data).flatMap(id => {
+    const run = readRunSync(data, id);
+    if (!run) return [];
+    return [
+      { data, run, labels: readRunLabels(data, id), latest: findLatestChecks(readChecksSync(data, id), versions) },
+    ];
+  });
+};
+
 export type Submission =
   | (Required<Pick<Parameters<typeof MainModule.start>[0], 'graph' | 'setup'>> & { issue: number })
   | { import: { checkout: string; tracker: string; change: string; from?: string; issue?: string } };
 
 export type EngineHost = {
   readonly configs: readonly BenchStoreSettings[];
-  readonly readRuns: (config: string) => ReturnType<InstanceHost['readRuns']>;
+  readonly readRuns: (config: string) => ReturnType<typeof readStoredRuns>;
   readonly submit: (
     config: string,
     origin: { job: string; version: string; input: BenchInput; labels?: Record<string, string> },
@@ -237,13 +247,19 @@ export const getBenchUsageCost = (u: { usd?: number; tokens?: Record<string, Tok
   return { usd: at(false), usdUncached: at(true), ...(unpriced.length > 0 && { unpriced }) };
 };
 
-export const makeSetHost = (sets: readonly string[], hosts: InstanceHosts = {}) => {
+export const makeSetHost = (
+  sets: readonly string[],
+  hosts: Readonly<Record<string, Pick<InstanceHost, 'data' | 'checks'>>> = {}
+) => {
   const dataDirs = new Set<string>();
   return makeEngineHost(
     [
-      ...Object.entries(hosts).flatMap(([name, host]) =>
-        'why' in host ? [] : [{ name, data: host.data, instance: name, ...(host.checks && { checks: host.checks }) }]
-      ),
+      ...Object.entries(hosts).map(([name, { data, checks }]) => ({
+        name,
+        data,
+        instance: name,
+        ...(checks && { checks }),
+      })),
       ...sets.map(set => ({ name: set, data: join(set, 'data') })),
     ].filter(({ data }) => !dataDirs.has(readRealPath(data)) && !!dataDirs.add(readRealPath(data)))
   );

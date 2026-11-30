@@ -39,6 +39,7 @@
     "@tailwindcss/vite",
     "@vitejs/plugin-react",
     "agentation",
-    "@observablehq/plot"
+    "@observablehq/plot",
+    "@types/d3-scale"
   ]
 }

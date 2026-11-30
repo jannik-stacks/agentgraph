@@ -10,9 +10,10 @@ import {
   readPluginEnv,
   type HookContext,
   type makePlugin,
+  type PageHost,
   type PluginContext,
   type ToolContext,
-  type WatchMember,
+  type WatchContext,
   type WatchInstance,
 } from './plugin.ts';
 import { makePriceUsd, readPricesPath } from './prices.ts';
@@ -43,11 +44,7 @@ const findLoss = (ast: SchemaAST.AST, path: string): string | undefined => {
       : ast._tag === 'Union' || ast._tag === 'Arrays'
         ? [...('types' in ast ? ast.types : [...ast.elements, ...ast.rest])].map(type => [type, path] as const)
         : [];
-  for (const [child, at] of children) {
-    const loss = findLoss(child, at);
-    if (loss) return loss;
-  }
-  return undefined;
+  return children.map(([child, at]) => findLoss(child, at)).find(Boolean);
 };
 
 const toDocument = (schema: Schema.Top, where: string) => {
@@ -71,7 +68,7 @@ const Body = Schema.Struct({
 
 const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
   const engine = [
-    ...(['studio', 'tracker', 'runner', 'auth', 'syntax'] as const).filter(member => plugin[member]),
+    ...(['tracker', 'runner', 'auth', 'syntax'] as const).filter(member => plugin[member]),
     ...Object.keys(plugin.triggers ?? {}).map(key => `trigger ${key}`),
   ];
   if (engine.length)
@@ -102,6 +99,9 @@ const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
     }),
     ...(plugin.data && {
       data: { ...plugin.data, schema: toDocument(plugin.data.schema, `plugin ${plugin.name} data`) },
+    }),
+    ...(plugin.page && {
+      page: { ...plugin.page, schema: toDocument(plugin.page.schema, `plugin ${plugin.name} page`) },
     }),
   };
 };
@@ -139,10 +139,12 @@ const base: PluginContext<unknown> = {
   files,
   log: message => console.error(`${manifest.name}: ${message}`),
 };
-type Context = ToolContext<unknown, unknown> & HookContext<unknown, unknown> & Parameters<WatchMember<unknown>>[0];
+type Context = ToolContext<unknown, unknown> & HookContext<unknown, unknown> & WatchContext<unknown> & PageHost;
 type Route = (input: unknown, context: Context, call: string) => unknown;
 const watchUntilClosed: Route = (_, context) =>
   definition.watch!(context).then(stop => once(context.signal, 'abort').then(stop));
+const readPage: Route = async (_, context) =>
+  Schema.encodeUnknownSync(definition.page!.schema)(await definition.page!.read(context));
 const routes = new Map<string, Route>([
   ...Object.entries((definition.tools ?? {}) as Record<string, Tool>).map(([name, t]): [string, Route] => [
     `/tools/${name}`,
@@ -157,6 +159,7 @@ const routes = new Map<string, Route>([
     return run ? [[`/hooks/${kind}`, run]] : [];
   }),
   ...(definition.watch ? [['/watch', watchUntilClosed] as const] : []),
+  ...(definition.page ? [['/page', readPage] as const] : []),
 ]);
 
 const server = createServer(async (request, response) => {
@@ -220,6 +223,9 @@ const server = createServer(async (request, response) => {
         readEvents: () => Promise.reject(new Error('readEvents is open to the tracker only')),
       })),
     deliver: delivery => ask({ op: 'deliver', ...delivery }),
+    readRuns: () => ask({ op: 'readRuns' }),
+    readRun: run => ask({ op: 'readRun', run }),
+    readEvents: since => ask({ op: 'readEvents', since }),
     readFile: ref =>
       ask({ op: 'readFile', ref }).then((file: { type: 'image/png' | 'image/jpeg'; bytes: string }) => ({
         type: file.type,

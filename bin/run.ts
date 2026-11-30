@@ -940,6 +940,7 @@ async function serveLocked(
           name: basename(i.dir),
           repo: current.repo,
           watches: setup.watches ?? {},
+          tracker: setup.tracker ?? '',
           get graph() {
             return loaded!;
           },

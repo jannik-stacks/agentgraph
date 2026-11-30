@@ -42,7 +42,7 @@ import {
   type Issue,
 } from '../event.ts';
 import { makePlugin } from '../plugin.ts';
-import { moveTrigger } from './defaults.ts';
+import { reviewTriggers } from './defaults.ts';
 import { pollEvery } from './poll.ts';
 import { parseJson } from '../read.ts';
 import { JsonValue } from '../meta.ts';
@@ -1313,7 +1313,7 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
   makePlugin({
     name: 'github',
     data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
-    triggers: { approved: moveTrigger, changes_requested: moveTrigger, merged: moveTrigger },
+    triggers: reviewTriggers,
     watch: async context => {
       const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
       const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };

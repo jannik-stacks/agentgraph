@@ -38,7 +38,7 @@ const schedule = () =>
             if (due === undefined) continue;
             last.set(key, due);
             const at = new Date(due).toISOString();
-            const trigger = { plugin: 'schedule', workflow, key: 'schedule' };
+            const trigger = { workflow, key: 'schedule' };
             const event = { id: `${key}@${at}`, issue: plan.issue, kind: 'trigger' as const, actor: 'schedule' };
             await deliver({ instance: i.name, events: [{ ...event, bot: true, trusted: true, at, trigger }] });
           }

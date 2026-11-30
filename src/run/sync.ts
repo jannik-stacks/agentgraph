@@ -26,6 +26,7 @@ import {
   formatRefusal,
   makeEventWithCall,
   mergeOutcomes,
+  pickEventMove,
   pickVerbTarget,
 } from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
@@ -407,7 +408,8 @@ const startTriggeredRuns = (s: SyncState) =>
             r.issue === m.issue &&
             r.workflow !== router &&
             !isRunDone(r) &&
-            graph.workflows[r.workflow]?.on.comment === 'answer'
+            Object.hasOwn(graph.workflows, r.workflow) &&
+            pickEventMove(graph, graph.workflows[r.workflow]!, r, m) === 'answer'
         );
       const w =
         m.kind === 'label' && relabelled

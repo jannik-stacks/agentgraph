@@ -23,6 +23,7 @@ import {
 } from './workflow.ts';
 import { Agent, Check, CommandLimits, type Run } from './types.ts';
 import { isVerb } from './verbs.ts';
+import shippedClaims from './shipped.json' with { type: 'json' };
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
@@ -203,7 +204,9 @@ export const compileTriggers = (
   for (const w of Object.values(workflows))
     for (const [key, value] of Object.entries(w.on)) {
       if (!Object.hasOwn(triggers, key)) {
-        problems.push({ path: w.path, message: `on.${key}: no loaded plugin registers the trigger ${key}` });
+        const shipped = Object.hasOwn(shippedClaims, key) ? (shippedClaims as Record<string, string[]>)[key]! : [];
+        const list = shipped.length ? `; list ${shipped.join(' or ')} in agentgraph.config.ts` : '';
+        problems.push({ path: w.path, message: `on.${key}: no listed plugin claims ${key}${list}` });
         continue;
       }
       const decoded = Schema.decodeUnknownResult(triggers[key]!.settingsSchema, { onExcessProperty: 'error' })(value);
@@ -377,10 +380,7 @@ export const loadGraph = (
           catch: error => ({ path: 'plugins', message: (error as Error).message }),
         }).pipe(
           Effect.match({
-            onFailure: problem => {
-              problems.push(problem);
-              return undefined;
-            },
+            onFailure: problem => void problems.push(problem),
             onSuccess: registry => registry,
           })
         )

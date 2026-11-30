@@ -1,12 +1,17 @@
-import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isAbsolute } from 'node:path';
 import type { Plugin } from 'vite';
-import { Effect, Schema } from 'effect';
+import { Effect, Schema, Stream } from 'effect';
 import { JsonValue } from '../src/meta.ts';
-import type { InstanceHosts } from '../src/types.ts';
+import { PageData } from '../src/page.ts';
+import type { InstanceHost } from '../src/types.ts';
 import type * as PluginModule from '../src/plugin.ts';
+import type { PageHost } from '../src/plugin.ts';
 import type * as ResultsModule from '../bin/results.ts';
+import type * as BenchModule from '../bench/runs.ts';
+import type * as HarnessesModule from '../src/harnesses.ts';
+import type * as ReadModule from '../src/read.ts';
 import { ResultsData } from './src/results/data.ts';
+import { BenchData } from './src/bench/data.ts';
 import {
   layouts,
   makeServedGraphs,
@@ -22,55 +27,114 @@ import {
 
 const manifest = 'virtual:agentgraph-pages';
 
-const entry = 'virtual:agentgraph-page/';
-
-const makeResultsPlugin = async (served: ServedGraph) => {
-  const { makePlugin } = await readModule<typeof PluginModule>('src/plugin.ts');
-  const { data } = served;
-  return makePlugin({
-    name: 'results',
-    studio: {
-      title: 'Results',
-      page: new URL('./src/results/ResultsPage.tsx', import.meta.url),
-      dataSchema: ResultsData,
-      watch: () => (data ? [data] : []),
-      read: () =>
-        Effect.gen(function* () {
-          const { readRunResults } = yield* Effect.promise(() => readModule<typeof ResultsModule>('bin/results.ts'));
-          try {
-            return Schema.decodeUnknownSync(ResultsData)({ kind: 'ready', sheet: readRunResults(data, served.graph) });
-          } catch {
-            return { kind: 'failed' as const, why: 'Could not read the results' };
-          }
-        }),
-    },
-  });
+type StudioPage = {
+  name: string;
+  title: string;
+  view: 'results' | 'bench' | 'data';
+  schema: Schema.Codec<unknown, unknown>;
+  watch: readonly string[];
+  read: () => Promise<unknown>;
 };
 
-const readHosts = (served: ServedGraph[]): InstanceHosts =>
-  Object.fromEntries(
-    served.flatMap(({ name, host, problems }) =>
-      host || problems.length ? [[name, host ?? { why: problems.map(p => p.message).join('; ') }]] : []
-    )
+const readResultsPage = (one: ServedGraph): StudioPage => ({
+  name: 'results',
+  title: 'Results',
+  view: 'results',
+  schema: ResultsData as Schema.Codec<unknown, unknown>,
+  watch: one.data ? [one.data] : [],
+  read: async () => {
+    const { readRunResults } = await readModule<typeof ResultsModule>('bin/results.ts');
+    try {
+      return Schema.decodeUnknownSync(ResultsData)({ kind: 'ready', sheet: readRunResults(one.data, one.graph) });
+    } catch {
+      return { kind: 'failed' as const, why: 'Could not read the results' };
+    }
+  },
+});
+
+const BenchConfig = Schema.Struct({
+  bench: Schema.optional(Schema.Struct({ sets: Schema.optional(Schema.Array(Schema.String)) })),
+});
+
+const readBenchPages = async (one: ServedGraph): Promise<StudioPage[]> => {
+  if (one.config === undefined || !one.graph) return [];
+  const { readConfigFile } = await readModule<typeof HarnessesModule>('src/harnesses.ts');
+  const { bench } = Schema.decodeUnknownSync(BenchConfig)(await Effect.runPromise(readConfigFile(one.config)));
+  if (!bench) return [];
+  const sets = bench.sets ?? [];
+  const relative = sets.find(set => !isAbsolute(set));
+  if (relative !== undefined) throw new Error(`bench set paths are absolute: ${relative}`);
+  const { makeSetHost, readBenchData } = await readModule<typeof BenchModule>('bench/runs.ts');
+  const host = () => makeSetHost(sets, one.host ? { [one.name]: one.host } : {});
+  return [
+    {
+      name: 'bench',
+      title: 'Bench',
+      view: 'bench',
+      schema: BenchData as Schema.Codec<unknown, unknown>,
+      watch: host().configs.map(c => c.data),
+      read: async () => readBenchData(host()),
+    },
+  ];
+};
+
+export const makePageHost = ({ store, tracker }: Pick<InstanceHost, 'store' | 'tracker'>): PageHost => ({
+  readRuns: () => Effect.runPromise(store.listRecords()),
+  readRun: run =>
+    Effect.runPromise(
+      Effect.all({
+        checks: store.readChecks(run),
+        trace: Effect.map(Stream.runCollect(store.read(run)), lines => [...lines]),
+      })
+    ),
+  readEvents: since =>
+    Effect.runPromise(Effect.map(Stream.runCollect(tracker.readEvents(since)), events => [...events])),
+});
+
+const unserved = { views: [{ view: 'text', text: 'No instance with run data is served.', tone: 'muted' }] };
+
+const readPageFolders = async (name: string, data: string, watch: readonly string[] = []) => {
+  const { makePluginFiles } = await readModule<typeof PluginModule>('src/plugin.ts');
+  const { findPathUnder } = await readModule<typeof ReadModule>('src/read.ts');
+  const { dir } = makePluginFiles(data, name);
+  const folders = watch.map(path =>
+    findPathUnder(dir, path).catch((e: Error) => {
+      throw new Error(`plugin ${name}: page watch ${e.message}`);
+    })
   );
+  return [data, ...(await Promise.all(folders))];
+};
+
+const readDataPages = async ({ graph, host }: ServedGraph): Promise<StudioPage[]> => {
+  if (!graph) return [];
+  const { readPluginHost } = await readModule<typeof PluginModule>('src/plugin.ts');
+  const pageHost = host && {
+    ...(await Effect.runPromise(readPluginHost(graph.registry.env))),
+    ...makePageHost(host),
+    data: host.data,
+  };
+  return Promise.all(
+    Object.entries(graph.registry.pages).map(async ([name, page]) => ({
+      name,
+      title: page.title,
+      view: 'data' as const,
+      schema: PageData as Schema.Codec<unknown, unknown>,
+      watch: host ? await readPageFolders(name, host.data, page.watch) : [],
+      read: async () => (pageHost ? page.read(pageHost) : unserved),
+    }))
+  );
+};
 
 const readStudioPages = async (served: ReturnType<typeof makeServedGraphs>) => {
-  const { readPlugins } = await readModule<typeof PluginModule>('src/plugin.ts');
   const scoped = await Promise.all(
-    (await served.read()).map(async one => {
-      const { pages } = await readPlugins([await makeResultsPlugin(one)]);
-      const hosts = readHosts([one]);
-      const bind = (builtin: boolean) => (page: (typeof pages)[number]) => ({
+    (await served.read()).map(async one =>
+      [readResultsPage(one), ...(await readBenchPages(one)), ...(await readDataPages(one))].map(page => ({
         ...page,
-        builtin,
-        read: () => page.read(hosts),
-        watch: page.watch(hosts),
         instance: one.name,
         key: one.name ? `${one.name}/${page.name}` : page.name,
-        href: builtin ? `/${page.name}` : `/plugins/${page.name}`,
-      });
-      return [...pages.map(bind(true)), ...(one.graph?.registry.pages ?? []).map(bind(false))];
-    })
+        href: page.view === 'results' ? `/${page.name}` : `/plugins/${page.name}`,
+      }))
+    )
   );
   const pages = scoped.flat();
   const twice = pages.find((page, i) => pages.findIndex(other => other.key === page.key) !== i);
@@ -109,51 +173,27 @@ export const makeStudioPagesPlugin = (
     name: 'agentgraph:pages',
     enforce: 'pre',
     async config() {
-      const loaded = await pages;
-      roots = readWatchRoots(loaded, await served.read());
+      roots = readWatchRoots(await pages, await served.read());
       unserved = makeUnservedFilter(roots);
-      return {
-        resolve: {
-          alias: { '@jannik-stacks/agi/studio': fileURLToPath(new URL('./src/plugins.ts', import.meta.url)) },
-          dedupe: ['react', 'react-dom', 'jotai', 'effect', 'd3-scale'],
-        },
-        server: {
-          fs: { allow: loaded.map(page => dirname(fileURLToPath(page.page))) },
-          watch: { ignored: [(path: string) => unserved(path)] },
-        },
-      };
+      return { server: { watch: { ignored: [(path: string) => unserved(path)] } } };
     },
-    resolveId(source) {
-      if (source === manifest || source.startsWith(entry)) return `\0${source}`;
-      return undefined;
-    },
+    resolveId: source => (source === manifest ? `\0${source}` : undefined),
     async load(id) {
-      if (id !== `\0${manifest}` && !id.startsWith(`\0${entry}`)) return;
-      const loaded = await pages;
-      if (id === `\0${manifest}`)
-        return `export const pages = [${loaded
-          .map(
-            page =>
-              `{name:${JSON.stringify(page.name)},title:${JSON.stringify(page.title)},href:${JSON.stringify(page.href)},builtin:${page.builtin},instance:${JSON.stringify(page.instance)},load:()=>import(${JSON.stringify(entry + page.key)})}`
-          )
-          .join(',')}];`;
-      const page = id.startsWith(`\0${entry}`) && loaded.find(page => page.key === id.slice(entry.length + 1));
-      if (page) return `export { default } from ${JSON.stringify(fileURLToPath(page.page))};`;
-      return undefined;
-    },
-    async transform(code, id) {
-      if (id !== fileURLToPath(new URL('./src/styles.css', import.meta.url))) return;
-      return (
-        code + (await pages).map(page => `\n@source ${JSON.stringify(dirname(fileURLToPath(page.page)))};`).join('')
-      );
+      if (id !== `\0${manifest}`) return;
+      const listed = (await pages).map(({ name, title, view, href, instance }) => ({
+        name,
+        title,
+        view,
+        href,
+        instance,
+      }));
+      return `export const pages = ${JSON.stringify(listed)};`;
     },
     async closeBundle() {
       await dispose?.();
     },
     async configureServer(server) {
       let loaded = await pages;
-      const initial = new Set(loaded.map(page => dirname(fileURLToPath(page.page))));
-      const allowed = server.config.server.fs.allow.filter(root => !initial.has(root));
       const watch = async () => {
         await dispose?.();
         dispose = startWatch(server, roots, topics => {
@@ -166,16 +206,11 @@ export const makeStudioPagesPlugin = (
               loaded = current;
               roots = readWatchRoots(loaded, await served.read());
               unserved = makeUnservedFilter(roots);
-              server.config.server.fs.allow = [
-                ...new Set([...allowed, ...loaded.map(page => dirname(fileURLToPath(page.page)))]),
-              ];
               await watch();
               for (const id of [...servedIds, manifest]) {
                 const module = server.moduleGraph.getModuleById(`\0${id}`);
                 if (module) server.moduleGraph.invalidateModule(module);
               }
-              for (const [id, module] of server.moduleGraph.idToModuleMap)
-                if (id.startsWith(`\0${entry}`)) server.moduleGraph.invalidateModule(module);
               server.ws.send({ type: 'full-reload' });
             })
             .catch((e: Error) => server.config.logger.error(e.message));
@@ -195,12 +230,9 @@ export const makeStudioPagesPlugin = (
           res.statusCode = 405;
           return res.end('{"error":"GET required"}');
         }
-        void Effect.runPromise(
-          Effect.gen(function* () {
-            const value = yield* page.read();
-            return yield* Schema.encodeUnknownEffect(page.dataSchema, { onExcessProperty: 'error' })(value);
-          })
-        )
+        void page
+          .read()
+          .then(value => Schema.encodeUnknownSync(page.schema, { onExcessProperty: 'error' })(value))
           .then(value => {
             if (!Schema.is(JsonValue)(value)) throw new Error('Plugin data must be JSON');
             const text = JSON.stringify(value);
