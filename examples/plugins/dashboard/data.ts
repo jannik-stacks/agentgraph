@@ -1,4 +1,4 @@
-import { Schema, Struct } from 'effect';
+import { Effect, Schema, Struct } from 'effect';
 
 export const sources = {
   runs: { series: ['running', 'waiting', 'done', 'stopped'], note: 'Current state by start day' },
@@ -29,7 +29,9 @@ export const DashboardSettings = Schema.Struct({
         message: 'issues widgets take no workflow or step',
       })
     )
-  ).check(Schema.isMaxLength(24)),
+  )
+    .check(Schema.isMaxLength(24))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 
 export const DashboardSnapshot = Schema.Struct({

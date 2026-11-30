@@ -2,8 +2,8 @@ import { scaleLinear } from 'd3-scale';
 import { Fragment, type ReactNode, useState } from 'react';
 import { Effect } from 'effect';
 import { atLink, Button, cx, Link, Muted, Tooltip } from '@jannik-stacks/agi/studio';
-import { runActions } from '../../../../../src/actions.ts';
-import { getMean } from '../../../../../src/stats.ts';
+import { runActions } from '../../../src/actions.ts';
+import { getMean } from '../../../src/stats.ts';
 import type { BenchRow } from './data.ts';
 import {
   formatBenchLabelCommand,
@@ -14,7 +14,7 @@ import {
   getRowKey,
   roughBelow,
   type summarise,
-} from '../../../../../bench/score.ts';
+} from '../../../bench/score.ts';
 
 type Point = ReturnType<typeof summarise>[number];
 

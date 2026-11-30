@@ -42,17 +42,18 @@ const makeMemoTracker = (as = 'memo') =>
     })
   );
 
-export default makePlugin({
-  name: 'memo',
-  tracker: (): TrackerSetup => ({
-    layer: () => makeMemoTracker(),
-    writeAs: as => makeMemoTracker(as),
-    origin: { origin: 'memo:' },
-    close: async (_, n) => {
-      const note = notes[n - 1];
-      if (note?.state !== 'open') return [];
-      note.state = 'closed';
-      return [n];
-    },
-  }),
-});
+export const memo = () =>
+  makePlugin({
+    name: 'memo',
+    tracker: (): TrackerSetup => ({
+      layer: () => makeMemoTracker(),
+      writeAs: as => makeMemoTracker(as),
+      origin: { origin: 'memo:' },
+      close: async (_, n) => {
+        const note = notes[n - 1];
+        if (note?.state !== 'open') return [];
+        note.state = 'closed';
+        return [n];
+      },
+    }),
+  });

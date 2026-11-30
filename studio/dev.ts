@@ -14,7 +14,6 @@ const { values } = parseArgs({
     tracker: { type: 'string' },
     repo: { type: 'string' },
     auth: { type: 'string' },
-    plugins: { type: 'string' },
   },
 });
 const quit = (e: Error) => {
@@ -54,8 +53,6 @@ if (names.length) {
   if (values.tracker) process.env.AGI_STUDIO_TRACKER = resolve(values.tracker);
 }
 if (values.auth) process.env.AGI_STUDIO_AUTH = values.auth;
-const plugins = values.plugins ?? process.env.AGENTGRAPH_STUDIO_PLUGINS;
-if (plugins) process.env.AGI_STUDIO_PLUGINS = resolve(plugins);
 
 for (const one of await makeServedGraphs().read()) {
   if ((named.length || repo) && one.problems.some(p => p.path === 'instance.yaml'))

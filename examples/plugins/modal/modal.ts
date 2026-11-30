@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { lookup } from 'node:dns/promises';
-import { Config, Effect, Layer, Option, Redacted, Schema, Stream } from 'effect';
+import { Config, Effect, Layer, Option, Redacted, Stream } from 'effect';
 import { makePlugin } from '@jannik-stacks/agi/plugins';
 import { makeBoxRunner, type Runner, type RunnerHost, SandboxError } from '@jannik-stacks/agi/runners';
 
@@ -35,7 +35,7 @@ export type ModalClient = {
   };
 };
 
-const ModalSettings = Schema.Struct({ image: Schema.String, app: Schema.optionalKey(Schema.String) });
+type ModalSettings = { image: string; app?: string };
 type Graph = Parameters<NonNullable<Runner['Service']['whyRefused']>>[0];
 type Gateway = { urls: string[]; direct: string[] };
 
@@ -69,7 +69,7 @@ const readAllowlist = (urls: string[]) =>
 
 export const makeModalRunner = (
   client: ModalClient,
-  settings: typeof ModalSettings.Type,
+  settings: ModalSettings,
   host: Pick<RunnerHost, 'data'>,
   gateway: Gateway
 ): Layer.Layer<Runner, SandboxError> =>
@@ -159,25 +159,25 @@ export const makeModalRunner = (
 
 const sdk = String('modal');
 
-export default makePlugin({
-  name: 'modal',
-  settingsSchema: ModalSettings,
-  runner: host =>
-    Layer.unwrap(
-      Effect.gen(function* () {
-        const { id, secret, proxy } = yield* Config.all({
-          id: Config.Redacted('MODAL_TOKEN_ID'),
-          secret: Config.Redacted('MODAL_TOKEN_SECRET'),
-          proxy: Config.option(Config.String('AGENTGRAPH_PROXY_URL')),
-        }).pipe(Effect.mapError(e => infra(`the modal runner needs ${e.message}`)));
-        const { ModalClient } = yield* call(
-          'sdk; run npm install modal in the graph folder',
-          () =>
-            import(sdk) as Promise<{ ModalClient: new (o: { tokenId: string; tokenSecret: string }) => ModalClient }>
-        );
-        const client = new ModalClient({ tokenId: Redacted.value(id), tokenSecret: Redacted.value(secret) });
-        const urls = Option.match(proxy, { onNone: () => [], onSome: url => url.match(/https?:\/\/[^,\s]+/g) ?? [] });
-        return makeModalRunner(client, host.settings, host, { urls, direct: host.direct ?? [] });
-      })
-    ),
-});
+export const modal = (settings: ModalSettings) =>
+  makePlugin({
+    name: 'modal',
+    runner: host =>
+      Layer.unwrap(
+        Effect.gen(function* () {
+          const { id, secret, proxy } = yield* Config.all({
+            id: Config.Redacted('MODAL_TOKEN_ID'),
+            secret: Config.Redacted('MODAL_TOKEN_SECRET'),
+            proxy: Config.option(Config.String('AGENTGRAPH_PROXY_URL')),
+          }).pipe(Effect.mapError(e => infra(`the modal runner needs ${e.message}`)));
+          const { ModalClient } = yield* call(
+            'sdk; run npm install modal next to agentgraph.config.ts',
+            () =>
+              import(sdk) as Promise<{ ModalClient: new (o: { tokenId: string; tokenSecret: string }) => ModalClient }>
+          );
+          const client = new ModalClient({ tokenId: Redacted.value(id), tokenSecret: Redacted.value(secret) });
+          const urls = Option.match(proxy, { onNone: () => [], onSome: url => url.match(/https?:\/\/[^,\s]+/g) ?? [] });
+          return makeModalRunner(client, settings, host, { urls, direct: host.direct ?? [] });
+        })
+      ),
+  });

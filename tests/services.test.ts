@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -6,7 +6,7 @@ import { makeEnvProvider } from '../src/harnesses.ts';
 import { makeProductionLayers, makeTrackerSetup, pickTracker, readHostSettings, settings } from '../src/services.ts';
 import { Tracker } from '../src/tracker.ts';
 import { writeIssueFile } from '../src/plugins/folder.ts';
-import { tmp, write } from './kit.ts';
+import { tmp } from './kit.ts';
 
 const read = (name: string) =>
   Effect.runPromise(
@@ -43,18 +43,27 @@ it.each(['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'AGENTGRAPH_CHATGPT_AUT
   }
 );
 
+const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
+const writeConfig = (plugins: string, head = '') => {
+  const file = join(tmp('config'), 'agentgraph.config.ts');
+  writeFileSync(
+    file,
+    `import config from ${JSON.stringify(join(import.meta.dirname, '..', 'agentgraph.config.ts'))};
+import { folder } from ${tracker};
+${head}
+export default { ...config, plugins: [...config.plugins, ${plugins}] };
+`
+  );
+  return file;
+};
+
 it('picks a tracker plugin by name, else a tracker folder at the path, and fails on neither', async () => {
-  const [mine, other, graph] = [tmp('mine'), tmp('other'), tmp('graph')];
+  const [mine, other] = [tmp('mine'), tmp('other')];
   await writeIssueFile(mine, { title: 'from mine', author: 'alice', labels: [] }, '');
   await writeIssueFile(other, { title: 'from the folder', author: 'alice', labels: [] }, '');
-  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
-  write(graph, {
-    'plugins/mine.ts': `import { folder } from ${tracker};
-export default { ...folder, name: 'mine' };
-`,
-  });
-  const titles = (vars: Record<string, string>) => {
-    const s = Effect.runSync(
+  const config = writeConfig("{ ...folder(), name: 'mine' }");
+  const titles = async (vars: Record<string, string>) => {
+    const s = await Effect.runPromise(
       settings.pipe(
         Effect.provideService(
           ConfigProvider.ConfigProvider,
@@ -62,7 +71,7 @@ export default { ...folder, name: 'mine' };
             env: {
               AGENTGRAPH_REPO: 'o/r',
               AGENTGRAPH_TRUST: 'alice',
-              AGENTGRAPH_DIR: graph,
+              AGENTGRAPH_CONFIG: config,
               AGENTGRAPH_RUNNER: 'box',
               AGENTGRAPH_SANDBOX_URL: 'http://unused',
               ...vars,
@@ -81,25 +90,19 @@ export default { ...folder, name: 'mine' };
   );
 });
 
-it('confines local plugins to their folder and permits an explicit tracker path', async () => {
-  const [folderDir, other, before, after] = [tmp('instance'), tmp('other'), tmp('graph-a'), tmp('graph-b')];
-  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
-  write(before, {
-    'plugins/mine.ts': `import { folder } from ${tracker};\nexport default { ...folder, name: 'mine' };\n`,
-  });
-  write(after, {
-    'plugins/mine.ts': `import { folder } from ${tracker};
-export default { name: 'mine', tracker: host => folder.tracker({ ...host, dir: host.dir + '/issues' }) };
-`,
-  });
-  const setup = (graph: string, name: string) =>
+it('confines tracker plugins to their folder and permits an explicit tracker path', async () => {
+  const [folderDir, other] = [tmp('instance'), tmp('other')];
+  const before = writeConfig("{ ...folder(), name: 'mine' }");
+  const after = writeConfig(
+    "{ name: 'mine', tracker: host => folder().tracker({ ...host, dir: host.dir + '/issues' }) }"
+  );
+  const setup = (config: string, name: string) =>
     makeTrackerSetup({
       repo: 'o/r',
       studio: '',
       data: tmp('data'),
       pluginEnv: {},
-      plugins: {},
-      graph,
+      config,
       tracker: name,
       trackerDir: folderDir,
     }).then(
@@ -114,51 +117,15 @@ export default { name: 'mine', tracker: host => folder.tracker({ ...host, dir: h
 });
 
 it('says why a tracker selection cannot work, reading only', async () => {
-  const graph = tmp('graph');
-  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
-  write(graph, {
-    'plugins/mine.ts': `import { folder } from ${tracker};
-export default { name: 'mine', tracker: host => folder.tracker({ ...host, dir: '/nowhere' }) };
-`,
-    'plugins/notes.ts': `export default { name: 'notes', on: { status: async () => {} } };
-`,
-  });
-  const problem = async (name: string, fromRepo = false) => {
-    const picked = await pickTracker(name, { dir: graph, fromRepo });
+  const config = writeConfig("{ name: 'mine', tracker: host => folder().tracker({ ...host, dir: '/nowhere' }) }");
+  const problem = async (name: string) => {
+    const picked = await pickTracker(name, config);
     return 'problem' in picked ? picked.problem : undefined;
   };
   expect(await problem('mine')).toBeUndefined();
+  expect(await problem('github')).toBeUndefined();
   expect(await problem('')).toMatch(/^name a tracker/);
-  expect(await problem('github', true)).toBeUndefined();
-  expect(await problem('notes')).toBe('plugin notes has no tracker');
-  expect(await problem('mine', true)).toMatch(/^tracker mine is a plugin of a graph read from the repo/);
   expect(await problem('__nope__')).toMatch(/^no tracker plugin __nope__ and no folder .*__nope__; trackers: /);
-});
-
-it('selects the tracker once: the flag, else AGENTGRAPH_TRACKER, else github when the App env is set', async () => {
-  const names = [
-    'AGENTGRAPH_TRACKER',
-    'AGENTGRAPH_APP_ID',
-    'AGENTGRAPH_APP_ENV',
-    'AGENTGRAPH_APP_KEY',
-    'AGENTGRAPH_APP_KEY_FILE',
-  ];
-  const saved = names.map(name => process.env[name]);
-  const pick = async (env: Record<string, string>, flag?: string) => {
-    for (const name of names) delete process.env[name];
-    Object.assign(process.env, env);
-    return (await readHostSettings(flag === undefined ? {} : { tracker: flag })).tracker;
-  };
-  try {
-    expect(await pick({})).toBeUndefined();
-    expect(await pick({ AGENTGRAPH_TRACKER: '' })).toBeUndefined();
-    expect(await pick({ AGENTGRAPH_TRACKER: 'mine' })).toBe('mine');
-    expect(await pick({ AGENTGRAPH_APP_ID: '1' })).toBe('github');
-    expect(await pick({ AGENTGRAPH_APP_ID: '1', AGENTGRAPH_TRACKER: '/tracker' })).toBe('/tracker');
-    expect(await pick({ AGENTGRAPH_TRACKER: 'mine' }, 'folder-flag')).toBe('folder-flag');
-  } finally {
-    names.forEach((name, i) => (saved[i] === undefined ? delete process.env[name] : (process.env[name] = saved[i])));
-  }
 });
 
 const readWith = (env: Record<string, string>) =>
@@ -180,6 +147,9 @@ it.each([
   ['an empty compress setting is 0, never', { AGENTGRAPH_COMPRESS_DAYS: '' }, { compress: 0 }],
   ['an empty tracker and no App env read as no tracker name', { AGENTGRAPH_TRACKER: '' }, { tracker: '' }],
   ['an unset tracker and no App env read as no tracker name', {}, { tracker: '' }],
+  ['a named tracker wins', { AGENTGRAPH_TRACKER: 'mine' }, { tracker: 'mine' }],
+  ['the App env selects github', { AGENTGRAPH_APP_ID: '1' }, { tracker: 'github' }],
+  ['a tracker path wins over the App env', { AGENTGRAPH_APP_ID: '1', AGENTGRAPH_TRACKER: '/t' }, { tracker: '/t' }],
 ])('%s', async (_name, env, expected) => {
   expect(Result.getOrThrow(await readWith(env))).toMatchObject(expected);
 });
@@ -203,42 +173,28 @@ it('reads host settings from the environment, keeping empty values and naming a 
   expect(await readHostSettings({ data: '/data' })).toMatchObject({ compress: 0 });
 });
 
-it('lets only a host graph shadow a shipped tracker and gives env only to host and shipped plugins', async () => {
-  const data = tmp('data');
-  const folderDir = tmp('instance');
+it('gives a tracker plugin only the env it declares and refuses a name listed twice', async () => {
   const seen = join(tmp('seen'), 'env');
-  const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
-  const plugin = (name: string, variable = 'AGENTGRAPH_APP_ID') => ({
-    [`plugins/${name}.ts`]: `import { writeFileSync } from 'node:fs';
-import { Redacted } from 'effect';
-import { folder } from ${tracker};
-export default { name: '${name}', env: ['${variable}'], tracker: host => {
+  const head = `import { writeFileSync } from 'node:fs';
+const spy = (name, variable) => ({ name, env: [variable], tracker: host => {
   writeFileSync(${JSON.stringify(seen)}, JSON.stringify(Object.keys(host.env)));
-  return folder.tracker(host);
-} };
-`,
-  });
-  const host = tmp('graph-host');
-  const committed = join(data, 'cache', 'graphs', 'tree');
-  const committedOwn = join(data, 'cache', 'graphs', 'own');
-  write(host, plugin('github'));
-  write(committed, plugin('github'));
-  write(committedOwn, plugin('mine', 'AGENTGRAPH_MINE_KEY'));
-  const setup = (graph: string, name: string) =>
+  return folder().tracker(host);
+} });`;
+  const setup = (config: string, name: string) =>
     makeTrackerSetup({
       repo: 'o/r',
       studio: '',
-      data,
+      data: tmp('data'),
       pluginEnv: { AGENTGRAPH_APP_ID: '42', AGENTGRAPH_MINE_KEY: 'k' },
-      plugins: {},
-      graph,
+      config,
       tracker: name,
-      trackerDir: folderDir,
+      trackerDir: tmp('instance'),
     }).then(
       () => JSON.parse(readFileSync(seen, 'utf8')),
       (e: Error) => e.message
     );
-  expect(await setup(host, 'github')).toEqual(['AGENTGRAPH_APP_ID']);
-  expect(await setup(committed, 'github')).toMatch('plugin github already defined in');
-  expect(await setup(committedOwn, 'mine')).toEqual([]);
+  expect(await setup(writeConfig("spy('mine', 'AGENTGRAPH_MINE_KEY')", head), 'mine')).toEqual(['AGENTGRAPH_MINE_KEY']);
+  expect(await setup(writeConfig("spy('github', 'AGENTGRAPH_APP_ID')", head), 'github')).toMatch(
+    'plugin github is listed twice'
+  );
 });

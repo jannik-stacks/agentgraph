@@ -9,17 +9,22 @@ const settings = Schema.Struct({
   ),
 });
 
-export const board = makePlugin<typeof settings.Type>({
-  name: 'board',
-  settingsSchema: settings,
-  repoSettingsSchema: settings,
-  on: {
-    status: async (change, { settings: { project, fields = {} }, write }) => {
-      if (project === undefined) return;
-      for (const [field, values] of Object.entries(fields)) {
-        const applied = await write(change.issue, { kind: 'field', project, field, value: values[change.to] ?? null });
-        if (!applied.ok) throw new Error(`the board plugin could not write ${field}: ${applied.reason}`);
-      }
+export const board = () =>
+  makePlugin<typeof settings.Type>({
+    name: 'board',
+    settingsSchema: settings,
+    on: {
+      status: async (change, { settings: { project, fields = {} }, write }) => {
+        if (project === undefined) return;
+        for (const [field, values] of Object.entries(fields)) {
+          const applied = await write(change.issue, {
+            kind: 'field',
+            project,
+            field,
+            value: values[change.to] ?? null,
+          });
+          if (!applied.ok) throw new Error(`the board plugin could not write ${field}: ${applied.reason}`);
+        }
+      },
     },
-  },
-});
+  });

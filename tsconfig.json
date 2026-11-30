@@ -24,5 +24,5 @@
     }
   },
   "include": ["src", "tests", "bin", "tune", "bench", "harnesses", "agentgraph.config.ts", "examples/plugins"],
-  "exclude": ["examples/plugins/bench/plugins/bench/*.tsx"]
+  "exclude": ["examples/plugins/*/*.tsx"]
 }

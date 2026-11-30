@@ -304,7 +304,7 @@ describe('getEventOutcome', () => {
   });
   const comment = (body: string) =>
     makeEventWithCall(
-      { ...kit, registry: { syntaxes: [comments.syntax!] } },
+      { ...kit, registry: { syntaxes: [comments().syntax!] } },
       said('comment', { comment: { id: 'c1', author: 'morgan', body, at: '2026-10-16T01:00:00Z' } })
     );
   const waiting = at('merge', { status: 'waiting' });
@@ -524,7 +524,7 @@ describe('getEventOutcome', () => {
       },
     };
     const pick = (body: string) => {
-      const m = makeEventWithCall({ ...dotted, registry: { syntaxes: [comments.syntax!] } }, {
+      const m = makeEventWithCall({ ...dotted, registry: { syntaxes: [comments().syntax!] } }, {
         ...comment(body),
         call: undefined,
       } as never);

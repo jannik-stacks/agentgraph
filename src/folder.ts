@@ -83,7 +83,7 @@ const SkillFile = Schema.Struct({
 });
 type SkillFile = typeof SkillFile.Type;
 
-const folders = new Set(['agents', 'skills', 'checks', 'workflows', 'scripts', 'fixtures', 'plugins', 'node_modules']);
+const folders = new Set(['agents', 'skills', 'checks', 'workflows', 'scripts', 'fixtures', 'node_modules']);
 
 const reads = (texts: string[], name: string) =>
   texts.some(text => new RegExp(`AGENTGRAPH_DIR[^\\n]*['"\`/]${name.replace(/\W/g, '\\$&')}['"\`/]`).test(text));
@@ -295,9 +295,8 @@ const readDocText = (files: File[], name?: string) => files.find(f => getDocName
 export const loadGraph = (
   dir: string,
   harnesses: readonly HarnessCheck[],
-  harness?: string,
-  builtins: readonly unknown[] = [],
-  { host = {}, origin = 'host' }: { host?: Record<string, unknown>; origin?: 'host' | 'repo' } = {}
+  harness: string | undefined,
+  plugins: readonly unknown[]
 ): Effect.Effect<Graph, GraphError> =>
   Effect.gen(function* () {
     const entries = yield* Effect.tryPromise({
@@ -323,16 +322,7 @@ export const loadGraph = (
         );
         const groups = { agents: agents!, skills: skills!, checks: checks!, workflows: workflows! };
         const scripts = await Promise.all(
-          (
-            await Promise.all(
-              ['scripts', 'plugins'].map(sub =>
-                readdir(join(dir, sub), { recursive: true, withFileTypes: true })
-                  .catch(readOrUndefined)
-                  .then(entries => entries ?? [])
-              )
-            )
-          )
-            .flat()
+          ((await readdir(join(dir, 'scripts'), { recursive: true, withFileTypes: true }).catch(readOrUndefined)) ?? [])
             .filter(e => e.isFile())
             .map(e => join(e.parentPath, e.name))
             .sort()
@@ -357,16 +347,12 @@ export const loadGraph = (
     const registry = settings
       ? yield* Effect.tryPromise({
           try: () =>
-            readPlugins(dir, host, {
-              builtins,
-              origin,
-              ...(settings.plugins && { listed: settings.plugins }),
-              isReserved: name =>
-                harnesses.some(
-                  harness =>
-                    typeof harness.classify === 'function' && ['read', 'write'].includes(harness.classify(name) ?? '')
-                ),
-            }),
+            readPlugins(plugins, settings.plugins ?? {}, name =>
+              harnesses.some(
+                harness =>
+                  typeof harness.classify === 'function' && ['read', 'write'].includes(harness.classify(name) ?? '')
+              )
+            ),
           catch: error => ({ path: 'plugins', message: (error as Error).message }),
         }).pipe(
           Effect.match({

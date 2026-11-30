@@ -1,16 +1,25 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { ConfigProvider, Effect } from 'effect';
+import { ConfigProvider, Effect, Schema } from 'effect';
+import { makePlugin, tool } from '../src/plugin.ts';
 import { describe, expect, it, vi } from 'vitest';
 import { loadShippedGraph } from './fixtures.ts';
 
-const pluginSource = (names = ['issues', 'other']) => `
-import { makePlugin, tool } from '${pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href}';
-import { Schema } from '${import.meta.resolve('effect')}';
-export default makePlugin({name:'search',tools:Object.fromEntries(${JSON.stringify(names)}.map(name=>[name,tool({description:'Search issues',inputSchema:Schema.Struct({query:Schema.String}),execute:({query},ctx)=>ctx.tracker.searchIssues(query,{limit:10})})]))});
-`;
+const search = (names = ['issues', 'other']) =>
+  makePlugin({
+    name: 'search',
+    tools: Object.fromEntries(
+      names.map(name => [
+        name,
+        tool({
+          description: 'Search issues',
+          inputSchema: Schema.Struct({ query: Schema.String }),
+          execute: ({ query }, ctx) => ctx.tracker.searchIssues(query, { limit: 10 }),
+        }),
+      ])
+    ),
+  });
 
 const makeGraphDir = async (files: Record<string, string>) => {
   const dir = await mkdtemp(join(tmpdir(), 'agentgraph-tool-check-'));
@@ -26,12 +35,11 @@ const makeGraphDir = async (files: Record<string, string>) => {
 const files = (tools: string[]) => ({
   'agents/a.md': `---\nharness: custom\ntools: ${JSON.stringify(tools)}\n---\n`,
   'workflows/w.md': '---\non: issues\nagent: a\n---\n',
-  'plugins/search.ts': pluginSource(),
 });
 
-const readGraph = (dir: string, harnesses: Parameters<typeof loadShippedGraph>[1]) =>
+const readGraph = (dir: string, harnesses: Parameters<typeof loadShippedGraph>[1], plugin = search()) =>
   Effect.runPromise(
-    loadShippedGraph(dir, harnesses).pipe(
+    loadShippedGraph(dir, harnesses, undefined, [plugin]).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
     )
   );
@@ -93,12 +101,16 @@ describe('agent tools', () => {
   });
 
   it('still reserves the union of all harness built-ins', async () => {
-    const dir = await makeGraphDir({ ...files(['issues']), 'plugins/search.ts': pluginSource(['grep']) });
+    const dir = await makeGraphDir(files(['issues']));
     await expect(
-      readGraph(dir, [
-        { name: 'custom', package: 'custom', classify: name => (name === 'read' ? 'read' : undefined) },
-        { name: 'other', package: 'other', classify: name => (name === 'grep' ? 'read' : undefined) },
-      ])
+      readGraph(
+        dir,
+        [
+          { name: 'custom', package: 'custom', classify: name => (name === 'read' ? 'read' : undefined) },
+          { name: 'other', package: 'other', classify: name => (name === 'grep' ? 'read' : undefined) },
+        ],
+        search(['grep'])
+      )
     ).rejects.toThrow('tool grep is a harness built-in');
   });
 });
@@ -116,7 +128,8 @@ describe('agent package', () => {
           { name: 'custom', package: 'custom-cli', classify: () => undefined },
           { name: 'other', package: 'other-cli', classify: () => undefined },
         ],
-        harness
+        harness,
+        [search()]
       ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} })))
     );
     expect(graph.agents.a?.package).toBe(expected);

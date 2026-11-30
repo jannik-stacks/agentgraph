@@ -20,7 +20,7 @@ The package ships a starter example; the clone has [more example graphs](../READ
 
 ## Plugins
 
-Reviewed TypeScript files in the graph's `plugins/` folder export `makePlugin(...)`. A plugin can supply agent tools, status hooks, a tracker, a runner, studio auth or a studio page. Its `settingsSchema` decodes `plugins.<name>` in `settings.yaml`. See [Plugins](plugins.md) for each member's interface.
+Plugins are values in the `plugins` list of `agentgraph.config.ts`, each made with `makePlugin(...)`. A plugin can supply agent tools, status hooks, a tracker, a runner, studio auth or a studio page. Its `settingsSchema` decodes `plugins.<name>` in a graph's `settings.yaml`. See [Plugins](plugins.md) for each member's interface.
 <!-- code: src/plugin.ts#makePlugin src/plugin.ts#readPlugins src/plugin.ts#StatusChange src/plugin.ts#TrackerHost src/plugin.ts#RunnerHost src/plugin.ts#PluginContext -->
 
 Plugins run as trusted host code. Studio readers get instance hosts for run and tracker reads; browser actions require studio authorization.
@@ -30,7 +30,7 @@ The engine's built-in [triggers](workflows.md#what-starts-a-run) and [proposal k
 
 ## Bench
 
-[Bench](bench.md) replays merged changes and compares agents. Its runner and scorer live in the engine clone at `bin/bench.ts` and `bench/`. The studio page is an example plugin in `examples/plugins/bench`, loaded with `agi studio --plugins examples/plugins/bench`. <!-- code: examples/plugins/bench/plugins/bench.ts bench/runs.ts#readBenchData bin/bench.ts#runArm -->
+[Bench](bench.md) replays merged changes and compares agents. Its runner and scorer live in the engine clone at `bin/bench.ts` and `bench/`. The studio page is an example plugin in `examples/plugins/bench`, listed in the [examples config](../examples/plugins/agentgraph.config.ts). <!-- code: examples/plugins/bench/bench.ts#bench bench/runs.ts#readBenchData bin/bench.ts#runArm -->
 
 ## Tune
 

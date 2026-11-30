@@ -40,7 +40,8 @@ const makeServedHost = async (
   tracker?: Parameters<typeof EngineModule.makeInstanceHost>[1]
 ) => {
   const { makeInstanceHost } = await readModule<typeof EngineModule>('src/engine.ts');
-  return makeInstanceHost({ data, ...(graph && { checks: graph.checks }) }, tracker);
+  const format = graph?.registry.syntaxes[0]?.format;
+  return makeInstanceHost({ data, ...(graph && { checks: graph.checks }), ...(format && { format }) }, tracker);
 };
 
 export const readQuery = (req: IncomingMessage) => new URL(req.url ?? '/', 'http://studio').searchParams;
@@ -54,10 +55,7 @@ const loadGraph = async (
 ) => {
   const { Effect, Result } = await import('effect');
   const { readConfiguredGraph } = await readModule<typeof HarnessesModule>('src/harnesses.ts');
-  const { builtins } = await readModule<typeof ServicesModule>('src/services.ts');
-  const loaded = await Effect.runPromise(
-    Effect.result(readConfiguredGraph(dir, scope.settings, instance, {}, builtins))
-  );
+  const loaded = await Effect.runPromise(Effect.result(readConfiguredGraph(dir, scope.settings, instance)));
   return Result.isSuccess(loaded) ? { graph: loaded.success, problems: [] } : { problems: loaded.failure.problems };
 };
 
@@ -117,12 +115,7 @@ const readPlainServed = async (): Promise<ServedGraph> => {
   const plain = { name: '', title: basename(dir ?? data ?? ''), ...(data && { data }), files: [], local };
   if (!dir) return { ...plain, ...(await makeHost()), problems: [] };
   const { readInstanceEnv } = await readModule<typeof MainModule>('src/main.ts');
-  const config = data && join(data, 'config.ts');
-  const scope = await readInstanceEnv(
-    undefined,
-    readChoice(),
-    config && existsSync(config) ? { AGENTGRAPH_CONFIG: config } : {}
-  );
+  const scope = await readInstanceEnv(undefined, readChoice());
   const loaded = await loadGraph(dir, undefined, scope);
   return { ...plain, dir, ...(await makeHost(loaded.graph)), ...loaded };
 };

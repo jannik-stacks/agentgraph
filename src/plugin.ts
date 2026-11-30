@@ -1,16 +1,15 @@
-import { getSha } from './hash.ts';
-import { readFileUnder, readOrUndefined, writeFileUnder } from './read.ts';
+import { readFileUnder, writeFileUnder } from './read.ts';
 import { readFileSync } from 'node:fs';
-import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { homedir } from 'node:os';
-import { extname, join, sep } from 'node:path';
+import { extname, join } from 'node:path';
 import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tool as aiTool, asSchema, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, SchemaRepresentation } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './event.ts';
-import { JsonValue, isRecord, ownerPattern } from './meta.ts';
+import { JsonValue, ownerPattern } from './meta.ts';
 import type { TokenCounts } from './prices.ts';
 import type { Proposal } from './proposal.ts';
 import type { InstanceHosts, Run, Trace } from './types.ts';
@@ -63,8 +62,8 @@ export const readPluginEnv = (names: readonly string[]) =>
 
 export const readDataDir = Config.String('AGENTGRAPH_DATA').pipe(Config.withDefault(join(homedir(), '.agentgraph')));
 
-export const readPluginHost = (names: readonly string[]) =>
-  Config.all({ data: readDataDir, env: readPluginEnv(names) });
+export const readPluginHost = (env: Record<string, readonly string[]>) =>
+  Config.all({ data: readDataDir, env: readPluginEnv(Object.values(env).flat()) });
 
 export type ToolContext<S = undefined> = PluginContext<S> & {
   readonly repo: string;
@@ -247,11 +246,7 @@ export const makePlugin = <
   L extends Layer.Layer<never, unknown> = Layer.Layer<never, unknown>,
   W extends Record<string, unknown> = Record<string, unknown>,
 >(
-  definition: Omit<
-    typeof PluginFile.Type,
-    'settingsSchema' | 'repoSettingsSchema' | 'tools' | 'on' | (typeof members)[number]
-  > & {
-    repoSettingsSchema?: Schema.Top;
+  definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'tools' | 'on' | (typeof members)[number]> & {
     tracker?: TrackerMember<S, T>;
     syntax?: Syntax;
     runner?: RunnerMember<S, L>;
@@ -287,7 +282,6 @@ const PluginFile = Schema.Struct({
     Schema.makeFilter(name => (name !== 'engine' && name !== 'run') || `${name} is reserved`)
   ),
   settingsSchema: Schema.optional(Codec),
-  repoSettingsSchema: Schema.optional(Codec),
   studio: Schema.optional(StudioPage),
   tracker: Schema.optional(Fn<TrackerMember<unknown>>()),
   env: Schema.optional(Schema.Array(Schema.String)),
@@ -335,14 +329,6 @@ const PluginFile = Schema.Struct({
   ).pipe(Schema.withDecodingDefaultType(Effect.succeed({}))),
 });
 
-const mergeSettings = (under: Record<string, unknown>, over: Record<string, unknown>) =>
-  Object.fromEntries(
-    Object.keys({ ...under, ...over }).map(name => {
-      const [a, b] = [under[name], over[name]];
-      return [name, isRecord(a) && isRecord(b) ? { ...a, ...b } : b === undefined ? a : b];
-    })
-  );
-
 const decodeSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
   const result = Schema.decodeUnknownResult(schema, { onExcessProperty: 'error' })(value);
   if (Result.isSuccess(result)) return result.success;
@@ -354,30 +340,14 @@ const decodeSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, 
 };
 
 export const readPlugins = async (
-  dir: string | undefined,
-  settings: Record<string, unknown> = {},
-  {
-    isReserved = () => false,
-    builtins = [],
-    origin = 'repo',
-    listed = {},
-  }: {
-    isReserved?: (name: string) => boolean;
-    builtins?: readonly unknown[];
-    origin?: 'host' | 'repo';
-    listed?: Record<string, unknown>;
-  } = {}
+  list: readonly unknown[],
+  settings?: Record<string, unknown>,
+  isReserved: (name: string) => boolean = () => false
 ) => {
-  const repo = origin === 'repo' ? listed : {};
-  const merged = mergeSettings(repo, origin === 'host' ? mergeSettings(listed, settings) : settings);
-  const files: Record<string, string> = {};
-  const origins: Record<string, 'shipped' | typeof origin> = {};
-  const owners: Record<string, string> = {};
   const tools: Record<string, { tool: Tool; plugin: string; context: (host: PluginHost) => PluginContext<unknown> }> =
     {};
   const hooks: ({
     plugin: string;
-    from: 'shipped' | typeof origin;
     context: (host: PluginHost) => PluginContext<unknown>;
   } & NonNullable<typeof PluginFile.Type.on>)[] = [];
   const trackers: Record<string, (host: PluginHost & TrackerHost) => unknown> = {};
@@ -389,74 +359,33 @@ export const readPlugins = async (
   > = {};
   const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
   const auths: Record<string, (host: PluginHost) => ReturnType<AuthMember<unknown>>> = {};
+  const env: Record<string, readonly string[]> = {};
   const pages: (Pick<typeof StudioPage.Type, 'title' | 'page' | 'dataSchema'> & {
     name: string;
-    builtin: boolean;
     read: (hosts: InstanceHosts) => ReturnType<(typeof StudioPage.Type)['read']>;
     watch: (hosts: InstanceHosts) => readonly string[];
   })[] = [];
-  const sources: { file: string; definition: unknown; origin: 'shipped' | typeof origin }[] = builtins.map(
-    definition => ({ file: 'the built-in plugins', definition, origin: 'shipped' })
-  );
-  if (dir !== undefined) {
-    const root = await realpath(dir);
-    const files = ((await readdir(join(dir, 'plugins')).catch(readOrUndefined)) ?? [])
-      .filter(file => file.endsWith('.ts'))
-      .toSorted();
-    for (const file of files) {
-      const path = join(dir, 'plugins', file);
-      const actual = await realpath(path);
-      if (!actual.startsWith(root + sep)) throw new Error(`plugins/${file}: symlink escapes the graph`);
-      if ((await lstat(path)).isSymbolicLink()) throw new Error(`plugins/${file}: symlink entries are not supported`);
-      const hash = getSha(await readFile(actual));
-      const source = await import(`${pathToFileURL(actual).href}?sha=${hash}`).catch(error => {
-        throw new Error(`plugins/${file}: ${(error as Error).message}`, { cause: error });
-      });
-      sources.push({ file: `plugins/${file}`, definition: source.default, origin });
-    }
-  }
-  const loaded: { file: string; plugin: typeof PluginFile.Type; from: 'shipped' | typeof origin }[] = [];
-  for (const { file, definition, origin: from } of sources) {
-    const decodedPlugin = Schema.decodeUnknownResult(PluginFile, { onExcessProperty: 'error' })(definition);
-    if (Result.isFailure(decodedPlugin)) throw new Error(`${file}: ${decodedPlugin.failure.message}`);
-    const plugin = decodedPlugin.success;
-    const held = loaded.findIndex(l => l.plugin.name === plugin.name);
-    if (held !== -1 && (loaded[held]!.from !== 'shipped' || from !== 'host'))
-      throw new Error(`${file}: plugin ${plugin.name} already defined in ${loaded[held]!.file}`);
-    if (held !== -1) loaded.splice(held, 1);
-    loaded.push({ file, plugin, from });
-  }
-  for (const name of Object.keys(merged)) {
-    if (!loaded.some(l => l.plugin.name === name)) throw new Error(`plugins.${name}: unknown plugin`);
-    if (repo[name] === false) throw new Error(`plugins.${name}: only host settings remove a plugin`);
-  }
-  for (const { file, plugin, from } of loaded.filter(l => merged[l.plugin.name] !== false)) {
+  const plugins = list.map((definition, i) => {
+    const decoded = Schema.decodeUnknownResult(PluginFile, { onExcessProperty: 'error' })(definition);
+    if (Result.isFailure(decoded)) throw new Error(`plugins[${i}]: ${decoded.failure.message}`);
+    return decoded.success;
+  });
+  for (const name of Object.keys(settings ?? {}))
+    if (!plugins.some(plugin => plugin.name === name)) throw new Error(`plugins.${name}: unknown plugin`);
+  for (const plugin of plugins) {
     const { name } = plugin;
-    const repoValue = Object.hasOwn(repo, name) ? repo[name] : undefined;
-    const repoSchema = plugin.repoSettingsSchema ?? (from === 'repo' ? plugin.settingsSchema : undefined);
-    if (repoValue !== undefined && !repoSchema) throw new Error(`plugins.${name}: a repo graph cannot set ${name}`);
-    if (repoValue !== undefined) decodeSettings(repoSchema!, repoValue, name);
-    const configured = merged[name];
+    if (Object.hasOwn(env, name)) throw new Error(`plugin ${name} is listed twice`);
+    const configured = settings?.[name];
     if (!plugin.settingsSchema && configured !== undefined && JSON.stringify(configured) !== '{}')
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
-    const settings = plugin.settingsSchema && decodeSettings(plugin.settingsSchema, configured ?? {}, name);
-    const names = Object.keys(plugin.tools);
-    if (!names.length && !Object.values(plugin.on ?? {}).some(Boolean) && !members.some(member => plugin[member]))
-      throw new Error(`${file}: plugin has none of tools, hooks, ${members.join(', ')}`);
-    const { tracker, env = [], runner, auth, watch } = plugin;
-    for (const variable of env) {
-      if (Object.hasOwn(owners, variable))
-        throw new Error(`${file}: env ${variable} belongs to plugin ${owners[variable]}`);
-      owners[variable] = name;
-    }
+    const decoded = settings && plugin.settingsSchema && decodeSettings(plugin.settingsSchema, configured ?? {}, name);
+    const { tracker, runner, auth, watch } = plugin;
+    env[name] = plugin.env ?? [];
     const context = (h: PluginHost): PluginContext<unknown> => ({
-      settings,
-      env:
-        from === 'repo'
-          ? {}
-          : Object.fromEntries(
-              env.flatMap(variable => (h.env[variable] ? [[variable, Redacted.make(h.env[variable])]] : []))
-            ),
+      settings: decoded,
+      env: Object.fromEntries(
+        env[name]!.flatMap(variable => (h.env[variable] ? [[variable, Redacted.make(h.env[variable])]] : []))
+      ),
       files: makePluginFiles(h.data, name),
       log: message => console.error(`${name}: ${message}`),
     });
@@ -464,65 +393,43 @@ export const readPlugins = async (
     if (plugin.syntax) syntaxes.push(plugin.syntax);
     for (const [key, trigger] of Object.entries(plugin.triggers ?? {})) {
       if (Object.hasOwn(triggers, key))
-        throw new Error(`${file}: trigger ${key} already defined in ${files[triggers[key]!.plugin]}`);
+        throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${triggers[key]!.plugin}`);
       triggers[key] = { ...trigger, plugin: name };
     }
-    if (watch && from === 'repo') throw new Error(`${file}: watch runs on the host; a repo plugin cannot have it`);
     if (watch) watches[name] = h => watch({ ...h, ...context(h) });
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     if (auth) auths[name] = h => auth(context(h));
-    if (plugin.on) hooks.push({ plugin: name, from, context, ...plugin.on });
+    if (plugin.on) hooks.push({ plugin: name, context, ...plugin.on });
     if (plugin.studio) {
       const { title, dataSchema, page, read, watch } = plugin.studio;
       const actual = await realpath(fileURLToPath(page));
       if (extname(actual) !== '.tsx' || !(await lstat(actual)).isFile())
-        throw new Error(`${file}: studio page needs a TSX file`);
+        throw new Error(`plugin ${name}: studio page needs a TSX file`);
       pages.push({
         name,
-        builtin: from === 'shipped',
         title,
         dataSchema,
         page: pathToFileURL(actual),
-        read: hosts => read(settings, hosts),
+        read: hosts => read(decoded, hosts),
         watch: hosts => {
-          const roots = watch?.(settings, hosts) ?? [];
+          const roots = watch?.(decoded, hosts) ?? [];
           if (!Array.isArray(roots) || !roots.every(root => typeof root === 'string'))
-            throw new Error(`${file}: studio watch needs paths`);
+            throw new Error(`plugin ${name}: studio watch needs paths`);
           return roots;
         },
       });
     }
-    files[name] = file;
-    origins[name] = from;
-    for (const tool of names) {
-      if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(tool)) throw new Error(`${file}: invalid tool name ${tool}`);
-      if (isReserved(tool)) throw new Error(`${file}: tool ${tool} is a harness built-in`);
+    for (const tool of Object.keys(plugin.tools)) {
+      if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(tool)) throw new Error(`plugin ${name}: invalid tool name ${tool}`);
+      if (isReserved(tool)) throw new Error(`plugin ${name}: tool ${tool} is a harness built-in`);
       if (Object.hasOwn(tools, tool))
-        throw new Error(`${file}: tool ${tool} already defined in ${files[tools[tool]!.plugin]}`);
+        throw new Error(`plugin ${name}: tool ${tool} already defined in plugin ${tools[tool]!.plugin}`);
       const definition = plugin.tools[tool]!;
       const schema = asSchema(definition.inputSchema);
       if ((await schema.jsonSchema).type !== 'object' || !schema.validate)
-        throw new Error(`${file}: tool ${tool} needs an object inputSchema with validation`);
+        throw new Error(`plugin ${name}: tool ${tool} needs an object inputSchema with validation`);
       tools[tool] = { tool: definition, plugin: name, context };
     }
   }
-  const order = Object.keys(merged);
-  const ranks = ['repo', 'host', 'shipped'];
-  const rank = (hook: (typeof hooks)[number]) =>
-    ranks.indexOf(hook.from) * (order.length + 1) +
-    (order.includes(hook.plugin) ? order.indexOf(hook.plugin) : order.length);
-  hooks.sort((a, b) => rank(a) - rank(b));
-  return {
-    tools,
-    pages,
-    hooks,
-    trackers,
-    syntaxes,
-    triggers,
-    watches,
-    runners,
-    auths,
-    origins,
-    env: Object.keys(owners),
-  };
+  return { tools, pages, hooks, trackers, syntaxes, triggers, watches, runners, auths, env };
 };

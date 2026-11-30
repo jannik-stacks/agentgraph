@@ -20,7 +20,10 @@ const fake = (ok = true) => {
 describe('the board plugin', () => {
   it('writes the mapped option of each field', async () => {
     const { calls, context } = fake();
-    await board.on!.status!({ run: 'run-7', issue: 7, repo: 'acme/app', from: 'working', to: 'needs-answer' }, context);
+    await board().on!.status!(
+      { run: 'run-7', issue: 7, repo: 'acme/app', from: 'working', to: 'needs-answer' },
+      context
+    );
     expect(calls).toEqual([
       [7, { kind: 'field', project: 'acme/3', field: 'Status', value: null }],
       [7, { kind: 'field', project: 'acme/3', field: 'Needs', value: 'Stuck' }],
@@ -29,7 +32,7 @@ describe('the board plugin', () => {
 
   it('clears a field that has no option for the status', async () => {
     const { calls, context } = fake();
-    await board.on!.status!({ run: 'run-7', issue: 7, repo: 'acme/app', from: 'needs-answer', to: 'done' }, context);
+    await board().on!.status!({ run: 'run-7', issue: 7, repo: 'acme/app', from: 'needs-answer', to: 'done' }, context);
     expect(calls).toEqual([
       [7, { kind: 'field', project: 'acme/3', field: 'Status', value: null }],
       [7, { kind: 'field', project: 'acme/3', field: 'Needs', value: null }],
@@ -39,13 +42,13 @@ describe('the board plugin', () => {
   it('fails on a tracker that refuses project fields, after the first write', async () => {
     const { calls, context } = fake(false);
     const change = { run: 'run-7', issue: 7, repo: 'acme/app', to: 'needs-review' } as const;
-    await expect(board.on!.status!(change, context)).rejects.toThrow('the folder tracker has no project boards');
+    await expect(board().on!.status!(change, context)).rejects.toThrow('the folder tracker has no project boards');
     expect(calls).toHaveLength(1);
   });
 
   it('writes nothing without a project', async () => {
     const { calls, context } = fake();
-    await board.on!.status!({ run: 'run-7', issue: 7, repo: 'acme/app', to: 'done' }, { ...context, settings: {} });
+    await board().on!.status!({ run: 'run-7', issue: 7, repo: 'acme/app', to: 'done' }, { ...context, settings: {} });
     expect(calls).toEqual([]);
   });
 });

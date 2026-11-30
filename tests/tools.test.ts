@@ -6,7 +6,8 @@ import { readLocalHttp } from './doubles/http.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { loadShippedGraph } from './fixtures.ts';
 import { rmSync } from 'node:fs';
-import { Effect } from 'effect';
+import { Effect, Schema } from 'effect';
+import { makePlugin, tool as pluginTool } from '../src/plugin.ts';
 
 import { makeTestContext, tmp, write } from './kit.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -27,22 +28,31 @@ const startRegistered = async (
   const available: typeof definitions = { private: first, ...definitions };
   const dir = tmp('endpoint');
   directories.push(dir);
-  const records = Object.keys(available)
-    .map(
-      name =>
-        `${JSON.stringify(name)}: tool({ description: 'Registered tool', inputSchema: Schema.Struct({ query: Schema.String }), execute: async () => 'registered' })`
-    )
-    .join(',');
+  const fixture = makePlugin({
+    name: 'fixture',
+    tools: Object.fromEntries(
+      Object.keys(available).map(name => [
+        name,
+        pluginTool({
+          description: 'Registered tool',
+          inputSchema: Schema.Struct({ query: Schema.String }),
+          execute: async () => 'registered',
+        }),
+      ])
+    ),
+  });
   write(dir, {
     'settings.yaml': '{}',
     'agents/reader.md': `---\nharness: fixture\ntools: [read, ${Object.keys(definitions).join(', ')}]\n---\n`,
     'workflows/search.md': '---\non: issues\nagent: reader\n---\n',
-    'plugins/tools.ts': `import { makePlugin, tool } from '${new URL('../src/plugin.ts', import.meta.url).href}'; import { Schema } from '${import.meta.resolve('effect')}'; export default makePlugin({ name: 'fixture', tools: { ${records} } });`,
   });
   const graph = await Effect.runPromise(
-    loadShippedGraph(dir, [
-      { name: 'fixture', package: 'fixture', classify: name => (name === 'read' ? 'read' : undefined) },
-    ])
+    loadShippedGraph(
+      dir,
+      [{ name: 'fixture', package: 'fixture', classify: name => (name === 'read' ? 'read' : undefined) }],
+      undefined,
+      [fixture]
+    )
   );
   const selected = Object.fromEntries(
     Object.keys(graph.registry.tools)

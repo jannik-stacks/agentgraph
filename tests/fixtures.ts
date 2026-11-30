@@ -8,7 +8,6 @@ import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
 import settings from '../agentgraph.config.ts';
 import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src/folder.ts';
-import { plugins } from '../src/plugins/index.ts';
 import { readInstanceEnv } from '../src/main.ts';
 import type { TrackerSetup } from '../src/tracker.ts';
 import type { Result } from '../src/result.ts';
@@ -54,14 +53,18 @@ export const plant = (dir: string, admin?: string) => {
 
 const root = join(import.meta.dirname, 'fixtures');
 
-export const loadShippedGraph = (dir: string, checks: Parameters<typeof loadGraph>[1], harness?: string) =>
-  loadGraph(dir, checks, harness, plugins);
+export const loadShippedGraph = (
+  dir: string,
+  checks: Parameters<typeof loadGraph>[1],
+  harness?: string,
+  more: readonly unknown[] = []
+) => loadGraph(dir, checks, harness, [...settings.plugins, ...more]);
 
 export const graphs = ['agentgraph', 'clarinet', 'kit', 'graph', 'loop'];
 
 export const builtinTriggers: Graph['registry']['triggers'] = Object.fromEntries(
-  plugins.flatMap(p =>
-    Object.entries(('triggers' in p && p.triggers) || {}).map(([key, trigger]) => [key, { ...trigger, plugin: p.name }])
+  settings.plugins.flatMap(p =>
+    Object.entries(p.triggers ?? {}).map(([key, trigger]) => [key, { ...trigger, plugin: p.name }])
   )
 );
 
@@ -107,11 +110,9 @@ const doc = <T>(name: string, fields: T) => ({ ...fields, name, path: `${name}.m
 
 export const makeTestHook = (
   plugin: { name: string; on?: object },
-  settings?: unknown,
-  from: 'shipped' | 'host' | 'repo' = 'shipped'
+  settings?: unknown
 ): Graph['registry']['hooks'][number] => ({
   plugin: plugin.name,
-  from,
   context: h => ({ settings, env: {}, files: makePluginFiles(h.data, plugin.name), log: () => {} }),
   ...plugin.on,
 });
@@ -120,7 +121,7 @@ export const withPluginSettings = (graph: Graph, plugin: { name: string; on?: ob
   ...graph,
   registry: {
     ...graph.registry,
-    hooks: graph.registry.hooks.map(h => (h.plugin === plugin.name ? makeTestHook(plugin, settings, h.from) : h)),
+    hooks: graph.registry.hooks.map(h => (h.plugin === plugin.name ? makeTestHook(plugin, settings) : h)),
   },
 });
 
@@ -149,15 +150,14 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     registry: {
       tools: {},
       pages: [],
-      hooks: [makeTestHook(eyes), makeTestHook(limits, { usdPerRun: 10 })],
+      hooks: [makeTestHook(eyes()), makeTestHook(limits(), { usdPerRun: 10 })],
       trackers: {},
-      syntaxes: [comments.syntax!],
+      syntaxes: [comments().syntax!],
       triggers: builtinTriggers,
       watches: {},
       runners: {},
       auths: {},
-      origins: {},
-      env: [],
+      env: {},
     },
   };
 };
@@ -267,7 +267,7 @@ export const makeCliCall = (verb: string, fields: Partial<VerbCall> = {}): VerbC
 export const makeTell = (issue: number, text: string, workflows = ['plan']) => ({
   kind: 'tell' as const,
   issue,
-  ...comments.syntax!.match(
+  ...comments().syntax!.match(
     {
       id: 'tell',
       issue,

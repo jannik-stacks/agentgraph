@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { makeRunGraph, type Graph } from '../src/folder.ts';
-import { formatRaise, limits as plugin, readLimits } from '../src/plugins/limits.ts';
+import { formatRaise, limits, readLimits } from '../src/plugins/limits.ts';
 import type { Event } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { syncIssue } from '../src/run/sync.ts';
@@ -107,7 +107,7 @@ describe('issue limits', () => {
 
 describe('a run at its limits', { timeout: 60_000 }, () => {
   beforeAll(() => fakeDocker().restore);
-  const capped = withPluginSettings(graph, plugin, { usdPerRun: 0.4, max: { usdPerRun: 5 } });
+  const capped = withPluginSettings(graph, limits(), { usdPerRun: 0.4, max: { usdPerRun: 5 } });
   const spent = [
     start('t1'),
     { type: 'usage', input: 1, output: 1, usd: 0.5 } as const,
@@ -220,13 +220,13 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
   };
   const withHook = (h: Graph, hook: { name: string; on: object }): Graph => ({
     ...h,
-    registry: { ...h.registry, hooks: [makeTestHook(hook, undefined, 'repo'), ...h.registry.hooks] },
+    registry: { ...h.registry, hooks: [makeTestHook(hook), ...h.registry.hooks] },
   });
 
   it('waits on minutes after a timeout until a higher minutes label', async () => {
     const where = world();
     const { seen, drive } = timingOut(where);
-    const timed = withPluginSettings(graph, plugin, { usdPerRun: 0.4, max: { minutes: 5 } });
+    const timed = withPluginSettings(graph, limits(), { usdPerRun: 0.4, max: { minutes: 5 } });
     const waited = await drive(fresh(), timed);
     const why =
       'A command ran past the 1-minute limit, from settings.yaml. Add agent:minutes:2, up to the max of 5, to continue.';
@@ -249,7 +249,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
   it('waits when plugins.limits.max minutes is below limits.minutes', async () => {
     const where = world();
     const { specs, run } = services(where, []);
-    const low = withPluginSettings(graph, plugin, { usdPerRun: 10, max: { minutes: 0.5 } });
+    const low = withPluginSettings(graph, limits(), { usdPerRun: 10, max: { minutes: 0.5 } });
     const waited = await run(runSteps(w, fresh(), low));
     expect(waited.waiting).toEqual({ on: 'limits', why: 'plugins.limits.max minutes is below limits.minutes 1.' });
     expect(specs).toHaveLength(0);
@@ -317,7 +317,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const where = world();
     const { drive, layer } = timingOut(where);
     const raiser = { name: 'raiser', on: { session: () => ({ minutes: 99 }) } };
-    const timed = withHook(withPluginSettings(graph, plugin, { usdPerRun: 0.4, max: { minutes: 5 } }), raiser);
+    const timed = withHook(withPluginSettings(graph, limits(), { usdPerRun: 0.4, max: { minutes: 5 } }), raiser);
     const waited = await drive(fresh(), timed);
     expect([waited.waiting?.on, waited.minutes]).toEqual(['limits', 1]);
     const said = makeTestEvent({

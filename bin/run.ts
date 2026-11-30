@@ -14,7 +14,7 @@ import {
   statSync,
 } from 'node:fs';
 import { hostname } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ConfigProvider, Effect, Fiber, Redacted, Schedule, Schema, Stream } from 'effect';
@@ -45,10 +45,9 @@ import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
 import {
-  builtins,
-  formatComment,
   makeTrackerSetup,
   pickTracker,
+  readConfiguredPlugins,
   readHostSettings,
   makeRunner,
   whyRunnerRefuses,
@@ -124,17 +123,12 @@ const makeHarnessChoice = (provider: string | undefined) => ({
 const formatUnserved = (provider: Provider, harness: string) =>
   `${provider.name} does not serve ${harness}. It serves ${provider.harnesses.join(' and ')}.`;
 const checkGraph = async (graph: string, i: Instance | undefined) => {
-  const dir = scope.settings.graph;
-  const host = { dir: graph, fromRepo: !!dir && !isAbsolute(dir) };
-  const picked = selection && existsSync(graph) && (await pickTracker(selection, host));
+  const picked = selection && existsSync(graph) && (await pickTracker(selection, scope.settings.config));
   const problems = await Effect.runPromise(
-    Effect.all([
-      readHarnessFile(scope.settings),
-      readConfiguredGraph(graph, scope.settings, i, overrides, builtins),
-    ]).pipe(
+    Effect.all([readHarnessFile(scope.settings), readConfiguredGraph(graph, scope.settings, i, overrides)]).pipe(
       Effect.flatMap(([{ providers = [], provider: named }, loaded]) => {
         const provider = providers.find(p => p.name === named);
-        return Effect.map(whyRunnerRefuses(scope.settings, host, loaded), refused => [
+        return Effect.map(whyRunnerRefuses(scope.settings, loaded), refused => [
           ...(provider ? findUnserved(provider, loaded) : []),
           ...(refused ? [{ path: 'runner', message: refused }] : []),
         ]);
@@ -196,7 +190,7 @@ const applySettings = async (provider: Provider, i: Instance, scope: InstanceEnv
   readInstanceEnv(
     i,
     makeHarnessChoice(provider.name),
-    { ...defaults, ...(await provider.settings?.(await readProviderHost(scope))) },
+    (await provider.settings?.(await readProviderHost(scope))) ?? {},
     commandEnv
   );
 
@@ -210,7 +204,7 @@ const findUnserved = (provider: Provider, graph: Graph) =>
 
 const connect = async (i: Instance, graph: string, after: string, first: InstanceEnv, tag = '') => {
   const { provider, ready } = await pickProvider(i, after, first);
-  let scope = await readInstanceEnv(i, makeHarnessChoice(provider.name), defaults, commandEnv);
+  let scope = await readInstanceEnv(i, makeHarnessChoice(provider.name), {}, commandEnv);
   scope.settings.graph = graph;
   if (values.save && values.provider) writeInstanceProvider(i, provider.name);
   const harness = values.harness ?? provider.harnesses[0]!;
@@ -230,7 +224,7 @@ const connect = async (i: Instance, graph: string, after: string, first: Instanc
   const s = scope.settings;
   const runner = await Effect.runPromise(
     Effect.gen(function* () {
-      const { image } = yield* readConfiguredGraph(graph, s, i, overrides, builtins);
+      const { image } = yield* readConfiguredGraph(graph, s, i, overrides);
       return yield* makeRunner({ ...s, image });
     }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
   ).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
@@ -245,7 +239,7 @@ const loadServedGraph = async (
   instance: Instance,
   scope: InstanceEnv
 ) => {
-  const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, instance, overrides, builtins));
+  const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, instance, overrides));
   if (model)
     scope.settings.proxy.models = ['*', ...Object.values(loaded.agents).flatMap(a => a.model ?? [])]
       .map(alias => `${alias}=${model}`)
@@ -291,9 +285,6 @@ const instruction =
     : undefined;
 const host = await readHostSettings({ data: values.data }).catch((e: Error) => fail(e.message));
 const root = host.data;
-const defaults = {
-  ...(host.config && { AGENTGRAPH_CONFIG: host.config }),
-};
 const commandEnv = {
   ...(values.logs !== undefined && { AGENTGRAPH_CHECK_LOGS: values.logs }),
   ...(values.tracker !== undefined && { AGENTGRAPH_TRACKER: values.tracker }),
@@ -339,7 +330,7 @@ const i = isGraphCheck
         fail(e.message)
       )
     : undefined;
-let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), defaults, commandEnv);
+let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), {}, commandEnv);
 const graphDir = values.dir ?? scope.settings.graph;
 const selected = i ? formatInstanceFlags(i.checkout, root, basename(i.dir)) : '';
 const selection = scope.settings.tracker;
@@ -444,6 +435,7 @@ function instructed() {
 async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType<typeof openTracker>>, graph: string) {
   trackerSetup = setup;
   const writer = setup.writeAs?.(i.owner, current.trust);
+  const format = (await readConfiguredPlugins(current.config)).syntaxes[0]?.format;
   const startInstruction = async (instruction: Instruction) => {
     const graph = await synced();
     await prepare(i, graph, 'Nothing was driven.');
@@ -466,7 +458,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
     Effect.runPromise(
       runLocalActions(
         makeInstanceHost(
-          { data: i.data },
+          { data: i.data, ...(format && { format }) },
           { ...setup, layer: writer ?? setup.layer(current.trust) },
           { instance: i, drive: startInstruction }
         ),
@@ -516,7 +508,11 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         const [, path, line] = /^(.+):(\d+)$/.exec(values.line) ?? fail('--line takes <path>:<line>');
         await setup.writePullEvent?.(i, n, {
           kind: 'comment',
-          comment: { body: formatComment(readText()), path: path!, line: Number(line) },
+          comment: {
+            body: format?.({ verb: 'answer', input: { text: readText() } }) ?? readText(),
+            path: path!,
+            line: Number(line),
+          },
         });
       } else await act(client => client.say({ issue: n, text: readText() }));
       if (values.label)
@@ -695,18 +691,15 @@ function openStudio(i: Instance) {
     if (spawnSync('npm', ['ci', '--prefix', dir, '--no-audit', '--no-fund'], { stdio: 'inherit' }).status !== 0)
       fail('the studio install failed', 1);
   }
-  const flags = [
-    '--instance',
-    basename(i.dir),
-    '--data',
-    root,
-    ...(values.dir ? ['--dir', resolve(values.dir)] : []),
-    ...(values.plugins ? ['--plugins', resolve(values.plugins)] : []),
-  ];
+  const flags = ['--instance', basename(i.dir), '--data', root, ...(values.dir ? ['--dir', resolve(values.dir)] : [])];
   const { status } = spawnSync(process.execPath, [join(dir, 'watch.ts'), '--repo', i.checkout, ...flags], {
     cwd: dir,
     stdio: 'inherit',
-    env: { ...process.env, AGI_STUDIO_HARNESS_CHOICE: JSON.stringify(makeHarnessChoice(values.provider)) },
+    env: {
+      ...process.env,
+      ...(process.env.AGENTGRAPH_CONFIG && { AGENTGRAPH_CONFIG: resolve(process.env.AGENTGRAPH_CONFIG) }),
+      AGI_STUDIO_HARNESS_CHOICE: JSON.stringify(makeHarnessChoice(values.provider)),
+    },
   });
   if (status) process.exit(status);
 }
@@ -885,7 +878,7 @@ async function serveLocked(
   shared: ReturnType<typeof makeSlots> | undefined,
   watching?: ReturnType<typeof makeWatchHost>
 ) {
-  let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), defaults, commandEnv);
+  let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), {}, commandEnv);
   scope.settings.graph = await ensureInstanceGraph(i, values.dir ?? scope.settings.graph);
   let { setup, current } = await openTracker(i, scope);
   const moved = await setup.ensureBase?.(i);
@@ -985,7 +978,7 @@ async function serveLocked(
         scope = await applySettings(
           connection.provider,
           i,
-          await readInstanceEnv(i, makeHarnessChoice(connection.provider.name), defaults, commandEnv)
+          await readInstanceEnv(i, makeHarnessChoice(connection.provider.name), {}, commandEnv)
         );
       } catch (e) {
         scope = last;

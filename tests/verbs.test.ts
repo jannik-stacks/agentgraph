@@ -243,7 +243,7 @@ describe('the comment syntax', () => {
   it('replies to a refused command with the plain reason unless the syntax rewords or silences it', () => {
     const m = (body: string) => comment(7, 'morgan', true, body, said);
     const graph = (syntaxes: Syntax[]) => ({ ...merging, registry: { ...merging.registry, syntaxes } });
-    expect(formatRefusal(graph([comments.syntax!]), m('/agent:stop'), 'no run')).toBe('no run');
+    expect(formatRefusal(graph([comments().syntax!]), m('/agent:stop'), 'no run')).toBe('no run');
     expect(formatRefusal(graph([bang.syntax!]), m('!stop'), 'no run')).toBe('no run');
     expect(formatRefusal(graph([{ ...bang.syntax!, refuse: why => `!no: ${why}` }]), m('!stop'), 'no run')).toBe(
       '!no: no run'

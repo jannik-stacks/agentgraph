@@ -6,14 +6,13 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { jwtVerify, SignJWT } from 'jose';
 import type { Plugin } from 'vite';
-import type * as MirrorModule from '../src/mirror.ts';
 import type * as HashModule from '../src/hash.ts';
 import type * as InstanceModule from '../src/instance.ts';
 import type * as MainModule from '../src/main.ts';
 import type { AuthResult } from '../src/plugin.ts';
 import type * as ServicesModule from '../src/services.ts';
 import type * as ToolsModule from '../src/tools.ts';
-import { makeServedGraphs, readModule, writeJson, type ServedGraph, type StudioInstances } from './served.ts';
+import { readModule, writeJson, type StudioInstances } from './served.ts';
 
 const loginPath = '/auth/login';
 const issuer = 'agentgraph-studio';
@@ -22,9 +21,8 @@ const refreshSeconds = 300;
 const loginSeconds = 12 * 3600;
 const studioVariable = /^(AGENTGRAPH_AUTH|AGENTGRAPH_STUDIO_\w+)$/;
 
-const readStudioAuth = async (served: ServedGraph[]) => {
+const readStudioAuth = async () => {
   const { readInstance } = await readModule<typeof InstanceModule>('src/instance.ts');
-  const { isCommittedGraph } = await readModule<typeof MirrorModule>('src/mirror.ts');
   const { readEnvFile } = await readModule<typeof MainModule>('src/main.ts');
   const { pickAuth } = await readModule<typeof ServicesModule>('src/services.ts');
   const listed: StudioInstances | undefined = JSON.parse(process.env.AGI_STUDIO_INSTANCES ?? 'null') ?? undefined;
@@ -36,23 +34,14 @@ const readStudioAuth = async (served: ServedGraph[]) => {
       if ((file[name] ?? value) !== value) throw new Error(`the served instances set ${name} differently`);
       file[name] = value;
     }
-  const graphs = served.flatMap(({ dir }) =>
-    dir ? [{ dir, fromRepo: instances.some(instance => isCommittedGraph(instance, dir)) }] : []
+  const picked = await pickAuth(
+    process.env.AGI_STUDIO_AUTH ?? file.AGENTGRAPH_AUTH,
+    process.env.AGENTGRAPH_CONFIG ?? ''
   );
-  const picks = await Promise.all(
-    (graphs.length ? graphs : [undefined]).map(graph =>
-      pickAuth(process.env.AGI_STUDIO_AUTH ?? file.AGENTGRAPH_AUTH, graph)
-    )
-  );
-  const chosen = picks.map(pick => {
-    if ('problem' in pick) throw new Error(pick.problem);
-    return pick;
-  });
-  if (new Set(chosen.map(pick => JSON.stringify([pick.name, pick.settings]))).size > 1)
-    throw new Error(`the served graphs pick different auth: ${chosen.map(pick => pick.name).join(', ')}`);
+  if ('problem' in picked) throw new Error(picked.problem);
   process.env.AGENTGRAPH_STUDIO_TOKEN ||= randomBytes(32).toString('base64url');
   const env = { ...process.env, ...file };
-  const { name } = chosen[0]!;
+  const { name } = picked;
   if (env.AGENTGRAPH_STUDIO_KEY !== undefined && env.AGENTGRAPH_STUDIO_KEY.length < 32)
     throw new Error('AGENTGRAPH_STUDIO_KEY needs at least 32 characters');
   const secrets = Object.entries(env)
@@ -61,7 +50,7 @@ const readStudioAuth = async (served: ServedGraph[]) => {
     .toSorted(([a], [b]) => a.localeCompare(b));
   const key = createHash('sha256').update(JSON.stringify(secrets)).digest();
   const data = listed?.root ?? env.AGENTGRAPH_DATA ?? join(homedir(), '.agentgraph');
-  return { name, check: chosen[0]!.auth({ data, env }), env, key };
+  return { name, check: picked.auth({ data, env }), env, key };
 };
 
 const users = new WeakMap<IncomingMessage, string>();
@@ -102,11 +91,11 @@ const writeCookie = (req: IncomingMessage, res: ServerResponse, name: string, va
   );
 };
 
-export const makeStudioAuthPlugin = (served = makeServedGraphs()): Plugin => ({
+export const makeStudioAuthPlugin = (): Plugin => ({
   name: 'agentgraph:auth',
   enforce: 'pre',
   async configureServer(server) {
-    const { name, check, env, key } = await readStudioAuth(await served.read());
+    const { name, check, env, key } = await readStudioAuth();
     const { isSameSecret } = await readModule<typeof HashModule>('src/hash.ts');
     const { readRequestBody } = await readModule<typeof ToolsModule>('src/tools.ts');
     const { host } = server.config.server;

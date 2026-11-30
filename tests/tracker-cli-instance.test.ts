@@ -625,11 +625,13 @@ export default { name: 'mine', tracker: host => (writeFileSync(host.dir + '.pick
     const i = await ensureInstance(root, 'seed', w.seed);
     const graph = join(w.seed, '.agentgraph');
     cpSync(join(import.meta.dirname, '..', 'examples', 'starter'), graph, { recursive: true });
-    mkdirSync(join(graph, 'plugins'));
+    const config = join(w.root, 'agentgraph.config.ts');
     writeFileSync(
-      join(graph, 'plugins', 'moved.ts'),
-      `import { folder } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'))};
-export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: host.dir + '/issues' }) };`
+      config,
+      `import config from ${JSON.stringify(join(import.meta.dirname, '..', 'agentgraph.config.ts'))};
+import { folder } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'))};
+const moved = { name: 'moved', tracker: host => folder().tracker({ ...host, dir: host.dir + '/issues' }) };
+export default { ...config, plugins: [...config.plugins, moved] };`
     );
     const file = join(i.dir, 'instance.yaml');
     writeFileSync(file, `${readFileSync(file, 'utf8')}tracker: moved\n`);
@@ -639,6 +641,7 @@ export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: 
       AGENTGRAPH_TRACKER: '',
       AGENTGRAPH_DIR: '',
       AGENTGRAPH_APP_ENV: '',
+      AGENTGRAPH_CONFIG: config,
     };
     const runs = [
       ['loop', '--once'],
@@ -750,7 +753,8 @@ export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: 
     const config = join(w.root, 'providers.mjs');
     writeFileSync(
       config,
-      `export default { harnesses: [], providers: [
+      `import root from ${JSON.stringify(join(import.meta.dirname, '..', 'agentgraph.config.ts'))};
+export default { harnesses: [], plugins: root.plugins, providers: [
       { name: 'original', harnesses: [], ready: () => true, whyLogin: () => 'Renew the original account.' },
       { name: 'other', harnesses: [], ready: () => true, whyLogin: () => 'Renew the other account.' }
     ] };`

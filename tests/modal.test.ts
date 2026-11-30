@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Exit, Layer, type Scope } from 'effect';
 import { afterAll, describe, expect, it } from 'vitest';
-import modal, { makeModalRunner, whyModalRefuses } from '../examples/plugins/modal/modal.ts';
+import { modal, makeModalRunner, whyModalRefuses } from '../examples/plugins/modal/modal.ts';
 import { makeSandbox } from '../src/mirror.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { makeFakeModal } from './doubles/modal.ts';
@@ -155,7 +155,7 @@ describe('the Modal runner', () => {
 
   it('needs Modal tokens from the instance env, and says so before anything starts', async () => {
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(Layer.build(modal.runner!({ ...makeTestContext({ image: 'unused' }), data: tmp('data') }))).pipe(
+      Effect.scoped(Layer.build(modal({ image: 'unused' }).runner!({ ...makeTestContext(), data: tmp('data') }))).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
       )
     );
@@ -169,14 +169,13 @@ describe('the Modal runner', () => {
       const layer = makeSandbox({ data, origin: origin() }).pipe(
         Layer.provide(
           Layer.orDie(
-            modal.runner!({
-              ...makeTestContext({
-                image: process.env.MODAL_IMAGE ?? 'buildpack-deps:bookworm-scm',
-                app: 'agentgraph-smoke',
-              }),
-              data,
-              direct: [],
-            })
+            modal({ image: process.env.MODAL_IMAGE ?? 'buildpack-deps:bookworm-scm', app: 'agentgraph-smoke' }).runner!(
+              {
+                ...makeTestContext(),
+                data,
+                direct: [],
+              }
+            )
           )
         )
       );

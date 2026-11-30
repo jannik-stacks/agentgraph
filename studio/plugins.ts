@@ -1,12 +1,9 @@
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { Effect, Schema } from 'effect';
 import { JsonValue } from '../src/meta.ts';
 import type { InstanceHosts } from '../src/types.ts';
-import type * as FolderModule from '../src/folder.ts';
-import type * as ReadModule from '../src/read.ts';
 import type * as PluginModule from '../src/plugin.ts';
 import type * as ResultsModule from '../bin/results.ts';
 import { ResultsData } from './src/results/data.ts';
@@ -57,42 +54,25 @@ const readHosts = (served: ServedGraph[]): InstanceHosts =>
     )
   );
 
-const readFolderPages = async (dir: string | undefined, instances: InstanceHosts) => {
-  if (!dir) return [];
-  const { readPlugins } = await readModule<typeof PluginModule>('src/plugin.ts');
-  const { parseGraphSettings } = await readModule<typeof FolderModule>('src/folder.ts');
-  const { readOrUndefined } = await readModule<typeof ReadModule>('src/read.ts');
-  const text = await readFile(join(dir, 'settings.yaml'), 'utf8').catch(readOrUndefined);
-  const settings = parseGraphSettings(text, message => {
-    throw new Error(`${dir}/settings.yaml: ${message}`);
-  });
-  const { pages, origins } = await readPlugins(dir, settings?.plugins);
-  const idle = Object.keys(origins).filter(name => !pages.some(page => page.name === name));
-  if (idle.length) throw new Error(`${dir}: ${idle.join(', ')} serve no studio page, the only member read here`);
-  return bindPages(pages, instances);
-};
-
-const bindPages = (pages: Awaited<ReturnType<typeof PluginModule.readPlugins>>['pages'], hosts: InstanceHosts) =>
-  pages.map(page => ({ ...page, read: () => page.read(hosts), watch: page.watch(hosts) }));
-
 const readStudioPages = async (served: ReturnType<typeof makeServedGraphs>) => {
   const { readPlugins } = await readModule<typeof PluginModule>('src/plugin.ts');
-  const all = await served.read();
   const scoped = await Promise.all(
-    all.map(async one => {
-      const { pages } = await readPlugins(undefined, {}, { builtins: [await makeResultsPlugin(one)] });
-      return bindPages([...pages, ...(one.graph?.registry.pages ?? [])], readHosts([one])).map(page => ({
+    (await served.read()).map(async one => {
+      const { pages } = await readPlugins([await makeResultsPlugin(one)]);
+      const hosts = readHosts([one]);
+      const bind = (builtin: boolean) => (page: (typeof pages)[number]) => ({
         ...page,
+        builtin,
+        read: () => page.read(hosts),
+        watch: page.watch(hosts),
         instance: one.name,
-      }));
+        key: one.name ? `${one.name}/${page.name}` : page.name,
+        href: builtin ? `/${page.name}` : `/plugins/${page.name}`,
+      });
+      return [...pages.map(bind(true)), ...(one.graph?.registry.pages ?? []).map(bind(false))];
     })
   );
-  const studio = await readFolderPages(process.env.AGI_STUDIO_PLUGINS, readHosts(all));
-  const pages = [...scoped.flat(), ...studio.map(page => ({ ...page, instance: undefined }))].map(page => ({
-    ...page,
-    key: page.instance ? `${page.instance}/${page.name}` : page.name,
-    href: page.builtin ? `/${page.name}` : `/plugins/${page.name}`,
-  }));
+  const pages = scoped.flat();
   const twice = pages.find((page, i) => pages.findIndex(other => other.key === page.key) !== i);
   if (twice) throw new Error(`studio page ${twice.name} is defined twice`);
   return pages;
@@ -107,13 +87,10 @@ const readWatchRoots = (pages: Awaited<ReturnType<typeof readStudioPages>>, serv
         ? [{ root: one.data, topic: makeServedTopic(one.name, 'data'), layout: layouts.data, perRun: true }]
         : []),
     ]),
-    ...(process.env.AGI_STUDIO_PLUGINS
-      ? [{ root: process.env.AGI_STUDIO_PLUGINS, topic: 'graph', layout: layouts.any }]
-      : []),
     ...pages.flatMap(page =>
       page.watch.map(root => ({
         root,
-        topic: makeServedTopic(page.instance ?? '', page.name),
+        topic: makeServedTopic(page.instance, page.name),
         layout: layouts.data,
       }))
     ),
@@ -128,7 +105,7 @@ export const makeStudioPagesPlugin = (
   let unserved = makeUnservedFilter(roots);
   let dispose: (() => Promise<void>) | undefined;
   return {
-    readStores: async () => (await pages).flatMap(page => (page.instance === undefined ? page.watch : [])),
+    readStores: async () => (await pages).flatMap(page => page.watch),
     name: 'agentgraph:pages',
     enforce: 'pre',
     async config() {

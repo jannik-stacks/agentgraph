@@ -13,18 +13,12 @@ const makeSecretContext = (name: string, value: string) => ({
   env: { [name]: Redacted.make(value) },
 });
 
-const ask = (check: ReturnType<NonNullable<typeof token.auth>>, url: string, form?: string) =>
+const ask = (check: ReturnType<NonNullable<ReturnType<typeof token>['auth']>>, url: string, form?: string) =>
   check({
     url: new URL(url, 'http://studio'),
     headers: {},
     ...(form !== undefined && { form: new URLSearchParams(form) }),
   });
-
-const makeSettingsDir = async (text: string) => {
-  const dir = await mkdtemp(join(tmpdir(), 'agentgraph-auth-'));
-  await writeFile(join(dir, 'settings.yaml'), text);
-  return dir;
-};
 
 const openSocket = (base: string, headers: Record<string, string> = {}, token = '') =>
   new Promise<WebSocket | undefined>(resolve => {
@@ -40,8 +34,8 @@ afterEach(() => {
 
 describe('built-in auth', () => {
   it('takes the start token from the URL or the form and the password only from the form', async () => {
-    const byToken = token.auth!(makeSecretContext('AGENTGRAPH_STUDIO_TOKEN', 'start-token'));
-    const byPassword = password.auth!(makeSecretContext('AGENTGRAPH_STUDIO_PASSWORD', 'shared'));
+    const byToken = token().auth!(makeSecretContext('AGENTGRAPH_STUDIO_TOKEN', 'start-token'));
+    const byPassword = password().auth!(makeSecretContext('AGENTGRAPH_STUDIO_PASSWORD', 'shared'));
     const results = await Promise.all([
       ask(byToken, '/'),
       ask(byToken, '/auth/login?token=start-token'),
@@ -60,33 +54,23 @@ describe('built-in auth', () => {
       { kind: 'user', user: 'password' },
       { kind: 'refuse', why: 'wrong password' },
     ]);
-    expect(() => password.auth!(makeTestContext())).toThrow('auth password needs AGENTGRAPH_STUDIO_PASSWORD');
+    expect(() => password().auth!(makeTestContext())).toThrow('auth password needs AGENTGRAPH_STUDIO_PASSWORD');
   });
 
-  it('picks by the flag or env file, then settings.yaml, then the shell, then token', async () => {
-    const dir = await makeSettingsDir('plugins:\n  password: {}\n');
-    const names = async (chosen: string | undefined, graph?: { dir: string; fromRepo: boolean }) => {
-      const picked = await pickAuth(chosen, graph).catch((e: Error) => ({ problem: e.message }));
+  it('picks by the flag or env file, then the shell, then token', async () => {
+    const names = async (chosen: string | undefined) => {
+      const picked = await pickAuth(chosen, '');
       return 'problem' in picked ? picked.problem : picked.name;
     };
     vi.stubEnv('AGENTGRAPH_AUTH', 'none');
-    const picked = [
-      await names('token', { dir, fromRepo: false }),
-      await names(undefined, { dir, fromRepo: false }),
-      await names(undefined),
-      await names('nope'),
-      await names('github'),
-      await names(undefined, { dir, fromRepo: true }),
-    ];
+    const picked = [await names('token'), await names(undefined), await names('nope'), await names('github')];
     vi.stubEnv('AGENTGRAPH_AUTH', undefined);
     picked.push(await names(undefined));
     expect(picked).toEqual([
       'token',
-      'password',
       'none',
       'no auth plugin nope; auths: none, token, password',
-      'plugin github has no auth',
-      'plugins.password: a repo graph cannot set password',
+      'no auth plugin github; auths: none, token, password',
       'token',
     ]);
   });
@@ -99,7 +83,6 @@ describe('studio gate', () => {
     vi.stubEnv('AGENTGRAPH_AUTH', 'token');
     vi.stubEnv('AGENTGRAPH_STUDIO_TOKEN', 'start-token');
     vi.stubEnv('AGENTGRAPH_STUDIO_API_TOKEN', 'script-token');
-    vi.stubEnv('AGI_STUDIO_PLUGINS', join(import.meta.dirname, '../examples/dashboard'));
     const { server, base } = await startStudioServer();
     const { port } = new URL(base);
     try {

@@ -102,7 +102,9 @@ describe('provider guidance', () => {
     const config = join(root, 'config.mjs');
     write(root, {
       'repo/readme.md': 'repo\n',
-      'config.mjs': `export default {
+      'config.mjs': `import root from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
+      export default {
+        plugins: root.plugins,
         harnesses: [{ name: 'custom', key: 'CUSTOM_KEY', classify: () => 'read', command: () => ({ cmd: 'true', args: [], input: '' }), parse: () => () => [] }],
         providers: [{ name: 'custom', harnesses: ['custom'], ready: () => false, setup: 'Configure the custom account first.' }]
       };`,

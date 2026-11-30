@@ -9,5 +9,5 @@
       "jotai": ["../../../studio/node_modules/jotai/dist/index.d.ts"]
     }
   },
-  "include": ["plugins/bench/BenchPage.tsx", "../../../studio/src/virtual.d.ts"]
+  "include": ["BenchPage.tsx", "../../../studio/src/virtual.d.ts"]
 }

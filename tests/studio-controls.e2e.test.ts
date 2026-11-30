@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ServerResponse } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BenchRow } from '../examples/plugins/bench/plugins/bench/data.ts';
+import type { BenchRow } from '../examples/plugins/bench/data.ts';
 import { tmp } from './kit.ts';
 import { createStudioServer } from './studio.ts';
 
@@ -133,9 +133,11 @@ describe.skipIf(!chrome)(`bench controls in Chrome${chrome ? '' : ' (Chrome/Chro
 
   beforeAll(async () => {
     root = tmp('bench-controls');
-    vi.stubEnv('AGI_STUDIO_DIR', undefined);
+    const graph = tmp('bench-graph');
+    writeFileSync(join(graph, 'settings.yaml'), 'plugins: {}\n');
+    vi.stubEnv('AGI_STUDIO_DIR', graph);
     vi.stubEnv('AGI_STUDIO_DATA', root);
-    vi.stubEnv('AGI_STUDIO_PLUGINS', join(import.meta.dirname, '../examples/plugins/bench'));
+    vi.stubEnv('AGENTGRAPH_CONFIG', join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts'));
     server = await createStudioServer(['react', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime']);
     server.middlewares.stack.unshift({
       route: '/api/plugins/bench/data',

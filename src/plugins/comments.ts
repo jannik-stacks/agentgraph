@@ -29,27 +29,28 @@ const findRequest = (body: string) => {
   return undefined;
 };
 
-export const comments = makePlugin({
-  name: 'comments',
-  triggers: { issue_comment: { settingsSchema: IssueTrigger } },
-  syntax: {
-    match: (event, { workflows }) => {
-      const request = event.kind === 'comment' && event.comment ? findRequest(event.comment.body) : undefined;
-      if (!request) return undefined;
-      const words = request.command?.split(':') ?? [];
-      const workflow = workflows.includes(words[0] ?? '') ? words.shift() : undefined;
-      const [verb = 'answer', step, ...extra] = words;
-      const text = texts[verb];
-      return {
-        verb: extra.length ? request.command! : verb,
-        ...(workflow !== undefined && { workflow }),
-        input: { ...(step !== undefined && { step }), ...(text && { [text]: request.text }) },
-      } satisfies EventCall;
+export const comments = () =>
+  makePlugin({
+    name: 'comments',
+    triggers: { issue_comment: { settingsSchema: IssueTrigger } },
+    syntax: {
+      match: (event, { workflows }) => {
+        const request = event.kind === 'comment' && event.comment ? findRequest(event.comment.body) : undefined;
+        if (!request) return undefined;
+        const words = request.command?.split(':') ?? [];
+        const workflow = workflows.includes(words[0] ?? '') ? words.shift() : undefined;
+        const [verb = 'answer', step, ...extra] = words;
+        const text = texts[verb];
+        return {
+          verb: extra.length ? request.command! : verb,
+          ...(workflow !== undefined && { workflow }),
+          input: { ...(step !== undefined && { step }), ...(text && { [text]: request.text }) },
+        } satisfies EventCall;
+      },
+      format: ({ verb, workflow, input = {} }) => {
+        const words = [workflow, verb === 'answer' ? undefined : verb, input.step].filter(w => w !== undefined);
+        const text = input.text ?? input.why;
+        return `/agent${words.map(w => `:${w}`).join('')}${text ? ` ${text}` : ''}`;
+      },
     },
-    format: ({ verb, workflow, input = {} }) => {
-      const words = [workflow, verb === 'answer' ? undefined : verb, input.step].filter(w => w !== undefined);
-      const text = input.text ?? input.why;
-      return `/agent${words.map(w => `:${w}`).join('')}${text ? ` ${text}` : ''}`;
-    },
-  },
-});
+  });

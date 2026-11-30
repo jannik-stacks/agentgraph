@@ -4,8 +4,10 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { Effect } from 'effect';
-import { retiredIn } from '../src/folder.ts';
-import { harnesses, loadShippedGraph } from './fixtures.ts';
+import { loadGraph, retiredIn } from '../src/folder.ts';
+import config from '../examples/plugins/agentgraph.config.ts';
+import { harnesses } from './fixtures.ts';
+import { mention } from './fixtures/triggers/mention.ts';
 import { tmp } from './kit.ts';
 
 const examples = join(import.meta.dirname, '..', 'examples');
@@ -14,12 +16,12 @@ const graphDirs = readdirSync(examples)
   .map(name => join(examples, name))
   .filter(dir => existsSync(join(dir, 'settings.yaml')))
   .concat(join(import.meta.dirname, 'fixtures', 'triggers'));
-const readGraphAgents = async (dir: string) =>
-  Object.values((await Effect.runPromise(loadShippedGraph(dir, harnesses))).agents);
+const loadExample = (dir: string) => loadGraph(dir, harnesses, undefined, [...config.plugins, mention()]);
+const readGraphAgents = async (dir: string) => Object.values((await Effect.runPromise(loadExample(dir))).agents);
 
 describe('example graphs', () => {
   it.each(graphDirs)('%s loads with no problems', async dir => {
-    await expect(Effect.runPromise(loadShippedGraph(dir, harnesses))).resolves.toMatchObject({
+    await expect(Effect.runPromise(loadExample(dir))).resolves.toMatchObject({
       workflows: expect.any(Object),
     });
   });
