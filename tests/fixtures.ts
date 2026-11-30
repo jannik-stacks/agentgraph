@@ -14,7 +14,7 @@ import { parse } from 'yaml';
 import settings from '../agentgraph.config.ts';
 import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src/folder.ts';
 import { readInstanceEnv } from '../src/main.ts';
-import type { Tracker, TrackerSetup } from '../src/tracker.ts';
+import type { makeTrackerSetup } from '../src/services.ts';
 import type { Result } from '../src/result.ts';
 import type { Problem } from '../src/workflow.ts';
 import { commit, git, tmp } from './kit.ts';
@@ -23,9 +23,11 @@ export const { harnesses } = settings;
 
 export const readTestSetup = async (
   defaults: Record<string, string> = {},
-  instance?: Parameters<typeof readInstanceEnv>[0],
-  tracker: Partial<TrackerSetup<Tracker | Subjects>> = {}
-) => ({ ...(await readInstanceEnv(instance, {}, defaults)), tracker: tracker as TrackerSetup<Tracker | Subjects> });
+  instance?: Parameters<typeof readInstanceEnv>[0]
+) => ({
+  ...(await readInstanceEnv(instance, {}, defaults)),
+  tracker: {} as Awaited<ReturnType<typeof makeTrackerSetup>>,
+});
 
 export const plant = (dir: string, admin?: string) => {
   const evil = tmp('evil');
@@ -178,7 +180,6 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       hooks: shared.hooks,
       keys: shared.keys,
       data: { folder: folder().data!, github: github().data! },
-      trackers: {},
       syntaxes: [comments().syntax!],
       triggers: builtinTriggers,
       watches: {},

@@ -87,7 +87,6 @@ describe('a base that moved', () => {
         judged,
         [start('r2'), reply({ kind: 'comment', body: 'Fine.' })],
       ],
-      undefined,
       spec => existsSync(join(spec.dir, 'hello.txt')) && seen.push(readFileSync(join(spec.dir, 'hello.txt'), 'utf8'))
     );
     await run(syncIssue(graph));

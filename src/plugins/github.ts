@@ -1,22 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { promisify } from 'node:util';
-import {
-  Cache,
-  Clock,
-  Config,
-  Effect,
-  Exit,
-  Layer,
-  Option,
-  Redacted,
-  Schedule,
-  Schema,
-  Stream,
-  Semaphore,
-} from 'effect';
-import { isBotLogin, isAgentBranch, branchPrefix, Tracker, type TrackerSetup } from '../tracker.ts';
-import { type Applied, type Comment, type Event, type Issue, readIssueNumber } from '../event.ts';
+import { Cache, Clock, Config, Effect, Exit, Option, Redacted, Schedule, Schema, Stream, Semaphore } from 'effect';
+import { type Applied, type Comment, type Event, type Issue, isBotLogin, readIssueNumber } from '../event.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -56,7 +42,7 @@ import {
   parseIssueSearch,
 } from './subjects.ts';
 import type { RequestHost } from '../define.ts';
-import { hostGit, mergeTreeOnto, commitPublishedTree, readGit } from '../git.ts';
+import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, commitPublishedTree, readGit } from '../git.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type User = { login: string; type?: string } | null | undefined;
@@ -1284,18 +1270,9 @@ export const makeGithub = (
           })
         ),
     };
-    const tracker: Tracker['Service'] = {
-      plugin: 'github',
-      slug: me,
-      ...(studio && { studio }),
-    };
-    return { reads, writes, tracker };
+    return { reads, writes };
   }
 };
-
-/** @internal */
-export const githubTracker = (...args: Parameters<typeof makeGithub>): Layer.Layer<Tracker> =>
-  Layer.sync(Tracker, () => makeGithub(...args).tracker);
 
 export const readInstallationReach = (app: { repo: string; id: string; key: Redacted.Redacted }, fetch?: Fetch) =>
   Effect.gen(function* () {
@@ -1316,7 +1293,6 @@ export const readInstallationReach = (app: { repo: string; id: string; key: Reda
     return lines;
   });
 
-const setups = new Map<string, TrackerSetup>();
 const tokens = new Map<string, AppToken>();
 const readers = new Map<string, ReturnType<typeof makeGithub>>();
 
@@ -1373,6 +1349,9 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
         setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
         readData: (_, host) => readGithub(host).reads.readData(readIssueNumber(host.subject)),
         writeData: (payload, host) => readGithub(host).writes.writeData(payload, host),
+        tracker: (_, host) =>
+          Effect.succeed({ origin: `https://github.com/${readApp(host).app.repo}.git`, links: true as const }),
+        token: (_, host) => readApp(host).token('read'),
       }),
     },
     watch: async context => {
@@ -1397,22 +1376,4 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
       };
     },
     env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_WEBHOOK_SECRET'],
-    tracker: (host): TrackerSetup => {
-      const { app, named, token } = readApp(host);
-      const cached = JSON.stringify([named, host.studio]);
-      const known = setups.get(cached);
-      if (known) return known;
-      const layers = new Map<string, Layer.Layer<Tracker>>();
-      const setup: TrackerSetup = {
-        layer: trust => {
-          const key = JSON.stringify(trust) ?? '';
-          const layer = layers.get(key) ?? githubTracker(app, { token, trust, studio: host.studio });
-          layers.set(key, layer);
-          return layer;
-        },
-        origin: { origin: `https://github.com/${app.repo}.git`, token: token('read') },
-      };
-      setups.set(cached, setup);
-      return setup;
-    },
   });

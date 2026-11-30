@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Fiber, Layer, Logger, Redacted, Result } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { Tracker } from '../src/tracker.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { makeGithub } from '../src/plugins/github.ts';
 import { makeSubject, type Subject } from '../src/event.ts';
@@ -94,7 +93,7 @@ const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
   const send = (request: { _tag: string }, payload: unknown, subject?: Subject, operation?: string) =>
     Effect.flatMap(currentRunLinkRef, link =>
       handlers[request._tag]!(payload as never, {
-        subject: subject ?? makeSubject(github.tracker, 0),
+        subject: subject ?? makeSubject({ plugin: 'github' }, 0),
         operation: operation ?? link?.operation ?? randomUUID(),
       })
     );
@@ -105,7 +104,7 @@ const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
     find: () => Effect.die('unused'),
     events: () => Effect.die('unused'),
     base: Effect.die('unused'),
-    tracker: github.tracker,
+    tracker: { plugin: 'github' },
   });
 };
 
@@ -113,10 +112,7 @@ const githubLayer = (...args: Parameters<typeof makeGithub>) =>
   Layer.unwrap(
     Effect.sync(() => {
       const github = makeGithub(...args);
-      return Layer.mergeAll(
-        Layer.succeed(Tracker, github.tracker),
-        Layer.succeed(Subjects, makeGithubSubjects(github))
-      );
+      return Layer.succeed(Subjects, makeGithubSubjects(github));
     })
   );
 
@@ -137,7 +133,7 @@ const findMutations = (f: ReturnType<typeof fake>) =>
     .filter(c => c.path === '/graphql')
     .map(c => /mutation[^{]*\{\s*(\w+)/.exec((c.body as { query: string }).query)?.[1]);
 
-const run = <A, E>(f: ReturnType<typeof fake>, effect: Effect.Effect<A, E, Tracker | Subjects>) =>
+const run = <A, E>(f: ReturnType<typeof fake>, effect: Effect.Effect<A, E, Subjects>) =>
   Effect.runPromise(Effect.provide(effect, githubLayer(app, { fetch: f.fetch })));
 
 const issue = (n: number, more: object = {}) => ({

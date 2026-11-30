@@ -46,11 +46,11 @@ The clone lists `schedule()`, and the package build ships its service entry. <!-
 
 ### Project boards
 
-Set `issues.column` to a Status column. Set `project` to `owner/number` to select a board. Otherwise the GitHub tracker trusts columns on the repository owner's boards. With both `label` and `column`, either starts work. A column start also adds the label. Leaving the column keeps the run active. [Board credentials](github.md#project-boards) <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#githubTracker src/run/events.ts#makeColumnTrust src/run/sync.ts#startTriggeredRuns -->
+Set `issues.column` to a Status column. Set `project` to `owner/number` to select a board. Otherwise the GitHub tracker trusts columns on the repository owner's boards. With both `label` and `column`, either starts work. A column start also adds the label. Leaving the column keeps the run active. [Board credentials](github.md#project-boards) <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/run/events.ts#makeColumnTrust src/run/sync.ts#startTriggeredRuns -->
 
 ## Trust and scope
 
-The GitHub tracker requires write access and excludes bot accounts. An explicit instance trust list limits access to named writers. Without a list, a writer must be an owner, member or collaborator when GitHub supplies an association. The tracker caches successful permission lookups for ten minutes. It withholds text from untrusted authors. The graph's `milestone` limits new work. [Instance settings](local.md#named-instances-and-settings) <!-- code: src/plugins/github.ts#githubTracker src/harnesses.ts#getSettings src/run/events.ts#isInScope -->
+The GitHub tracker requires write access and excludes bot accounts. An explicit instance trust list limits access to named writers. Without a list, a writer must be an owner, member or collaborator when GitHub supplies an association. The tracker caches successful permission lookups for ten minutes. It withholds text from untrusted authors. The graph's `milestone` limits new work. [Instance settings](local.md#named-instances-and-settings) <!-- code: src/plugins/github.ts#makeGithub src/harnesses.ts#getSettings src/run/events.ts#isInScope -->
 
 ## Commands
 

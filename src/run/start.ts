@@ -1,9 +1,16 @@
 import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
-import { formatIssueLinks } from '../tracker.ts';
 import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
-import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
+import {
+  type Applied,
+  type Issue,
+  type VerbCall,
+  isRunOn,
+  makeSubject,
+  readIssueNumber,
+  type Subject,
+} from '../event.ts';
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
@@ -11,6 +18,12 @@ import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './set
 import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
 import { isCommand, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
+
+const formatIssueLinks = (t: Pick<Issue, 'stacksOn' | 'dependsOn'>) =>
+  [
+    ...(t.stacksOn === undefined ? [] : [`Stacks on #${t.stacksOn}`]),
+    ...(t.dependsOn ?? []).map(n => `Depends on #${n}`),
+  ].join('\n');
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
   id: `${w.name}-${subject.id}-${at.replace(/\D/g, '')}`,

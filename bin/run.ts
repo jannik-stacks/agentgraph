@@ -384,7 +384,7 @@ if (!i) {
 async function openTracker(instance: Instance, scope: InstanceEnv) {
   const current = scope.settings;
   const setup = await makeTrackerSetup(current).catch((e: Error) => fail(e.message, 1));
-  if (setup.origin.mirror && !existsSync(setup.origin.mirror))
+  if (setup.mirror && !existsSync(setup.mirror))
     fail(
       `the tracker folder ${instance.tracker} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
     );
@@ -447,7 +447,7 @@ function handles(layer: Layer.Layer<Subjects>, request: PluginRequest, config: C
 }
 
 function ensureMirrorBase(setup: Awaited<ReturnType<typeof makeTrackerSetup>>, i: Instance) {
-  return setup.origin.mirror ? ensureBase({ ...i, tracker: dirname(setup.origin.mirror) }) : undefined;
+  return setup.mirror ? ensureBase({ ...i, tracker: dirname(setup.mirror) }) : undefined;
 }
 
 async function exportToRepo(
@@ -467,7 +467,7 @@ async function exportToRepo(
 
 async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType<typeof openTracker>>, graph: string) {
   trackerSetup = setup;
-  const writer = setup.writeAs?.(i.owner, current.trust);
+  const writer = setup.layer(current.trust, i.owner);
   const format = (await readConfiguredPlugins(current.config)).syntaxes[0]?.format;
   const startInstruction = async (instruction: Instruction) => {
     const graph = await synced();
@@ -492,7 +492,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
       runLocalActions(
         makeInstanceHost(
           { data: i.data, ...(format && { format }) },
-          { ...setup, layer: writer ?? setup.layer(current.trust) },
+          { layer: writer, local: setup.local },
           { instance: i, drive: startInstruction }
         ),
         call
@@ -511,7 +511,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
       return openStudio(i);
     case 'start': {
       if (instruction) return printRuns(await act(client => client.instruct(instruction)));
-      const writeAs = setup.writeAs ?? fail("open the issue on the tracker; the App's own issues do not start runs");
+      if (!setup.local) fail("open the issue on the tracker; the App's own issues do not start runs");
       const text = rest.join(' ').trim();
       if (!text) fail(`start takes the issue text\n${usage}`);
       const graph = await synced();
@@ -522,7 +522,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         );
       const issue = await writeTriggeringIssue(
         loaded,
-        writeAs(i.owner, loaded.trust),
+        setup.layer(loaded.trust, i.owner),
         text,
         i.owner,
         values.workflow,
@@ -532,7 +532,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
       return runIssueInForeground(i, issue, graph);
     }
     case 'say': {
-      const tracker = writer ?? fail("comment on the tracker; the App's own comments do not reach runs");
+      const tracker = setup.local ? writer : fail("comment on the tracker; the App's own comments do not reach runs");
       if (!readText()) fail(`say takes text\n${usage}`);
       const issue = await findPullIssue(tracker, i.data, numbered(), scope.config);
       const graph = await synced();

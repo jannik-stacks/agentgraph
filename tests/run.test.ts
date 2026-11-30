@@ -43,7 +43,7 @@ const registry = { registry: { triggers: builtinTriggers } };
 const writeStatusHook = (name: string, body: string) =>
   makeRemotePluginSource(
     name,
-    `import { definePlugin, FindSubjects, makePlugin, optional } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', needs: definePlugin({ name: '${name}', needs: { find: optional(FindSubjects) } }).needs, on: { status: async (change, ctx) => { ${body} } } });\n`
+    `import { FindSubjects, makePlugin, optional } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', needs: { find: optional(FindSubjects) }, on: { status: async (change, ctx) => { ${body} } } });\n`
   );
 
 describe('drive', () => {
@@ -232,7 +232,7 @@ describe('drive', () => {
   it('does not remove a replacement lock when its walk closes', async () => {
     const where = world();
     const lock = join(where.data, '.locks', 'run-7.lock');
-    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]], undefined, () => {
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]], () => {
       writeFileSync(lock, 'replacement');
     });
     await run(runSteps(w, fresh(), graph));
@@ -816,7 +816,6 @@ describe('drive', () => {
         [start('i1'), wrote('secret.txt', 'key\n'), reply(push, pull)],
         judged,
       ],
-      undefined,
       undefined,
       to => to === 'stopped' && refusals-- > 0
     );

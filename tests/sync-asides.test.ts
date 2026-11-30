@@ -390,14 +390,9 @@ describe('syncIssue', () => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
     say(where, comment(8, 'morgan', true, '/agent why the greeting?', '2026-10-16T00:00:05.000Z'));
-    const { run } = services(
-      where,
-      [[start('f'), reply({ kind: 'comment', body: 'For the example.' })]],
-      undefined,
-      () => {
-        say(where, { issue: 8, kind: 'approved', actor: 'morgan', trusted: true, at: '2026-10-16T00:00:06.000Z' });
-      }
-    );
+    const { run } = services(where, [[start('f'), reply({ kind: 'comment', body: 'For the example.' })]], () => {
+      say(where, { issue: 8, kind: 'approved', actor: 'morgan', trusted: true, at: '2026-10-16T00:00:06.000Z' });
+    });
     await run(waiting(where));
     writeIssueAt(
       issuePath(where.tracker, 8, 'pull.json'),

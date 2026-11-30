@@ -34,7 +34,6 @@ describe('session input and output', () => {
         [start('t1'), reply({ kind: 'comment', body: 'Brief: add hello.txt' })],
         [start('i1'), reply(ask('Which greeting?'))],
       ],
-      undefined,
       spec => {
         seen.push({ input: spec.input!, output: spec.output!, files: readdirSync(spec.input!).sort() });
         expect(readFileSync(join(spec.input!, 'issue.md'), 'utf8')).toContain('## #7 Add a greeting');
@@ -65,7 +64,6 @@ describe('session input and output', () => {
     const { run } = services(
       where,
       [[start('t1'), reply(ask('From the reply?'))]],
-      undefined,
       plantOnce(output => writeFileSync(join(output, 'result.json'), JSON.stringify([ask('From the file?')])))
     );
     expect(await run(runSteps(w, fresh(), graph))).toMatchObject({ status: 'waiting', reason: 'From the file?' });
@@ -96,7 +94,6 @@ describe('session input and output', () => {
     const { run } = services(
       where,
       [[start('t1'), reply(ask('Ignored'))]],
-      undefined,
       plantOnce(output => plant(output, outside))
     );
     expect(await run(runSteps(w, fresh(), graph))).toMatchObject({
@@ -115,7 +112,6 @@ describe('session input and output', () => {
     const { run } = services(
       where,
       [[start('t1'), reply(ask('Done?'))]],
-      undefined,
       plantOnce(output => {
         outputs.push(output);
         mkdirSync(join(output, 'notes'));
@@ -135,7 +131,6 @@ describe('session input and output', () => {
     const { run } = services(
       where,
       [[start('t1'), reply(ask('Ignored'))]],
-      undefined,
       plantOnce(output => {
         outputs.push(output);
         writeFileSync(join(output, 'result.json'), JSON.stringify([ask('From the file?')]));
@@ -174,7 +169,6 @@ describe('session input and output', () => {
         [start('j'), result({ pass: true, why: 'from the tool' })],
         [start('k'), result({ pass: true, why: 'from the tool' })],
       ],
-      undefined,
       spec => {
         expect(readFileSync(join(spec.input!, 'context.md'), 'utf8')).toBe('the context');
         writeFileSync(join(spec.output!, 'result.json'), outputs.shift()!);

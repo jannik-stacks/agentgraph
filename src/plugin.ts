@@ -10,7 +10,7 @@ import type { Applied, Event, EventCall, Move, Issue, IssueStatus, Subject } fro
 import { type KeyClaim, type KeyLocation, makeKeyClaims } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { readPricesPath, type TokenCounts } from './prices.ts';
-import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
+import { formatNeeds, type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
@@ -131,10 +131,6 @@ export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<(
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
 
-export type TrackerHost = { repo: string; studio: string; dir?: string };
-
-type TrackerFactory<S, T = unknown> = (context: PluginContext<S> & TrackerHost) => T;
-
 export type RunnerHost = { data: string; image?: string; cache?: string; direct?: string[] };
 
 type RunnerFactory<S, L = Layer.Layer<never, unknown>> = (context: PluginContext<S> & RunnerHost) => L;
@@ -252,13 +248,12 @@ type PluginHooks<S, K> = {
   session?: SessionHook<S, K>;
 };
 
-const fields = ['tracker', 'runner', 'syntax', 'triggers', 'watch', 'key', 'claims', 'data'] as const;
+const fields = ['needs', 'runner', 'syntax', 'triggers', 'watch', 'key', 'claims', 'data'] as const;
 
 export const makePlugin = <
   S = undefined,
   D = unknown,
   I = D,
-  T = unknown,
   L extends Layer.Layer<never, unknown> = Layer.Layer<never, unknown>,
   W extends Record<string, unknown> = Record<string, unknown>,
   K = undefined,
@@ -267,7 +262,7 @@ export const makePlugin = <
     key?: Schema.Codec<K, unknown>;
     claims?: readonly { at: KeyLocation | 'on'; key: string; schema: Schema.Top }[];
     data?: typeof PluginFile.Type.data;
-    tracker?: TrackerFactory<S, T>;
+    needs?: Parameters<typeof formatNeeds>[0];
     syntax?: Syntax;
     runner?: RunnerFactory<S, L>;
     page?: {
@@ -283,7 +278,10 @@ export const makePlugin = <
   } & ([S] extends [undefined]
       ? { settingsSchema?: Schema.Codec<S, unknown> }
       : { settingsSchema: Schema.Codec<S, unknown> })
-) => definition;
+) => {
+  const { needs, ...rest } = definition;
+  return { ...rest, ...(needs && { needs: formatNeeds(needs) }) };
+};
 
 export const makeRemotePlugin = (entry: ServedEntry) => {
   const { manifest, settingsSchema, triggers, data, call, watch } = makeService(entry);
@@ -315,7 +313,6 @@ const PluginFile = Schema.Struct({
       reads: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(ownerPattern)))),
     })
   ),
-  tracker: Schema.optional(Fn<TrackerFactory<unknown>>()),
   env: Schema.optional(Schema.Array(Schema.String)),
   syntax: Schema.optional(
     Schema.Struct({
@@ -368,7 +365,6 @@ export const readPlugins = async (
   } & Partial<
     Record<(typeof hookKinds)[number], (input: unknown, context: HookContext<unknown, unknown>) => Promise<unknown>>
   >)[] = [];
-  const trackers: Record<string, (host: PluginHost & TrackerHost) => unknown> = {};
   const syntaxes: Syntax[] = [];
   const triggers: Record<string, Trigger & { plugin: string }> = {};
   const claims: KeyClaim[] = [];
@@ -431,7 +427,7 @@ export const readPlugins = async (
     if (!(plugin.settingsSchema ?? plugin.manifest?.key ?? placed) && JSON.stringify(configured ?? {}) !== '{}')
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
     const decoded = settings && plugin.settingsSchema && parseSettings(plugin.settingsSchema, configured ?? {}, name);
-    const { tracker, runner, watch } = plugin;
+    const { runner, watch } = plugin;
     env[name] = plugin.env ?? [];
     const context = (h: PluginHost): PluginContext<unknown> => ({
       settings: decoded,
@@ -441,7 +437,6 @@ export const readPlugins = async (
       files: makePluginFiles(h.data, name),
       log: message => console.error(`${name}: ${message}`),
     });
-    if (tracker) trackers[name] = h => tracker({ ...h, ...context(h) });
     if (plugin.syntax) syntaxes.push(plugin.syntax);
     const { key, claims: claimed = [] } = plugin.manifest ?? {};
     const own = key ? (['settings', 'workflow', 'step'] as const).map(at => ({ at, key: name, schema: key })) : [];
@@ -519,7 +514,6 @@ export const readPlugins = async (
     tools,
     pages,
     hooks,
-    trackers,
     syntaxes,
     triggers,
     keys: makeKeyClaims(claims),

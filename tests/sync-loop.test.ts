@@ -505,35 +505,6 @@ describe('start with one issue', () => {
 });
 
 describe('the loop', () => {
-  it('waits out the quiet period on a hosted loop pass and not on a folder loop pass', async () => {
-    const sandbox = join(import.meta.dirname, '..', 'examples', 'sandbox');
-    const env = { AGENTGRAPH_REPO: 'acme/sandbox', AGENTGRAPH_PROXY_KEYS: '*=k', AGENTGRAPH_DIR: sandbox };
-    const pass = async (local: boolean) => {
-      const where = world();
-      const doubles = (s: Settings) =>
-        Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(s.data), hostSandbox(where.origin), replaySession([]));
-      writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
-      say(where, {
-        issue: 7,
-        kind: 'label',
-        label: 'triage',
-        actor: 'morgan',
-        trusted: true,
-        at: new Date().toISOString(),
-      });
-      const drives = makeDrivePool();
-      const setup = await readTestSetup(env, undefined, { debounce: !local });
-      try {
-        await main({ graph: sandbox, issue: 'all', data: where.data, pool: drives, setup }, doubles);
-        return Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
-      } finally {
-        await drives.stop();
-      }
-    };
-    expect((await pass(false)).length).toBe(0);
-    expect((await pass(true)).length).toBe(1);
-  });
-
   it('replays events delivered before a crash, drives their issue once and takes a second delivery as nothing', async () => {
     const where = world();
     const sandbox = join(import.meta.dirname, '..', 'examples', 'sandbox');

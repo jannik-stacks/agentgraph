@@ -44,7 +44,6 @@ describe('a run branch that moved', () => {
       const next = services(
         where,
         [[start('a'), ...(conflict ? [wrote('hello.txt', 'resolved\n')] : []), reply(push, pull)]],
-        undefined,
         spec => {
           before = readFileSync(join(spec.dir, 'hello.txt'), 'utf8');
           if (!conflict) expect(readFileSync(join(spec.dir, 'other.txt'), 'utf8')).toBe('upstream\n');
@@ -121,7 +120,7 @@ describe('a run branch that moved', () => {
     git(seed, 'push', '-q', where.origin, 'HEAD:main');
     const onto = git(seed, 'rev-parse', 'HEAD');
     let pending = false;
-    const next = services(where, [[start('a'), reply(push, pull)]], undefined, spec => {
+    const next = services(where, [[start('a'), reply(push, pull)]], spec => {
       pending = existsSync(join(spec.dir, 'pending.txt'));
     });
     const done = await next.run(
@@ -169,7 +168,7 @@ describe('a run branch that moved', () => {
       )
     );
     const tip = git(where.origin, 'rev-parse', 'agentgraph/7');
-    const next = services(where, [[start('a'), reply(push, pull)]], undefined, spec => {
+    const next = services(where, [[start('a'), reply(push, pull)]], spec => {
       expect(readFileSync(join(spec.dir, 'other.txt'), 'utf8')).toBe('upstream\n');
       expect(readFileSync(join(spec.dir, 'pending.txt'), 'utf8')).toBe('pending\n');
     });
@@ -268,7 +267,6 @@ describe('a run branch that moved', () => {
         [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
         [start('a'), reply({ kind: 'ask', question: 'Cannot publish?' })],
       ],
-      undefined,
       spec => {
         rmSync(join(spec.dir, 'link.txt'), { force: true });
         symlinkSync('README.md', join(spec.dir, 'link.txt'));
@@ -313,7 +311,6 @@ describe('a run branch that moved', () => {
         [start('a'), wrote('hello.txt', 'pending\n'), reply(push, pull)],
         [start('a'), reply(push, pull)],
       ],
-      undefined,
       spec => {
         if (++opened === 1) {
           writeFileSync(join(seed, 'other.txt'), 'human\n');

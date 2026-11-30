@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs';
 import { cp, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Context, Deferred, Effect, Exit, Stream, Option, Result } from 'effect';
-import type { Tracker } from '../tracker.ts';
 import { Subjects } from '../subjects.ts';
 import { Store } from '../store.ts';
 import { Session } from '../session.ts';
@@ -29,7 +28,7 @@ import {
   type SandboxError,
 } from '../types.ts';
 
-export type Services = Tracker | Subjects | Store | Session | Sandbox;
+export type Services = Subjects | Store | Session | Sandbox;
 
 export const makeAgentSessionSpec = (
   graph: Graph,

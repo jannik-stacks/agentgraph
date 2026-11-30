@@ -34,6 +34,18 @@ export const ReadEvents = Rpc.make('subjects.events', {
 
 export const ReadBase = Rpc.make('checkout.base', { success: Schema.String, error: TrackerError });
 
+export const ReadCheckoutToken = Rpc.make('checkout.token', { success: Schema.String, error: TrackerError });
+
+export const ReadTracker = Rpc.make('tracker.read', {
+  success: Schema.Struct({
+    origin: Schema.String,
+    mirror: Schema.optionalKey(Schema.String),
+    links: Schema.optionalKey(Schema.Literal(true)),
+    local: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  error: TrackerError,
+});
+
 export const WriteSubject = Rpc.make('subject.write', {
   payload: { proposal: Proposal, link: Schema.optionalKey(RunLink), checkout: Schema.optionalKey(Schema.String) },
   success: Applied,
@@ -115,6 +127,8 @@ export const routed: ReadonlySet<string> = new Set(
     FindSubjects,
     ReadEvents,
     ReadBase,
+    ReadCheckoutToken,
+    ReadTracker,
     WriteSubject,
     FindWrite,
     SetStatus,

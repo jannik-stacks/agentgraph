@@ -80,9 +80,20 @@ export const makeHandler = <R extends PluginRequest>(
   run: (payload: Rpc.Payload<R>, host: RequestHost) => Answer<R>
 ) => ({ [request._tag]: { digest: readDigest(request), hook: runHook(request, run as RequestHook, run) } });
 
+type Needs = Record.ReadonlyRecord<string, PluginRequest | { request: PluginRequest; optional: true }>;
+
+const readNeeds = (needs: Needs) => Record.map(needs, need => ('optional' in need ? need : { request: need }));
+
+export const formatNeeds = (needs: Needs) =>
+  Record.map(readNeeds(needs), ({ request, ...rest }) => ({
+    ...rest,
+    request: request._tag,
+    digest: readDigest(request),
+  }));
+
 export const definePlugin = <
   K extends Record.ReadonlyRecord<string, PluginKey>,
-  N extends Record.ReadonlyRecord<string, PluginRequest | { request: PluginRequest; optional: true }>,
+  N extends Needs,
   H extends readonly PluginRequest[] = [],
 >(
   plugin: {
@@ -97,8 +108,7 @@ export const definePlugin = <
   for (const [key, value] of Record.toEntries(own))
     if (key !== name && (Schema.isSchema(value) || value.at.some(at => at === 'workflow' || at === 'step')))
       throw new Error(`plugin ${name}: key ${key} can sit in settings or on only; the key ${name} can sit anywhere`);
-  const listed: Record.ReadonlyRecord<string, PluginRequest | { request: PluginRequest; optional: true }> = needs;
-  const wanted = Record.map(listed, need => ('optional' in need ? need : { request: need }));
+  const wanted = readNeeds(needs);
   const declared = new Map(handles.map(request => [request._tag, request]));
   if (declared.size < handles.length) throw new Error(`plugin ${name} lists a request twice in handles`);
   const given = Record.filter(
@@ -167,11 +177,7 @@ export const definePlugin = <
     ...(claims.length > 0 && { claims }),
     ...(Object.keys(on).length > 0 && { on }),
     ...(events && { watch }),
-    needs: Record.map(wanted, ({ request, ...rest }) => ({
-      ...rest,
-      request: request._tag,
-      digest: readDigest(request),
-    })),
+    needs: formatNeeds(needs),
     ...(!Record.isEmptyRecord(handlers) && { handles: handlers }),
   };
 };

@@ -4,11 +4,11 @@ import { basename, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { ConfigProvider, Effect, identity, Layer, Struct } from 'effect';
 import { runInstruction, type Instruction } from './run/instruction.ts';
-import { issueDebounceMs, syncIssue, type DriveFork } from './run/sync.ts';
+import { syncIssue, type DriveFork } from './run/sync.ts';
+import { isBotLogin } from './event.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
 import { findTriggerColumns } from './run/events.ts';
-import { isBotLogin } from './tracker.ts';
 import { readSubjectEvents, type Subjects, writeSubject } from './subjects.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
@@ -213,13 +213,7 @@ export const start = (
         : one.poll && pool
           ? Effect.as(scanInbox(graph, one.data, fork, pool.gates), [])
           : one.issue === 'all'
-            ? scanIssuesAndRunningRuns(
-                graph,
-                pool && one.setup.tracker.debounce ? issueDebounceMs : 0,
-                one.meta,
-                fork,
-                pool?.gates
-              )
+            ? scanIssuesAndRunningRuns(graph, one.meta, fork, pool?.gates)
             : syncIssue(graph, { issue: one.issue, marked: one.marked, meta: one.meta, fork });
       return Effect.provide(
         !Object.keys(labels).length

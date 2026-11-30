@@ -4,7 +4,6 @@ import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { type Tracker } from '../src/tracker.ts';
 import { readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -236,7 +235,7 @@ describe('stacks', () => {
       )
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
-    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Sandbox | Session>) =>
+    const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runSteps(flow, run9(), merging));
     await run(Effect.flatMap(Store, s => s.put({ ...saved(where), reason: 'Which one?' })));
@@ -265,7 +264,7 @@ describe('stacks', () => {
       )
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
-    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Sandbox | Session>) =>
+    const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runSteps(flow, run9(), merging));
     move('more.txt', 'more\n');
@@ -474,7 +473,7 @@ describe('stacks', () => {
       )
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
-    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Sandbox | Session>) =>
+    const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
     await run(runSteps(flow, run9(), merging));
     rejected = false;
@@ -799,7 +798,7 @@ describe('compound engineering', () => {
       }))
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(counted, fileStore(where.data), hostSandbox(where.origin), replaySession([]));
-    const go = <A, E>(e: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>) =>
+    const go = <A, E>(e: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>) =>
       Effect.runPromise(e.pipe(Effect.provide(layer)));
     await go(done());
     expect(await go(syncIssue(looking))).toEqual([]);

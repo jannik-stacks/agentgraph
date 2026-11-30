@@ -11,9 +11,8 @@ import {
 } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { findBranchPull } from '../../tracker.ts';
 import { findSubjects, readSubject, writeSubject } from '../../subjects.ts';
-import { type Issue, type Applied, readIssueNumber } from '../../event.ts';
+import { findBranchPull, type Issue, type Applied, readIssueNumber } from '../../event.ts';
 import type { Proposal } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';

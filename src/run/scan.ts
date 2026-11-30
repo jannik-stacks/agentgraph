@@ -1,10 +1,10 @@
 import { Cache, Duration, Effect, Option, Schema, Semaphore } from 'effect';
 import { readInbox, writeInboxAcks } from './inbox.ts';
-import { Tracker, isAgentBranch } from '../tracker.ts';
 import { findSubjects, Subjects } from '../subjects.ts';
 import { Applied, type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
+import { isAgentBranch } from '../git.ts';
 import { Store } from '../store.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
@@ -28,7 +28,6 @@ const readIssueScan = (
   poll: { cursor: string; latest: Effect.Effect<Event[], TrackerError> } | undefined = undefined
 ) =>
   Effect.gen(function* () {
-    const tracker = yield* Tracker;
     const subjects = yield* Subjects;
     const [listing, invalidate] = yield* Effect.cachedInvalidateWithTTL(
       subjects.find({ state: 'open' }),
@@ -58,10 +57,7 @@ const readIssueScan = (
         marked: true,
         debounce,
         meta,
-        fork:
-          fork &&
-          ((id, effect) =>
-            fork(id, Effect.provideService(Effect.provideService(effect, Tracker, tracker), Subjects, subjects))),
+        fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Subjects, subjects))),
         defer: n => deferred.add(n),
       }).pipe(
         Effect.provideService(Subjects, {
@@ -87,18 +83,16 @@ const readIssueScan = (
 
 export const scanIssuesAndRunningRuns = (
   graph: Graph,
-  debounce = 0,
   meta?: Run['meta'],
   fork?: DriveFork,
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, debounce, fork);
+    const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, 0, fork);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks);
     const from = pickNewest(...all.map(r => r.started));
     const open = listed.filter(t => !t.pull && isInScope(graph, t));
-    const recent =
-      from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from) - debounce);
+    const recent = from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from));
     const requested = recent.filter(m => makeEventWithCall(graph, m).call !== undefined).map(m => m.issue);
     const ended = Object.values(graph.workflows)
       .filter(w => w.on.feedback)
@@ -154,7 +148,7 @@ export const scanInbox = (
   graph: Graph,
   data: string,
   fork: DriveFork | undefined,
-  gates: NonNullable<Parameters<typeof scanIssuesAndRunningRuns>[4]>
+  gates: NonNullable<Parameters<typeof scanIssuesAndRunningRuns>[3]>
 ) =>
   Effect.gen(function* () {
     const { pending } = readInbox(data);

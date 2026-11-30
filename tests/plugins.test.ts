@@ -97,9 +97,11 @@ it('loads the tracker example, which wraps a built-in by its package path, under
       `
 import { readPlugins } from ${JSON.stringify(pluginModule)};
 const { myFolder } = await import(${JSON.stringify(example)});
-const { trackers, watches } = await readPlugins([myFolder()]);
-const { github } = await import('@jannik-stacks/agi/trackers');
-console.log(trackers['my-folder']({ repo: '', studio: '', data: '/unused', env: {}, dir: '/t' }).origin.origin, github().name, Object.keys(watches));
+const { github, ReadTracker } = await import('@jannik-stacks/agi/trackers');
+const { openRequests, watches } = await readPlugins([myFolder()]);
+const tracker = { plugin: 'my-folder', dir: '/t' };
+const read = await openRequests('engine', { data: '/unused', env: {}, tracker }).need('tracker.read', undefined, ReadTracker);
+console.log(read.origin, github().name, Object.keys(watches));
 `,
     ],
     { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } }

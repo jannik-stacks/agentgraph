@@ -11,7 +11,6 @@ import { randomUUID } from 'node:crypto';
 import { Effect, Stream, Schedule } from 'effect';
 import { type Workflow, isQuiet, isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
-import { Tracker } from '../tracker.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
 import { Store, readLockedRun } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
@@ -57,7 +56,6 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
     yield* store
       .lock(`status-${run.subject.id}`)
       .pipe(Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('50 millis') }));
-    const tracker = yield* Tracker;
     const subjects = yield* Subjects;
     const n = readIssueNumber(run.subject);
     const before = yield* store.get(run.id);
@@ -86,7 +84,7 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
         });
       const thread = (t.pull ?? t.issue).number;
       yield* Effect.forEach(
-        proposeQuestion(before, run, t, [...others, run], tracker.studio, graph.registry.syntaxes[0]?.format),
+        proposeQuestion(before, run, t, [...others, run], subjects.tracker.studio, graph.registry.syntaxes[0]?.format),
         p =>
           writeOnce(
             run,
@@ -107,7 +105,7 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
           pulled,
           r => graph.workflows[r.workflow]?.steps.map(s => s.name) ?? [],
           r => spent.get(r.id)!,
-          { ...(pull && { pull: pull.url }), ...(tracker.studio && { studio: tracker.studio }) },
+          { ...(pull && { pull: pull.url }), ...(subjects.tracker.studio && { studio: subjects.tracker.studio }) },
           router
         );
         const on = pull?.number ?? n;

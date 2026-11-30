@@ -3,7 +3,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { ConfigProvider, Effect, type Layer } from 'effect';
 import { readGraphSource, readInstance, runGit, runRepoGit, writeInstance } from '../src/instance.ts';
 import { findBranch, findBranchIssue } from '../src/engine.ts';
-import { findPull } from '../src/tracker.ts';
+import { findPull } from '../src/plugins/folder.ts';
 import { isCommittedGraph } from '../src/mirror.ts';
 import type { Instance } from '../src/settings.ts';
 import { findSubjects, type Subjects } from '../src/subjects.ts';

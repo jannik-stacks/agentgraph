@@ -28,7 +28,7 @@ describe('custom tools in a run', () => {
     const plugin = makeRemotePluginSource(
       'search',
       `import { Schema } from 'effect';
-import { definePlugin, FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
+import { FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
 const search = tool({
   description: 'Search this repository',
   inputSchema: Schema.Struct({ query: Schema.String }),
@@ -39,7 +39,7 @@ const search = tool({
 });
 export default makePlugin({
   name: 'search',
-  needs: definePlugin({ name: 'search', needs: { find: FindSubjects } }).needs,
+  needs: { find: FindSubjects },
   tools: { issues: search, private: search },
 });
 `
@@ -148,7 +148,7 @@ export default makePlugin({
     const plugin = makeRemotePluginSource(
       'current',
       `import { Schema } from 'effect';
-import { definePlugin, ReadSubject, makePlugin, tool } from '@jannik-stacks/agi/plugins';
+import { ReadSubject, makePlugin, tool } from '@jannik-stacks/agi/plugins';
 const current = tool({
   description: 'Read the issue of this run',
   inputSchema: Schema.Struct({ note: Schema.optionalKey(Schema.String) }),
@@ -156,7 +156,7 @@ const current = tool({
 });
 export default makePlugin({
   name: 'current',
-  needs: definePlugin({ name: 'current', needs: { read: ReadSubject } }).needs,
+  needs: { read: ReadSubject },
   tools: { current },
 });
 `

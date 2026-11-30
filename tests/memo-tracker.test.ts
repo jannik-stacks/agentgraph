@@ -21,7 +21,7 @@ it('starts, says and closes on a third tracker plugin that core does not know', 
     pluginEnv: {},
     trackerDir: '',
   });
-  const writer = setup.writeAs!('morgan');
+  const writer = setup.layer(undefined, 'morgan');
   const graph = await Effect.runPromise(
     loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)
   );
@@ -29,7 +29,7 @@ it('starts, says and closes on a third tracker plugin that core does not know', 
   const data = mkdtempSync(join(tmpdir(), 'agentgraph-memo-'));
   const host = makeInstanceHost(
     { data },
-    { ...setup, layer: writer },
+    { layer: writer, local: setup.local },
     { instance: { data, owner: 'morgan' } as Instance, drive: async () => [] }
   );
   const closed = await Effect.runPromise(

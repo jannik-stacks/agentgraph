@@ -1,6 +1,6 @@
-import { Effect, Layer } from 'effect';
+import { Effect } from 'effect';
 import { makePlugin } from '@jannik-stacks/agi/plugins';
-import { makeSubjectHandlers, Tracker, type TrackerSetup } from '@jannik-stacks/agi/trackers';
+import { makeSubjectHandlers } from '@jannik-stacks/agi/trackers';
 
 type Note = {
   number: number;
@@ -24,6 +24,7 @@ export const memo = () =>
       find: ({ query }) => Effect.succeed(query === undefined ? notes.map(toIssue) : []),
       events: () => Effect.succeed([]),
       base: () => Effect.succeed('main'),
+      tracker: () => Effect.succeed({ origin: 'memo:', local: true as const }),
       findWrite: () => Effect.succeed(undefined),
       close: (_, { subject }) =>
         Effect.sync(() => {
@@ -47,10 +48,5 @@ export const memo = () =>
           }
           return { proposal, ok: false, reason: `memo cannot ${proposal.kind}` };
         }),
-    }),
-    tracker: (): TrackerSetup => ({
-      layer: () => Layer.succeed(Tracker, Tracker.of({ plugin: 'memo' })),
-      writeAs: () => Layer.succeed(Tracker, Tracker.of({ plugin: 'memo' })),
-      origin: { origin: 'memo:' },
     }),
   });

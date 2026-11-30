@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { isDeliveredTo } from '../src/run/events.ts';
-import { type Tracker } from '../src/tracker.ts';
 
 import { type Event, readIssueNumber } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
@@ -83,7 +82,7 @@ const splitIntoPartsAndDocsFollowUp = () => [
 const run = <A, E>(
   where: ReturnType<typeof world>,
   turns: SessionEvent[][],
-  effect: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>
+  effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>
 ) => {
   const layer = Layer.mergeAll(
     makeFolderLayer(where.tracker),

@@ -73,7 +73,7 @@ describe('landed checkout cleanup', () => {
     const locks = new Map([[7, Semaphore.makeUnsafe(1)]]);
     await engine.run(
       Effect.flatMap(Store, store =>
-        Effect.updateService(scanIssuesAndRunningRuns(graph, 0, undefined, undefined, locks), Sandbox, sandbox => ({
+        Effect.updateService(scanIssuesAndRunningRuns(graph, undefined, undefined, locks), Sandbox, sandbox => ({
           ...sandbox,
           readBranches: () =>
             Effect.andThen(

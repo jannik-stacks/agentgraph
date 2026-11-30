@@ -97,7 +97,7 @@ const setup = (sessions: number, holdSweep = false) => {
   const slots = { sessions: makeSlots(), parallel: makeSlots() };
   const pass = (g: Graph = graph) =>
     Effect.runPromise(
-      syncTracker(drives, fork => scanIssuesAndRunningRuns(g, 0, undefined, fork, drives.gates)).pipe(
+      syncTracker(drives, fork => scanIssuesAndRunningRuns(g, undefined, fork, drives.gates)).pipe(
         Effect.provide(layer),
         Effect.provideService(slotsRef, slots)
       )
@@ -437,11 +437,8 @@ describe('loop drives', () => {
 
   it('hears a stop posted during a foreground scan before applying the session reply', async () => {
     const where = world();
-    const engine = services(
-      where,
-      [[start('foreground'), reply({ kind: 'ask', question: 'Late question' })]],
-      undefined,
-      () => where.human('/agent:stop', '2026-10-16T00:02:00.000Z')
+    const engine = services(where, [[start('foreground'), reply({ kind: 'ask', question: 'Late question' })]], () =>
+      where.human('/agent:stop', '2026-10-16T00:02:00.000Z')
     );
     const [run] = await engine.run(scanIssuesAndRunningRuns({ ...small, workflows: { issue: flow } }));
     expect(run?.status).toBe('stopped');

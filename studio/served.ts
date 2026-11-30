@@ -81,15 +81,15 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
     scope.settings.graph = dir;
     const current = scope.settings;
     const setup = await makeTrackerSetup(current);
-    if (setup.origin.mirror && !existsSync(setup.origin.mirror)) throw new Error(whyTracker);
+    if (setup.mirror && !existsSync(setup.mirror)) throw new Error(whyTracker);
     const loaded = await loadGraph(dir, instance, scope);
     const trust = loaded.graph?.trust ?? current.trust;
     const host = await makeServedHost(instance.data, loaded.graph, {
-      ...setup,
-      layer: setup.writeAs?.(instance.owner, trust) ?? setup.layer(trust),
+      layer: setup.layer(trust, instance.owner),
+      local: setup.local,
     });
     const { config } = current;
-    return { name, title: name, dir, data: instance.data, config, files, local: !!setup.writeAs, host, ...loaded };
+    return { name, title: name, dir, data: instance.data, config, files, local: !!setup.local, host, ...loaded };
   } catch (e) {
     const problems = [{ path: 'instance.yaml', message: (e as Error).message }];
     return {
@@ -105,21 +105,20 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
 
 const readPlainServed = async (): Promise<ServedGraph> => {
   const { AGI_STUDIO_DIR: dir, AGI_STUDIO_DATA: data, AGI_STUDIO_TRACKER: tracker } = process.env;
-  const { makeFolderLayer, makeFolderSetup } = await readModule<typeof TrackerModule>('src/trackers.ts');
-  const setup =
-    tracker === undefined
-      ? undefined
-      : {
-          ...makeFolderSetup(tracker),
-          layer: (trust?: readonly string[]) => makeFolderLayer(tracker, undefined, trust),
-        };
+  const { makeFolderLayer } = await readModule<typeof TrackerModule>('src/trackers.ts');
   const makeHost = async (graph?: Graph) =>
     data
       ? {
-          host: await makeServedHost(data, graph, setup && { ...setup, layer: setup.layer(graph?.trust) }),
+          host: await makeServedHost(
+            data,
+            graph,
+            tracker === undefined
+              ? undefined
+              : { layer: makeFolderLayer(tracker, undefined, graph?.trust), local: true }
+          ),
         }
       : {};
-  const local = !!setup?.writeAs;
+  const local = tracker !== undefined;
   const plain = { name: '', title: basename(dir ?? data ?? ''), ...(data && { data }), files: [], local };
   if (!dir) return { ...plain, ...(await makeHost()), problems: [] };
   const { readInstanceEnv } = await readModule<typeof MainModule>('src/main.ts');

@@ -9,7 +9,6 @@ import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
-import { type Tracker, type TrackerSetup } from './tracker.ts';
 import {
   findSubjects,
   makeTrackerError,
@@ -93,15 +92,14 @@ export const writeClosedIssue = (data: string, issue: number) =>
 
 export const makeInstanceHost = (
   config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks']; format?: Syntax['format'] },
-  tracker?: Omit<TrackerSetup, 'layer'> & { layer: Layer.Layer<Tracker | Subjects> },
+  tracker?: { layer: Layer.Layer<Subjects>; local?: true | undefined },
   local?: { instance: Instance; drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
   const { data } = config;
   const store: InstanceHost['store'] = Effect.runSync(Store.pipe(Effect.provide(fileStore(data))));
-  const services =
-    tracker && Effect.runSync(Effect.cached(Effect.provide(Effect.context<Tracker | Subjects>(), tracker.layer)));
+  const services = tracker && Effect.runSync(Effect.cached(Effect.provide(Effect.context<Subjects>(), tracker.layer)));
   const missing = new TrackerError({ message: 'this studio serves no tracker' });
-  const provided = <A>(effect: Effect.Effect<A, TrackerError, Tracker | Subjects>) =>
+  const provided = <A>(effect: Effect.Effect<A, TrackerError, Subjects>) =>
     services ? Effect.flatMap(services, context => Effect.provide(effect, context)) : Effect.fail(missing);
   const fail = (e: unknown) => ActionError.make({ message: e instanceof Error ? e.message : String(e) });
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });
@@ -146,7 +144,7 @@ export const makeInstanceHost = (
         return { issues, runs, notes: yield* readEngineErrors(store, data, runs) };
       }).pipe(Effect.mapError(fail)),
     say: ({ issue, text }) =>
-      (!tracker || tracker.writeAs
+      (!tracker || tracker.local
         ? provided(
             writeProposal(issue, {
               kind: 'comment',

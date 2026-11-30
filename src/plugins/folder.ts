@@ -19,11 +19,11 @@ import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:f
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename, dirname, join, resolve } from 'node:path';
-import { Effect, Layer, Schema, Semaphore } from 'effect';
+import { Effect, Schema, Semaphore } from 'effect';
 import { stringify } from 'yaml';
-import { type Applied, type Comment, Event, Issue, readIssueNumber } from '../event.ts';
+import { type Applied, type Comment, Event, findBranchPull, Issue, isBotLogin, readIssueNumber } from '../event.ts';
 import type { Proposal } from '../proposal.ts';
-import { hostGit, readGit, mergeTreeOnto, commitPublishedTree } from '../git.ts';
+import { branchPrefix, hostGit, isAgentBranch, readGit, mergeTreeOnto, commitPublishedTree } from '../git.ts';
 import { waitForLock } from '../owner.ts';
 import { writeFileAtomic } from '../store.ts';
 import { splitFrontmatter } from '../workflow.ts';
@@ -55,7 +55,11 @@ import {
   parseIssueSearch,
 } from './subjects.ts';
 import { makeDispatch, makeHandlers } from '../dispatch.ts';
-import { branchPrefix, findPull, isAgentBranch, isBotLogin, Tracker, type TrackerSetup } from '../tracker.ts';
+
+export const findPull = (issues: readonly Issue[], n: number, branch: string | undefined) => {
+  const own = issues.find(t => t.number === n && t.pull);
+  return findBranchPull(own ? [own] : [...issues], own?.pull?.branch ?? branch);
+};
 
 const parseIssueFile = (text: string) => {
   const { data, body } = splitFrontmatter(text);
@@ -642,9 +646,6 @@ const makeFolderWriter = (dir: string, as?: string, trust?: readonly string[]) =
   };
 };
 
-/** @internal */
-export const folderTracker = (): Layer.Layer<Tracker> => Layer.succeed(Tracker, Tracker.of({ plugin: 'folder' }));
-
 const apply = (dir: string, as: string, n: number, p: Proposal) =>
   Effect.runPromise(
     makeFolderWriter(dir, as)
@@ -735,12 +736,6 @@ const sendPack = async (dir: string, checkout: string, list: string) => {
   return join(packs, `pack-${id}.keep`);
 };
 
-export const makeFolderSetup = (dir: string | undefined): TrackerSetup => {
-  if (!dir) throw new Error('the folder tracker needs a folder: --tracker <dir>');
-  const mirror = join(dir, 'origin.git');
-  return { layer: folderTracker, writeAs: folderTracker, origin: { origin: mirror, mirror } };
-};
-
 const readItemData = async (dir: string, n: number) =>
   parseJson(
     Schema.Record(Schema.String, JsonValue),
@@ -778,11 +773,14 @@ export const folder = () =>
       close: (payload, host) => writeFolder(host.tracker).close(payload, host),
       readData: (_, host) => writeFolder(host.tracker).readData(undefined, host),
       writeData: (payload, host) => writeFolder(host.tracker).writeData(payload, host),
+      tracker: (_, { tracker }) => {
+        const mirror = join(readFolderDir(tracker), 'origin.git');
+        return Effect.succeed({ origin: mirror, mirror, local: true as const });
+      },
     }),
-    tracker: ({ dir }) => makeFolderSetup(dir),
   });
 
-export const makeFolderSubjects = (dir: string, trust?: readonly string[], as?: string) => {
+export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[]) => {
   const handles = folder().handles ?? {};
   const table = makeHandlers([{ name: 'folder', handles }]);
   const tracker = { plugin: 'folder', dir, ...(trust && { trust }), ...(as && { as }) };
@@ -801,6 +799,3 @@ export const makeFolderSubjects = (dir: string, trust?: readonly string[], as?: 
     request => Object.hasOwn(handles, request._tag)
   );
 };
-
-export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[]) =>
-  Layer.merge(folderTracker(), makeFolderSubjects(dir, trust, as));

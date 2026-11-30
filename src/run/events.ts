@@ -18,7 +18,6 @@ import {
   pickVerbTarget,
 } from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
-import { type Tracker } from '../tracker.ts';
 import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
 import { Store } from '../store.ts';
 import { type KeyLocation, readClaim, readKey } from '../keys.ts';
@@ -55,7 +54,7 @@ export const readIssueWithPull = (
   w: Workflow,
   run: Run,
   graph: Graph
-): Effect.Effect<IssueWithPull, TrackerError | StoreError, Tracker | Store | Subjects> =>
+): Effect.Effect<IssueWithPull, TrackerError | StoreError, Store | Subjects> =>
   Effect.gen(function* () {
     const n = readIssueNumber(run.subject);
     const issue = yield* readSubject(run.subject);
@@ -163,7 +162,7 @@ const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
     const subjects = yield* Subjects;
     const host = yield* Effect.orDie(readPluginHost(graph.registry.env));
-    const runPromise = Effect.runPromiseWith(yield* Effect.context<Tracker | Subjects | Store>());
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<Subjects | Store>());
     const write = (run: Run, issue: number, proposal: Proposal) =>
       Effect.gen(function* () {
         const applied = yield* writeSubject(issue, proposal);

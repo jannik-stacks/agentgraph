@@ -2,8 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer } from 'effect';
 import { onTestFinished } from 'vitest';
-import { type Tracker } from '../src/tracker.ts';
-import { folderTracker, makeFolderSubjects } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import type { Event, IssueStatus, RunLink } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -78,7 +77,6 @@ export const judged: SessionEvent[] = [
 export const services = (
   where: ReturnType<typeof world>,
   turns: SessionEvent[][],
-  _slug?: string,
   opened: (spec: SessionSpec) => unknown = () => undefined,
   refuse: (status: IssueStatus) => boolean = () => false
 ) => {
@@ -117,9 +115,9 @@ export const services = (
         ),
       ].reduce((service, wrap) => wrap(service), s)
     )
-  ).pipe(Layer.provide(makeFolderSubjects(where.tracker)));
-  const layer = Layer.mergeAll(named, folderTracker(), fileStore(where.data), sandbox, recording);
-  const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>) =>
+  ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
+  const layer = Layer.mergeAll(named, fileStore(where.data), sandbox, recording);
+  const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>) =>
     Effect.runPromise(
       effect.pipe(
         Effect.provide(layer),
