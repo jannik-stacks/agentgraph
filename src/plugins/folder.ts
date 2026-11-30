@@ -1,5 +1,15 @@
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../read.ts';
 import { makePlugin, type PluginWatch } from '../plugin.ts';
+import {
+  getStatusHeader,
+  isPostedBy,
+  makeBodyWithStatus,
+  makePostableProposal,
+  makePushResult,
+  removeRunLink,
+  whyUnpushable,
+  writePushTree,
+} from './posts.ts';
 import { reviewTriggers } from './defaults.ts';
 import { ensureBase, runRepoGit, runTrackerGit, isAncestor, readInstance, runGit, writeInstance } from '../instance.ts';
 import type { Instance } from '../settings.ts';
@@ -11,17 +21,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Effect, Layer, Schema, Stream, Semaphore } from 'effect';
 import { stringify } from 'yaml';
-import {
-  makeBodyWithStatus,
-  getStatusHeader,
-  removeRunLink,
-  type Applied,
-  type Comment,
-  Event,
-  Issue,
-  isRunOn,
-  readIssueNumber,
-} from '../event.ts';
+import { type Applied, type Comment, Event, Issue, isRunOn, readIssueNumber } from '../event.ts';
 import type { Proposal } from '../proposal.ts';
 import { hostGit, readGit, mergeTreeOnto, commitPublishedTree } from '../git.ts';
 import { waitForLock } from '../owner.ts';
@@ -35,17 +35,12 @@ import {
   formatWithheldNote,
   isAgentBranch,
   isBotLogin,
-  isPostedBy,
   makeIssueFilter,
-  makePostableProposal,
-  makePushResult,
   parseIssueLinks,
   parseIssueSearch,
   Tracker,
   type TrackerSetup,
-  whyUnpushable,
   writeProposal,
-  writePushTree,
 } from '../tracker.ts';
 
 const parseIssueFile = (text: string) => {
@@ -542,44 +537,52 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
                 .sort((a, b) => a.at.localeCompare(b.at))
             )
           ),
-        apply: (n, p, work) =>
-          Effect.flatMap(makePostableProposal(p), ({ posted }) => locked(() => apply(n, posted, work))).pipe(
-            Effect.map(a => ({ ...a, proposal: p }))
-          ),
-        status: (n, to, names) =>
-          locked(async () => {
-            const folder = names ? names[to] : to;
-            if (folder !== undefined && !isStatusFolder(folder))
-              throw new TrackerError({ message: `status ${to} cannot be the folder name "${folder}"` });
-            const from = findIssueDir(dir, n);
-            const into = folder === undefined ? join(dir, String(n)) : join(dir, folder, String(n));
-            if (!existsSync(join(from, 'issue.md'))) throw new TrackerError({ status: 404, message: `no issue #${n}` });
-            if (from === into) return;
-            await mkdir(dirname(into), { recursive: true });
-            await rename(from, into);
-          }),
-        writeStatusHeader: (n, header) =>
-          locked(async () => {
-            const t = await must(n);
-            const body = makeBodyWithStatus(t.body, header);
-            if (body !== t.body) writeIssue(dir, { ...t, body });
-          }),
+        writes: {
+          'subject.write': ({ proposal, link, work }, { subject }) =>
+            Effect.map(
+              locked(() => apply(Number(subject.id), makePostableProposal(proposal, link).posted, work)),
+              a => ({ ...a, proposal })
+            ),
+          'subject.findWrite': ({ proposal: p }, { subject, operation }) =>
+            locked(async (): Promise<Applied | undefined> => {
+              const n = Number(subject.id);
+              if (p.kind === 'comment') {
+                const c = (await readTimeline(n)).find(
+                  m => m.comment && isPostedBy(m.comment.body, operation)
+                )?.comment;
+                return c && { proposal: p, ok: true, id: c.id, url: `${getIssuePath(dir, n)}#${c.id}` };
+              }
+              if (p.kind !== 'issue') return undefined;
+              const t = (await readIssues(dir)).find(t => isPostedBy(t.body, operation));
+              return t && { proposal: p, ok: true, url: t.url, id: String(t.number) };
+            }),
+          'subject.setStatus': ({ to, names }, { subject }) =>
+            locked(async () => {
+              const n = Number(subject.id);
+              const folder = names ? names[to] : to;
+              if (folder !== undefined && !isStatusFolder(folder))
+                throw new TrackerError({ message: `status ${to} cannot be the folder name "${folder}"` });
+              const from = findIssueDir(dir, n);
+              const into = folder === undefined ? join(dir, String(n)) : join(dir, folder, String(n));
+              if (!existsSync(join(from, 'issue.md')))
+                throw new TrackerError({ status: 404, message: `no issue #${n}` });
+              if (from === into) return;
+              await mkdir(dirname(into), { recursive: true });
+              await rename(from, into);
+            }),
+          'subject.setHeader': ({ header }, { subject }) =>
+            locked(async () => {
+              const t = await must(Number(subject.id));
+              const body = makeBodyWithStatus(t.body, header);
+              if (body !== t.body) writeIssue(dir, { ...t, body });
+            }),
+        },
         readData: n =>
           locked(async () => ({ ...(await readItemData(dir, n)), folder: { labels: (await must(n)).labels } })),
         writeData: (n, owner, value) =>
           locked(async () => {
             await must(n);
             writeFileAtomic(getIssuePath(dir, n, 'data.json'), { ...(await readItemData(dir, n)), [owner]: value });
-          }),
-        findPost: (n, p, operation) =>
-          locked(async (): Promise<Applied | undefined> => {
-            if (p.kind === 'comment') {
-              const c = (await readTimeline(n)).find(m => m.comment && isPostedBy(m.comment.body, operation))?.comment;
-              return c && { proposal: p, ok: true, id: c.id, url: `${getIssuePath(dir, n)}#${c.id}` };
-            }
-            if (p.kind !== 'issue') return undefined;
-            const t = (await readIssues(dir)).find(t => isPostedBy(t.body, operation));
-            return t && { proposal: p, ok: true, url: t.url, id: String(t.number) };
           }),
       };
     })

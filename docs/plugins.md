@@ -168,7 +168,7 @@ A loop starts each non-tracker watch and the selected tracker's watch, once per 
 
 ## Trackers
 
-A tracker factory receives the repository, Studio URL and optional tracker directory. It returns `layer(trust)` for issue reads and writes, and an `origin` for git. A folder tracker also supplies local review, merge, close and export operations. A custom tracker can wrap the shipped factory and preserve its origin. [Folder tracker example](../examples/plugins/trackers/my-folder.ts). <!-- code: src/plugin.ts#TrackerHost src/tracker.ts#TrackerSetup src/services.ts#makeTrackerSetup -->
+A tracker factory receives the repository, Studio URL and optional tracker directory. It returns `layer(trust)`, whose service reads issues and handles the write requests `subject.write`, `subject.findWrite`, `subject.setStatus` and `subject.setHeader`, and an `origin` for git. A folder tracker also supplies local review, merge, close and export operations. A custom tracker can wrap the shipped factory and preserve its origin. [Folder tracker example](../examples/plugins/trackers/my-folder.ts). <!-- code: src/plugin.ts#TrackerHost src/tracker.ts#TrackerSetup src/writes.ts#WriteHandlers src/services.ts#makeTrackerSetup -->
 
 ## Runners
 

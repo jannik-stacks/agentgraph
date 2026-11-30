@@ -52,12 +52,16 @@ describe('a run branch that moved', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) => {
-          if (p.kind === 'comment' && p.body === 'Second' && fail) {
-            fail = false;
-            return Effect.fail(new TrackerError({ message: 'connection failed' }));
-          }
-          return f.apply(n, p, work);
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) => {
+            const p = payload.proposal;
+            if (p.kind === 'comment' && p.body === 'Second' && fail) {
+              fail = false;
+              return Effect.fail(new TrackerError({ message: 'connection failed' }));
+            }
+            return f.writes['subject.write']!(payload, binding);
+          },
         },
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));
@@ -143,12 +147,16 @@ describe('a run branch that moved', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) => {
-          if (p.kind === 'issue' && p.title === 'Second part' && fail) {
-            fail = false;
-            return Effect.fail(new TrackerError({ message: 'connection failed' }));
-          }
-          return f.apply(n, p, work);
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) => {
+            const p = payload.proposal;
+            if (p.kind === 'issue' && p.title === 'Second part' && fail) {
+              fail = false;
+              return Effect.fail(new TrackerError({ message: 'connection failed' }));
+            }
+            return f.writes['subject.write']!(payload, binding);
+          },
         },
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));
@@ -369,7 +377,10 @@ describe('a run branch that moved', () => {
   const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
   const failingPush = (
-    pushed: (p: Proposal, real: ReturnType<Tracker['Service']['apply']>) => ReturnType<Tracker['Service']['apply']>,
+    pushed: (
+      p: Proposal,
+      real: ReturnType<NonNullable<Tracker['Service']['writes']['subject.write']>>
+    ) => ReturnType<NonNullable<Tracker['Service']['writes']['subject.write']>>,
     turns: SessionEvent[][]
   ) => {
     const where = world();
@@ -381,9 +392,14 @@ describe('a run branch that moved', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) => {
-          attempted.push(p);
-          return p.kind === 'push' ? pushed(p, f.apply(n, p, work)) : f.apply(n, p, work);
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) => {
+            const p = payload.proposal;
+            attempted.push(p);
+            const real = f.writes['subject.write']!(payload, binding);
+            return p.kind === 'push' ? pushed(p, real) : real;
+          },
         },
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));

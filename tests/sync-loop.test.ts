@@ -11,7 +11,8 @@ import { makeDrivePool } from '../src/run/pool.ts';
 import { readEngineEnv, readEnvFile, start as main, findTemporaryPaths } from '../src/main.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
-import { removeRunLink, type Event, readIssueNumber } from '../src/event.ts';
+import { type Event, readIssueNumber } from '../src/event.ts';
+import { removeRunLink } from '../src/plugins/posts.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { settings, type Settings } from '../src/services.ts';
 import { Session } from '../src/session.ts';
@@ -88,21 +89,24 @@ describe('syncIssue', () => {
     const stopped: string[] = [];
     const racing = Effect.map(Effect.all([Tracker, Store]), ([f, store]) => ({
       ...f,
-      apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) =>
-        Effect.andThen(
-          p.kind === 'react'
-            ? Effect.flatMap(store.list({ subject: makeIssueSubject(7) }), rs =>
-                Effect.forEach(rs, r =>
-                  Effect.gen(function* () {
-                    yield* store.lock(r.id);
-                    stopped.push(r.id);
-                    yield* store.put({ ...r, status: 'stopped' });
-                  }).pipe(Effect.scoped, Effect.ignore)
-                )
-              ).pipe(Effect.orDie)
-            : Effect.void,
-          f.apply(n, p, work)
-        ),
+      writes: {
+        ...f.writes,
+        'subject.write': (...[payload, binding]: Parameters<NonNullable<(typeof f.writes)['subject.write']>>) =>
+          Effect.andThen(
+            payload.proposal.kind === 'react'
+              ? Effect.flatMap(store.list({ subject: makeIssueSubject(7) }), rs =>
+                  Effect.forEach(rs, r =>
+                    Effect.gen(function* () {
+                      yield* store.lock(r.id);
+                      stopped.push(r.id);
+                      yield* store.put({ ...r, status: 'stopped' });
+                    }).pipe(Effect.scoped, Effect.ignore)
+                  )
+                ).pipe(Effect.orDie)
+              : Effect.void,
+            f.writes['subject.write']!(payload, binding)
+          ),
+      },
     }));
     const [asked] = await run(syncIssue(small, { issue: 7 }).pipe(Effect.provideServiceEffect(Tracker, racing)));
     expect([stopped, asked!.status, reactions(where.data, asked!.id)]).toEqual([[], 'waiting', [true]]);

@@ -25,7 +25,8 @@ import { makeDrivePool } from '../src/run/pool.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
-import { Tracker, type TrackerSetup } from '../src/tracker.ts';
+import type { TrackerSetup } from '../src/tracker.ts';
+import { writeSubject } from '../src/tracker.ts';
 import { readHarnessFile, readConfiguredGraph, splitNames, type Provider } from '../src/harnesses.ts';
 import {
   ensureInstanceGraph,
@@ -520,11 +521,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
       } else await act(client => client.say({ issue: n, text: readText() }));
       if (values.label)
         await Effect.runPromise(
-          (await Effect.runPromise(Effect.provide(Tracker, tracker))).apply(issue, {
-            kind: 'label',
-            add: values.label,
-            remove: [],
-          })
+          writeSubject(issue, { kind: 'label', add: values.label, remove: [] }).pipe(Effect.provide(tracker))
         );
       return runIssueInForeground(i, issue, graph);
     }

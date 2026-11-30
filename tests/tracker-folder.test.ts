@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { findBranchPull, Tracker } from '../src/tracker.ts';
+import { findBranchPull, Tracker, writeSubject } from '../src/tracker.ts';
 import { folder, folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
 import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
@@ -39,11 +39,11 @@ describe('folder tracker', () => {
   it('turns label edits in the frontmatter into events by the author, a removal into an unlabel, and adopts an old timeline quietly', async () => {
     const dir = tmp('tracker-label-sync');
     await writeIssueFile(dir, { title: 'Grow', author: 'alice', labels: ['agent:ready'] }, 'body');
-    const events = (...work: ((t: Tracker['Service']) => Effect.Effect<unknown, unknown>)[]) =>
+    const events = (...work: (() => Effect.Effect<unknown, unknown, Tracker>)[]) =>
       Effect.runPromise(
         Effect.flatMap(Tracker, t =>
           Effect.andThen(
-            Effect.forEach(work, f => f(t)),
+            Effect.forEach(work, f => f()),
             t.issue(1)
           )
         ).pipe(Effect.provide(folderTracker(dir)))
@@ -58,7 +58,7 @@ describe('folder tracker', () => {
       ['label', 'agent:usd-per-run:20', 'alice', true],
     ];
     expect(await events()).toEqual(edited);
-    expect(await events(t => t.apply(1, { kind: 'label', remove: ['agent:usd-per-run:20'] }))).toEqual([
+    expect(await events(() => writeSubject(1, { kind: 'label', remove: ['agent:usd-per-run:20'] }))).toEqual([
       ...edited,
       ['unlabel', 'agent:usd-per-run:20', 'agentgraph[bot]', false],
     ]);

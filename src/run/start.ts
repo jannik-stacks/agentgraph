@@ -1,6 +1,6 @@
 import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
-import { Tracker, formatIssueLinks } from '../tracker.ts';
+import { Tracker, formatIssueLinks, writeSubject } from '../tracker.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
 import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { Store } from '../store.ts';
@@ -101,7 +101,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
       const same = isPart(p) ? undefined : open.get(p.title.trim().toLowerCase());
       if (same !== undefined) {
         const comment: Proposal = { kind: 'comment', body: [p.body, links].join('\n\n') };
-        applied.push(yield* writeOnce(run, same, key, tracker.apply(same, comment), comment));
+        applied.push(yield* writeOnce(run, same, key, writeSubject(same, comment), comment));
         numbers.push(same);
         continue;
       }
@@ -111,7 +111,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
         body: formatParagraphs([p.body, links]),
         ...(isPart(p) ? { parent: n, labels: [`size/${p.size}`] } : { labels: [p.relation] }),
       };
-      const a = yield* writeOnce(run, n, key, tracker.apply(n, filed), filed);
+      const a = yield* writeOnce(run, n, key, writeSubject(n, filed), filed);
       applied.push(a);
       if (!a.ok) break;
       numbers.push(Number(a.id));
@@ -120,7 +120,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
     if (parts.length === 0) return applied;
     const summary: Proposal = { kind: 'comment', body: `Split into:\n\n${parts.map(n => `- [ ] #${n}`).join('\n')}` };
     applied.push(
-      yield* writeOnce(run, n, getOperationKey(run, n, summary, 'file-summary'), tracker.apply(n, summary), summary)
+      yield* writeOnce(run, n, getOperationKey(run, n, summary, 'file-summary'), writeSubject(n, summary), summary)
     );
     for (const [i, k] of numbers.entries()) {
       const p = children[i]!;

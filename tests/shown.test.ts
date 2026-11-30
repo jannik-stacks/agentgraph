@@ -1,9 +1,10 @@
 import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
+import { formatRunMark, makeBodyWithStatus, makeStatusLabel, removeRunLink } from '../src/plugins/posts.ts';
 import { comments } from '../src/plugins/comments.ts';
 import { context, findIssueStatus, formatStatusHeader, proposeQuestion, type IssueWithPull } from '../src/context.ts';
-import { formatRunMark, makeBodyWithStatus, removeRunLink, type Issue } from '../src/event.ts';
-import { makeStatusLabel } from '../src/tracker.ts';
+import { type Issue } from '../src/event.ts';
+
 import { type Run } from '../src/types.ts';
 
 const run: Run = {

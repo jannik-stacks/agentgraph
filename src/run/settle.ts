@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Effect, Stream, Schedule } from 'effect';
 import { type Workflow, isQuiet, isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
-import { currentRunLinkRef, Tracker } from '../tracker.ts';
+import { currentRunLinkRef, Tracker, runWrite, writeSubject } from '../tracker.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
 import { Store, readLockedRun } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
@@ -63,8 +63,8 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
       const router = findRouter(graph)?.name;
       const from = findIssueStatus(run.statusUnsynced || !before ? others : [...others, before], pulled, router);
       const to = findIssueStatus([...others, run], pulled, router)!;
-      if (to !== from && graph.status !== false && tracker.status)
-        shown = yield* tracker.status(n, to, graph.status).pipe(
+      if (to !== from && graph.status !== false && tracker.writes['subject.setStatus'])
+        shown = yield* runWrite('subject.setStatus', n, { to, ...(graph.status && { names: graph.status }) }).pipe(
           Effect.as(true),
           Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of issue ${n}`, e), false))
         );
@@ -74,11 +74,15 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
           to,
           ...(from && { from }),
         });
-      const posted = yield* Effect.forEach(
+      const thread = (t.pull ?? t.issue).number;
+      const receipts = (yield* Stream.runCollect(store.read(run.id))).filter(
+        line => 'applied' in line && line.applied.operation !== undefined
+      ).length;
+      yield* Effect.forEach(
         proposeQuestion(before, run, t, [...others, run], tracker.studio, graph.registry.syntaxes[0]?.format),
-        p => tracker.apply((t.pull ?? t.issue).number, p)
+        p => writeOnce(run, thread, getOperationKey(run, thread, p, `question:${receipts}`), writeSubject(thread, p), p)
       );
-      if (tracker.writeStatusHeader) {
+      if (tracker.writes['subject.setHeader']) {
         const runs = [...others, run];
         const spent = new Map(
           yield* Effect.forEach(runs, r => Effect.map(readRunSpend(r.id), spend => [r.id, spend] as const))
@@ -93,14 +97,12 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
           router
         );
         const on = pull?.number ?? n;
-        const write = tracker.writeStatusHeader;
         yield* Effect.forEach(on === n ? [on] : [on, n], k =>
-          write(k, k === on ? header : '').pipe(
+          runWrite('subject.setHeader', k, { header: k === on ? header : '' }).pipe(
             Effect.catchTag('TrackerError', e => Effect.logWarning(`status header of #${k}`, e))
           )
         );
       }
-      yield* writeAppliedTrace(run.id, run.step, posted);
     }
     const ended = isRunDone(run) && !(before && isRunDone(before));
     if (ended) next = yield* runHooks(graph, next, 'end', { status: run.status });
@@ -153,7 +155,7 @@ export const findAppliedBefore = (run: Run, issue: number, key: string, proposal
     const lines = yield* Stream.runCollect((yield* Store).read(run.id));
     const traced = lines.findLast(t => 'applied' in t && t.applied.operation === key && t.applied.ok);
     if (traced && 'applied' in traced) return traced.applied;
-    const posted = proposal && (yield* (yield* Tracker).findPost(issue, proposal, key));
+    const posted = proposal && (yield* runWrite('subject.findWrite', issue, { proposal }, key));
     return posted && (yield* writeApplied(run, issue, key, posted));
   });
 
@@ -179,52 +181,50 @@ export const writeProposals = (
   to?: number,
   checkout?: { work: Checkout; tree: string }
 ): Effect.Effect<Applied[], TrackerError | StoreError, Tracker | Store> =>
-  Effect.flatMap(Tracker, tracker =>
-    Effect.gen(function* () {
-      const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
-      const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));
-      const n = readIssueNumber(run.subject);
-      const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? n }];
-      const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
-      const sent = proposals
-        .toSorted((a, b) => Number(b.kind === 'push') - Number(a.kind === 'push'))
-        .flatMap((p): [number, Proposal][] =>
-          p.kind !== 'comment'
-            ? [[n, p]]
-            : p.under !== undefined
-              ? [[run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p]]
-              : [[place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }]]
-        );
-      const applied: Applied[] = [];
-      let refused = false;
-      let thrown: TrackerError | undefined;
-      for (const [i, [issue, proposed]] of sent.entries()) {
-        if (refused && !(proposed.kind === 'comment' && proposed.under !== undefined)) {
-          applied.push({ proposal: proposed, ok: false, reason: 'push failed; not applied' });
-          continue;
-        }
-        const p =
-          refused && proposed.kind === 'comment' ? { ...proposed, body: `${proposed.body}\n\n${unpushed}` } : proposed;
-        const write = writeOnce(
-          run,
-          issue,
-          checkout
-            ? getOperationKey(run, issue, proposed, `land:${i}`, p.kind === 'push' ? checkout.tree : undefined)
-            : randomUUID(),
-          tracker.apply(issue, p, checkout?.work),
-          checkout && p
-        );
-        const a =
-          p.kind === 'push'
-            ? yield* Effect.catchTag(write, 'TrackerError', e => {
-                thrown = e;
-                return Effect.succeed<Applied>({ proposal: p, ok: false, reason: e.message });
-              })
-            : yield* write;
-        applied.push(a);
-        if (p.kind === 'push' && !a.ok) refused = true;
+  Effect.gen(function* () {
+    const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
+    const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));
+    const n = readIssueNumber(run.subject);
+    const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? n }];
+    const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
+    const sent = proposals
+      .toSorted((a, b) => Number(b.kind === 'push') - Number(a.kind === 'push'))
+      .flatMap((p): [number, Proposal][] =>
+        p.kind !== 'comment'
+          ? [[n, p]]
+          : p.under !== undefined
+            ? [[run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p]]
+            : [[place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }]]
+      );
+    const applied: Applied[] = [];
+    let refused = false;
+    let thrown: TrackerError | undefined;
+    for (const [i, [issue, proposed]] of sent.entries()) {
+      if (refused && !(proposed.kind === 'comment' && proposed.under !== undefined)) {
+        applied.push({ proposal: proposed, ok: false, reason: 'push failed; not applied' });
+        continue;
       }
-      if (thrown) return yield* thrown;
-      return applied;
-    })
-  ).pipe(useRunLink(run));
+      const p =
+        refused && proposed.kind === 'comment' ? { ...proposed, body: `${proposed.body}\n\n${unpushed}` } : proposed;
+      const write = writeOnce(
+        run,
+        issue,
+        checkout
+          ? getOperationKey(run, issue, proposed, `land:${i}`, p.kind === 'push' ? checkout.tree : undefined)
+          : randomUUID(),
+        writeSubject(issue, p, checkout?.work),
+        checkout && p
+      );
+      const a =
+        p.kind === 'push'
+          ? yield* Effect.catchTag(write, 'TrackerError', e => {
+              thrown = e;
+              return Effect.succeed<Applied>({ proposal: p, ok: false, reason: e.message });
+            })
+          : yield* write;
+      applied.push(a);
+      if (p.kind === 'push' && !a.ok) refused = true;
+    }
+    if (thrown) return yield* thrown;
+    return applied;
+  }).pipe(useRunLink(run));

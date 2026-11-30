@@ -78,10 +78,13 @@ describe('syncIssue', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) =>
-          p.kind === 'comment' && p.body === 'boom'
-            ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
-            : f.apply(n, p, work),
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) =>
+            payload.proposal.kind === 'comment' && payload.proposal.body === 'boom'
+              ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
+              : f.writes['subject.write']!(payload, binding),
+        },
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));
     const flow = small.workflows.issue!;
@@ -365,10 +368,13 @@ describe('syncIssue', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) =>
-          p.kind === 'comment' && p.body === 'boom'
-            ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
-            : f.apply(n, p, work),
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) =>
+            payload.proposal.kind === 'comment' && payload.proposal.body === 'boom'
+              ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
+              : f.writes['subject.write']!(payload, binding),
+        },
       }))
     ).pipe(Layer.provide(folderTracker(where.tracker)));
     const recording = Layer.effect(

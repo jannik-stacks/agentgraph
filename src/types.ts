@@ -380,11 +380,12 @@ export type CheckEntry = typeof CheckEntry.Type;
 export const TimelineLine = Schema.Union([Trace, CheckEntry]);
 export type TimelineLine = typeof TimelineLine.Type;
 
-export class TrackerError extends Data.TaggedError('TrackerError')<{
-  status?: number;
-  message: string;
-  moved?: true;
-}> {}
+const { TaggedError: makeErrorClass } = Schema;
+export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError', {
+  status: Schema.optionalKey(Schema.Number),
+  message: Schema.String,
+  moved: Schema.optionalKey(Schema.Literal(true)),
+}) {}
 
 export class StoreError extends Data.TaggedError('StoreError')<{ path: string; cause: unknown }> {
   override get message() {

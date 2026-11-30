@@ -8,7 +8,7 @@ import { issueDebounceMs, syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
 import { findTriggerColumns } from './run/events.ts';
-import { Tracker, isBotLogin } from './tracker.ts';
+import { Tracker, isBotLogin, writeSubject } from './tracker.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
@@ -126,15 +126,13 @@ export const writeTriggeringIssue = async (
     throw new Error(`${author} may not start runs on this graph`);
   const [title = '', ...body] = text.split('\n');
   const applied = await Effect.runPromise(
-    Effect.flatMap(Tracker, t =>
-      t.apply(0, {
-        kind: 'issue',
-        ...(graph.milestone !== undefined && { milestone: graph.milestone }),
-        title,
-        body: body.join('\n').trim(),
-        labels: [...new Set([label, ...more])],
-      })
-    ).pipe(Effect.provide(tracker))
+    writeSubject(0, {
+      kind: 'issue',
+      ...(graph.milestone !== undefined && { milestone: graph.milestone }),
+      title,
+      body: body.join('\n').trim(),
+      labels: [...new Set([label, ...more])],
+    }).pipe(Effect.provide(tracker))
   );
   if (!applied.ok || !applied.id) throw new Error(applied.reason ?? 'tracker did not return an issue number');
   return Number(applied.id);

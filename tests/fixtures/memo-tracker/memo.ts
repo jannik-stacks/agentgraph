@@ -26,20 +26,22 @@ const makeMemoTracker = (as = 'memo') =>
       issue: n => Effect.succeed({ ...toIssue(notes[n - 1]!), events: [] }),
       readEvents: () => Stream.empty,
       searchIssues: () => Effect.succeed([]),
-      findPost: () => Effect.succeed(undefined),
-      apply: (n, proposal) =>
-        Effect.sync(() => {
-          if (proposal.kind === 'issue') {
-            const { title, body, labels = [] } = proposal;
-            notes.push({ number: notes.length + 1, title, body, labels, author: as, state: 'open', comments: [] });
-            return { proposal, ok: true, id: String(notes.length) };
-          }
-          if (proposal.kind === 'comment') {
-            notes[n - 1]!.comments.push(proposal.body);
-            return { proposal, ok: true };
-          }
-          return { proposal, ok: false, reason: `memo cannot ${proposal.kind}` };
-        }),
+      writes: {
+        'subject.findWrite': () => Effect.succeed(undefined),
+        'subject.write': ({ proposal }, { subject }) =>
+          Effect.sync(() => {
+            if (proposal.kind === 'issue') {
+              const { title, body, labels = [] } = proposal;
+              notes.push({ number: notes.length + 1, title, body, labels, author: as, state: 'open', comments: [] });
+              return { proposal, ok: true, id: String(notes.length) };
+            }
+            if (proposal.kind === 'comment') {
+              notes[Number(subject.id) - 1]!.comments.push(proposal.body);
+              return { proposal, ok: true };
+            }
+            return { proposal, ok: false, reason: `memo cannot ${proposal.kind}` };
+          }),
+      },
     })
   );
 

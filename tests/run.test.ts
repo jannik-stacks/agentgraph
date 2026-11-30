@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { harnessSession } from '../src/harnesses.ts';
-import { Tracker } from '../src/tracker.ts';
+import { Tracker, writeSubject } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -254,10 +254,18 @@ describe('drive', () => {
         runSteps(w, fresh(), { ...graph, registry }).pipe(
           Effect.provideService(Tracker, {
             ...f,
-            apply: (n, p, work) =>
-              p.kind === 'field'
-                ? Effect.sync(() => (fields.push([n, p]), { proposal: p, ok: true }))
-                : f.apply(n, p, work),
+            writes: {
+              ...f.writes,
+              'subject.write': (payload, binding) =>
+                payload.proposal.kind === 'field'
+                  ? Effect.sync(
+                      () => (
+                        fields.push([Number(binding.subject.id), payload.proposal]),
+                        { proposal: payload.proposal, ok: true }
+                      )
+                    )
+                  : f.writes['subject.write']!(payload, binding),
+            },
           })
         )
       )
@@ -285,10 +293,18 @@ describe('drive', () => {
         runSteps(w, fresh(), { ...graph, registry }).pipe(
           Effect.provideService(Tracker, {
             ...f,
-            apply: (n, p, work) =>
-              p.kind === 'field'
-                ? Effect.sync(() => (fields.push([n, p]), { proposal: p, ok: true }))
-                : f.apply(n, p, work),
+            writes: {
+              ...f.writes,
+              'subject.write': (payload, binding) =>
+                payload.proposal.kind === 'field'
+                  ? Effect.sync(
+                      () => (
+                        fields.push([Number(binding.subject.id), payload.proposal]),
+                        { proposal: payload.proposal, ok: true }
+                      )
+                    )
+                  : f.writes['subject.write']!(payload, binding),
+            },
           })
         )
       )
@@ -614,12 +630,10 @@ describe('drive', () => {
     const at = (step: string, session?: string) => ({ run: 'run-7', step, ...(session && { session }) });
     const landed = (step: string, session: string) => ({ ...at(step, session), operation: expect.any(String) });
     expect(marks).toEqual([
-      ['label', at('triage')],
       ['comment', landed('triage', 't1')],
       ['push', landed('implement', 'i1')],
       ['pull_request', landed('implement', 'i1')],
-      ['label', at('implement', 'i1')],
-      ['comment', at('implement', 'i1')],
+      ['comment', landed('implement', 'i1')],
     ]);
   });
 
@@ -691,7 +705,7 @@ describe('drive', () => {
       title: 'feat: greet',
       body: 'Adds `hello.txt`.',
     });
-    await run(Effect.flatMap(Tracker, f => f.apply(7, { ...pull, title: 'feat: greet', body: 'Rewritten.' })));
+    await run(writeSubject(7, { ...pull, title: 'feat: greet', body: 'Rewritten.' }));
     expect(readFileSync(issuePath(where.tracker, 8), 'utf8')).toMatch(
       /\n<!-- agentgraph status -->\n> ※ Waiting for review at merge, [^]*<!-- end agentgraph status -->\n\nRewritten\.\n$/
     );

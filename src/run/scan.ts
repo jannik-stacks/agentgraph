@@ -46,6 +46,7 @@ const readIssueScan = (
           ).toISOString()
         : '');
     const columns = findTriggerColumns(graph);
+    const write = tracker.writes['subject.write'];
     const latest = yield* Effect.cached(poll?.latest ?? Stream.runCollect(tracker.readEvents(cursor, columns)));
     const history = cursor && !poll ? yield* Effect.cached(Stream.runCollect(tracker.readEvents('', columns))) : latest;
     const deferred = new Set<number>();
@@ -70,12 +71,17 @@ const readIssueScan = (
               : tracker.issues(filter),
           readEvents: at =>
             Stream.fromIterableEffect(at < cursor ? history : latest).pipe(Stream.filter(m => m.at > at)),
-          apply: (...args) =>
-            Effect.tap(tracker.apply(...args), a =>
-              a.ok && ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
-                ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
-                : Effect.void
-            ),
+          writes: {
+            ...tracker.writes,
+            ...(write && {
+              'subject.write': (payload, binding) =>
+                Effect.tap(write(payload, binding), a =>
+                  a.ok && ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
+                    ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
+                    : Effect.void
+                ),
+            }),
+          },
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
       );

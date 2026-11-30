@@ -1,6 +1,6 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { formatEventLine } from '../context.ts';
-import { Tracker, currentRunLinkRef } from '../tracker.ts';
+import { Tracker, currentRunLinkRef, runWrite, writeSubject } from '../tracker.ts';
 import { type Event, type VerbCall, isRunOn, makeSubject, readIssueNumber, isSameSubject } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
@@ -354,7 +354,7 @@ const startWorkflowRun = (s: SyncState, w: Workflow, issue: number, at: string, 
     return run;
   });
 
-const refuseCommand = ({ graph, store, tracker, unmove }: SyncState, m: Event, why: string) =>
+const refuseCommand = ({ graph, store, unmove }: SyncState, m: Event, why: string) =>
   Effect.gen(function* () {
     const body = formatRefusal(graph, m, why);
     if (body === undefined) return;
@@ -362,8 +362,8 @@ const refuseCommand = ({ graph, store, tracker, unmove }: SyncState, m: Event, w
     const key = getSha(JSON.stringify(['refuse', issue, m.comment?.id, m.at, m.comment?.body]));
     if (!(yield* Effect.isSuccess(store.lock(`refuse-${key}`)))) return;
     const reply = { kind: 'comment', body } as const;
-    if (yield* tracker.findPost(issue, reply, key)) return;
-    yield* Effect.updateService(tracker.apply(issue, reply), currentRunLinkRef, () => ({
+    if (yield* runWrite('subject.findWrite', issue, { proposal: reply }, key)) return;
+    yield* Effect.updateService(writeSubject(issue, reply), currentRunLinkRef, () => ({
       run: '',
       step: '',
       operation: key,
@@ -438,7 +438,7 @@ const startTriggeredRuns = (s: SyncState) =>
       busy.push(run);
       const mark = w.on.issues?.label;
       if (mark !== undefined && sourced && m.kind !== 'label')
-        yield* s.tracker.apply(m.issue, { kind: 'label', add: [mark] }).pipe(
+        yield* writeSubject(m.issue, { kind: 'label', add: [mark] }).pipe(
           Effect.flatMap(applied => s.store.trace(run.id, { at: new Date().toISOString(), step: run.step, applied })),
           Effect.catchTag('TrackerError', e => Effect.logWarning(`label for run ${run.id}`, e))
         );

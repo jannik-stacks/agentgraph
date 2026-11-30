@@ -11,7 +11,7 @@ import {
 } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { Tracker, findBranchPull } from '../../tracker.ts';
+import { Tracker, findBranchPull, writeSubject } from '../../tracker.ts';
 import { type Issue, type Applied, readIssueNumber } from '../../event.ts';
 import type { Proposal } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../../context.ts';
@@ -48,7 +48,7 @@ export const moveSavedWork = (made: Checkout, own: string, run: Run) =>
     if (from === onto || tree === (yield* readGit(made.git, ['rev-parse', `${onto}^{tree}`]))) return run;
     const head = yield* writeSavedWork(made.git, tree, from);
     const n = readIssueNumber(run.subject);
-    const applied = yield* (yield* Tracker).apply(n, { kind: 'rebase', branch: own, from, onto, head }, made);
+    const applied = yield* writeSubject(n, { kind: 'rebase', branch: own, from, onto, head }, made);
     yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
     if (applied.ok) return run;
     return {
@@ -115,7 +115,7 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
       body: p.body.replace(/^Stacks on #\d+\.?\s*/gim, to.pull === undefined ? '' : `Stacks on #${to.pull}\n\n`),
     }));
     const done = yield* Effect.forEach([...rebase, ...retarget], p =>
-      tracker.apply(readIssueNumber(run.subject), p, work)
+      writeSubject(readIssueNumber(run.subject), p, work)
     ).pipe(useRunLink(run));
     yield* writeAppliedTrace(run.id, run.step, done);
     if (landed && done.some(a => !a.ok)) return;
@@ -192,7 +192,6 @@ export const readBaseGain = (git: Checkout['git'], base: string, from: string, o
 export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const tracker = yield* Tracker;
     const at = w.steps.find(s => s.name === run.step)!;
     const waits = run.status === 'waiting' && isHumanWaitStep(at);
     const checked = waits || run.status === 'done';
@@ -233,7 +232,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       const applied: Applied =
         files.length > 0
           ? { proposal, ok: false, reason: `conflicts in ${files.join(', ')}` }
-          : yield* tracker.apply(readIssueNumber(run.subject), proposal, work);
+          : yield* writeSubject(readIssueNumber(run.subject), proposal, work);
       yield* store.trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
       if (!applied.ok && tried === 0 && handled) {
         const why = [
