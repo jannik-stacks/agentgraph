@@ -12,7 +12,7 @@ import { transition } from '../src/workflow.ts';
 import { result, start } from './fixtures.ts';
 import { fresh, graph, pullRequest, say, services, readChecks, w, world } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
-import { issuePath } from './kit.ts';
+import { issuePath, makeIssueSubject } from './kit.ts';
 import { type Check, type Run, type SessionEvent } from '../src/types.ts';
 
 const ending = (checks: Record<string, Partial<Check>>): Graph => ({
@@ -35,7 +35,7 @@ const left = (where: ReturnType<typeof world>) => {
   mkdirSync(join(where.root, 'input'));
   return {
     run: 'run-7',
-    issue: 7,
+    subject: makeIssueSubject(7),
     context: '',
     reply: '',
     dir,
@@ -441,7 +441,7 @@ describe('end checks', () => {
     const h = ending({ hello: measure('wc -l < hello.txt') });
     const { run } = services(where, []);
     const startCommit = keep(where, 'imported');
-    const { issue: _issue, ...detached } = fresh();
+    const { subject: _subject, ...detached } = fresh();
     await run(
       Effect.flatMap(Store, s =>
         s.put({ ...detached, workflow: 'import', status: 'done', title: 'Add hello', startCommit })

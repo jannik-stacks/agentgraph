@@ -14,7 +14,7 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
-import { git, issuePath, writeIssueAt } from './kit.ts';
+import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, reactions, bodies, fresh, say, comment } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 
@@ -62,7 +62,10 @@ describe('syncIssue', () => {
     const where = world();
     const flow = merging.workflows.issue;
     const { specs, run } = services(where, []);
-    const start = { ...begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), step: 'merge' };
+    const start = {
+      ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
+      step: 'merge',
+    };
     const parked = await run(runSteps(flow, start, merging));
     expect(parked).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(parked.reason).toMatch(/^No pull request is open for branch /);
@@ -95,7 +98,7 @@ describe('syncIssue', () => {
       )
     );
     const layer = Layer.mergeAll(failing, fileStore(where.data), hostSandbox(where.origin), recording);
-    const begun = begin(flow, { id: 'run-7', issue: 7, started: fresh().started });
+    const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started });
     const parked = await Effect.runPromise(runSteps(flow, begun, small).pipe(Effect.provide(layer)));
     const issue = await Effect.runPromise(Effect.flatMap(Tracker, f => f.issue(7)).pipe(Effect.provide(layer)));
     expect(specs.map(s => s.resume?.id)).toEqual([undefined, 'a']);
@@ -488,7 +491,7 @@ describe('syncIssue', () => {
     say(where, comment(8, 'morgan', true, '/agent why the greeting?', '2026-10-16T00:00:05.000Z'));
     const { specs, run } = services(where, []);
     await run(waiting(where));
-    const stored = () => run(Effect.flatMap(Store, st => st.list({ issue: 7 }))).then(rs => rs[0]!);
+    const stored = () => run(Effect.flatMap(Store, st => st.list({ subject: makeIssueSubject(7) }))).then(rs => rs[0]!);
     await run(syncIssue(merging, { issue: 7 }));
     const first = await stored();
     expect(first).toMatchObject({ step: 'merge', status: 'waiting', retried: true });

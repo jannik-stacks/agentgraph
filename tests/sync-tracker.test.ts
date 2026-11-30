@@ -1,3 +1,4 @@
+import { readIssueNumber } from '../src/event.ts';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, FiberMap, Layer, Stream } from 'effect';
@@ -15,7 +16,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start } from './fixtures.ts';
-import { issuePath, write, writeIssueAt } from './kit.ts';
+import { issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Graph } from '../src/folder.ts';
 import { comment, fresh, readChecks, readTrace, say, services, world, makeTestEvent } from './world.ts';
 import { type SessionSpec } from '../src/types.ts';
@@ -201,7 +202,7 @@ describe('loop drives', () => {
         loop.releaseSweep();
         await sweep;
         await loop.pass();
-        const second = await loop.withStore(s => s.list({ issue: 9 }));
+        const second = await loop.withStore(s => s.list({ subject: makeIssueSubject(9) }));
         expect(second).toHaveLength(1);
         expect(
           readTrace(loop.where.data, second[0]!.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')
@@ -375,12 +376,12 @@ describe('loop drives', () => {
       loop.ask();
       const [second] = await loop.pass();
       await vi.waitFor(async () => expect(await loop.status(second!.id)).toBe('waiting'), { timeout: 20_000 });
-      expect([first!.issue, second!.issue, await loop.status(first!.id), loop.opened.length]).toEqual([
-        7,
-        9,
-        'running',
-        2,
-      ]);
+      expect([
+        readIssueNumber(first!.subject),
+        readIssueNumber(second!.subject),
+        await loop.status(first!.id),
+        loop.opened.length,
+      ]).toEqual([7, 9, 'running', 2]);
     } finally {
       loop.release();
       await loop.drives.stop();

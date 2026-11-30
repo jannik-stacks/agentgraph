@@ -15,7 +15,7 @@ import { readPlugins } from '../src/plugin.ts';
 import { readInbox } from '../src/run/inbox.ts';
 import { scanInbox } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
-import { issuePath, serveModule, writeIssueAt } from './kit.ts';
+import { issuePath, serveModule, writeIssueAt, makeIssueSubject } from './kit.ts';
 
 const usage = (usd: number): SessionEvent => ({ type: 'usage', input: 1, output: 1, usd });
 const tool = (id: string): SessionEvent => ({ type: 'tool', id, name: 'bash', input: {}, ok: true, output: '' });
@@ -206,7 +206,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
     await run(scanInbox(hooked, where.data, undefined, new Map()));
     vi.restoreAllMocks();
-    const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 8 })));
+    const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(8) })));
     await watching.stop();
     expect([pending, runs.map(r => r.workflow).toSorted()]).toEqual([
       [['overrun', { workflow: 'followup', key: 'overrun' }]],

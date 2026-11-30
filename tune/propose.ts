@@ -137,7 +137,7 @@ const readTraces = (row: Pick<BenchRow, 'data' | 'run'>, run: Run | null) => {
   const lines = readTraceSync(row.data, row.run);
   const checks = readChecksSync(row.data, row.run);
   const spend = getRunSpend([...lines, ...checks]);
-  return (budget: number) => transcript(run.issue ?? 1, [{ run, lines, checks, spend }], budget);
+  return (budget: number) => transcript(run.subject, [{ run, lines, checks, spend }], budget);
 };
 
 export const readVariantRows = (tune: string, variant: string) =>

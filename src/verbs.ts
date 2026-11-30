@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Result, Schema } from 'effect';
-import type { Event, Move, VerbCall } from './event.ts';
+import { type Event, type Move, type VerbCall, isRunOn } from './event.ts';
 import type { Syntax, Trigger } from './plugin.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { Outcome, Run } from './types.ts';
@@ -151,7 +151,7 @@ export function pickVerbTarget(
   const worked = runs
     .filter(
       r =>
-        r.issue === m.issue &&
+        isRunOn(r, m.issue) &&
         r.started < m.at &&
         graph.workflows[r.workflow] &&
         !graph.workflows[r.workflow]!.on.feedback
@@ -199,7 +199,7 @@ export function getEventOutcome(
   target?: ReturnType<typeof pickVerbTarget>,
   hooked?: Move
 ): Outcome | undefined {
-  if (!m.trusted || m.issue !== run.issue) return undefined;
+  if (!m.trusted || !isRunOn(run, m.issue)) return undefined;
   const implicit =
     findTriggerCalls(graph, w, m).find(c => c.verb !== 'start') ??
     (m.kind === 'closed' ? { verb: 'stop', input: { why: 'closed' }, source: { origin: 'engine' } } : undefined);

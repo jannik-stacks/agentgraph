@@ -57,7 +57,7 @@ describe('the human verbs on a tracker folder', () => {
       '#1 closed Add a greeting [agent:ready]\n#2 merged Add hello (agentgraph/1 into main)'
     );
     const last = await w.run([]);
-    expect(last.map(r => [r.issue, r.step, r.status])).toEqual([[1, 'merge', 'done']]);
+    expect(last.map(r => [r.subject?.id, r.step, r.status])).toEqual([['1', 'merge', 'done']]);
     expect(await w.tracker('show')).toBe(
       '#1 closed Add a greeting [agent:ready]\n#2 merged Add hello (agentgraph/1 into main)'
     );
@@ -88,7 +88,7 @@ describe('the human verbs on a tracker folder', () => {
       ],
       [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
     ]);
-    expect(first.map(r => [r.issue, r.step, r.status])).toEqual([[2, 'merge', 'waiting']]);
+    expect(first.map(r => [r.subject?.id, r.step, r.status])).toEqual([['2', 'merge', 'waiting']]);
     expect(await w.tracker('show', '3')).toContain('+hello');
     expect(await w.run([])).toEqual([]);
     expect(readdirSync(w.data).filter(d => d.startsWith('issue-'))).toHaveLength(1);

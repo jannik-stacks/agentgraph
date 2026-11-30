@@ -5,16 +5,15 @@ import { mkdir, rename, rm } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Effect, type Layer, Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { parse, stringify } from 'yaml';
 import { InstanceFile, type Instance } from './settings.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
 import { getCachePath } from './mirror.ts';
-import { findBranchPull, Tracker } from './tracker.ts';
 import { gitIdentity, makeHostEnv, readGit } from './git.ts';
 import type { JsonValue, PluginMetadata } from './meta.ts';
 import { formatShellWord } from './status.ts';
-import { fileStore, Store, writeFileAtomic } from './store.ts';
+import { fileStore, writeFileAtomic } from './store.ts';
 import { startRun } from './run/start.ts';
 import { type RunRecord } from './types.ts';
 
@@ -243,25 +242,6 @@ export const ensureInstanceGraph = async (i: Instance, flag?: string) => {
   }
   return ensureGraph(i, flag);
 };
-
-const readRuns = (data: string) =>
-  Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data))));
-
-export const findPull = async (tracker: Layer.Layer<Tracker>, data: string, n: number) => {
-  const [issues, runs] = await Promise.all([
-    Effect.runPromise(Effect.flatMap(Tracker, t => t.issues()).pipe(Effect.provide(tracker))),
-    readRuns(data),
-  ]);
-  const own = issues.find(t => t.number === n && t.pull);
-  const branch = runs
-    .filter(r => r.issue === n && r.checkout?.branch)
-    .toSorted((a, b) => a.started.localeCompare(b.started))
-    .at(-1)?.checkout?.branch;
-  return findBranchPull(own ? [own] : issues, own?.pull?.branch ?? branch);
-};
-
-export const findBranchIssue = async (data: string, branch: string) =>
-  (await readRuns(data)).find(r => r.checkout?.branch === branch)?.issue;
 
 const commitPatch = async (i: Pick<Instance, 'tracker'>, base: string, patch: string) => {
   const index = { GIT_DIR: origin(i), GIT_INDEX_FILE: join(tmpdir(), `agentgraph-import-${randomUUID()}.index`) };

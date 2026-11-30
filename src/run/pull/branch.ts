@@ -1,26 +1,28 @@
 import { Effect } from 'effect';
-import type { Issue } from '../../event.ts';
+import { type Issue, isRunOn, readIssueNumber } from '../../event.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
 import { Tracker, findBranchPull } from '../../tracker.ts';
 import { type Workflow, formatTemplate } from '../../workflow.ts';
-import type { Run } from '../../types.ts';
+import type { Run, RunRecord } from '../../types.ts';
 
 export const formatRunBranch = (
   w: Pick<Workflow, 'branch'> | undefined,
-  run: Pick<Run, 'issue' | 'checkout'>,
-  issues: Issue[] = []
+  run: Pick<RunRecord, 'subject' | 'checkout'>,
+  issues: Issue[] = [],
+  n = run.subject && readIssueNumber(run.subject)
 ) =>
   run.checkout?.branch ??
-  (w?.branch === undefined
+  (w?.branch === undefined || n === undefined
     ? undefined
-    : formatTemplate(w.branch, issues.find(t => t.number === run.issue) ?? { number: run.issue }));
+    : formatTemplate(w.branch, issues.find(t => t.number === n) ?? { number: n }));
 
 export const findRunPull = (
   w: Pick<Workflow, 'branch'> | undefined,
-  run: Pick<Run, 'issue' | 'checkout'>,
-  issues: Issue[]
-) => findBranchPull(issues, formatRunBranch(w, run, issues));
+  run: Pick<RunRecord, 'subject' | 'checkout'>,
+  issues: Issue[],
+  n?: number
+) => findBranchPull(issues, formatRunBranch(w, run, issues, n));
 
 const readNewestBranch = <B extends string | undefined>(
   issue: number,
@@ -28,8 +30,8 @@ const readNewestBranch = <B extends string | undefined>(
   named: (r?: Run) => B
 ) =>
   Effect.gen(function* () {
-    const run = (yield* (yield* Store).list({ issue }))
-      .filter(keep)
+    const run = (yield* (yield* Store).list())
+      .filter(r => isRunOn(r, issue) && keep(r))
       .toSorted((a, b) => a.started.localeCompare(b.started))
       .at(-1);
     const branch = named(run);
@@ -39,7 +41,7 @@ const readNewestBranch = <B extends string | undefined>(
 export const readEarlierBranch = (w: Workflow, run: Run, named: string) =>
   Effect.map(
     readNewestBranch(
-      run.issue,
+      readIssueNumber(run.subject),
       r => r.workflow === w.name && r.id !== run.id && r.started < run.started && !!r.checkout?.branch,
       before => before?.checkout?.branch ?? named
     ),
@@ -56,14 +58,14 @@ export const readWorkedPull = (graph: Graph, issue: Issue) => {
 
 export const findStackBase = (w: Workflow, stacksOn: number, open: Issue[]): Run['stackBase'] => {
   const on = open.find(t => t.number === stacksOn);
-  const pull = on?.pull ? on : findRunPull(w, { issue: stacksOn }, open);
+  const pull = on?.pull ? on : findRunPull(w, {}, open, stacksOn);
   return pull?.pull && { pull: pull.number, branch: pull.pull.branch, sha: pull.pull.head };
 };
 
 export const findHold = (graph: Graph, r: Run, open: Issue[]) =>
   Effect.gen(function* () {
     const w = graph.workflows[r.workflow]!;
-    const t = open.find(t => t.number === r.issue);
+    const t = open.find(t => isRunOn(r, t.number));
     if (w.branch === undefined || !t) return undefined;
     const closes = (t.dependsOn ?? []).filter(n => open.some(o => o.number === n)).map(n => `#${n}`);
     const on = graph.stacks && !r.checkout ? t.stacksOn : undefined;
@@ -88,7 +90,7 @@ const isWorkLanded = (w: Workflow, n: number) =>
     const { branch, pulls } = yield* readNewestBranch(
       n,
       r => !!r.checkout?.branch,
-      r => formatRunBranch(w, r ?? { issue: n }, [parent])
+      r => formatRunBranch(w, r ?? {}, [parent], n)
     );
     return branch === undefined || pulls.some(p => p.state === 'merged');
   }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`stack parent #${n}`, e), true)));

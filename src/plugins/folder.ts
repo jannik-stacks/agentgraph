@@ -1,17 +1,7 @@
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../read.ts';
 import { makePlugin, type PluginWatch } from '../plugin.ts';
 import { reviewTriggers } from './defaults.ts';
-import {
-  ensureBase,
-  findBranchIssue,
-  findPull,
-  runRepoGit,
-  runTrackerGit,
-  isAncestor,
-  readInstance,
-  runGit,
-  writeInstance,
-} from '../instance.ts';
+import { ensureBase, runRepoGit, runTrackerGit, isAncestor, readInstance, runGit, writeInstance } from '../instance.ts';
 import type { Instance } from '../settings.ts';
 import { formatInstanceFlags } from '../status.ts';
 import { existsSync, type FSWatcher, watch as watchFolder } from 'node:fs';
@@ -29,16 +19,19 @@ import {
   type Comment,
   Event,
   Issue,
+  isRunOn,
+  readIssueNumber,
 } from '../event.ts';
 import type { Proposal } from '../proposal.ts';
 import { hostGit, readGit, mergeTreeOnto, commitPublishedTree } from '../git.ts';
 import { waitForLock } from '../owner.ts';
-import { writeFileAtomic } from '../store.ts';
+import { fileStore, Store, writeFileAtomic } from '../store.ts';
 import { splitFrontmatter } from '../workflow.ts';
 import { JsonValue } from '../meta.ts';
 import { type Checkout, TrackerError } from '../types.ts';
 import {
   branchPrefix,
+  findBranchPull,
   formatWithheldNote,
   isAgentBranch,
   isBotLogin,
@@ -63,6 +56,25 @@ const parseIssueFile = (text: string) => {
 const formatIssueFile = (front: Partial<Issue>, body: string) => `---\n${stringify(front)}---\n\n${body}\n`;
 
 const holding = new AsyncLocalStorage<readonly { dir: string; held: boolean }[]>();
+
+const readRuns = (data: string) =>
+  Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data))));
+
+export const findPull = async (tracker: Layer.Layer<Tracker>, data: string, n: number) => {
+  const [issues, runs] = await Promise.all([
+    Effect.runPromise(Effect.flatMap(Tracker, t => t.issues()).pipe(Effect.provide(tracker))),
+    readRuns(data),
+  ]);
+  const own = issues.find(t => t.number === n && t.pull);
+  const branch = runs
+    .filter(r => isRunOn(r, n) && r.checkout?.branch)
+    .toSorted((a, b) => a.started.localeCompare(b.started))
+    .at(-1)?.checkout?.branch;
+  return findBranchPull(own ? [own] : issues, own?.pull?.branch ?? branch);
+};
+
+export const findBranchIssue = async (data: string, branch: string) =>
+  (await readRuns(data)).filter(r => r.checkout?.branch === branch).map(r => readIssueNumber(r.subject))[0];
 
 /** @internal */
 export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A> => {
@@ -514,6 +526,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
                 .map(shown)
             )
           ),
+        plugin: 'folder',
         base: readGit({ GIT_DIR: join(dir, 'origin.git') }, ['symbolic-ref', 'HEAD']).pipe(
           Effect.map(out => out.replace(/^refs\/heads\//, '')),
           Effect.mapError(e => new TrackerError({ message: e.detail }))

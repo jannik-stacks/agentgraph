@@ -8,6 +8,15 @@ export type IssueStatus = (typeof issueStatuses)[number];
 
 export const labelPrefix = 'agent:';
 
+export const Subject = Schema.Struct({ plugin: Schema.String, id: Schema.String });
+export type Subject = typeof Subject.Type;
+export const isSameSubject = ({ subject: a }: { subject: Subject }, { subject: b }: { subject: Subject }) =>
+  a.plugin === b.plugin && a.id === b.id;
+export const makeSubject = ({ plugin }: Pick<Subject, 'plugin'>, n: number): Subject => ({ plugin, id: String(n) });
+export const readIssueNumber = (subject: Subject) => Number(subject.id);
+export const isRunOn = (run: { subject?: Subject }, n?: number) =>
+  n === undefined || (run.subject !== undefined && readIssueNumber(run.subject) === n);
+
 export const Move = Schema.Literals(['answer', 'back', 'pass', 'stop', 'none']);
 export type Move = typeof Move.Type;
 

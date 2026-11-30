@@ -29,7 +29,7 @@ import { makeTestGraph, seeded, readTestSetup } from './fixtures.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { git, makeTestContext, tmp } from './kit.ts';
+import { git, makeTestContext, tmp, makeIssueSubject } from './kit.ts';
 import { makeStudioPagesPlugin } from '../studio/plugins.ts';
 import { studioDir } from './studio.ts';
 import { pathToFileURL } from 'node:url';
@@ -130,7 +130,7 @@ it('keeps named instance data and trust under tracker and App overrides', async 
   expect(w.run('loop', '--once').status).toBe(0);
   const workflow = makeTestGraph('kit').workflows.issue!;
   const run = {
-    ...begin(workflow, { id: 'saved', issue: 1, started: new Date().toISOString() }),
+    ...begin(workflow, { id: 'saved', subject: makeIssueSubject(1), started: new Date().toISOString() }),
     status: 'waiting' as const,
     reason: 'answer',
   };
@@ -196,7 +196,7 @@ it('prints the chosen name for both instances of one checkout', async () => {
   const bench = await ensureInstance(w.root, 'bench', w.seed);
   const workflow = makeTestGraph('kit').workflows.issue!;
   const run = {
-    ...begin(workflow, { id: 'waiting', issue: 1, started: new Date().toISOString() }),
+    ...begin(workflow, { id: 'waiting', subject: makeIssueSubject(1), started: new Date().toISOString() }),
     status: 'waiting' as const,
     reason: 'answer',
   };
@@ -424,7 +424,7 @@ it('compresses idle ended runs during a CLI loop pass', async () => {
   const run = {
     ...begin(makeTestGraph('kit').workflows.issue!, {
       id: 'ended',
-      issue: 1,
+      subject: makeIssueSubject(1),
       started: old.toISOString(),
     }),
     status: 'done' as const,

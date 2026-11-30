@@ -20,6 +20,7 @@ const makeMemoTracker = (as = 'memo') =>
   Layer.succeed(
     Tracker,
     Tracker.of({
+      plugin: 'memo',
       base: Effect.succeed('main'),
       issues: () => Effect.succeed(notes.map(toIssue)),
       issue: n => Effect.succeed({ ...toIssue(notes[n - 1]!), events: [] }),

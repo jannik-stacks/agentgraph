@@ -7,14 +7,14 @@ import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
-import type { Event } from '../src/event.ts';
+import { type Event, readIssueNumber } from '../src/event.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
-import { findStatus, git, issuePath, writeIssueAt } from './kit.ts';
+import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
   replyHint,
   world,
@@ -37,7 +37,7 @@ import { type SessionEvent, type SessionSpec, TrackerError } from '../src/types.
 describe('coworker', () => {
   const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });
   const flow = small.workflows.issue!;
-  const begun = () => begin(flow, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' });
+  const begun = () => begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
 
   it('prompts a fresh session with the issue, its pull request and its checks', async () => {
     const where = world();
@@ -274,7 +274,7 @@ describe('coworker', () => {
     expect(await run(syncIssue(assigned))).toEqual([]);
     say(where, labelled('morgan', true, 'label', '2026-10-16T00:00:02.000Z'));
     const [asked] = await run(syncIssue(assigned));
-    expect(asked).toMatchObject({ issue: 7, status: 'waiting' });
+    expect(asked).toMatchObject({ subject: { id: '7' }, status: 'waiting' });
     expect(specs).toHaveLength(1);
     say(where, labelled('mallory', false, 'unlabel', later(1)));
     expect(await run(syncIssue(assigned))).toEqual([]);
@@ -322,7 +322,7 @@ describe('coworker', () => {
     expect(await run(scanIssuesAndRunningRuns(ready))).toEqual([]);
     say(where, marked('morgan', true, '2026-10-16T00:00:03.000Z'));
     const [asked] = await run(scanIssuesAndRunningRuns(ready));
-    expect(asked).toMatchObject({ issue: 7, workflow: 'issue', status: 'waiting' });
+    expect(asked).toMatchObject({ subject: { id: '7' }, workflow: 'issue', status: 'waiting' });
     expect(specs).toHaveLength(1);
     await run(Effect.flatMap(Store, s => s.put({ ...asked!, status: 'done' })));
     say(where, { ...marked('morgan', true, later(1)), kind: 'unlabel' });
@@ -334,7 +334,9 @@ describe('coworker', () => {
   it('still starts a mention workflow on /agent when it also starts on a label', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect((await run(scanIssuesAndRunningRuns(ready))).map(r => [r.issue, r.status])).toEqual([[7, 'waiting']]);
+    expect((await run(scanIssuesAndRunningRuns(ready))).map(r => [readIssueNumber(r.subject), r.status])).toEqual([
+      [7, 'waiting'],
+    ]);
   });
 
   it('looks past a merged pull request GitHub refuses to show', async () => {
@@ -352,7 +354,7 @@ describe('coworker', () => {
     const session = replaySession([[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), session);
     const runs = await Effect.runPromise(scanIssuesAndRunningRuns(ready).pipe(Effect.provide(layer)));
-    expect(runs.map(r => [r.issue, r.status])).toEqual([[7, 'waiting']]);
+    expect(runs.map(r => [readIssueNumber(r.subject), r.status])).toEqual([[7, 'waiting']]);
   });
 
   it('asks once after two tries, in one new comment that mentions who spoke', async () => {
@@ -387,7 +389,9 @@ describe('coworker', () => {
       [start('a'), reply(push, pull)],
       [start('a'), ...(fixed ? [wrote('hello.txt', 'hello\n')] : []), reply(push, pull)],
     ]);
-    const done = await run(runSteps(typed, begin(typed, { id: 'run-7', issue: 7, started: fresh().started }), checked));
+    const done = await run(
+      runSteps(typed, begin(typed, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), checked)
+    );
     expect(specs).toHaveLength(3);
     expect(specs[2]!.prompt).toContain(findings);
     expect(done).toMatchObject({ status: fixed ? 'done' : 'waiting', tries: fixed ? 2 : 3 });
@@ -417,7 +421,11 @@ describe('coworker', () => {
       [start('r'), reply({ kind: 'comment', body: 'Fine.' })],
     ]);
     await run(
-      runSteps(reviewed, begin(reviewed, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), small)
+      runSteps(
+        reviewed,
+        begin(reviewed, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+        small
+      )
     );
     expect(specs[0]!.prompt).not.toContain('## The change on the branch');
     expect(specs[1]!.prompt).toMatch(/## The change on the branch\n\n````diff\n[\s\S]*\+hello\n````/);

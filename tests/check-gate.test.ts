@@ -7,7 +7,7 @@ import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore } from '../src/store.ts';
 import { makeTestGraph, reply, result, start, stop } from './fixtures.ts';
-import { git, tmp } from './kit.ts';
+import { git, tmp, makeIssueSubject } from './kit.ts';
 import { fresh, readChecks, removeAfter, services, world } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
 import { runSteps } from '../src/run/steps.ts';
@@ -92,7 +92,7 @@ const measureChecks = async (sessions: number, judged = false) => {
           { name: 'implement', does: { agent: 'implementor' }, tries: 1, checks },
           {
             run,
-            issue: index,
+            subject: makeIssueSubject(index),
             context: '',
             reply: '',
             proposals: [],

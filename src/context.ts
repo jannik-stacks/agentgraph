@@ -1,5 +1,5 @@
 import { formatSpend } from './trace.ts';
-import { makeStudioRunUrl, type Event, type Issue, type IssueStatus } from './event.ts';
+import { makeStudioRunUrl, type Event, type Issue, type IssueStatus, type Subject } from './event.ts';
 import { formatFailedTryFeedback, formatParagraphs } from './workflow.ts';
 import { isCommand, unmarkedNote } from './verbs.ts';
 import { formatReason, type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
@@ -132,8 +132,11 @@ const findRunStatus = (run: Run, runs: Run[], pulled: boolean): IssueStatus =>
         : 'needs-review'
       : run.status;
 
-export const findIssueStatus = (runs: Run[], pulled: boolean): IssueStatus | undefined => {
-  const all = runs.toSorted((a, b) => a.started.localeCompare(b.started)).map(r => findRunStatus(r, runs, pulled));
+const sortWorkLast = (runs: Run[], router?: string) =>
+  runs.toSorted((a, b) => +(a.workflow !== router) - +(b.workflow !== router) || a.started.localeCompare(b.started));
+
+export const findIssueStatus = (runs: Run[], pulled: boolean, router?: string): IssueStatus | undefined => {
+  const all = sortWorkLast(runs, router).map(r => findRunStatus(r, runs, pulled));
   return (['needs-answer', 'needs-review', 'working'] as const).find(s => all.includes(s)) ?? all.at(-1);
 };
 
@@ -162,7 +165,7 @@ export function proposeQuestion(
   const events = getEvents(t).filter(m => m.trusted && !m.bot);
   const pull = (t.pull ?? (t.issue.pull ? t.issue : undefined))?.url;
   const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
-  const say = (verb: string) => `\`${format ? format({ verb }) : `agi ${verb} ${run.issue}`}\``;
+  const say = (verb: string) => `\`${format ? format({ verb }) : `agi ${verb} ${run.subject.id}`}\``;
   const reply = format ? 'Reply' : 'Run';
   const hint =
     run.waiting && 'why' in run.waiting
@@ -170,8 +173,7 @@ export function proposeQuestion(
       : run.waiting
         ? `Paused on an agentgraph problem, not this change. ${reply} ${say('answer')} to retry.`
         : `${reason}\n\n${reply} ${say('answer')} and your answer, or ${say('stop')} to end the run.`;
-  const text = `@${who} ${hint}`;
-  return [{ kind: 'comment' as const, body: formatUpdate(text, run, pull, studio) }];
+  return [{ kind: 'comment' as const, body: formatUpdate(`@${who} ${hint}`, run, pull, studio) }];
 }
 
 const statusWords: Record<IssueStatus, string> = {
@@ -187,12 +189,12 @@ export const formatStatusHeader = (
   pulled: boolean,
   steps: (run: Run) => string[],
   spend: (run: Run) => Parameters<typeof formatSpend>[0],
-  links: { pull?: string; studio?: string } = {}
+  links: { pull?: string; studio?: string } = {},
+  router?: string
 ) => {
-  const status = findIssueStatus(runs, pulled);
+  const status = findIssueStatus(runs, pulled, router);
   if (!status) return '';
-  const sorted = runs.toSorted((a, b) => a.started.localeCompare(b.started));
-  const shown = sorted.findLast(r => findRunStatus(r, runs, pulled) === status)!;
+  const shown = sortWorkLast(runs, router).findLast(r => findRunStatus(r, runs, pulled) === status)!;
   const names = steps(shown);
   const at = names.indexOf(shown.step) + 1;
   const line =
@@ -201,7 +203,7 @@ export const formatStatusHeader = (
         ? `${names.length} of ${names.length} steps done`
         : 'Done'
       : `${statusWords[status]} ${shown.step}${names.length > 1 && at > 0 ? `, step ${at} of ${names.length}` : ''}`;
-  const rows = sorted.map(r =>
+  const rows = sortWorkLast(runs).map(r =>
     [
       r.workflow,
       r.step,
@@ -299,7 +301,7 @@ const shorten = (entries: string[], max = 8000) => {
 };
 
 export function transcript(
-  issue: number,
+  subject: Subject | undefined,
   runs: { run: Run; lines: Trace[]; checks: CheckEntry[]; spend: Parameters<typeof formatSpend>[0] }[],
   budget = 60_000
 ): string {
@@ -325,7 +327,7 @@ export function transcript(
     };
   });
   const top = [
-    `# Traces of #${issue}`,
+    `# Traces of #${subject?.id}`,
     "Runs on this issue, oldest first. Each entry starts with its line in that run's trace.",
     ...(agents.size > 0 ? [`## Agents\n\n${[...agents.values()].join('\n\n')}`] : []),
   ];

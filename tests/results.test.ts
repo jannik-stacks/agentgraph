@@ -5,7 +5,7 @@ import { readRunResults } from '../bin/results.ts';
 import { Schema } from 'effect';
 import { findCheckFields, ResultSheet } from '../src/results.ts';
 import { formatResultValue, type RunResults, splitRunsByAxis, getFieldSummary } from '../studio/src/results/result.ts';
-import { makeRun, tmp } from './kit.ts';
+import { makeRun, tmp, makeIssueSubject } from './kit.ts';
 import { type CheckEntry, type RunRecord } from '../src/types.ts';
 
 const run = (key: string, at: string, usd: number, pass = true, dead?: string): RunResults => ({
@@ -117,7 +117,7 @@ describe('results', () => {
         JSON.stringify(
           makeRun({
             id,
-            issue: 1,
+            subject: makeIssueSubject(1),
             workflow: 'issue',
             status,
             started: '2026-10-01T00:00:00Z',

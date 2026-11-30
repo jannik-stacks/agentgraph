@@ -10,7 +10,7 @@ export const ActionError = Schema.TaggedStruct('ActionError', { message: Schema.
 export const listedRunFields = [
   'id',
   'workflow',
-  'issue',
+  'subject',
   'title',
   'body',
   'step',

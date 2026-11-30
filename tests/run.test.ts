@@ -15,7 +15,7 @@ import { getEventOutcome, makeEventWithCall } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { builtinTriggers, fakeDocker, harnesses, makeTestGraph, reply, start, wrote } from './fixtures.ts';
-import { findStatus, git, issuePath, makeRemotePluginSource, tmp, writeIssueAt } from './kit.ts';
+import { findStatus, git, issuePath, makeRemotePluginSource, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { startTime } from './setup/global.ts';
 import {
   graph,
@@ -84,7 +84,7 @@ describe('drive', () => {
       replaySession([[start('a'), wrote('pending.txt', 'keep me\n'), reply({ kind: 'ask', question: 'Continue?' })]])
     );
     const exit = await Effect.runPromiseExit(
-      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small).pipe(
+      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small).pipe(
         Effect.provide(layer)
       )
     );
@@ -101,9 +101,11 @@ describe('drive', () => {
         replaySession([[start('b'), reply({ kind: 'ask', question: 'Other run' })]])
       );
       await Effect.runPromise(
-        runSteps(flow, begin(flow, { id: 'other', issue: 7, started: fresh().started }), small).pipe(
-          Effect.provide(restarted)
-        )
+        runSteps(
+          flow,
+          begin(flow, { id: 'other', subject: makeIssueSubject(7), started: fresh().started }),
+          small
+        ).pipe(Effect.provide(restarted))
       );
       expect(readFileSync(join(work!.dir, 'pending.txt'), 'utf8')).toBe('keep me\n');
     }
@@ -141,7 +143,7 @@ describe('drive', () => {
     ).pipe(Layer.provide(dockerSandbox({ data: where.data, origin: where.origin, cache: '' })));
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, replaySession([]));
     const done = await Effect.runPromise(
-      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small).pipe(
+      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small).pipe(
         Effect.provide(layer)
       )
     );
@@ -181,7 +183,7 @@ describe('drive', () => {
       await Effect.runPromise(
         Effect.gen(function* () {
           const fiber = yield* Effect.forkChild(
-            runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small)
+            runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
           );
           yield* Effect.gen(function* () {
             while (!existsSync(childFile)) yield* Effect.sleep('10 millis');
@@ -242,7 +244,7 @@ describe('drive', () => {
     const a = writeStatusHook('a', "throw new Error('board down');");
     const b = writeStatusHook(
       'b',
-      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.tracker.searchIssues('hello') })); await ctx.write(change.issue, { kind: 'field', project: 'acme/3', field: 'Status', value: change.to }); await ctx.files.write('stray.json', JSON.stringify(await ctx.write(change.issue + 1, { kind: 'field', project: 'acme/3', field: 'Status', value: 'stray' })));"
+      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.tracker.searchIssues('hello') })); await ctx.write(Number(ctx.subject.id), { kind: 'field', project: 'acme/3', field: 'Status', value: change.to }); await ctx.files.write('stray.json', JSON.stringify(await ctx.write(Number(ctx.subject.id) + 1, { kind: 'field', project: 'acme/3', field: 'Status', value: 'stray' })));"
     );
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
@@ -268,7 +270,7 @@ describe('drive', () => {
       reason: 'issue 8 is outside this call',
     });
     const seen = JSON.parse(readFileSync(join(where.data, 'plugins', 'b', 'seen.json'), 'utf8'));
-    expect(seen.change).toEqual({ run: asked.id, issue: 7, repo: graph.repo, from: 'working', to: 'needs-answer' });
+    expect(seen.change).toEqual({ run: asked.id, repo: graph.repo, from: 'working', to: 'needs-answer' });
     expect(seen.found).toEqual(expect.any(Array));
   });
 
@@ -325,9 +327,10 @@ describe('drive', () => {
       replaySession([[start('a'), reply({ kind: 'ask', question: 'Continue?' })]])
     );
     const asked = await Effect.runPromise(
-      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), { ...small, agents }).pipe(
-        Effect.provide(layer)
-      )
+      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), {
+        ...small,
+        agents,
+      }).pipe(Effect.provide(layer))
     ).finally(docker.restore);
     expect(asked.versions).toMatchObject({ image: 'sha256:stamped', harnesses: { opencode: '1.19.0' } });
   });
@@ -586,7 +589,11 @@ describe('drive', () => {
       agents: { ...graph.agents, reviewer: { ...graph.agents.reviewer!, session: 'same' as const } },
     };
     const done = await run(
-      runSteps(fan, begin(fan, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), same)
+      runSteps(
+        fan,
+        begin(fan, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+        same
+      )
     );
     expect(done.status).toBe('done');
     expect(specs.map(s => s.resume?.id)).toEqual([undefined, 'r']);
@@ -693,7 +700,9 @@ describe('drive', () => {
   it('shows how to reply under a review comment', async () => {
     const where = world();
     const { specs, run } = services(where, [[start('r'), reply({ kind: 'comment', body: 'Looked.' })]]);
-    await run(runSteps(w, begin(w, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), graph));
+    await run(
+      runSteps(w, begin(w, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }), graph)
+    );
     expect(specs[0]!.prompt).toContain(
       '"under":"<id of the review comment you answer; a reply to a review comment goes under it, a top-level comment that answers one links it>"'
     );
@@ -702,7 +711,9 @@ describe('drive', () => {
   it('forbids committing and pushing in the prompt but leaves reading with git to the agent', async () => {
     const where = world();
     const { specs, run } = services(where, [[start('r'), reply({ kind: 'comment', body: 'Looked.' })]]);
-    await run(runSteps(w, begin(w, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), graph));
+    await run(
+      runSteps(w, begin(w, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }), graph)
+    );
     expect(specs[0]!.prompt).toContain('so do not commit, push or run gh yourself');
     expect(specs[0]!.prompt).not.toContain('do not run git');
   });
@@ -727,7 +738,11 @@ describe('drive', () => {
       steps: [{ name: 'review', does: { agent: 'reviewer' }, checks: [], tries: 1, each: 'seq 21' }],
     };
     const done = await run(
-      runSteps(fan, begin(fan, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), graph)
+      runSteps(
+        fan,
+        begin(fan, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+        graph
+      )
     );
     expect(done.status).toBe('done');
     expect(specs).toHaveLength(1);
@@ -782,7 +797,7 @@ describe('drive', () => {
     await settle(w, { ...fresh(), status: 'waiting', reason: 'Which one?' });
     const asked = await comments();
     const working = {
-      ...begin(retro, { id: 'retro-7', issue: 7, started: '2026-10-16T00:00:02.000Z' }),
+      ...begin(retro, { id: 'retro-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:02.000Z' }),
       parent: 'run-7',
     };
     await settle(retro, working);
@@ -876,7 +891,9 @@ describe('drive', () => {
     const scoped = makeTestGraph('kit', {
       safety: { run: '! git diff --name-only $AGENTGRAPH_BASE | grep -qx CHAT.md' },
     });
-    const stopped = await run(runSteps(w, begin(w, { id: 'run-8', issue: 8, started: fresh().started }), scoped));
+    const stopped = await run(
+      runSteps(w, begin(w, { id: 'run-8', subject: makeIssueSubject(8), started: fresh().started }), scoped)
+    );
     expect(stopped).toMatchObject({ step: 'implement', status: 'stopped' });
     expect(stopped.reason).toMatch(/^safety: /);
   });

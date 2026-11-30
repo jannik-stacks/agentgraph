@@ -18,13 +18,13 @@ export const formatInstanceFlags = (repo?: string, data?: string, name?: string)
   `${repo ? ` --repo ${formatShellWord(repo)}` : ''}${data ? ` --data ${formatShellWord(data)}` : ''}${name ? ` --instance ${formatShellWord(name)}` : ''}`;
 
 export const formatNextSteps = (
-  run: Pick<Run, 'id' | 'workflow' | 'issue' | 'status' | 'reason' | 'waiting'>,
+  run: Pick<Run, 'id' | 'workflow' | 'subject' | 'status' | 'reason' | 'waiting'>,
   github?: string,
   flags = ''
 ) => {
   const reason = formatReason(run);
-  const issue = github && `https://github.com/${github}/issues/${run.issue}`;
-  const n = run.issue;
+  const issue = github && `https://github.com/${github}/issues/${run.subject.id}`;
+  const n = run.subject.id;
   return [
     `${run.id} ${run.workflow} #${n} is ${run.status}${reason ? `: ${reason}` : ''}`,
     ...(issue

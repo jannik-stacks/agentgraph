@@ -60,7 +60,7 @@ it('keeps a commit or a patch as an ended run with no issue, once per import', a
   expect(live).toEqual([]);
   const first = records.find(r => r.id === ids[0]);
   expect(first).toMatchObject({ status: 'done', startCommit: base, title: 'Add hello', body: 'Say hello in a file.' });
-  expect(first).not.toHaveProperty('issue');
+  expect(first).not.toHaveProperty('subject');
   expect(getRunOrigin(first?.meta)).toEqual({ plugin: 'agi', version: '0.0.1', job: 'import', input });
   await expect(writeImportedRun(i, patch, { version: '0.0.1', from: commit })).rejects.toThrow();
 }, 30_000);
@@ -94,7 +94,7 @@ it('serves an imported run in the studio run list and on its own page', async ()
 const run = (id: string, workflow: string, started: string) => ({
   id,
   workflow,
-  issue: 7,
+  subject: { plugin: 'folder', id: '7' },
   title: 'Fix it',
   body: `body of ${id}`,
   step: 'implement',
@@ -145,7 +145,7 @@ it('serves verdicts of one check at one step lazily, and an issue body once on i
   expect(await verdicts('implement', 'review')).toEqual([
     {
       run: 'new',
-      issue: 7,
+      subject: { plugin: 'folder', id: '7' },
       at: '2026-11-02T01:00:00Z',
       pass: false,
       empty: false,
@@ -155,7 +155,7 @@ it('serves verdicts of one check at one step lazily, and an issue body once on i
     },
     {
       run: 'old',
-      issue: 7,
+      subject: { plugin: 'folder', id: '7' },
       at: '2026-11-01T01:00:00Z',
       pass: true,
       empty: true,

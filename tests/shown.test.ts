@@ -1,3 +1,4 @@
+import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
 import { comments } from '../src/plugins/comments.ts';
 import { context, findIssueStatus, formatStatusHeader, proposeQuestion, type IssueWithPull } from '../src/context.ts';
@@ -8,7 +9,7 @@ import { type Run } from '../src/types.ts';
 const run: Run = {
   id: 'issue-7',
   workflow: 'issue',
-  issue: 7,
+  subject: makeIssueSubject(7),
   step: 'implement',
   status: 'running',
   tries: 0,
@@ -72,6 +73,26 @@ describe('the issue status', () => {
         true
       )
     ).toBe('stopped');
+  });
+
+  it('takes an ended work run over a later router run', () => {
+    const routed = { ...run, id: 'router-7', workflow: 'router', started: '2026-10-22T11:00:00Z' };
+    const stopped = { ...run, status: 'stopped' as const };
+    expect([
+      findIssueStatus([stopped, { ...routed, status: 'done' }], true, 'router'),
+      findIssueStatus([stopped, { ...routed, status: 'waiting', reason: 'Which one?' }], true, 'router'),
+      findIssueStatus([{ ...routed, status: 'done' }], true, 'router'),
+    ]).toEqual(['stopped', 'needs-answer', 'done']);
+    const steps = () => ['plan', 'implement'];
+    const header = formatStatusHeader(
+      [stopped, { ...routed, status: 'done' }],
+      true,
+      steps,
+      () => ({ usd: 0 }),
+      {},
+      'router'
+    );
+    expect(header.split('\n')[0]).toBe('> ※ Stopped at implement, step 2 of 2');
   });
 
   it('counts a run waiting on a run it started as working', () => {

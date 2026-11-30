@@ -12,7 +12,7 @@ import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { reply, start, loadShippedGraph } from './fixtures.ts';
-import { makeRemotePluginSource, write } from './kit.ts';
+import { makeRemotePluginSource, write, makeIssueSubject } from './kit.ts';
 import { readTrace, world } from './world.ts';
 import { type SessionSpec } from '../src/types.ts';
 
@@ -84,7 +84,7 @@ export default makePlugin({ name: 'search', tools: { issues: search, private: se
     const done = await Effect.runPromise(
       runSteps(
         workflow,
-        begin(workflow, { id: 'tool-run', issue: 7, started: '2026-10-16T00:00:01.000Z' }),
+        begin(workflow, { id: 'tool-run', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
         graph
       ).pipe(
         Effect.provide(

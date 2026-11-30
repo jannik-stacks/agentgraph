@@ -13,7 +13,7 @@ import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getSha } from '../hash.ts';
 import type { Session } from '../session.ts';
-import { type Applied, labelPrefix } from '../event.ts';
+import { type Applied, labelPrefix, type Subject } from '../event.ts';
 import { isRetro, readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
 import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
@@ -44,16 +44,16 @@ const getCheckFiles = (dir: string) => ({
   ...getTraceFiles(dir),
 });
 
-export const makeScriptEnv = (work: Pick<AttemptOutput, 'base' | 'moved'>, issue: number | undefined) => ({
+export const makeScriptEnv = (work: Pick<AttemptOutput, 'base' | 'moved'>, subject: Subject | undefined) => ({
   AGENTGRAPH_BASE: work.base,
   ...(work.moved && { AGENTGRAPH_FROM: work.moved.from }),
-  ...(issue !== undefined && { AGENTGRAPH_ISSUE: String(issue) }),
+  ...(subject && { AGENTGRAPH_ISSUE: subject.id }),
 });
 
-export const writeTraces = (graph: Graph, issue: number, run: string, work: Checkout) =>
+export const writeTraces = (graph: Graph, subject: Subject, run: string, work: Checkout) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const runs = (yield* store.list({ issue }))
+    const runs = (yield* store.list({ subject }))
       .filter(r => !isRetro(graph, r))
       .toSorted((a, b) => a.started.localeCompare(b.started));
     const read = yield* Effect.forEach(runs, run =>
@@ -68,7 +68,7 @@ export const writeTraces = (graph: Graph, issue: number, run: string, work: Chec
     const files = getTraceFiles(work.input);
     yield* Effect.promise(() =>
       Promise.all([
-        writeFile(files.AGENTGRAPH_TRACES, transcript(issue, read)),
+        writeFile(files.AGENTGRAPH_TRACES, transcript(subject, read)),
         writeFile(files.AGENTGRAPH_RUN_TRACE, own.map(line => JSON.stringify(line) + '\n').join('')),
       ])
     );
@@ -78,7 +78,7 @@ export const tracesPrompt = `The traces of the runs on this issue are in \`${get
 
 type AttemptOutput = Checkout & {
   run: string;
-  issue?: number;
+  subject?: Subject;
   context: string;
   reply: string;
   proposals: Proposal[];
@@ -136,7 +136,7 @@ const writeCheckFiles = (graph: Graph, left: AttemptOutput, traces: boolean) =>
         writeFile(files.AGENTGRAPH_REPLY, left.reply),
       ])
     );
-    if (traces && left.issue !== undefined) yield* writeTraces(graph, left.issue, left.run, left);
+    if (traces && left.subject) yield* writeTraces(graph, left.subject, left.run, left);
   });
 
 const again = 'The change may have moved since you last judged it. Judge it as it is now.';
@@ -150,7 +150,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const returns = check.returns ?? defaultReturns;
     const info = check.mode === 'info';
     const started = Date.now();
-    const base = { ...makeScriptEnv(work, work.issue), ...getCheckFiles(sandboxPaths.input) };
+    const base = { ...makeScriptEnv(work, work.subject), ...getCheckFiles(sandboxPaths.input) };
     const listed = check.each
       ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
       : [undefined];
@@ -416,7 +416,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
     const left: AttemptOutput = {
       ...work,
       run: run.id,
-      ...(run.issue !== undefined && { issue: run.issue }),
+      ...(run.subject && { subject: run.subject }),
       context: formatParagraphs([run.title, run.body]),
       reply,
       proposals: [],

@@ -24,7 +24,9 @@ const listed = (instance: string, run: object) => ({
 });
 const hrefs = (html: string) =>
   [...html.matchAll(/<a\b[^>]*\bhref="([^"]*)"/g)].map(m => m[1]!.replaceAll('&amp;', '&'));
-const done = (instance: string) => ({ value: [listed(instance, { id: 'issue-1', issue: 1, status: 'done' })] });
+const done = (instance: string) => ({
+  value: [listed(instance, { id: 'issue-1', subject: { plugin: 'folder', id: '1' }, status: 'done' })],
+});
 
 beforeAll(async () => {
   Object.assign(globalThis, {
@@ -97,9 +99,25 @@ it('lists the same run id of two instances apart, each linked under its own inst
 it('finds who waits on people within each instance, so a run in one never hides a run in another', () => {
   const page = renderRuns('/runs?waiting=you', {
     live: {
-      value: [listed('live', { id: 'router-3', issue: 3, status: 'waiting', waiting: { on: 'run', id: 'triage-3' } })],
+      value: [
+        listed('live', {
+          id: 'router-3',
+          subject: { plugin: 'folder', id: '3' },
+          status: 'waiting',
+          waiting: { on: 'run', id: 'triage-3' },
+        }),
+      ],
     },
-    bench: { value: [listed('bench', { id: 'triage-3', issue: 3, status: 'running', parent: 'router-3' })] },
+    bench: {
+      value: [
+        listed('bench', {
+          id: 'triage-3',
+          subject: { plugin: 'folder', id: '3' },
+          status: 'running',
+          parent: 'router-3',
+        }),
+      ],
+    },
   });
   expect({
     count: page.includes('1 needs you'),

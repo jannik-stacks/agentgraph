@@ -1,3 +1,4 @@
+import { readIssueNumber } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
 import { defaults } from '../src/plugins/defaults.ts';
 import { eyes } from '../src/plugins/index.ts';
@@ -13,7 +14,7 @@ import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import { mention as mentionPlugin } from './fixtures/triggers/mention.ts';
 import { reply, start } from './fixtures.ts';
-import { git, issuePath, makeTestHookContext, serveModule, tmp, writeIssueAt } from './kit.ts';
+import { git, issuePath, makeTestHookContext, serveModule, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, services, say, comment, makeTestEvent, readTrace } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
@@ -112,11 +113,11 @@ describe('syncIssue on the on: map of a workflow', () => {
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(waiting(where));
     const touched = await run(syncIssue(kit));
-    expect(touched.map(r => [r.workflow, r.issue])).toEqual([['router', 7]]);
+    expect(touched.map(r => [r.workflow, readIssueNumber(r.subject)])).toEqual([['router', 7]]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('thanks, looks good');
     expect(specs[0]!.prompt).toContain(unmarkedNote);
-    expect(await run(Effect.flatMap(Store, s => s.list({ issue: 9 })))).toEqual([]);
+    expect(await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(9) })))).toEqual([]);
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge', status: 'waiting' });
   });
 });
@@ -398,8 +399,8 @@ export default makePlugin<typeof settings.Type>({
   name: '${name}',
   settingsSchema: settings,
   on: {
-    delivery: ({ run, issue, events }, { settings, meta }) => {
-      appendFileSync(settings.log, JSON.stringify(['${name}', run, issue, events.map(e => e.comment?.body)]) + '\\n');
+    delivery: ({ run, events }, { settings, meta, subject }) => {
+      appendFileSync(settings.log, JSON.stringify(['${name}', run, subject.id, events.map(e => e.comment?.body)]) + '\\n');
       ${delivery}
     },
     end: ({ run, status }, { settings, meta }) => {
@@ -450,10 +451,10 @@ export default makePlugin<typeof settings.Type>({
       tally: tally('tally'),
     });
     expect(lines).toEqual([
-      ['broken', 'run-7', 7, ['rename hello']],
-      ['tally', 'run-7', 7, ['rename hello']],
-      ['broken', 'run-7', 7, ['/agent:stop']],
-      ['tally', 'run-7', 7, ['/agent:stop']],
+      ['broken', 'run-7', '7', ['rename hello']],
+      ['tally', 'run-7', '7', ['rename hello']],
+      ['broken', 'run-7', '7', ['/agent:stop']],
+      ['tally', 'run-7', '7', ['/agent:stop']],
       ['broken', 'run-7', 'stopped'],
       ['tally', 'run-7', 'stopped'],
     ]);

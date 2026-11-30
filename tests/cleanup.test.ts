@@ -10,7 +10,7 @@ import { Store } from '../src/store.ts';
 import { Tracker } from '../src/tracker.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
-import { commit, git, issuePath, write, writeIssueAt } from './kit.ts';
+import { commit, git, issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { fresh, graph, say, services, world } from './world.ts';
 
 const setup = () => {
@@ -63,7 +63,14 @@ describe('landed checkout cleanup', () => {
           readBranches: () =>
             Effect.andThen(
               locks.get(7)!.withPermits(1)(
-                store.put({ ...fresh(), id: `replacement-${issue}`, issue, checkout: run.checkout }).pipe(Effect.orDie)
+                store
+                  .put({
+                    ...fresh(),
+                    id: `replacement-${issue}`,
+                    subject: makeIssueSubject(issue),
+                    checkout: run.checkout,
+                  })
+                  .pipe(Effect.orDie)
               ),
               sandbox.readBranches()
             ),
@@ -153,7 +160,7 @@ describe('landed checkout cleanup', () => {
       Effect.flatMap(Store, s =>
         Effect.andThen(
           s.put({ ...fresh(), checkout: run.checkout, status: 'done' }),
-          s.put({ ...fresh(), id: 'waiting-9', issue: 9, status: 'waiting' })
+          s.put({ ...fresh(), id: 'waiting-9', subject: makeIssueSubject(9), status: 'waiting' })
         )
       )
     );
@@ -356,7 +363,14 @@ describe('landed checkout cleanup', () => {
       Effect.flatMap(Store, s =>
         Effect.andThen(
           s.put({ ...fresh(), checkout: run.checkout, status: 'done' }),
-          s.put({ ...fresh(), checkout: run.checkout, id: 'other-9', issue: 9, workflow: 'other', status: 'waiting' })
+          s.put({
+            ...fresh(),
+            checkout: run.checkout,
+            id: 'other-9',
+            subject: makeIssueSubject(9),
+            workflow: 'other',
+            status: 'waiting',
+          })
         )
       )
     );
@@ -373,7 +387,14 @@ describe('landed checkout cleanup', () => {
     expect(git(run.origin, 'rev-parse', 'agentgraph/42')).toBe(run.head);
     await engine.run(
       Effect.flatMap(Store, s =>
-        s.put({ ...fresh(), checkout: run.checkout, id: 'other-9', issue: 9, workflow: 'other', status: 'done' })
+        s.put({
+          ...fresh(),
+          checkout: run.checkout,
+          id: 'other-9',
+          subject: makeIssueSubject(9),
+          workflow: 'other',
+          status: 'done',
+        })
       )
     );
     await engine.run(scanIssuesAndRunningRuns(shared));

@@ -5,7 +5,7 @@ import { makeVersionLabels } from '../src/labels.ts';
 import type { RunResults } from '../studio/src/results/result.ts';
 import { readTraceSync } from '../src/store.ts';
 import { isRunDone } from '../src/workflow.ts';
-import { type RunRecord, type Trace, isOnIssue } from '../src/types.ts';
+import { type RunRecord, type Trace, isOnSubject } from '../src/types.ts';
 import { readStoredRuns } from '../bench/runs.ts';
 
 const findDeadReason = (run: RunRecord, trace: Trace[]) =>
@@ -41,7 +41,7 @@ const readRuns = (data: string, graph?: Pick<Graph, 'checks'>): RunResults[] =>
     const id = run.id;
     const origin = getRunOrigin(run.meta);
     const trace = readTraceSync(data, id);
-    const dead = isOnIssue(run) ? findDeadReason(run, trace) : undefined;
+    const dead = isOnSubject(run) ? findDeadReason(run, trace) : undefined;
     const started = trace.flatMap(line =>
       'sessionEvent' in line && line.sessionEvent.type === 'start' ? [line.sessionEvent] : []
     );
@@ -56,7 +56,7 @@ const readRuns = (data: string, graph?: Pick<Graph, 'checks'>): RunResults[] =>
       axes: {
         ...makeVersionLabels(run.versions),
         ...labels,
-        ...(run.issue !== undefined && { issue: `#${run.issue}` }),
+        ...(run.subject && { issue: `#${run.subject.id}` }),
         workflow: run.workflow,
         status: run.status,
         ...(run.graph && { graph: run.graph }),

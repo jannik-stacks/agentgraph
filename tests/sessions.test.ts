@@ -8,7 +8,7 @@ import { fileStore } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { makeTestGraph, result, start, stop } from './fixtures.ts';
 import type { SessionSpec } from '../src/types.ts';
-import { git } from './kit.ts';
+import { git, makeIssueSubject } from './kit.ts';
 import { runStepChecks } from '../src/run/check.ts';
 
 const dirs: string[] = [];
@@ -51,7 +51,7 @@ const findPeakSessions = async (sessions: number) => {
   const layer = Layer.mergeAll(fileStore(join(root, 'data')), hostSandbox(join(root, 'origin.git')), counting);
   const left = (run: string) => ({
     run,
-    issue: 7,
+    subject: makeIssueSubject(7),
     context: '',
     reply: '',
     dir: work,
@@ -101,7 +101,7 @@ describe('a judge in the same session', () => {
     const layer = Layer.mergeAll(fileStore(join(root, 'data')), hostSandbox(join(root, 'origin.git')), recording);
     const left = {
       run: 'a',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir: work,

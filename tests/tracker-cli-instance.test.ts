@@ -30,7 +30,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, start, wrote, makeCliCall, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import type { Services } from '../src/run/execute.ts';
-import { findStatus, git, issuePath, tmp, writeIssueAt } from './kit.ts';
+import { findStatus, git, issuePath, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
 
 import { dirs, makeTrackerWorld as world, writeLabels, writeLineComment, writeReview } from './tracker-cli-fixtures.ts';
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
@@ -173,7 +173,11 @@ await Promise.all(Array.from({ length: 50 }, (_, i) => writeTimelineEvent(proces
     const pr = await writeIssueFile(w.dir, { title: 'Fix it', author: 'agentgraph[bot]', labels: [] }, '');
     writeIssueAt(issuePath(w.dir, pr, 'pull.json'), JSON.stringify({ branch: 'agentgraph/1-2', base: 'main', head }));
     const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
-    const run = begin(graph.workflows.issue!, { id: 'issue-1', issue: 1, started: '2026-10-16T00:00:01.000Z' });
+    const run = begin(graph.workflows.issue!, {
+      id: 'issue-1',
+      subject: makeIssueSubject(1),
+      started: '2026-10-16T00:00:01.000Z',
+    });
     await Effect.runPromise(
       Effect.flatMap(Store, s => s.put({ ...run, checkout: { branch: 'agentgraph/1-2', base: 'main' } })).pipe(
         Effect.provide(fileStore(w.data))
@@ -267,8 +271,12 @@ await runLocked(dir, async () => {
     await w.tracker('init', w.seed);
     const data = w.data;
     const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
-    const run = begin(graph.workflows.triage!, { id: 'triage-1', issue: 1, started: '2026-10-16T00:00:01.000Z' });
-    const { issue: _issue, ...imported } = { ...run, id: 'import-1' };
+    const run = begin(graph.workflows.triage!, {
+      id: 'triage-1',
+      subject: makeIssueSubject(1),
+      started: '2026-10-16T00:00:01.000Z',
+    });
+    const { subject: _subject, ...imported } = { ...run, id: 'import-1' };
     await Effect.runPromise(
       Effect.flatMap(Store, store => Effect.andThen(store.put(run), store.put(imported))).pipe(
         Effect.provide(fileStore(data))
@@ -323,7 +331,11 @@ await runLocked(dir, async () => {
     const data = w.data;
     const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     const parked = {
-      ...begin(graph.workflows.triage!, { id: 'triage-1', issue: 1, started: '2026-10-16T00:00:01.000Z' }),
+      ...begin(graph.workflows.triage!, {
+        id: 'triage-1',
+        subject: makeIssueSubject(1),
+        started: '2026-10-16T00:00:01.000Z',
+      }),
       status: 'waiting' as const,
       retried: true as const,
       waiting: { on: 'engine' as const, error: 'SandboxError' as const },

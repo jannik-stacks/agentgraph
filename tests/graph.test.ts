@@ -1,3 +1,4 @@
+import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
 import { makeWorkflowGraph } from '../studio/src/graph/graph.ts';
 import { begin } from '../src/workflow.ts';
@@ -105,7 +106,7 @@ describe('makeWorkflowGraph', () => {
     const { workflows, checks } = fixture('kit');
     const w = workflows.issue!;
     const run: Run = {
-      ...begin(w, { id: 'r1', issue: 7, started: 'now' }),
+      ...begin(w, { id: 'r1', subject: makeIssueSubject(7), started: 'now' }),
       step: 'implement',
       tries: 2,
       rounds: { review: 1 },
@@ -124,7 +125,11 @@ describe('makeWorkflowGraph', () => {
   it('marks every step visited once the run is done', () => {
     const { workflows, checks } = fixture('clarinet');
     const w = workflows.issue!;
-    const run: Run = { ...begin(w, { id: 'r1', issue: 7, started: 'now' }), step: 'review', status: 'done' };
+    const run: Run = {
+      ...begin(w, { id: 'r1', subject: makeIssueSubject(7), started: 'now' }),
+      step: 'review',
+      status: 'done',
+    };
     expect(makeWorkflowGraph(w, checks, run).nodes.every(n => n.run?.visited)).toBe(true);
   });
 });

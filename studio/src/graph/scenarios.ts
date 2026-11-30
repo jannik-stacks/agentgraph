@@ -12,7 +12,7 @@ export const makeTrailOutcome = (o: Outcome, after: Pick<Run, 'reason'>) =>
 
 export type RunDrawnOnWorkflow = {
   fixture: Fixture;
-  run: Pick<Run, 'id' | 'issue' | 'step' | 'status' | 'tries' | 'rounds' | 'reason' | 'waiting' | 'replyTo'>;
+  run: Pick<Run, 'id' | 'subject' | 'step' | 'status' | 'tries' | 'rounds' | 'reason' | 'waiting' | 'replyTo'>;
   trail: Trail;
   trace?: Trace[];
 };
@@ -111,7 +111,7 @@ export const simulate = (
   next: Policy,
   engine: Pick<typeof WorkflowModule, 'begin' | 'transition'>
 ): { trace: Trace[]; run: Run } => {
-  let run = engine.begin(w, { id: 'sim', issue: 1, started: '2026-10-16T00:00:00Z' });
+  let run = engine.begin(w, { id: 'sim', subject: { plugin: 'folder', id: '1' }, started: '2026-10-16T00:00:00Z' });
   const trail: Trail = [];
   const trace: Trace[] = [];
   for (let i = 0; i < 60 && (run.status === 'running' || run.status === 'waiting'); i++) {

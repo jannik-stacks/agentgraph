@@ -452,9 +452,9 @@ const sessionRow = (
 };
 
 export const statusTip = (
-  run: Pick<RunRecord, 'replyTo' | 'issue' | 'status' | 'step' | 'tries' | 'reason' | 'waiting'>
+  run: Pick<RunRecord, 'replyTo' | 'subject' | 'status' | 'step' | 'tries' | 'reason' | 'waiting'>
 ) => {
-  const at = `issue #${run.replyTo?.[0]?.issue ?? run.issue}`;
+  const at = `issue #${run.replyTo?.[0]?.issue ?? run.subject?.id}`;
   if (run.status === 'running') return `Working on ${run.step}, try ${run.tries + 1}.`;
   if (run.status === 'done') return 'Finished every step.';
   if (run.status === 'stopped') return `Ended early${run.reason ? `: ${run.reason}` : ''}.`;
@@ -469,10 +469,10 @@ const Col = ({ className, children }: { className: string; children: ReactNode }
 );
 
 const Issue = ({ r }: { r: ServedRun }) =>
-  r.run.issue === undefined ? null : r.repo ? (
-    <Url url={`https://github.com/${r.repo}/issues/${r.run.issue}`} text={`#${r.run.issue}`} />
+  r.run.subject === undefined ? null : r.repo ? (
+    <Url url={`https://github.com/${r.repo}/issues/${r.run.subject.id}`} text={`#${r.run.subject.id}`} />
   ) : (
-    <>#{r.run.issue}</>
+    <>#{r.run.subject.id}</>
   );
 
 const useRunResults = (r: ServedRun) => {
@@ -520,7 +520,7 @@ export const RunLine = ({ r }: { r: ServedRun }) => (
     instance={r.instance}
     className="flex min-w-0 items-baseline gap-x-2 rounded px-1 py-0.5 font-mono transition-colors text-[11px] hover:bg-zinc-100 dark:hover:bg-zinc-800"
   >
-    <Col className="w-[4ch]">{r.run.issue !== undefined && `#${r.run.issue}`}</Col>
+    <Col className="w-[4ch]">{r.run.subject && `#${r.run.subject.id}`}</Col>
     <Col className="w-[8ch]">{flag(r.run.status, r.run.status === 'running' || r.run.status === 'waiting')}</Col>
     <Col className="text-zinc-500">{took(r.run.started, undefined)}</Col>
   </Link>

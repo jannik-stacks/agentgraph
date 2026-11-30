@@ -140,7 +140,7 @@ export type AuthResult =
 
 type AuthFactory<S> = (context: PluginContext<S>) => (request: AuthRequest) => AuthResult | Promise<AuthResult>;
 
-export type StatusChange = { issue: number; repo: string; from?: IssueStatus; to: IssueStatus };
+export type StatusChange = { repo: string; from?: IssueStatus; to: IssueStatus };
 
 export type ItemData = {
   readonly read: (owner?: string) => Promise<unknown>;
@@ -181,8 +181,7 @@ export type EventHook<S = undefined, K = undefined> = (
 
 export type SessionHook<S = undefined, K = undefined> = (
   input: {
-    run: Pick<Run, 'id' | 'issue' | 'workflow' | 'step' | 'status' | 'tries' | 'rounds' | 'waiting'>;
-    issue: number;
+    run: Pick<Run, 'id' | 'subject' | 'workflow' | 'step' | 'status' | 'tries' | 'rounds' | 'waiting'>;
     labels?: readonly string[];
     events?: readonly Event[];
     spend: { usd: number; unpriced?: string };
@@ -245,8 +244,8 @@ export const tool = <A, I, S = undefined>(definition: {
 type PluginHooks<S, K> = {
   event?: EventHook<S, K>;
   status?: RunHook<StatusChange, S, K>;
-  delivery?: RunHook<{ issue: number; events: Event[] }, S, K>;
-  end?: RunHook<Pick<Run, 'issue' | 'status'>, S, K>;
+  delivery?: RunHook<{ events: Event[] }, S, K>;
+  end?: RunHook<Pick<Run, 'status'>, S, K>;
   session?: SessionHook<S, K>;
 };
 

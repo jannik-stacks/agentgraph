@@ -48,7 +48,7 @@ const oldTrace = [
 const newRun = {
   id: 'run-7',
   workflow: 'issue',
-  issue: 7,
+  subject: { plugin: 'github', id: '7' },
   step: 'merge',
   status: 'waiting',
   tries: 0,
@@ -95,6 +95,7 @@ it('migrates stored runs and traces, plain and compressed, so the folded trace g
   expect(files.every(f => existsSync(join(data, `${f}.bak-1-stored-names`)))).toBe(true);
   expect(JSON.parse(readFileSync(join(data, 'run-7/run.json.bak-1-stored-names'), 'utf8'))).toEqual(oldRun);
   execFileSync('sh', ['migrations/2-verb-calls.sh', data]);
+  execFileSync(process.execPath, ['migrations/8-run-subject.mjs', data, 'github']);
   const read = ['run-7', 'run-8'].map(id => ({ run: readRunSync(data, id), trace: readTraceSync(data, id) }));
   expect(read.map(({ run }) => run)).toEqual([
     { ...newRun, id: 'run-7' },

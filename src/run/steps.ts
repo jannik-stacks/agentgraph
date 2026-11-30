@@ -1,6 +1,6 @@
 import { Effect, Option } from 'effect';
 import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
-import type { Event, Issue } from '../event.ts';
+import { type Event, type Issue, readIssueNumber } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { Tracker } from '../tracker.ts';
@@ -46,7 +46,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         if (Option.isSome(t)) yield* writeReceivedEvents(current, getEvents(t.value));
         const queued = Option.isSome(t) ? yield* readEventOutcome(graph, w, current, t.value) : undefined;
         if (queued && (all || queued.outcome.kind !== 'answer' || w.concurrency === 'cancel')) {
-          current = yield* runHooks(graph, current, 'delivery', { issue: current.issue, events: queued.events });
+          current = yield* runHooks(graph, current, 'delivery', { events: queued.events });
           yield* settle(
             queued.outcome,
             yield* readContinuedRun(
@@ -71,7 +71,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       });
     const walk = Effect.gen(function* () {
       const base = w.base ?? (yield* tracker.base);
-      const issue = yield* tracker.issue(run.issue);
+      const issue = yield* tracker.issue(readIssueNumber(run.subject));
       current = yield* writeStatus(w, { ...current, title: issue.title, body: issue.body, graph: graph.sha }, graph);
       yield* store.put(current);
       const stacked =

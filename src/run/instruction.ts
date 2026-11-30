@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { Tracker } from '../tracker.ts';
 import { type Graph } from '../folder.ts';
-import type { VerbCall } from '../event.ts';
+import { type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { Store } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isRunDone } from '../workflow.ts';
@@ -44,7 +44,7 @@ const findPullOwner = (graph: Graph, issue: number) =>
       const w = graph.workflows[r.workflow];
       return w && findRunPull(w, r, open)?.number === issue;
     });
-    return owner?.issue ?? issue;
+    return owner ? readIssueNumber(owner.subject) : issue;
   });
 
 const refuse = (why: string) => new TrackerError({ message: why });
@@ -119,10 +119,12 @@ export const runInstruction = (
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
     if ('verb' in instruction) return yield* runVerb(graph, instruction, meta);
-    const { checks, kind: _kind, ...where } = instruction;
+    const { checks, kind: _kind, issue, ...where } = instruction;
     const unknown = checks.filter(name => !(name in graph.checks));
     if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
-    const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(isRunDone);
+    const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(
+      r => isRunDone(r) && isRunOn(r, issue)
+    );
     const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
       concurrency: graph.limits.parallel,
     });

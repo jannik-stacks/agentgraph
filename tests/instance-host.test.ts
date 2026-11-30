@@ -1,3 +1,4 @@
+import { makeIssueSubject } from './kit.ts';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -118,7 +119,7 @@ it('resumes a parked run through the engine services the host was given', async 
   await run(
     Effect.flatMap(Store, store =>
       store.put({
-        ...begin(flow, { id: 'retro-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }),
+        ...begin(flow, { id: 'retro-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
         status: 'waiting',
         waiting: { on: 'engine', error: 'SessionStop' },
         retried: true,
@@ -193,7 +194,10 @@ it('keeps engine writes to the local CLI and lets a studio user say and label', 
 it('watches runs, sending a list only when it changed', async () => {
   const { data } = await makeInstance();
   const record = join(data, 'r1', 'run.json');
-  writeFileSync(record, readFileSync(record, 'utf8').replace('"id":"r1"', '"id":"r1","issue":1'));
+  writeFileSync(
+    record,
+    readFileSync(record, 'utf8').replace('"id":"r1"', '"id":"r1","subject":{"plugin":"folder","id":"1"}')
+  );
   const seen = await callLocal(makeInstanceHost({ data }), client =>
     client.watch({}).pipe(
       Stream.tap(() =>

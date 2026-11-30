@@ -6,7 +6,7 @@ import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
-import type { Event } from '../src/event.ts';
+import { type Event, readIssueNumber } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
@@ -15,7 +15,7 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, result, start, stop, wrote } from './fixtures.ts';
-import { git, issuePath, writeIssueAt } from './kit.ts';
+import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, services, readTrace, bodies, driveStored, fresh, say, comment } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
 import { runSteps } from '../src/run/steps.ts';
@@ -65,7 +65,7 @@ describe('stacks', () => {
     },
   };
   const flow = merging.workflows.issue;
-  const run9 = () => begin(flow, { id: 'run-9', issue: 9, started: '2026-10-16T00:00:01.000Z' });
+  const run9 = () => begin(flow, { id: 'run-9', subject: makeIssueSubject(9), started: '2026-10-16T00:00:01.000Z' });
 
   const parent = (where: ReturnType<typeof world>) => {
     const clone = join(where.root, 'clone');
@@ -339,7 +339,11 @@ describe('stacks', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     await run(Effect.flatMap(Store, s => s.put({ ...saved(where), status: 'stopped' })));
     const again = await run(
-      runSteps(flow, begin(flow, { id: 'run-9b', issue: 9, started: '2026-10-16T00:00:02.000Z' }), merging)
+      runSteps(
+        flow,
+        begin(flow, { id: 'run-9b', subject: makeIssueSubject(9), started: '2026-10-16T00:00:02.000Z' }),
+        merging
+      )
     );
     expect(again).toMatchObject({ checkout: { branch: 'agentgraph/9' }, stackBase: { sha: moved } });
     await run(syncIssue(merging, { issue: 9 }));
@@ -518,7 +522,7 @@ describe('compound engineering', () => {
     });
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: fresh().subject,
       context: '',
       reply: '',
       dir,
@@ -555,13 +559,13 @@ describe('compound engineering', () => {
   const done = () =>
     Effect.flatMap(Store, s =>
       s.put({
-        ...begin(small.workflows.issue!, { id: 'run-7', issue: 7, started: fresh().started }),
+        ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
         status: 'done',
         ended: '2026-10-16T00:00:02.000Z',
       })
     );
   const retros = Effect.map(
-    Effect.flatMap(Store, s => s.list({ issue: 7 })),
+    Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })),
     runs => runs.filter(r => r.workflow === 'retro')
   );
 
@@ -604,7 +608,7 @@ describe('compound engineering', () => {
   const settle = (id: string, issue: number, status: 'done' | 'stopped', ended?: string) =>
     Effect.flatMap(Store, s =>
       s.put({
-        ...begin(small.workflows.issue!, { id, issue, started: fresh().started }),
+        ...begin(small.workflows.issue!, { id, subject: makeIssueSubject(issue), started: fresh().started }),
         status,
         ...(status === 'stopped' && { reason: 'a human stopped it' }),
         ...(ended && { ended }),
@@ -620,7 +624,7 @@ describe('compound engineering', () => {
     await run(settle('run-7', 7, 'done'));
     await run(settle('run-8', 8, 'stopped', '2026-10-16T00:00:02.000Z'));
     const touched = await run(syncIssue(looking));
-    expect(touched.map(r => [r.workflow, r.issue, r.status])).toEqual([['retro', 7, 'done']]);
+    expect(touched.map(r => [r.workflow, readIssueNumber(r.subject), r.status])).toEqual([['retro', 7, 'done']]);
     expect(specs[0]!.prompt).toContain('## How the runs ended\n\nrun-7: issue on #7 is done');
     expect(await run(syncIssue(looking))).toEqual([]);
     await run(settle('run-7b', 7, 'stopped'));
@@ -633,7 +637,7 @@ describe('compound engineering', () => {
   it('starts no retro for a restarted run, unless the retro asks for restarts', async () => {
     const restarted = Effect.flatMap(Store, s =>
       s.put({
-        ...begin(small.workflows.issue!, { id: 'run-7', issue: 7, started: fresh().started }),
+        ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
         status: 'stopped',
         reason: 'a human restarted it',
         restarted: true,
@@ -646,7 +650,7 @@ describe('compound engineering', () => {
     const asking = services(world(), [[start('r'), reply()]]);
     await asking.run(restarted);
     const touched = await asking.run(syncIssue({ ...looking, workflows: { ...looking.workflows, retro } }));
-    expect(touched.map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
+    expect(touched.map(r => [r.workflow, readIssueNumber(r.subject)])).toEqual([['retro', 7]]);
     expect(asking.specs[0]!.prompt).toContain('run-7: issue on #7 stopped: a human restarted it');
   });
 
@@ -659,7 +663,7 @@ describe('compound engineering', () => {
     const { run } = services(where, [[start('r'), reply()]]);
     await run(settle('run-7', 7, 'done'));
     const touched = await run(scanIssuesAndRunningRuns(looking));
-    expect(touched.map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
+    expect(touched.map(r => [r.workflow, readIssueNumber(r.subject)])).toEqual([['retro', 7]]);
   });
 
   it('folds a settling and what was said in the same look into one retro, and skips the router', async () => {
@@ -674,7 +678,10 @@ describe('compound engineering', () => {
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(
       Effect.flatMap(Store, s =>
-        s.put({ ...begin(router, { id: 'router-7', issue: 7, started: fresh().started }), status: 'done' })
+        s.put({
+          ...begin(router, { id: 'router-7', subject: makeIssueSubject(7), started: fresh().started }),
+          status: 'done',
+        })
       )
     );
     await run(settle('run-7b', 7, 'done'));
@@ -691,7 +698,11 @@ describe('compound engineering', () => {
     const where = world();
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Hi.' })]]);
     await run(done());
-    const live = begin(looking.workflows.retro, { id: 'retro-7', issue: 7, started: '2026-10-16T00:00:02.000Z' });
+    const live = begin(looking.workflows.retro, {
+      id: 'retro-7',
+      subject: makeIssueSubject(7),
+      started: '2026-10-16T00:00:02.000Z',
+    });
     await run(Effect.flatMap(Store, s => s.put({ ...live, status: 'waiting', reason: 'parked' })));
     where.human('/agent once more', '2026-10-16T00:00:05.000Z');
     const touched = await run(syncIssue(looking));
@@ -704,7 +715,11 @@ describe('compound engineering', () => {
     const where = world();
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(done());
-    const live = begin(looking.workflows.retro, { id: 'retro-7', issue: 7, started: '2026-10-16T00:00:02.000Z' });
+    const live = begin(looking.workflows.retro, {
+      id: 'retro-7',
+      subject: makeIssueSubject(7),
+      started: '2026-10-16T00:00:02.000Z',
+    });
     await run(Effect.flatMap(Store, s => s.put({ ...live, status: 'waiting', reason: 'parked' })));
     say(where, pushed(7, '2026-10-16T00:00:04.000Z'));
     const touched = await run(syncIssue(looking));
@@ -764,7 +779,7 @@ describe('compound engineering', () => {
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(done());
     const touched = await run(syncIssue(looking));
-    expect(touched.map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
+    expect(touched.map(r => [r.workflow, readIssueNumber(r.subject)])).toEqual([['retro', 7]]);
     expect(specs[0]!.prompt).toContain('@morgan: Next time reuse the helper.');
   });
 
@@ -790,14 +805,18 @@ describe('compound engineering', () => {
     await run(
       Effect.flatMap(Store, s =>
         s.put({
-          ...begin(small.workflows.issue!, { id: 'run-6', issue: 7, started: '2026-10-15T00:00:00.000Z' }),
+          ...begin(small.workflows.issue!, {
+            id: 'run-6',
+            subject: makeIssueSubject(7),
+            started: '2026-10-15T00:00:00.000Z',
+          }),
           status: 'done',
           checkout: { branch: 'agentgraph/old', base: 'main' },
         })
       )
     );
     await run(done());
-    expect((await run(syncIssue(looking))).map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
+    expect((await run(syncIssue(looking))).map(r => [r.workflow, readIssueNumber(r.subject)])).toEqual([['retro', 7]]);
     const prompt = specs[0]!.prompt;
     expect(prompt).toContain('## Pull request #10 Add hello 10');
     expect(prompt).not.toMatch(/## Pull request #(8|11) /);

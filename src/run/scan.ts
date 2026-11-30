@@ -1,7 +1,7 @@
 import { Cache, Duration, Effect, Option, Semaphore, Stream } from 'effect';
 import { readInbox, writeInboxAcks } from './inbox.ts';
 import { Tracker, isAgentBranch } from '../tracker.ts';
-import type { Event, Issue } from '../event.ts';
+import { type Event, type Issue, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { Store } from '../store.ts';
@@ -101,9 +101,8 @@ export const scanIssuesAndRunningRuns = (
     const ended = Object.values(graph.workflows)
       .filter(w => w.on.feedback)
       .flatMap(w => findSettledRuns(graph, w, all));
-    const issues = [
-      ...new Set([...runs.map(r => r.issue), ...ended.map(r => r.issue), ...requested, ...open.map(t => t.number)]),
-    ];
+    const held = [...runs, ...ended].map(r => readIssueNumber(r.subject));
+    const issues = [...new Set([...held, ...requested, ...open.map(t => t.number)])];
     const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n, meta)), {
       concurrency: graph.limits.parallel,
     })).flat();
@@ -115,7 +114,7 @@ export const scanIssuesAndRunningRuns = (
     const uses = (branch: string) => (r: Run) => {
       if (r.checkout) return r.checkout.branch === branch;
       const template = graph.workflows[r.workflow]?.branch;
-      return !!template && isTemplateBranch(template, branch, r.issue);
+      return !!template && isTemplateBranch(template, branch, readIssueNumber(r.subject));
     };
     const cleanBranch = (branch: string, using: Run[]) =>
       Effect.gen(function* () {
@@ -143,7 +142,7 @@ export const scanIssuesAndRunningRuns = (
     for (const branch of branches.filter(isAgentBranch)) {
       const using = kept.filter(uses(branch));
       if (!using.length) continue;
-      yield* [...new Set(using.map(r => r.issue))].reduce(
+      yield* [...new Set(using.map(r => readIssueNumber(r.subject)))].reduce(
         (effect, n) => getGate(gates, n).withPermits(1)(effect),
         cleanBranch(branch, using)
       );
@@ -180,8 +179,9 @@ export const scanInbox = (
         for (const r of all) {
           const pull = findRunPull(graph.workflows[r.workflow], r, fetched)?.number;
           if (pull === undefined || !issues.has(pull)) continue;
-          owners.set(pull, [...(owners.get(pull) ?? []), r.issue]);
-          issues.add(r.issue);
+          const n = readIssueNumber(r.subject);
+          owners.set(pull, [...(owners.get(pull) ?? []), n]);
+          issues.add(n);
         }
       }
       yield* Effect.forEach(

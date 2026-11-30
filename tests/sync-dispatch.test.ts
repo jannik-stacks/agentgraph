@@ -13,7 +13,7 @@ import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
-import { git, issuePath, writeIssueAt } from './kit.ts';
+import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
   world,
   push,
@@ -87,7 +87,7 @@ describe('syncIssue', () => {
       })
     ).pipe(Layer.provide(Layer.mergeAll(base, turns)));
     const done = await Effect.runPromise(
-      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), kit).pipe(
+      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), kit).pipe(
         Effect.provide(Layer.mergeAll(base, session))
       )
     );
@@ -118,7 +118,7 @@ describe('syncIssue', () => {
     await run(
       Effect.flatMap(Store, store =>
         store.put({
-          ...begin(small.workflows.issue!, { id: 'run-7', issue: 7, started: fresh().started }),
+          ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
           status,
           reason: 'Continue?',
           meta: { engine: { origin } },
@@ -280,7 +280,11 @@ describe('syncIssue', () => {
     const kept = 'refs/agentgraph/runs/run-7';
     const [asked, , saved] = await run(
       Effect.gen(function* () {
-        const asked = yield* runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small);
+        const asked = yield* runSteps(
+          flow,
+          begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
+          small
+        );
         const saved = git(where.origin, 'show', `${kept}:hello.txt`);
         return [
           asked,
@@ -316,12 +320,14 @@ describe('syncIssue', () => {
     const { run } = services(where, [[start('router'), reply(makeTell(7, text))]]);
     await run(waiting(where));
     const before = {
-      ...begin(retro, { id, issue: 7, started: fresh().started }),
+      ...begin(retro, { id, subject: makeIssueSubject(7), started: fresh().started }),
       status: 'waiting' as const,
       reason: 'Search issues?',
     };
     await run(Effect.flatMap(Store, s => s.put(before)));
-    await run(runSteps(router, begin(router, { id: 'router-7', issue: 7, started: fresh().started }), kit));
+    await run(
+      runSteps(router, begin(router, { id: 'router-7', subject: makeIssueSubject(7), started: fresh().started }), kit)
+    );
     await run(settleLongAgo('router-7'));
     const tells = (run: string) =>
       readTrace(where.data, run).filter(t => 'call' in t && t.call.source.origin === 'run');
@@ -364,7 +370,7 @@ describe('syncIssue', () => {
         : []),
     ]);
     const parked = await first.run(
-      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), kit)
+      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), kit)
     );
     const seed = join(where.root, 'seed');
     git(seed, 'fetch', '-q', where.origin, 'agentgraph/7');
@@ -401,7 +407,10 @@ describe('syncIssue', () => {
       Effect.gen(function* () {
         const asked = yield* runSteps(
           flow,
-          { ...begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), replyTo: [{ issue: 7 }] },
+          {
+            ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
+            replyTo: [{ issue: 7 }],
+          },
           small
         );
         const done = yield* driveStored(flow, transition(flow, asked, { kind: 'answer', text: 'Just answer' }), small);
@@ -499,14 +508,27 @@ describe('a tell to a run parked by an engine error', () => {
   });
   const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
   const parked: Run = {
-    ...begin(small.workflows.issue!, { id: 'run-7', issue: 7, started: minutesAgo(120) }),
+    ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: minutesAgo(120) }),
     status: 'waiting',
     waiting: { on: 'engine', error: 'SessionStop' },
     retried: true,
   };
-  const settle = async (lines: Trace[]) => {
+  const { on: _on, ...work } = small.workflows.issue!;
+  const routed = {
+    ...small,
+    workflows: {
+      issue: { ...work, on: { issues: { label: 'agent:ready' } } },
+      router: { ...work, name: 'router', on: { issue_comment: {} } },
+    },
+    agents: {
+      ...small.agents,
+      implementor: { ...small.agents.implementor!, returns: [...small.agents.implementor!.returns, 'tell' as const] },
+    },
+  };
+  const settle = async (lines: Trace[], said?: string) => {
     const where = world();
-    const { run, specs } = services(where, []);
+    if (said) where.human(said, minutesAgo(1));
+    const { run } = services(where, []);
     await run(
       Effect.flatMap(Store, s =>
         Effect.andThen(
@@ -515,21 +537,22 @@ describe('a tell to a run parked by an engine error', () => {
         )
       )
     );
-    await run(syncIssue(small, { issue: 7 }));
-    return { stored: await run(Effect.flatMap(Store, s => s.get('run-7'))), specs };
+    await run(syncIssue(said ? routed : small, { issue: 7 }));
+    const answers = readTrace(where.data, 'run-7').flatMap(t =>
+      'outcome' in t && t.outcome.kind === 'answer' ? [t.outcome.text] : []
+    );
+    return { answers, runs: (await run(Effect.flatMap(Store, s => s.list()))).map(r => r.id) };
   };
 
-  it('counts as a move, so the engine retry waits out its backoff from the tell', async () => {
-    const { stored, specs } = await settle([retry(minutesAgo(60)), tellLine(minutesAgo(1))]);
-    expect(stored).toMatchObject({ status: 'waiting', waiting: { on: 'engine' } });
-    expect(specs).toEqual([]);
+  it('wakes it with the told text, also after the engine retries ran out', async () => {
+    const lines = [5, 4, 3, 2, 1].map(n => retry(minutesAgo(60 + n)));
+    const { answers } = await settle([...lines, tellLine(minutesAgo(1))]);
+    expect(answers).toEqual([...lines.map(() => engineRetry), 'Use hello.txt.']);
   });
 
-  it('is not delivered when nothing moved after it', async () => {
-    const lines = [5, 4, 3, 2, 1].map(n => retry(minutesAgo(60 + n)));
-    const { stored, specs } = await settle([...lines, tellLine(minutesAgo(1))]);
-    expect(stored).toMatchObject({ step: 'implement', status: 'waiting', waiting: { on: 'engine' } });
-    expect(specs).toEqual([]);
+  it('wakes it with a reply on the issue instead of routing the reply', async () => {
+    const { answers, runs } = await settle([retry(minutesAgo(60))], '/agent Use hello.txt.');
+    expect([answers, runs]).toEqual([[engineRetry, 'Use hello.txt.'], ['run-7']]);
   });
 
   it('still accepts on: pull_request and starts nothing for a pull request or a comment on it', async () => {

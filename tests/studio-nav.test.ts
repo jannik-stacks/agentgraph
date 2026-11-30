@@ -77,15 +77,21 @@ describe('studio navigation', () => {
 
   it('filters the runs to those that wait on a person, with what to do, and not those that wait on another run', () => {
     const base = { workflow: 'issue', step: 'merge', tries: 0, rounds: {}, usd: 0, started: '2026-10-25T10:00:00Z' };
-    const done = { ...base, id: 'done-1', issue: 1, status: 'done' };
+    const done = { ...base, id: 'done-1', subject: { plugin: 'folder', id: '1' }, status: 'done' };
     expect(renderRuns([done], '/runs?waiting=you')).toContain('Nothing waits for you.');
     expect(renderRuns([done], '/runs')).not.toContain('need');
     const html = renderRuns(
       [
-        { ...base, id: 'issue-2', issue: 2, status: 'waiting' },
-        { ...base, id: 'router-3', issue: 3, status: 'waiting', waiting: { on: 'run', id: 'triage-3' } },
-        { ...base, id: 'triage-3', issue: 3, status: 'running', parent: 'router-3' },
-        { ...base, id: 'router-4', issue: 4, status: 'waiting', reason: 'Hello or hi?' },
+        { ...base, id: 'issue-2', subject: { plugin: 'folder', id: '2' }, status: 'waiting' },
+        {
+          ...base,
+          id: 'router-3',
+          subject: { plugin: 'folder', id: '3' },
+          status: 'waiting',
+          waiting: { on: 'run', id: 'triage-3' },
+        },
+        { ...base, id: 'triage-3', subject: { plugin: 'folder', id: '3' }, status: 'running', parent: 'router-3' },
+        { ...base, id: 'router-4', subject: { plugin: 'folder', id: '4' }, status: 'waiting', reason: 'Hello or hi?' },
         done,
       ],
       '/runs?waiting=you'

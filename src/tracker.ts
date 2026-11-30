@@ -45,6 +45,7 @@ export const isPostedBy = (body: string, operation: string) => body.includes(` o
 export class Tracker extends Context.Service<
   Tracker,
   InstanceHost['tracker'] & {
+    plugin: string;
     base: Effect.Effect<string, TrackerError>;
     searchIssues: (
       ...args: Parameters<ToolContext['tracker']['searchIssues']>

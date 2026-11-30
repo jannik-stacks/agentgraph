@@ -7,7 +7,7 @@ import { Store } from '../src/store.ts';
 import { Tracker } from '../src/tracker.ts';
 import { begin } from '../src/workflow.ts';
 import { reply, start, wrote } from './fixtures.ts';
-import { git, issuePath } from './kit.ts';
+import { git, issuePath, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, pullRequest } from './world.ts';
 import { small, issue } from './tick-fixtures.ts';
 
@@ -24,7 +24,7 @@ describe('restart after a closed pull request', () => {
     const path = issuePath(where.tracker, 8);
     writeFileSync(path, readFileSync(path, 'utf8').replace('state: open', 'state: closed'));
     const first = {
-      ...begin(issue, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }),
+      ...begin(issue, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
       status: 'done' as const,
       checkout: { base: 'main', branch: 'agentgraph/7' },
     };
@@ -34,7 +34,7 @@ describe('restart after a closed pull request', () => {
 
     const [second] = await run(syncIssue(unchecked));
 
-    const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
+    const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     const pulls = await run(Effect.flatMap(Tracker, t => t.issues({})));
     expect(runs.map(r => [r.id, r.checkout?.branch]).toSorted()).toEqual([
       [second!.id, 'agentgraph/7-2'],

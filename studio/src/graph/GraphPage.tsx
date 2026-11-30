@@ -5,7 +5,7 @@ import { atomWithStorage } from 'jotai/utils';
 import { useMemo } from 'react';
 import { fixtures } from 'virtual:fixtures';
 import { served } from 'virtual:served';
-import { isOnIssue } from '../../../src/types.ts';
+import { isOnSubject } from '../../../src/types.ts';
 import { makeWorkflowGraph } from './graph.ts';
 import { queryParam, getRunsAtom, selectedStepAtom, shown } from '../state.ts';
 import { Problems } from '../Problems.tsx';
@@ -310,11 +310,11 @@ export const GraphPage = () => {
     () =>
       (graph?.fixtures ?? []).flatMap(fixture => [
         ...(real ?? []).flatMap(({ fixture: from, run, trail }) =>
-          from === fixture.id && isOnIssue(run)
+          from === fixture.id && isOnSubject(run)
             ? [
                 {
                   key: `${fixture.id}:${run.id}`,
-                  label: `#${run.issue} ${fixture.workflow.name}, ${run.status} at ${run.step}, ${run.id}`,
+                  label: `#${run.subject.id} ${fixture.workflow.name}, ${run.status} at ${run.step}, ${run.id}`,
                   fixture,
                   run,
                   trail,
