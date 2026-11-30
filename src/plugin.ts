@@ -437,7 +437,7 @@ export const readPlugins = async (
     specs.set(at, spec);
     if (!isDeepStrictEqual(spec.container, container))
       throw new Error(`plugins.${key}.container: differs in group ${spec.name}; set the same on every plugin in it`);
-    spec.plugins.push({ name, module, settings: configured[name], ...(described && { described }) });
+    spec.plugins.push({ name, module, ...(described && { described }) });
   };
   for (const [key, value] of Object.entries(settings ?? {})) {
     const module = findModule(key, dir);

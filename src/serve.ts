@@ -91,6 +91,7 @@ export const CallContext = Schema.Struct({
     })
   ),
   meta: Schema.optionalKey(Schema.Unknown),
+  settings: Schema.optionalKey(Schema.Unknown),
   key: Schema.optionalKey(Schema.Unknown),
   claims: Schema.Record(Schema.String, Schema.Unknown),
 });
@@ -311,7 +312,7 @@ type Described = readonly (typeof PluginDescription.Type)[];
 
 type GroupSpec = {
   name: string;
-  plugins: { name: string; module: string; settings: unknown; described?: Described[number] }[];
+  plugins: { name: string; module: string; described?: Described[number] }[];
   container: typeof ContainerSettings.Type | undefined;
   data: string;
   startMs?: number;
@@ -338,9 +339,7 @@ const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, kno
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  child.stdin.write(
-    `${JSON.stringify(spec.plugins.map((plugin, i) => ({ files: files[i], settings: plugin.settings ?? {} })))}\n`
-  );
+  child.stdin.write(`${JSON.stringify(files)}\n`);
   const exited = once(child, 'close').catch((error: Error) => [error.message]);
   let tail = '';
   createInterface({ input: child.stderr }).on('line', line => {
@@ -416,7 +415,7 @@ const makeServedPlugin = (
       const call = randomUUID();
       group.calls.set(call, host);
       const context: typeof CallContext.Encoded = {
-        ...Struct.pick(host, ['caller', 'operation', 'handled', 'repo', 'tracker']),
+        ...Struct.pick(host, ['caller', 'operation', 'handled', 'repo', 'tracker', 'settings']),
         subject: host.subject ?? null,
         meta: host.meta?.read(),
         key: host.key,

@@ -17,12 +17,15 @@ import {
   pluginEnv,
 } from '../serve.ts';
 
+const decode = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
+  Schema.decodeUnknownSync(schema)(value, { onExcessProperty: 'error' });
+
 const serveGroup = async (modules: string[]) => {
   const { AGENTGRAPH_PLUGIN_SECRET: secret, AGENTGRAPH_PLUGIN_SOCKETS: sockets = process.cwd() } = process.env;
   for (const name of pluginEnv) delete process.env[name];
   if (!secret) throw new Error('set AGENTGRAPH_PLUGIN_SECRET; the plugin answers only requests that carry it');
   const [line] = await once(createInterface({ input: process.stdin }), 'line');
-  const placed: { files: string; settings: unknown }[] = JSON.parse(String(line));
+  const files: string[] = JSON.parse(String(line));
   const plugins: DefinedPlugin[] = await Promise.all(
     modules.map(async module => (await import(module.includes(':') ? module : pathToFileURL(module).href)).default)
   );
@@ -32,7 +35,6 @@ const serveGroup = async (modules: string[]) => {
   const engine = await makeWireClient(join(sockets, 'engine.sock'), secret, Record.fromEntries(needs));
   const requests = plugins.flatMap((plugin, i) => {
     const schema = plugin.settingsSchema as Schema.Codec<unknown, unknown> | undefined;
-    const decoded = schema && Schema.decodeUnknownSync(schema)(placed[i]!.settings, { onExcessProperty: 'error' });
     const listed = new Set(Record.values(plugin.needs ?? {}).map(need => need.request));
     const openHost = (headers: Readonly<Record<string, string>>, signal: AbortSignal): RequestHost => {
       const context = parseJson(CallContext, headers[contextHeader] ?? '', `plugin ${plugin.name} call`);
@@ -40,10 +42,10 @@ const serveGroup = async (modules: string[]) => {
       return {
         ...Struct.pick(context, ['caller', 'operation', 'handled', 'key', 'repo', 'tracker']),
         subject: context.subject ?? undefined,
-        files: { dir: placed[i]!.files },
+        files: { dir: files[i]! },
         log: line => console.error(`${plugin.name}: ${line}`),
         signal,
-        settings: decoded,
+        settings: schema && context.settings !== undefined ? decode(schema, context.settings) : context.settings,
         env: {},
         meta: { read: () => context.meta },
         claim: async (_at, _name, key) => context.claims[key],

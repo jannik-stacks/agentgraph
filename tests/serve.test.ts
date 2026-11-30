@@ -12,6 +12,7 @@ import { eyes, limits, schedule } from '../src/plugins/index.ts';
 import config from '../agentgraph.config.ts';
 import { Cwd, Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
+import { Say } from './fixtures/remote/greet.ts';
 import { First } from './fixtures/remote/relay.ts';
 import { Fail, PairPid } from './fixtures/remote/pair.ts';
 import { makeDockerArgs, makeProcessArgs, startGroup } from '../src/serve.ts';
@@ -521,6 +522,22 @@ describe('the shared plugin process', () => {
   const sockets = join(data, 'sockets');
   const count = () => (mkdirSync(sockets, { recursive: true }), readdirSync(sockets).length);
   const host: PluginHost = { data, env: {} };
+
+  it('sends settings with each call, so registries with other settings share one process', async () => {
+    const before = count();
+    const [hi, ho] = await Promise.all(
+      ['hi', 'ho'].map(greeting => readPlugins([], { './greet.ts': { greeting } }, { dir }))
+    );
+    const say = async (registry: Awaited<ReturnType<typeof readPlugins>> | undefined) =>
+      (await registry!.openRequests('engine', host).need('greet.say', undefined, Say)) as {
+        greeting: string;
+        pid: number;
+      };
+    const [first, second] = [await say(hi), await say(ho)];
+    expect([first.greeting, second.greeting]).toEqual(['hi', 'ho']);
+    expect(first.pid).toBe(second.pid);
+    expect(count()).toBe(before + 1);
+  });
 
   it('serves a ./path plugin without group or container', async () => {
     const registry = await readPlugins([], { './crash.ts': {}, './pair.ts': {} }, { dir });
