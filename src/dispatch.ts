@@ -1,16 +1,18 @@
 import { Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
-import type { PluginManifest } from './remote-plugin.ts';
+import type { PluginDescription } from './serve.ts';
 import { type Binding, runRequest } from './requests.ts';
 
 type RequestHandler = { plugin: string; digest: string; handle: RequestHook };
 type HandlerTable = { handlers: ReadonlyMap<string, RequestHandler>; needs: ReadonlyMap<string, readonly string[]> };
 
 export const makeHandlers = (
-  plugins: readonly (Pick<PluginManifest, 'name' | 'needs'> & {
+  plugins: readonly {
+    name: string;
+    needs?: typeof PluginDescription.Type.needs;
     handles: Record.ReadonlyRecord<string, { digest: string; hook: RequestHook }>;
-  })[]
+  }[]
 ): HandlerTable => {
   const handlers = new Map<string, RequestHandler>();
   for (const { name, handles } of plugins)

@@ -19,14 +19,13 @@ import {
   createSharedMounts,
   type SharedMount,
   packageManagerCacheEnv,
-  dockerRunArgs,
   readCacheWriteCount,
   runDockerCli,
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
 import { waitForLock } from '../../owner.ts';
 import { getCheckoutPaths } from '../../mirror.ts';
-import { makeSandboxEnv, readSecretValues, sandboxImage, sandboxPaths, Runner } from '../../sandbox.ts';
+import { dockerRunArgs, makeSandboxEnv, readSecretValues, sandboxImage, sandboxPaths, Runner } from '../../sandbox.ts';
 import { engineRoot, makeHostEnv, readGit, readWorktreeAdmin } from '../../git.ts';
 import type { RunnerHost } from '../../plugin.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, SandboxError } from '../../types.ts';

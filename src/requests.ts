@@ -185,7 +185,7 @@ export const CheckLogin = Rpc.make('login.check', {
 export const sent = {
   'status.changed': { request: StatusChanged, hook: 'status' },
   'session.checked': { request: SessionChecked, hook: 'session' },
-  events: { request: Events, hook: 'watch' },
+  events: { request: Events, hook: 'events' },
 } as const;
 export type Requests = { [R in keyof typeof sent]: (typeof sent)[R]['request'] };
 

@@ -4,6 +4,17 @@ import { type Checkout, type SandboxCommand, type CommandExit, type SandboxError
 
 export const sandboxImage = 'agentgraph-sandbox:local';
 
+export const dockerRunArgs = [
+  'run',
+  '--log-driver',
+  'none',
+  '--pull',
+  'never',
+  '--cap-drop=ALL',
+  '--security-opt',
+  'no-new-privileges=true',
+];
+
 export const sandboxPaths = {
   work: '/work',
   home: '/home/agent',

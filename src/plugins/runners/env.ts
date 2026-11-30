@@ -1,4 +1,5 @@
 import { getSha } from '../../hash.ts';
+import { dockerRunArgs } from '../../sandbox.ts';
 import { parseJson, readDirOrEmpty } from '../../read.ts';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
@@ -84,17 +85,6 @@ export const packageManagerCacheEnv = {
   npm_config_store_dir: '/cache/pnpm',
   YARN_CACHE_FOLDER: '/cache/yarn',
 };
-
-export const dockerRunArgs = [
-  'run',
-  '--log-driver',
-  'none',
-  '--pull',
-  'never',
-  '--cap-drop=ALL',
-  '--security-opt',
-  'no-new-privileges=true',
-];
 
 export const runDockerCli = (args: string[], timeout = 600_000) =>
   new Promise<string>((done, fail) =>

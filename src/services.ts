@@ -124,9 +124,8 @@ export const readAllSettings = Effect.gen(function* () {
 export const settings = Effect.flatMap(readAllSettings, s => Effect.map(passed, p => ({ ...s, passed: p })));
 
 export const readConfiguredPlugins = async (config: string, picks?: Partial<ReturnType<typeof readPicks>>) =>
-  readPlugins((await Effect.runPromise(readConfigFile(config))).plugins, undefined, undefined, {
-    ...readPicks(process.env),
-    ...picks,
+  readPlugins((await Effect.runPromise(readConfigFile(config))).plugins, undefined, {
+    picks: { ...readPicks(process.env), ...picks },
   });
 
 type Registry = Awaited<ReturnType<typeof readConfiguredPlugins>>;

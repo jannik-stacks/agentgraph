@@ -15,7 +15,7 @@ import { git, makeTestHookContext, serveModule, tmp } from './kit.ts';
 type Frame = Rpc.SuccessChunk<typeof RunCommand>;
 
 const makeRun = async (plugin: unknown): Promise<RunCommandCall> => {
-  const registry = await readPlugins([plugin], undefined, undefined, { ...readPicks({}), 'command.run': 'process' });
+  const registry = await readPlugins([plugin], undefined, { picks: { ...readPicks({}), 'command.run': 'process' } });
   const data = tmp('command');
   return (payload, signal) =>
     makeDispatch(registry, name => ({

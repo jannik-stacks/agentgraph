@@ -74,10 +74,38 @@ const runHook = (
   return (input, host) => runRequest(request._tag, request, 'decode', input, async payload => run(payload, host));
 };
 
+const describeRequest = (request: PluginRequest) => ({
+  digest: readDigest(request),
+  ...(readRequest(request).stream && { stream: true as const }),
+});
+
 export const makeHandler = <R extends PluginRequest>(
   request: R,
   run: (payload: Rpc.Payload<R>, host: RequestHost) => Answer<R>
-) => ({ [request._tag]: { digest: readDigest(request), hook: runHook(request, run as RequestHook, run) } });
+) => ({ [request._tag]: { ...describeRequest(request), hook: runHook(request, run as RequestHook, run) } });
+
+export const makeWatch =
+  (events: RequestHook) =>
+  async (host: RequestHost & { deliver: (delivery: { instance: string; events: Event[] }) => unknown }) => {
+    const pumped = (async () => {
+      for (let failures = 0; !host.signal.aborted; )
+        try {
+          const items = (await events(undefined, host)) as AsyncIterable<Rpc.SuccessChunk<typeof Events>>;
+          for await (const { instance, event } of items) {
+            if (host.signal.aborted) break;
+            const result = await host.deliver({ instance, events: [event] });
+            if (Predicate.hasProperty(result, 'why')) host.log(String(result.why));
+            failures = 0;
+          }
+          return;
+        } catch (error) {
+          const ms = Math.min(60_000, 100 * 2 ** failures++);
+          host.log(`events failed, restarting in ${ms} ms: ${error instanceof Error ? error.message : String(error)}`);
+          await sleep(ms, undefined, { signal: host.signal }).catch(() => undefined);
+        }
+    })();
+    return () => pumped;
+  };
 
 export const definePlugin = <
   K extends Record.ReadonlyRecord<string, PluginKey>,
@@ -123,40 +151,16 @@ export const definePlugin = <
       host.handled.includes(request._tag) ? (value: unknown) => host.need(request._tag, value, request) : undefined
     ),
   });
-  const on: Partial<Record<'status' | 'session', RequestHook>> = {};
-  const handlers: Record<string, { digest: string; hook: RequestHook }> = {};
-  let events: RequestHook | undefined;
+  const on: Partial<Record<(typeof sent)[keyof typeof sent]['hook'], RequestHook>> = {};
+  const handlers: Record<string, { digest: string; stream?: true; hook: RequestHook }> = {};
   for (const [tag, hook] of Record.toEntries(given)) {
     const shipped = Object.hasOwn(sent, tag) ? sent[tag as keyof typeof sent] : undefined;
     const request = shipped?.request ?? declared.get(tag);
     if (!request) throw new Error(`plugin ${name} hooks ${tag}; list its request in handles`);
     const run = runHook(request, async (payload, host) => hook(payload, (await open(host, tag)) as never), hook);
-    if (shipped?.hook === 'watch') events = run;
-    else if (shipped) on[shipped.hook] = run;
-    else handlers[tag] = { digest: readDigest(request), hook: run };
+    if (shipped) on[shipped.hook] = run;
+    else handlers[tag] = { ...describeRequest(request), hook: run };
   }
-  const watch = async (
-    host: RequestHost & { deliver: (delivery: { instance: string; events: Event[] }) => unknown }
-  ) => {
-    const pumped = (async () => {
-      for (let failures = 0; !host.signal.aborted;)
-        try {
-          const items = (await events!(undefined, host)) as AsyncIterable<Rpc.SuccessChunk<typeof Events>>;
-          for await (const { instance, event } of items) {
-            if (host.signal.aborted) break;
-            const result = await host.deliver({ instance, events: [event] });
-            if (Predicate.hasProperty(result, 'why')) host.log(String(result.why));
-            failures = 0;
-          }
-          return;
-        } catch (error) {
-          const ms = Math.min(60_000, 100 * 2 ** failures++);
-          host.log(`events failed, restarting in ${ms} ms: ${error instanceof Error ? error.message : String(error)}`);
-          await sleep(ms, undefined, { signal: host.signal }).catch(() => undefined);
-        }
-    })();
-    return () => pumped;
-  };
   const claims = Record.collect(own, (key, value) =>
     Schema.isSchema(value) ? [] : value.at.map(at => ({ at, key, schema: value.schema }))
   ).flat();
@@ -165,12 +169,8 @@ export const definePlugin = <
     ...(Schema.isSchema(own[name]) && { settingsSchema: own[name] }),
     ...(claims.length > 0 && { claims }),
     ...(Object.keys(on).length > 0 && { on }),
-    ...(events && { watch }),
-    needs: Record.map(wanted, ({ request, ...rest }) => ({
-      ...rest,
-      request: request._tag,
-      digest: readDigest(request),
-    })),
+    ...(on.events && { watch: makeWatch(on.events) }),
+    needs: Record.map(wanted, ({ request, ...rest }) => ({ ...rest, request: request._tag, ...describeRequest(request) })),
     ...(!Record.isEmptyRecord(handlers) && { handles: handlers }),
   };
 };
