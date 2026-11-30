@@ -22,6 +22,8 @@ export const SchemaDocument = Schema.declare(
   (value): value is JsonSchema.Document<'draft-2020-12'> => isRecord(value) && value.dialect === 'draft-2020-12'
 );
 
+const Names = Schema.Array(Schema.String);
+
 export const PluginManifest = Schema.Struct({
   name: Schema.String,
   env: Schema.Array(Schema.String),
@@ -38,10 +40,10 @@ export const PluginManifest = Schema.Struct({
       Schema.Struct({ at: Schema.Literals([...keyLocations, 'on']), key: Schema.String, schema: SchemaDocument })
     )
   ),
-  data: Schema.optionalKey(
-    Schema.Struct({ schema: SchemaDocument, reads: Schema.optionalKey(Schema.Array(Schema.String)) })
+  data: Schema.optionalKey(Schema.Struct({ schema: SchemaDocument, reads: Schema.optionalKey(Names) })),
+  page: Schema.optionalKey(
+    Schema.Struct({ title: Schema.String, schema: SchemaDocument, watch: Schema.optionalKey(Names) })
   ),
-  page: Schema.optionalKey(Schema.Struct({ title: Schema.String, schema: SchemaDocument })),
 });
 export type PluginManifest = typeof PluginManifest.Type;
 

@@ -9,6 +9,7 @@ import type { PageHost } from '../src/plugin.ts';
 import type * as ResultsModule from '../bin/results.ts';
 import type * as BenchModule from '../bench/runs.ts';
 import type * as HarnessesModule from '../src/harnesses.ts';
+import type * as ReadModule from '../src/read.ts';
 import { ResultsData } from './src/results/data.ts';
 import { BenchData } from './src/bench/data.ts';
 import {
@@ -92,20 +93,32 @@ export const makePageHost = ({ store, tracker }: Pick<InstanceHost, 'store' | 't
 
 const readDataPages = async ({ graph, host }: ServedGraph): Promise<StudioPage[]> => {
   if (!graph || !host) return [];
-  const { readPluginHost } = await readModule<typeof PluginModule>('src/plugin.ts');
+  const { readPluginHost, makePluginFiles } = await readModule<typeof PluginModule>('src/plugin.ts');
+  const { findPathUnder } = await readModule<typeof ReadModule>('src/read.ts');
   const pageHost = {
     ...(await Effect.runPromise(readPluginHost(graph.registry.env))),
     ...makePageHost(host),
     data: host.data,
   };
-  return Object.entries(graph.registry.pages).map(([name, page]) => ({
-    name,
-    title: page.title,
-    view: 'data',
-    schema: PageData as Schema.Codec<unknown, unknown>,
-    watch: [host.data],
-    read: () => page.read(pageHost),
-  }));
+  return Promise.all(
+    Object.entries(graph.registry.pages).map(async ([name, page]) => ({
+      name,
+      title: page.title,
+      view: 'data' as const,
+      schema: PageData as Schema.Codec<unknown, unknown>,
+      watch: [
+        host.data,
+        ...(await Promise.all(
+          (page.watch ?? []).map(path =>
+            findPathUnder(makePluginFiles(host.data, name).dir, path).catch((e: Error) => {
+              throw new Error(`plugin ${name}: page watch ${e.message}`);
+            })
+          )
+        )),
+      ],
+      read: () => page.read(pageHost),
+    }))
+  );
 };
 
 const readStudioPages = async (served: ReturnType<typeof makeServedGraphs>) => {

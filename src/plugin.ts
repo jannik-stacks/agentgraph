@@ -281,7 +281,12 @@ export const makePlugin = <
     syntax?: Syntax;
     runner?: RunnerMember<S, L>;
     auth?: AuthMember<S>;
-    page?: { title: string; schema: Schema.Codec<D, I>; read: (context: PluginContext<S> & PageHost) => Promise<D> };
+    page?: {
+      title: string;
+      schema: Schema.Codec<D, I>;
+      read: (context: PluginContext<S> & PageHost) => Promise<D>;
+      watch?: string[];
+    };
     tools?: Record<string, Tool<Parameters<NonNullable<Tool['execute']>>[0], unknown, ToolContext<S, K>>>;
     on?: PluginHooks<S, K>;
     triggers?: { [K in keyof W]: Trigger<W[K]> };
@@ -362,8 +367,7 @@ export const readPlugins = async (
   settings?: Record<string, unknown>,
   isReserved: (name: string) => boolean = () => false
 ) => {
-  const tools: Record<string, { tool: Tool; plugin: string; context: (host: PluginHost) => PluginContext<unknown> }> =
-    {};
+  const tools: Record<string, { tool: Tool; plugin: string; context: (h: PluginHost) => PluginContext<unknown> }> = {};
   const hooks: ({
     plugin: string;
     context: (host: PluginHost) => PluginContext<unknown>;
@@ -382,7 +386,10 @@ export const readPlugins = async (
   const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
   const auths: Record<string, (host: PluginHost) => ReturnType<AuthMember<unknown>>> = {};
   const env: Record<string, readonly string[]> = {};
-  const pages: Record<string, { title: string; read: (host: PluginHost & PageHost) => Promise<unknown> }> = {};
+  const pages: Record<
+    string,
+    Omit<NonNullable<PluginManifest['page']>, 'schema'> & { read: (host: PluginHost & PageHost) => Promise<unknown> }
+  > = {};
   const plugins = list.map((definition, i) => {
     if (isRecord(definition) && ['tools', 'on', 'page'].some(member => member in definition && !('call' in definition)))
       throw new Error(
@@ -441,7 +448,7 @@ export const readPlugins = async (
       });
     if (call && manifest?.page)
       pages[name] = {
-        title: manifest.page.title,
+        ...manifest.page,
         read: ({ readRuns, readRun, readEvents, ...h }) =>
           call('page', { ...context(h), readRuns, readRun, readEvents, repo: '' }, { input: {} }),
       };

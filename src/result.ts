@@ -116,19 +116,15 @@ export const findMismatch = (type: ResultType, value: unknown, at = 'result'): s
   if (typeof value === 'number' && type.maximum !== undefined && value > type.maximum)
     return `${at} must be at most ${type.maximum}${describe(type)}`;
   if (Array.isArray(value) && type.items)
-    for (const [i, item] of value.entries()) {
-      const wrong = findMismatch(type.items, item, `${at}[${i}]`);
-      if (wrong) return wrong;
-    }
+    return value.map((item, i) => findMismatch(type.items!, item, `${at}[${i}]`)).find(Boolean);
   if (kind !== 'object') return undefined;
   const fields = value as Record<string, unknown>;
   for (const key of type.required ?? [])
     if (!(key in fields)) return `${at}.${key} is missing${describe(type.properties?.[key])}`;
-  for (const [key, field] of Object.entries(type.properties ?? {})) {
-    const wrong = key in fields ? findMismatch(field, fields[key], `${at}.${key}`) : undefined;
-    if (wrong) return wrong;
-  }
-  return undefined;
+  return Object.entries(type.properties ?? {})
+    .filter(([key]) => key in fields)
+    .map(([key, field]) => findMismatch(field, fields[key], `${at}.${key}`))
+    .find(Boolean);
 };
 
 const server = `

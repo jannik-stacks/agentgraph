@@ -60,11 +60,10 @@ const findSyntax = (
   const workflows = Object.values(graph.workflows)
     .filter(w => w.on.issue_comment)
     .map(w => w.name);
-  for (const syntax of graph.registry.syntaxes) {
+  return graph.registry.syntaxes.flatMap(syntax => {
     const call = syntax.match(m, { workflows });
-    if (call) return { syntax, call };
-  }
-  return undefined;
+    return call ? [{ syntax, call }] : [];
+  })[0];
 };
 
 export const makeEventWithCall = (graph: Parameters<typeof findSyntax>[0], m: Event): Event => {

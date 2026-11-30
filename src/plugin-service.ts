@@ -101,7 +101,7 @@ const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
       data: { ...plugin.data, schema: toDocument(plugin.data.schema, `plugin ${plugin.name} data`) },
     }),
     ...(plugin.page && {
-      page: { title: plugin.page.title, schema: toDocument(plugin.page.schema, `plugin ${plugin.name} page`) },
+      page: { ...plugin.page, schema: toDocument(plugin.page.schema, `plugin ${plugin.name} page`) },
     }),
   };
 };

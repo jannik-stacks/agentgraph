@@ -380,10 +380,7 @@ export const loadGraph = (
           catch: error => ({ path: 'plugins', message: (error as Error).message }),
         }).pipe(
           Effect.match({
-            onFailure: problem => {
-              problems.push(problem);
-              return undefined;
-            },
+            onFailure: problem => void problems.push(problem),
             onSuccess: registry => registry,
           })
         )

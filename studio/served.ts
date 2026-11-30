@@ -150,7 +150,7 @@ export const makeUnservedFilter = (roots: WatchRoot[]) => {
     [...new Set([resolve(root), readRealPath(root)])].map(root => ({ root, layout }))
   );
   return (path: string) => {
-    const under = all.filter(({ root }) => path.startsWith(root + sep));
+    const under = all.filter(({ root }) => path === root || path.startsWith(root + sep));
     if (!under.length) return false;
     if (neverServed.test(basename(path)) || existsSync(join(path, '.git'))) return true;
     return !under.some(({ root, layout }) => layout(path.slice(root.length + 1).split(sep)));
@@ -174,11 +174,14 @@ export const makeServedGraphs = () => {
 };
 
 export const startWatch = (server: ViteDevServer, roots: WatchRoot[], send: (topics: string[]) => void) => {
-  const real = roots.map(({ root, topic, perRun }) => ({ root: readRealPath(root), topic, perRun }));
+  const real = roots.map(({ root, ...rest }) => ({ ...rest, root: readRealPath(root) }));
   const topics = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const changed = (_event: string, path: string) => {
-    const hit = real.filter(({ root }) => path === root || path.startsWith(root + sep));
+    const hit = real.filter(
+      ({ root, layout }) =>
+        path === root || (path.startsWith(root + sep) && layout(path.slice(root.length + 1).split(sep)))
+    );
     if (!hit.length) return;
     for (const { root, topic, perRun } of hit) {
       topics.add(topic);

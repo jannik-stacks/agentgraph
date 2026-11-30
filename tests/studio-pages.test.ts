@@ -39,17 +39,18 @@ export default { ...config, plugins: [...config.plugins, ...served] };
   vi.stubEnv('AGENTGRAPH_CONFIG', join(dir, 'agentgraph.config.ts'));
 };
 
-const page = (read: string) => `page: { title: 'Page', schema: PageData, read: ${read} }`;
+const page = (read: string, watch = '') => `page: { title: 'Page', schema: PageData, ${watch}read: ${read} }`;
 
 it('serves page data, hides reader failures and sends change topics per watch root', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agentgraph-pages-'));
   const graph = join(dir, 'graph');
-  mkdirSync(join(dir, 'data'));
+  const notes = join(dir, 'data', 'plugins', 'count', 'notes');
+  mkdirSync(notes, { recursive: true });
   mkdirSync(graph);
   writeFileSync(join(graph, 'settings.yaml'), 'plugins: { count: { label: runs } }\n');
   writeConfig(join(dir, 'plugins'), {
     count: `settingsSchema: Schema.Struct({ label: Schema.String }),
-${page("async ({ settings, readRuns }) => ({ views: [{ view: 'text', text: `${settings.label} ${(await readRuns()).length}` }] })")}`,
+${page("async ({ settings, readRuns }) => ({ views: [{ view: 'text', text: `${settings.label} ${(await readRuns()).length}` }] })", "watch: ['notes'], ")}`,
     bad: page('async () => { throw new Error("private-token-and-host-path"); }'),
     invalid: page('async () => ({ private: "private-token-and-host-path" })'),
     big: page('async () => ({ views: [{ view: "text", text: "x".repeat(16_777_217) }] })'),
@@ -92,6 +93,10 @@ ${page("async ({ settings, readRuns }) => ({ views: [{ view: 'text', text: `${se
     expect((sent.mock.calls[0]![1] as { topics: string[] }).topics).toEqual(
       expect.arrayContaining(['count', 'data', 'results'])
     );
+    await vi.waitFor(() => expect(server.watcher.getWatched()).toHaveProperty(realpathSync(notes)));
+    writeFileSync(join(notes, 'value'), '8');
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(2));
+    expect((sent.mock.calls[1]![1] as { topics: string[] }).topics).toEqual(['count']);
     expect(server.watcher.listenerCount('all')).toBe(listeners);
     expect(await (await fetch(`${base}/api/plugins/count/data`)).json()).toEqual({
       views: [{ view: 'text', text: 'runs 1' }],
@@ -225,6 +230,22 @@ it('refuses a graph plugin named after the built-in results page', async () => {
   vi.stubEnv('AGI_STUDIO_DATA', join(dir, 'data'));
   try {
     await expect(createStudioServer()).rejects.toThrow(`studio page ${name} is defined twice`);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('refuses a page watch folder outside the plugin files folder', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentgraph-page-watch-'));
+  writeFileSync(join(dir, 'settings.yaml'), 'plugins: {}\n');
+  writeConfig(join(dir, '..', `${dir.split('/').at(-1)}-config`), {
+    peek: page('async () => ({ views: [] })', "watch: ['../other'], "),
+  });
+  vi.stubEnv('AGI_STUDIO_DIR', dir);
+  vi.stubEnv('AGI_STUDIO_DATA', join(dir, 'data'));
+  try {
+    await expect(createStudioServer()).rejects.toThrow('plugin peek: page watch ../other: not a plain relative path');
   } finally {
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });

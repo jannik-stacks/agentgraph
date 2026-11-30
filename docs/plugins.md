@@ -208,7 +208,7 @@ A page that needs more stays a studio page in `studio/src`. Each served instance
 Browser users may read, post comments and set labels through typed RPC; an `action` view uses the same RPC and the same checks. Other actions require the CLI. Stores opened through `?data=` are read-only.
 <!-- code: src/actions.ts#Actions src/engine.ts#makeActionWebHandler src/engine.ts#runLocalActions studio/fixtures.ts#makeStudioDevApiPlugin studio/src/state.ts#runAction -->
 
-`/api/plugins/<name>/data` serves snapshots capped at 16 MiB. Changes in the instance's data folder refresh the page. A failed refresh keeps the previous snapshot and shows an error. Readers and settings stay server-side. See [reload rules](#plugins).
+`/api/plugins/<name>/data` serves snapshots capped at 16 MiB. Changes in the instance's data folder refresh the page. `page: { watch: ['notes'] }` names more folders that refresh it. Each one is a plain relative path inside the plugin's own files folder, the folder `files.read` reads; any other path fails the studio start. A failed refresh keeps the previous snapshot and shows an error. Readers and settings stay server-side. See [reload rules](#plugins).
 <!-- code: studio/plugins.ts#makeStudioPagesPlugin studio/plugins.ts#readStudioPages studio/plugins.ts#readWatchRoots -->
 
 See [dashboard widgets](../examples/dashboard/README.md). [Results](checks.md#the-results-tab) at `/results` and [Bench](bench.md#cost-against-quality) at `/plugins/bench` are studio pages; Results shows even when the graph fails to load.
