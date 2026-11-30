@@ -48,7 +48,7 @@ export type RequestHost = Omit<RequestContext<unknown, unknown>, 'keys' | 'needs
   settings: unknown;
   env: Readonly<Record<string, Redacted.Redacted>>;
   handled: readonly string[];
-  need: (request: string, payload: unknown, schema?: PluginRequest) => Promise<unknown>;
+  need: (request: string, payload: unknown, schema?: PluginRequest, signal?: AbortSignal) => Promise<unknown>;
 } & Partial<{
     repo: string;
     tracker: { plugin: string; dir?: string; trust?: readonly string[] };

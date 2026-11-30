@@ -172,6 +172,19 @@ describe('a plugin listed with container', () => {
     expect(await readMarker(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
   });
 
+  it('aborts an in-process need when a served plugin ends its stream', async () => {
+    mkdirSync(join(data, 'plugins', 'wire'), { recursive: true });
+    rmSync(join(data, 'plugins', 'wire', 'stopped'), { force: true });
+    const registry = await readPlugins(
+      [],
+      { './wire.ts': { greeting: 'hi' }, './relay.ts': { container: true } },
+      { dir, launch: makeProcessArgs }
+    );
+    const host = registry.openRequests('engine', { data, env: {} });
+    expect(await host.need('relay.first', { from: 5 }, First)).toEqual([5]);
+    expect(await readMarker(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
+  });
+
   it('runs a shipped plugin by its bare name', async () => {
     const registry = await readPlugins([schedule()], { schedule: { container: true } }, { launch: makeProcessArgs });
     expect(Object.keys(registry.watches)).toEqual(['schedule']);

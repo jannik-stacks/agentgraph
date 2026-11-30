@@ -465,10 +465,10 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
         request,
         {
           ...(stream && { stream }),
-          run: async (payload: unknown, headers: Readonly<Record<string, string>>) => {
+          run: async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
             const host = calls.get(headers[callHeader] ?? '');
             if (!host) throw new Error(`plugin ${name} calls ${request} outside a call the engine made`);
-            return host.need(request, payload);
+            return host.need(request, payload, undefined, AbortSignal.any([host.signal, signal]));
           },
         },
       ])

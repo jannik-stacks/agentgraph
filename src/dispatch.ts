@@ -45,7 +45,7 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
   { handlers, needs }: HandlerTable,
   open: (plugin: string, binding: Binding) => O
 ) => {
-  const host = (plugin: string, binding: Binding): O & RequestHost => {
+  const host = (plugin: string, binding: Binding & { signal?: AbortSignal }): O & RequestHost => {
     const subject = binding.subject && Object.freeze({ ...binding.subject });
     const allowed = new Set(plugin === 'engine' ? [...handlers.values()].map(h => h.request) : needs.get(plugin));
     const self: O & RequestHost = {
@@ -53,7 +53,7 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
       ...binding,
       subject,
       handled: [...allowed],
-      need: (request, payload, schema) => {
+      need: (request, payload, schema, signal = self.signal) => {
         const handler = handlers.get(
           routed.has(request) ? `${subject?.plugin ?? self.tracker?.plugin}/${request}` : request
         );
@@ -70,7 +70,7 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
           payload,
           encoded => {
             const operation = getSha(JSON.stringify([binding.operation, request, encoded]));
-            const next = { caller: plugin, subject, operation };
+            const next = { caller: plugin, subject, operation, signal };
             return handler.handle(
               encoded,
               handler.plugin === 'engine' ? { ...self, ...next } : host(handler.plugin, next)
