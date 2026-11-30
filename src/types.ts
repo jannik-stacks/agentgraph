@@ -172,6 +172,16 @@ export const CommandLimits = Schema.Struct({
   cpus: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0.01, maximum: 64 }))),
 });
 
+const { TaggedError: makeErrorClass } = Schema;
+export class SandboxError extends makeErrorClass<SandboxError>()('SandboxError', {
+  reason: Schema.Literals(['timeout', 'infra', 'host']),
+  detail: Schema.String,
+}) {
+  override get message() {
+    return this.detail || this.reason;
+  }
+}
+
 export type SandboxCommand = {
   limits?: typeof CommandLimits.Type;
   tools?: { url: string; host: string };
@@ -189,7 +199,7 @@ export type SandboxCommand = {
   minutes: number;
 };
 
-const ResourceUsage = Schema.optionalKey(Schema.Struct({ peak: Schema.Number, cpu: Schema.Number, oom: Flag }));
+export const ResourceUsage = Schema.optionalKey(Schema.Struct({ peak: Schema.Number, cpu: Schema.Number, oom: Flag }));
 
 export type CommandExit = { code: number; output: string; used?: typeof ResourceUsage.Type };
 

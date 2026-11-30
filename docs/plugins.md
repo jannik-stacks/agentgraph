@@ -172,7 +172,9 @@ A tracker factory receives the repository, Studio URL and optional tracker direc
 
 ## Runners
 
-A runner factory takes `RunnerHost` (data folder, image, cache and direct hosts) and returns a `Runner` layer. `open` supplies command execution for a checkout. `whyRefused` reports settings it cannot enforce. `makeBoxRunner({ op, run })` in `@jannik-stacks/agi/runners` connects a remote runner. See [runner selection](sandbox.md#runners) and the [Modal example](../examples/plugins/modal/modal.ts). <!-- code: src/plugin.ts#RunnerHost src/sandbox.ts#Runner src/plugins/runners/remote.ts#makeBoxRunner -->
+A runner factory takes `RunnerHost` (data folder, image, cache and direct hosts) and returns a `Runner` layer. `open` prepares a checkout as a workspace. `whyRefused` reports settings it cannot enforce. `makeBoxRunner({ op, run })` in `@jannik-stacks/agi/runners` connects a remote runner. See [runner selection](sandbox.md#runners) and the [Modal example](../examples/plugins/modal/modal.ts). <!-- code: src/plugin.ts#RunnerHost src/sandbox.ts#Runner src/plugins/runners/remote.ts#makeBoxRunner -->
+
+The engine runs every command through the `command.run` request. The payload holds the argv, workspace references, a profile (network, read-only root, limits, tool relay), environment values, credential references and a timeout. The handler streams `line` frames and then one `exit` frame with the code and usage. An aborted signal stops the command. Credentials travel as references, and the handler reads each value with `credential.read` while the command runs. `makeRunnerPlugin` turns a runner factory into a plugin that handles `command.run` in the opened workspace. `AGENTGRAPH_RUNNER` picks the one handler when several plugins offer it. <!-- code: src/requests.ts#RunCommand src/command.ts#readCommandLines src/plugins/runners/serve.ts#makeRunnerPlugin src/plugin.ts#readPicks -->
 
 ## Comment syntax
 
@@ -180,7 +182,7 @@ A syntax plugin supplies `match(event, { workflows })` and `format(call)`. The f
 
 ## Auth
 
-Studio checks requests and live connections with one auth plugin. Selection uses `npm run dev -- --auth <name>`, instance `AGENTGRAPH_AUTH`, shell `AGENTGRAPH_AUTH`, then `token`. The plugin returns `user`, `login` or `refuse`. The [Cloudflare Access example](../examples/plugins/cloudflare-access.ts) checks signed headers. <!-- code: src/plugin.ts#AuthResult src/services.ts#pickAuth studio/auth.ts#readStudioAuth studio/auth.ts#makeStudioAuthPlugin -->
+Studio checks requests and live connections with one auth plugin. Selection uses `npm run dev -- --auth <name>`, instance `AGENTGRAPH_AUTH`, shell `AGENTGRAPH_AUTH`, then `token`. The plugin handles the `login.check` request and returns `user`, `login` or `refuse`. The [Cloudflare Access example](../examples/plugins/cloudflare-access.ts) checks signed headers. <!-- code: src/requests.ts#CheckLogin src/services.ts#pickAuth studio/auth.ts#readStudioAuth studio/auth.ts#makeStudioAuthPlugin -->
 
 `token` prints a login URL. Set `AGENTGRAPH_STUDIO_TOKEN` for a fixed token. `password` reads `AGENTGRAPH_STUDIO_PASSWORD`. Selecting `none` grants access to anyone who can reach Studio. `AGENTGRAPH_STUDIO_API_TOKEN` grants bearer access when the plugin requests login. Signed sessions last one hour and renew up to twelve hours. `AGENTGRAPH_STUDIO_KEY` takes at least 32 characters. Changed signing inputs invalidate sessions. `POST /auth/logout` clears the cookie. Studio rejects cross-origin writes and live connections. <!-- code: src/plugins/auths.ts studio/auth.ts#makeStudioAuthPlugin -->
 

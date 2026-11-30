@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { asSchema, type Tool } from 'ai';
-import { Effect, Redacted, Schema, type SchemaAST } from 'effect';
+import { Effect, Predicate, Redacted, Schema, type SchemaAST } from 'effect';
 import { isRecord } from './meta.ts';
 import {
   parseSettings,
@@ -74,7 +74,7 @@ const Body = Schema.Struct({
 
 const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
   const engine = [
-    ...(['tracker', 'runner', 'auth', 'syntax'] as const).filter(field => plugin[field]),
+    ...(['tracker', 'runner', 'syntax'] as const).filter(field => plugin[field]),
     ...Object.keys(plugin.triggers ?? {}).map(key => `trigger ${key}`),
   ];
   if (engine.length)
@@ -255,6 +255,14 @@ const server = createServer(async (request, response) => {
   response.writeHead(200, { 'content-type': 'application/x-ndjson' });
   try {
     const result = await found(body.input, context, body.call);
+    if (Predicate.hasProperty(result, Symbol.asyncIterator)) {
+      send({ stream: true });
+      for await (const item of result as AsyncIterable<unknown>) {
+        if (controller.signal.aborted) break;
+        send({ item });
+      }
+      return void response.end(`${JSON.stringify({ done: true })}\n`);
+    }
     response.end(`${JSON.stringify({ done: true, result })}\n`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

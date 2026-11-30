@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
 import { type TrackerSetup } from './tracker.ts';
+import type { RunCommandCall } from './command.ts';
+import { CheckLogin, RunCommand } from './requests.ts';
 import { makeSandbox } from './mirror.ts';
 import {
   type HarnessSettings,
@@ -15,14 +17,18 @@ import {
 } from './harnesses.ts';
 import { type Graph } from './folder.ts';
 import {
+  type AuthRequest,
+  type AuthResult,
   type PluginHost,
   readDataDir,
+  readPicks,
   readPluginEnv,
   readPlugins,
   type RunnerHost,
   type TrackerHost,
 } from './plugin.ts';
-import { Runner, sandboxImage, SandboxError } from './sandbox.ts';
+import { Runner, sandboxImage } from './sandbox.ts';
+import { SandboxError } from './types.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
 import type { Services } from './run/execute.ts';
@@ -117,19 +123,30 @@ export const readAllSettings = Effect.gen(function* () {
 
 export const settings = Effect.flatMap(readAllSettings, s => Effect.map(passed, p => ({ ...s, passed: p })));
 
-export const readConfiguredPlugins = async (config: string) =>
-  readPlugins((await Effect.runPromise(readConfigFile(config))).plugins);
+export const readConfiguredPlugins = async (config: string, picks?: Partial<ReturnType<typeof readPicks>>) =>
+  readPlugins((await Effect.runPromise(readConfigFile(config))).plugins, undefined, undefined, {
+    ...readPicks(process.env),
+    ...picks,
+  });
 
-const whyUnpicked = (kind: string, name: string, plugins: object) =>
-  Object.hasOwn(plugins, name) ? undefined : `no ${kind} plugin ${name}; ${kind}s: ${Object.keys(plugins).join(', ')}`;
+type Registry = Awaited<ReturnType<typeof readConfiguredPlugins>>;
+
+const whyUnpicked = (kind: string, name: string, request: keyof ReturnType<typeof readPicks>, registry: Registry) =>
+  registry.handlers.get(request)?.plugin === name
+    ? undefined
+    : `no ${kind} plugin ${name}; ${kind}s: ${registry.offered[request]?.join(', ') ?? ''}`;
 
 const pickRunner = async (name: string, config: string) => {
-  const { runners } = await readConfiguredPlugins(config);
-  const problem = whyUnpicked('runner', name, runners);
-  if (problem) return { problem };
-  const plugin = runners[name]!;
+  const registry = await readConfiguredPlugins(config, { 'command.run': name });
+  const problem = whyUnpicked('runner', name, 'command.run', registry);
+  const plugin = registry.runners[name];
+  if (problem || !plugin) return { problem: problem ?? `plugin ${name} handles command.run but opens no workspace` };
   const fail = (detail: string) => new SandboxError({ reason: 'infra', detail });
   return {
+    run:
+      (h: PluginHost): RunCommandCall =>
+      (payload, signal) =>
+        registry.openRequests('engine', h, signal).need(RunCommand._tag, payload, RunCommand),
     runner: (host: PluginHost & RunnerHost) =>
       Layer.effect(
         Runner,
@@ -144,11 +161,23 @@ const pickRunner = async (name: string, config: string) => {
 };
 
 export const pickAuth = async (chosen: string | undefined, config: string) => {
-  const { auths } = await readConfiguredPlugins(config);
-  const name = chosen ?? process.env.AGENTGRAPH_AUTH ?? 'token';
-  const problem = whyUnpicked('auth', name, auths);
+  const name = chosen ?? readPicks(process.env)['login.check'];
+  const registry = await readConfiguredPlugins(config, { 'login.check': name });
+  const problem = whyUnpicked('auth', name, 'login.check', registry);
   if (problem) return { problem };
-  return { name, auth: auths[name]! };
+  const auth =
+    (h: PluginHost) =>
+    ({ url, headers, form }: AuthRequest) =>
+      registry.openRequests('engine', h).need(
+        CheckLogin._tag,
+        {
+          url: url.href,
+          headers: Object.fromEntries(Object.entries(headers).flatMap(([key, value]) => (value ? [[key, value]] : []))),
+          ...(form && { form: Object.fromEntries(form) }),
+        },
+        CheckLogin
+      ) as Promise<AuthResult>;
+  return { name, auth };
 };
 
 const makeRunnerHost = (s: Pick<Settings, 'data' | 'cache' | 'image' | 'proxy' | 'pluginEnv'>) => ({
@@ -241,9 +270,11 @@ export const makeProductionLayers = (setup?: TrackerSetup) => {
         const { layer: tracker, origin } = yield* Effect.promise(() => current);
         const found = yield* Effect.promise(() => runner);
         if ('problem' in found) return yield* Effect.die(new Error(found.problem));
-        const sandbox = makeSandbox({ data: s.data, ...origin }).pipe(
-          Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s))))
-        );
+        const sandbox = makeSandbox({
+          data: s.data,
+          ...origin,
+          run: found.run({ data: s.data, env: s.pluginEnv }),
+        }).pipe(Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s)))));
         const config = yield* readHarnessFile(s).pipe(
           Effect.catch(e =>
             Effect.as(Effect.logError('harness settings failed; sessions cannot start', e), {

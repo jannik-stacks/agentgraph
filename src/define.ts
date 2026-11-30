@@ -31,12 +31,8 @@ export type RequestContext<K, N> = Binding & {
 };
 
 type Contracts<H extends readonly PluginRequest[]> = { [R in H[number] as R['_tag']]: R };
-type Hooks<C, T> = {
-  [R in keyof T]?: (
-    payload: Rpc.Payload<T[R]>,
-    context: C
-  ) => [Rpc.SuccessChunk<T[R]>] extends [never] ? Promise<Rpc.Success<T[R]>> : AsyncIterable<Rpc.SuccessChunk<T[R]>>;
-};
+type Answer<R> = [Rpc.SuccessChunk<R>] extends [never] ? Promise<Rpc.Success<R>> : AsyncIterable<Rpc.SuccessChunk<R>>;
+type Hooks<C, T> = { [R in keyof T]?: (payload: Rpc.Payload<T[R]>, context: C) => Answer<T[R]> };
 type Produced = Promise<unknown> | AsyncIterable<unknown>;
 type AuthorHook = (payload: unknown, context: RequestContext<unknown, unknown>) => Produced;
 
@@ -71,7 +67,7 @@ const runHook =
 
 export const makeHandler = <R extends PluginRequest>(
   request: R,
-  run: (payload: Rpc.Payload<R>, host: RequestHost) => Promise<Rpc.Success<R>>
+  run: (payload: Rpc.Payload<R>, host: RequestHost) => Answer<R>
 ) => {
   const { name, digest } = readRequest(request);
   return { hooks: { [name]: runHook(request, host => host, run) }, handles: { [name]: digest } };

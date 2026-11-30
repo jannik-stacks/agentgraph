@@ -6,7 +6,7 @@ import { Context, Deferred, Effect, Exit, Stream, Option, Result } from 'effect'
 import { Tracker } from '../tracker.ts';
 import { Store } from '../store.ts';
 import { Session } from '../session.ts';
-import { type SandboxError, Sandbox, sandboxPaths } from '../sandbox.ts';
+import { Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
@@ -18,7 +18,15 @@ import { isRecord } from '../meta.ts';
 import { readKey } from '../keys.ts';
 import { removeNonFilesUnder, readFileUnder } from '../read.ts';
 import { formatRedactedText, formatSqueezed } from '../context.ts';
-import { type Checkout, formatCause, type SessionSpec, SessionStop, type Trace, type TrackerError } from '../types.ts';
+import {
+  type Checkout,
+  formatCause,
+  type SessionSpec,
+  SessionStop,
+  type Trace,
+  type TrackerError,
+  type SandboxError,
+} from '../types.ts';
 
 export type Services = Tracker | Store | Session | Sandbox;
 

@@ -1,12 +1,11 @@
 import { Effect, Data } from 'effect';
 import type { Graph } from '../folder.ts';
-import { SandboxError } from '../sandbox.ts';
 import { Store } from '../store.ts';
 import { pickUsed } from '../trace.ts';
 import { formatSqueezed } from '../context.ts';
 import { writeCheckoutTree, readGit } from '../git.ts';
 import { runShell } from './execute.ts';
-import { type Checkout, type Run } from '../types.ts';
+import { type Checkout, type Run, SandboxError } from '../types.ts';
 
 export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'step'>) =>
   Effect.gen(function* () {

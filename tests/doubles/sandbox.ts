@@ -7,8 +7,8 @@ import { promisify } from 'node:util';
 import { Cause, Duration, Effect, Layer, Queue, Redacted, Stream } from 'effect';
 import { gitIdentity, readBranches } from '../../src/git.ts';
 import { removeBranch } from '../../src/mirror.ts';
-import { Sandbox, SandboxError } from '../../src/sandbox.ts';
-import { type Checkout, type SandboxCommand, type CommandExit } from '../../src/types.ts';
+import { Sandbox } from '../../src/sandbox.ts';
+import { type Checkout, type SandboxCommand, type CommandExit, SandboxError } from '../../src/types.ts';
 
 const git = promisify(execFile);
 

@@ -5,20 +5,18 @@ import { Redacted } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { password, token } from '../src/plugins/auths.ts';
 import { pickAuth } from '../src/services.ts';
-import { makeTestContext } from './kit.ts';
+import { makeTestHookContext } from './kit.ts';
 import { startStudioServer } from './studio.ts';
 
-const makeSecretContext = (name: string, value: string) => ({
-  ...makeTestContext(),
-  env: { [name]: Redacted.make(value) },
-});
-
-const ask = (check: ReturnType<NonNullable<ReturnType<typeof token>['auth']>>, url: string, form?: string) =>
-  check({
-    url: new URL(url, 'http://studio'),
-    headers: {},
-    ...(form !== undefined && { form: new URLSearchParams(form) }),
-  });
+const ask = (plugin: ReturnType<typeof token>, value: string | undefined, url: string, form?: string) =>
+  plugin.hooks!['login.check']!(
+    {
+      url: new URL(url, 'http://studio').href,
+      headers: {},
+      ...(form !== undefined && { form: Object.fromEntries(new URLSearchParams(form)) }),
+    },
+    { ...makeTestHookContext(), env: value === undefined ? {} : { [plugin.env![0]!]: Redacted.make(value) } }
+  );
 
 const openSocket = (base: string, headers: Record<string, string> = {}, token = '') =>
   new Promise<WebSocket | undefined>(resolve => {
@@ -34,16 +32,14 @@ afterEach(() => {
 
 describe('built-in auth', () => {
   it('takes the start token from the URL or the form and the password only from the form', async () => {
-    const byToken = token().auth!(makeSecretContext('AGENTGRAPH_STUDIO_TOKEN', 'start-token'));
-    const byPassword = password().auth!(makeSecretContext('AGENTGRAPH_STUDIO_PASSWORD', 'shared'));
     const results = await Promise.all([
-      ask(byToken, '/'),
-      ask(byToken, '/auth/login?token=start-token'),
-      ask(byToken, '/auth/login', 'secret=start-token'),
-      ask(byToken, '/auth/login?token=guess'),
-      ask(byPassword, '/auth/login?token=shared'),
-      ask(byPassword, '/auth/login', 'secret=shared'),
-      ask(byPassword, '/auth/login', 'secret=guess'),
+      ask(token(), 'start-token', '/'),
+      ask(token(), 'start-token', '/auth/login?token=start-token'),
+      ask(token(), 'start-token', '/auth/login', 'secret=start-token'),
+      ask(token(), 'start-token', '/auth/login?token=guess'),
+      ask(password(), 'shared', '/auth/login?token=shared'),
+      ask(password(), 'shared', '/auth/login', 'secret=shared'),
+      ask(password(), 'shared', '/auth/login', 'secret=guess'),
     ]);
     expect(results).toEqual([
       { kind: 'login', url: '/auth/login' },
@@ -54,7 +50,7 @@ describe('built-in auth', () => {
       { kind: 'user', user: 'password' },
       { kind: 'refuse', why: 'wrong password' },
     ]);
-    expect(() => password().auth!(makeTestContext())).toThrow('auth password needs AGENTGRAPH_STUDIO_PASSWORD');
+    await expect(ask(password(), undefined, '/')).rejects.toThrow('auth password needs AGENTGRAPH_STUDIO_PASSWORD');
   });
 
   it('picks by the flag or env file, then the shell, then token', async () => {

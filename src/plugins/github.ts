@@ -49,8 +49,7 @@ import { parseJson } from '../read.ts';
 import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
-import type { SandboxError } from '../sandbox.ts';
-import { type Checkout, TrackerError } from '../types.ts';
+import { type Checkout, TrackerError, type SandboxError } from '../types.ts';
 import { hostGit, mergeTreeOnto, commitPublishedTree, readGit } from '../git.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;

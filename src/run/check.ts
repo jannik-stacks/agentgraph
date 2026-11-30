@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { Effect, Stream, Result } from 'effect';
 import { type Result as ResultValue, defaultReturns, findMismatch, defaultPass, readScriptResult } from '../result.ts';
-import { sandboxPaths, Sandbox, SandboxError } from '../sandbox.ts';
+import { sandboxPaths, Sandbox } from '../sandbox.ts';
 import { writeCheckoutTree, readGit } from '../git.ts';
 import type { Graph } from '../folder.ts';
 import { Store } from '../store.ts';
@@ -30,6 +30,7 @@ import {
   type StoreError,
   type TrackerError,
   type Trace,
+  SandboxError,
 } from '../types.ts';
 
 export const getTraceFiles = (dir: string) => ({

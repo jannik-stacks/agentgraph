@@ -8,8 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Config, Effect, Schema, Semaphore } from 'effect';
 import { getSha } from './hash.ts';
 import { parseJson } from './read.ts';
-import { SandboxError } from './sandbox.ts';
-import { type Checkout } from './types.ts';
+import { type Checkout, SandboxError } from './types.ts';
 
 export const indexLock = Semaphore.makeUnsafe(1);
 
