@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { isRunOn, readIssueNumber } from '../src/event.ts';
 import { randomUUID } from 'node:crypto';
 import type { Instance } from '../src/settings.ts';
 import { readInstallationReach } from '../src/plugins/github.ts';
@@ -55,7 +56,7 @@ import {
 import { sandboxImage } from '../src/sandbox.ts';
 import { fileStore, Store, writeIdleRunsCompressed } from '../src/store.ts';
 import { parseLabelPatch, parseLabels, writeStoredRunLabels } from '../src/labels.ts';
-import { formatReason, type RunRecord, isOnIssue } from '../src/types.ts';
+import { formatReason, type RunRecord, isOnSubject } from '../src/types.ts';
 
 const manifest = new URL('../package.json', import.meta.url);
 const { version } = parseJson(
@@ -109,8 +110,10 @@ if (verb === 'label' && rest[0]?.includes('/')) {
   await relabel(dirname(resolve(rest[0])), basename(rest[0]));
   process.exit(0);
 }
-const listRuns = (data: string, filter: Parameters<Store['Service']['list']>[0] = {}) =>
-  Effect.runPromise(Effect.flatMap(Store, s => s.list(filter)).pipe(Effect.provide(fileStore(data))));
+const listRuns = async (data: string, issue?: number) =>
+  (await Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data))))).filter(r =>
+    isRunOn(r, issue)
+  );
 const printRuns = (runs: readonly RunRecord[], tag = '') => {
   if (verb === 'resume' && !runs.length) console.log('0 runs parked by engine errors');
   for (const run of runs)
@@ -356,7 +359,7 @@ if (!i) {
     !['folder', 'github'].includes(selection) &&
     !existsSync(join(resolve(selection), 'origin.git'))
   ) {
-    const runs = await listRuns(i.data, rest[0] ? { issue: numbered() } : {});
+    const runs = await listRuns(i.data, rest[0] ? numbered() : undefined);
     printRuns(runs);
     for (const line of findRunsWaitingOnPeople(runs).flatMap(run => formatNextSteps(run, undefined, selected)))
       console.log(line);
@@ -724,7 +727,7 @@ async function report(
       `Worktree:     git worktree add ${formatShellWord(`../${basename(i.checkout)}-${issue}`)} ${formatShellWord(ref)}`
     );
   }
-  const runs = await listRuns(i.data, { issue });
+  const runs = await listRuns(i.data, issue);
   const waiting = findRunsWaitingOnPeople(runs).flatMap(run =>
     formatNextSteps(run, scope.settings.tracker === 'github' ? scope.settings.repo : undefined, selected)
   );
@@ -958,7 +961,9 @@ async function serveLocked(
         const decided: RunRecord[] = await sync();
         const runs = [...new Map([...decided, ...(pool?.settled.splice(0) ?? [])].map(r => [r.id, r])).values()];
         printRuns(runs, tag);
-        for (const issue of new Set((setup.export ? runs : []).filter(isOnIssue).map(r => r.issue))) {
+        for (const issue of new Set(
+          (setup.export ? runs : []).filter(isOnSubject).map(r => readIssueNumber(r.subject))
+        )) {
           const result = await setup.export!(i, issue, { auto: true }).catch((e: Error) => ({ why: e.message }));
           if (result)
             console.log(

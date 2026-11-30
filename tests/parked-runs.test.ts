@@ -12,8 +12,8 @@ import { begin } from '../src/workflow.ts';
 import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
 import { bodies, readTrace, services, settleLongAgo, world } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
-import { findStatus, issuePath } from './kit.ts';
-import { type Run, isOnIssue } from '../src/types.ts';
+import { findStatus, issuePath, makeIssueSubject } from './kit.ts';
+import { type Run, isOnSubject } from '../src/types.ts';
 
 const small = makeTestGraph('graph');
 const { branch: _branch, ...unbranched } = small.workflows.issue!;
@@ -25,7 +25,7 @@ const flow = {
 };
 const graph = { ...small, workflows: { retro: flow } };
 const parked = (id: string): Run => ({
-  ...begin(flow, { id, issue: 7, started: '2026-10-16T00:00:01.000Z' }),
+  ...begin(flow, { id, subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
   status: 'waiting',
   waiting: { on: 'engine', error: 'SessionStop' },
   retried: true,
@@ -55,7 +55,7 @@ describe('resume', () => {
       expect(resumed[0]).toMatchObject({ id: 'retro-7', status: 'running', feedback: 'Keep the original feedback.' });
       expect(resumed[0]!.reason).toBeUndefined();
       expect(resumed[0]!.retried).toBeUndefined();
-      const back = resumed.filter(isOnIssue)[0]!;
+      const back = resumed.filter(isOnSubject)[0]!;
       expect((await run(runSteps(flow, back, graph))).status).toBe('done');
       expect(specs).toHaveLength(1);
       expect(specs[0]!.resume).toEqual(original.sessions.implement);
@@ -76,7 +76,7 @@ describe('resume', () => {
       await services(where, [[start('i'), reply()]]).run(
         runSteps(
           parentFlow,
-          begin(parentFlow, { id: 'issue-7', issue: 7, started: '2026-10-16T00:00:00.000Z' }),
+          begin(parentFlow, { id: 'issue-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:00.000Z' }),
           combined
         )
       );
@@ -191,7 +191,9 @@ describe('a stop with a reason', () => {
     };
     const kit = { ...small, workflows: { issue: issueFlow, retro: flow } };
     const { run } = services(world(), []);
-    const working: Run = { ...begin(issueFlow, { id: 'issue-7', issue: 7, started: '2026-10-16T00:00:00.000Z' }) };
+    const working: Run = {
+      ...begin(issueFlow, { id: 'issue-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:00.000Z' }),
+    };
     await run(Effect.flatMap(Store, store => store.put(working)));
     const stop = makeCliCall('stop', { issue: 7, input: { why: 'Not needed.' } });
     await run(

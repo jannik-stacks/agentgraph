@@ -1,6 +1,6 @@
 import { Predicate, Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
-import { Event, issueStatuses } from './event.ts';
+import { Event, issueStatuses, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
 import { JsonValue } from './meta.ts';
 import { Watch } from './result.ts';
@@ -112,7 +112,6 @@ export const sent: Readonly<Record<string, { request: PluginRequest; hook: 'stat
   events: { request: Events, hook: 'watch' },
 };
 
-export type Subject = { plugin: string; id: string };
 export type Binding = { caller: string; subject: Subject | undefined; operation: string };
 
 export const readFailure = (error: unknown) =>

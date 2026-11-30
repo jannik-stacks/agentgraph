@@ -9,7 +9,7 @@ import { type Graph, makeRunGraph } from '../folder.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Proposal } from '../proposal.ts';
 import { getSha } from '../hash.ts';
-import type { Applied } from '../event.ts';
+import { type Applied, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
 import { findRouter, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
@@ -46,16 +46,17 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
   Effect.gen(function* () {
     const store = yield* Store;
     yield* store
-      .lock(`status-${run.issue}`)
+      .lock(`status-${run.subject.id}`)
       .pipe(Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('50 millis') }));
     const tracker = yield* Tracker;
+    const n = readIssueNumber(run.subject);
     const before = yield* store.get(run.id);
     let shown = true;
     let next = run;
     if (!isQuiet(w)) {
       const t = yield* readIssueWithPull(w, run, graph);
       const pulled = (t.pull ?? t.issue.pull) !== undefined;
-      const others = (yield* store.list({ issue: run.issue })).filter(r => {
+      const others = (yield* store.list({ subject: run.subject })).filter(r => {
         const of = graph.workflows[r.workflow];
         return r.id !== run.id && of !== undefined && !isQuiet(of);
       });
@@ -63,13 +64,12 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
       const from = findIssueStatus(run.statusUnsynced || !before ? others : [...others, before], pulled, router);
       const to = findIssueStatus([...others, run], pulled, router)!;
       if (to !== from && graph.status !== false && tracker.status)
-        shown = yield* tracker.status(run.issue, to, graph.status).pipe(
+        shown = yield* tracker.status(n, to, graph.status).pipe(
           Effect.as(true),
-          Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of issue ${run.issue}`, e), false))
+          Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of issue ${n}`, e), false))
         );
       if (to !== from && shown)
         next = yield* runHooks(graph, next, 'status', {
-          issue: run.issue,
           repo: graph.repo,
           to,
           ...(from && { from }),
@@ -92,18 +92,18 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
           { ...(pull && { pull: pull.url }), ...(tracker.studio && { studio: tracker.studio }) },
           router
         );
-        const on = pull?.number ?? run.issue;
+        const on = pull?.number ?? n;
         const write = tracker.writeStatusHeader;
-        yield* Effect.forEach(on === run.issue ? [on] : [on, run.issue], n =>
-          write(n, n === on ? header : '').pipe(
-            Effect.catchTag('TrackerError', e => Effect.logWarning(`status header of #${n}`, e))
+        yield* Effect.forEach(on === n ? [on] : [on, n], k =>
+          write(k, k === on ? header : '').pipe(
+            Effect.catchTag('TrackerError', e => Effect.logWarning(`status header of #${k}`, e))
           )
         );
       }
       yield* writeAppliedTrace(run.id, run.step, posted);
     }
     const ended = isRunDone(run) && !(before && isRunDone(before));
-    if (ended) next = yield* runHooks(graph, next, 'end', { issue: run.issue, status: run.status });
+    if (ended) next = yield* runHooks(graph, next, 'end', { status: run.status });
     if (shown === !next.statusUnsynced && next === run && !ended) return run;
     const { statusUnsynced: _statusUnsynced, ...rest } = next;
     const saved = { ...rest, ...(!shown && { statusUnsynced: true as const }) };
@@ -183,15 +183,16 @@ export const writeProposals = (
     Effect.gen(function* () {
       const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
       const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));
-      const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? run.issue }];
+      const n = readIssueNumber(run.subject);
+      const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? n }];
       const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
       const sent = proposals
         .toSorted((a, b) => Number(b.kind === 'push') - Number(a.kind === 'push'))
         .flatMap((p): [number, Proposal][] =>
           p.kind !== 'comment'
-            ? [[run.issue, p]]
+            ? [[n, p]]
             : p.under !== undefined
-              ? [[run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? run.issue, p]]
+              ? [[run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p]]
               : [[place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }]]
         );
       const applied: Applied[] = [];

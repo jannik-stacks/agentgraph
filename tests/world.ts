@@ -15,7 +15,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, result, seeded, start } from './fixtures.ts';
 import { runSteps } from '../src/run/steps.ts';
-import { appendIssueAt, issuePath, writeIssueAt } from './kit.ts';
+import { appendIssueAt, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
   type CheckEntry,
   type SandboxCommand,
@@ -160,7 +160,8 @@ export const driveStored = (flow: typeof w, r: Run, h: Graph) =>
 export const settleLongAgo = (id: string) =>
   Effect.flatMap(Store, s => Effect.flatMap(s.get(id), r => s.put({ ...r!, ended: '2026-10-16T00:00:02.000Z' })));
 
-export const fresh = (): Run => begin(w, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' });
+export const fresh = (): Run =>
+  begin(w, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
 
 export const makeTestEvent = (m: Omit<Event, 'id' | 'bot'> & Partial<Pick<Event, 'id' | 'bot'>>): Event => ({
   id: m.comment?.id ?? `${m.kind}-${m.issue}-${m.at}-${m.label ?? ''}`,

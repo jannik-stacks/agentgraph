@@ -23,7 +23,8 @@ export default makePlugin({
     }),
   },
   on: {
-    status: async ({ issue }, { files, write }) => {
+    status: async (_, { files, subject, write }) => {
+      const issue = Number(subject!.id);
       const label = { kind: 'label' as const, add: ['seen'], remove: [] };
       const seen = { ...(await look(files)), own: (await write(issue, label)).ok, other: await write(issue + 1, label) };
       return { meta: structuredClone(seen) };

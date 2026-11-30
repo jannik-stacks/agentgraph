@@ -49,7 +49,7 @@ export const formatSpend = ({ usd, unpriced }: ReturnType<typeof sumSpend>) =>
 export const pickUsed = (x?: Pick<CommandExit, 'used'>) => (x?.used ? { used: x.used } : {});
 
 export const findCheckVerdicts = (
-  runs: { run: Pick<RunRecord, 'id' | 'issue'>; checks: CheckEntry[] }[],
+  runs: { run: Pick<RunRecord, 'id' | 'subject'>; checks: CheckEntry[] }[],
   step: string,
   check: string
 ) => {
@@ -60,7 +60,7 @@ export const findCheckVerdicts = (
       const key = `${run.id}@${line.at}`;
       const v = byTime.get(key) ?? {
         run: run.id,
-        issue: run.issue,
+        subject: run.subject,
         at: line.at,
         pass: true,
         empty: false,

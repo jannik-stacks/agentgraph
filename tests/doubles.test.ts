@@ -21,7 +21,7 @@ import { begin } from '../src/workflow.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { fixture, plant, seeded } from './fixtures.ts';
-import { commit, findStatus, git, issuePath, writeIssueAt } from './kit.ts';
+import { commit, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 
 const dirs: string[] = [];
 const temp = () => {
@@ -39,7 +39,7 @@ describe('fileStore', () => {
   it('preserves owner JSON and refuses changed origin before tracing', async () => {
     const origin = { plugin: 'bench', version: 'v1', job: 'smoke', input: null };
     const meta = { engine: { origin }, bench: { brief: 'unchanged', status: 'asking' } };
-    const run = { ...begin(w, { id: 'r1', issue: 3, started: 'now' }), meta };
+    const run = { ...begin(w, { id: 'r1', subject: makeIssueSubject(3), started: 'now' }), meta };
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const store = yield* Store;
@@ -61,12 +61,12 @@ describe('fileStore', () => {
   });
 
   it('puts, lists and reads back runs and their trace, tracing what each put changed', async () => {
-    const run = begin(w, { id: 'r1', issue: 3, started: '2026-10-16T00:00:00Z' });
+    const run = begin(w, { id: 'r1', subject: makeIssueSubject(3), started: '2026-10-16T00:00:00Z' });
     const lines = await Effect.runPromise(
       Effect.gen(function* () {
         const store = yield* Store;
         yield* store.put(run);
-        yield* store.put({ ...run, id: 'r2', issue: 4 });
+        yield* store.put({ ...run, id: 'r2', subject: makeIssueSubject(4) });
         yield* store.trace('r1', {
           at: 'a',
           step: 'triage',
@@ -75,7 +75,7 @@ describe('fileStore', () => {
         yield* store.trace('r1', { at: 'b', step: 'triage', outcome: { kind: 'pass' }, run });
         expect(yield* store.get('r1')).toEqual(run);
         expect(yield* store.get('nope')).toBeUndefined();
-        expect((yield* store.list({ issue: 4 })).map(r => r.id)).toEqual(['r2']);
+        expect((yield* store.list({ subject: makeIssueSubject(4) })).map(r => r.id)).toEqual(['r2']);
         yield* store.put(run);
         yield* store.put({ ...run, status: 'waiting', reason: 'why' });
         yield* store.put({ ...run, status: 'waiting' });
@@ -92,7 +92,7 @@ describe('fileStore', () => {
 
   it('accepts an unchanged origin when JSON object keys have another order', async () => {
     const run = {
-      ...begin(w, { id: 'r1', issue: 3, started: 'now' }),
+      ...begin(w, { id: 'r1', subject: makeIssueSubject(3), started: 'now' }),
       meta: {
         engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: { a: 1, b: 2 } } },
       },
@@ -114,7 +114,7 @@ describe('fileStore', () => {
     [Object.create(null), {}],
   ])('keeps an origin stable across JSON encoding: %j', async (input, expected) => {
     const run = {
-      ...begin(w, { id: 'r1', issue: 3, started: 'now' }),
+      ...begin(w, { id: 'r1', subject: makeIssueSubject(3), started: 'now' }),
       meta: { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input } } },
     };
     const saved = await Effect.runPromise(
@@ -131,7 +131,7 @@ describe('fileStore', () => {
 
   it('traces a put before it saves the run, and lists only runs that were saved', async () => {
     const dir = temp();
-    const run = begin(w, { id: 'r1', issue: 3, started: '2026-10-16T00:00:00Z' });
+    const run = begin(w, { id: 'r1', subject: makeIssueSubject(3), started: '2026-10-16T00:00:00Z' });
     const store = <A, E>(effect: Effect.Effect<A, E, Store>) =>
       Effect.runPromise(effect.pipe(Effect.provide(fileStore(dir))));
     await store(Effect.flatMap(Store, s => s.put(run)));

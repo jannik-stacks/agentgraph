@@ -1,5 +1,5 @@
 import { formatSpend } from './trace.ts';
-import { makeStudioRunUrl, type Event, type Issue, type IssueStatus } from './event.ts';
+import { makeStudioRunUrl, type Event, type Issue, type IssueStatus, type Subject } from './event.ts';
 import { formatFailedTryFeedback, formatParagraphs } from './workflow.ts';
 import { isCommand, unmarkedNote } from './verbs.ts';
 import { formatReason, type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
@@ -165,7 +165,7 @@ export function proposeQuestion(
   const events = getEvents(t).filter(m => m.trusted && !m.bot);
   const pull = (t.pull ?? (t.issue.pull ? t.issue : undefined))?.url;
   const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
-  const say = (verb: string) => `\`${format ? format({ verb }) : `agi ${verb} ${run.issue}`}\``;
+  const say = (verb: string) => `\`${format ? format({ verb }) : `agi ${verb} ${run.subject.id}`}\``;
   const reply = format ? 'Reply' : 'Run';
   const hint =
     run.waiting && 'why' in run.waiting
@@ -301,7 +301,7 @@ const shorten = (entries: string[], max = 8000) => {
 };
 
 export function transcript(
-  issue: number,
+  subject: Subject | undefined,
   runs: { run: Run; lines: Trace[]; checks: CheckEntry[]; spend: Parameters<typeof formatSpend>[0] }[],
   budget = 60_000
 ): string {
@@ -327,7 +327,7 @@ export function transcript(
     };
   });
   const top = [
-    `# Traces of #${issue}`,
+    `# Traces of #${subject?.id}`,
     "Runs on this issue, oldest first. Each entry starts with its line in that run's trace.",
     ...(agents.size > 0 ? [`## Agents\n\n${[...agents.values()].join('\n\n')}`] : []),
   ];

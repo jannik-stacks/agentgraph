@@ -37,7 +37,7 @@ const VerdictList = ({ verdicts }: { verdicts: readonly (typeof Verdict.Type)[] 
                     {v.empty ? 'skipped' : v.pass ? 'passed' : 'failed'}
                   </span>
                   <span className="truncate text-zinc-500">
-                    #{v.issue}, {v.at.slice(5, 16).replace('T', ' ')}
+                    #{v.subject?.id}, {v.at.slice(5, 16).replace('T', ' ')}
                     {v.items > 0 && `, ${v.failed} of ${v.items} items failed`}
                   </span>
                 </span>

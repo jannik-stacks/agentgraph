@@ -13,7 +13,7 @@ import { findIssueDir, folderTracker, writeIssueFile } from '../src/plugins/fold
 import { DashboardSettings } from '../examples/plugins/dashboard/data.ts';
 import { readDashboard } from '../examples/plugins/dashboard/read.ts';
 import { makePageHost } from '../studio/plugins.ts';
-import { makeRun, serveModule } from './kit.ts';
+import { makeRun, serveModule, makeIssueSubject } from './kit.ts';
 import type { RunRecord } from '../src/types.ts';
 
 const folders: string[] = [];
@@ -202,7 +202,16 @@ it('counts what people did during fully recorded runs and how long runs waited f
     mkdirSync(join(data, id));
     writeFileSync(
       join(data, id, 'run.json'),
-      JSON.stringify(makeRun({ id, issue: 7, workflow: 'issue', step: 'build', status: 'waiting', started: atHour(1) }))
+      JSON.stringify(
+        makeRun({
+          id,
+          subject: makeIssueSubject(7),
+          workflow: 'issue',
+          step: 'build',
+          status: 'waiting',
+          started: atHour(1),
+        })
+      )
     );
     writeFileSync(join(data, id, 'trace.jsonl'), trace.map(row => `${JSON.stringify(row)}\n`).join(''));
   };

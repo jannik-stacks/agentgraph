@@ -10,6 +10,7 @@ import { readFileUnder } from '../src/read.ts';
 import { makeCliCall, reply, result, start } from './fixtures.ts';
 import { fresh, graph, readChecks, readTrace, services, w, world } from './world.ts';
 import type { SessionSpec } from '../src/types.ts';
+import { makeIssueSubject } from './kit.ts';
 
 const ask = (question: string) => ({ kind: 'ask', question });
 
@@ -157,7 +158,7 @@ describe('session input and output', () => {
     mkdirSync(join(where.root, 'input'));
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: 'the context',
       reply: '',
       dir,

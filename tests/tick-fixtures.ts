@@ -1,3 +1,4 @@
+import { makeIssueSubject } from './kit.ts';
 import { Effect } from 'effect';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
@@ -22,7 +23,11 @@ export const waiting = (where: ReturnType<typeof world>) => {
   pullRequest(where);
   return Effect.flatMap(Store, s =>
     s.put({
-      ...begin(merging.workflows.issue, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }),
+      ...begin(merging.workflows.issue, {
+        id: 'run-7',
+        subject: makeIssueSubject(7),
+        started: '2026-10-16T00:00:01.000Z',
+      }),
       step: 'merge',
       status: 'waiting',
       sessions: { implement: { id: 'a', home: '/homes/a' } },

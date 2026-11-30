@@ -11,7 +11,7 @@ import { makeDrivePool } from '../src/run/pool.ts';
 import { readEngineEnv, readEnvFile, start as main, findTemporaryPaths } from '../src/main.ts';
 import { Tracker } from '../src/tracker.ts';
 import { folderTracker } from '../src/plugins/folder.ts';
-import { removeRunLink, type Event } from '../src/event.ts';
+import { removeRunLink, type Event, readIssueNumber } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { settings, type Settings } from '../src/services.ts';
 import { Session } from '../src/session.ts';
@@ -20,7 +20,7 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, wrote, readTestSetup } from './fixtures.ts';
-import { findStatus, git, issuePath, writeIssueAt } from './kit.ts';
+import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
 import {
   graph,
@@ -62,7 +62,7 @@ describe('syncIssue', () => {
     say(where, moved);
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
     await run(syncIssue({ ...small, workflows: { board } }, { issue: 7 }));
-    const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
+    const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     expect(runs.map(r => r.workflow)).toEqual(started);
   });
 
@@ -78,7 +78,7 @@ describe('syncIssue', () => {
     await Effect.runPromise(appendInboxEvents(where.data, [moved]));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
     await run(scanInbox({ ...small, workflows: { board } }, where.data, undefined, new Map()));
-    const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
+    const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     expect([runs.map(r => r.workflow), readInbox(where.data).pending]).toEqual([['board'], []]);
   });
 
@@ -91,7 +91,7 @@ describe('syncIssue', () => {
       apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) =>
         Effect.andThen(
           p.kind === 'react'
-            ? Effect.flatMap(store.list({ issue: 7 }), rs =>
+            ? Effect.flatMap(store.list({ subject: makeIssueSubject(7) }), rs =>
                 Effect.forEach(rs, r =>
                   Effect.gen(function* () {
                     yield* store.lock(r.id);
@@ -132,7 +132,7 @@ describe('syncIssue', () => {
     expect(findStatus(where.tracker, 7)).toBe('');
     await run(syncIssue(hold, { issue: 7 }));
     await run(syncIssue(hold, { issue: 7 }));
-    const [saved] = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
+    const [saved] = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     expect([saved!.status, saved!.statusUnsynced, findStatus(where.tracker, 7)]).toEqual([
       'waiting',
       undefined,
@@ -148,7 +148,7 @@ describe('syncIssue', () => {
     const graph = { ...small, workflows: { issue } };
     await run(syncIssue(graph, { issue: 7 }));
     await run(syncIssue(graph, { issue: 7 }));
-    const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
+    const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     const labels = (await run(Effect.flatMap(Tracker, f => f.issue(7)))).labels;
     expect([runs.map(r => r.workflow), labels.filter(l => l === 'agent:ready')]).toEqual([['issue'], ['agent:ready']]);
   });
@@ -164,7 +164,7 @@ describe('syncIssue', () => {
     await run(
       Effect.flatMap(Store, s =>
         s.put({
-          ...begin(triage, { id: 'triage-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }),
+          ...begin(triage, { id: 'triage-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
           status: 'waiting',
           reason: 'Which one?',
         })
@@ -172,7 +172,9 @@ describe('syncIssue', () => {
     );
     const touched = await run(syncIssue(both, { issue: 7 }));
     expect(touched.map(r => r.id)).toEqual(['triage-7']);
-    expect((await run(Effect.flatMap(Store, s => s.list({ issue: 7 })))).map(r => r.workflow)).toEqual(['triage']);
+    expect(
+      (await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })))).map(r => r.workflow)
+    ).toEqual(['triage']);
     expect(specs.map(s => s.prompt).join('\n')).toContain('the second one');
   });
 
@@ -185,10 +187,14 @@ describe('syncIssue', () => {
     say(where, comment(7, 'ana', true, '/agent and keep it short', '2026-10-16T00:00:06.000Z'));
     say(where, { issue: 7, kind: 'label', actor: 'ana', trusted: true, at: '2026-10-16T00:00:07.000Z', label: 'fix' });
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Short how?' })]]);
-    const asked = { ...begin(triage, { id: 'triage-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }) };
+    const asked = {
+      ...begin(triage, { id: 'triage-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+    };
     await run(Effect.flatMap(Store, s => s.put({ ...asked, status: 'waiting', reason: 'Which one?' })));
     await run(syncIssue(all, { issue: 7 }));
-    expect((await run(Effect.flatMap(Store, s => s.list({ issue: 7 })))).map(r => r.workflow)).toEqual(['triage']);
+    expect(
+      (await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })))).map(r => r.workflow)
+    ).toEqual(['triage']);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('the second one\n\nand keep it short');
   });
@@ -262,7 +268,9 @@ describe('syncIssue', () => {
     say(where, comment(7, 'morgan', true, '@alice can you look?', '2026-10-16T00:00:03.000Z'));
     say(where, comment(7, 'mallory', false, 'where is the PR?', '2026-10-16T00:00:04.000Z'));
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'No PR yet.' })]]);
-    const done = { ...begin(issue, { id: 'issue-7-done', issue: 7, started: '2026-10-16T00:00:01.000Z' }) };
+    const done = {
+      ...begin(issue, { id: 'issue-7-done', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+    };
     await run(Effect.flatMap(Store, s => s.put({ ...done, status: 'done' })));
     const twice = {
       ...small,
@@ -283,7 +291,9 @@ describe('syncIssue', () => {
   it('ends a run a comment started without writing when the agent proposes nothing', async () => {
     const where = world();
     const { specs, run } = services(where, [[start('a'), reply()]]);
-    const done = { ...begin(issue, { id: 'issue-7-done', issue: 7, started: '2026-10-16T00:00:01.000Z' }) };
+    const done = {
+      ...begin(issue, { id: 'issue-7-done', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+    };
     await run(Effect.flatMap(Store, s => s.put({ ...done, status: 'done' })));
     const twice = {
       ...small,
@@ -549,7 +559,7 @@ describe('the loop', () => {
         const runs = await Effect.runPromise(
           Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data)))
         );
-        expect(runs.map(r => [r.issue, r.workflow])).toEqual([[7, 'triage']]);
+        expect(runs.map(r => [readIssueNumber(r.subject), r.workflow])).toEqual([[7, 'triage']]);
       });
       expect(await Effect.runPromise(appendInboxEvents(where.data, [event]))).toEqual({
         added: 0,
@@ -714,7 +724,7 @@ describe('scanIssuesAndRunningRuns', () => {
       await Effect.runPromise(
         Effect.flatMap(Store, store =>
           store.put({
-            ...begin(small.workflows.issue!, { id: 'run-7', issue: 7, started }),
+            ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started }),
             status: 'waiting',
           })
         ).pipe(Effect.provide(fileStore(where.data)))
@@ -735,7 +745,7 @@ describe('scanIssuesAndRunningRuns', () => {
     const parked = (issue: number, status: Run['status']): Run => {
       const { statusUnsynced: _statusUnsynced, ...shown } = begin(small.workflows.issue!, {
         id: `run-${issue}`,
-        issue,
+        subject: makeIssueSubject(issue),
         started: at,
       });
       return { ...shown, status };
@@ -758,9 +768,9 @@ describe('scanIssuesAndRunningRuns', () => {
       writeFileSync(join(where.data, r.id, 'run.json'), JSON.stringify(r));
     }
     const touched = await run(scanIssuesAndRunningRuns(small));
-    expect(touched.map(r => r.issue).sort()).toEqual([7, 8]);
-    expect(touched.find(r => r.issue === 9)).toBeUndefined();
-    expect(await run(Effect.flatMap(Store, s => s.list({ issue: 10 })))).toEqual([]);
+    expect(touched.map(r => readIssueNumber(r.subject)).sort()).toEqual([7, 8]);
+    expect(touched.find(r => readIssueNumber(r.subject) === 9)).toBeUndefined();
+    expect(await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(10) })))).toEqual([]);
     expect(specs).toHaveLength(2);
     expect(specs.map(s => s.prompt).join('\n')).toContain('hi');
     const nine = await run(Effect.flatMap(Store, s => s.read('run-9').pipe(Stream.runCollect)));
@@ -774,7 +784,7 @@ describe('scanIssuesAndRunningRuns', () => {
       '---\ntitle: Issue 9\nstate: open\nauthor: morgan\nlabels: []\n---\n\nBody 9.\n'
     );
     const done = (issue: number, started: string): Run => ({
-      ...begin(small.workflows.issue!, { id: `run-${issue}`, issue, started }),
+      ...begin(small.workflows.issue!, { id: `run-${issue}`, subject: makeIssueSubject(issue), started }),
       status: 'done',
     });
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'gh-pages it is.' })]]);
@@ -813,7 +823,7 @@ describe('scanIssuesAndRunningRuns', () => {
     });
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), hostSandbox(where.origin), slow);
     const touched = await Effect.runPromise(scanIssuesAndRunningRuns(small).pipe(Effect.provide(layer)));
-    expect(touched.map(r => [r.issue, r.status]).sort()).toEqual([
+    expect(touched.map(r => [readIssueNumber(r.subject), r.status]).sort()).toEqual([
       [7, 'waiting'],
       [8, 'waiting'],
     ]);
@@ -835,7 +845,7 @@ describe('scanIssuesAndRunningRuns', () => {
     });
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), hostSandbox(where.origin), dying);
     const touched = await Effect.runPromise(scanIssuesAndRunningRuns(small).pipe(Effect.provide(layer)));
-    expect(touched.map(r => [r.issue, r.status, r.reason ?? r.waiting?.on]).toSorted()).toEqual([
+    expect(touched.map(r => [readIssueNumber(r.subject), r.status, r.reason ?? r.waiting?.on]).toSorted()).toEqual([
       [7, 'waiting', 'Which file?'],
       [8, 'waiting', 'engine'],
     ]);

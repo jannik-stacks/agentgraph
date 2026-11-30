@@ -9,7 +9,7 @@ import { readEngineErrors } from '../src/engine.ts';
 import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { type Run } from '../src/types.ts';
-import { makeRun } from './kit.ts';
+import { makeRun, makeIssueSubject } from './kit.ts';
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -19,7 +19,17 @@ const { privateKey } = generateKeyPairSync('rsa', {
 const app = { repo: 'o/r', id: '42', key: Redacted.make(privateKey) };
 
 const run = (id: string, issue: number, status: Run['status'], reason?: string) =>
-  JSON.stringify(makeRun({ id, workflow: 'fix', issue, step: 's', status, ...(reason && { reason }), started: 'x' }));
+  JSON.stringify(
+    makeRun({
+      id,
+      workflow: 'fix',
+      subject: makeIssueSubject(issue),
+      step: 's',
+      status,
+      ...(reason && { reason }),
+      started: 'x',
+    })
+  );
 
 const answers: Record<string, unknown> = {
   'GET /repos/o/r/installation': { id: 9 },
@@ -86,10 +96,10 @@ it('stays quiet about a single repo', async () => {
 it('says how to continue on the local tracker, and leaves out a run that waits on its child', () => {
   const base = { workflow: 'issue', step: 'merge', tries: 0, rounds: {}, started: 'x' } as const;
   const runs = [
-    { ...base, id: 'a', issue: 3, status: 'waiting', reason: 'which one?' },
-    { ...base, id: 'b', issue: 4, status: 'waiting' },
-    { ...base, id: 'p', issue: 5, status: 'waiting', waiting: { on: 'run', id: 'c' } },
-    { ...base, id: 'c', issue: 5, status: 'running', parent: 'p' },
+    { ...base, id: 'a', subject: makeIssueSubject(3), status: 'waiting', reason: 'which one?' },
+    { ...base, id: 'b', subject: makeIssueSubject(4), status: 'waiting' },
+    { ...base, id: 'p', subject: makeIssueSubject(5), status: 'waiting', waiting: { on: 'run', id: 'c' } },
+    { ...base, id: 'c', subject: makeIssueSubject(5), status: 'running', parent: 'p' },
   ] as Run[];
   const lines = findRunsWaitingOnPeople(runs).flatMap(r => formatNextSteps(r));
   expect(lines.join('\n')).toContain(`agi say 3 "<answer>"`);
@@ -101,7 +111,13 @@ it('says how to continue on the local tracker, and leaves out a run that waits o
 it('lists a run at its limits with what to do', () => {
   const why = 'Spent $10.04 of the $10 usd-per-run limit, from settings.yaml. Add agent:usd-per-run:15 to continue.';
   const base = { workflow: 'issue', step: 'implement', tries: 0, rounds: {}, started: 'x' } as const;
-  const limited = { ...base, id: 'a', issue: 3, status: 'waiting', waiting: { on: 'limits', why } } as Run;
+  const limited = {
+    ...base,
+    id: 'a',
+    subject: makeIssueSubject(3),
+    status: 'waiting',
+    waiting: { on: 'limits', why },
+  } as Run;
   expect(findRunsWaitingOnPeople([limited]).flatMap(r => formatNextSteps(r))[0]).toBe(`a issue #3 is waiting: ${why}`);
 });
 
@@ -118,7 +134,7 @@ it('names the last question an engine error asked and the trace file', async () 
     { at: 'x', step: 'implement', setup: { ms: 1, exit: 0 } },
     askedEngineError('SandboxError: root'),
   ];
-  const runs = [{ ...makeRun({ id: 'r', status: 'waiting', retried: true }), issue: 1 }];
+  const runs = [{ ...makeRun({ id: 'r', status: 'waiting', retried: true }), subject: makeIssueSubject(1) }];
   expect(await Effect.runPromise(readEngineErrors({ read: () => Stream.fromIterable(trace) }, '/d', runs))).toEqual([
     'cause    SandboxError: root',
     'trace    /d/r/trace.jsonl',

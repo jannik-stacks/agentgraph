@@ -102,11 +102,11 @@ export const makeStudioDevApiPlugin = (
             Effect.gen(function* () {
               if (!served?.dir && !watched) return [];
               const runs = yield* Effect.filter(yield* store.listRecords(), run => keep(run.id));
-              const opener = new Map<number, string>();
+              const opener = new Map<string, string>();
               for (const run of runs.toSorted((a, b) => a.started.localeCompare(b.started)))
-                if (run.issue !== undefined && run.body !== undefined) opener.set(run.issue, run.id);
+                if (run.subject && run.body !== undefined) opener.set(run.subject.id, run.id);
               const listed = yield* Effect.forEach(runs, run =>
-                entry(run, run.issue !== undefined && opener.get(run.issue) === run.id).pipe(
+                entry(run, run.subject !== undefined && opener.get(run.subject.id) === run.id).pipe(
                   Effect.map(Struct.omit(['trace'])),
                   Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped run ${e.message}`), undefined))
                 )

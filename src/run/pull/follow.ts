@@ -12,7 +12,7 @@ import {
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
 import { Tracker, findBranchPull } from '../../tracker.ts';
-import type { Issue, Applied } from '../../event.ts';
+import { type Issue, type Applied, readIssueNumber } from '../../event.ts';
 import type { Proposal } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
@@ -47,7 +47,8 @@ export const moveSavedWork = (made: Checkout, own: string, run: Run) =>
     const tree = yield* writeCheckoutTree(made);
     if (from === onto || tree === (yield* readGit(made.git, ['rev-parse', `${onto}^{tree}`]))) return run;
     const head = yield* writeSavedWork(made.git, tree, from);
-    const applied = yield* (yield* Tracker).apply(run.issue, { kind: 'rebase', branch: own, from, onto, head }, made);
+    const n = readIssueNumber(run.subject);
+    const applied = yield* (yield* Tracker).apply(n, { kind: 'rebase', branch: own, from, onto, head }, made);
     yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
     if (applied.ok) return run;
     return {
@@ -90,7 +91,7 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     const stuck = `#${base.pull} moved and`;
     const unprompted = base.from !== undefined && run.status === 'waiting' && !run.reason?.includes(stuck);
     if (!landed && !unprompted && base.sha === to.sha && (base.tip ?? '') === tipSha) return;
-    const branch = formatRunBranch(w, run, [yield* tracker.issue(run.issue)])!;
+    const branch = formatRunBranch(w, run, [yield* tracker.issue(readIssueNumber(run.subject))])!;
     const work = yield* sandbox.checkout(to.branch, branch);
     const last = base.from ?? base.sha;
     const fork = (a: string, b: string) => readGit(work.git, ['merge-base', a, b]);
@@ -113,9 +114,9 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
       title: p.title,
       body: p.body.replace(/^Stacks on #\d+\.?\s*/gim, to.pull === undefined ? '' : `Stacks on #${to.pull}\n\n`),
     }));
-    const done = yield* Effect.forEach([...rebase, ...retarget], p => tracker.apply(run.issue, p, work)).pipe(
-      useRunLink(run)
-    );
+    const done = yield* Effect.forEach([...rebase, ...retarget], p =>
+      tracker.apply(readIssueNumber(run.subject), p, work)
+    ).pipe(useRunLink(run));
     yield* writeAppliedTrace(run.id, run.step, done);
     if (landed && done.some(a => !a.ok)) return;
     const failed = done.find(a => !a.ok && a.proposal.kind === 'rebase');
@@ -232,7 +233,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       const applied: Applied =
         files.length > 0
           ? { proposal, ok: false, reason: `conflicts in ${files.join(', ')}` }
-          : yield* tracker.apply(run.issue, proposal, work);
+          : yield* tracker.apply(readIssueNumber(run.subject), proposal, work);
       yield* store.trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
       if (!applied.ok && tried === 0 && handled) {
         const why = [
@@ -245,7 +246,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
         ].join('\n\n');
         const seed = { onto: { sha: onto, ...(merge && { merge: true as const }) }, feedback: why };
         if (!resolver) return { run: { ...reopened, onto: seed.onto }, outcome: { kind: 'back', why } as const };
-        const proposed = { kind: 'run', workflow: resolver.name, issue: run.issue } as const;
+        const proposed = { kind: 'run', workflow: resolver.name, issue: readIssueNumber(run.subject) } as const;
         if (yield* startProposedRun(graph, run, proposed, { ...seed, ...(run.checkout && { checkout: run.checkout }) }))
           return { run: current };
       }
@@ -275,7 +276,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
     const left = {
       run: run.id,
       ...work,
-      issue: run.issue,
+      subject: run.subject,
       context: context(t),
       reply: '',
       proposals: [],

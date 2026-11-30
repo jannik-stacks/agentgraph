@@ -8,7 +8,7 @@ import { scanInbox } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
 import { reply, start } from './fixtures.ts';
-import { makeTestHookContext, serveModule, tmp } from './kit.ts';
+import { makeTestHookContext, serveModule, tmp, makeIssueSubject } from './kit.ts';
 import { small } from './tick-fixtures.ts';
 import { services, world } from './world.ts';
 
@@ -51,7 +51,7 @@ it('starts a run when the schedule plugin delivers a slot from its own clock', a
   await vi.waitFor(() => expect(readInbox(where.data).pending).toHaveLength(1));
   const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
   await run(scanInbox(graph, where.data, undefined, new Map()));
-  const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
+  const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
   await watching.stop();
   expect([readInbox(where.data).pending, runs.map(r => r.workflow), registry.triggers.schedule?.plugin]).toEqual([
     [],

@@ -2,7 +2,7 @@ import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
 import { Tracker, formatIssueLinks } from '../tracker.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
-import type { Applied, VerbCall } from '../event.ts';
+import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
@@ -11,8 +11,11 @@ import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
 import { isCommand, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 
-export const makeRunId = (w: Pick<Workflow, 'name'>, issue: number, at: string) =>
-  `${w.name}-${issue}-${at.replace(/\D/g, '')}`;
+export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
+  id: `${w.name}-${subject.id}-${at.replace(/\D/g, '')}`,
+  subject,
+  started: at,
+});
 
 export type IssueProposal = Extract<AgentProposal, { kind: 'issue' }>;
 
@@ -52,26 +55,22 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
   Effect.gen(function* () {
     if (children.length === 0) return [];
     const tracker = yield* Tracker;
-    const issue = yield* tracker.issue(run.issue);
-    const depth = yield* findIssueDepth(run.issue);
+    const n = readIssueNumber(run.subject);
+    const issue = yield* tracker.issue(n);
+    const depth = yield* findIssueDepth(n);
     const open = new Map((yield* tracker.issues({ state: 'open' })).map(t => [t.title.trim().toLowerCase(), t.number]));
-    const keys = children.map((p, i) => getOperationKey(run, run.issue, p, `file:${i}`));
+    const keys = children.map((p, i) => getOperationKey(run, n, p, `file:${i}`));
     const cached = yield* Effect.forEach(children, (p, i) =>
-      findAppliedBefore(
-        run,
-        run.issue,
-        keys[i]!,
-        isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined
-      )
+      findAppliedBefore(run, n, keys[i]!, isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined)
     );
     const refusal = (p: IssueProposal, i: number) => {
-      if (issue.withheld) return `#${run.issue} is withheld text from an outsider`;
+      if (issue.withheld) return `#${n} is withheld text from an outsider`;
       if (isPart(p) && open.has(p.title.trim().toLowerCase()) && !cached[i])
         return `${p.title}: an open issue has this title`;
       if (!/^## Done when[ \t]*\r?$/im.test(p.body))
         return `${p.title}: say when it is done under a "## Done when" heading`;
       if (!isPart(p)) return;
-      if (depth >= deepest) return `#${run.issue} sits ${depth} issues deep; split it by hand`;
+      if (depth >= deepest) return `#${n} sits ${depth} issues deep; split it by hand`;
       const named = [...(p.stacks_on === undefined ? [] : [p.stacks_on]), ...(p.depends_on ?? [])];
       if (named.some(k => k < 1 || k > i))
         return `${p.title}: stacks_on and depends_on name an earlier issue here by position`;
@@ -98,7 +97,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
             ...(p.stacks_on !== undefined && { stacksOn: numbers[p.stacks_on - 1]! }),
             dependsOn: (p.depends_on ?? []).map(k => numbers[k - 1]!),
           })
-        : `Found while working on #${run.issue}`;
+        : `Found while working on #${n}`;
       const same = isPart(p) ? undefined : open.get(p.title.trim().toLowerCase());
       if (same !== undefined) {
         const comment: Proposal = { kind: 'comment', body: [p.body, links].join('\n\n') };
@@ -110,9 +109,9 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
         kind: 'issue',
         title: p.title,
         body: formatParagraphs([p.body, links]),
-        ...(isPart(p) ? { parent: run.issue, labels: [`size/${p.size}`] } : { labels: [p.relation] }),
+        ...(isPart(p) ? { parent: n, labels: [`size/${p.size}`] } : { labels: [p.relation] }),
       };
-      const a = yield* writeOnce(run, run.issue, key, tracker.apply(run.issue, filed), filed);
+      const a = yield* writeOnce(run, n, key, tracker.apply(n, filed), filed);
       applied.push(a);
       if (!a.ok) break;
       numbers.push(Number(a.id));
@@ -121,19 +120,12 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
     if (parts.length === 0) return applied;
     const summary: Proposal = { kind: 'comment', body: `Split into:\n\n${parts.map(n => `- [ ] #${n}`).join('\n')}` };
     applied.push(
-      yield* writeOnce(
-        run,
-        run.issue,
-        getOperationKey(run, run.issue, summary, 'file-summary'),
-        tracker.apply(run.issue, summary),
-        summary
-      )
+      yield* writeOnce(run, n, getOperationKey(run, n, summary, 'file-summary'), tracker.apply(n, summary), summary)
     );
-    for (const [i, n] of numbers.entries()) {
+    for (const [i, k] of numbers.entries()) {
       const p = children[i]!;
       if (!isPart(p) || p.size !== 'XL' || depth + 1 >= deepest) continue;
-      const at = new Date().toISOString();
-      yield* startRun(begin(w, { id: makeRunId(w, n, at), issue: n, started: at }));
+      yield* startRun(begin(w, makeRunStart(w, makeSubject(tracker, k), new Date().toISOString())));
     }
     return applied;
   }).pipe(useRunLink(run));
@@ -151,7 +143,7 @@ export const readFiledIssues = () =>
   );
 
 export const formatSettled = (run: Run) =>
-  `${run.workflow} on #${run.issue} ${
+  `${run.workflow} on #${run.subject.id} ${
     run.status === 'done'
       ? 'is done'
       : run.status === 'stopped'
@@ -172,8 +164,8 @@ export const findUndispatchable = (
     if (!p) return [];
     const w = graph.workflows[p.workflow];
     const issue = (yield* Effect.flatMap(Tracker, f => f.issues({ state: 'open' }))).find(t => t.number === p.issue);
-    const held = (yield* Effect.flatMap(Store, s => s.list({ issue: p.issue }))).some(
-      r => !isRunDone(r) && r.id !== run.id
+    const held = (yield* Effect.flatMap(Store, s => s.list())).some(
+      r => isRunOn(r, p.issue) && !isRunDone(r) && r.id !== run.id
     );
     const reason =
       proposed.length > 1
@@ -200,12 +192,12 @@ export const startProposedRun = (
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
+    const subject = makeSubject(yield* Tracker, p.issue);
     for (let tries = 0; tries < 3; tries++) {
-      const at = new Date().toISOString();
       const child: Run = {
         ...begin(
           w,
-          { id: makeRunId(w, p.issue, at), issue: p.issue, started: at },
+          makeRunStart(w, subject, new Date().toISOString()),
           w.steps.find(s => s.name === p.step)
         ),
         parent: run.id,
@@ -220,10 +212,11 @@ export const startProposedRun = (
 
 const findRecipient = (graph: Graph, issue: number, call: VerbCall) =>
   Effect.flatMap(Store, s =>
-    s.list({ issue }).pipe(
+    s.list().pipe(
       Effect.map(rs =>
         rs.filter(
           r =>
+            isRunOn(r, issue) &&
             !isRunDone(r) &&
             r.id !== call.source.actor &&
             (call.source.origin === 'run' || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
@@ -237,7 +230,7 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
   Effect.gen(function* () {
     const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(r => r.id !== call.source.actor);
     const named = call.run === undefined ? undefined : runs.find(r => r.id === call.run);
-    const issue = call.issue ?? named?.issue;
+    const issue = call.issue ?? (named && readIssueNumber(named.subject));
     if (issue === undefined) return { why: `no run ${call.run}` };
     if (!call.source.trusted) return { why: `${call.source.actor} may not ${call.verb}` };
     const event = makeCallEvent(call, issue);

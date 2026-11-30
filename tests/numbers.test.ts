@@ -30,12 +30,12 @@ const fails = (schema: Schema.Top, value: unknown) =>
 describe('numeric domains', () => {
   it('reads run counters as whole numbers from zero', () => {
     expect(fails(RunRecord, record)).toBe(false);
-    expect(fails(RunRecord, { ...record, issue: 3 })).toBe(false);
+    expect(fails(RunRecord, { ...record, subject: { plugin: 'folder', id: '3' } })).toBe(false);
     expect(fails(RunRecord, { ...record, tries: -1 })).toBe(true);
     expect(fails(RunRecord, { ...record, tries: 1.5 })).toBe(true);
     expect(fails(RunRecord, { ...record, rounds: { implement: -1 } })).toBe(true);
     expect(fails(RunRecord, { ...record, rounds: { implement: Number.NaN } })).toBe(true);
-    expect(fails(RunRecord, { ...record, issue: 0 })).toBe(true);
+    expect(fails(RunRecord, { ...record, subject: { plugin: 'folder', id: 3 } })).toBe(true);
   });
 
   it('reads issue numbers as positive whole numbers', () => {

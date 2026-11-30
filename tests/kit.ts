@@ -1,3 +1,4 @@
+import { makeSubject } from '../src/event.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,6 +39,8 @@ export const makeTestHookContext = <S = undefined>(
   },
   readInstances: async () => [],
 });
+
+export const makeIssueSubject = (n: number) => makeSubject({ plugin: 'folder' }, n);
 
 export const makeRun = (run: Partial<RunRecord> & Pick<RunRecord, 'id'>): RunRecord => ({
   workflow: 'issue',

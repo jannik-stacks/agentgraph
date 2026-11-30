@@ -1,7 +1,7 @@
 import { atom, type ExtractAtomValue, useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useEffect, useMemo, useState } from 'react';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps } from '../../../src/status.ts';
-import { formatReason, isOnIssue } from '../../../src/types.ts';
+import { formatReason, isOnSubject } from '../../../src/types.ts';
 import {
   getRunsAtom,
   instances,
@@ -52,20 +52,20 @@ const Locate = ({ gh }: { gh: string }) => {
 };
 
 const splitRunsByIssue = (runs: ServedRun[]) => {
-  const byIssue = new Map<number, { workflows: Set<string>; title?: string | undefined; body?: string | undefined }>();
+  const byIssue = new Map<string, { workflows: Set<string>; title?: string | undefined; body?: string | undefined }>();
   for (const { run } of runs.toSorted((a, b) => a.run.started.localeCompare(b.run.started))) {
-    if (run.issue === undefined) continue;
-    const entry = byIssue.get(run.issue) ?? { workflows: new Set() };
-    byIssue.set(run.issue, {
+    if (!run.subject) continue;
+    const entry = byIssue.get(run.subject.id) ?? { workflows: new Set() };
+    byIssue.set(run.subject.id, {
       workflows: entry.workflows.add(run.workflow),
       title: run.title ?? entry.title,
       body: run.body ?? entry.body,
     });
   }
   return [...byIssue]
-    .sort(([a], [b]) => b - a)
+    .sort(([a], [b]) => b.localeCompare(a, undefined, { numeric: true }))
     .map(([issue, { workflows, title, body }]) => ({
-      value: String(issue),
+      value: issue,
       label: `#${issue} ${title ?? [...workflows].join(', ')}`,
       ...(body !== undefined && { detail: body }),
     }));
@@ -155,7 +155,7 @@ const Runs = ({
     () =>
       new Map(
         groups.flatMap(g =>
-          findRunsWaitingOnPeople((g.value ?? []).map(r => r.run).filter(isOnIssue)).map(run => [
+          findRunsWaitingOnPeople((g.value ?? []).map(r => r.run).filter(isOnSubject)).map(run => [
             makeRunKey(g.name, run.id),
             run,
           ])
@@ -166,7 +166,7 @@ const Runs = ({
   const missing = groups.filter(g => g.value === undefined);
   if (!runs.length && !missing.length) return <Muted>No runs in this data dir.</Muted>;
   const listed = runs
-    .filter(r => issue === null || String(r.run.issue) === issue)
+    .filter(r => issue === null || r.run.subject?.id === issue)
     .filter(r => label === null || Object.entries(r.labels).some(([k, v]) => `${k}=${v}` === label))
     .filter(r => onlyWaiting === null || waiting.has(makeRunKey(r.instance, r.run.id)))
     .toSorted(

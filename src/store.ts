@@ -28,7 +28,7 @@ import {
   StoreError,
   Trace,
   type InstanceHost,
-  isOnIssue,
+  isOnSubject,
 } from './types.ts';
 
 const changes = (before: RunRecord | undefined, next: RunRecord): Trace | undefined => {
@@ -210,7 +210,8 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
       Effect.map(runs =>
         runs.filter(
           (run): run is RunRecord =>
-            run !== undefined && Object.entries(filter).every(([key, value]) => run[key as keyof Run] === value)
+            run !== undefined &&
+            Object.entries(filter).every(([key, value]) => isDeepStrictEqual(run[key as keyof Run], value))
         )
       )
     );
@@ -248,9 +249,9 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
       }),
     getRecord: readRun,
     getRunDir: id => join(dir, id),
-    get: id => readRun(id).pipe(Effect.map(run => (run && isOnIssue(run) ? run : undefined))),
+    get: id => readRun(id).pipe(Effect.map(run => (run && isOnSubject(run) ? run : undefined))),
     listRecords,
-    list: filter => listRecords(filter).pipe(Effect.map(runs => runs.filter(isOnIssue))),
+    list: filter => listRecords(filter).pipe(Effect.map(runs => runs.filter(isOnSubject))),
     put: next =>
       Effect.gen(function* () {
         const before = yield* readRun(next.id);
@@ -297,7 +298,7 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
 
 const Query = Schema.Struct({ gh: Schema.Trim.check(Schema.isNonEmpty()) });
 
-export type Located = { run: string; step: string; at: string } | { issue: number };
+export type Located = { run: string; step: string; at: string } | { issue: string };
 
 /** @public */
 export const locate = (input: unknown, store: Pick<Store['Service'], 'list' | 'read'>) =>
@@ -315,7 +316,7 @@ export const locate = (input: unknown, store: Pick<Store['Service'], 'list' | 'r
         if (!found || at > found.at) found = { run, step: line.step, at };
       }
     if (found && id) return { run: found.run.id, step: found.step, at: found.at };
-    const issue = found?.run.issue ?? Number(/\/(?:issues|pull)\/(\d+)(?:[/?#]|$)/.exec(gh)?.[1]);
+    const issue = found?.run.subject.id ?? /\/(?:issues|pull)\/(\d+)(?:[/?#]|$)/.exec(gh)?.[1];
     return issue ? { issue } : undefined;
   });
 

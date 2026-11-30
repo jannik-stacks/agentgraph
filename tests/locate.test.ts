@@ -1,12 +1,19 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { fileStore, locate, Store } from '../src/store.ts';
-import { makeRun, tmp } from './kit.ts';
+import { makeRun, tmp, makeIssueSubject } from './kit.ts';
 import { type Trace } from '../src/types.ts';
 
 const pr = 'https://github.com/o/r/pull/23';
 const run = (id: string, issue: number) =>
-  makeRun({ id, issue, workflow: 'issue', step: 'review', status: 'done', started: '2026-10-16T00:00:00.000Z' });
+  makeRun({
+    id,
+    subject: makeIssueSubject(issue),
+    workflow: 'issue',
+    step: 'review',
+    status: 'done',
+    started: '2026-10-16T00:00:00.000Z',
+  });
 const trace: Trace[] = [
   {
     at: '2026-10-19T15:40:00.000Z',
@@ -65,9 +72,9 @@ describe('locate', () => {
   });
 
   it('names the issue for a pull request or issue link, or a comment no run wrote', async () => {
-    expect(await find(pr)).toMatchObject({ success: { issue: 2 } });
-    expect(await find('https://github.com/o/r/issues/5')).toMatchObject({ success: { issue: 5 } });
-    expect(await find('https://github.com/o/r/issues/5#issuecomment-1')).toMatchObject({ success: { issue: 5 } });
+    expect(await find(pr)).toMatchObject({ success: { issue: '2' } });
+    expect(await find('https://github.com/o/r/issues/5')).toMatchObject({ success: { issue: '5' } });
+    expect(await find('https://github.com/o/r/issues/5#issuecomment-1')).toMatchObject({ success: { issue: '5' } });
   });
 
   it('finds nothing for an id no comment has, and refuses an empty query', async () => {

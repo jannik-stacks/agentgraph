@@ -1,3 +1,4 @@
+import { isRunOn } from './event.ts';
 import { randomUUID } from 'node:crypto';
 import type { Instance } from './settings.ts';
 import type { Syntax } from './plugin.ts';
@@ -47,19 +48,20 @@ export const makeInstanceHost = (
   const refuse = Effect.fail(ActionError.make({ message: 'this host serves no instance' }));
   const own = <A>(act: ((i: Instance) => Promise<A>) | false | undefined) =>
     local && act ? attempt(() => act(local.instance)) : refuse;
+  const listOn = (issue?: number) => Effect.map(store.list(), runs => runs.filter(r => isRunOn(r, issue)));
   const actions = Actions.of({
     runs: () => refuse,
     run: () => refuse,
     results: () => refuse,
     watch: ({ issue }) =>
-      Stream.fromEffectSchedule(store.list(issue === undefined ? {} : { issue }), Schedule.spaced('1 second')).pipe(
+      Stream.fromEffectSchedule(listOn(issue), Schedule.spaced('1 second')).pipe(
         Stream.changes,
         Stream.buffer({ capacity: 1, strategy: 'sliding' }),
         Stream.mapError(fail)
       ),
     show: ({ issue }) =>
       Effect.gen(function* () {
-        const runs = yield* store.list(issue === undefined ? {} : { issue });
+        const runs = yield* listOn(issue);
         const pull = issue && tracker?.readPull ? yield* attempt(() => tracker.readPull!(data, issue)) : undefined;
         const issues =
           issue === undefined

@@ -4,14 +4,15 @@ import { Store, fileStore } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import { begin, type Workflow } from '../src/workflow.ts';
 import { startProposedRun, startRun } from '../src/run/start.ts';
-import { tmp } from './kit.ts';
+import { tmp, makeIssueSubject } from './kit.ts';
 import { StoreError } from '../src/types.ts';
+import { Tracker } from '../src/tracker.ts';
 
 const w = {
   name: 'issue',
   steps: [{ name: 'code', does: { agent: 'coder' }, checks: [], tries: 1 }],
 } as unknown as Workflow;
-const run = begin(w, { id: 'issue-1-1', issue: 1, started: '2026-11-04T00:00:00.000Z' });
+const run = begin(w, { id: 'issue-1-1', subject: makeIssueSubject(1), started: '2026-11-04T00:00:00.000Z' });
 
 it('saves a new run once and finishes only the one it saves', async () => {
   const readied: string[] = [];
@@ -74,7 +75,10 @@ it.each([
 ])('starts a proposed run whose id another parent took under %s', async (_, times, by) => {
   const dir = tmp('start-run');
   const started = await Effect.runPromise(
-    startProposedRun(graph, { id: 'parent' }, proposal).pipe(Effect.provide(taken(dir, times)))
+    startProposedRun(graph, { id: 'parent' }, proposal).pipe(
+      Effect.provide(taken(dir, times)),
+      Effect.provideService(Tracker, { plugin: 'folder' } as Tracker['Service'])
+    )
   );
   const saved = await Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(dir))));
   expect({ by: started?.parent, saved: saved.map(r => r.parent) }).toEqual({ by, saved: by ? [by] : [] });

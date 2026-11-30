@@ -11,7 +11,7 @@ import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { makeTestGraph, reply, result, start, stop, wrote } from './fixtures.ts';
-import { git, issuePath } from './kit.ts';
+import { git, issuePath, makeIssueSubject } from './kit.ts';
 import { graph, w, world, push, pull, judged, services, readChecks, say, comment } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
 
@@ -298,7 +298,7 @@ describe('runStepChecks', () => {
     const { run } = services(where, []);
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir,
@@ -322,7 +322,7 @@ describe('runStepChecks', () => {
     const { run } = services(where, []);
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir,
@@ -357,7 +357,7 @@ describe('runStepChecks', () => {
     const { run } = services(where, []);
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir,
@@ -383,7 +383,7 @@ describe('runStepChecks', () => {
     const { specs, run } = services(where, []);
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir,
@@ -420,7 +420,7 @@ describe('runStepChecks', () => {
     const { run } = services(where, []);
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir,
@@ -453,7 +453,7 @@ describe('runStepChecks', () => {
     const { run } = services(where, []);
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir,
@@ -521,7 +521,7 @@ describe('runStepChecks', () => {
     const layer = Layer.mergeAll(fileStore(where.data), hostSandbox(where.origin), judges);
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir,
@@ -559,7 +559,7 @@ describe('runStepChecks', () => {
     });
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '## #7 Add a greeting',
       reply: '',
       dir,
@@ -595,7 +595,7 @@ describe('runStepChecks', () => {
     });
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir,
@@ -635,7 +635,7 @@ describe('runStepChecks', () => {
     });
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir,
@@ -684,7 +684,7 @@ describe('runStepChecks', () => {
     });
     const left = {
       run: 'run-7',
-      issue: 7,
+      subject: makeIssueSubject(7),
       context: '',
       reply: '',
       dir,
@@ -754,7 +754,7 @@ describe('runStepChecks', () => {
       const layer = Layer.mergeAll(fileStore(where.data), hostSandbox(where.origin), judges);
       const left = {
         run: 'run-7',
-        issue: 7,
+        subject: makeIssueSubject(7),
         context: '',
         reply: '',
         dir,

@@ -9,7 +9,7 @@ import {
   type RunRecord,
   type TimelineLine,
   type Trace,
-  isOnIssue,
+  isOnSubject,
 } from '../../../src/types.ts';
 
 export const formatNumber = (n: number) =>
@@ -66,7 +66,7 @@ export const findTraceLinks = (trace: Trace[]): { pull?: string; branch?: string
 export const makeRunSummary = (run: RunRecord, lines: TimelineLine[]) => ({
   ...getRunSpend(lines),
   ...(lines.length > 0 && { lastAt: lines.at(-1)!.at }),
-  trail: isOnIssue(run) ? makeRunTrail(lines) : [],
+  trail: isOnSubject(run) ? makeRunTrail(lines) : [],
   urls: lines.flatMap(line =>
     'applied' in line && line.applied.url && ['issue', 'merge'].includes(line.applied.proposal.kind)
       ? [line.applied.url]

@@ -1,3 +1,4 @@
+import { makeIssueSubject } from './kit.ts';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -72,7 +73,7 @@ describe('triggers', () => {
     );
     say(where, edited(body, '2026-10-16T00:00:05.000Z'));
     expect(await run(syncIssue(graph, { issue: 7, marked: true }))).toEqual([]);
-    expect(await run(Effect.flatMap(Store, s => s.list({ issue: 7 })))).toHaveLength(1);
+    expect(await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })))).toHaveLength(1);
     expect(specs).toEqual([]);
   });
 });
@@ -145,7 +146,7 @@ describe('plugin triggers', () => {
     say(where, starred('morgan', true));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     const [begun] = await run(syncIssue(await starredGraph(), { issue: 7, marked: true }));
-    expect(begun).toMatchObject({ workflow: 'star', issue: 7, status: 'waiting' });
+    expect(begun).toMatchObject({ workflow: 'star', subject: { id: '7' }, status: 'waiting' });
   });
 
   it('copies actor and trust from the event, whatever the plugin returns', async () => {

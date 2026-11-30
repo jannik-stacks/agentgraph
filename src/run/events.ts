@@ -1,5 +1,5 @@
 import { Effect, flow, Option, Schema, Stream } from 'effect';
-import { type Issue, type Event, Move } from '../event.ts';
+import { type Issue, type Event, Move, isSameSubject, readIssueNumber } from '../event.ts';
 import { type HookContext, Patch, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import { OptionalText, type Proposal } from '../proposal.ts';
@@ -57,11 +57,12 @@ export const readIssueWithPull = (
 ): Effect.Effect<IssueWithPull, TrackerError | StoreError, Tracker | Store> =>
   Effect.gen(function* () {
     const tracker = yield* Tracker;
-    const issue = yield* tracker.issue(run.issue);
+    const n = readIssueNumber(run.subject);
+    const issue = yield* tracker.issue(n);
     const pull = issue.pull
       ? undefined
       : w.branch === undefined
-        ? (run.replyTo?.find(s => s.issue !== run.issue)?.issue ??
+        ? (run.replyTo?.find(s => s.issue !== n)?.issue ??
           (w.on.feedback ? yield* readWorkedPull(graph, issue) : undefined))
         : yield* Effect.map(
             tracker.issues(isRunDone(run) ? {} : { state: 'open' }),
@@ -148,7 +149,7 @@ export const pickEventOutcome = (
   lined: Event[]
 ) => {
   const tell = m.source === 'run';
-  const delivered = { ...m, issue: run.issue };
+  const delivered = { ...m, issue: readIssueNumber(run.subject) };
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
   const outcome =
     tell || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m)
@@ -173,7 +174,7 @@ const readHooks = (graph: Graph) =>
         Effect.catchTag('TrackerError', e => Effect.succeed({ proposal, ok: false, reason: e.message }))
       );
     const open =
-      (run: Run, signal: AbortSignal, reach: readonly number[], own: Graph['registry']['hooks'][number]) =>
+      (run: Run, signal: AbortSignal, bound: readonly number[], own: Graph['registry']['hooks'][number]) =>
       (plugin: string) => ({
         ...(plugin === own.plugin ? own.context : graph.registry.contexts[plugin]!)(host),
         prices: host.prices,
@@ -182,11 +183,11 @@ const readHooks = (graph: Graph) =>
         tracker: { searchIssues: flow(tracker.searchIssues, runPromise) },
         meta: { read: () => run.meta?.[plugin] },
         key: readKey(graph.keys, plugin, run),
-        data: makeItemData(graph, plugin, run.issue, runPromise),
+        data: makeItemData(graph, plugin, readIssueNumber(run.subject), runPromise),
         claim: async (at: KeyLocation, name: string, key: string, step?: string) =>
           graph.registry.keys[at]?.[key]?.plugin === plugin ? readClaim(graph.keys, at, name, key, step) : undefined,
         write: async (issue: number, proposal: Proposal) =>
-          reach.includes(issue)
+          [readIssueNumber(run.subject), ...bound].includes(issue)
             ? runPromise(write(run, issue, proposal))
             : { proposal, ok: false, reason: `issue ${issue} is outside this call` },
         readInstances: () => Promise.reject(new Error('instances.read is open to watches only')),
@@ -194,9 +195,9 @@ const readHooks = (graph: Graph) =>
     return graph.registry.hooks.map(hook => ({
       ...hook,
       context: (run: Run, signal: AbortSignal, bound: readonly number[], input: unknown) =>
-        makeDispatch(graph.registry.handlers, open(run, signal, [run.issue, ...bound], hook))(hook.plugin, {
+        makeDispatch(graph.registry.handlers, open(run, signal, bound, hook))(hook.plugin, {
           caller: 'engine',
-          subject: { plugin: 'tracker', id: String(run.issue) },
+          subject: run.subject,
           operation: getSha(JSON.stringify([run.id, run.step, run.tries, run.rounds, hook.plugin, input])),
         }),
     }));
@@ -272,7 +273,7 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
   Effect.gen(function* () {
     const { minutes: _minutes, costNote: _costNote, ...rest } = run;
     const spend = yield* readRunSpend(run.id);
-    const hookInput = { ...input, issue: run.issue, spend, minutes: graph.limits.minutes, run };
+    const hookInput = { ...input, spend, minutes: graph.limits.minutes, run };
     let current: Run = rest;
     let call: (NonNullable<NonNullable<typeof SessionResult.Type>['call']> & { origin: string }) | undefined;
     const watches: Record<string, Watch> = {};
@@ -312,7 +313,7 @@ export const readHookMoves = (
     const hookable = delivered.filter(m => !!graph.registry.triggers[m.kind]?.move && !isCommand(m));
     if (run.waiting && 'why' in run.waiting) {
       const newest = delivered.at(-1);
-      const issue = newest && (yield* Effect.option((yield* Tracker).issue(run.issue)));
+      const issue = newest && (yield* Effect.option((yield* Tracker).issue(readIssueNumber(run.subject))));
       if (!issue || Option.isNone(issue)) return { hooked };
       const { labels, events } = issue.value;
       const result = yield* runSessionHooks(graph, run, { labels, events });
@@ -330,7 +331,7 @@ export const readHookMoves = (
         const line =
           lines.find(l => l.event === m.id && l.plugin === hook.plugin) ??
           (yield* Effect.gen(function* () {
-            const { number, labels, author } = (issue ??= yield* (yield* Tracker).issue(run.issue));
+            const { number, labels, author } = (issue ??= yield* (yield* Tracker).issue(readIssueNumber(run.subject)));
             const move = pickEventMove(graph, w, run, m, last);
             const result = yield* callHook(hook, run, EventHookResult, hook.event!, [m.issue], {
               event: m,
@@ -362,7 +363,7 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
   Effect.gen(function* () {
     if (isQuiet(w)) return undefined;
     const trace = yield* Stream.runCollect((yield* Store).read(run.id));
-    const runs = yield* Effect.flatMap(Store, s => s.list({ issue: run.issue }));
+    const runs = yield* Effect.flatMap(Store, s => s.list({ subject: run.subject }));
     const since = run.eventCursor ?? run.started;
     const events = getEvents(t).filter(m => m.at > since);
     const moves = yield* readHookMoves(graph, w, run, events, trace);
@@ -380,7 +381,7 @@ const settledLookbackMs = 86_400_000;
 export const findSettledRuns = (graph: Graph, w: Pick<Workflow, 'name' | 'on'>, all: Run[]) => {
   const router = findRouter(graph)?.name;
   return all.filter(r => {
-    const since = pickNewest(...all.filter(o => o.issue === r.issue && o.workflow === w.name).map(o => o.started));
+    const since = pickNewest(...all.filter(o => isSameSubject(o, r) && o.workflow === w.name).map(o => o.started));
     return (
       !!graph.workflows[r.workflow] &&
       !isRetro(graph, r) &&

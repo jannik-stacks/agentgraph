@@ -314,14 +314,14 @@ export const runAttempt = (
         Effect.repeat({ until: cut => cut !== undefined }),
         Effect.map(cut => cut!)
       );
-    const siblings = yield* store.list({ issue: run.issue });
+    const siblings = yield* store.list({ subject: run.subject });
     const held = pulled || siblings.some(r => r.workflow === w.name && r.status === 'done');
     const answering = replying && held;
     if ('run' in step.does) {
       const started = Date.now();
       const reads = step.does.reads === 'traces';
-      if (reads) yield* writeTraces(graph, run.issue, run.id, work);
-      const env = { ...makeScriptEnv(work, run.issue), ...(reads && getTraceFiles(sandboxPaths.input)) };
+      if (reads) yield* writeTraces(graph, run.subject, run.id, work);
+      const env = { ...makeScriptEnv(work, run.subject), ...(reads && getTraceFiles(sandboxPaths.input)) };
       const out = yield* runShell(step.does.run, graph, work.dir, env);
       const result: CheckResult = {
         check: step.name,
@@ -349,7 +349,7 @@ export const runAttempt = (
       const kept = keeps ? run.sessions[step.name] : undefined;
       const kinds = [...agent.returns.filter(k => k !== 'ask' && k !== 'back'), 'ask', ...(step.back ? ['back'] : [])];
       const diff = step.back && !step.each ? yield* readCheckoutDiff(work) : '';
-      if (agent.reads) yield* writeTraces(graph, run.issue, run.id, work);
+      if (agent.reads) yield* writeTraces(graph, run.subject, run.id, work);
       const ending = [
         'End your reply with a fenced agentgraph block holding a JSON array of proposals. The engine commits, pushes,',
         'opens pull requests and posts comments from them, so do not commit, push or run gh yourself. The shape of each kind:',
@@ -538,7 +538,7 @@ export const runAttempt = (
             {
               run: run.id,
               ...work,
-              issue: run.issue,
+              subject: run.subject,
               context: context(t),
               reply: replies.join('\n\n'),
               proposals: world,

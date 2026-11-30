@@ -29,7 +29,7 @@ Unknown commands or misplaced flags exit with code 2. Outside a repository, `sho
 | `label <run id> [k=v\|k-]...` | Set or remove labels and print them. |
 | `import <commit>\|<patch> [<issue file>]` | Record a change as an ended run and print its ID. |
 
-The folder tracker supports local issue creation, comments, reviews, merges, closes and exports. With the GitHub tracker, use GitHub for those writes. The CLI can still start a workflow on an existing issue with `--issue`. <!-- code: bin/cli.ts#readArgs bin/run.ts#runOnInstance src/run/instruction.ts#runInstruction src/instance.ts#findPull -->
+The folder tracker supports local issue creation, comments, reviews, merges, closes and exports. With the GitHub tracker, use GitHub for those writes. The CLI can still start a workflow on an existing issue with `--issue`. <!-- code: bin/cli.ts#readArgs bin/run.ts#runOnInstance src/run/instruction.ts#runInstruction src/plugins/folder.ts#findPull -->
 
 ## Flags
 

@@ -214,7 +214,11 @@ const readable = (findings: string) =>
 
 const formatReport = (step: string, text: string) => `## What the ${step} step reported\n\n${text}`;
 
-export function begin(w: Workflow, run: Pick<Run, 'id' | 'issue' | 'started' | 'reported'>, first = w.steps[0]!): Run {
+export function begin(
+  w: Workflow,
+  run: Pick<Run, 'id' | 'subject' | 'started' | 'reported'>,
+  first = w.steps[0]!
+): Run {
   const before = w.steps[w.steps.findIndex(s => s.name === first.name) - 1]?.name;
   const report = before && run.reported?.[before];
   return {

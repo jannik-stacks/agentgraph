@@ -299,7 +299,15 @@ it('shows an empty failure as a failure', async () => {
 
 it('keeps a check panel verdicts shown under a refresh note when a refresh fails', async () => {
   vi.stubGlobal('location', new URL('http://studio/graph'));
-  const verdict = { run: 'r1', issue: 7, at: '2026-11-01T10:00:00Z', pass: false, empty: false, items: 0, failed: 0 };
+  const verdict = {
+    run: 'r1',
+    subject: { plugin: 'folder', id: '7' },
+    at: '2026-11-01T10:00:00Z',
+    pass: false,
+    empty: false,
+    items: 0,
+    failed: 0,
+  };
   const answers = [
     answerAction({ _tag: 'Success', value: [verdict] }),
     answerAction({

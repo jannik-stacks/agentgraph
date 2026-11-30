@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { createStudioServer, runStudioAction, startStudioServer, studioDir } from './studio.ts';
 import { writeIssueFile } from '../src/plugins/folder.ts';
-import { makeRun, readManifest } from './kit.ts';
+import { makeRun, readManifest, makeIssueSubject } from './kit.ts';
 
 const sdk = pathToFileURL(join(studioDir, '../src/plugin.ts')).href;
 
@@ -118,7 +118,7 @@ it.each([undefined, 'invalid'])('keeps Results available without a valid graph: 
     JSON.stringify({
       ...makeRun({
         id: 'r1',
-        issue: 1,
+        subject: makeIssueSubject(1),
         workflow: 'issue',
         status: 'done',
         started: 'now',
@@ -183,7 +183,7 @@ it('serves a check edit to both result endpoints once the graph reloads', async 
     'checks/lines.md': check('before'),
     'workflows/w.md': '---\non: issues\nsteps:\n  x: { agent: a }\nchecks: [lines]\n---\n',
     '../data/r1/run.json': JSON.stringify(
-      makeRun({ id: 'r1', issue: 1, workflow: 'w', status: 'done', started: 'now' })
+      makeRun({ id: 'r1', subject: makeIssueSubject(1), workflow: 'w', status: 'done', started: 'now' })
     ),
     '../data/r1/checks.jsonl': JSON.stringify({
       at: '1',

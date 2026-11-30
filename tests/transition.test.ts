@@ -1,3 +1,4 @@
+import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
 import type { Event } from '../src/event.ts';
 import type { Graph } from '../src/folder.ts';
@@ -18,7 +19,7 @@ const registry = { registry: { triggers: builtinTriggers } };
 const w = fixture('kit').workflows.issue!;
 const merge = fixture('kit').workflows.merge!;
 const session = (id: string) => ({ id, home: `/runs/${id}` });
-const start = begin(w, { id: 'r1', issue: 7, started: '2026-10-16T00:00:00Z' });
+const start = begin(w, { id: 'r1', subject: makeIssueSubject(7), started: '2026-10-16T00:00:00Z' });
 const at = (step: string, more: Partial<Run> = {}): Run => ({
   ...start,
   step,
@@ -36,7 +37,7 @@ describe('begin', () => {
   it('starts at the first step, running, statusUnsynced, with no counters', () => {
     expect(start).toEqual({
       id: 'r1',
-      issue: 7,
+      subject: makeIssueSubject(7),
       started: '2026-10-16T00:00:00Z',
       workflow: 'issue',
       step: 'triage',
@@ -83,7 +84,12 @@ describe('transition, running', () => {
     const next = transition(flow, at('triage'), { kind: 'pass', text: 'summary' });
     const stopped = transition(flow, transition(flow, next, { kind: 'pass' }), { kind: 'stop', why: 'restarted' });
     expect(stopped.reported).toEqual({ triage: 'summary' });
-    const again = { id: 'r2', issue: 7, started: '2026-10-16T00:01:00Z', reported: { triage: 'summary' } };
+    const again = {
+      id: 'r2',
+      subject: makeIssueSubject(7),
+      started: '2026-10-16T00:01:00Z',
+      reported: { triage: 'summary' },
+    };
     expect(begin(flow, again, flow.steps[1]).feedback).toBe('## What the triage step reported\n\nsummary');
     expect(begin(flow, again).feedback).toBeUndefined();
   });
@@ -615,7 +621,11 @@ describe('getEventOutcome', () => {
 
   it('restarts the live run a restart picks, validated against that run, and leaves the newer finished run alone', () => {
     const live = at('implement', { status: 'waiting', reason: 'which API?' });
-    const finished = begin(kit.workflows.plan!, { id: 'p1', issue: 7, started: '2026-10-16T00:30:00Z' });
+    const finished = begin(kit.workflows.plan!, {
+      id: 'p1',
+      subject: makeIssueSubject(7),
+      started: '2026-10-16T00:30:00Z',
+    });
     const done = { ...finished, status: 'done' as const };
     const m = comment('/agent:restart:triage');
     expect(pickCommandTarget(kit, [live, done], m, undefined)).toMatchObject({

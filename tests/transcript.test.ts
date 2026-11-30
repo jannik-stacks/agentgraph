@@ -1,3 +1,4 @@
+import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
 import { transcript } from '../src/context.ts';
 import { type CheckEntry, type Run, type Trace } from '../src/types.ts';
@@ -5,7 +6,7 @@ import { type CheckEntry, type Run, type Trace } from '../src/types.ts';
 const run: Run = {
   id: 'issue-21-1',
   workflow: 'issue',
-  issue: 21,
+  subject: makeIssueSubject(21),
   step: 'merge',
   status: 'waiting',
   tries: 0,
@@ -67,7 +68,7 @@ const spend = { usd: 0.4 };
 
 describe('transcript', () => {
   it('renders each session with its thinking, tool calls, checks and moves, numbered by trace line', () => {
-    const text = transcript(21, [{ run, lines, checks, spend }]);
+    const text = transcript(makeIssueSubject(21), [{ run, lines, checks, spend }]);
     expect(text).toContain('### implementor (opencode, smart)\n\nYou fix one issue.');
     expect(text).toContain('## Run issue-21-1 (issue, waiting, $0.40)');
     expect(text).toContain('### implement, implementor, fresh');
@@ -83,7 +84,7 @@ describe('transcript', () => {
     const prompt =
       'use ghp_' +
       'abcdefghijklmnopqrstuvwxyz0123 and -----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----';
-    const text = transcript(21, [
+    const text = transcript(makeIssueSubject(21), [
       { run, lines: [{ at, step: 'implement', prompt: { ...spec, prompt } }], checks: [], spend },
     ]);
     expect(text).toContain('1 prompt: use [redacted] and [redacted]');
@@ -91,7 +92,7 @@ describe('transcript', () => {
       'AKIA' +
       'IOSFODNN7EXAMPLE npm_abcdefghijklmnopqrstuvwxyz0123456789 Authorization: Bearer abc.def-ghi_jkl012 eyJhbGciOiJIUzI1NiJ9.' +
       'eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U';
-    const also = transcript(21, [
+    const also = transcript(makeIssueSubject(21), [
       { run, lines: [{ at, step: 'implement', prompt: { ...spec, prompt: more } }], checks: [], spend },
     ]);
     expect(also).toContain('1 prompt: [redacted] [redacted] Authorization: Bearer [redacted] [redacted]');
@@ -114,12 +115,12 @@ describe('transcript', () => {
       })),
       { at, step: 'implement', session: { id: 's1', resumed: false, ended: 'stop', usd: 0.4 } },
     ];
-    const long = transcript(21, [{ run, lines: many, checks: [], spend }]);
+    const long = transcript(makeIssueSubject(21), [{ run, lines: many, checks: [], spend }]);
     expect(long).toMatch(/\.\.\. \d+ entries cut: tool read \d+/);
     expect(long).toContain('202 session ended stop');
 
     const two = transcript(
-      21,
+      makeIssueSubject(21),
       [
         { run, lines: many, checks: [], spend },
         { run: { ...run, id: 'issue-21-2' }, lines, checks, spend },
@@ -132,7 +133,7 @@ describe('transcript', () => {
   });
 
   it('marks a run total that leaves out an unpriced model', () => {
-    expect(transcript(21, [{ run, lines, checks, spend: { usd: 0.65, unpriced: 'm' } }])).toContain(
+    expect(transcript(makeIssueSubject(21), [{ run, lines, checks, spend: { usd: 0.65, unpriced: 'm' } }])).toContain(
       '(issue, waiting, $0.65+)'
     );
   });
@@ -144,7 +145,7 @@ describe('transcript', () => {
       { at, step: 'implement', session: { id: `s${n}`, resumed: true, ended: 'stop', usd: 0.1 } },
     ];
     const text = transcript(
-      21,
+      makeIssueSubject(21),
       [{ run, lines: Array.from({ length: 30 }, (_, n) => session(n)).flat(), checks: [], spend }],
       20_000
     );

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Effect, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
+import { makeIssueSubject } from './kit.ts';
 import { fileStore, Store } from '../src/store.ts';
 import type * as TraceModule from '../studio/src/runs/trace.ts';
 import { studioDir, studioModule } from './studio.ts';
@@ -48,7 +49,7 @@ const text = (row: Row | undefined) => renderToStaticMarkup(row?.summary).replac
 const at = '2026-10-16T05:00:00.000Z';
 const run: Run = {
   id: 'issue-1',
-  issue: 1,
+  subject: makeIssueSubject(1),
   started: at,
   workflow: 'issue',
   step: 'review',
@@ -355,7 +356,7 @@ describe('a deep link into a run', () => {
     expect(locatedLink({ run: 'issue-2-1', step: 'review', at: '2026-10-19T15:43:05.403Z' })).toBe(
       '/runs/issue-2-1?at=2026-10-19T15:43:05.403Z'
     );
-    expect(locatedLink({ issue: 2 })).toBe('/runs?issue=2');
+    expect(locatedLink({ issue: '2' })).toBe('/runs?issue=2');
     for (const text of [`${pr}#discussion_r4315833405`, pr, 'https://github.com/o/r/issues/2', '4315833405'])
       expect(isGitHubRef(text)).toBe(true);
     for (const text of ['2', 'review', 'https://github.com/o/r', 'https://example.com/o/r/pull/8'])
@@ -377,7 +378,7 @@ describe('a deep link into a run', () => {
     expect(html).toContain('all passed');
     expect(html).toContain('judge n/a');
     expect(html).not.toContain('warned');
-    const { issue: _issue, ...detached } = run;
+    const { subject: _subject, ...detached } = run;
     expect(
       text(runRow({ fixture: 'kit/import', repo: 'o/r', labels: {}, run: detached as Run, trace: [] }))
     ).not.toContain('#');

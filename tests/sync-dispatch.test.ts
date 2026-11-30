@@ -13,7 +13,7 @@ import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
-import { git, issuePath, writeIssueAt } from './kit.ts';
+import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
   world,
   push,
@@ -87,7 +87,7 @@ describe('syncIssue', () => {
       })
     ).pipe(Layer.provide(Layer.mergeAll(base, turns)));
     const done = await Effect.runPromise(
-      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), kit).pipe(
+      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), kit).pipe(
         Effect.provide(Layer.mergeAll(base, session))
       )
     );
@@ -118,7 +118,7 @@ describe('syncIssue', () => {
     await run(
       Effect.flatMap(Store, store =>
         store.put({
-          ...begin(small.workflows.issue!, { id: 'run-7', issue: 7, started: fresh().started }),
+          ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
           status,
           reason: 'Continue?',
           meta: { engine: { origin } },
@@ -280,7 +280,11 @@ describe('syncIssue', () => {
     const kept = 'refs/agentgraph/runs/run-7';
     const [asked, , saved] = await run(
       Effect.gen(function* () {
-        const asked = yield* runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), small);
+        const asked = yield* runSteps(
+          flow,
+          begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
+          small
+        );
         const saved = git(where.origin, 'show', `${kept}:hello.txt`);
         return [
           asked,
@@ -316,12 +320,14 @@ describe('syncIssue', () => {
     const { run } = services(where, [[start('router'), reply(makeTell(7, text))]]);
     await run(waiting(where));
     const before = {
-      ...begin(retro, { id, issue: 7, started: fresh().started }),
+      ...begin(retro, { id, subject: makeIssueSubject(7), started: fresh().started }),
       status: 'waiting' as const,
       reason: 'Search issues?',
     };
     await run(Effect.flatMap(Store, s => s.put(before)));
-    await run(runSteps(router, begin(router, { id: 'router-7', issue: 7, started: fresh().started }), kit));
+    await run(
+      runSteps(router, begin(router, { id: 'router-7', subject: makeIssueSubject(7), started: fresh().started }), kit)
+    );
     await run(settleLongAgo('router-7'));
     const tells = (run: string) =>
       readTrace(where.data, run).filter(t => 'call' in t && t.call.source.origin === 'run');
@@ -364,7 +370,7 @@ describe('syncIssue', () => {
         : []),
     ]);
     const parked = await first.run(
-      runSteps(flow, begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), kit)
+      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), kit)
     );
     const seed = join(where.root, 'seed');
     git(seed, 'fetch', '-q', where.origin, 'agentgraph/7');
@@ -401,7 +407,10 @@ describe('syncIssue', () => {
       Effect.gen(function* () {
         const asked = yield* runSteps(
           flow,
-          { ...begin(flow, { id: 'run-7', issue: 7, started: fresh().started }), replyTo: [{ issue: 7 }] },
+          {
+            ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
+            replyTo: [{ issue: 7 }],
+          },
           small
         );
         const done = yield* driveStored(flow, transition(flow, asked, { kind: 'answer', text: 'Just answer' }), small);
@@ -499,7 +508,7 @@ describe('a tell to a run parked by an engine error', () => {
   });
   const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
   const parked: Run = {
-    ...begin(small.workflows.issue!, { id: 'run-7', issue: 7, started: minutesAgo(120) }),
+    ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: minutesAgo(120) }),
     status: 'waiting',
     waiting: { on: 'engine', error: 'SessionStop' },
     retried: true,

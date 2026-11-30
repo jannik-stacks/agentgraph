@@ -1,3 +1,4 @@
+import { makeIssueSubject } from './kit.ts';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
@@ -73,7 +74,7 @@ describe('verbs', () => {
     where.human('/agent go again', '2026-10-16T00:00:10.000Z');
     await run(syncIssue(small, { issue: 7 }));
     if (mode === 'sync') await run(replayStop);
-    const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
+    const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     const [first, second] = runs.toSorted((a, b) => a.started.localeCompare(b.started));
     expect({
       replayed: replayed.length,
@@ -141,7 +142,9 @@ describe('the stop paths', () => {
     const where = world();
     const { run } = services(where, [[start('router'), reply(makeTell(7, ':stop not needed', ['issue', 'router']))]]);
     await run(waiting(where));
-    await run(runSteps(router, begin(router, { id: 'router-7', issue: 7, started: fresh().started }), kit));
+    await run(
+      runSteps(router, begin(router, { id: 'router-7', subject: makeIssueSubject(7), started: fresh().started }), kit)
+    );
     await run(syncIssue(kit, { issue: 7 }));
     expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
   });
@@ -164,7 +167,7 @@ describe('a tell queued twice', () => {
     const told = [start('router'), reply(makeTell(7, ' merge it', ['issue', 'router']))];
     const { run } = services(where, [told, told]);
     await run(waiting(where));
-    const begun = begin(router, { id: 'router-7', issue: 7, started: fresh().started });
+    const begun = begin(router, { id: 'router-7', subject: makeIssueSubject(7), started: fresh().started });
     await run(runSteps(router, begun, kit));
     const path = join(where.data, 'router-7', 'trace.jsonl');
     const kept = readFileSync(path, 'utf8')

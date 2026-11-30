@@ -1,5 +1,5 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
-import { Applied, PositiveInt, Event, Move, VerbCall, type Issue } from './event.ts';
+import { Applied, PositiveInt, Event, Move, VerbCall, type Issue, Subject } from './event.ts';
 import { PluginMetadata, ownerPattern } from './meta.ts';
 import { OptionalText, ProposalKind } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
@@ -139,12 +139,12 @@ const RunFields = {
   ended: OptionalText,
 };
 
-export const Run = Schema.Struct({ ...RunFields, issue: PositiveInt });
+export const Run = Schema.Struct({ ...RunFields, subject: Subject });
 export type Run = Types.Mutable<typeof Run.Type>;
 
 export const Verdict = Schema.Struct({
   run: Schema.String,
-  issue: Schema.optional(PositiveInt),
+  subject: Schema.optional(Subject),
   at: Schema.String,
   pass: Schema.Boolean,
   empty: Schema.Boolean,
@@ -153,11 +153,11 @@ export const Verdict = Schema.Struct({
   failed: NonNegativeInt,
 });
 
-export const RunRecord = Schema.Struct({ ...RunFields, issue: Schema.optionalKey(PositiveInt) });
+export const RunRecord = Schema.Struct({ ...RunFields, subject: Schema.optionalKey(Subject) });
 export type RunRecord = Types.Mutable<typeof RunRecord.Type>;
 
-export const isOnIssue = <R extends Pick<RunRecord, 'issue'>>(run: R): run is R & Pick<Run, 'issue'> =>
-  run.issue !== undefined;
+export const isOnSubject = <R extends Pick<RunRecord, 'subject'>>(run: R): run is R & Pick<Run, 'subject'> =>
+  run.subject !== undefined;
 
 export const CommandLimits = Schema.Struct({
   memory: Schema.optionalKey(
@@ -398,7 +398,7 @@ export type InstanceHost = {
   readonly checks?: Readonly<Record<string, Check & { version: string }>>;
   readonly store: {
     getRecord: (id: string) => Effect.Effect<RunRecord | undefined, StoreError>;
-    list: (filter?: Partial<Pick<Run, 'workflow' | 'issue' | 'status'>>) => Effect.Effect<Run[], StoreError>;
+    list: (filter?: Partial<Pick<Run, 'workflow' | 'subject' | 'status'>>) => Effect.Effect<Run[], StoreError>;
     listRecords: (filter?: Parameters<InstanceHost['store']['list']>[0]) => Effect.Effect<RunRecord[], StoreError>;
     read: (id: string, from?: number) => Stream.Stream<Trace, StoreError>;
     readChecks: (id: string) => Effect.Effect<CheckEntry[], StoreError>;

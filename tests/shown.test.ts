@@ -1,3 +1,4 @@
+import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
 import { comments } from '../src/plugins/comments.ts';
 import { context, findIssueStatus, formatStatusHeader, proposeQuestion, type IssueWithPull } from '../src/context.ts';
@@ -8,7 +9,7 @@ import { type Run } from '../src/types.ts';
 const run: Run = {
   id: 'issue-7',
   workflow: 'issue',
-  issue: 7,
+  subject: makeIssueSubject(7),
   step: 'implement',
   status: 'running',
   tries: 0,

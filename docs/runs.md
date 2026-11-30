@@ -42,7 +42,7 @@ To file an issue, write `issue.md` under an unused number or use `agi start`. Th
 
 | Field | Meaning |
 | --- | --- |
-| `id`, `workflow`, `issue`, `parent` | Run ID, workflow, tracker item and optional dispatching run. |
+| `id`, `workflow`, `subject`, `parent` | Run ID, workflow, tracker item as `{ plugin, id }` and optional dispatching run. |
 | `title`, `body`, `eventCursor` | Last issue text and event intake position. |
 | `step`, `status`, `tries`, `rounds` | Current step, run state, failed tries in the step and returns per step. |
 | `sessions`, `judges`, `reported` | Saved step and judge sessions, and step reports for later steps. |

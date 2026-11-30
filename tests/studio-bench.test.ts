@@ -8,7 +8,7 @@ import { makeStudioPagesPlugin } from '../studio/plugins.ts';
 import type { BenchData, BenchRow } from '../studio/src/bench/data.ts';
 import { getQuantile } from '../src/stats.ts';
 import { createStudioServer, runStudioAction, startStudioServer, studioDependency } from './studio.ts';
-import { makeRun, tmp } from './kit.ts';
+import { makeRun, tmp, makeIssueSubject } from './kit.ts';
 import {
   bootstrap,
   getBenchNumbers,
@@ -442,7 +442,14 @@ describe('a bench data dir', () => {
     const out = tmp('bench-runs');
     const data = join(out, 'c', 'v2', 'data');
     const elsewhere = tmp('bench-elsewhere');
-    const run = makeRun({ id: 'issue-1', issue: 1, started: at, workflow: 'issue', step: 'review', status: 'done' });
+    const run = makeRun({
+      id: 'issue-1',
+      subject: makeIssueSubject(1),
+      started: at,
+      workflow: 'issue',
+      step: 'review',
+      status: 'done',
+    });
     const hash = await Effect.runPromise(
       Effect.gen(function* () {
         const store = yield* Store;

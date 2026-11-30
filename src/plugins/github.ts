@@ -1236,6 +1236,7 @@ export const githubTracker = (
     };
 
     return {
+      plugin: 'github',
       base: Effect.map(gh<{ default_branch: string }>('GET', repo), r => r.default_branch),
       issues,
       searchIssues,
