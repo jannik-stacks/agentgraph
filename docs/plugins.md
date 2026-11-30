@@ -147,7 +147,7 @@ An event hook gets the event, issue, run and proposed move. It can use `signal` 
 ## Watch
 
 ```ts
-export type WatchMember<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
+export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
 ```
 
 A loop starts each non-tracker watch and the selected tracker's watch, once per plugin name across its instances. `readInstances()` lists the instances the plugin serves and their workflow `on` maps. A served watch holds `POST /watch` open until the host closes the call. It can ask to deliver events. Its instance handles cannot read tracker events. See [run starts](workflows.md#run-starts) for event ownership and schedule slots. <!-- code: src/services.ts#pickTracker src/run/watch.ts#makeWatchHost src/remote-plugin.ts#makeService src/plugin-service.ts#watchUntilClosed -->

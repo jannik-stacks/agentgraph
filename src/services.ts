@@ -120,8 +120,8 @@ export const settings = Effect.flatMap(readAllSettings, s => Effect.map(passed, 
 export const readConfiguredPlugins = async (config: string) =>
   readPlugins((await Effect.runPromise(readConfigFile(config))).plugins);
 
-const whyUnpicked = (kind: string, name: string, members: object) =>
-  Object.hasOwn(members, name) ? undefined : `no ${kind} plugin ${name}; ${kind}s: ${Object.keys(members).join(', ')}`;
+const whyUnpicked = (kind: string, name: string, plugins: object) =>
+  Object.hasOwn(plugins, name) ? undefined : `no ${kind} plugin ${name}; ${kind}s: ${Object.keys(plugins).join(', ')}`;
 
 const pickRunner = async (name: string, config: string) => {
   const { runners } = await readConfiguredPlugins(config);

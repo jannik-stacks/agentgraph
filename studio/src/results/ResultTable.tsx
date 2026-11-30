@@ -226,11 +226,11 @@ export const ResultTable = ({
                   </td>
                   <Cells runs={runs} field={field} trend={trend} first={first} onPick={onPick} />
                 </tr>
-                {groups.map(([group, members]) => (
+                {groups.map(([group, groupRuns]) => (
                   <tr key={group} className="text-zinc-500">
                     <td />
                     <td className="max-w-[24ch] truncate pr-4 pl-3 font-mono">{group}</td>
-                    <Cells runs={members} field={field} trend={trend} first={first} onPick={onPick} />
+                    <Cells runs={groupRuns} field={field} trend={trend} first={first} onPick={onPick} />
                   </tr>
                 ))}
               </Fragment>
