@@ -50,9 +50,9 @@ describe('the board plugin', () => {
 
   it('fails on a tracker that refuses project fields, after the first write', async () => {
     const { calls, context } = await fake(false);
-    await expect(board.on!.status!(change('needs-review'), context)).rejects.toThrow(
-      new Refused({ reason: 'field Status: the folder tracker has no project boards' })
-    );
+    await expect(board.on!.status!(change('needs-review'), context)).rejects.toMatchObject({
+      failure: { _tag: 'Refused', reason: 'field Status: the folder tracker has no project boards' },
+    });
     expect(calls).toHaveLength(1);
   });
 
@@ -122,8 +122,10 @@ describe('definePlugin', () => {
     });
   });
 
-  it('passes errors of the request error schema and names others', async () => {
-    await expect(throwing(new Refused({ reason: 'no board' }))).rejects.toBeInstanceOf(Refused);
+  it('encodes errors of the request error schema for the caller and names others', async () => {
+    await expect(throwing(new Refused({ reason: 'no board' }))).rejects.toMatchObject({
+      failure: { _tag: 'Refused', reason: 'no board' },
+    });
     await expect(throwing(new Error('boom'))).rejects.toThrow(
       'status.changed threw outside its error schema: Error: boom'
     );

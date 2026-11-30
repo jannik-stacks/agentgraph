@@ -1,4 +1,4 @@
-import { Predicate, Result, Schema, SchemaRepresentation } from 'effect';
+import { Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
 import { Event, issueStatuses, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
@@ -52,8 +52,11 @@ export const runRequest = async (
   if (!request) return run(input);
   const { payload, success, error } = readRequest(request);
   const result = await run(runCodec(where, 'payload', payload, how, input)).catch((thrown: unknown) => {
-    if (thrown instanceof RequestFailure) throw runCodec(where, 'error', error, 'decode', thrown.failure);
-    if (thrown instanceof StrayError || Schema.is(error)(thrown)) throw thrown;
+    if (how === 'encode' && thrown instanceof RequestFailure)
+      throw runCodec(where, 'error', error, 'decode', thrown.failure);
+    if (how === 'decode' && Schema.is(error)(thrown))
+      throw new RequestFailure(`${where} failed: ${String(thrown)}`, runCodec(where, 'error', error, 'encode', thrown));
+    if (thrown instanceof StrayError) throw thrown;
     throw new StrayError(`${where} threw outside its error schema: ${String(thrown)}`, { cause: thrown });
   });
   return runCodec(where, 'result', success, how === 'encode' ? 'decode' : 'encode', result);
@@ -114,9 +117,4 @@ export const sent: Readonly<Record<string, { request: PluginRequest; hook: 'stat
 
 export type Binding = { caller: string; subject: Subject | undefined; operation: string };
 
-export const readFailure = (error: unknown) =>
-  error instanceof RequestFailure
-    ? { failure: error.failure }
-    : Predicate.hasProperty(error, '_tag')
-      ? { failure: { ...error } }
-      : {};
+export const readFailure = (error: unknown) => (error instanceof RequestFailure ? { failure: error.failure } : {});

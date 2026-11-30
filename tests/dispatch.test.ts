@@ -3,13 +3,13 @@ import { Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
 import { definePlugin, optional, readPlugins, Refused } from '../src/plugin.ts';
-import { Echo } from './fixtures/remote/echo.ts';
+import { Echo, Fail } from './fixtures/remote/echo.ts';
 import { makeTestHookContext, serveManifest, serveModule, tmp } from './kit.ts';
 
 const Ask = Rpc.make('test.ask', {
   payload: { text: Schema.String, subject: Schema.optionalKey(Schema.String) },
   success: Schema.Unknown,
-  error: Refused,
+  error: Schema.Union([Refused, Schema.String]),
 });
 const Look = Rpc.make('test.look', {
   payload: { text: Schema.String },
@@ -19,11 +19,12 @@ const Look = Rpc.make('test.look', {
 
 const asker = definePlugin({
   name: 'asker',
-  needs: { look: optional(Look), echo: optional(Echo) },
+  needs: { look: optional(Look), echo: optional(Echo), fail: optional(Fail) },
   handles: [Ask],
   hooks: {
     'test.ask': async ({ text }, { needs, subject }) => {
       if (text === 'mutate') Reflect.set(subject!, 'id', '9');
+      if (text === 'fail') return needs.fail!({ text: 'plain' });
       return text === 'echo' || text === 'refuse' ? needs.echo!({ text }) : needs.look!({ text });
     },
   },
@@ -95,7 +96,12 @@ describe('needs across plugins', () => {
       key: 'echo-own',
     });
     const refused = await ask('refuse', [asker, echo]).catch((e: unknown) => e);
-    expect([refused instanceof Refused, String(refused)]).toEqual([true, 'Refused: echo refuses asker']);
+    const failed = await ask('fail', [asker, echo]).catch((e: unknown) => e);
+    expect([refused instanceof Refused, String(refused), failed]).toEqual([
+      true,
+      'Refused: echo refuses asker',
+      'plain',
+    ]);
   });
 
   it('names the request and both plugins when the payload or the result is outside the request', async () => {
