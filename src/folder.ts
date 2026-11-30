@@ -23,6 +23,7 @@ import {
 } from './workflow.ts';
 import { Agent, Check, CommandLimits, type Run } from './types.ts';
 import { isVerb } from './verbs.ts';
+import shippedClaims from './shipped.json' with { type: 'json' };
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
@@ -198,14 +199,13 @@ export const compileWorkflows = (
 export const compileTriggers = (
   workflows: Record<string, Workflow>,
   triggers: Graph['registry']['triggers'],
-  problems: Problem[],
-  findShippedClaims: (key: string) => string[] = () => []
+  problems: Problem[]
 ) => {
   for (const w of Object.values(workflows))
     for (const [key, value] of Object.entries(w.on)) {
       if (!Object.hasOwn(triggers, key)) {
-        const shipped = findShippedClaims(key).join(' or ');
-        const list = shipped && `; list ${shipped} in agentgraph.config.ts`;
+        const shipped = Object.hasOwn(shippedClaims, key) ? (shippedClaims as Record<string, string[]>)[key]! : [];
+        const list = shipped.length ? `; list ${shipped.join(' or ')} in agentgraph.config.ts` : '';
         problems.push({ path: w.path, message: `on.${key}: no listed plugin claims ${key}${list}` });
         continue;
       }
@@ -405,8 +405,7 @@ export const loadGraph = (
       for (const message of harness.check?.({ ...agent, tools: checked }) ?? [])
         problems.push({ path: agent.path, message: `harness: ${harness.name} ${message}` });
     }
-    const { findShippedClaims } = yield* Effect.promise(() => import('./plugins/index.ts'));
-    if (registry) compileTriggers(parts.workflows, registry.triggers, problems, findShippedClaims);
+    if (registry) compileTriggers(parts.workflows, registry.triggers, problems);
     compileKeys(parts.keys, registry?.keys ?? {}, engineKeys, problems);
     if (problems.length > 0 || !settings || !registry) return yield* new GraphError({ problems });
     const { plugins: _plugins, ...rest } = settings;

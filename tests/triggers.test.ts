@@ -5,7 +5,8 @@ import { Effect, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { loadGraph } from '../src/folder.ts';
 import { makePlugin, readPlugins } from '../src/plugin.ts';
-import { folder } from '../src/plugins/folder.ts';
+import { comments, defaults, folder, github, schedule } from '../src/plugins/index.ts';
+import shippedClaims from '../src/shipped.json' with { type: 'json' };
 import { syncIssue } from '../src/run/sync.ts';
 import { findTriggerCalls } from '../src/verbs.ts';
 import { Store } from '../src/store.ts';
@@ -118,6 +119,13 @@ describe('plugin triggers', () => {
       'workflows/v.md: on.approved: no listed plugin claims approved; list github or folder in agentgraph.config.ts',
       'workflows/w.md: on.stars: no listed plugin claims stars',
     ]);
+  });
+
+  it('names in src/shipped.json every on key a shipped plugin claims', () => {
+    const claims: Record<string, string[]> = {};
+    for (const p of [github(), folder(), comments(), defaults(), schedule()])
+      for (const key of Object.keys(p.triggers ?? {})) (claims[key] ??= []).push(p.name);
+    expect(claims).toEqual(shippedClaims);
   });
 
   it('loads review keys with only the folder tracker listed, and refuses two different triggers on one key', async () => {
