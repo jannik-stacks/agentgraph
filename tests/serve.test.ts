@@ -219,7 +219,7 @@ describe('a plugin listed with container', () => {
         readPlugins([], settings, { dir, launch: makeProcessArgs }).catch((e: Error) => e.message)
       )
     );
-    expect(refused).toEqual(Array(2).fill('plugin runs needs command.run; only the engine runs commands'));
+    expect(refused).toEqual(Array(2).fill('plugin runs needs command.run; only the engine sends it'));
     await expect(
       readPlugins([], { './process.ts': { container: true } }, { dir, launch: makeProcessArgs })
     ).resolves.toMatchObject({

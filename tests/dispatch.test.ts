@@ -1,8 +1,10 @@
-import { Record, Schema } from 'effect';
+import { Effect, Record, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
 import { definePlugin, makeHandler, optional, readPlugins, Refused } from '../src/plugin.ts';
+import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
+import { SubjectReadData, SubjectWriteData } from '../src/subjects.ts';
 import echoPlugin, { Echo, Fail } from './fixtures/remote/echo.ts';
 import { makeTestHookContext, tmp } from './kit.ts';
 
@@ -136,6 +138,17 @@ describe('needs across plugins', () => {
   it('keeps the subject a hook changed out of the next request', async () => {
     const answer = (await ask('mutate', [asker, looker()])) as { text: string };
     expect(JSON.parse(answer.text).subject).toEqual({ plugin: 'tracker', id: '7' });
+  });
+
+  it('fails the load of a plugin that needs the raw item data requests only the engine sends', async () => {
+    const tracker = {
+      name: 'memo',
+      handles: makeSubjectHandlers({ readData: () => Effect.succeed({}), writeData: () => Effect.void }),
+    };
+    for (const request of [SubjectReadData, SubjectWriteData])
+      await expect(readPlugins([definePlugin({ name: 'peek', needs: { data: request } }), tracker])).rejects.toThrow(
+        `plugin peek needs ${request._tag}; only the engine sends it`
+      );
   });
 
   it('fails the load on a missing handler, and a second handler', async () => {
