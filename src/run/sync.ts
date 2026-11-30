@@ -67,14 +67,13 @@ const feedback = (m: Event) =>
     m.kind === 'changes_requested' ||
     m.kind === 'commit' ||
     (m.kind === 'approved' && !!m.comment?.body.trim())) &&
-  (!isCommand(m) || !!m.call?.input.text);
+  (!isCommand(m) || !!(m.call?.input.text ?? m.call?.input.why));
 
 export const issueDebounceMs = 30_000;
 
 const logged = (r: Run) => (e: StoreError) => Effect.as(Effect.logError(`run ${r.id}`, e), r);
 
-const findLastMove = (trace: readonly Trace[]) =>
-  trace.findLast(t => !('call' in t) && !('event' in t) && !('inputs' in t))?.at;
+const findLastMove = (trace: Trace[]) => trace.findLast(t => !['call', 'event', 'inputs'].some(k => k in t))?.at;
 
 const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
 
@@ -483,9 +482,10 @@ const startFeedbackRuns = (s: SyncState) =>
       });
     for (const w of Object.values(graph.workflows).filter(w => w.on.feedback)) {
       const eventsByIssue = new Map<number, Event[]>();
-      for (const m of s.latest
-        .map(s.onRun)
-        .filter(m => feedback(m) && !('why' in (pickVerbTarget(graph, runs, m, s.router) ?? {})))) {
+      for (const m of s.latest.map(s.onRun).filter(m => {
+        const t = pickVerbTarget(graph, runs, m, s.router);
+        return feedback(m) && !(t && ('why' in t || (t.verb === 'stop' && t.run)));
+      })) {
         const issue = yield* workedOn(m);
         if (issue !== undefined && mine({ issue })) eventsByIssue.set(issue, [...(eventsByIssue.get(issue) ?? []), m]);
       }
