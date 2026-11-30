@@ -3,20 +3,19 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Effect, Schema } from 'effect';
+import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { schedule } from '../src/plugins/index.ts';
-import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import { Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
 import { First } from './fixtures/remote/relay.ts';
 import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
 import echo from './fixtures/remote/echo.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
-import { tmp, write } from './kit.ts';
+import { makeTestTracker, tmp, write } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const saved = process.env.AGENTGRAPH_DATA;
@@ -33,15 +32,6 @@ const connect = (list: unknown[] = [echo], settings: Record<string, unknown> = {
     { dir, launch: makeProcessArgs }
   );
 
-const makeTracker = (name: string, number: number) => ({
-  name,
-  handles: makeSubjectHandlers({
-    read: () => Effect.die('unused'),
-    find: () => Effect.succeed([{ number, title: '', body: '', state: 'open', labels: [], author: name, url: '' }]),
-    events: () => Effect.succeed([]),
-    base: () => Effect.succeed('main'),
-  }),
-});
 const readMarker = async (path: string, text = 'true') => {
   for (let i = 0; i < 100 && !(existsSync(path) && readFileSync(path, 'utf8') === text); i++) await sleep(50);
   return readFileSync(path, 'utf8');
@@ -101,7 +91,7 @@ describe('a plugin listed with container', () => {
 
   it('routes the reads a served plugin needs to the subject plugin, else to the tracker plugin', async () => {
     const registry = await readPlugins(
-      [makeTracker('alpha', 1), makeTracker('beta', 2)],
+      [makeTestTracker('alpha', 1), makeTestTracker('beta', 2)],
       { './finder.ts': { container: true }, './boxed.ts': { container: true } },
       { dir, launch: makeProcessArgs }
     );

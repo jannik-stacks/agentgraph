@@ -1,27 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect } from 'effect';
 import { afterAll, describe, expect, it } from 'vitest';
 import { readPlugins, type HookContext, type PluginHost } from '../src/plugin.ts';
 import { limits } from '../src/plugins/index.ts';
-import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import peek from './fixtures/remote/peek.ts';
-import { makeTestHookContext, tmp } from './kit.ts';
+import { makeTestHookContext, makeTestTracker, tmp } from './kit.ts';
 
 const saved = { ...process.env };
 const data = join(tmp('plugin-load'), 'engine-data');
 Object.assign(process.env, { PEEK_KEY: 'granted', AGENTGRAPH_DATA: data });
 const host: PluginHost = { data, env: process.env };
-const tracker = {
-  name: 'alpha',
-  handles: makeSubjectHandlers({
-    read: () => Effect.die('unused'),
-    find: (_, { repo }) =>
-      Effect.succeed([{ number: 4, title: '', body: '', state: 'open', labels: [], author: String(repo), url: '' }]),
-    events: () => Effect.succeed([]),
-    base: () => Effect.succeed('main'),
-  }),
-};
 afterAll(() => {
   process.env = saved;
 });
@@ -35,7 +23,7 @@ describe('a plugin listed in the process', () => {
   });
 
   it('runs the tool with its declared env and its own folder', async () => {
-    const registry = await readPlugins([peek, tracker]);
+    const registry = await readPlugins([peek, makeTestTracker('alpha', 4)]);
     const { tool, context } = registry.tools.peek!;
     const seen = (await tool.execute!(
       { query: 'bug' },
