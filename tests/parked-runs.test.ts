@@ -10,7 +10,7 @@ import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
-import { bodies, services, settleLongAgo, world } from './world.ts';
+import { bodies, readTrace, services, settleLongAgo, world } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { findStatus, issuePath } from './kit.ts';
 import { type Run, isOnIssue } from '../src/types.ts';
@@ -148,5 +148,37 @@ describe('resume', () => {
       run(runInstruction(graph, makeCliCall('resume', { run: id === 'missing' ? 'absent' : id })))
     ).rejects.toThrow(message);
     expect(await run(Effect.flatMap(Store, store => store.get(id)))).toEqual(before);
+  });
+});
+
+describe('an answer to an issue with a parked work run', () => {
+  const { on: _on, ...work } = small.workflows.issue!;
+  const routed = {
+    ...small,
+    workflows: {
+      issue: { ...work, on: { issues: { label: 'agent:ready' } } },
+      router: { ...work, name: 'router', on: { issue_comment: {} } },
+      retro: flow,
+    },
+    agents: {
+      ...small.agents,
+      implementor: { ...small.agents.implementor!, returns: [...small.agents.implementor!.returns, 'tell' as const] },
+    },
+  };
+  const issueRun: Run = { ...parked('issue-7'), workflow: 'issue', started: '2026-10-16T00:00:00.000Z' };
+
+  it.each([
+    ['a parked retro', [issueRun, parked('retro-7')]],
+    ['nothing else', [issueRun]],
+  ])('answers the work run over %s', async (_, runs) => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(Effect.flatMap(Store, store => Effect.forEach(runs, r => store.put(r))));
+    await run(runInstruction(routed, makeCliCall('answer', { issue: 7, input: { text: 'Use hello.txt.' } })));
+    const answered = runs.map(r =>
+      readTrace(where.data, r.id).flatMap(t => ('outcome' in t && t.outcome.kind === 'answer' ? [t.outcome.text] : []))
+    );
+    const started = (await run(Effect.flatMap(Store, store => store.list()))).filter(r => r.workflow === 'router');
+    expect([answered, started]).toEqual([[['Use hello.txt.'], ...runs.slice(1).map(() => [])], []]);
   });
 });
