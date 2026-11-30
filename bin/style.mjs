@@ -7,7 +7,7 @@ export const verbs = new Set(
   [
     ['parse', 'compile', 'format', 'make', 'get', 'find', 'pick', 'split', 'sum', 'is', 'why'],
     ['read', 'write', 'append', 'copy', 'move', 'remove', 'create', 'ensure'],
-    ['run', 'start', 'sync', 'wait', 'scan', 'queue', 'propose', 'commit', 'merge', 'use'],
+    ['run', 'start', 'sync', 'wait', 'scan', 'queue', 'propose', 'commit', 'merge', 'use', 'define'],
   ].flat()
 );
 const exempt = new Set([
@@ -34,6 +34,7 @@ const exempt = new Set([
   'box',
   'some',
   'tool',
+  'optional',
   'pollEvery',
 ]);
 const marked = /^\s*UNEXPECTED: /;

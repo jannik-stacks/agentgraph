@@ -10,6 +10,7 @@ import type { Applied, Event, EventCall, Move, Issue, IssueStatus } from './even
 import { type KeyClaim, type KeyLocation, makeKeyClaims } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { readPricesPath, type TokenCounts } from './prices.ts';
+import { ensureHandlers } from './define.ts';
 import type { Proposal } from './proposal.ts';
 import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { Run, Trace } from './types.ts';
@@ -85,6 +86,8 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
 } & Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
 export { issueStatuses } from './event.ts';
+export { type Context, definePlugin, optional } from './define.ts';
+export { readRequest, Refused, type Request, type Requests, Status } from './requests.ts';
 export type { Event, EventCall, Move, Issue };
 
 export type Syntax = {
@@ -273,6 +276,8 @@ export const makePlugin = <
   definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'manifest' | 'tools' | 'on' | (typeof fields)[number]> & {
     key?: Schema.Codec<K, unknown>;
     claims?: readonly { at: KeyLocation | 'on'; key: string; schema: Schema.Top }[];
+    needs?: PluginManifest['needs'];
+    handles?: PluginManifest['handles'];
     data?: typeof PluginFile.Type.data;
     tracker?: TrackerFactory<S, T>;
     syntax?: Syntax;
@@ -463,6 +468,7 @@ export const readPlugins = async (
       tools[tool] = { tool: served as Tool, plugin: name, context };
     }
   }
+  ensureHandlers(plugins.map(({ name, manifest }) => ({ name, ...manifest })));
   return {
     tools,
     pages,

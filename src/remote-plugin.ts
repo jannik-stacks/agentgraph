@@ -44,6 +44,13 @@ export const PluginManifest = Schema.Struct({
   page: Schema.optionalKey(
     Schema.Struct({ title: Schema.String, schema: SchemaDocument, watch: Schema.optionalKey(Names) })
   ),
+  needs: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ request: Schema.String, optional: Schema.optionalKey(Schema.Literal(true)) })
+    )
+  ),
+  handles: Schema.optionalKey(Names),
 });
 export type PluginManifest = typeof PluginManifest.Type;
 

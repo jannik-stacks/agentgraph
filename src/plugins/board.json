@@ -39,5 +39,11 @@
     "definitions": {}
   },
   "tools": {},
-  "hooks": ["status"]
+  "hooks": ["status"],
+  "needs": {
+    "setField": {
+      "optional": true,
+      "request": "board.setField"
+    }
+  }
 }

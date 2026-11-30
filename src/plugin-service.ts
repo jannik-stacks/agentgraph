@@ -103,6 +103,8 @@ const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
     ...(plugin.page && {
       page: { ...plugin.page, schema: toDocument(plugin.page.schema, `plugin ${plugin.name} page`) },
     }),
+    ...(plugin.needs && { needs: plugin.needs }),
+    ...(plugin.handles && { handles: plugin.handles }),
   };
 };
 
