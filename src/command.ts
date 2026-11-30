@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Effect, Redacted, Stream } from 'effect';
+import { Effect, Redacted, Stream, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { Refused, type RunCommand } from './requests.ts';
 import { type CommandExit, type SandboxCommand, SandboxError } from './types.ts';
@@ -39,19 +39,8 @@ export const readCommandLines = (run: RunCommandCall, c: SandboxCommand) =>
       const controller = new AbortController();
       const payload = {
         argv: [c.cmd, ...c.args] as const,
-        workspace: {
-          work: c.dir,
-          ...(c.home && { home: c.home }),
-          ...(c.graph && { graph: c.graph }),
-          ...(c.input && { input: c.input }),
-          ...(c.output && { output: c.output }),
-        },
-        profile: {
-          network: c.network,
-          ...(c.readonly && { readonly: true as const }),
-          ...(c.limits && { limits: c.limits }),
-          ...(c.tools && { tools: c.tools }),
-        },
+        workspace: { work: c.dir, ...Struct.pick(c, ['home', 'graph', 'input', 'output']) },
+        profile: { ...Struct.pick(c, ['network', 'limits', 'tools']), ...(c.readonly && { readonly: true as const }) },
         env: c.env,
         credentials,
         timeoutMs: c.minutes * 60_000,

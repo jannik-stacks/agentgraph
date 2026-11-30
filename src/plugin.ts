@@ -405,7 +405,7 @@ export const readPlugins = async (
     signal = new AbortController().signal
   ) =>
     makeDispatch(table, other => ({
-      ...(contexts[other] ?? contexts.engine!)(h),
+      ...contexts[other]!(h),
       ...(h.readInstances && { readInstances: h.readInstances }),
       signal,
     }))(plugin, { caller: 'engine', subject: undefined, operation: plugin });

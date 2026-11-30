@@ -187,7 +187,9 @@ describe('definePlugin', () => {
         },
       },
     });
-    const items = (await ticks.handles['test.ticks'].hook(undefined, {} as never)) as AsyncIterable<unknown>;
-    expect(await Array.fromAsync(items)).toEqual(['a', 'b']);
+    const items = (await ticks.handles!['test.ticks']!.hook(undefined, {} as never)) as AsyncIterable<unknown>;
+    const got: unknown[] = [];
+    for await (const item of items) got.push(item);
+    expect(got).toEqual(['a', 'b']);
   });
 });

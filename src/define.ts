@@ -6,7 +6,7 @@ import type { KeyLocation } from './keys.ts';
 import type { FieldProposal } from './proposal.ts';
 import {
   type Binding,
-  Events,
+  type Events,
   type ReadInstances,
   readDigest,
   readRequest,
@@ -106,12 +106,12 @@ export const definePlugin = <
   );
   for (const request of declared.keys())
     if (!Object.hasOwn(given, request)) throw new Error(`plugin ${name} lists ${request} in handles without a hook`);
-  const open = async (host: RequestHost, events = false) => ({
+  const open = async (host: RequestHost, tag?: string) => ({
     ...Struct.pick(host, ['caller', 'subject', 'operation', 'files', 'log', 'signal']),
     meta: { read: () => host.meta?.read() },
     keys: Record.fromEntries(
       await Promise.all(
-        Record.collect(events ? Record.filter(own, Schema.isSchema) : own, async (key, value) => {
+        Record.collect(tag === 'events' ? Record.filter(own, Schema.isSchema) : own, async (key, value) => {
           if (Schema.isSchema(value)) return [key, host.settings] as const;
           if (value.at.every(at => at === 'on')) return [key, undefined] as const;
           const found = key === name ? host.key : await host.claim?.('settings', '', key);
@@ -130,24 +130,20 @@ export const definePlugin = <
     const shipped = Object.hasOwn(sent, tag) ? sent[tag as keyof typeof sent] : undefined;
     const request = shipped?.request ?? declared.get(tag);
     if (!request) throw new Error(`plugin ${name} hooks ${tag}; list its request in handles`);
-    const run = runHook(request, async (payload, host) => hook(payload, (await open(host)) as never), hook);
-    if (shipped?.hook === 'watch') events = hook;
+    const run = runHook(request, async (payload, host) => hook(payload, (await open(host, tag)) as never), hook);
+    if (shipped?.hook === 'watch') events = run;
     else if (shipped) on[shipped.hook] = run;
     else handlers[tag] = { digest: readDigest(request), hook: run };
   }
-  const decode = Schema.decodeUnknownSync(Events.successSchema.success);
   const watch = async (
     host: RequestHost & { deliver: (delivery: { instance: string; events: Event[] }) => unknown }
   ) => {
     const pumped = (async () => {
       for (let failures = 0; !host.signal.aborted;)
         try {
-          for await (const item of (await events!(
-            undefined,
-            (await open(host, true)) as never
-          )) as AsyncIterable<unknown>) {
+          const items = (await events!(undefined, host)) as AsyncIterable<Rpc.SuccessChunk<typeof Events>>;
+          for await (const { instance, event } of items) {
             if (host.signal.aborted) break;
-            const { instance, event } = decode(item);
             const result = await host.deliver({ instance, events: [event] });
             if (Predicate.hasProperty(result, 'why')) host.log(String(result.why));
             failures = 0;
