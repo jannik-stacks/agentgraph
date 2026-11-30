@@ -9,91 +9,52 @@
         "widgets": {
           "type": "array",
           "items": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "title": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "type": {
-                    "type": "string",
-                    "enum": [
-                      "counter",
-                      "line",
-                      "bar",
-                      "table"
-                    ]
-                  },
-                  "days": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 90
-                  },
-                  "source": {
-                    "type": "string",
-                    "enum": [
-                      "issues"
-                    ]
-                  }
-                },
-                "required": [
-                  "title",
-                  "type",
-                  "days",
-                  "source"
-                ],
-                "additionalProperties": false
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1
               },
-              {
-                "type": "object",
-                "properties": {
-                  "title": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "type": {
-                    "type": "string",
-                    "enum": [
-                      "counter",
-                      "line",
-                      "bar",
-                      "table"
-                    ]
-                  },
-                  "days": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 90
-                  },
-                  "source": {
-                    "type": "string",
-                    "enum": [
-                      "runs",
-                      "checks",
-                      "tokens",
-                      "cost",
-                      "humans",
-                      "waiting"
-                    ]
-                  },
-                  "workflow": {
-                    "type": "string"
-                  },
-                  "step": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "title",
-                  "type",
-                  "days",
-                  "source"
-                ],
-                "additionalProperties": false
+              "type": {
+                "type": "string",
+                "enum": [
+                  "counter",
+                  "line",
+                  "bar",
+                  "table"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "runs",
+                  "checks",
+                  "tokens",
+                  "cost",
+                  "issues",
+                  "humans",
+                  "waiting"
+                ]
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 90
+              },
+              "workflow": {
+                "type": "string"
+              },
+              "step": {
+                "type": "string"
               }
-            ]
+            },
+            "required": [
+              "title",
+              "type",
+              "source",
+              "days"
+            ],
+            "additionalProperties": false
           },
           "maxItems": 24
         }

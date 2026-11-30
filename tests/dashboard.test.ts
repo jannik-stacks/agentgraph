@@ -238,13 +238,35 @@ it.each([
   [{ days: 91 }, 'between 1 and 90\n  at ["widgets"][0]["days"]'],
   [{ days: 1.5 }, 'an integer\n  at ["widgets"][0]["days"]'],
   [{ extra: true }, 'no excess property\n  at ["widgets"][0]["extra"]'],
-  [{ source: 'issues', workflow: 'issue' }, 'no excess property\n  at ["widgets"][0]["workflow"]'],
+  [
+    { source: 'issues', workflow: 'issue' },
+    'widget "Runs" sets workflow, but issues widgets take no workflow or step\n  at ["widgets"][0]',
+  ],
 ])('rejects unknown or unbounded widget input: %j', (invalid, why) => {
   expect(() =>
     Schema.decodeUnknownSync(DashboardSettings, { onExcessProperty: 'error' })({
       widgets: [{ title: 'Runs', type: 'line', source: 'runs', days: 7, ...invalid }],
     })
   ).toThrow(why);
+});
+
+it('shows a wrong widget field as a warning and no widgets without settings on the page', async () => {
+  const host = makeInstanceHost({ data: makeData() });
+  const views = await Promise.all(
+    [{ widgets: [{ title: 'Issues', type: 'line', source: 'issues', days: 2, step: 'build' }] }, undefined].map(
+      async settings => (await read(settings as typeof DashboardSettings.Type, host)).views
+    )
+  );
+  expect(views).toEqual([
+    [
+      {
+        view: 'text',
+        tone: 'warn',
+        text: 'plugins.dashboard: widget "Issues" sets step, but issues widgets take no workflow or step\n  at ["widgets"][0]',
+      },
+    ],
+    [{ view: 'text', text: 'No widgets configured in plugins.dashboard.widgets.', tone: 'muted' }],
+  ]);
 });
 
 it('skips a malformed run and issues without a tracker', async () => {

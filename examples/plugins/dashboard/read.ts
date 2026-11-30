@@ -4,7 +4,8 @@ import {
   type PageHost,
   sumHumanInteractions,
 } from '@jannik-stacks/agi/plugins';
-import { type DashboardSettings, sources, tones } from './data.ts';
+import { Result, Schema } from 'effect';
+import { DashboardSettings, type ManifestSettings, sources, tones } from './data.ts';
 
 const findDayStart = (today: number, daysBack: number) => today - daysBack * 86_400_000;
 
@@ -22,11 +23,14 @@ const readCachedEvents = (readEvents: PageHost['readEvents'], dir: string, curso
 };
 
 export const readDashboard = async (
-  settings: typeof DashboardSettings.Type,
+  settings: typeof ManifestSettings.Type | undefined,
   { readRuns, readRun, readEvents, files }: PageHost & { files: { dir: string } },
   now = new Date()
 ): Promise<PageData> => {
-  const all = settings.widgets ?? [];
+  const decoded = Schema.decodeUnknownResult(DashboardSettings)(settings ?? {});
+  if (Result.isFailure(decoded))
+    return { views: [{ view: 'text', tone: 'warn', text: `plugins.dashboard: ${decoded.failure.message}` }] };
+  const all = decoded.success.widgets;
   const today = Date.parse(formatDay(now));
   const stored = all.filter(widget => widget.source !== 'issues');
   const storeDays = Math.max(0, ...stored.map(widget => widget.days));
@@ -58,8 +62,7 @@ export const readDashboard = async (
     const days = Array.from({ length: widget.days }, (_, i) => formatDay(findDayStart(today, widget.days - i - 1)));
     const { series } = sources[widget.source];
     const values = new Map<string, number>(days.flatMap(day => series.map(name => [`${day}/${name}`, 0])));
-    const workflow = 'workflow' in widget ? widget.workflow : undefined;
-    const step = 'step' in widget ? widget.step : undefined;
+    const { workflow, step } = widget;
     let skipped = 0;
     let why = '';
     const add = (at: string, name: string, value: number) => {

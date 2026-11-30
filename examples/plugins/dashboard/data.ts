@@ -1,4 +1,4 @@
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 
 export const sources = {
   runs: { series: ['running', 'waiting', 'done', 'stopped'], note: 'Current state by start day' },
@@ -24,26 +24,28 @@ export const tones = {
   merged: 'violet',
 } as const;
 
-const widget = {
+const DashboardWidget = Schema.Struct({
   title: Schema.String.check(Schema.isNonEmpty()),
   type: Schema.Literals(['counter', 'line', 'bar', 'table']),
+  source: Schema.Literals(Object.keys(sources) as (keyof typeof sources)[]),
   days: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 90 })),
-};
+  workflow: Schema.optionalKey(Schema.String),
+  step: Schema.optionalKey(Schema.String),
+});
 
-const stored = Object.keys(sources).filter(source => source !== 'issues') as Exclude<keyof typeof sources, 'issues'>[];
+export const ManifestSettings = Schema.Struct({
+  widgets: Schema.optionalKey(Schema.Array(DashboardWidget).check(Schema.isMaxLength(24))),
+});
 
 export const DashboardSettings = Schema.Struct({
-  widgets: Schema.optionalKey(
-    Schema.Array(
-      Schema.Union([
-        Schema.Struct({ ...widget, source: Schema.Literal('issues') }),
-        Schema.Struct({
-          ...widget,
-          source: Schema.Literals(stored),
-          workflow: Schema.optionalKey(Schema.String),
-          step: Schema.optionalKey(Schema.String),
-        }),
-      ])
-    ).check(Schema.isMaxLength(24))
-  ),
+  widgets: Schema.Array(
+    DashboardWidget.check(
+      Schema.makeFilter(widget => {
+        const set = (['workflow', 'step'] as const).filter(field => widget.source === 'issues' && field in widget);
+        return !set.length || `widget "${widget.title}" sets ${set.join(' and ')}, but issues widgets take no workflow or step`;
+      })
+    )
+  )
+    .check(Schema.isMaxLength(24))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
