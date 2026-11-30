@@ -423,6 +423,7 @@
         "src/owner.ts",
         "src/tools.ts",
         "src/serve.ts",
+        "src/plugins/host.ts",
         "src/plugins/runners/disk.ts",
         "src/plugins/runners/env.ts"
       ],

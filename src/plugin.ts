@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { tool as aiTool, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import {
   Config,
@@ -25,7 +26,7 @@ import { makePriceUsd, readPricesPath, type TokenCounts } from './prices.ts';
 import { formatNeeds, type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
-import { ContainerSettings, Handle, makeDockerArgs, PluginDescription, startPlugin } from './serve.ts';
+import { ContainerSettings, Handle, makeDockerArgs, makeProcessArgs, PluginDescription, startGroup } from './serve.ts';
 import type { Run, Trace } from './types.ts';
 import {
   type CheckLogin,
@@ -390,34 +391,42 @@ export const readPlugins = async (
     isReserved: (name: string) => boolean;
     picks: Readonly<Record<string, string>>;
     dir: string;
-    launch: Parameters<typeof startPlugin>[1];
+    launch: Parameters<typeof startGroup>[1];
   }> = {}
 ) => {
   const loaded = [...list];
   const configured: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(settings ?? {})) {
+  const specs = new Map<string, Parameters<typeof startGroup>[0]>();
+  const dataDir = Effect.runSync(Effect.orDie(readDataDir));
+  const entries = Object.entries(settings ?? {}).map(([key, value]) => {
     const module = findModule(key, dir);
     const name = readPluginName(key);
-    const own = isRecord(value) ? Struct.omit(value, ['container']) : value;
-    const container = isRecord(value) && value.container !== undefined ? value.container : undefined;
-    let plugin: unknown;
-    if (container !== undefined)
-      plugin = await startPlugin(
-        {
-          name,
-          module: module ?? findShipped(key),
-          settings: own,
-          container: parseSettings(ContainerSettings, container, `${key}.container`) as typeof ContainerSettings.Type,
-          data: Effect.runSync(Effect.orDie(readDataDir)),
-        },
-        launch
+    configured[name] = isRecord(value) ? Struct.omit(value, ['container', 'group']) : value;
+    if (!isRecord(value) || (value.container === undefined && value.group === undefined)) return { key, module, name };
+    const container =
+      value.container === undefined
+        ? undefined
+        : (parseSettings(ContainerSettings, value.container, `${key}.container`) as typeof ContainerSettings.Type);
+    const group =
+      value.group === undefined ? name : (parseSettings(Schema.String, value.group, `${key}.group`) as string);
+    const at = value.group === undefined ? `plugin ${name}` : `group ${group}`;
+    const spec = specs.get(at) ?? { name: group, plugins: [], container, data: dataDir };
+    specs.set(at, spec);
+    if (!isDeepStrictEqual(spec.container, container))
+      throw new Error(
+        `plugins.${key}.container: group ${group} runs with other container settings; set the same on every plugin in it`
       );
-    else if (module) plugin = (await import(pathToFileURL(module).href)).default;
+    spec.plugins.push({ name, module: module ?? findShipped(key), settings: configured[name] });
+    return { key, module, name, spec, index: spec.plugins.length - 1 };
+  });
+  for (const { key, module, name, spec, index } of entries) {
+    const plugin: unknown = spec
+      ? (await startGroup(spec, spec.container === undefined ? makeProcessArgs : launch))[index]
+      : module && (await import(pathToFileURL(module).href)).default;
     if (isNamed(plugin) && plugin.name !== name)
       throw new Error(`plugins.${key}: serves a plugin named ${plugin.name}`);
     if (module) loaded.push(plugin);
     else if (plugin) loaded[loaded.findIndex(other => isNamed(other) && other.name === key)] = plugin;
-    configured[name] = own;
   }
   const tools: Record<string, { tool: Tool; plugin: string; context: (h: PluginHost) => PluginContext<unknown> }> = {};
   const hooks: ({

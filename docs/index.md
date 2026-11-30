@@ -52,7 +52,7 @@ The host imports these factories in `agentgraph.config.ts`. A plugin is a named 
 | `on` hooks            | Runs where the plugin runs | `eyes` reacts to deliveries, `board` updates fields, `limits` checks spend and time.       |
 | `page.read`           | Runs in engine             | The example config adds `dashboard`. Studio renders its reply.                             |
 
-A plugin runs in the engine process unless its `plugins` entry sets `container`; then it runs in its own container and serves its requests and hooks over a socket. See [containers](plugins.md#containers). Bench and Results use readers and views in Studio. <!-- code: src/plugins/index.ts src/plugin.ts#readPlugins src/serve.ts#startPlugin src/services.ts#pickTracker studio/auth.ts#readStudioAuth examples/plugins/agentgraph.config.ts studio/plugins.ts#readStudioPages -->
+A plugin runs in the engine process unless its `plugins` entry sets `group` or `container`; then it runs in a group process or container next to the engine and serves its requests and hooks over a socket. See [containers](plugins.md#containers). Bench and Results use readers and views in Studio. <!-- code: src/plugins/index.ts src/plugin.ts#readPlugins src/serve.ts#startGroup src/services.ts#pickTracker studio/auth.ts#readStudioAuth examples/plugins/agentgraph.config.ts studio/plugins.ts#readStudioPages -->
 
 ## Terms
 
