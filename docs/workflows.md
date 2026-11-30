@@ -109,7 +109,7 @@ The base update supplies commits, diffs and linked issues and pull requests. Scr
 
 ## Status on the issue
 
-Run states are `running`, `waiting`, `done` and `stopped`. For an issue, the engine gives `needs-answer` priority over `needs-review`, then `working`, then the newest ended run. A question or engine error needs an answer. A human wait with a pull request needs review. The status header follows work to its pull request. GitHub uses labels such as `agent:working`. The folder tracker uses directories. `status: false` disables the display. <!-- code: src/event.ts#issueStatuses src/context.ts#findIssueStatus src/context.ts#formatStatusHeader src/run/settle.ts#writeStatus -->
+Run states are `running`, `waiting`, `done` and `stopped`. For an issue, the engine gives `needs-answer` priority over `needs-review`, then `working`, then the newest ended run. A router run sets the ended status only when the issue has no other run. A question or engine error needs an answer. A human wait with a pull request needs review. The status header follows work to its pull request. GitHub uses labels such as `agent:working`. The folder tracker uses directories. `status: false` disables the display. <!-- code: src/event.ts#issueStatuses src/context.ts#findIssueStatus src/context.ts#formatStatusHeader src/run/settle.ts#writeStatus -->
 
 ## Order and limits
 

@@ -74,6 +74,26 @@ describe('the issue status', () => {
     ).toBe('stopped');
   });
 
+  it('takes an ended work run over a later router run', () => {
+    const routed = { ...run, id: 'router-7', workflow: 'router', started: '2026-10-22T11:00:00Z' };
+    const stopped = { ...run, status: 'stopped' as const };
+    expect([
+      findIssueStatus([stopped, { ...routed, status: 'done' }], true, 'router'),
+      findIssueStatus([stopped, { ...routed, status: 'waiting', reason: 'Which one?' }], true, 'router'),
+      findIssueStatus([{ ...routed, status: 'done' }], true, 'router'),
+    ]).toEqual(['stopped', 'needs-answer', 'done']);
+    const steps = () => ['plan', 'implement'];
+    const header = formatStatusHeader(
+      [stopped, { ...routed, status: 'done' }],
+      true,
+      steps,
+      () => ({ usd: 0 }),
+      {},
+      'router'
+    );
+    expect(header.split('\n')[0]).toBe('> ※ Stopped at implement, step 2 of 2');
+  });
+
   it('counts a run waiting on a run it started as working', () => {
     const child = { ...run, id: 'child', parent: run.id, status: 'done' as const };
     expect(findIssueStatus([{ ...run, status: 'waiting', waiting: { on: 'run', id: 'child' } }, child], true)).toBe(

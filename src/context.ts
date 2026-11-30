@@ -132,8 +132,11 @@ const findRunStatus = (run: Run, runs: Run[], pulled: boolean): IssueStatus =>
         : 'needs-review'
       : run.status;
 
-export const findIssueStatus = (runs: Run[], pulled: boolean): IssueStatus | undefined => {
-  const all = runs.toSorted((a, b) => a.started.localeCompare(b.started)).map(r => findRunStatus(r, runs, pulled));
+const sortWorkLast = (runs: Run[], router?: string) =>
+  runs.toSorted((a, b) => +(a.workflow !== router) - +(b.workflow !== router) || a.started.localeCompare(b.started));
+
+export const findIssueStatus = (runs: Run[], pulled: boolean, router?: string): IssueStatus | undefined => {
+  const all = sortWorkLast(runs, router).map(r => findRunStatus(r, runs, pulled));
   return (['needs-answer', 'needs-review', 'working'] as const).find(s => all.includes(s)) ?? all.at(-1);
 };
 
@@ -187,12 +190,13 @@ export const formatStatusHeader = (
   pulled: boolean,
   steps: (run: Run) => string[],
   spend: (run: Run) => Parameters<typeof formatSpend>[0],
-  links: { pull?: string; studio?: string } = {}
+  links: { pull?: string; studio?: string } = {},
+  router?: string
 ) => {
-  const status = findIssueStatus(runs, pulled);
+  const status = findIssueStatus(runs, pulled, router);
   if (!status) return '';
-  const sorted = runs.toSorted((a, b) => a.started.localeCompare(b.started));
-  const shown = sorted.findLast(r => findRunStatus(r, runs, pulled) === status)!;
+  const sorted = sortWorkLast(runs);
+  const shown = sortWorkLast(runs, router).findLast(r => findRunStatus(r, runs, pulled) === status)!;
   const names = steps(shown);
   const at = names.indexOf(shown.step) + 1;
   const line =
