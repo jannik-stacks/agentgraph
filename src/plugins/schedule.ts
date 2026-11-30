@@ -1,6 +1,6 @@
-import { Cron, Schema } from 'effect';
+import { Cron, Record, Schema } from 'effect';
 import { PositiveInt } from '../event.ts';
-import { makePlugin } from '../plugin.ts';
+import { definePlugin, ReadInstances } from '../plugin.ts';
 
 const Schedule = Schema.Union([
   Schema.Struct({ every: Schema.String, issue: PositiveInt }),
@@ -18,44 +18,44 @@ const findNextSlot = (schedule: Schedule, after: number) => {
   return (Math.floor(after / period) + 1) * period;
 };
 
-const schedule = () =>
-  makePlugin({
-    name: 'schedule',
-    claims: [{ at: 'on', key: 'schedule', schema: Schedule }],
-    watch: async ({ readInstances, deliver, log }) => {
-      const start = Date.now();
-      const last = new Map<string, number>();
-      const tick = async () => {
-        const now = Date.now();
-        let wake = now + 60_000;
-        for (const i of await readInstances())
-          for (const [workflow, { schedule: plan }] of Object.entries(i.on) as [string, { schedule?: Schedule }][]) {
-            if (!plan) continue;
-            const key = `${i.name}/${workflow}`;
-            let [due, slot] = [undefined as number | undefined, findNextSlot(plan, last.get(key) ?? start)];
-            while (slot <= now) [due, slot] = [slot, findNextSlot(plan, slot)];
-            wake = Math.min(wake, slot);
-            if (due === undefined) continue;
-            last.set(key, due);
-            const at = new Date(due).toISOString();
-            const trigger = { workflow, key: 'schedule' };
-            const event = { id: `${key}@${at}`, issue: plan.issue, kind: 'trigger' as const, actor: 'schedule' };
-            await deliver({ instance: i.name, events: [{ ...event, bot: true, trusted: true, at, trigger }] });
-          }
-        return wake;
-      };
-      let timer: NodeJS.Timeout | undefined;
-      let stopped = false;
-      const loop = (): Promise<void> =>
-        tick()
-          .catch((e: Error) => (log(`tick failed: ${e.message}`), Date.now() + 60_000))
-          .then(wake => void (stopped || (timer = setTimeout(loop, Math.max(0, wake - Date.now())))));
-      await loop();
-      return async () => {
-        stopped = true;
-        clearTimeout(timer);
-      };
-    },
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
   });
 
-export default schedule;
+export default definePlugin({
+  name: 'schedule',
+  keys: { schedule: { at: ['on'], schema: Schedule } },
+  needs: { readInstances: ReadInstances },
+  hooks: {
+    async *events(_, { needs, log, signal }) {
+      const start = Date.now();
+      const last = new Map<string, number>();
+      while (!signal.aborted) {
+        const now = Date.now();
+        let wake = now + 60_000;
+        try {
+          for (const { name, on } of await needs.readInstances())
+            for (const [workflow, keys] of Record.toEntries(on)) {
+              if (keys.schedule === undefined) continue;
+              const plan = Schema.decodeUnknownSync(Schedule)(keys.schedule);
+              const key = `${name}/${workflow}`;
+              let [due, slot] = [undefined as number | undefined, findNextSlot(plan, last.get(key) ?? start)];
+              while (slot <= now) [due, slot] = [slot, findNextSlot(plan, slot)];
+              wake = Math.min(wake, slot);
+              if (due === undefined) continue;
+              last.set(key, due);
+              const at = new Date(due).toISOString();
+              const trigger = { workflow, key: 'schedule' };
+              const event = { id: `${key}@${at}`, issue: plan.issue, kind: 'trigger' as const, actor: 'schedule' };
+              yield { instance: name, event: { ...event, bot: true, trusted: true, at, trigger } };
+            }
+        } catch (error) {
+          log(`tick failed: ${String(error)}`);
+        }
+        await sleep(Math.max(0, wake - Date.now()), signal);
+      }
+    },
+  },
+});

@@ -87,7 +87,7 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
 
 export { issueStatuses } from './event.ts';
 export { type Context, definePlugin, optional } from './define.ts';
-export { readRequest, Refused, type Request, type Requests, Status } from './requests.ts';
+export { ReadInstances, readRequest, Refused, type Request, type Requests, Status } from './requests.ts';
 export type { Event, EventCall, Move, Issue };
 
 export type Syntax = {
