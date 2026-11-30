@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
-import type { Tracker, TrackerSetup } from './tracker.ts';
-import { makeSubjectsLayer, type Subjects } from './reads.ts';
+import { makeSubjectsLayer, ReadCheckoutToken, ReadSubject, ReadTracker, Subjects } from './subjects.ts';
+import type { Rpc } from 'effect/rpc';
+import type { PluginRequest } from './requests.ts';
 import type { RunCommandCall } from './command.ts';
 import { CheckLogin, RunCommand } from './requests.ts';
 import { makeSandbox } from './mirror.ts';
@@ -26,7 +27,6 @@ import {
   readPluginEnv,
   readPlugins,
   type RunnerHost,
-  type TrackerHost,
 } from './plugin.ts';
 import { Runner, sandboxImage } from './sandbox.ts';
 import { SandboxError } from './types.ts';
@@ -113,12 +113,13 @@ export type Settings = Effect.Success<typeof readAllSettings>;
 
 export const readAllSettings = Effect.gen(function* () {
   const s = yield* readSettings;
-  const { env, trackers } = yield* Effect.tryPromise({
+  const registry = yield* Effect.tryPromise({
     try: () => readConfiguredPlugins(s.config),
     catch: e => e as Error,
   });
+  const { env } = registry;
   const pluginEnv = yield* readPluginEnv(Object.values(env).flat());
-  const inferred = Object.keys(trackers).find(name => env[name]!.some(variable => pluginEnv[variable]));
+  const inferred = readTrackerNames(registry).find(name => env[name]!.some(variable => pluginEnv[variable]));
   return { ...s, tracker: s.tracker || (inferred ?? ''), pluginEnv };
 });
 
@@ -211,44 +212,63 @@ export const whyRunnerRefuses = (
         Effect.catch(e => Effect.succeed('detail' in e ? e.detail : e.message))
       );
 
+const readTrackerNames = (registry: Registry) =>
+  [...registry.handlers.values()].flatMap(h => (h.request === ReadSubject._tag ? [h.plugin] : []));
+
 export const pickTracker = async (name: string, config: string) => {
   if (!name) return { problem: 'name a tracker with AGENTGRAPH_TRACKER or set the App env' };
   const registry = await readConfiguredPlugins(config);
-  const trackers = registry.trackers as Record<string, (host: PluginHost & TrackerHost) => TrackerSetup>;
+  const trackers = readTrackerNames(registry);
   const watches = (tracker: string) =>
-    Object.entries(registry.watches).filter(([plugin]) => plugin === tracker || !Object.hasOwn(trackers, plugin));
-  if (Object.hasOwn(trackers, name))
-    return { plugin: name, tracker: trackers[name]!, watches: watches(name), registry };
+    Object.entries(registry.watches).filter(([plugin]) => plugin === tracker || !trackers.includes(plugin));
+  if (trackers.includes(name)) return { plugin: name, watches: watches(name), registry };
   const dir = resolve(name);
   if (!existsSync(dir))
-    return { problem: `no tracker plugin ${name} and no folder ${dir}; trackers: ${Object.keys(trackers).join(', ')}` };
-  return { plugin: 'folder', tracker: trackers.folder!, watches: watches('folder'), dir, registry };
+    return { problem: `no tracker plugin ${name} and no folder ${dir}; trackers: ${trackers.join(', ')}` };
+  return { plugin: 'folder', watches: watches('folder'), dir, registry };
 };
 
 export const makeTrackerSetup = async (
   s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'config' | 'tracker' | 'trackerDir'>
-): Promise<TrackerSetup<Tracker | Subjects> & Partial<Pick<ServedInstance, 'watches' | 'dir' | 'tracker'>>> => {
+) => {
   const picked = await pickTracker(s.tracker, s.config);
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = picked.dir ?? s.trackerDir;
   const host = { data: s.data, env: s.pluginEnv };
-  const setup = picked.tracker({ ...host, ...Struct.pick(s, ['repo', 'studio']), ...(dir && { dir }) });
-  if (setup.origin.mirror && dir && dirname(setup.origin.mirror) !== dir)
+  const handles = (request: PluginRequest) => picked.registry.handlers.has(`${picked.plugin}/${request._tag}`);
+  const makeLayer = (studio: string, trust?: readonly string[], as?: string) => {
+    const tracker = {
+      plugin: picked.plugin,
+      ...(dir && { dir }),
+      ...(trust && { trust }),
+      ...(as && { as }),
+      ...(studio && { studio }),
+    };
+    return makeSubjectsLayer(
+      tracker,
+      (subject, operation) =>
+        picked.registry.openRequests('engine', { ...host, repo: s.repo, tracker }, undefined, subject, operation),
+      handles
+    );
+  };
+  const send = <R extends PluginRequest>(request: R) =>
+    Effect.flatMap(Subjects, x => x.send(request, undefined as Rpc.Payload<R>)).pipe(Effect.provide(makeLayer('')));
+  const read = await Effect.runPromise(send(ReadTracker));
+  if (read.mirror && dir && dirname(read.mirror) !== dir)
     throw new Error(
       `tracker ${s.tracker} keeps its issues outside ${s.trackerDir}; an instance tracker wraps the folder it is given`
     );
-  const reads = (trust?: readonly string[]) => {
-    const tracker = { plugin: picked.plugin, ...(dir && { dir }), ...(trust && { trust }) };
-    return makeSubjectsLayer(tracker, subject =>
-      picked.registry.openRequests('engine', { ...host, repo: s.repo, tracker }, undefined, subject)
-    );
-  };
-  const { layer, writeAs, ...rest } = setup;
   return {
-    ...rest,
-    layer: trust => Layer.merge(layer(trust), reads(trust)),
-    ...(writeAs && { writeAs: (as, trust) => Layer.merge(writeAs(as, trust), reads(trust)) }),
-    watches: Object.fromEntries(picked.watches.map(([plugin, watch]) => [plugin, more => watch({ ...host, ...more })])),
+    ...read,
+    ...(handles(ReadCheckoutToken) && { token: send(ReadCheckoutToken) }),
+    layer: (trust?: readonly string[], as?: string) =>
+      makeLayer(read.links ? s.studio : '', trust, read.local ? as : undefined),
+    watches: Object.fromEntries(
+      picked.watches.map(([plugin, watch]) => [
+        plugin,
+        (more: Parameters<typeof watch>[0]) => watch({ ...host, ...more }),
+      ])
+    ) as ServedInstance['watches'],
     tracker: picked.plugin,
     ...(dir && { dir }),
   };
@@ -278,12 +298,14 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
     const runner = runners([s.runner, s.config], () => pickRunner(s.runner, s.config));
     return Layer.unwrap(
       Effect.gen(function* () {
-        const { layer: tracker, origin } = yield* Effect.promise(() => current);
+        const { layer: tracker, origin, mirror, token } = yield* Effect.promise(() => current);
         const found = yield* Effect.promise(() => runner);
         if ('problem' in found) return yield* Effect.die(new Error(found.problem));
         const sandbox = makeSandbox({
           data: s.data,
-          ...origin,
+          origin,
+          ...(mirror && { mirror }),
+          ...(token && { token }),
           run: found.run({ data: s.data, env: s.pluginEnv }),
         }).pipe(Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s)))));
         const config = yield* readHarnessFile(s).pipe(

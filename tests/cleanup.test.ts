@@ -7,7 +7,7 @@ import { getCheckoutPaths, removeBranch } from '../src/mirror.ts';
 import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
-import { Subjects } from '../src/reads.ts';
+import { Subjects } from '../src/subjects.ts';
 import { readIssueNumber } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
@@ -73,7 +73,7 @@ describe('landed checkout cleanup', () => {
     const locks = new Map([[7, Semaphore.makeUnsafe(1)]]);
     await engine.run(
       Effect.flatMap(Store, store =>
-        Effect.updateService(scanIssuesAndRunningRuns(graph, 0, undefined, undefined, locks), Sandbox, sandbox => ({
+        Effect.updateService(scanIssuesAndRunningRuns(graph, undefined, undefined, locks), Sandbox, sandbox => ({
           ...sandbox,
           readBranches: () =>
             Effect.andThen(

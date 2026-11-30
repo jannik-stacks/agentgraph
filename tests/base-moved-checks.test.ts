@@ -4,7 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import { Effect, Exit, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import { readSubject } from '../src/reads.ts';
+import { readSubject } from '../src/subjects.ts';
 import { findIssueNumbers } from '../src/plugins/folder.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -87,7 +87,6 @@ describe('a base that moved', () => {
         judged,
         [start('r2'), reply({ kind: 'comment', body: 'Fine.' })],
       ],
-      undefined,
       spec => existsSync(join(spec.dir, 'hello.txt')) && seen.push(readFileSync(join(spec.dir, 'hello.txt'), 'utf8'))
     );
     await run(syncIssue(graph));

@@ -9,8 +9,17 @@ import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
-import { type Tracker, type TrackerSetup, writeProposal } from './tracker.ts';
-import { findSubjects, readSubject, readSubjectEvents, type Subjects } from './reads.ts';
+import { findSubjects, readSubject, readSubjectEvents, SubjectClose, Subjects, writeProposal } from './subjects.ts';
+import {
+  mergePull,
+  PullExport,
+  PullMerge,
+  PullRead,
+  PullReview,
+  runPullRequest,
+  writeClosedIssue,
+} from './trackers.ts';
+import type { PluginRequest } from './requests.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
@@ -29,21 +38,28 @@ export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, dat
 
 export const makeInstanceHost = (
   config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks']; format?: Syntax['format'] },
-  tracker?: Omit<TrackerSetup, 'layer'> & { layer: Layer.Layer<Tracker | Subjects> },
+  tracker?: { layer: Layer.Layer<Subjects>; local?: true | undefined },
   local?: { instance: Instance; drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
   const { data } = config;
   const store: InstanceHost['store'] = Effect.runSync(Store.pipe(Effect.provide(fileStore(data))));
-  const services =
-    tracker && Effect.runSync(Effect.cached(Effect.provide(Effect.context<Tracker | Subjects>(), tracker.layer)));
+  const services = tracker && Effect.runSync(Effect.cached(Effect.provide(Effect.context<Subjects>(), tracker.layer)));
   const missing = new TrackerError({ message: 'this studio serves no tracker' });
-  const provided = <A>(effect: Effect.Effect<A, TrackerError, Tracker | Subjects>) =>
+  const provided = <A>(effect: Effect.Effect<A, TrackerError, Subjects>) =>
     services ? Effect.flatMap(services, context => Effect.provide(effect, context)) : Effect.fail(missing);
   const fail = (e: unknown) => ActionError.make({ message: e instanceof Error ? e.message : String(e) });
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });
   const refuse = Effect.fail(ActionError.make({ message: 'this host serves no instance' }));
-  const own = <A>(act: ((i: Instance) => Promise<A>) | false | undefined) =>
-    local && act ? attempt(() => act(local.instance)) : refuse;
+  const own = <A>(request: PluginRequest, act: (i: Instance) => Effect.Effect<A, TrackerError, Subjects>) =>
+    local && services
+      ? provided(
+          Effect.flatMap(Subjects, subjects =>
+            subjects.handles(request)
+              ? act(local.instance)
+              : Effect.fail(new TrackerError({ message: 'this host serves no instance' }))
+          )
+        ).pipe(Effect.mapError(fail))
+      : refuse;
   const listOn = (issue?: number) => Effect.map(store.list(), runs => runs.filter(r => isRunOn(r, issue)));
   const actions = Actions.of({
     runs: () => refuse,
@@ -58,7 +74,13 @@ export const makeInstanceHost = (
     show: ({ issue }) =>
       Effect.gen(function* () {
         const runs = yield* listOn(issue);
-        const pull = issue && tracker?.readPull ? yield* attempt(() => tracker.readPull!(data, issue)) : undefined;
+        const pull = issue
+          ? yield* provided(
+              Effect.flatMap(Subjects, subjects =>
+                subjects.handles(PullRead) ? runPullRequest(PullRead, data, issue, {}) : Effect.succeed(undefined)
+              )
+            )
+          : undefined;
         const issues =
           issue === undefined
             ? yield* provided(findSubjects())
@@ -68,7 +90,7 @@ export const makeInstanceHost = (
         return { issues, runs, notes: yield* readEngineErrors(store, data, runs) };
       }).pipe(Effect.mapError(fail)),
     say: ({ issue, text }) =>
-      (!tracker || tracker.writeAs
+      (!tracker || tracker.local
         ? provided(
             writeProposal(issue, {
               kind: 'comment',
@@ -92,13 +114,14 @@ export const makeInstanceHost = (
     label: ({ id, patch }) => writeStoredRunLabels(data, id, patch).pipe(Effect.mapError(fail)),
     instruct: instruction => (local ? attempt(() => local.drive(instruction)) : refuse),
     review: ({ issue, verdict, text }) =>
-      own(
-        tracker?.writePullEvent && (i => tracker.writePullEvent!(i, issue, { kind: verdict, comment: { body: text } }))
+      own(PullReview, i => runPullRequest(PullReview, i.data, issue, { kind: verdict, comment: { body: text } })),
+    merge: ({ issue }) => own(PullMerge, i => mergePull(i.data, issue)),
+    export: ({ issue, ...to }) =>
+      own(PullExport, i =>
+        Effect.map(runPullRequest(PullExport, i.data, issue, { checkout: i.checkout, ...to }), result => result ?? null)
       ),
-    merge: ({ issue }) => own(tracker?.merge && (i => tracker.merge!(i, issue))),
-    export: ({ issue, ...to }) => own(tracker?.export && (async i => (await tracker.export!(i, issue, to)) ?? null)),
     prune: ({ apply }) => attempt(() => pruneLogs(data, apply)),
-    close: ({ issue }) => own(tracker?.close && (i => tracker.close!(i, issue))),
+    close: ({ issue }) => own(SubjectClose, i => writeClosedIssue(i.data, issue)),
   });
   return {
     data,

@@ -1,12 +1,12 @@
 # Plugins
 
 ```ts
-import { definePlugin, FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
+import { FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 
 export default makePlugin({
   name: 'issues',
-  needs: definePlugin({ name: 'issues', needs: { find: FindSubjects } }).needs,
+  needs: { find: FindSubjects },
   tools: {
     issues: tool({
       description: 'Search issues in this repository by keywords',
@@ -69,12 +69,12 @@ export default { ...config, plugins: [...config.plugins, dashboard], bench: { se
 
 The config gives the engine the manifest for graph validation. On the first service call it opens the URL or starts a child process, then compares `GET /manifest` with the configured JSON. A mismatch fails the call. A manifest field this engine does not know fails the load, so a manifest from another version is not half read. A spawned service runs as the host user in `<data>/plugins/<name>`. A URL service can run in a separate container. <!-- code: src/remote-plugin.ts#makeService src/remote-plugin.ts#openService src/remote-plugin.ts#startService examples/deploy/plugin/compose.yaml -->
 
-| Service environment | Use |
-| --- | --- |
-| `AGENTGRAPH_PLUGIN_ARGS` | JSON argument to the exported plugin factory. A module may also export a definition. |
-| `AGENTGRAPH_PLUGIN_SETTINGS` | Graph settings for a spawned service. Configure these on the server for a URL service. |
-| `AGENTGRAPH_PLUGIN_SECRET` | Bearer secret. Spawn generates one. A service with `AGENTGRAPH_PLUGIN_PORT` refuses to start without it. |
-| `AGENTGRAPH_PLUGIN_PORT` | Listen on all interfaces at this port. Without it the child uses a free loopback port and exits when stdin closes. |
+| Service environment          | Use                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `AGENTGRAPH_PLUGIN_ARGS`     | JSON argument to the exported plugin factory. A module may also export a definition.                               |
+| `AGENTGRAPH_PLUGIN_SETTINGS` | Graph settings for a spawned service. Configure these on the server for a URL service.                             |
+| `AGENTGRAPH_PLUGIN_SECRET`   | Bearer secret. Spawn generates one. A service with `AGENTGRAPH_PLUGIN_PORT` refuses to start without it.           |
+| `AGENTGRAPH_PLUGIN_PORT`     | Listen on all interfaces at this port. Without it the child uses a free loopback port and exits when stdin closes. |
 
 The service imports the module and calls its factory before clearing the setup variables. In the [Compose example](../examples/deploy/plugin/compose.yaml), `limits` needs no service settings, because the engine sends its keys with each call. <!-- code: src/plugin-service.ts src/define.ts#definePlugin -->
 
@@ -114,13 +114,13 @@ Host values such as `github({ listen: { port: 5188 } })` are config arguments. T
 
 ## Run hooks
 
-| Hook | When it runs | Reply |
-| --- | --- | --- |
-| `delivery` | A run takes events | Optional `meta`. The `eyes` plugin reacts to comments, labels and board moves. |
-| `status` | The displayed issue status changes | Optional `meta`. The `board` plugin maps status to project field values. |
-| `end` | The run settles as done or stopped | Optional `meta`. |
-| `session` | Before and between attempts, at session start, on a pass condition change, after a timeout or a trusted event for a run waiting on a plugin | Optional `meta`, `minutes`, `costNote`, `call` and `watch`. |
-| `event` | A trusted event has a registered move | A move, `{ move, why, usd }`, or no decision. |
+| Hook       | When it runs                                                                                                                                | Reply                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `delivery` | A run takes events                                                                                                                          | Optional `meta`. The `eyes` plugin reacts to comments, labels and board moves. |
+| `status`   | The displayed issue status changes                                                                                                          | Optional `meta`. The `board` plugin maps status to project field values.       |
+| `end`      | The run settles as done or stopped                                                                                                          | Optional `meta`.                                                               |
+| `session`  | Before and between attempts, at session start, on a pass condition change, after a timeout or a trusted event for a run waiting on a plugin | Optional `meta`, `minutes`, `costNote`, `call` and `watch`.                    |
+| `event`    | A trusted event has a registered move                                                                                                       | A move, `{ move, why, usd }`, or no decision.                                  |
 
 For example, `plugins: { board: { project: acme/3, fields: { Status: { working: In progress, done: Done } } } }` sets two field values. An unmapped status clears the field. GitHub needs project write access. <!-- code: src/plugins/eyes.ts#eyes src/plugins/board.ts#Settings src/plugins/github.ts#readProjectToken -->
 
@@ -163,7 +163,7 @@ A loop starts each non-tracker watch and the selected tracker's watch, once per 
 
 ## Trackers
 
-A tracker factory receives the repository, Studio URL and optional tracker directory. It returns `layer(trust)`, whose service handles the write requests `subject.write`, `subject.findWrite`, `subject.setStatus` and `subject.setHeader`, and an `origin` for git. The tracker plugin also handles the `subject.read`, `subjects.find`, `subjects.events` and `checkout.base` requests, which `makeReadHandlers` builds. A folder tracker also supplies local review, merge, close and export operations. A custom tracker can wrap the shipped factory and its read handlers and preserve its origin. [Folder tracker example](../examples/plugins/trackers/my-folder.ts). <!-- code: src/plugin.ts#TrackerHost src/tracker.ts#TrackerSetup src/writes.ts#WriteHandlers src/services.ts#makeTrackerSetup src/plugins/subjects.ts#makeReadHandlers -->
+A tracker plugin is a plugin that handles `subject.read`. It answers `tracker.read` with the git `origin`, an optional local `mirror`, `links: true` when bot posts may link to the Studio, and `local: true` when local verbs such as `agi start` and `agi say` may write as the instance owner. It may answer `checkout.token` with a token for fetching the origin. It also handles the `subjects.find`, `subjects.events` and `checkout.base` requests and the write requests `subject.write`, `subject.findWrite`, `subject.setStatus`, `subject.setHeader`, `subject.close`, `subject.readData` and `subject.writeData`, which `makeSubjectHandlers` builds. The engine passes the selected tracker, its folder, trust list and writer as `host.tracker`. A write that changes the checkout gets a lease the engine holds for the length of the write, and the handler reads it with `readLease`. A folder tracker also handles `pull.read`, `pull.review`, `pull.merge` and `pull.export`. The engine passes the branch the issue's latest run worked on as `branch` and closes the issue behind a merged branch with a second `subject.close`. A custom tracker can wrap the shipped handlers and preserve its origin. [Folder tracker example](../examples/plugins/trackers/my-folder.ts). <!-- code: src/subjects.ts#ReadTracker src/subjects.ts#ReadCheckoutToken src/subjects.ts#WriteSubject src/plugins/pulls.ts#PullMerge src/subjects.ts#SubjectClose src/subjects.ts#readLease src/services.ts#makeTrackerSetup src/plugins/subjects.ts#makeSubjectHandlers -->
 
 ## Runners
 
@@ -194,11 +194,11 @@ export type PageHost = {
 };
 ```
 
-| View | Fields Studio renders |
-| --- | --- |
-| `text` | `text` and optional `tone` (`muted` or `warn`). |
-| `days` | `title`, `note`, `total` and rows with `day`, `series` and `value`. Select `counter`, `bar`, `line` or `table`. Each counter bar segment shows its series name and total on hover. Optional fields set USD units, series tones and a skipped count with a reason. |
-| `action` | A button with `text`. It submits `input` to the Studio `say` or `label` action with the current user's permissions. |
+| View     | Fields Studio renders                                                                                                                                                                                                                                             |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `text`   | `text` and optional `tone` (`muted` or `warn`).                                                                                                                                                                                                                   |
+| `days`   | `title`, `note`, `total` and rows with `day`, `series` and `value`. Select `counter`, `bar`, `line` or `table`. Each counter bar segment shows its series name and total on hover. Optional fields set USD units, series tones and a skipped count with a reason. |
+| `action` | A button with `text`. It submits `input` to the Studio `say` or `label` action with the current user's permissions.                                                                                                                                               |
 
 A plugin declares `page: { title, schema, read }`. The service encodes the reply with the page schema. Studio checks it against `PageData` and renders it at `/<instance>/plugins/<name>`. The header shows the snapshot time (`at` or the current time) and “Days use UTC.” Page reads can request runs, checks, traces and events from that instance. Without a run data folder, Studio lists the page and shows “No instance with run data is served.” <!-- code: src/page.ts#PageData src/page.ts#PageHost src/plugin-service.ts#readPage studio/plugins.ts#makePageHost studio/plugins.ts#readDataPages studio/src/DataPage.tsx#DataPage src/engine.ts#makeActionWebHandler -->
 

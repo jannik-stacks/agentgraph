@@ -8,14 +8,13 @@ import { syncIssue } from '../src/run/sync.ts';
 import { Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
 import type { HookContext } from '../src/plugin.ts';
-import { writeSubject } from '../src/tracker.ts';
-import { readSubject } from '../src/reads.ts';
+import { readSubject, writeSubject } from '../src/subjects.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { SessionStop } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { transition } from '../src/workflow.ts';
 import { readHookMoves } from '../src/run/events.ts';
-import { fakeDocker, makeTestHook, reply, start, withLimits } from './fixtures.ts';
+import { fakeDocker, addTestHook, reply, start, withLimits } from './fixtures.ts';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { driveStored, fresh, graph, makeTestEvent, readTrace, services, w, world } from './world.ts';
 
@@ -261,10 +260,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       Effect.runPromise(driveStored(w, r, h).pipe(Effect.provide(layer)));
     return { seen, drive, layer };
   };
-  const withHook = (h: Graph, hook: { name: string; on: object }): Graph => ({
-    ...h,
-    registry: { ...h.registry, hooks: [makeTestHook(hook), ...h.registry.hooks] },
-  });
+  const withHook = (h: Graph, hook: { name: string; on: object }) => addTestHook(h, hook);
 
   it('waits on minutes after a timeout until a higher minutes label', async () => {
     const where = world();

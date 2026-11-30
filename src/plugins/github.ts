@@ -1,22 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { promisify } from 'node:util';
-import {
-  Cache,
-  Clock,
-  Config,
-  Effect,
-  Exit,
-  Layer,
-  Option,
-  Redacted,
-  Schedule,
-  Schema,
-  Stream,
-  Semaphore,
-} from 'effect';
-import { isBotLogin, isAgentBranch, branchPrefix, Tracker, type TrackerSetup } from '../tracker.ts';
-import { type Applied, type Comment, type Event, type Issue, readIssueNumber } from '../event.ts';
+import { Cache, Clock, Config, Effect, Exit, Option, Redacted, Schedule, Schema, Stream, Semaphore } from 'effect';
+import { type Applied, type Comment, type Event, type Issue, isBotLogin, readIssueNumber } from '../event.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -29,7 +15,7 @@ import {
   writePushTree,
 } from './posts.ts';
 import { makeHandler, makePlugin, Refused } from '../plugin.ts';
-import type { WriteHandlers } from '../writes.ts';
+import type { Rpc } from 'effect/rpc';
 import { SetField } from './board.ts';
 import { reviewTriggers } from './defaults.ts';
 import { pollEvery } from './poll.ts';
@@ -38,16 +24,25 @@ import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Checkout, TrackerError, type SandboxError } from '../types.ts';
-import { type SubjectFilter } from '../reads.ts';
+import {
+  type FindWrite,
+  readLease,
+  type SetHeader,
+  type SetStatus,
+  type SubjectFilter,
+  type SubjectWriteData,
+  type WriteSubject,
+} from '../subjects.ts';
 import {
   formatWithheldNote,
   makeIssueFilter,
-  makeReadHandlers,
+  makeSubjectHandlers,
+  type SubjectBinding,
   parseIssueLinks,
   parseIssueSearch,
 } from './subjects.ts';
 import type { RequestHost } from '../define.ts';
-import { hostGit, mergeTreeOnto, commitPublishedTree, readGit } from '../git.ts';
+import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, commitPublishedTree, readGit } from '../git.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type User = { login: string; type?: string } | null | undefined;
@@ -1202,10 +1197,10 @@ export const makeGithub = (
 
     const refused = new Set<number>();
 
-    const writes: WriteHandlers = {
-      'subject.write': ({ proposal, link, work }, { subject }) => {
+    const writes = {
+      write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, { subject }: SubjectBinding) => {
         const { posted, at } = makePostableProposal(proposal, link, studio);
-        return Effect.map(act(Number(subject.id), posted, work), (done): Applied => ({
+        return Effect.map(act(Number(subject.id), posted, readLease(checkout)), (done): Applied => ({
           proposal,
           ok: true,
           ...done,
@@ -1217,7 +1212,7 @@ export const makeGithub = (
           )
         );
       },
-      'subject.findWrite': ({ proposal: p }, { subject, operation }) => {
+      findWrite: ({ proposal: p }: Rpc.Payload<typeof FindWrite>, { subject, operation }: SubjectBinding) => {
         type Posted = { id: number; number: number; html_url: string; body?: string | null };
         const find = (posts: Posted[], id: (post: Posted) => number) => {
           const post = posts.find(c => isPostedBy(c.body ?? '', operation));
@@ -1232,9 +1227,9 @@ export const makeGithub = (
         const thread = p.under === undefined ? `issues/${subject.id}` : `pulls/${subject.id}`;
         return Effect.map(all<Posted>(`${repo}/${thread}/comments?per_page=100`), c => find(c, post => post.id));
       },
-      'subject.setStatus': ({ to, names }, { subject }) =>
+      setStatus: ({ to, names }: Rpc.Payload<typeof SetStatus>, { subject }: SubjectBinding) =>
         Effect.asVoid(act(Number(subject.id), makeStatusLabel(to, names))),
-      'subject.setHeader': ({ header }, { subject }) => {
+      setHeader: ({ header }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) => {
         const number = Number(subject.id);
         return Effect.gen(function* () {
           if (refused.has(number)) return;
@@ -1251,6 +1246,13 @@ export const makeGithub = (
           )
         );
       },
+      writeData: ({ owner, value }: Rpc.Payload<typeof SubjectWriteData>, { subject }: SubjectBinding) =>
+        Effect.gen(function* () {
+          const number = Number(subject.id);
+          const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
+          const next = makeBodyWithData(body ?? '', { ...readBodyData(body ?? ''), [owner]: value });
+          yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
+        }),
     };
 
     const reads = {
@@ -1259,11 +1261,7 @@ export const makeGithub = (
         query === undefined ? issues(filter) : searchIssues(query, { ...filter, ...(limit && { limit }) }),
       issue,
       readEvents,
-    };
-    const tracker: Tracker['Service'] = {
-      plugin: 'github',
-      writes,
-      readData: number =>
+      readData: (number: number) =>
         Effect.map(
           gh<{ body?: string | null; labels: ({ name?: string } | string)[] }>('GET', `${repo}/issues/${number}`),
           issue => ({
@@ -1271,22 +1269,10 @@ export const makeGithub = (
             github: { labels: issue.labels.map(l => (typeof l === 'string' ? l : (l.name ?? ''))) },
           })
         ),
-      writeData: (number, owner, value) =>
-        Effect.gen(function* () {
-          const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
-          const next = makeBodyWithData(body ?? '', { ...readBodyData(body ?? ''), [owner]: value });
-          yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
-        }),
-      slug: me,
-      ...(studio && { studio }),
     };
-    return { reads, tracker };
+    return { reads, writes };
   }
 };
-
-/** @internal */
-export const githubTracker = (...args: Parameters<typeof makeGithub>): Layer.Layer<Tracker> =>
-  Layer.sync(Tracker, () => makeGithub(...args).tracker);
 
 export const readInstallationReach = (app: { repo: string; id: string; key: Redacted.Redacted }, fetch?: Fetch) =>
   Effect.gen(function* () {
@@ -1307,9 +1293,8 @@ export const readInstallationReach = (app: { repo: string; id: string; key: Reda
     return lines;
   });
 
-const setups = new Map<string, TrackerSetup>();
 const tokens = new Map<string, AppToken>();
-const readers = new Map<string, ReturnType<typeof makeGithub>['reads']>();
+const readers = new Map<string, ReturnType<typeof makeGithub>>();
 
 const readApp = ({ repo, env }: { repo?: string; env: Readonly<Record<string, Redacted.Redacted>> }) => {
   const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = env;
@@ -1324,11 +1309,11 @@ const readApp = ({ repo, env }: { repo?: string; env: Readonly<Record<string, Re
 
 const readGithub = (host: Pick<RequestHost, 'repo' | 'env' | 'tracker'>) => {
   const { app, named, token } = readApp(host);
-  const trust = host.tracker?.trust;
-  const cached = JSON.stringify([named, trust]);
-  const reads = readers.get(cached) ?? makeGithub(app, { token, trust }).reads;
-  readers.set(cached, reads);
-  return reads;
+  const { trust, studio } = host.tracker ?? {};
+  const cached = JSON.stringify([named, trust, studio]);
+  const made = readers.get(cached) ?? makeGithub(app, { token, trust, ...(studio && { studio }) });
+  readers.set(cached, made);
+  return made;
 };
 
 const dataSection = /\n*<!-- agentgraph data (\{.*\}) -->\s*$/;
@@ -1353,11 +1338,20 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
         if (!applied.ok)
           throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
       }),
-      ...makeReadHandlers({
-        read: (subject, host) => readGithub(host).issue(readIssueNumber(subject)),
-        find: (filter, host) => readGithub(host).find(filter),
-        events: ({ cursor, columns }, host) => readGithub(host).readEvents(cursor, columns),
-        base: (_, host) => readGithub(host).base,
+      ...makeSubjectHandlers({
+        read: (_, host) => readGithub(host).reads.issue(readIssueNumber(host.subject)),
+        find: (filter, host) => readGithub(host).reads.find(filter),
+        events: ({ cursor, columns }, host) => readGithub(host).reads.readEvents(cursor, columns),
+        base: (_, host) => readGithub(host).reads.base,
+        write: (payload, host) => readGithub(host).writes.write(payload, host),
+        findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
+        setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),
+        setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
+        readData: (_, host) => readGithub(host).reads.readData(readIssueNumber(host.subject)),
+        writeData: (payload, host) => readGithub(host).writes.writeData(payload, host),
+        tracker: (_, host) =>
+          Effect.succeed({ origin: `https://github.com/${readApp(host).app.repo}.git`, links: true as const }),
+        token: (_, host) => readApp(host).token('read'),
       }),
     },
     watch: async context => {
@@ -1382,22 +1376,4 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
       };
     },
     env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_WEBHOOK_SECRET'],
-    tracker: (host): TrackerSetup => {
-      const { app, named, token } = readApp(host);
-      const cached = JSON.stringify([named, host.studio]);
-      const known = setups.get(cached);
-      if (known) return known;
-      const layers = new Map<string, Layer.Layer<Tracker>>();
-      const setup: TrackerSetup = {
-        layer: trust => {
-          const key = JSON.stringify(trust) ?? '';
-          const layer = layers.get(key) ?? githubTracker(app, { token, trust, studio: host.studio });
-          layers.set(key, layer);
-          return layer;
-        },
-        origin: { origin: `https://github.com/${app.repo}.git`, token: token('read') },
-      };
-      setups.set(cached, setup);
-      return setup;
-    },
   });

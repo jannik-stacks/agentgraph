@@ -150,34 +150,38 @@ export default makePlugin({
 });
 `
   );
-  const readProbed = async (): Promise<Graph> => ({
-    ...graph,
-    keys: [
-      ...graph.keys,
-      { at: 'workflow', name: 'issue', path: 'workflows/issue.md', blocks: { plugins: { probe: { usd: 9 } } } },
-      {
-        at: 'step',
-        name: 'issue',
-        step: 'triage',
-        path: 'workflows/issue.md',
-        blocks: { plugins: { probe: { usd: 2 } } },
+  const readProbed = async (): Promise<Graph> => {
+    const probed = await readPlugins([probe]);
+    return {
+      ...graph,
+      keys: [
+        ...graph.keys,
+        { at: 'workflow', name: 'issue', path: 'workflows/issue.md', blocks: { plugins: { probe: { usd: 9 } } } },
+        {
+          at: 'step',
+          name: 'issue',
+          step: 'triage',
+          path: 'workflows/issue.md',
+          blocks: { plugins: { probe: { usd: 2 } } },
+        },
+      ],
+      registry: {
+        ...graph.registry,
+        hooks: probed.hooks,
+        contexts: { ...graph.registry.contexts, ...probed.contexts },
+        keys: {
+          ...graph.registry.keys,
+          ...Object.fromEntries(
+            ['settings', 'workflow', 'step'].map(at => [
+              at,
+              { ...graph.registry.keys[at as 'step'], ...claimKey('probe', probe.manifest.key!)[at as 'step'] },
+            ])
+          ),
+        },
+        data: { ...graph.registry.data, probe: probe.data! },
       },
-    ],
-    registry: {
-      ...graph.registry,
-      hooks: (await readPlugins([probe])).hooks,
-      keys: {
-        ...graph.registry.keys,
-        ...Object.fromEntries(
-          ['settings', 'workflow', 'step'].map(at => [
-            at,
-            { ...graph.registry.keys[at as 'step'], ...claimKey('probe', probe.manifest.key!)[at as 'step'] },
-          ])
-        ),
-      },
-      data: { ...graph.registry.data, probe: probe.data! },
-    },
-  });
+    };
+  };
 
   it('hands the hook its key for the run step and lets it read and write only its declared entries', async () => {
     const where = world();

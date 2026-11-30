@@ -7,7 +7,6 @@ import { lstat, mkdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Cache, Cause, Duration, Effect, Layer, Queue, Schema, Stream } from 'effect';
 import { isIP } from 'node:net';
-import { isAgentBranch } from '../../tracker.ts';
 import { isTemplateBranch } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import {
@@ -27,7 +26,7 @@ import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
 import { waitForLock } from '../../owner.ts';
 import { getCheckoutPaths } from '../../mirror.ts';
 import { makeSandboxEnv, readSecretValues, sandboxImage, sandboxPaths, Runner } from '../../sandbox.ts';
-import { engineRoot, makeHostEnv, readGit, readWorktreeAdmin } from '../../git.ts';
+import { engineRoot, isAgentBranch, makeHostEnv, readGit, readWorktreeAdmin } from '../../git.ts';
 import type { RunnerHost } from '../../plugin.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, SandboxError } from '../../types.ts';
 
