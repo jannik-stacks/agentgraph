@@ -29,7 +29,7 @@ See [Local](docs/local.md) for source installation and `agi studio` requirements
 
 ## Docs
 
-Start with the [engine overview](docs/index.md) for the run state machine, plugin members and where each one runs.
+Start with the [engine overview](docs/index.md) for the run state machine, what a plugin can supply (a tracker, a runner, tools, hooks and more) and where each runs.
 
 ## Examples
 
