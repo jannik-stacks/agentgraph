@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { createServer, request as sendRequest } from 'node:http';
 import { registerHooks } from 'node:module';
@@ -364,17 +365,25 @@ const servePlugin = async (specifier: string) => {
 };
 
 const serveFile = fileURLToPath(new URL(`./serve${extname(import.meta.filename)}`, import.meta.url));
-const engineRoot = fileURLToPath(new URL('..', import.meta.url));
 const plugins = new Map<string, Promise<unknown>>();
 
 export const makeProcessArgs = (launch: PluginLaunch) => [process.execPath, launch.serve, launch.module];
 
+const findModuleDirs = (dir: string): string[] =>
+  dirname(dir) === dir ? [] : [join(dir, 'node_modules'), ...findModuleDirs(dirname(dir))];
+
 export const makeDockerArgs = ({ module, serve, files, sockets, container }: PluginLaunch) => {
+  const root = dirname(dirname(serve));
+  const runtime = [
+    dirname(serve),
+    join(root, 'package.json'),
+    dirname(module),
+    ...findModuleDirs(root).filter(existsSync),
+  ];
   const mounts = [
     `${files}:${files}`,
     `${sockets}:${sockets}`,
-    `${engineRoot}:${engineRoot}:ro`,
-    ...(dirname(module).startsWith(engineRoot) ? [] : [`${dirname(module)}:${dirname(module)}:ro`]),
+    ...[...new Set(runtime)].map(path => `${path}:${path}:ro`),
   ];
   return [
     'docker',

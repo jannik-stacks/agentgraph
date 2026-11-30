@@ -15,7 +15,7 @@ import { First } from './fixtures/remote/relay.ts';
 import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
 import echo from './fixtures/remote/echo.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
-import { tmp } from './kit.ts';
+import { tmp, write } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const saved = process.env.AGENTGRAPH_DATA;
@@ -233,5 +233,27 @@ describe('the docker launch', () => {
     expect(makeDockerArgs({ ...launch, container: { network_mode: 'bridge', image: 'own' } })).toEqual(
       expect.arrayContaining(['bridge', 'own'])
     );
+  });
+
+  it('mounts only the runtime, its package file and the node_modules it resolves from', () => {
+    const volumes = (serve: string, module: string) =>
+      makeDockerArgs({ module, serve, files: '/d/f', sockets: '/d/s', container: {} }).flatMap((arg, i, argv) =>
+        argv[i - 1] === '--volume' ? [arg.replace(/:.*/, '')] : []
+      );
+    const app = tmp('npm-layout');
+    const engine = join(app, 'node_modules/@jannik-stacks/agi');
+    write(app, { '.env': 'SECRET=1', 'node_modules/effect/package.json': '{}', 'plugins/limits.ts': '' });
+    expect(volumes(join(engine, 'dist/serve.mjs'), join(app, 'plugins/limits.ts'))).toEqual([
+      '/d/f',
+      '/d/s',
+      join(engine, 'dist'),
+      join(engine, 'package.json'),
+      join(app, 'plugins'),
+      join(app, 'node_modules'),
+    ]);
+    const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+    const checkout = volumes(join(root, 'src/serve.ts'), join(root, 'src/plugins/limits.ts'));
+    expect(checkout).toEqual(expect.arrayContaining([join(root, 'src'), join(root, 'node_modules')]));
+    expect(checkout).not.toContain(root);
   });
 });
