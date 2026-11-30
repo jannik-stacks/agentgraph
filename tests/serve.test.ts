@@ -7,7 +7,7 @@ import { Effect, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { afterAll, describe, expect, it } from 'vitest';
 import { getSha } from '../src/hash.ts';
-import { type GraphKeys, splitKeys } from '../src/keys.ts';
+import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { schedule } from '../src/plugins/index.ts';
 import { makeReadHandlers } from '../src/plugins/subjects.ts';
@@ -200,6 +200,28 @@ describe('a plugin listed with container', () => {
     const registry = await readPlugins([echo], { echo: { key: 'k' }, './wire.ts': { greeting: 'hi' } }, { dir });
     const host = registry.openRequests('engine', { data, env: {} });
     expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'wire' });
+  });
+
+  it('reads the settings key of a plugin keyed by its path under its name', () => {
+    const keys: GraphKeys = [];
+    splitKeys(
+      keys,
+      { at: 'settings', name: '', path: 'settings.yaml' },
+      { plugins: { './plugins/limits.ts': { container: true, minutes: 5 } } },
+      { settings: [], workflow: [], step: [], agent: [], check: [] }
+    );
+    expect(readKey(keys, 'limits', {})).toEqual({ minutes: 5 });
+  });
+
+  it('refuses a path plugin that serves a name other than its file name', async () => {
+    const own = tmp('misnamed');
+    write(own, {
+      'misnamed.ts':
+        "import { definePlugin } from '@jannik-stacks/agi/plugins';\nexport default definePlugin({ name: 'other' });\n",
+    });
+    await expect(readPlugins([], { './misnamed.ts': {} }, { dir: own })).rejects.toThrow(
+      'plugins../misnamed.ts: serves a plugin named other'
+    );
   });
 
   it('keeps container out of the plugin key blocks', () => {

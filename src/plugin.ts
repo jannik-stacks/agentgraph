@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { basename, extname, join, resolve } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tool as aiTool, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import {
@@ -18,7 +18,7 @@ import {
   Struct,
 } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus, Subject } from './event.ts';
-import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims } from './keys.ts';
+import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPluginName } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { makePriceUsd, readPricesPath, type TokenCounts } from './prices.ts';
 import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
@@ -363,9 +363,8 @@ export const parseSettings = (schema: Schema.Codec<unknown, unknown>, value: unk
 };
 
 const findModule = (key: string, dir: string) => {
-  if (key.startsWith('./')) return { path: resolve(dir, key), name: basename(key, extname(key)) };
-  if (key.startsWith('npm:'))
-    return { path: createRequire(join(dir, 'settings.yaml')).resolve(key.slice(4)), name: basename(key.slice(4)) };
+  if (key.startsWith('./')) return resolve(dir, key);
+  if (key.startsWith('npm:')) return createRequire(join(dir, 'settings.yaml')).resolve(key.slice(4));
   if (!ownerPattern.test(key)) throw new Error(`plugins.${key}: name a listed plugin, a ./path or an npm: package`);
   return undefined;
 };
@@ -400,24 +399,27 @@ export const readPlugins = async (
   const configured: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(settings ?? {})) {
     const module = findModule(key, dir);
+    const name = readPluginName(key);
     const own = isRecord(value) ? Struct.omit(value, ['container']) : value;
     const container = isRecord(value) && value.container !== undefined ? value.container : undefined;
     let plugin: unknown;
     if (container !== undefined)
       plugin = await startPlugin(
         {
-          name: module?.name ?? key,
-          module: module?.path ?? findShipped(key),
+          name,
+          module: module ?? findShipped(key),
           settings: own,
           container: parseSettings(ContainerSettings, container, `${key}.container`) as typeof ContainerSettings.Type,
           data: Effect.runSync(Effect.orDie(readDataDir)),
         },
         launch
       );
-    else if (module) plugin = (await import(pathToFileURL(module.path).href)).default;
+    else if (module) plugin = (await import(pathToFileURL(module).href)).default;
+    if (isNamed(plugin) && plugin.name !== name)
+      throw new Error(`plugins.${key}: serves a plugin named ${plugin.name}`);
     if (module) loaded.push(plugin);
     else if (plugin) loaded[loaded.findIndex(other => isNamed(other) && other.name === key)] = plugin;
-    configured[isNamed(plugin) ? plugin.name : key] = own;
+    configured[name] = own;
   }
   const tools: Record<string, { tool: Tool; plugin: string; context: (h: PluginHost) => PluginContext<unknown> }> = {};
   const hooks: ({

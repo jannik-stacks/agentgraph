@@ -453,7 +453,6 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
   child.unref();
   for (const pipe of [child.stdin, child.stdout, child.stderr]) (pipe as unknown as { unref(): void }).unref();
   const { name, needs, handles, settings, claims } = parseJson(PluginDescription, String(line), spec.module);
-  if (name !== spec.name) throw new Error(`plugins.${spec.name}: ${spec.module} serves a plugin named ${name}`);
   for (const [tag, { digest }] of Record.toEntries(handles))
     if (Object.hasOwn(sent, tag) && digest !== readDigest(sent[tag as keyof typeof sent].request))
       throw new Error(`plugin ${name} handles ${tag} with another schema than this engine sends`);

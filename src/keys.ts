@@ -1,3 +1,4 @@
+import { basename, extname } from 'node:path';
 import { Result, Schema, SchemaIssue } from 'effect';
 import { isRecord } from './meta.ts';
 
@@ -13,6 +14,9 @@ const wrapping = new Set<KeyLocation>(['settings', 'workflow', 'step']);
 
 const omitContainer = ({ container: _container, ...rest }: Record<string, unknown>) => rest;
 
+export const readPluginName = (key: string) =>
+  key.startsWith('./') ? basename(key, extname(key)) : key.startsWith('npm:') ? basename(key.slice(4)) : key;
+
 export const splitKeys = (
   keys: GraphKeys | undefined,
   place: Omit<KeyPlace, 'blocks'>,
@@ -25,7 +29,10 @@ export const splitKeys = (
   );
   const plugins = isRecord(data.plugins)
     ? Object.fromEntries(
-        Object.entries(data.plugins).map(([key, value]) => [key, isRecord(value) ? omitContainer(value) : value])
+        Object.entries(data.plugins).map(([key, value]) => [
+          readPluginName(key),
+          isRecord(value) ? omitContainer(value) : value,
+        ])
       )
     : data.plugins;
   keys.push({ ...place, blocks: place.at === 'settings' ? { ...blocks, plugins } : blocks! });
