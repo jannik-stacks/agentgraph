@@ -13,7 +13,8 @@ import type { Graph } from '../src/folder.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, result, seeded, start } from './fixtures.ts';
+import { makeTestGraph, readFolderSubjects, result, seeded, start } from './fixtures.ts';
+import type { Subjects } from '../src/requests/reads.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
@@ -120,8 +121,8 @@ export const services = (
             ),
     }))
   ).pipe(Layer.provide(folderTracker(where.tracker)));
-  const layer = Layer.mergeAll(named, fileStore(where.data), sandbox, recording);
-  const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Store | Session | Sandbox>) =>
+  const layer = Layer.mergeAll(named, readFolderSubjects(where.tracker), fileStore(where.data), sandbox, recording);
+  const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>) =>
     Effect.runPromise(
       effect.pipe(
         Effect.provide(layer),

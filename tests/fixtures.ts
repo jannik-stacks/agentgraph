@@ -2,6 +2,10 @@ import type { VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
 import { eyes, folder, github, limits } from '../src/plugins/index.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
+import { makeHandlers } from '../src/dispatch.ts';
+import { makeSubjectsLayer, routed } from '../src/requests/reads.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
+import { Layer } from 'effect';
 import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
@@ -287,3 +291,15 @@ export const makeTell = (issue: number, text: string, workflows = ['plan']) => (
     { workflows }
   )!,
 });
+
+export const readFolderSubjects = (dir: string, trust?: readonly string[]) => {
+  const { hooks = {}, handles = {} } = folder();
+  const registry = {
+    handlers: makeHandlers([{ name: 'folder', hooks, handles }], routed),
+    contexts: { folder: () => ({ settings: undefined, env: {}, files: makePluginFiles(dir, 'folder'), log: () => {} }) },
+  };
+  return makeSubjectsLayer(registry, 'folder', { repo: 'acme/mono', dir }, trust);
+};
+
+export const folderLayer = (dir: string, as?: string, trust?: readonly string[]) =>
+  Layer.merge(folderTracker(dir, as, trust), readFolderSubjects(dir, trust));

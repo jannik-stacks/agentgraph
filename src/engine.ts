@@ -9,7 +9,8 @@ import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
-import { Tracker, type TrackerSetup, writeProposal } from './tracker.ts';
+import { type Tracker, type TrackerSetup, writeProposal } from './tracker.ts';
+import { findSubjects, readSubject, readSubjectEvents, type Subjects } from './requests/reads.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
@@ -28,20 +29,20 @@ export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, dat
 
 export const makeInstanceHost = (
   config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks']; format?: Syntax['format'] },
-  tracker?: Omit<TrackerSetup, 'layer'> & { layer: Layer.Layer<Tracker> },
+  tracker?: Omit<TrackerSetup, 'layer'> & { layer: Layer.Layer<Tracker | Subjects> },
   local?: { instance: Instance; drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
   const { data } = config;
   const store: InstanceHost['store'] = Effect.runSync(Store.pipe(Effect.provide(fileStore(data))));
-  const service = tracker && Effect.runSync(Effect.cached(Effect.provide(Tracker, tracker.layer)));
+  const services =
+    tracker && Effect.runSync(Effect.cached(Effect.provide(Effect.context<Tracker | Subjects>(), tracker.layer)));
   const missing = new TrackerError({ message: 'this studio serves no tracker' });
-  const provided = <A>(effect: Effect.Effect<A, TrackerError, Tracker>) =>
-    service ? Effect.flatMap(service, t => Effect.provideService(effect, Tracker, t)) : Effect.fail(missing);
+  const provided = <A>(effect: Effect.Effect<A, TrackerError, Tracker | Subjects>) =>
+    services ? Effect.flatMap(services, context => Effect.provide(effect, context)) : Effect.fail(missing);
   const reads: InstanceHost['tracker'] = {
-    issues: filter => provided(Effect.flatMap(Tracker, t => t.issues(filter))),
-    issue: n => provided(Effect.flatMap(Tracker, t => t.issue(n))),
-    readEvents: (cursor, columns) =>
-      service ? Stream.unwrap(Effect.map(service, t => t.readEvents(cursor, columns))) : Stream.fail(missing),
+    issues: filter => provided(findSubjects(filter)),
+    issue: n => provided(readSubject(n)),
+    readEvents: (cursor, columns) => provided(readSubjectEvents(cursor, columns)),
   };
   const fail = (e: unknown) => ActionError.make({ message: e instanceof Error ? e.message : String(e) });
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });

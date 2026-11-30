@@ -40,6 +40,7 @@ import {
   type Comment,
   type Event,
   type Issue,
+  readIssueNumber,
 } from '../event.ts';
 import { makeHandler, makePlugin, Refused } from '../plugin.ts';
 import { SetField } from './board.ts';
@@ -51,6 +52,8 @@ import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import type { SandboxError } from '../sandbox.ts';
 import { type Checkout, TrackerError } from '../types.ts';
+import { joinHandlers, makeReadHandlers, type SubjectFilter } from '../requests/reads.ts';
+import type { RequestHost } from '../define.ts';
 import { hostGit, mergeTreeOnto, commitPublishedTree, readGit } from '../git.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -434,7 +437,7 @@ const readAppSlug = (app: { id: string; key: Redacted.Redacted }, request: Retur
   asApp(app, signed => request<{ slug: string }>('GET', '/app', signed)).pipe(Effect.map(({ data }) => data.slug));
 
 /** @internal */
-export const githubTracker = (
+export const makeGithub = (
   app: { repo: string; id: string; key: Redacted.Redacted },
   options: {
     fetch?: Fetch;
@@ -443,7 +446,7 @@ export const githubTracker = (
     studio?: string;
   } = {},
   projectToken = readProjectToken
-): Layer.Layer<Tracker> => {
+) => {
   const { trust, studio } = options;
   const request = requester(options.fetch);
   const token = options.token ?? appToken(app, request);
@@ -507,7 +510,7 @@ export const githubTracker = (
     );
   };
 
-  return Layer.sync(Tracker, () => {
+  {
     const repo = `/repos/${app.repo}`;
     const commitUrl = (sha: string) => `https://github.com/${app.repo}/commit/${sha}`;
     let slug: string | undefined;
@@ -600,9 +603,10 @@ export const githubTracker = (
 
     const listState = (state?: Issue['state']) => (state === undefined ? 'all' : state === 'open' ? 'open' : 'closed');
 
-    const issues: Tracker['Service']['issues'] = (filter = {}) =>
+    const issues = (filter: Omit<SubjectFilter, 'query' | 'limit'> = {}) =>
       Effect.gen(function* () {
-        const { state, labels = [], parent, branch } = filter;
+        const { labels = [], parent, branch } = filter;
+        const state = filter.state === 'all' ? undefined : filter.state;
         if (branch !== undefined) {
           const self = yield* me;
           const query = new URLSearchParams({
@@ -639,7 +643,7 @@ export const githubTracker = (
         )).filter(makeIssueFilter(filter));
       });
 
-    const searchIssues: Tracker['Service']['searchIssues'] = (query, options) =>
+    const searchIssues = (query: string, options?: Pick<SubjectFilter, 'state' | 'limit'>) =>
       Effect.gen(function* () {
         const { terms, state, limit } = yield* parseIssueSearch(query, options);
         const params = new URLSearchParams({
@@ -694,7 +698,7 @@ export const githubTracker = (
         )
       );
 
-    const issue: Tracker['Service']['issue'] = number =>
+    const issue = (number: number) =>
       Effect.gen(function* () {
         const self = yield* me;
         const issue = yield* gh<RestIssue>('GET', `${repo}/issues/${number}`);
@@ -785,8 +789,7 @@ export const githubTracker = (
       )
     );
 
-    const readEvents: Tracker['Service']['readEvents'] = (cursor, projects) =>
-      Stream.fromIterableEffect(
+    const readEvents = (cursor: string, projects?: readonly string[]) =>
         Effect.gen(function* () {
           const self = yield* me;
           const after = (at?: string | null): at is string => !!at && at > cursor;
@@ -846,8 +849,7 @@ export const githubTracker = (
               .map(m => ({ ...m, trusted: m.trusted || projects!.includes(m.column!.project) }))
           );
           return found.sort((a, b) => a.at.localeCompare(b.at));
-        })
-      );
+        });
 
     const pushed = new Map<string, { sha: string; tree: string }>();
     const held = new Map<string, Set<string>>();
@@ -1235,13 +1237,15 @@ export const githubTracker = (
       return Effect.map(all<Posted>(`${repo}/${thread}/comments?per_page=100`), c => find(c, post => post.id));
     };
 
-    return {
-      plugin: 'github',
+    const reads = {
       base: Effect.map(gh<{ default_branch: string }>('GET', repo), r => r.default_branch),
-      issues,
-      searchIssues,
+      find: ({ query, limit, ...filter }: SubjectFilter) =>
+        query === undefined ? issues(filter) : searchIssues(query, { ...filter, ...(limit && { limit }) }),
       issue,
       readEvents,
+    };
+    const tracker: Tracker['Service'] = {
+      plugin: 'github',
       apply,
       status: (number, to, names) => Effect.asVoid(act(number, makeStatusLabel(to, names))),
       writeStatusHeader: (number, header) =>
@@ -1277,8 +1281,13 @@ export const githubTracker = (
       slug: me,
       ...(studio && { studio }),
     };
-  });
+    return { reads, tracker };
+  }
 };
+
+/** @internal */
+export const githubTracker = (...args: Parameters<typeof makeGithub>): Layer.Layer<Tracker> =>
+  Layer.sync(Tracker, () => makeGithub(...args).tracker);
 
 export const readInstallationReach = (app: { repo: string; id: string; key: Redacted.Redacted }, fetch?: Fetch) =>
   Effect.gen(function* () {
@@ -1300,6 +1309,27 @@ export const readInstallationReach = (app: { repo: string; id: string; key: Reda
   });
 
 const setups = new Map<string, TrackerSetup>();
+const tokens = new Map<string, AppToken>();
+const readers = new Map<string, ReturnType<typeof makeGithub>['reads']>();
+
+const readApp = ({ repo, env }: { repo: string; env: Readonly<Record<string, Redacted.Redacted>> }) => {
+  const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = env;
+  if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
+  const app = { repo, id: Redacted.value(id), key };
+  const named = JSON.stringify([repo, app.id, createHash('sha256').update(Redacted.value(key)).digest('hex')]);
+  const token = tokens.get(named) ?? appToken(app, requester());
+  tokens.set(named, token);
+  return { app, named, token };
+};
+
+const readGithub = (host: Pick<RequestHost, 'repo' | 'env' | 'tracker'>) => {
+  const { app, named, token } = readApp(host);
+  const trust = host.tracker?.trust;
+  const cached = JSON.stringify([named, trust]);
+  const reads = readers.get(cached) ?? makeGithub(app, { token, trust }).reads;
+  readers.set(cached, reads);
+  return reads;
+};
 
 const dataSection = /\n*<!-- agentgraph data (\{.*\}) -->\s*$/;
 
@@ -1316,11 +1346,19 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
     name: 'github',
     data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     triggers: reviewTriggers,
-    ...makeHandler(SetField, async (field, { subject, write }) => {
-      if (!subject) throw new Refused({ reason: `field ${field.field} needs an issue` });
-      const applied = await write(Number(subject.id), { kind: 'field', ...field });
-      if (!applied.ok) throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
-    }),
+    ...joinHandlers(
+      makeHandler(SetField, async (field, { subject, write }) => {
+        if (!subject) throw new Refused({ reason: `field ${field.field} needs an issue` });
+        const applied = await write(Number(subject.id), { kind: 'field', ...field });
+        if (!applied.ok) throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
+      }),
+      makeReadHandlers({
+        read: (subject, host) => readGithub(host).issue(readIssueNumber(subject)),
+        find: (filter, host) => readGithub(host).find(filter),
+        events: ({ cursor, columns }, host) => readGithub(host).readEvents(cursor, columns),
+        base: (_, host) => readGithub(host).base,
+      })
+    ),
     watch: async context => {
       const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
       const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
@@ -1344,14 +1382,10 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
     },
     env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_WEBHOOK_SECRET'],
     tracker: (host): TrackerSetup => {
-      const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;
-      if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
-      const app = { repo: host.repo, id: Redacted.value(id), key };
-      const hash = createHash('sha256').update(Redacted.value(key)).digest('hex');
-      const cached = JSON.stringify([app.repo, app.id, hash, host.studio]);
+      const { app, named, token } = readApp(host);
+      const cached = JSON.stringify([named, host.studio]);
       const known = setups.get(cached);
       if (known) return known;
-      const token = appToken(app, requester());
       const layers = new Map<string, Layer.Layer<Tracker>>();
       const setup: TrackerSetup = {
         layer: trust => {

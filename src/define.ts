@@ -46,6 +46,7 @@ export type RequestHost = Omit<RequestContext<unknown, unknown>, 'keys' | 'needs
   claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
   env: Readonly<Record<string, Redacted.Redacted>>;
   repo: string;
+  tracker?: { dir?: string; trust?: readonly string[] };
   handled: readonly string[];
   need: (request: string, payload: unknown, schema?: PluginRequest) => Promise<unknown>;
   write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;

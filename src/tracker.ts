@@ -1,4 +1,3 @@
-import { type ToolContext } from './plugin.ts';
 import { Context, Effect, type Layer } from 'effect';
 import {
   issueStatuses,
@@ -15,7 +14,8 @@ import {
 import type { Proposal } from './proposal.ts';
 import type { JsonValue } from './meta.ts';
 import { readGit } from './git.ts';
-import { type Checkout, TrackerError, type InstanceHost } from './types.ts';
+import { type Checkout, TrackerError } from './types.ts';
+import type { SubjectFilter } from './requests/reads.ts';
 import type { Instance } from './settings.ts';
 
 export const currentRunLinkRef = Context.Reference<RunLink | undefined>('agentgraph/currentRunLink', {
@@ -44,12 +44,8 @@ export const isPostedBy = (body: string, operation: string) => body.includes(` o
 
 export class Tracker extends Context.Service<
   Tracker,
-  InstanceHost['tracker'] & {
+  {
     plugin: string;
-    base: Effect.Effect<string, TrackerError>;
-    searchIssues: (
-      ...args: Parameters<ToolContext['tracker']['searchIssues']>
-    ) => Effect.Effect<Awaited<ReturnType<ToolContext['tracker']['searchIssues']>>, TrackerError>;
     apply: (number: number, proposal: Proposal, work?: Checkout) => Effect.Effect<Applied, TrackerError>;
     findPost: (
       number: number,
@@ -101,7 +97,7 @@ export type TrackerSetup = {
 
 export const parseIssueSearch = (
   query: string,
-  { state = 'open', limit = 20 }: NonNullable<Parameters<Tracker['Service']['searchIssues']>[1]> = {}
+  { state = 'open', limit = 20 }: Pick<SubjectFilter, 'state' | 'limit'> = {}
 ) =>
   Effect.suspend(() => {
     const terms = (
@@ -125,9 +121,9 @@ export const writeProposal = (issue: number, proposal: Proposal) =>
   );
 
 export const makeIssueFilter =
-  (filter: NonNullable<Parameters<Tracker['Service']['issues']>[0]> = {}) =>
+  (filter: Omit<SubjectFilter, 'query' | 'limit'> = {}) =>
   (t: Issue) =>
-    (filter.state === undefined || t.state === filter.state) &&
+    (filter.state === undefined || filter.state === 'all' || t.state === filter.state) &&
     (filter.parent === undefined || t.parent === filter.parent) &&
     (filter.branch === undefined || t.pull?.branch === filter.branch) &&
     (filter.labels ?? []).every(l => t.labels.includes(l));

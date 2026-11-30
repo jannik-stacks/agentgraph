@@ -1,9 +1,10 @@
 import { Effect, Option } from 'effect';
 import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
-import { type Event, type Issue, readIssueNumber } from '../event.ts';
+import { type Event, type Issue } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { Tracker } from '../tracker.ts';
+import { findSubjects, readCheckoutBase, readSubject } from '../requests/reads.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { getEvents } from '../context.ts';
@@ -70,15 +71,15 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         return outcome !== undefined;
       });
     const walk = Effect.gen(function* () {
-      const base = w.base ?? (yield* tracker.base);
-      const issue = yield* tracker.issue(readIssueNumber(run.subject));
+      const base = w.base ?? (yield* readCheckoutBase);
+      const issue = yield* readSubject(run.subject);
       current = yield* writeStatus(w, { ...current, title: issue.title, body: issue.body, graph: graph.sha }, graph);
       yield* store.put(current);
       const stacked =
         graph.stacks &&
         !current.stackBase &&
         issue.stacksOn !== undefined &&
-        findStackBase(w, issue.stacksOn, yield* tracker.issues({ state: 'open' }));
+        findStackBase(w, issue.stacksOn, yield* findSubjects({ state: 'open' }));
       if (stacked) yield* store.put((current = { ...current, stackBase: stacked }));
       const { own, ...closed } = yield* readOwnBranch(w, current, w.branch && formatTemplate(w.branch, issue));
       current = { ...current, ...closed };

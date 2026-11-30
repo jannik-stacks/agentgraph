@@ -16,6 +16,7 @@ import type { Proposal } from './proposal.ts';
 import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { Run, Trace } from './types.ts';
 import { ReadInstances, type SessionResult } from './requests.ts';
+import { routed } from './requests/reads.ts';
 import type { PageHost } from './page.ts';
 
 registerHooks({
@@ -78,13 +79,8 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
   readonly key: K | undefined;
   readonly repo: string;
   readonly readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
-  readonly tracker: {
-    readonly searchIssues: (
-      query: string,
-      options?: { state?: Exclude<Issue['state'], 'merged'> | 'all'; limit?: number }
-    ) => Promise<Issue[]>;
-  };
-} & Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
+} & Pick<RequestHost, 'need'> &
+  Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
 export { issueStatuses } from './event.ts';
 export { type RequestContext, definePlugin, makeHandler, optional } from './define.ts';
@@ -482,7 +478,7 @@ export const readPlugins = async (
       tools[tool] = { tool: served as Tool, plugin: name, context };
     }
   }
-  const handlers = makeHandlers(handling);
+  const handlers = makeHandlers(handling, routed);
   return {
     handlers,
     contexts,
