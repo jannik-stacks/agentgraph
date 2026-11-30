@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -12,8 +12,9 @@ import { schedule } from '../src/plugins/index.ts';
 import { Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
 import { First } from './fixtures/remote/relay.ts';
+import { Fail, PairPid } from './fixtures/remote/pair.ts';
 import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
-import echo from './fixtures/remote/echo.ts';
+import echo, { Echo } from './fixtures/remote/echo.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
 import { makeTestTracker, tmp, write } from './kit.ts';
 
@@ -246,13 +247,13 @@ describe('a plugin listed with container', () => {
 
   it('answers a GET on the engine socket with 405 and keeps serving', async () => {
     const seen = join(tmp('secret'), 'seen');
-    const launchCapturing = ({ serve, module }: { serve: string; module: string }) => [
+    const launchCapturing = ({ serve, modules }: { serve: string; modules: string[] }) => [
       'sh',
       '-c',
       `printf '%s %s' "$AGENTGRAPH_PLUGIN_SECRET" "$AGENTGRAPH_PLUGIN_SOCKETS" > ${seen}; exec "$0" "$@"`,
       process.execPath,
       serve,
-      module,
+      ...modules,
     ];
     const registry = await readPlugins(
       [echo],
@@ -287,6 +288,22 @@ await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { di
     expect(run.status).toBe(0);
   });
 
+  it('stops a group and removes its sockets when the engine exits', () => {
+    const own = tmp('exit');
+    const script = `import { readPlugins } from '${new URL('../src/plugin.ts', import.meta.url).pathname}';
+import { makeProcessArgs } from '${new URL('../src/serve.ts', import.meta.url).pathname}';
+const registry = await readPlugins([], { './crash.ts': { container: true } }, { dir: '${dir}', launch: makeProcessArgs });
+console.log(await registry.openRequests('engine', { data: '${own}', env: {} }).need('crash.pid', undefined));`;
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, AGENTGRAPH_DATA: own },
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    expect(run.stderr).toBe('');
+    expect(() => process.kill(Number(run.stdout.trim()), 0)).toThrow();
+    expect(readdirSync(join(own, 'sockets'))).toEqual([]);
+  });
+
   it('starts a crashed plugin again and removes its sockets', async () => {
     const sockets = join(data, 'sockets');
     mkdirSync(sockets, { recursive: true });
@@ -317,7 +334,7 @@ await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { di
   it('serves nothing without a secret', () => {
     const served = spawnSync(
       process.execPath,
-      [new URL('../src/serve.ts', import.meta.url).pathname, `${dir}wire.ts`],
+      [new URL('../src/plugins/host.ts', import.meta.url).pathname, `${dir}wire.ts`],
       {
         env: { PATH: process.env.PATH ?? '' },
         encoding: 'utf8',
@@ -328,9 +345,84 @@ await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { di
   });
 });
 
+const load = (settings: Record<string, unknown>) =>
+  readPlugins([], settings, { dir, launch: makeProcessArgs }).then(registry =>
+    registry.openRequests('engine', { data, env: {} })
+  );
+const waitGone = async (pid: number) => {
+  const alive = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  for (let i = 0; i < 100 && alive(); i++) await sleep(50);
+  return !alive();
+};
+
+describe('a plugin group', () => {
+  it('serves the plugins of one group from one process, each with its own files and settings', async () => {
+    const host = await load({
+      './crash.ts': { group: 'one' },
+      './pair.ts': { group: 'one' },
+      './echo.ts': { group: 'one', key: 'k' },
+    });
+    const pid = await host.need('crash.pid', undefined, Pid);
+    expect(await host.need('pair.pid', undefined, PairPid)).toBe(pid);
+    expect(await host.need('echo.say', { text: 'hi' }, Echo)).toMatchObject({
+      dir: join(realpathSync(data), 'plugins', 'echo'),
+      key: 'k',
+    });
+    expect(await (await load({ './crash.ts': { group: 'two' } })).need('crash.pid', undefined, Pid)).not.toBe(pid);
+  });
+
+  it('keeps answering one plugin after a handler of another fails', async () => {
+    const host = await load({ './crash.ts': { group: 'fails' }, './pair.ts': { group: 'fails' } });
+    const pid = await host.need('crash.pid', undefined, Pid);
+    await expect(host.need('pair.fail', undefined, Fail)).rejects.toThrow();
+    expect(await host.need('crash.pid', undefined, Pid)).toBe(pid);
+  });
+
+  it('starts a group that exited again on the next call', async () => {
+    const host = await load({ './crash.ts': { group: 'restarts' }, './pair.ts': { group: 'restarts' } });
+    const pid = (await host.need('pair.pid', undefined, PairPid)) as number;
+    await host.need('crash.exit', undefined, Exit).catch(() => {});
+    expect(await waitGone(pid)).toBe(true);
+    await sleep(100);
+    const next = await host.need('pair.pid', undefined, PairPid);
+    expect(next).not.toBe(pid);
+    expect(await host.need('crash.pid', undefined, Pid)).toBe(next);
+  });
+
+  it('refuses plugins of one group with different container settings', async () => {
+    await expect(
+      readPlugins([], { './crash.ts': { group: 'mixed', container: true }, './pair.ts': { group: 'mixed' } }, { dir })
+    ).rejects.toThrow('plugins../pair.ts.container: group mixed runs with other container settings');
+  });
+
+  it('reports the group, exit status and stderr tail when a group fails to start, and leaves no sockets', async () => {
+    const sockets = join(data, 'sockets');
+    mkdirSync(sockets, { recursive: true });
+    const before = readdirSync(sockets).length;
+    const failed = await load({ './crash.ts': { group: 'broken' }, './noisy.ts': { group: 'broken' } }).catch(
+      (e: Error) => e.message
+    );
+    expect(failed).toMatch(/^plugin group broken exited 1: /);
+    expect(failed).toContain('the plugin failed to load');
+    expect(String(failed).length).toBeLessThan(4200);
+    expect(readdirSync(sockets).length).toBe(before);
+  });
+});
+
 describe('the docker launch', () => {
   it('runs the plugin read only, without network unless set, with the sockets and files mounted', () => {
-    const launch = { module: '/src/p/x.ts', serve: '/engine/src/serve.ts', files: '/d/plugins/x', sockets: '/d/s/1' };
+    const launch = {
+      modules: ['/src/p/x.ts'],
+      serve: '/engine/src/plugins/host.ts',
+      files: ['/d/plugins/x'],
+      sockets: '/d/s/1',
+    };
     const argv = makeDockerArgs({ ...launch, container: { mem_limit: '256m', environment: ['TOKEN'] } });
     expect(argv.slice(0, 2)).toEqual(['docker', 'run']);
     expect(argv.join(' ')).toContain('--read-only');
@@ -339,22 +431,22 @@ describe('the docker launch', () => {
     expect(argv.join(' ')).toContain('--volume /src/p:/src/p:ro');
     expect(argv.join(' ')).toContain('--env AGENTGRAPH_PLUGIN_SECRET');
     expect(argv.join(' ')).toContain('--env TOKEN');
-    expect(argv.slice(-4)).toEqual(['agentgraph-sandbox:local', 'node', '/engine/src/serve.ts', '/src/p/x.ts']);
+    expect(argv.slice(-4)).toEqual(['agentgraph-sandbox:local', 'node', '/engine/src/plugins/host.ts', '/src/p/x.ts']);
     expect(makeDockerArgs({ ...launch, container: { network_mode: 'bridge', image: 'own' } })).toEqual(
       expect.arrayContaining(['bridge', 'own'])
     );
   });
 
   it('mounts the volumes the operator lists', () => {
-    const launch = { module: '/src/p/x.ts', serve: '/engine/src/serve.ts', files: '/d/f', sockets: '/d/s' };
+    const launch = { modules: ['/src/p/x.ts'], serve: '/engine/src/plugins/host.ts', files: ['/d/f'], sockets: '/d/s' };
     const argv = makeDockerArgs({ ...launch, container: { volumes: ['/data:/data', '/issues:/issues:ro'] } });
     expect(argv.join(' ')).toContain('--volume /data:/data --volume /issues:/issues:ro');
   });
 
   it('mounts only the runtime, its package file and the node_modules it resolves from', () => {
     const volumes = (serve: string, module: string) =>
-      makeDockerArgs({ module, serve, files: '/d/f', sockets: '/d/s', container: {} }).flatMap((arg, i, argv) =>
-        argv[i - 1] === '--volume' ? [arg.replace(/:.*/, '')] : []
+      makeDockerArgs({ modules: [module], serve, files: ['/d/f'], sockets: '/d/s', container: {} }).flatMap(
+        (arg, i, argv) => (argv[i - 1] === '--volume' ? [arg.replace(/:.*/, '')] : [])
       );
     const home = tmp('npm-layout');
     const app = join(home, 'app');
@@ -365,14 +457,14 @@ describe('the docker launch', () => {
       'app/node_modules/effect/package.json': '{}',
       'app/plugins/limits.ts': '',
     });
-    const npm = () => volumes(join(engine, 'dist/serve.mjs'), join(app, 'plugins/limits.ts'));
+    const npm = () => volumes(join(engine, 'dist/plugins/host.mjs'), join(app, 'plugins/limits.ts'));
     const runtime = ['/d/f', '/d/s', join(engine, 'dist'), join(engine, 'package.json'), join(app, 'plugins')];
     expect(npm()).toEqual([...runtime, join(app, 'node_modules')]);
     write(engine, { 'node_modules/own/package.json': '{}' });
     expect(npm()).toEqual([...runtime, join(engine, 'node_modules'), join(app, 'node_modules')]);
     const repo = join(home, 'repo');
     write(home, { 'repo/node_modules/effect/package.json': '{}', 'repo/.env': 'SECRET=1' });
-    expect(volumes(join(repo, 'src/serve.ts'), join(repo, 'src/plugins/limits.ts'))).toEqual([
+    expect(volumes(join(repo, 'src/plugins/host.ts'), join(repo, 'src/plugins/limits.ts'))).toEqual([
       '/d/f',
       '/d/s',
       join(repo, 'src'),

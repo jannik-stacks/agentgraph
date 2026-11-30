@@ -9,7 +9,7 @@ import { dirname, extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {
   Effect,
@@ -19,19 +19,18 @@ import {
   Record,
   Schema,
   Scope,
-  type SchemaAST,
   SchemaRepresentation,
   Stream,
   Struct,
 } from 'effect';
 import { FetchHttpClient, HttpRouter } from 'effect/http';
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
-import { type definePlugin, makeWatch, type RequestHook, type RequestHost } from './define.ts';
+import { makeWatch, type RequestHook, type RequestHost } from './define.ts';
 import { Subject } from './event.ts';
 import { keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
-import { readDigest, RequestFailure, runRequest, sent } from './requests.ts';
+import { readDigest, RequestFailure, sent } from './requests.ts';
 import { dockerRunArgs, sandboxImage } from './types.ts';
 
 registerHooks({
@@ -51,11 +50,10 @@ registerHooks({
   },
 });
 
-type DefinedPlugin = ReturnType<typeof definePlugin>;
 type WireRun = (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => Promise<unknown>;
 type WireRequests = Record.ReadonlyRecord<string, { stream?: true }>;
 
-const SchemaDocument = Schema.declare(
+export const SchemaDocument = Schema.declare(
   (value): value is JsonSchema.Document<'draft-2020-12'> => isRecord(value) && value.dialect === 'draft-2020-12'
 );
 
@@ -77,7 +75,7 @@ export const PluginDescription = Schema.Struct({
   ),
 });
 
-const CallContext = Schema.Struct({
+export const CallContext = Schema.Struct({
   caller: Schema.String,
   subject: Schema.NullOr(Subject),
   operation: Schema.String,
@@ -97,9 +95,9 @@ const CallContext = Schema.Struct({
   claims: Schema.Record(Schema.String, Schema.Unknown),
 });
 
-const pluginEnv = ['AGENTGRAPH_PLUGIN_SECRET', 'AGENTGRAPH_PLUGIN_SOCKETS', 'AGENTGRAPH_PLUGIN_SETTINGS'];
-const callHeader = 'x-agentgraph-call';
-const contextHeader = 'x-agentgraph-context';
+export const pluginEnv = ['AGENTGRAPH_PLUGIN_SECRET', 'AGENTGRAPH_PLUGIN_SOCKETS', 'AGENTGRAPH_PLUGIN_SETTINGS'];
+export const callHeader = 'x-agentgraph-call';
+export const contextHeader = 'x-agentgraph-context';
 
 export const ContainerSettings = Schema.Union([
   Schema.Literal(true),
@@ -113,10 +111,10 @@ export const ContainerSettings = Schema.Union([
   }),
 ]);
 
-type PluginLaunch = {
-  module: string;
+type GroupLaunch = {
+  modules: string[];
   serve: string;
-  files: string;
+  files: string[];
   sockets: string;
   container: Exclude<typeof ContainerSettings.Type, true>;
 };
@@ -137,7 +135,7 @@ const settle = (promise: Promise<unknown>) =>
     (error: unknown) => (error instanceof RequestFailure ? Exit.fail(error.failure) : Exit.die(error))
   );
 
-const makeWireHandler = (requests: Record.ReadonlyRecord<string, { stream?: true; run: WireRun }>) => {
+export const makeWireHandler = (requests: Record.ReadonlyRecord<string, { stream?: true; run: WireRun }>) => {
   const group = makeWireGroup(requests);
   const handlers = Record.map(
     requests,
@@ -175,7 +173,7 @@ const makeWireHandler = (requests: Record.ReadonlyRecord<string, { stream?: true
   );
 };
 
-const listenSocket = async (path: string, secret: string, handle: (request: Request) => Promise<Response>) => {
+export const startSocket = async (path: string, secret: string, handle: (request: Request) => Promise<Response>) => {
   const bearer = `Bearer ${secret}`;
   const server = createServer(async (incoming, outgoing) => {
     if (incoming.headers.authorization !== bearer) return void outgoing.writeHead(401).end();
@@ -227,7 +225,12 @@ const fetchSocket = (path: string, secret: string) => async (input: RequestInfo 
   });
 };
 
-const openWireClient = async (path: string, secret: string, requests: WireRequests) => {
+const makeWireError = (tag: string) => (error: unknown) =>
+  error instanceof RpcClientError.RpcClientError
+    ? new Error(`${tag}: ${error.message}`)
+    : new RequestFailure(`${tag} failed`, error);
+
+export const makeWireClient = async (path: string, secret: string, requests: WireRequests) => {
   const protocol = RpcClient.layerProtocolHttp({ url: 'http://plugin/' }).pipe(
     Layer.provide([
       FetchHttpClient.layer.pipe(
@@ -239,137 +242,46 @@ const openWireClient = async (path: string, secret: string, requests: WireReques
   const client = await Effect.runPromise(
     RpcClient.make(makeWireGroup(requests)).pipe(Scope.provide(Scope.makeUnsafe()), Effect.provide(protocol))
   );
-  const fail = (tag: string) => (error: unknown) =>
-    error instanceof RpcClientError.RpcClientError
-      ? new Error(`${tag}: ${error.message}`)
-      : new RequestFailure(`${tag} failed`, error);
   return {
     call: (tag: string, payload: unknown, headers: Record<string, string>, signal: AbortSignal, end = () => {}) => {
       const sent = (client as Record<string, (payload: unknown, options: object) => unknown>)[tag]!(payload, {
         headers,
       }) as Effect.Effect<{ value?: unknown }, unknown> | Stream.Stream<unknown, unknown>;
       if (!Stream.isStream(sent))
-        return Effect.runPromise(Effect.mapBoth(sent, { onSuccess: a => a.value, onFailure: fail(tag) }), {
+        return Effect.runPromise(Effect.mapBoth(sent, { onSuccess: a => a.value, onFailure: makeWireError(tag) }), {
           signal,
         }).finally(end);
       const stopped = signal.aborted ? Effect.void : Effect.promise(stop => once(signal, 'abort', { signal: stop }));
       return Promise.resolve(
         Stream.toAsyncIterable(
-          sent.pipe(Stream.mapError(fail(tag)), Stream.interruptWhen(stopped), Stream.ensuring(Effect.sync(end)))
+          sent.pipe(
+            Stream.mapError(makeWireError(tag)),
+            Stream.interruptWhen(stopped),
+            Stream.ensuring(Effect.sync(end))
+          )
         )
       );
     },
   };
 };
 
-const notNull = { type: ['object', 'array', 'string', 'number', 'boolean'] };
+const serveFile = fileURLToPath(new URL('./plugins/host' + extname(import.meta.filename), import.meta.url));
+const groups = new Map<string, Promise<ReturnType<typeof makeServedPlugin>[]>>();
+const running = new Set<() => Promise<void>>();
+process.on('beforeExit', () => void Promise.all([...running].map(close => close())));
 
-const replaceNotNull = (value: unknown): unknown =>
-  isDeepStrictEqual(value, { not: { type: 'null' } })
-    ? notNull
-    : Array.isArray(value)
-      ? value.map(replaceNotNull)
-      : isRecord(value)
-        ? Record.map(value, replaceNotNull)
-        : value;
+export const makeProcessArgs = (launch: GroupLaunch) => [process.execPath, launch.serve, ...launch.modules];
 
-const findLoss = (ast: SchemaAST.AST, path: string): string | undefined => {
-  if (ast.checks?.some(check => !check.annotations?.toJsonSchema)) return `${path} has a filter without JSON Schema`;
-  if (ast.encoding && !(ast._tag === 'Objects' && ast.encoding.every(link => link.to._tag === 'Objects')))
-    return `${path} transforms its value, such as a decoding default`;
-  const children =
-    ast._tag === 'Objects'
-      ? ast.propertySignatures.map(p => [p.type, `${path}.${String(p.name)}`] as const)
-      : ast._tag === 'Union' || ast._tag === 'Arrays'
-        ? [...('types' in ast ? ast.types : [...ast.elements, ...ast.rest])].map(type => [type, path] as const)
-        : [];
-  return children.map(([child, at]) => findLoss(child, at)).find(Boolean);
-};
-
-const toDocument = (schema: Schema.Top, where: string) => {
-  const loss = findLoss(schema.ast, where);
-  if (loss) throw new Error(`${loss}; JSON Schema cannot express it, so restate it`);
-  return Schema.decodeUnknownSync(SchemaDocument)(
-    replaceNotNull(Schema.toJsonSchemaDocument(schema, { onExcessProperty: 'error' }))
-  );
-};
-
-const readHooks = (plugin: DefinedPlugin) => {
-  const hooks: Record<string, { stream?: true; digest: string; hook: RequestHook }> = { ...plugin.handles };
-  for (const [tag, { request, hook }] of Record.toEntries(sent)) {
-    const run = plugin.on?.[hook];
-    if (run)
-      hooks[tag] = { digest: readDigest(request), ...(tag === 'events' && { stream: true as const }), hook: run };
-  }
-  return hooks;
-};
-
-const describePlugin = (plugin: DefinedPlugin): typeof PluginDescription.Type => ({
-  name: plugin.name,
-  needs: plugin.needs,
-  handles: Record.map(readHooks(plugin), hook => Struct.pick(hook, ['digest', 'stream'])),
-  ...(plugin.settingsSchema && { settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`) }),
-  claims: (plugin.claims ?? []).map(({ at, key, schema }) => ({
-    at,
-    key,
-    schema: toDocument(schema, `plugin ${plugin.name} key ${key} in ${at}`),
-  })),
-});
-
-const servePlugin = async (specifier: string) => {
-  const { AGENTGRAPH_PLUGIN_SECRET: secret, AGENTGRAPH_PLUGIN_SOCKETS: sockets = process.cwd() } = process.env;
-  const settings: unknown = JSON.parse(process.env.AGENTGRAPH_PLUGIN_SETTINGS ?? '{}');
-  for (const name of pluginEnv) delete process.env[name];
-  if (!secret) throw new Error('set AGENTGRAPH_PLUGIN_SECRET; the plugin answers only requests that carry it');
-  const plugin = (await import(specifier.includes(':') ? specifier : pathToFileURL(specifier).href))
-    .default as DefinedPlugin;
-  const description = describePlugin(plugin);
-  const schema = plugin.settingsSchema as Schema.Codec<unknown, unknown> | undefined;
-  const decoded = schema && Schema.decodeUnknownSync(schema)(settings, { onExcessProperty: 'error' });
-  const listed = Record.fromEntries(Record.values(plugin.needs).map(need => [need.request, need]));
-  const engine = await openWireClient(join(sockets, 'engine.sock'), secret, listed);
-  const openHost = (headers: Readonly<Record<string, string>>, signal: AbortSignal): RequestHost => {
-    const context = parseJson(CallContext, headers[contextHeader] ?? '', `plugin ${plugin.name} call`);
-    const call = { [callHeader]: headers[callHeader] ?? '' };
-    return {
-      ...Struct.pick(context, ['caller', 'operation', 'handled', 'key', 'repo', 'tracker']),
-      subject: context.subject ?? undefined,
-      files: { dir: process.cwd() },
-      log: line => console.error(`${plugin.name}: ${line}`),
-      signal,
-      settings: decoded,
-      env: {},
-      meta: { read: () => context.meta },
-      claim: async (_at, _name, key) => context.claims[key],
-      need: (request, payload, schema) =>
-        Object.hasOwn(listed, request)
-          ? runRequest(`${request} from plugin ${plugin.name}`, schema, 'encode', payload, encoded =>
-              engine.call(request, encoded, call, signal)
-            )
-          : Promise.reject(new Error(`plugin ${plugin.name} calls ${request}, which it does not list in needs`)),
-    };
-  };
-  const handler = makeWireHandler(
-    Record.map(readHooks(plugin), ({ stream, hook }) => ({
-      ...(stream && { stream }),
-      run: (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) =>
-        hook(payload, openHost(headers, signal)),
-    }))
-  );
-  await listenSocket(join(sockets, 'plugin.sock'), secret, request => handler.handler(request));
-  process.stdout.write(`${JSON.stringify(description)}\n`);
-  process.stdin.on('end', () => process.exit(0)).resume();
-};
-
-const serveFile = fileURLToPath(new URL(`./serve${extname(import.meta.filename)}`, import.meta.url));
-const plugins = new Map<string, Promise<unknown>>();
-
-export const makeProcessArgs = (launch: PluginLaunch) => [process.execPath, launch.serve, launch.module];
-
-export const makeDockerArgs = ({ module, serve, files, sockets, container }: PluginLaunch) => {
-  const root = dirname(dirname(serve));
-  const modules = [join(root, 'node_modules'), ...(/^.*\/node_modules(?=\/)/.exec(root) ?? [])].filter(existsSync);
-  const readable = new Set([dirname(serve), join(root, 'package.json'), dirname(module), ...modules]);
+export const makeDockerArgs = ({ modules, serve, files, sockets, container }: GroupLaunch) => {
+  const runtime = dirname(dirname(serve));
+  const root = dirname(runtime);
+  const nodeModules = [join(root, 'node_modules'), ...(/^.*\/node_modules(?=\/)/.exec(root) ?? [])].filter(existsSync);
+  const readable = new Set([
+    runtime,
+    join(root, 'package.json'),
+    ...modules.map(module => dirname(module)),
+    ...nodeModules,
+  ]);
   return [
     'docker',
     ...dockerRunArgs,
@@ -378,36 +290,36 @@ export const makeDockerArgs = ({ module, serve, files, sockets, container }: Plu
     container.network_mode ?? 'none',
     ...(container.mem_limit ? ['--memory', container.mem_limit] : []),
     ...(container.cpus ? ['--cpus', String(container.cpus)] : []),
-    ...[files, sockets].flatMap(path => ['--volume', `${path}:${path}`]),
+    ...[...files, sockets].flatMap(path => ['--volume', `${path}:${path}`]),
     ...(container.volumes ?? []).flatMap(volume => ['--volume', volume]),
     ...[...readable].flatMap(path => ['--volume', `${path}:${path}:ro`]),
     '--workdir',
-    files,
+    dirname(files[0]!),
     ...[...pluginEnv, ...(container.environment ?? [])].flatMap(name => ['--env', name]),
     container.image ?? sandboxImage,
     'node',
     serve,
-    module,
+    ...modules,
   ];
 };
 
-type PluginSpec = {
+type GroupSpec = {
   name: string;
-  module: string;
-  settings: unknown;
-  container: typeof ContainerSettings.Type;
+  plugins: { name: string; module: string; settings: unknown }[];
+  container: typeof ContainerSettings.Type | undefined;
   data: string;
 };
 
-const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => string[], evict: () => void) => {
-  const container = spec.container === true ? {} : spec.container;
+const openGroup = async (spec: GroupSpec, launch: (launch: GroupLaunch) => string[], evict: () => void) => {
+  const container = spec.container === true ? {} : (spec.container ?? {});
   const sockets = join(spec.data, 'sockets', randomUUID().slice(0, 8));
-  const files = join(spec.data, 'plugins', spec.name);
-  await Promise.all([mkdir(sockets, { recursive: true }), mkdir(files, { recursive: true })]);
+  const files = spec.plugins.map(plugin => join(spec.data, 'plugins', plugin.name));
+  await Promise.all([sockets, ...files].map(path => mkdir(path, { recursive: true })));
   const secret = randomBytes(32).toString('hex');
-  const [command, ...args] = launch({ module: spec.module, serve: serveFile, files, sockets, container });
+  const modules = spec.plugins.map(plugin => plugin.module);
+  const [command, ...args] = launch({ modules, serve: serveFile, files, sockets, container });
   const child = spawn(command!, args, {
-    cwd: files,
+    cwd: dirname(files[0]!),
     env: {
       PATH: process.env.PATH ?? '',
       ...Record.fromEntries(
@@ -415,52 +327,82 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
       ),
       AGENTGRAPH_PLUGIN_SECRET: secret,
       AGENTGRAPH_PLUGIN_SOCKETS: sockets,
-      AGENTGRAPH_PLUGIN_SETTINGS: JSON.stringify(spec.settings ?? {}),
+      AGENTGRAPH_PLUGIN_SETTINGS: JSON.stringify(spec.plugins.map(plugin => plugin.settings ?? {})),
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  const exited = once(child, 'exit');
-  let stderr = '';
-  const keepTail = (chunk: Buffer) => (stderr = (stderr + chunk).slice(-4096));
-  child.stderr.on('data', keepTail).pipe(process.stderr, { end: false });
-  const [line] = await Promise.race([
-    once(createInterface({ input: child.stdout }), 'line'),
-    exited.then(([code]) => {
-      throw new Error(/^\w*Error: (.*)$/m.exec(stderr)?.[1] ?? `plugin ${spec.module} exited ${code}`);
-    }),
-  ]);
-  child.stderr.off('data', keepTail);
-  for (const handle of [child, child.stdin, child.stdout, child.stderr]) (handle as { unref(): void }).unref();
-  const { name, needs, handles, settings, claims } = parseJson(PluginDescription, String(line), spec.module);
-  for (const [tag, { digest }] of Record.toEntries(handles))
-    if (Object.hasOwn(sent, tag) && digest !== readDigest(sent[tag as keyof typeof sent].request))
-      throw new Error(`plugin ${name} handles ${tag} with another schema than this engine sends`);
-  const plugin = await openWireClient(join(sockets, 'plugin.sock'), secret, handles);
-  const calls = new Map<string, RequestHost>();
-  const needed = makeWireHandler(
-    Record.fromEntries(
-      Record.values(needs).map(({ request, stream }) => [
-        request,
-        {
-          ...(stream && { stream }),
-          run: async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
-            const host = calls.get(headers[callHeader] ?? '');
-            if (!host) throw new Error(`plugin ${name} calls ${request} outside a call the engine made`);
-            return host.need(request, payload, undefined, AbortSignal.any([host.signal, signal]));
-          },
-        },
-      ])
-    )
-  );
-  const server = await listenSocket(join(sockets, 'engine.sock'), secret, request => needed.handler(request));
-  const close = () => (evict(), server.close(), rm(sockets, { recursive: true, force: true }));
-  void exited.then(close, close);
+  const exited = once(child, 'close').catch((error: Error) => [error.message]);
+  let tail = '';
+  createInterface({ input: child.stderr }).on('line', line => {
+    tail = `${tail}${line}\n`.slice(-4096);
+    console.error(`[${spec.name}] ${line}`);
+  });
+  const close = async () => {
+    running.delete(close);
+    evict();
+    child.ref();
+    child.stdin.end();
+    await exited;
+    await rm(sockets, { recursive: true, force: true });
+  };
+  running.add(close);
+  try {
+    const [line] = await Promise.race([
+      once(createInterface({ input: child.stdout }), 'line'),
+      exited.then(([code]) => {
+        throw new Error(`plugin group ${spec.name} exited ${code}: ${tail.trimEnd()}`);
+      }),
+    ]);
+    const descriptions = parseJson(Schema.Array(PluginDescription), String(line), `plugin group ${spec.name}`);
+    for (const { name, handles } of descriptions)
+      for (const [tag, { digest }] of Record.toEntries(handles))
+        if (Object.hasOwn(sent, tag) && digest !== readDigest(sent[tag as keyof typeof sent].request))
+          throw new Error(`plugin ${name} handles ${tag} with another schema than this engine sends`);
+    const handles = descriptions.flatMap(({ name, handles }) =>
+      Record.collect(handles, (tag, handle) => [`${name}/${tag}`, handle] as const)
+    );
+    const plugin = await makeWireClient(join(sockets, 'plugin.sock'), secret, Record.fromEntries(handles));
+    const calls = new Map<string, RequestHost>();
+    const needs = descriptions.flatMap(({ name, needs }) =>
+      Record.values(needs).map(
+        ({ request, stream }) =>
+          [
+            request,
+            {
+              ...(stream && { stream }),
+              run: async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
+                const host = calls.get(headers[callHeader] ?? '');
+                if (!host) throw new Error(`plugin ${name} calls ${request} outside a call the engine made`);
+                return host.need(request, payload, undefined, AbortSignal.any([host.signal, signal]));
+              },
+            },
+          ] as const
+      )
+    );
+    const needed = makeWireHandler(Record.fromEntries(needs));
+    const server = await startSocket(join(sockets, 'engine.sock'), secret, request => needed.handler(request));
+    for (const handle of [child, child.stdin, child.stdout, child.stderr]) (handle as { unref(): void }).unref();
+    void exited.then(() => (server.close(), close()));
+    return { descriptions, calls, call: plugin.call };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+};
+
+type ServedGroup = Awaited<ReturnType<typeof openGroup>>;
+
+const makeServedPlugin = (
+  { name, needs, handles, settings, claims }: typeof PluginDescription.Type,
+  connect: () => Promise<ServedGroup>
+) => {
   const keys = claims.flatMap(claim => (claim.at === 'settings' && claim.key !== name ? [claim.key] : []));
   const send =
     (tag: string): RequestHook =>
     async (payload, host) => {
+      const group = await connect();
       const call = randomUUID();
-      calls.set(call, host);
+      group.calls.set(call, host);
       const context: typeof CallContext.Encoded = {
         ...Struct.pick(host, ['caller', 'operation', 'handled', 'repo', 'tracker']),
         subject: host.subject ?? null,
@@ -471,7 +413,7 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
         ),
       };
       const headers = { [callHeader]: call, [contextHeader]: JSON.stringify(context) };
-      return plugin.call(tag, payload, headers, host.signal, () => calls.delete(call));
+      return group.call(`${name}/${tag}`, payload, headers, host.signal, () => group.calls.delete(call));
     };
   const on = Record.fromEntries(
     Record.collect(sent, (tag, { hook }) => (Object.hasOwn(handles, tag) ? [[hook, send(tag)] as const] : [])).flat()
@@ -491,15 +433,27 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
   };
 };
 
-export const startPlugin = (spec: PluginSpec, launch: (launch: PluginLaunch) => string[]) => {
+export const startGroup = (spec: GroupSpec, launch: (launch: GroupLaunch) => string[]) => {
   const key = JSON.stringify([spec, launch.name]);
-  const known = plugins.get(key);
+  const known = groups.get(key);
   if (known) return known;
-  const evict = () => void (plugins.get(key) === started && plugins.delete(key));
-  const started = runPlugin(spec, launch, evict);
-  plugins.set(key, started);
-  started.catch(evict);
+  let open: Promise<ServedGroup> | undefined;
+  const connect = () => {
+    if (open) return open;
+    const opening: Promise<ServedGroup> = openGroup(spec, launch, () => void (open === opening && (open = undefined)));
+    return (open = opening);
+  };
+  const started = connect().then(({ descriptions }) =>
+    descriptions.map(description =>
+      makeServedPlugin(description, async () => {
+        const group = await connect();
+        if (!isDeepStrictEqual(group.descriptions, descriptions))
+          throw new Error(`plugin group ${spec.name} describes other plugins since it started again`);
+        return group;
+      })
+    )
+  );
+  groups.set(key, started);
+  started.catch(() => groups.delete(key));
   return started;
 };
-
-if (process.argv[1] === serveFile) void servePlugin(process.argv[2] ?? '');
