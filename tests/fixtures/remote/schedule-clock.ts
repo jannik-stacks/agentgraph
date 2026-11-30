@@ -1,16 +1,29 @@
+import { registerHooks } from 'node:module';
 import { Schema } from 'effect';
 import { tool } from '@jannik-stacks/agi/plugins';
-import schedule from '../../../src/plugins/schedule.ts';
 
 let now = Date.parse('2026-01-01T00:00:00.000Z');
 const timers = new Set<{ at: number; run: () => unknown }>();
 Date.now = () => now;
-globalThis.setTimeout = ((run: () => unknown, ms = 0) => {
-  const timer = { at: now + ms, run };
-  timers.add(timer);
-  return timer;
-}) as never;
-globalThis.clearTimeout = (timer => void timers.delete(timer as never)) as typeof clearTimeout;
+(globalThis as { fakeSleep?: unknown }).fakeSleep = (ms: number, value: unknown, options?: { signal?: AbortSignal }) =>
+  new Promise((resolve, reject) => {
+    const timer = { at: now + ms, run: () => resolve(value) };
+    timers.add(timer);
+    options?.signal?.addEventListener('abort', () => (timers.delete(timer), reject(options.signal!.reason)), {
+      once: true,
+    });
+  });
+registerHooks({
+  resolve: (specifier, context, nextResolve) =>
+    specifier === 'node:timers/promises' && context.parentURL?.endsWith('/plugins/schedule.ts')
+      ? { url: 'fake:timers', shortCircuit: true }
+      : nextResolve(specifier, context),
+  load: (url, context, nextLoad) =>
+    url === 'fake:timers'
+      ? { format: 'module', source: 'export const setTimeout = globalThis.fakeSleep;', shortCircuit: true }
+      : nextLoad(url, context),
+});
+const { default: schedule } = await import('../../../src/plugins/schedule.ts');
 
 const settle = async () => {
   while (!timers.size) await new Promise(resolve => setImmediate(resolve));

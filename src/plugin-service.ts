@@ -111,7 +111,9 @@ const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
       page: { ...plugin.page, schema: toDocument(plugin.page.schema, `plugin ${plugin.name} page`) },
     }),
     ...(plugin.needs && { needs: plugin.needs }),
-    ...(plugin.handles && { handles: plugin.handles }),
+    ...(plugin.handles && {
+      handles: Object.fromEntries(Object.entries(plugin.handles).map(([r, h]) => [r, h.digest])),
+    }),
   };
 };
 
@@ -170,7 +172,10 @@ const routes = new Map<string, Route>([
     const run = definition.on?.[kind] as Route | undefined;
     return run ? [[`/hooks/${kind}`, run]] : [];
   }),
-  ...Object.entries(definition.hooks ?? {}).map(([request, hook]): [string, Route] => [`/requests/${request}`, hook]),
+  ...Object.entries(definition.handles ?? {}).map(([request, { hook }]): [string, Route] => [
+    `/requests/${request}`,
+    hook as Route,
+  ]),
   ...(definition.watch ? [['/watch', watchUntilClosed] as const] : []),
   ...(definition.page ? [['/page', readPage] as const] : []),
 ]);

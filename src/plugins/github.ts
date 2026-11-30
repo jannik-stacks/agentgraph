@@ -1316,8 +1316,8 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
     name: 'github',
     data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     triggers: reviewTriggers,
-    ...makeHandler(SetField, async (field, { subject, write }) => {
-      if (!subject) throw new Refused({ reason: `field ${field.field} needs an issue` });
+    handles: makeHandler(SetField, async (field, { subject, write }) => {
+      if (!subject || !write) throw new Refused({ reason: `field ${field.field} needs an issue` });
       const applied = await write(Number(subject.id), { kind: 'field', ...field });
       if (!applied.ok) throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
     }),

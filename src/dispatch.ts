@@ -8,18 +8,17 @@ type RequestHandler = { plugin: string; digest: string; handle: RequestHook };
 type HandlerTable = { handlers: ReadonlyMap<string, RequestHandler>; needs: ReadonlyMap<string, readonly string[]> };
 
 export const makeHandlers = (
-  plugins: readonly (Pick<PluginManifest, 'name' | 'needs' | 'handles'> & {
-    hooks: Record.ReadonlyRecord<string, RequestHook>;
+  plugins: readonly (Pick<PluginManifest, 'name' | 'needs'> & {
+    handles: Record.ReadonlyRecord<string, { digest: string; hook: RequestHook }>;
   })[]
 ): HandlerTable => {
   const handlers = new Map<string, RequestHandler>();
-  for (const { name, hooks, handles = {} } of plugins)
-    for (const [request, handle] of Record.toEntries(hooks)) {
+  for (const { name, handles } of plugins)
+    for (const [request, { digest, hook }] of Record.toEntries(handles)) {
       const known = handlers.get(request);
       if (known)
         throw new Error(`${request} takes one handler, but plugin ${known.plugin} and plugin ${name} both handle it`);
-      if (!Object.hasOwn(handles, request)) throw new Error(`plugin ${name} hooks ${request} without its request`);
-      handlers.set(request, { plugin: name, digest: handles[request]!, handle });
+      handlers.set(request, { plugin: name, digest, handle: hook });
     }
   const needs = new Map<string, readonly string[]>();
   for (const { name, needs: wanted = {} } of plugins) {

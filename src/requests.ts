@@ -2,7 +2,7 @@ import { Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
 import { Event, issueStatuses, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
-import { JsonValue } from './meta.ts';
+import { isRecord, JsonValue } from './meta.ts';
 import { Watch } from './result.ts';
 
 export const Status = Schema.Literals(issueStatuses);
@@ -17,12 +17,21 @@ export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Sche
 export type PluginRequest = Rpc.AnyWithProps;
 type Codec = Schema.Codec<unknown, unknown>;
 
-export const readRequest = ({ _tag, payloadSchema, successSchema, errorSchema }: PluginRequest) => {
+export const readRequest = ({ payloadSchema, successSchema, errorSchema }: PluginRequest) => {
   const stream = RpcSchema.isStreamSchema(successSchema);
   const [success, error] = stream ? [successSchema.success, successSchema.error] : [successSchema, errorSchema];
-  const shape = SchemaRepresentation.toRepresentations([payloadSchema.ast, success.ast, error.ast]);
-  const codecs = { payload: payloadSchema as Codec, success: success as Codec, error: error as Codec };
-  return { name: _tag, ...codecs, stream, digest: getSha(JSON.stringify({ stream, shape }), 16) };
+  return { payload: payloadSchema as Codec, success: success as Codec, error: error as Codec, stream };
+};
+
+export const readDigest = (request: PluginRequest) => {
+  const { payload, success, error, stream } = readRequest(request);
+  const shape = SchemaRepresentation.toRepresentations([payload.ast, success.ast, error.ast]);
+  const text = JSON.stringify({ stream, shape }, (_, value: unknown) => {
+    if (isRecord(value) && value._tag === 'Filter' && !value.representation)
+      throw new Error(`request ${request._tag} has a check its digest cannot represent; use a built-in check`);
+    return value;
+  });
+  return getSha(text, 16);
 };
 
 export const runCodec = (where: string, part: string, codec: Codec, how: 'encode' | 'decode', value: unknown) => {
@@ -103,17 +112,12 @@ export const ReadInstances = Rpc.make('instances.read', {
   success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
 });
 
-export interface Requests {
-  'status.changed': typeof StatusChanged;
-  'session.checked': typeof SessionChecked;
-  events: typeof Events;
-}
-
-export const sent: Readonly<Record<string, { request: PluginRequest; hook: 'status' | 'session' | 'watch' }>> = {
+export const sent = {
   'status.changed': { request: StatusChanged, hook: 'status' },
   'session.checked': { request: SessionChecked, hook: 'session' },
   events: { request: Events, hook: 'watch' },
-};
+} as const;
+export type Requests = { [R in keyof typeof sent]: (typeof sent)[R]['request'] };
 
 export type Binding = { caller: string; subject: Subject | undefined; operation: string };
 

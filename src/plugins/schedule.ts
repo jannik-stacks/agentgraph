@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Cron, Record, Schema } from 'effect';
 import { PositiveInt } from '../event.ts';
 import { definePlugin, ReadInstances } from '../plugin.ts';
@@ -17,12 +18,6 @@ const findNextSlot = (schedule: Schedule, after: number) => {
   const period = Number(count) * units[unit as keyof typeof units];
   return (Math.floor(after / period) + 1) * period;
 };
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>(resolve => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
-  });
 
 export default definePlugin({
   name: 'schedule',
@@ -54,7 +49,7 @@ export default definePlugin({
         } catch (error) {
           log(`tick failed: ${String(error)}`);
         }
-        await sleep(Math.max(0, wake - Date.now()), signal);
+        await sleep(Math.max(0, wake - Date.now()), undefined, { signal }).catch(() => undefined);
       }
     },
   },

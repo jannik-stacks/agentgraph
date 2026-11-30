@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { Schema } from 'effect';
+import { Rpc } from 'effect/rpc';
 import board, { SetField } from '../src/plugins/board.ts';
 import { board as servedBoard, folder, github } from '../src/plugins/index.ts';
 import { definePlugin, type HookContext, optional, readPlugins, Refused } from '../src/plugin.ts';
@@ -143,9 +144,32 @@ describe('definePlugin', () => {
 
   it('makes a hook on a request the engine does not send a handler', () => {
     const mirror = definePlugin({ name: 'mirror', handles: [SetField], hooks: { 'board.setField': async () => {} } });
-    expect(mirror.handles).toEqual({ 'board.setField': expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(mirror.handles).toEqual({
+      'board.setField': { digest: expect.stringMatching(/^[0-9a-f]{16}$/), hook: expect.any(Function) },
+    });
     expect(() => definePlugin({ name: 'loose', hooks: { 'board.setField': async () => {} } as never })).toThrow(
       'plugin loose hooks board.setField; list its request in handles'
     );
+  });
+
+  const Odd = Rpc.make('test.odd', { payload: { n: Schema.Int.check(Schema.makeFilter(n => n > 3)) } });
+  const Ticks = Rpc.make('test.ticks', { success: Schema.String, stream: true });
+  it.each([
+    [
+      { name: 'twice', handles: [SetField, SetField], hooks: { 'board.setField': async () => {} } },
+      'plugin twice lists board.setField twice in handles',
+    ],
+    [{ name: 'idle', handles: [SetField] }, 'plugin idle lists board.setField in handles without a hook'],
+    [
+      { name: 'odd', handles: [Odd], hooks: { 'test.odd': async () => {} } },
+      'request test.odd has a check its digest cannot represent',
+    ],
+    [{ name: 'odder', needs: { odd: Odd } }, 'request test.odd has a check its digest cannot represent'],
+    [
+      { name: 'ticks', handles: [Ticks], hooks: { 'test.ticks': async function* () {} } },
+      'plugin ticks: test.ticks streams; only events streams',
+    ],
+  ])('rejects the declaration %#', (plugin, why) => {
+    expect(() => definePlugin(plugin as never)).toThrow(why);
   });
 });

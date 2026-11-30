@@ -112,6 +112,7 @@ export type WatchInstance = {
   readEvents: (since: string) => Promise<Event[]>;
 };
 export type WatchContext<S = undefined> = PluginContext<S> & {
+  readonly signal?: AbortSignal;
   readInstances: () => Promise<WatchInstance[]>;
   deliver: (delivery: {
     instance: string;
@@ -338,8 +339,9 @@ const PluginFile = Schema.Struct({
   ),
   call: Schema.optional(Fn<ReturnType<typeof makeService>['call']>()),
   needs: PluginManifest.fields.needs,
-  handles: PluginManifest.fields.handles,
-  hooks: Schema.optional(Schema.Record(Schema.String, Fn<RequestHook>())),
+  handles: Schema.optional(
+    Schema.Record(Schema.String, Schema.Struct({ digest: Schema.String, hook: Fn<RequestHook>() }))
+  ),
 });
 
 export const parseSettings = (schema: Schema.Codec<unknown, unknown>, value: unknown, name: string) => {
@@ -380,19 +382,13 @@ export const readPlugins = async (
   const env: Record<string, readonly string[]> = {};
   const contexts: Record<string, (h: PluginHost) => PluginContext<unknown>> = {};
   const handling: Parameters<typeof makeHandlers>[0][number][] = [
-    { name: 'engine', ...makeHandler(ReadInstances, (_, { readInstances }) => readInstances()) },
+    {
+      name: 'engine',
+      handles: makeHandler(ReadInstances, (_, { readInstances }) =>
+        readInstances ? readInstances() : Promise.reject(new Error('instances.read is open to watches only'))
+      ),
+    },
   ];
-  const openWatch = (plugin: string, h: PluginHost & Pick<WatchContext, 'readInstances'>) =>
-    makeDispatch(table, other => ({
-      ...contexts[other]!(h),
-      readInstances: h.readInstances,
-      repo: '',
-      key: undefined,
-      claim: async () => undefined,
-      meta: { read: () => undefined },
-      signal: new AbortController().signal,
-      write: async (_, proposal) => ({ proposal, ok: false, reason: 'a watch writes to no issue' }),
-    }))(plugin, { caller: 'engine', subject: undefined, operation: 'watch' });
   const pages: Record<
     string,
     NonNullable<PluginManifest['page']> & { read: (host: PluginHost & PageHost) => Promise<unknown> }
@@ -440,7 +436,19 @@ export const readPlugins = async (
         throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${known.plugin}`);
       triggers[key] ??= { ...trigger, plugin: name };
     }
-    if (watch) watches[name] = h => watch({ ...h, ...openWatch(name, h) });
+    if (watch)
+      watches[name] = async h => {
+        const controller = new AbortController();
+        const { signal } = controller;
+        const opened = makeDispatch(table, other => ({
+          ...contexts[other]!(h),
+          readInstances: h.readInstances,
+          signal,
+        }));
+        const binding = { caller: 'engine', subject: undefined, operation: 'watch' };
+        const stopped = await watch({ ...h, ...opened(name, binding), signal });
+        return async () => (controller.abort(), stopped());
+      };
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     if (auth) auths[name] = h => auth(context(h));
     const { call, manifest } = plugin;
@@ -448,8 +456,8 @@ export const readPlugins = async (
     const send = (path: string, input: unknown, c: RequestHost & { key?: unknown }) =>
       call!(
         path,
-        c,
-        { input, meta: c.meta.read(), key: c.key, ...Struct.pick(c, bound), subject: c.subject ?? null },
+        { ...c, repo: c.repo ?? '' },
+        { input, meta: c.meta?.read(), key: c.key, ...Struct.pick(c, bound), subject: c.subject ?? null },
         c.signal
       );
     if (call && manifest?.hooks.length)
@@ -460,13 +468,15 @@ export const readPlugins = async (
           manifest.hooks.map(kind => [kind, (input: unknown, c: RequestHost) => send(`hooks/${kind}`, input, c)])
         ),
       });
-    const handles = manifest?.handles ?? plugin.handles ?? {};
-    const ask = (request: string): [string, RequestHook] => [
-      request,
-      (input, c) => send(`requests/${request}`, input, c),
-    ];
-    const served = call ? Object.fromEntries(Object.keys(handles).map(ask)) : (plugin.hooks ?? {});
-    handling.push({ name, needs: manifest?.needs ?? plugin.needs ?? {}, handles, hooks: served });
+    const handles = manifest
+      ? Object.fromEntries(
+          Object.entries(manifest.handles ?? {}).map(([request, digest]) => [
+            request,
+            { digest, hook: (input: unknown, c: RequestHost) => send(`requests/${request}`, input, c) },
+          ])
+        )
+      : (plugin.handles ?? {});
+    handling.push({ name, needs: manifest?.needs ?? plugin.needs ?? {}, handles });
     if (call && manifest?.page)
       pages[name] = {
         ...manifest.page,
