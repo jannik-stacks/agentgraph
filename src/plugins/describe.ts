@@ -79,15 +79,10 @@ export const whyUnserved = (plugin: Record<string, unknown>) => {
 };
 
 export const defineShipped = <T extends Pick<DefinedPlugin, 'on' | 'handles'>>(plugin: T) => {
-  Object.defineProperty(plugin, shipped, { value: true });
+  if (Object.isFrozen(plugin)) return plugin;
+  const described = () => (whyUnserved(plugin as never) ? undefined : makeDescription(plugin as never));
+  Object.defineProperty(plugin, shipped, { value: described });
   for (const part of [plugin.on, ...Object.values(plugin.handles ?? {}), plugin.handles, plugin])
     if (part) Object.freeze(part);
   return plugin;
 };
-
-export const isShipped = (plugin: object) => Object.hasOwn(plugin, shipped);
-
-export const findDescription = (plugin: object) =>
-  isShipped(plugin) && !whyUnserved(plugin as Record<string, unknown>)
-    ? makeDescription(plugin as DefinedPlugin)
-    : undefined;

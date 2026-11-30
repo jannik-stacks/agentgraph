@@ -28,7 +28,6 @@ import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
 import { Handle, makeDockerArgs, makeProcessArgs, Placement, PluginDescription, startGroup } from './serve.ts';
-import { findDescription, isShipped } from './plugins/describe.ts';
 import type { Run, Trace } from './types.ts';
 import {
   type CheckLogin,
@@ -402,7 +401,9 @@ const findShipped = (name: string) =>
 
 const isNamed = (value: unknown): value is { name: string } => isRecord(value) && typeof value.name === 'string';
 
-type Placed = typeof Placement.Type & { described?: ReturnType<typeof findDescription> };
+const mark = Symbol.for('agentgraph.shipped');
+const findDescription = (p: object): Placed['described'] => Object.getOwnPropertyDescriptor(p, mark)?.value?.();
+type Placed = typeof Placement.Type & { described?: typeof PluginDescription.Type | undefined };
 type HookRun = (input: unknown, context: HookContext<unknown, unknown>) => Promise<unknown>;
 type WatchStart = (host: PluginHost & Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
 
@@ -444,13 +445,12 @@ export const readPlugins = async (
     const parsed = parseSettings(Placement, Struct.pick(isRecord(value) ? value : {}, ['container', 'group']), key);
     configured[name] = isRecord(value) ? Struct.omit(value, ['container', 'group']) : value;
     if (!module && parsed.container === undefined && parsed.group === undefined) continue;
-    const shipped = module ?? findShipped(key);
-    const own = listed.get(name);
+    const described = module ? undefined : findDescription(listed.get(name) ?? {});
     if (placed.has(name)) throw new Error(`plugins.${key}: ${name} is also keyed by ${placed.get(name) || name}`);
-    if (!shipped || (!module && !isShipped(own ?? {})))
+    if (!module && !described)
       throw new Error(`plugins.${name}: ${name} is not listed as it ships; key it by its ./path or npm: package`);
     placed.set(name, module ? key : '');
-    place(key, name, shipped, { ...parsed, described: module ? undefined : findDescription(own!) });
+    place(key, name, module ?? findShipped(key)!, { ...parsed, described });
   }
   for (const [name, plugin] of listed) {
     const module = !placed.has(name) && specs.get('group shared')?.container === undefined && findShipped(name);
