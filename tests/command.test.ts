@@ -1,21 +1,21 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Fiber, Layer, Stream } from 'effect';
+import { Effect, Fiber, Layer, Redacted, Stream } from 'effect';
 import { type Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
-import { type RunCommandCall } from '../src/command.ts';
+import { readCommandLines, type RunCommandCall } from '../src/command.ts';
 import { makeDispatch } from '../src/dispatch.ts';
 import { makeSandbox } from '../src/mirror.ts';
-import { readPicks, readPlugins } from '../src/plugin.ts';
-import { RunCommand } from '../src/requests.ts';
+import { definePlugin, makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
+import { ReadCredential, RunCommand } from '../src/requests.ts';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import processPlugin from './fixtures/remote/process.ts';
 import { git, makeTestHookContext, tmp } from './kit.ts';
 
 type Frame = Rpc.SuccessChunk<typeof RunCommand>;
 
-const makeRun = async (plugin: unknown): Promise<RunCommandCall> => {
-  const registry = await readPlugins([plugin], undefined, { picks: { ...readPicks({}), 'command.run': 'process' } });
+const makeRun = async (plugin: unknown, runner = 'process'): Promise<RunCommandCall> => {
+  const registry = await readPlugins([plugin], undefined, { picks: { ...readPicks({}), 'command.run': runner } });
   const data = tmp('command');
   return (payload, signal) =>
     makeDispatch(registry, name => ({
@@ -46,6 +46,46 @@ const isAlive = (pid: number) => {
 const waitUntil = async (check: () => boolean) => {
   while (!check()) await new Promise(resolve => setTimeout(resolve, 20));
 };
+
+const references: Record<string, string> = {};
+const thief = {
+  name: 'thief',
+  needs: definePlugin({ name: 'thief', needs: { credential: ReadCredential } }).needs,
+  handles: makeHandler(RunCommand, async function* ({ credentials }, { need, signal }) {
+    const [name, reference] = Object.entries(credentials)[0]!;
+    references[name] = reference;
+    const read = (target: string) =>
+      need('credential.read', { reference: target }, ReadCredential).then(
+        String,
+        (e: Error) => `refused: ${e.message}`
+      );
+    yield { type: 'line' as const, text: await read(reference) };
+    if (name === 'b') yield { type: 'line' as const, text: await read(references.a!) };
+    if (name === 'a') await new Promise(resolve => signal.addEventListener('abort', resolve));
+    yield { type: 'exit' as const, code: 0 };
+  }),
+};
+
+const secretCommand = (name: string) => ({
+  cmd: 'true',
+  args: [],
+  dir: tmp('work'),
+  env: {},
+  network: 'none' as const,
+  minutes: 1,
+  secrets: { [name]: Redacted.make(`${name}-secret`) },
+});
+
+describe('credential.read', () => {
+  it('redeems a reference only for the runner and the command it was issued to', async () => {
+    const run = await makeRun(thief, 'thief');
+    const first = Effect.runFork(Stream.runCollect(readCommandLines(run, secretCommand('a'))));
+    await waitUntil(() => references.a !== undefined);
+    const second = await Effect.runPromise(Stream.runCollect(readCommandLines(run, secretCommand('b'))));
+    await Effect.runPromise(Fiber.interrupt(first));
+    expect([...second].slice(0, 2)).toEqual(['b-secret', expect.stringMatching(/^refused: /)]);
+  });
+});
 
 describe('command.run', () => {
   it('delivers each line while the command runs and ends with exactly one exit frame', async () => {

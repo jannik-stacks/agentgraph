@@ -26,7 +26,14 @@ import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import { ContainerSettings, Handle, makeDockerArgs, PluginDescription, startPlugin } from './serve.ts';
 import type { Run, Trace } from './types.ts';
-import { type CheckLogin, ReadCredential, ReadInstances, type Requests, type SessionResult } from './requests.ts';
+import {
+  type CheckLogin,
+  ReadCredential,
+  ReadInstances,
+  type Requests,
+  RunCommand,
+  type SessionResult,
+} from './requests.ts';
 import type { Rpc } from 'effect/rpc';
 import { readCredential } from './command.ts';
 import type { PageHost } from './page.ts';
@@ -441,7 +448,9 @@ export const readPlugins = async (
         ...makeHandler(ReadInstances, (_, { readInstances }) =>
           readInstances ? readInstances() : Promise.reject(new Error('instances.read is open to watches only'))
         ),
-        ...makeHandler(ReadCredential, ({ reference }) => readCredential(reference)),
+        ...makeHandler(ReadCredential, ({ reference }, host) =>
+          readCredential(reference, host, table.handlers.get(RunCommand._tag)?.plugin)
+        ),
       },
     },
   ];

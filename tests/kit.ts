@@ -27,7 +27,8 @@ export const runInProcess: RunCommandCall = (payload, signal) =>
     local().handles!['command.run']!.hook(encoded, {
       ...makeTestHookContext(),
       signal,
-      need: async (_, asked) => readCredential((asked as { reference: string }).reference),
+      need: async (_, asked) =>
+        readCredential((asked as { reference: string }).reference, { caller: 'local', signal }, 'local'),
     })
   );
 
