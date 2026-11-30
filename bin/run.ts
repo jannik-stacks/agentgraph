@@ -451,11 +451,16 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
   trackerSetup = setup;
   const writer = setup.layer(current.trust, i.owner);
   const format = (await readConfiguredPlugins(current.config)).syntaxes[0]?.format;
-  const queue = callVerbs.has(verb) && !!readLoopHolder(i.checkout);
+  const lock = callVerbs.has(verb)
+    ? await createLoopLock(i.checkout, pid =>
+        console.error(`waiting for the stopping loop (pid ${pid}) to exit`)
+      ).catch((e: unknown) => (e instanceof LockHeldError ? undefined : Promise.reject(e)))
+    : undefined;
+  const queue = callVerbs.has(verb) && !lock;
   const startInstruction = async (instruction: Instruction) => {
     const graph = await synced();
     if (!queue) await prepare(i, graph, 'Nothing was driven.');
-    trapInterrupt();
+    trapInterrupt(lock?.release);
     return start(
       {
         graph,
@@ -549,10 +554,13 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
     case 'answer':
     case 'resume': {
       if (verb === 'check' && !values.runs) return checkGraph(await synced(), i);
-      const runs = await act(client => client.instruct(instruction!));
+      const runs = await act(client => client.instruct(instruction!)).finally(() => lock?.release());
       if (!queue || !runs.length) return printRuns(runs);
+      const ids = runs.map(r => r.id).join(', ');
       console.log(
-        `a loop drives this repo and takes ${verb} on its next sync; queued on ${runs.map(r => r.id).join(', ')}`
+        verb === 'resume'
+          ? `resumed ${ids}; the loop drives it`
+          : `a loop drives this repo and takes ${verb} on its next sync; queued on ${ids}`
       );
       return;
     }

@@ -32,7 +32,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { start as main } from '../src/main.ts';
 import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import { createLoopLock, findLoopLock, readLoopHolder } from '../src/owner.ts';
-import { type SessionEvent } from '../src/types.ts';
+import { type RunRecord, type SessionEvent } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { findSubjects } from '../src/subjects.ts';
@@ -390,29 +390,31 @@ await runLocked(dir, async () => {
     expect(invalid.stderr).toContain('usage: agi resume');
   });
 
-  it('queues restart and resume on the runs while a loop holds the checkout', async () => {
-    const w = world();
-    await w.tracker('init', w.seed);
-    await w.tracker('issue', 'A task');
-    await w.tracker('issue', 'Another task');
-    const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
-    const make = (id: string, issue: number) =>
-      begin(graph.workflows.triage!, { id, subject: makeIssueSubject(issue), started: '2026-10-16T00:00:01.000Z' });
-    const waiting = { ...make('triage-1', 1), status: 'waiting' as const };
-    const parked = {
-      ...make('triage-2', 2),
-      status: 'waiting' as const,
-      retried: true as const,
-      waiting: { on: 'engine' as const, error: 'SandboxError' as const },
-    };
-    const list = () => Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(w.data))));
-    await Effect.runPromise(
-      Effect.flatMap(Store, s => Effect.andThen(s.put(waiting), s.put(parked))).pipe(Effect.provide(fileStore(w.data)))
-    );
+  const queueBesideLoop = async (
+    w: ReturnType<typeof world>,
+    runs: { id: string; issue: number; status: 'waiting' | 'done'; workflow?: string; started?: string }[],
+    commands: string[][],
+    dir = sandboxGraph,
+    stopping = false
+  ) => {
+    const graph = await Effect.runPromise(loadShippedGraph(dir, harnesses));
+    const store = (effect: (s: typeof Store.Service) => Effect.Effect<unknown, unknown>) =>
+      Effect.runPromise(Effect.flatMap(Store, effect).pipe(Effect.provide(fileStore(w.data))));
+    for (const { id, issue, status, workflow = 'triage', started = '2026-10-16T00:00:01.000Z' } of runs)
+      await store(s =>
+        s.put({
+          ...begin(graph.workflows[workflow]!, { id, subject: makeIssueSubject(issue), started }),
+          status,
+          ...(status === 'done' && { ended: started }),
+          ...(id.endsWith('parked') && {
+            retried: true as const,
+            waiting: { on: 'engine' as const, error: 'SandboxError' as const },
+          }),
+        })
+      );
     const state = join(w.root, 'state');
     vi.stubEnv('AGENTGRAPH_STATE', state);
     const lock = await createLoopLock(realpathSync(w.seed));
-    const flags = ['--dir', sandboxGraph, '--repo', w.seed, '--data', join(w.root, 'instances')];
     const env = {
       ...process.env,
       NODE_OPTIONS: '',
@@ -423,24 +425,129 @@ await runLocked(dir, async () => {
       AGENTGRAPH_RUNNER: 'box',
       AGENTGRAPH_SANDBOX_URL: 'http://unused',
     };
-    const said = [
-      ['restart', '1'],
-      ['resume', 'triage-2'],
-    ].map(args => spawnSync(process.execPath, [runTs, ...args, ...flags], { encoding: 'utf8', env }));
+    const flags = ['--dir', dir, '--repo', w.seed, '--data', join(w.root, 'instances')];
+    if (stopping) await lock.stop();
+    const said: [number | null, string | undefined][] = [];
+    for (const args of commands) {
+      const child = spawn(process.execPath, [runTs, ...args, ...flags], { env });
+      let out = '';
+      child.stdout.on('data', chunk => (out += chunk));
+      child.stderr.on('data', chunk => {
+        out += chunk;
+        if (stopping && out.includes('waiting for the stopping loop')) void lock.release();
+      });
+      const status = await new Promise<number | null>(done => child.on('close', done));
+      said.push([status, out.trim().split('\n').at(-1)]);
+    }
     await lock.release();
     vi.unstubAllEnvs();
-    expect(said.map(r => [r.status, r.stdout.trim().split('\n').at(-1)])).toEqual([
+    return {
+      said,
+      list: () => store(s => s.list()) as Promise<RunRecord[]>,
+      traced: (id: string) => readFileSync(join(w.data, id, 'trace.jsonl'), 'utf8'),
+    };
+  };
+
+  it('queues restart and resumes beside a loop, and the loop takes both', async () => {
+    const w = world();
+    await w.tracker('init', w.seed);
+    await w.tracker('issue', 'A task');
+    await w.tracker('issue', 'Another task');
+    const { said, list } = await queueBesideLoop(
+      w,
+      [
+        { id: 'triage-1', issue: 1, status: 'waiting' },
+        { id: 'triage-parked', issue: 2, status: 'waiting' },
+      ],
+      [
+        ['restart', '1'],
+        ['resume', 'triage-parked'],
+      ]
+    );
+    expect(said).toEqual([
       [0, 'a loop drives this repo and takes restart on its next sync; queued on triage-1'],
-      [0, 'a loop drives this repo and takes resume on its next sync; queued on triage-2'],
+      [0, 'resumed triage-parked; the loop drives it'],
     ]);
-    expect((await list()).map(r => [r.id, r.status])).toEqual([
+    expect((await list()).map(r => [r.id, r.status]).toSorted()).toEqual([
       ['triage-1', 'waiting'],
-      ['triage-2', 'running'],
+      ['triage-parked', 'running'],
     ]);
     await w.run([], 'all');
     const after = await list();
     expect(after.find(r => r.id === 'triage-1')).toMatchObject({ status: 'stopped', restarted: true });
     expect(after.filter(r => r.id.startsWith('triage-1-'))).toHaveLength(1);
+  });
+
+  it('waits for a stopping loop and then drives the verb itself', async () => {
+    const w = world();
+    await w.tracker('init', w.seed);
+    await w.tracker('issue', 'A task');
+    const { said } = await queueBesideLoop(
+      w,
+      [{ id: 'triage-1', issue: 1, status: 'waiting' }],
+      [['stop', '1']],
+      sandboxGraph,
+      true
+    );
+    expect(said).toEqual([[0, 'triage-1 triage stopped: a human said stop']]);
+  });
+
+  it('gives a queued answer to one of two waiting runs, once', async () => {
+    const w = world();
+    await w.tracker('init', w.seed);
+    await w.tracker('issue', 'A task');
+    const { said, traced } = await queueBesideLoop(
+      w,
+      [
+        { id: 'router-old', issue: 1, status: 'waiting', workflow: 'router' },
+        { id: 'router-new', issue: 1, status: 'waiting', workflow: 'router', started: '2026-10-17T00:00:01.000Z' },
+      ],
+      [['answer', '1', 'go on']]
+    );
+    expect(said).toEqual([[0, expect.stringContaining('takes answer on its next sync')]]);
+    await w.run([], 'all');
+    await w.run([], 'all');
+    const answered = ['router-old', 'router-new'].filter(id => traced(id).includes('"kind":"answer"'));
+    expect(answered).toHaveLength(1);
+  });
+
+  it('refuses stop on an issue with no live run, and starts a queued restart there for the loop', async () => {
+    const w = world();
+    await w.tracker('init', w.seed);
+    await w.tracker('issue', 'A task');
+    await w.tracker('issue', 'Another task');
+    await w.tracker('close', '2');
+    const graph = tmp('retro-graph');
+    dirs.push(graph);
+    cpSync(sandboxGraph, graph, { recursive: true });
+    writeFileSync(
+      join(graph, 'workflows', 'retro.md'),
+      '---\non: { feedback: {} }\nsteps:\n  retro: { agent: triager }\n---\nLooks back at a run.\n'
+    );
+    const { said, list, traced } = await queueBesideLoop(
+      w,
+      [
+        { id: 'triage-1', issue: 1, status: 'done' },
+        { id: 'retro-1', issue: 1, status: 'done', workflow: 'retro', started: '2026-10-17T00:00:01.000Z' },
+        { id: 'triage-2', issue: 2, status: 'done' },
+      ],
+      [
+        ['stop', '1'],
+        ['restart', '1'],
+        ['restart', '2'],
+      ],
+      graph
+    );
+    expect(said).toEqual([
+      [1, 'no live run on #1 to stop'],
+      [0, expect.stringMatching(/takes restart on its next sync; queued on triage-1-\d+$/)],
+      [0, expect.stringMatching(/takes restart on its next sync; queued on triage-2-\d+$/)],
+    ]);
+    const started = (await list()).filter(r => r.status === 'running');
+    expect(started.map(r => r.workflow)).toEqual(['triage', 'triage']);
+    expect(started.map(r => traced(r.id).includes('"prompt"'))).toEqual([false, false]);
+    await w.run([], 'all');
+    expect(started.map(r => traced(r.id).includes('"prompt"'))).toEqual([true, true]);
   });
 
   it('dispatches with the router checks through the CLI without an App', async () => {

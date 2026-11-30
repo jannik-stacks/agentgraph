@@ -47,8 +47,6 @@ const findPullOwner = (graph: Graph, issue: number) =>
     return owner ? readIssueNumber(owner.subject) : issue;
   });
 
-const byStart = (a: Run, b: Run) => a.started.localeCompare(b.started);
-
 const refuse = (why: string) => new TrackerError({ message: why });
 
 const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<Run['meta']> }) =>
@@ -107,13 +105,12 @@ const runVerb = (
         return yield* refuse(`no review comment ${call.input.under} on #${issue.number}`);
     }
     const placed = { ...call, issue: call.issue ?? queued.issue };
-    const runs = queue ? yield* Effect.flatMap(Store, s => s.list()) : [];
-    const run = queued.run ?? runs.toSorted(byStart).findLast(r => isRunOn(r, queued.issue));
-    if (run) yield* queueVerbCall(run, placed, supplied.meta);
-    else if (queue || (call.verb !== 'answer' && call.verb !== 'restart'))
+    if (queued.run) yield* queueVerbCall(queued.run, placed, supplied.meta);
+    else if (call.verb !== 'answer' && call.verb !== 'restart')
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
-    if (queue && run) return [run];
-    return yield* syncIssue(graph, { issue: queued.issue, marked: true, meta: supplied.meta, calls: [placed] }).pipe(
+    if (queue && queued.run) return [queued.run];
+    const sync = { issue: queued.issue, marked: true, meta: supplied.meta, calls: [placed] };
+    return yield* syncIssue(graph, queue ? { ...sync, fork: () => Effect.void } : sync).pipe(
       Effect.provideService(Subjects, { ...subjects, events: () => Effect.succeed([]) })
     );
   });

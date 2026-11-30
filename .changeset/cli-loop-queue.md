@@ -2,4 +2,4 @@
 '@jannik-stacks/agi': patch
 ---
 
-While a loop holds the checkout, `agi answer`, `stop`, `cancel`, `restart` and `resume` record the call for the loop and exit instead of driving the run alongside it.
+`agi answer`, `stop`, `cancel`, `restart` and `resume` take the checkout's loop lock while they drive. While a running loop holds it, they leave the call for that loop and exit instead of driving beside it.

@@ -129,17 +129,14 @@ const readSync = (
     const issues = yield* findSubjects({ state: 'open' });
     const recorded = yield* Effect.forEach(
       runs.filter(r => !isRunDone(r) || (r.ended ?? '') >= cursor),
-      r =>
-        Effect.map(Stream.runCollect(store.read(r.id)), trace =>
-          trace.flatMap(t => ('call' in t && t.call.source.origin === 'cli' && t.call.at > cursor ? [t.call] : []))
-        )
+      r => Effect.map(Stream.runCollect(store.read(r.id)), trace => findCallEvents(trace, 'cli'))
     );
-    const queued = [...new Map([...recorded.flat(), ...calls].map(c => [c.id, c])).values()];
     const latest = [
       ...(yield* readSubjectEvents(cursor, findTriggerColumns(graph)))
         .map(makeColumnTrust(graph))
         .map(m => makeEventWithCall(graph, m)),
-      ...queued.map(c => makeCallEvent(c)),
+      ...calls.map(c => makeCallEvent(c)),
+      ...recorded.flat().filter(m => m.call?.verb === 'restart' && m.at > cursor && !calls.some(c => c.id === m.id)),
     ];
     const merged = (yield* Effect.forEach(
       latest.filter(m => m.kind === 'merged' && !issues.some(t => t.number === m.issue)),
@@ -207,7 +204,7 @@ const readSync = (
         return places.filter((s, i) => places.findIndex(t => t.issue === s.issue && t.under === s.under) === i);
       },
       writeCallLine: (run: Run, m: Event) => {
-        const call = queued.find(c => c.id === m.id);
+        const call = calls.find(c => c.id === m.id);
         return call ? queueVerbCall(run, call, supplied.meta) : Effect.void;
       },
       deliver: (run: Run, ms: Event[]) => runHooks(graph, run, 'delivery', { events: ms.map(unmove) }),
