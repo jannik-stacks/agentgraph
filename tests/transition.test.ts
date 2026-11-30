@@ -353,12 +353,12 @@ describe('getEventOutcome', () => {
   });
   const comment = (body: string) =>
     makeEventWithCall(
-      { ...kit, registry: { syntaxes: [comments().syntax!] } },
+      kit,
       said('comment', { comment: { id: 'c1', author: 'morgan', body, at: '2026-10-16T01:00:00Z' } })
     );
   const waiting = at('merge', { status: 'waiting' });
   const asked = at('implement', { status: 'waiting', reason: 'which API?' });
-  const kit = fixture('kit');
+  const kit = { ...fixture('kit'), registry: { syntaxes: [comments().syntax!] } };
   const heard = (run: Run, m: Event, commands: Graph['commands'] = {}, runs = [run]) =>
     getEventOutcome(registry, w, run, m, [], pickCommandTarget({ ...kit, commands }, runs, m, undefined));
 
@@ -410,7 +410,12 @@ describe('getEventOutcome', () => {
       kind: 'answer',
       text: 'stop wrong issue',
     });
-    expect(heard(asked, comment('/agent:stop wrong issue'))).toEqual({ kind: 'stop', why: 'wrong issue' });
+    expect(heard(asked, comment('/agent:stop wrong issue'))).toBeUndefined();
+    expect(heard(asked, comment('/agent:restart'))).toEqual({
+      kind: 'stop',
+      why: 'a human restarted it',
+      restarted: true,
+    });
   });
 
   it.each([
@@ -428,9 +433,9 @@ describe('getEventOutcome', () => {
       'still takes a command',
       { comment: 'none' },
       asked,
-      comment('/agent:stop'),
+      comment('/agent:restart'),
       undefined,
-      { kind: 'stop', why: 'a human said stop' },
+      { kind: 'stop', why: 'a human restarted it', restarted: true },
     ],
     ['stops on a merge', { merged: 'stop' }, waiting, said('merged'), undefined, { kind: 'stop', why: 'merged' }],
     [
@@ -506,7 +511,7 @@ describe('getEventOutcome', () => {
       kind: 'ask',
       question: 'Cancelled. Answer with how to go on from here, or stop the run.',
     });
-    expect(heard(running, comment('/agent:stop'))).toEqual({ kind: 'stop', why: 'a human said stop' });
+    expect(heard(running, comment('/agent:stop'))).toBeUndefined();
     expect(getEventOutcome(registry, w, running, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
     expect(heard(running, comment('/agent:restart'))).toEqual({
       kind: 'stop',
@@ -514,7 +519,7 @@ describe('getEventOutcome', () => {
       restarted: true,
     });
     expect(heard(asked, comment('/agent:cancel'))).toBeUndefined();
-    expect(getEventOutcome(registry, w, running, comment('/agent:stop'))).toBeUndefined();
+    expect(getEventOutcome(registry, w, running, comment('/agent:restart'))).toBeUndefined();
   });
 
   it.each([
@@ -529,9 +534,9 @@ describe('getEventOutcome', () => {
   });
 
   it.each([
-    ['/agent:stop', 'implement', { kind: 'stop', why: 'a human said stop' }],
-    ['/agent:stop wrong issue', 'implement', { kind: 'stop', why: 'wrong issue' }],
-    ['Thanks. /agent:stop', 'implement', { kind: 'stop', why: 'Thanks.' }],
+    ['/agent:stop', 'implement', undefined],
+    ['/agent:start', 'implement', undefined],
+    ['/agent:resume', 'implement', undefined],
     [
       '/agent:cancel',
       'implement',
@@ -557,18 +562,19 @@ describe('getEventOutcome', () => {
     ['the login it is kept to', { stop: ['morgan'] }, 'morgan', true, { kind: 'stop', why: 'a human said stop' }],
     ['the login, untrusted', { stop: ['morgan'] }, 'morgan', false, undefined],
   ])('a stop %s', (_, commands, actor, trusted, outcome) => {
-    const m = { ...comment('/agent:stop'), actor, trusted };
+    const m = { ...comment('/agent:stop'), source: 'cli' as const, actor, trusted };
     expect(heard(at('implement'), m, commands)).toEqual(outcome);
   });
 
   it.each([
     ['/agent fix it', {}, { verb: 'answer', input: { text: 'fix it' }, run: undefined, workflow: undefined }],
-    ['/agent:stop', { restart: false }, { verb: 'stop', input: { why: '' }, run: 'r1', workflow: 'issue' }],
+    ['/agent:cancel', { restart: false }, { verb: 'cancel', input: {}, run: 'r1', workflow: 'issue' }],
+    ['/agent:stop', {}, 'stop is not a verb. Use answer, cancel, restart or a workflow name.'],
     ['/agent:restart:review again', {}, { verb: 'restart', input: { step: 'review' }, run: 'r1', workflow: 'issue' }],
     ['/agent:plan fix it', {}, { verb: 'answer', input: { text: 'fix it' }, workflow: 'plan' }],
     ['/agent:issue:restart', {}, { verb: 'restart', input: {}, run: 'r1', workflow: 'issue' }],
-    ['/agent:bogus', {}, 'bogus is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.'],
-    ['/agent:wait:why', {}, 'wait is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.'],
+    ['/agent:bogus', {}, 'bogus is not a verb. Use answer, cancel, restart or a workflow name.'],
+    ['/agent:wait:why', {}, 'wait is not a verb. Use answer, cancel, restart or a workflow name.'],
     ['/agent:restart:nope', {}, 'issue has no step nope. Its steps are triage, implement, review, merge.'],
     ['/agent:restart', { restart: false }, 'restart is turned off here.'],
     ['/agent:restart', { restart: ['ana', 'bob'] }, 'Only ana, bob may use restart.'],
@@ -618,8 +624,8 @@ describe('getEventOutcome', () => {
       ['restart', 'implement', 'issue', undefined],
       ['answer', undefined, 'plan.more', 'go'],
       ['answer', undefined, 'plan', 'go'],
-      'stop takes why.',
-      'stop, is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
+      'stop is not a verb. Use answer, cancel, restart or a workflow name.',
+      'stop, is not a verb. Use answer, cancel, restart or a workflow name.',
       'restart takes step.',
       ['answer', undefined, undefined, 'fix it'],
     ]);
@@ -627,7 +633,7 @@ describe('getEventOutcome', () => {
 
   it('gates commands the CLI or a router tells like any other', () => {
     const cli = { ...comment('/agent:restart'), source: 'cli' as const };
-    const told = { ...comment('/agent:stop'), actor: 'router-1' };
+    const told = { ...comment('/agent:stop'), source: 'run' as const, actor: 'router-1' };
     const commands = { restart: false, stop: ['morgan'] };
     expect(pickCommandTarget({ ...kit, commands }, [at('implement')], cli, undefined)).toEqual({
       why: 'restart is turned off here.',
@@ -679,9 +685,9 @@ describe('getEventOutcome', () => {
   it('gives a command to the newest live run only', () => {
     const older = at('implement', { status: 'waiting', reason: 'which API?' });
     const newer = { ...at('implement'), id: 'r2', started: '2026-10-16T00:30:00Z' };
-    const m = comment('/agent:stop');
+    const m = comment('/agent:restart');
     expect(heard(older, m, {}, [older, newer])).toBeUndefined();
-    expect(heard(newer, m, {}, [older, newer])).toEqual({ kind: 'stop', why: 'a human said stop' });
+    expect(heard(newer, m, {}, [older, newer])).toEqual({ kind: 'stop', why: 'a human restarted it', restarted: true });
   });
 
   it('folds a burst into one outcome: the first that is not an answer, else every answer', () => {

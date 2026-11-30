@@ -15,7 +15,7 @@ import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, result, start, stop, wrote, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { world, services, readTrace, bodies, driveStored, fresh, say, comment } from './world.ts';
+import { world, services, readTrace, bodies, driveStored, fresh, say, comment, closing } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { type Run, type SessionEvent, type SessionSpec, type Trace, SandboxError } from '../src/types.ts';
@@ -620,7 +620,7 @@ describe('compound engineering', () => {
     const where = world();
     say(where, comment(7, 'mallory', false, 'this is wrong', '2026-10-16T00:00:04.000Z'));
     say(where, pushed(7, '2026-10-16T00:00:05.000Z'));
-    say(where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:00:06.000Z'));
+    say(where, closing(7, '2026-10-16T00:00:06.000Z'));
     say(where, {
       ...comment(7, 'morgan', true, 'Fine, but the new field needs docs.', '2026-10-16T00:00:07.000Z'),
       kind: 'approved',
@@ -774,14 +774,14 @@ describe('compound engineering', () => {
     expect(specs[0]!.prompt).toContain('said or pushed\n\n@morgan pushed abcdef0 Document the field');
   });
 
-  it('takes a stop with a reason as feedback, and a bare stop as a command', async () => {
+  it('takes a plain comment as feedback beside a refused stop comment', async () => {
     const where = world();
-    say(where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:00:04.000Z'));
-    say(where, comment(7, 'morgan', true, '/agent:stop you rewrote the whole module', '2026-10-16T00:00:05.000Z'));
+    say(where, comment(7, 'morgan', true, '/agent:stop bad change', '2026-10-16T00:00:04.000Z'));
+    say(where, comment(7, 'morgan', true, 'you rewrote the whole module', '2026-10-16T00:00:05.000Z'));
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(done());
     expect((await run(syncIssue(looking))).map(r => r.workflow)).toEqual(['retro']);
-    expect(specs[0]!.prompt).toContain('said or pushed\n\n@morgan: /agent:stop you rewrote the whole module\n');
+    expect(specs[0]!.prompt).toContain('said or pushed\n\n@morgan: you rewrote the whole module\n');
   });
 
   it('starts no retro from a refused or unknown command, even with text after it', async () => {

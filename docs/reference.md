@@ -25,7 +25,7 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | `image`, `network` | Command image and network policy. Defaults are `agentgraph-sandbox:local` and `egress`. The other network policy is `models`. |
 | `stacks` | Use a parent's open pull request as a base. Defaults to false. [Stacks](proposals.md#stacks-on-and-depends-on) |
 | `milestone` | Limit new work to issues in this milestone. Omit to include all milestones. |
-| `commands` | Map a verb or comment workflow name to true, false or a list of logins. [Commands](workflows.md#commands) |
+| `commands` | Map a verb or comment workflow name to true, false or a list of logins. [Commands](workflows.md#commands-and-gestures) |
 | `status` | Map issue statuses to display names, or use false to turn off display. [Issue status](workflows.md#status-on-the-issue) |
 | `plugins` | Settings for plugins in the config list. [Plugin keys](plugins.md#settings) |
 | `limits-max` | Highest `usd-per-run` and `minutes` that the `limits` plugin accepts from keys and labels. Without it, `usd-per-run` has no ceiling and `minutes` stops at `limits.minutes`. [Limits on an issue](workflows.md#limits-on-an-issue) |

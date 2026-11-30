@@ -54,7 +54,7 @@ export const isCommand = (m: Pick<Event, 'call'>) =>
   m.call !== undefined && (m.call.verb !== 'answer' || m.call.workflow !== undefined);
 
 const findSyntax = (
-  graph: { workflows: Record<string, Workflow>; registry: { syntaxes: readonly Pick<Syntax, 'match' | 'refuse'>[] } },
+  graph: { workflows: Record<string, Workflow>; registry: { syntaxes: readonly Omit<Syntax, 'format'>[] } },
   m: Event
 ) => {
   const workflows = Object.values(graph.workflows)
@@ -74,7 +74,7 @@ export const makeEventWithCall = (graph: Parameters<typeof findSyntax>[0], m: Ev
 
 export const formatRefusal = (graph: Parameters<typeof findSyntax>[0], m: Event, why: string) => {
   const refuse = findSyntax(graph, m)?.syntax.refuse;
-  return refuse ? refuse(why) : why;
+  return refuse ? refuse(why, m) : why;
 };
 
 type Triggers = { registry: { triggers: Record<string, Pick<Trigger, 'match' | 'move'> & { plugin: string }> } };
@@ -122,7 +122,7 @@ export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event =>
 });
 
 export function pickVerbTarget(
-  graph: { workflows: Record<string, Workflow>; commands?: typeof CommandSettings.Type },
+  graph: Parameters<typeof findSyntax>[0] & { commands?: typeof CommandSettings.Type },
   runs: Run[],
   m: Event,
   router: string | undefined,
@@ -134,12 +134,10 @@ export function pickVerbTarget(
   const picked = picks.find(w => w.name === call.workflow);
   if (call.workflow !== undefined && !picked)
     return { why: `${call.workflow} is not a comment workflow. Use one of ${picks.map(w => w.name).join(', ')}.` };
-  if (!isVerb(call.verb) || call.verb === 'wait')
-    return {
-      why: `${call.verb} is not a verb. Use ${Object.keys(verbTable)
-        .filter(v => v !== 'wait')
-        .join(', ')} or a workflow name.`,
-    };
+  const gesture = m.source ? undefined : findSyntax(graph, m)?.syntax.gesture;
+  const offered = Object.keys(verbTable).filter(v => v !== 'wait' && !gesture?.(v));
+  if (!isVerb(call.verb) || !offered.includes(call.verb))
+    return { why: `${call.verb} is not a verb. Use ${offered.join(', ')} or a workflow name.` };
   const verb = call.verb;
   const decoded = Schema.decodeUnknownResult(verbTable[verb].input, { onExcessProperty: 'error' })(call.input);
   if (Result.isFailure(decoded))
