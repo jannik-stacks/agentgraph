@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { request } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect, Schema } from 'effect';
@@ -202,6 +203,38 @@ describe('a plugin listed with container', () => {
       }
     );
     expect(keys[0]!.blocks).toEqual({ plugins: { limits: { minutes: 5 } } });
+  });
+
+  it('answers a GET on the engine socket with 405 and keeps serving', async () => {
+    const seen = join(tmp('secret'), 'seen');
+    const launchCapturing = ({ serve, module }: { serve: string; module: string }) => [
+      'sh',
+      '-c',
+      `printf '%s %s' "$AGENTGRAPH_PLUGIN_SECRET" "$AGENTGRAPH_PLUGIN_SOCKETS" > ${seen}; exec "$0" "$@"`,
+      process.execPath,
+      serve,
+      module,
+    ];
+    const registry = await readPlugins(
+      [echo],
+      { echo: { key: 'k' }, './wire.ts': { greeting: 'hi', container: true } },
+      {
+        dir,
+        launch: launchCapturing,
+      }
+    );
+    const [secret, sockets] = readFileSync(seen, 'utf8').split(' ');
+    const status = await new Promise<number | undefined>((resolve, reject) =>
+      request(
+        { socketPath: join(sockets!, 'engine.sock'), method: 'GET', headers: { authorization: `Bearer ${secret}` } },
+        response => resolve(response.resume().statusCode)
+      )
+        .on('error', reject)
+        .end()
+    );
+    expect(status).toBe(405);
+    const host = registry.openRequests('engine', { data, env: {} });
+    expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'wire' });
   });
 
   it('serves nothing without a secret', () => {

@@ -177,20 +177,26 @@ const listenSocket = async (path: string, secret: string, handle: (request: Requ
   const bearer = `Bearer ${secret}`;
   const server = createServer(async (incoming, outgoing) => {
     if (incoming.headers.authorization !== bearer) return void outgoing.writeHead(401).end();
+    if (incoming.method !== 'POST') return void outgoing.writeHead(405).end();
     const controller = new AbortController();
     outgoing.on('close', () => controller.abort());
-    const response = await handle(
-      new Request(`http://plugin${incoming.url ?? '/'}`, {
-        method: incoming.method ?? 'POST',
-        headers: incoming.headers as Record<string, string>,
-        body: Readable.toWeb(incoming) as ReadableStream,
-        duplex: 'half',
-        signal: controller.signal,
-      } as RequestInit)
-    );
-    outgoing.writeHead(response.status, Object.fromEntries(response.headers));
-    if (!response.body) return void outgoing.end();
-    await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), outgoing).catch(() => {});
+    try {
+      const response = await handle(
+        new Request(`http://plugin${incoming.url ?? '/'}`, {
+          method: 'POST',
+          headers: incoming.headers as Record<string, string>,
+          body: Readable.toWeb(incoming) as ReadableStream,
+          duplex: 'half',
+          signal: controller.signal,
+        } as RequestInit)
+      );
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+      if (!response.body) return void outgoing.end();
+      await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), outgoing);
+    } catch {
+      if (outgoing.headersSent) outgoing.destroy();
+      else outgoing.writeHead(500).end();
+    }
   });
   await once(server.listen(path), 'listening');
 };
