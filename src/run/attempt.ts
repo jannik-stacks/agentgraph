@@ -10,6 +10,7 @@ import {
   type Workflow,
   formatTemplate,
   getStepReturns,
+  getStepsTogether,
   removeThreads,
   formatParagraphs,
 } from '../workflow.ts';
@@ -164,10 +165,11 @@ export const findUngranted = (
   step: Step,
   graph: Graph,
   proposals: readonly AgentProposal[],
-  back = step.back !== undefined
+  back = step.back !== undefined,
+  w?: Pick<Workflow, 'steps'>
 ) => {
   const granted = new Set<string>([
-    ...getStepReturns(step, graph.agents),
+    ...getStepReturns(step, graph.agents, w),
     ...('agent' in step.does ? ['ask', ...(back ? ['back'] : [])] : []),
   ]);
   return proposals.filter(p => !granted.has(p.kind)).map(p => `${step.name} may not propose ${p.kind}`);
@@ -180,6 +182,7 @@ const fail = (problems: string[]) => ({
 /** @internal */
 export const pickTryOutcome = (o: {
   step: Step;
+  w?: Pick<Workflow, 'steps'>;
   graph: Graph;
   run: Pick<Run, 'onto' | 'stackBase'>;
   own: string | undefined;
@@ -196,8 +199,8 @@ export const pickTryOutcome = (o: {
   replaces?: number;
 }) => {
   const { step, proposals, own, run } = o;
-  const returns = getStepReturns(step, o.graph.agents);
-  const ungranted = findUngranted(step, o.graph, proposals);
+  const returns = getStepReturns(step, o.graph.agents, o.w);
+  const ungranted = findUngranted(step, o.graph, proposals, step.back !== undefined, o.w);
   if (ungranted.length > 0) return fail([...o.problems, ...ungranted]);
   const problems = [...o.problems];
   for (const p of proposals) {
@@ -271,10 +274,11 @@ export const runAttempt = (
   Effect.gen(function* () {
     const store = yield* Store;
     const step = w.steps.find(s => s.name === run.step)!;
+    const together = getStepsTogether(w.steps, step.name);
     const graph = step.limits ? { ...given, limits: { ...given.limits, ...step.limits } } : given;
     let tree: string | undefined;
     const done = (outcome: Outcome, next = run) => ({ outcome, run: next, ...(tree !== undefined && { tree }) });
-    const returns = getStepReturns(step, graph.agents);
+    const returns = getStepReturns(step, graph.agents, w);
     const replying = returns.includes('comment') && run.replyTo !== undefined && Object.keys(run.sessions).length === 0;
     const before = replying ? yield* writeCheckoutTree(work) : undefined;
     const t = yield* readIssueWithPull(w, run, graph);
@@ -290,8 +294,7 @@ export const runAttempt = (
           : `No pull request is open for branch ${own ?? formatTemplate(w.branch!, t.issue)}. Open one, or say what to do.`,
       });
 
-    const replies: string[] = [];
-    const outputs: (Result.Result<string, string> | undefined)[] = [];
+    const replies: { step: string; text: string; output?: Result.Result<string, string> | undefined }[] = [];
     let tried = run;
     const takeCut = (cut: { outcome: Outcome; at: string; events: Event[] }) =>
       Effect.map(readContinuedRun({ ...tried, eventCursor: cut.at }, cut.events), next => done(cut.outcome, next));
@@ -342,49 +345,66 @@ export const runAttempt = (
         ...(log && { log }),
       });
       if (!result.pass) return done({ kind: 'failed', checks: [result], proposals: [], problems: [] });
-      replies.push(out.output);
+      replies.push({ step: step.name, text: out.output });
     } else {
-      const name = step.does.agent;
-      const agent = graph.agents[name]!;
-      const keeps = agent.session === 'same' || (step.each === undefined && agent.session !== 'fresh');
-      const kept = keeps ? run.sessions[step.name] : undefined;
-      const kinds = [...agent.returns.filter(k => k !== 'ask' && k !== 'back'), 'ask', ...(step.back ? ['back'] : [])];
-      const diff = step.back && !step.each ? yield* readCheckoutDiff(work) : '';
-      if (agent.reads) yield* writeTraces(graph, run.subject, run.id, work);
-      const ending = [
-        'End your reply with a fenced agentgraph block holding a JSON array of proposals. The engine commits, pushes,',
-        'opens pull requests and posts comments from them, so do not commit, push or run gh yourself. The shape of each kind:',
-        ...kinds.map(k => proposalExamples[k as keyof typeof proposalExamples]),
-      ].join('\n');
-      const outside = [
-        `People may comment while you work: ${sandboxPaths.input}/news.md holds what is new, refreshed every minute. Read it before you finish.`,
-        agent.reads && tracesPrompt,
-      ];
+      const alone = together.length === 1 && step.each === undefined;
       const looked = siblings.filter(
         r => r.started < run.started && !isRetro(graph, r) && isDeliveredTo(graph, r.workflow, { kind: 'comment' })
       );
-      const change = diff && `## The change on the branch\n\n\`\`\`\`diff\n${formatSqueezed(diff, 20_000)}\n\`\`\`\``;
       const request = formatRequest(t, run, pickNewest(...looked.map(r => r.eventCursor ?? r.started)) ?? '');
-      const prompt = formatParagraphs([
-        request.text,
-        ...[step.does.skill, ...(graph.skills[step.does.skill ?? '']?.uses ?? [])].map(s => s && graph.skills[s]?.body),
-        w.body,
-        context(t, request.shown),
-        change,
-        w.branch && `Work on the branch ${own ?? formatTemplate(w.branch, t.issue)}; pull requests go into ${base}.`,
-        step.back?.until && `Propose back with a reason while this does not hold: ${step.back.until}`,
-        step.checks.length > 0 &&
-          `When you stop, the engine checks the change: ${step.checks
-            .map(n => (graph.checks[n]?.run ? `${n} runs \`${graph.checks[n].run}\`` : n))
-            .join(', ')}.`,
-        answering &&
-          'A comment started this run. When it does not ask for work, answer it with comment proposals only; that ends the run. When a later reply already settles it, propose nothing.',
-        `Use ${sandboxPaths.scratch} for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.`,
-        ...outside,
-        agent.returns.includes('issue') && (yield* readFiledIssues()),
-        run.feedback,
-        ending,
-      ]);
+      const brief = (member: Step & { does: { agent: string; skill?: string } }) =>
+        Effect.gen(function* () {
+          const agent = graph.agents[member.does.agent]!;
+          const kinds = [
+            ...agent.returns.filter(k => k !== 'ask' && k !== 'back'),
+            'ask',
+            ...(member.back ? ['back'] : []),
+          ];
+          const diff = member.back && !member.each ? yield* readCheckoutDiff(work) : '';
+          if (agent.reads) yield* writeTraces(graph, run.subject, run.id, work);
+          const ending = [
+            'End your reply with a fenced agentgraph block holding a JSON array of proposals. The engine commits, pushes,',
+            'opens pull requests and posts comments from them, so do not commit, push or run gh yourself. The shape of each kind:',
+            ...kinds.map(k => proposalExamples[k as keyof typeof proposalExamples]),
+          ].join('\n');
+          const outside = [
+            `People may comment while you work: ${sandboxPaths.input}/news.md holds what is new, refreshed every minute. Read it before you finish.`,
+            agent.reads && tracesPrompt,
+          ];
+          const change =
+            diff && `## The change on the branch\n\n\`\`\`\`diff\n${formatSqueezed(diff, 20_000)}\n\`\`\`\``;
+          const prompt = formatParagraphs([
+            request.text,
+            ...[member.does.skill, ...(graph.skills[member.does.skill ?? '']?.uses ?? [])].map(
+              s => s && graph.skills[s]?.body
+            ),
+            w.body,
+            context(t, request.shown),
+            change,
+            w.branch &&
+              `Work on the branch ${own ?? formatTemplate(w.branch, t.issue)}; pull requests go into ${base}.`,
+            member.back?.until && `Propose back with a reason while this does not hold: ${member.back.until}`,
+            member.checks.length > 0 &&
+              `When you stop, the engine checks the change: ${member.checks
+                .map(n => (graph.checks[n]?.run ? `${n} runs \`${graph.checks[n].run}\`` : n))
+                .join(', ')}.`,
+            answering &&
+              'A comment started this run. When it does not ask for work, answer it with comment proposals only; that ends the run. When a later reply already settles it, propose nothing.',
+            `Use ${sandboxPaths.scratch} for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.`,
+            ...outside,
+            agent.returns.includes('issue') && (yield* readFiledIssues()),
+            run.feedback,
+            ending,
+          ]);
+          return { member, agent, ending, outside, change, prompt };
+        });
+      const briefs = yield* Effect.forEach(
+        together.flatMap(s => ('agent' in s.does ? [{ ...s, does: s.does }] : [])),
+        brief
+      );
+      const lead = briefs.find(b => b.member.name === step.name)!;
+      const keeps = lead.agent.session === 'same' || (alone && lead.agent.session !== 'fresh');
+      const kept = keeps ? run.sessions[step.name] : undefined;
       const listed: (string | undefined)[] = step.each
         ? yield* findFanOutItems(step.each, graph, work).pipe(
             Effect.catchTag('EachFailed', e =>
@@ -393,9 +413,12 @@ export const runAttempt = (
           )
         : [undefined];
       const items = listed.length > defaultEachMax ? [listed.join('\n\n')] : listed;
+      const jobs =
+        briefs.length > 1 ? briefs.map(b => ({ b, item: undefined })) : items.map(item => ({ b: lead, item }));
       const caught = formatNews(t, kept ? (kept.newsCursor ?? { at: run.started }) : { at: '' });
       tried = { ...tried, eventCursor: pickNewest(run.eventCursor, run.started, pickLastReceived(t))! };
       const talk = (
+        { member, agent }: (typeof briefs)[number],
         prompt: string,
         fresh: string,
         cursor: NewsCursor,
@@ -406,9 +429,9 @@ export const runAttempt = (
           const r = yield* runSession(
             graph,
             run.id,
-            step.name,
+            member.name,
             {
-              ...makeAgentSessionSpec(graph, name, work),
+              ...makeAgentSessionSpec(graph, member.does.agent, work),
               prompt,
               read: [sandboxPaths.input],
               ...(resume && { resume }),
@@ -428,11 +451,11 @@ export const runAttempt = (
           );
           tried = {
             ...tried,
-            ...((step.each === undefined || keeps) &&
+            ...((alone || keeps) &&
               r.id !== undefined && {
                 sessions: {
                   ...tried.sessions,
-                  [step.name]: {
+                  [member.name]: {
                     id: r.id,
                     home: r.home,
                     harness: agent.harness,
@@ -449,21 +472,27 @@ export const runAttempt = (
             });
           return r;
         });
-      for (const [i, item] of items.entries()) {
-        const first = item === undefined ? prompt : `${prompt}\n\n## Item\n\n${item}`;
-        const resume = keeps ? tried.sessions[step.name] : undefined;
-        const turn = [
-          ...(i === 0 ? [run.feedback ?? 'Continue.', caught.text, ...outside] : []),
-          i === 0 && agent.session === 'same' && change,
-          item !== undefined && `## Item\n\n${item}`,
-          ending,
-        ];
-        const r = yield* talk(resume ? formatParagraphs(turn) : first, first, caught.newsCursor, resume, item);
-        if (r.cut) return yield* takeCut(r.cut);
-        replies.push(r.final);
-        outputs.push(r.output);
-      }
-      const session = step.each === undefined ? tried.sessions[step.name] : undefined;
+      const settled = yield* Effect.forEach(
+        jobs,
+        ({ b, item }, i) =>
+          Effect.gen(function* () {
+            const first = item === undefined ? b.prompt : `${b.prompt}\n\n## Item\n\n${item}`;
+            const resume = keeps ? tried.sessions[step.name] : undefined;
+            const turn = [
+              ...(i === 0 ? [run.feedback ?? 'Continue.', caught.text, ...b.outside] : []),
+              i === 0 && b.agent.session === 'same' && b.change,
+              item !== undefined && `## Item\n\n${item}`,
+              b.ending,
+            ];
+            const r = yield* talk(b, resume ? formatParagraphs(turn) : first, first, caught.newsCursor, resume, item);
+            if (r.cut) return yield* Effect.fail(r.cut);
+            return { step: b.member.name, text: r.final, output: r.output };
+          }),
+        { concurrency: briefs.length > 1 ? 'unbounded' : 1 }
+      ).pipe(Effect.catchIf((e): e is Extract<typeof e, { outcome: Outcome }> => 'outcome' in e, takeCut));
+      if (!Array.isArray(settled)) return settled;
+      replies.push(...settled);
+      const session = alone ? tried.sessions[step.name] : undefined;
       const now = session && Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run, graph)));
       if (now) yield* writeReceivedEvents(run, getEvents(now));
       const late = now ? yield* readEventOutcome(graph, w, tried, now) : undefined;
@@ -471,10 +500,9 @@ export const runAttempt = (
       if (now && late && w.concurrency === 'steer') {
         const since = formatNews(now, caught.newsCursor);
         const steer = `${since.text}\n\nTake this into account, then end your reply with the whole agentgraph block again.`;
-        const r = yield* talk(steer, `${prompt}\n\n${steer}`, since.newsCursor, session);
+        const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, since.newsCursor, session);
         if (r.cut) return yield* takeCut(r.cut);
-        replies.splice(0, replies.length, r.final);
-        outputs.splice(0, outputs.length, r.output);
+        replies.splice(0, replies.length, { step: step.name, text: r.final, output: r.output });
         tried = yield* readContinuedRun(
           { ...tried, eventCursor: pickNewest(tried.eventCursor, late.at, pickLastReceived(now))! },
           late.events
@@ -482,7 +510,7 @@ export const runAttempt = (
       }
     }
 
-    const parsed = replies.map((reply, i) => parseProposals(reply, !('run' in step.does), outputs[i]));
+    const parsed = replies.map(r => parseProposals(r.text, !('run' in step.does), r.output));
     const proposals = parsed.flatMap(p => p.proposals);
     const merging = own ? proposals.flatMap(p => (p.kind === 'merge' ? [p.number] : [])) : [];
     const merges = yield* Effect.all(
@@ -507,6 +535,7 @@ export const runAttempt = (
         ? yield* readEarlierBranch(w, run, formatTemplate(w.branch, t.issue))
         : undefined;
     const verdict = pickTryOutcome({
+      w,
       ...(earlier?.branch !== own && earlier?.pull?.state === 'closed' && { replaces: earlier.pull.number }),
       step,
       graph,
@@ -541,12 +570,13 @@ export const runAttempt = (
               ...work,
               subject: run.subject,
               context: context(t),
-              reply: replies.join('\n\n'),
+              reply: replies.map(r => r.text).join('\n\n'),
               proposals: world,
               ...(run.answers && { answers: run.answers }),
               ...(run.judges && { judges: run.judges }),
             },
-            graph
+            graph,
+            w
           ),
           Effect.map(watch(tried, { at: tried.eventCursor ?? run.started }, work.input), cut => ({ cut }))
         );
@@ -640,7 +670,12 @@ export const runAttempt = (
           ? { kind: 'ask', question: formatReason({ waiting })!, waiting }
           : {
               kind: 'pass',
-              text: formatParagraphs(replies.map(reply => reply.replace(block, '').trim())),
+              reported: Object.fromEntries(
+                together.map(({ name }) => [
+                  name,
+                  formatParagraphs(replies.flatMap(r => (r.step === name ? [r.text.replace(block, '').trim()] : []))),
+                ])
+              ),
               ...(answered && { answered: true as const }),
             },
       tried

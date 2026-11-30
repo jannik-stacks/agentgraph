@@ -36,13 +36,28 @@ export type Step = {
   follow?: 'merge' | 'rebase' | 'none';
   conflict?: string;
   tries: number;
-  carry?: boolean;
+  reads?: string[];
+  beside?: string[];
   back?: { to: string; until?: string; rounds?: number };
   each?: string;
 };
 
-export const getStepReturns = ({ does }: Step, agents: Record<string, Pick<Agent, 'returns'>>): Agent['returns'] =>
-  'agent' in does ? (agents[does.agent]?.returns ?? []) : 'run' in does ? does.returns : [];
+export const getStepsTogether = (steps: readonly Step[], name: string): Step[] => {
+  const step = steps.find(s => s.name === name);
+  return steps.filter(s => s === step || step?.beside?.includes(s.name));
+};
+
+export const getStepReturns = (
+  step: Step,
+  agents: Record<string, Pick<Agent, 'returns'>>,
+  w?: Pick<Workflow, 'steps'>
+): Agent['returns'] => [
+  ...new Set(
+    (w ? getStepsTogether(w.steps, step.name) : [step]).flatMap(({ does }) =>
+      'agent' in does ? (agents[does.agent]?.returns ?? []) : 'run' in does ? does.returns : []
+    )
+  ),
+];
 
 export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status === 'stopped';
 
@@ -58,7 +73,7 @@ export const StepFile = Schema.Struct({
   skill: Schema.optionalKey(Schema.String),
   checks: Schema.optionalKey(Names),
   tries: Schema.optionalKey(PositiveInt),
-  carry: Schema.optionalKey(Schema.Boolean),
+  needs: Schema.optionalKey(Names),
   back: Schema.optionalKey(Schema.String),
   until: Schema.optionalKey(Schema.String),
   rounds: Schema.optionalKey(PositiveInt),
@@ -80,6 +95,9 @@ export const splitFrontmatter = (text: string): { data: unknown; body: string } 
   const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(text);
   return m ? { data: parse(m[1] ?? '') ?? {}, body: (m[2] ?? '').trim() } : { data: {}, body: text.trim() };
 };
+
+const isSameNeeds = (a?: string[], b?: string[]) =>
+  a !== undefined && b !== undefined && a.length === b.length && a.every(n => b.includes(n));
 
 export function compileWorkflow(
   front: typeof WorkflowFrontmatter.Type,
@@ -132,6 +150,18 @@ export function compileWorkflow(
       say(`${key}.returns`, "only a run step lists returns; an agent's returns are in its file");
     if (s.reads !== undefined && s.run === undefined)
       say(`${key}.reads`, 'only a run step reads traces; an agent says so in its file');
+    const before = order[i - 1];
+    for (const need of s.needs ?? []) {
+      const at = order.indexOf(need);
+      if (at < 0) say(`${key}.needs`, `unknown step ${need}`);
+      else if (at >= i) say(`${key}.needs`, `${need} does not come before ${stepName}; a step needs earlier steps`);
+    }
+    if (s.needs && !(before && (s.needs.includes(before) || isSameNeeds(s.needs, files[before]!.needs))))
+      say(`${key}.needs`, `name ${before ?? 'an earlier step'}, or the same steps as it to run beside it`);
+    const beside = order.filter(n => n !== stepName && isSameNeeds(s.needs, files[n]!.needs));
+    const extra = Object.keys(s).filter(k => !['agent', 'skill', 'needs'].includes(k));
+    if (beside.length > 0 && extra.length > 0)
+      say(key, `a step that runs beside others holds only agent, skill and needs, not ${extra.join(', ')}`);
 
     const scripts = (files[s.back ?? '']?.checks ?? []).filter(c => !names.judged?.includes(c));
     const checks = s.checks ?? (s.wait !== undefined ? scripts : []);
@@ -156,7 +186,8 @@ export function compileWorkflow(
           ...(rounds !== undefined && { rounds }),
         },
       }),
-      ...(s.carry !== undefined && { carry: s.carry }),
+      ...(s.needs !== undefined && { reads: s.needs }),
+      ...(beside.length > 0 && { beside }),
       ...(s.each !== undefined && { each: s.each }),
       ...(s.wait !== undefined && { follow: s.follow ?? 'merge' }),
       ...(s.conflict !== undefined && { conflict: s.conflict }),
@@ -212,15 +243,15 @@ const readable = (findings: string) =>
     })
     .join('\n');
 
-const formatReport = (step: string, text: string) => `## What the ${step} step reported\n\n${text}`;
+const formatReports = (step: Step, reported: Run['reported']) =>
+  formatParagraphs((step.reads ?? []).map(n => reported?.[n] && `## What the ${n} step reported\n\n${reported[n]}`));
 
 export function begin(
   w: Workflow,
   run: Pick<Run, 'id' | 'subject' | 'started' | 'reported'>,
   first = w.steps[0]!
 ): Run {
-  const before = w.steps[w.steps.findIndex(s => s.name === first.name) - 1]?.name;
-  const report = before && run.reported?.[before];
+  const report = formatReports(first, run.reported);
   return {
     ...run,
     workflow: w.name,
@@ -230,7 +261,7 @@ export function begin(
     rounds: {},
     sessions: {},
     statusUnsynced: true,
-    ...(report && { feedback: formatReport(before, report) }),
+    ...(report && { feedback: report }),
   };
 }
 
@@ -254,22 +285,23 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
         : { ...fresh(run), status: 'waiting', ...(waiting ? { waiting } : { reason: question }) };
 
   const forward = (): Run => {
-    const next = w.steps[i + 1];
+    const next = w.steps[w.steps.indexOf(getStepsTogether(w.steps, step.name).at(-1)!) + 1];
     if (!next) return { ...fresh(run), status: 'done', ...pendingChecks };
     const { [next.name]: dropped, ...rest } = run.sessions;
     const sessions = dropped?.same ? run.sessions : rest;
+    const needed = new Set(w.steps.flatMap(s => s.reads ?? []));
+    const given =
+      o.kind === 'pass' ? Object.entries(o.reported ?? {}).filter(([n, text]) => text && needed.has(n)) : [];
+    const reported = { ...run.reported, ...Object.fromEntries(given) };
+    const report = formatReports(next, reported);
     return {
       ...fresh(run),
       step: next.name,
       status: entered(next),
       tries: 0,
       sessions,
-      ...(step.carry &&
-        o.kind === 'pass' &&
-        o.text && {
-          feedback: formatReport(step.name, o.text),
-          reported: { ...run.reported, [step.name]: o.text },
-        }),
+      ...(given.length > 0 && { reported }),
+      ...(report && { feedback: report }),
     };
   };
 

@@ -65,23 +65,64 @@ describe('transition, running', () => {
     expect(next.sessions.implement).toEqual(same);
   });
 
-  it('drops successful reply text unless the step carries it', () => {
-    const next = transition(w, at('triage', { feedback: 'old result' }), { kind: 'pass', text: 'summary' });
+  it('still enters a step without needs with no report, although the step before it passed with text', () => {
+    const next = transition(w, at('triage', { feedback: 'old result' }), {
+      kind: 'pass',
+      reported: { triage: 'summary' },
+    });
     expect(next.feedback).toBeUndefined();
+    expect(next.reported).toBeUndefined();
   });
 
-  it('carries framed reply text forward once, replacing earlier feedback', () => {
-    const flow = { ...w, steps: w.steps.map(s => ({ ...s, carry: s.name === 'triage' })) };
+  it('passes framed reply text to the step that needs it once, replacing earlier feedback', () => {
+    const flow = { ...w, steps: w.steps.map(s => (s.name === 'implement' ? { ...s, reads: ['triage'] } : s)) };
     const text = '| Before | After |';
-    const next = transition(flow, at('triage', { feedback: 'old result' }), { kind: 'pass', text });
+    const next = transition(flow, at('triage', { feedback: 'old result' }), {
+      kind: 'pass',
+      reported: { triage: text },
+    });
     expect(next.feedback).toBe(`## What the triage step reported\n\n${text}`);
-    expect(transition(w, next, { kind: 'pass' }).feedback).toBeUndefined();
-    expect(transition(w, at('review'), { kind: 'back', why: 'capture again' }).feedback).not.toContain(text);
+    expect(transition(flow, next, { kind: 'pass' }).feedback).toBeUndefined();
+    expect(transition(flow, at('review'), { kind: 'back', why: 'capture again' }).feedback).not.toContain(text);
   });
 
-  it('keeps carried reply text on the run, so a restart at a later step gets it again', () => {
-    const flow = { ...w, steps: w.steps.map(s => ({ ...s, carry: s.name === 'triage' })) };
-    const next = transition(flow, at('triage'), { kind: 'pass', text: 'summary' });
+  it('enters a step with two needs with both reports under their step names, in needs order', () => {
+    const reviews = {
+      ...w,
+      steps: [
+        w.steps[1]!,
+        {
+          name: 'review-a',
+          does: { agent: 'reviewer' },
+          checks: [],
+          tries: 1,
+          reads: ['implement'],
+          beside: ['review-b'],
+        },
+        {
+          name: 'review-b',
+          does: { agent: 'reviewer' },
+          checks: [],
+          tries: 1,
+          reads: ['implement'],
+          beside: ['review-a'],
+        },
+        { name: 'triage', does: { agent: 'triager' }, checks: [], tries: 1, reads: ['review-b', 'review-a'] },
+      ],
+    };
+    const next = transition(reviews, at('review-a'), {
+      kind: 'pass',
+      reported: { 'review-a': 'first finding', 'review-b': 'second finding' },
+    });
+    expect(next.step).toBe('triage');
+    expect(next.feedback).toBe(
+      '## What the review-b step reported\n\nsecond finding\n\n## What the review-a step reported\n\nfirst finding'
+    );
+  });
+
+  it('keeps needed reply text on the run, so a restart at a later step gets it again', () => {
+    const flow = { ...w, steps: w.steps.map(s => (s.name === 'implement' ? { ...s, reads: ['triage'] } : s)) };
+    const next = transition(flow, at('triage'), { kind: 'pass', reported: { triage: 'summary' } });
     const stopped = transition(flow, transition(flow, next, { kind: 'pass' }), { kind: 'stop', why: 'restarted' });
     expect(stopped.reported).toEqual({ triage: 'summary' });
     const again = {
