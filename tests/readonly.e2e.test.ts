@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { Sandbox, sandboxImage } from '../src/sandbox.ts';
+import { Sandbox } from '../src/sandbox.ts';
+import { sandboxImage } from '../src/types.ts';
 import { git, tmp } from './kit.ts';
 
 const up = () =>

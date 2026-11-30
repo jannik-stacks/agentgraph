@@ -9,8 +9,8 @@ import { findIssueDir } from '../src/plugins/folder.ts';
 import { limits } from '../src/plugins/index.ts';
 import { runHooks } from '../src/run/events.ts';
 import { claimKey, harnesses } from './fixtures.ts';
-import { readPlugins } from '../src/plugin.ts';
-import { makeRemotePluginSource, makeSettingsDocument, serveManifest, tmp } from './kit.ts';
+import { makePlugin, readPlugins } from '../src/plugin.ts';
+import { tmp } from './kit.ts';
 import { fresh, graph, services, world } from './world.ts';
 
 const load = async (files: Record<string, string>, extra: readonly unknown[] = []) => {
@@ -26,8 +26,8 @@ const load = async (files: Record<string, string>, extra: readonly unknown[] = [
 };
 
 const agent = { 'agents/a.md': '---\nharness: opencode\n---\n' };
-const Usd = makeSettingsDocument(Schema.Struct({ usd: Schema.Finite }));
-const Tier = makeSettingsDocument(Schema.Struct({ tier: Schema.Literals(['small', 'large']) }));
+const Usd = Schema.Struct({ usd: Schema.Finite });
+const Tier = Schema.Struct({ tier: Schema.Literals(['small', 'large']) });
 
 describe('plugin keys', () => {
   it('reads the plugins wrapper in settings, a workflow and a step, nearest first', async () => {
@@ -79,7 +79,8 @@ describe('plugin keys', () => {
   });
 
   it('lets a plugin claim a key on an agent and a check', async () => {
-    const sizer = serveManifest('sizer', {
+    const sizer = makePlugin({
+      name: 'sizer',
       claims: [
         { at: 'agent', key: 'size', schema: Tier },
         { at: 'check', key: 'size', schema: Tier },
@@ -100,13 +101,13 @@ describe('plugin keys', () => {
 
   it.each([
     [
-      [serveManifest('p', { claims: [{ at: 'agent', key: 'harness', schema: Usd }] })],
+      [makePlugin({ name: 'p', claims: [{ at: 'agent', key: 'harness', schema: Usd }] })],
       'plugin p claims the key harness in agent, which the engine already has',
     ],
     [
       [
-        serveManifest('p', { claims: [{ at: 'check', key: 'size', schema: Usd }] }),
-        serveManifest('q', { claims: [{ at: 'check', key: 'size', schema: Tier }] }),
+        makePlugin({ name: 'p', claims: [{ at: 'check', key: 'size', schema: Usd }] }),
+        makePlugin({ name: 'q', claims: [{ at: 'check', key: 'size', schema: Tier }] }),
       ],
       'plugins p and q both claim the key size in check',
     ],
@@ -114,42 +115,41 @@ describe('plugin keys', () => {
     expect(await load(agent, extra)).toContainEqual(expect.stringContaining(message));
   });
 
-  it('keeps the limits key as closed JSON Schema data an editor can use as is', () => {
-    expect(limits().manifest.claims![0]!.schema.schema).toEqual({
-      type: 'object',
-      properties: {
-        'usd-per-run': { type: 'number', exclusiveMinimum: 0 },
-        minutes: { type: 'number', exclusiveMinimum: 0 },
-      },
-      additionalProperties: false,
-    });
+  it('keeps the limits key closed and positive', async () => {
+    const { schema } = (await readPlugins([limits()])).keys.settings!.limits!;
+    const decode = (value: unknown) =>
+      Result.isSuccess(Schema.decodeUnknownResult(schema, { onExcessProperty: 'error' })(value));
+    expect([
+      decode({ 'usd-per-run': 3, minutes: 5 }),
+      decode({ 'usd-per-run': 0 }),
+      decode({ minutes: -1 }),
+      decode({ memory: '8g' }),
+    ]).toEqual([true, false, false, false]);
   });
 });
 
 describe('plugin data on a tracker item', () => {
-  const probe = makeRemotePluginSource(
-    'probe',
-    `import { Schema } from 'effect';
-import { makePlugin } from '@jannik-stacks/agi/plugins';
-const Usd = Schema.Struct({ usd: Schema.Finite });
-export default makePlugin({
-  name: 'probe',
-  key: Usd,
-  data: { schema: Schema.Struct({ count: Schema.Int }), reads: ['folder'] },
-  on: {
-    end: async (_, { key, data, claim, files }) => {
-      const seen = { key, claim: await claim('workflow', 'issue', 'probe'), foreign: await claim('settings', '', 'limits') };
-      await data.write({ count: 2 });
-      const mine = await data.read();
-      const folder = await data.read('folder');
-      const refused = await data.read('limits').catch(e => e.message);
-      const invalid = await data.write({ count: 'two' }).catch(e => e.message.split('\\n')[0]);
-      await files.write('seen.json', JSON.stringify({ ...seen, mine, folder, refused, invalid }));
+  const Usd = Schema.Struct({ usd: Schema.Finite });
+  const probe = makePlugin({
+    name: 'probe',
+    key: Usd,
+    data: { schema: Schema.Struct({ count: Schema.Int }), reads: ['folder'] },
+    on: {
+      end: async (_, { key, data, claim, files }) => {
+        const seen = {
+          key,
+          claim: await claim!('workflow', 'issue', 'probe'),
+          foreign: await claim!('settings', '', 'limits'),
+        };
+        await data.write({ count: 2 });
+        const mine = await data.read();
+        const folder = await data.read('folder');
+        const refused = await data.read('limits').catch((e: Error) => e.message);
+        const invalid = await data.write({ count: 'two' }).catch((e: Error) => e.message.split('\n')[0]);
+        await files.write('seen.json', JSON.stringify({ ...seen, mine, folder, refused, invalid }));
+      },
     },
-  },
-});
-`
-  );
+  });
   const readProbed = async (): Promise<Graph> => ({
     ...graph,
     keys: [
@@ -171,7 +171,7 @@ export default makePlugin({
         ...Object.fromEntries(
           ['settings', 'workflow', 'step'].map(at => [
             at,
-            { ...graph.registry.keys[at as 'step'], ...claimKey('probe', probe.manifest.key!)[at as 'step'] },
+            { ...graph.registry.keys[at as 'step'], ...claimKey('probe', probe.key!)[at as 'step'] },
           ])
         ),
       },

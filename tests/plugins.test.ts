@@ -9,23 +9,38 @@ import { ConfigProvider, Effect, Layer, Redacted, Schema } from 'effect';
 import { asSchema } from 'ai';
 import config from '../agentgraph.config.ts';
 import { loadGraph } from '../src/folder.ts';
-import { makePlugin, readPluginEnv, readPlugins, type RunnerHost, tool } from '../src/plugin.ts';
+import { Rpc } from 'effect/rpc';
+import {
+  definePlugin,
+  makePlugin,
+  optional,
+  PageData,
+  readPluginEnv,
+  readPlugins,
+  type RunnerHost,
+  tool,
+} from '../src/plugin.ts';
 import { Runner } from '../src/sandbox.ts';
 import { github } from '../src/plugins/index.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
-import { makeRemotePluginSource, makeRun, makeSettingsDocument, serveManifest } from './kit.ts';
+import { makeRun } from './kit.ts';
 
 const pluginModule = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
 
+const Limit = Schema.Struct({ limit: Schema.Finite });
+const Query = Schema.Struct({ query: Schema.String });
+
 const search = (name = 'search', toolName = 'issues') =>
-  serveManifest(name, {
-    settings: makeSettingsDocument(Schema.Struct({ limit: Schema.Finite })),
+  makePlugin<typeof Limit.Type>({
+    name,
+    settingsSchema: Limit,
     tools: {
-      [toolName]: {
+      [toolName]: tool<typeof Query.Type, typeof Query.Encoded, typeof Limit.Type>({
         description: 'Search issues',
-        inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
-      },
+        inputSchema: Query,
+        execute: ({ query }) => query,
+      }),
     },
   });
 
@@ -45,15 +60,21 @@ const readCheckedPlugins = async (plugins: readonly unknown[], settings: Record<
   return (await Effect.runPromise(loadGraph(dir, [], undefined, plugins))).registry;
 };
 
-const hook = (name: string) => serveManifest(name, { hooks: ['event', 'status'] });
+const hook = (name: string, env?: string[]) =>
+  makePlugin({ name, ...(env && { env }), on: { event: () => undefined, status: () => undefined } });
 
 it('orders hooks by the plugins list', async () => {
   const loaded = await readPlugins([hook('d'), hook('a'), hook('c'), hook('b')]);
   expect(loaded.hooks.map(h => h.plugin)).toEqual(['d', 'a', 'c', 'b']);
 });
 
-const needs = (request: string, optional?: true) =>
-  serveManifest('pins', { needs: { pin: { request, digest: 'd', ...(optional && { optional }) } } });
+const needs = (request: string, optionally?: true) => {
+  const pin = Rpc.make(request);
+  return definePlugin({ name: 'pins', needs: { pin: optionally ? optional(pin) : pin } });
+};
+
+const setField = Rpc.make('board.setField');
+const setFieldWithInput = Rpc.make('board.setField', { payload: { value: Schema.String } });
 
 it('fails the load on a needed request without a handler or with two handlers', async () => {
   await expect(readPlugins([needs('pins.set')])).rejects.toThrow(
@@ -61,12 +82,16 @@ it('fails the load on a needed request without a handler or with two handlers', 
   );
   await expect(readPlugins([needs('pins.set', true)])).resolves.toBeDefined();
   await expect(readPlugins([needs('toString', true)])).resolves.toBeDefined();
-  const rival = serveManifest('rival', { handles: { 'board.setField': 'd' } });
+  const rival = definePlugin({
+    name: 'rival',
+    handles: [setField],
+    hooks: { 'board.setField': async () => undefined },
+  });
   await expect(readPlugins([rival, github()])).rejects.toThrow(
     'board.setField takes one handler, but plugin rival and plugin github both handle it'
   );
   await expect(
-    readPlugins([github(), serveManifest('board', { needs: { setField: { request: 'board.setField', digest: 'd' } } })])
+    readPlugins([github(), definePlugin({ name: 'board', needs: { setField: setFieldWithInput } })])
   ).rejects.toThrow('plugin board needs board.setField with another schema than plugin github handles');
 });
 
@@ -135,32 +160,26 @@ console.log(JSON.stringify({
   );
 
 describe('listed plugins', () => {
-  it('reads a served page through the store asks and refuses a page in the engine', async () => {
-    const count = makeRemotePluginSource(
-      'count',
-      `import { Schema } from 'effect';
-import { makePlugin, PageData } from '@jannik-stacks/agi/plugins';
-export default makePlugin({
-  name: 'count',
-  settingsSchema: Schema.Struct({ label: Schema.String }),
-  page: {
-    title: 'Count',
-    schema: PageData,
-    read: async ({ settings, readRuns, readRun, readEvents }) => {
-      const runs = await readRuns();
-      const { trace } = await readRun(runs[0].id);
-      const events = await readEvents('2026');
-      return {
-        views: [
-          { view: 'text', text: \`\${settings.label} \${runs.length} \${trace.length} \${events.length}\` },
-          { view: 'action', text: 'Say hi', action: 'say', input: { issue: 1, text: 'hi' } },
-        ],
-      };
-    },
-  },
-});
-`
-    );
+  it('reads a page through the store asks', async () => {
+    const count = makePlugin({
+      name: 'count',
+      settingsSchema: Schema.Struct({ label: Schema.String }),
+      page: {
+        title: 'Count',
+        schema: PageData,
+        read: async ({ settings, readRuns, readRun, readEvents }): Promise<typeof PageData.Type> => {
+          const runs = await readRuns();
+          const { trace } = await readRun(runs[0]!.id);
+          const events = await readEvents('2026');
+          return {
+            views: [
+              { view: 'text', text: `${settings.label} ${runs.length} ${trace.length} ${events.length}` },
+              { view: 'action', text: 'Say hi', action: 'say', input: { issue: 1, text: 'hi' } },
+            ],
+          };
+        },
+      },
+    });
     const { pages } = await readCheckedPlugins([count], { count: { label: 'runs' } });
     const data = await pages.count!.read({
       data: await mkdtemp(join(tmpdir(), 'page-')),
@@ -178,9 +197,6 @@ export default makePlugin({
         ],
       },
     });
-    await expect(
-      readPlugins([{ name: 'page', page: { title: 'Page', schema: Schema.String, read: async () => '' } }])
-    ).rejects.toThrow('plugin page: tools, hooks and pages run in a plugin service; list it with makeRemotePlugin');
   });
 
   it('loads engine packages for a plugin outside the clone without node_modules and shares Effect schemas', async () => {
@@ -322,11 +338,7 @@ exports.cjsTool = require('ai').tool;
 
   it('gives each plugin the env it declares, shared or not', async () => {
     const host = { data: '/unused', env: { AGENTGRAPH_X: 'secret' } };
-    const loaded = await readPlugins([
-      serveManifest('a', { env: ['AGENTGRAPH_X'], hooks: ['status'] }),
-      serveManifest('b', { env: ['AGENTGRAPH_X'], hooks: ['status'] }),
-      hook('c'),
-    ]);
+    const loaded = await readPlugins([hook('a', ['AGENTGRAPH_X']), hook('b', ['AGENTGRAPH_X']), hook('c')]);
     expect(loaded.hooks.map(h => Redacted.value(h.context(host).env.AGENTGRAPH_X ?? Redacted.make('')))).toEqual([
       'secret',
       'secret',

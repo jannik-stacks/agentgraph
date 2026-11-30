@@ -33,7 +33,7 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | `limits.minutes` | Positive command timeout in minutes. Defaults to 30. |
 | `limits.parallel`, `limits.sessions` | Positive command and session slot counts. Each defaults to 2. [Scheduling](workflows.md#order-and-limits) |
 
-<!-- code: src/folder.ts#GraphSettings src/folder.ts#Limits src/types.ts#CommandLimits src/plugins/runners/docker.ts#limits src/sandbox.ts#sandboxImage -->
+<!-- code: src/folder.ts#GraphSettings src/folder.ts#Limits src/types.ts#CommandLimits src/plugins/runners/docker.ts#limits src/types.ts#sandboxImage -->
 
 ## Workflows
 

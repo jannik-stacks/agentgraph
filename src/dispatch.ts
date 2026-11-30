@@ -1,7 +1,7 @@
 import { Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
-import type { PluginManifest } from './remote-plugin.ts';
+import type { PluginDescription } from './serve.ts';
 import { routed } from './reads.ts';
 import { type Binding, runRequest } from './requests.ts';
 
@@ -9,9 +9,11 @@ type RequestHandler = { plugin: string; request: string; digest: string; handle:
 type HandlerTable = { handlers: ReadonlyMap<string, RequestHandler>; needs: ReadonlyMap<string, readonly string[]> };
 
 export const makeHandlers = (
-  plugins: readonly (Pick<PluginManifest, 'name' | 'needs'> & {
+  plugins: readonly {
+    name: string;
+    needs?: typeof PluginDescription.Type.needs;
     handles: Record.ReadonlyRecord<string, { digest: string; hook: RequestHook }>;
-  })[]
+  }[]
 ): HandlerTable => {
   const handlers = new Map<string, RequestHandler>();
   for (const { name, handles } of plugins)
@@ -45,17 +47,17 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
 ) => {
   const host = (plugin: string, binding: Binding): O & RequestHost => {
     const subject = binding.subject && Object.freeze({ ...binding.subject });
-    const handled = plugin === 'engine' ? [...handlers.values()].map(h => h.request) : (needs.get(plugin) ?? []);
+    const allowed = new Set(plugin === 'engine' ? [...handlers.values()].map(h => h.request) : needs.get(plugin));
     const self: O & RequestHost = {
       ...open(plugin, binding),
       ...binding,
       subject,
-      handled,
+      handled: [...allowed],
       need: (request, payload, schema) => {
         const handler = handlers.get(
           routed.has(request) ? `${subject?.plugin ?? self.tracker?.plugin}/${request}` : request
         );
-        if (!handled.includes(request) || !handler)
+        if (!allowed.has(request) || !handler)
           return Promise.reject(
             new Error(
               `plugin ${plugin} calls ${request}, which ${handler ? 'it does not list in needs' : 'no listed plugin handles'}`

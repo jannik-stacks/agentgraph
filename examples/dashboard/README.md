@@ -8,7 +8,7 @@ The plugin lives in [`examples/plugins/dashboard`](../plugins/dashboard) and is 
 AGENTGRAPH_CONFIG=../examples/plugins/agentgraph.config.ts npm run dev -- --instance <name> --dir ../examples/dashboard
 ```
 
-The page lives at `/<instance>/plugins/dashboard`. For a standalone run store, use `--dir ../examples/dashboard --data /path/to/data`; issues widgets need an instance tracker. Restart after code changes; settings reload through the studio and start a new plugin service.
+The page lives at `/<instance>/plugins/dashboard`. For a standalone run store, use `--dir ../examples/dashboard --data /path/to/data`; issues widgets need an instance tracker. Restart after code changes; settings reload through the studio.
 
 Each widget requires `title`, `type`, `source` and `days`:
 

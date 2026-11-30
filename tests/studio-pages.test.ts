@@ -8,32 +8,27 @@ import { expect, it, vi } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { createStudioServer, runStudioAction, startStudioServer, studioDir } from './studio.ts';
 import { writeIssueFile } from '../src/plugins/folder.ts';
-import { makeRun, readManifest, makeIssueSubject } from './kit.ts';
+import { makeRun, makeIssueSubject } from './kit.ts';
 
 const sdk = pathToFileURL(join(studioDir, '../src/plugin.ts')).href;
 
 const writeConfig = (dir: string, plugins: Record<string, string>) => {
   mkdirSync(dir, { recursive: true });
   const names = Object.keys(plugins);
-  const manifests = names.map((name, i) => {
-    const module = join(dir, `p${i}.ts`);
+  names.forEach((name, i) =>
     writeFileSync(
-      module,
+      join(dir, `p${i}.ts`),
       `import { makePlugin, PageData } from ${JSON.stringify(sdk)};
 import { Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
 export default makePlugin({ name: '${name}', ${plugins[name]} });
 `
-    );
-    return readManifest(pathToFileURL(module));
-  });
+    )
+  );
   writeFileSync(
     join(dir, 'agentgraph.config.ts'),
     `import config from ${JSON.stringify(join(studioDir, '../agentgraph.config.ts'))};
-import { makeRemotePlugin } from ${JSON.stringify(sdk)};
-const served = ${JSON.stringify(manifests)}.map((manifest, i) =>
-  makeRemotePlugin({ manifest, spawn: new URL(\`./p\${i}.ts\`, import.meta.url) })
-);
-export default { ...config, plugins: [...config.plugins, ...served] };
+${names.map((_, i) => `import p${i} from './p${i}.ts';`).join('\n')}
+export default { ...config, plugins: [...config.plugins, ${names.map((_, i) => `p${i}`).join(', ')}] };
 `
   );
   vi.stubEnv('AGENTGRAPH_CONFIG', join(dir, 'agentgraph.config.ts'));

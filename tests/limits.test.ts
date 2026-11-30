@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { makeRunGraph, type Graph } from '../src/folder.ts';
 import { formatRaise, readLimits } from '../src/plugins/limits.ts';
-import { board, eyes, limits } from '../src/plugins/index.ts';
 import type { Event } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { syncIssue } from '../src/run/sync.ts';
@@ -29,26 +28,6 @@ const issue = (...events: Event[]) => ({
 });
 
 describe('issue limits', () => {
-  it('fails the load on an argument to a shipped plugin that takes none, and names the setting', () => {
-    const loads = [
-      () => limits({ max: { 'usd-per-run': 50 } } as never),
-      () => board({ project: 'acme/3' } as never),
-      () => eyes(),
-    ];
-    const failed = loads.map(load => {
-      try {
-        return load().name;
-      } catch (error) {
-        return (error as Error).message;
-      }
-    });
-    expect(failed).toEqual([
-      'limits() takes no arguments; set limits or limits-max in settings.yaml',
-      'board() takes no arguments; set plugins.board in settings.yaml',
-      'eyes',
-    ]);
-  });
-
   it('keeps the graph values without labels', () => {
     expect(readLimits(base, max, issue())).toEqual({ usdPerRun: { value: 10 }, minutes: { value: 30 } });
   });

@@ -1,16 +1,17 @@
-import { type JsonSchema, Result, Schema, SchemaIssue } from 'effect';
+import { Result, Schema, SchemaIssue } from 'effect';
 import { isRecord } from './meta.ts';
-import { keyLocations, readSchema } from './remote-plugin.ts';
 
+export const keyLocations = ['settings', 'workflow', 'step', 'agent', 'check'] as const;
 export type KeyLocation = (typeof keyLocations)[number];
-type KeySchema = JsonSchema.Document<'draft-2020-12'>;
-export type KeyClaim = { plugin: string; at: KeyLocation; key: string; schema: KeySchema };
+export type KeyClaim = { plugin: string; at: KeyLocation; key: string; schema: Schema.Codec<unknown, unknown> };
 type KeyClaims = Partial<Record<KeyLocation, Record<string, KeyClaim>>>;
 type KeyPlace = { at: KeyLocation; name: string; step?: string; path: string; blocks: Record<string, unknown> };
 export type GraphKeys = KeyPlace[];
 export type EngineKeys = Record<KeyLocation, readonly string[]>;
 
 const wrapping = new Set<KeyLocation>(['settings', 'workflow', 'step']);
+
+const omitContainer = ({ container: _container, ...rest }: Record<string, unknown>) => rest;
 
 export const splitKeys = (
   keys: GraphKeys | undefined,
@@ -22,7 +23,12 @@ export const splitKeys = (
   const [own, blocks] = [true, false].map(own =>
     Object.fromEntries(Object.entries(data).filter(([key]) => engine[place.at].includes(key) === own))
   );
-  keys.push({ ...place, blocks: place.at === 'settings' ? { ...blocks, plugins: data.plugins } : blocks! });
+  const plugins = isRecord(data.plugins)
+    ? Object.fromEntries(
+        Object.entries(data.plugins).map(([key, value]) => [key, isRecord(value) ? omitContainer(value) : value])
+      )
+    : data.plugins;
+  keys.push({ ...place, blocks: place.at === 'settings' ? { ...blocks, plugins } : blocks! });
   return own;
 };
 
@@ -85,10 +91,8 @@ export const compileKeys = (
           into === wrapped ? [] : [...engine[place.at], ...Object.keys(owned).filter(k => owned[k]!.plugin !== k)];
         say(`: is unexpected, no listed plugin claims it${known.length ? `, expected: "${known.join('" | "')}"` : ''}`);
       } else {
-        const schema = readSchema(claim.schema);
-        const decoded = Schema.decodeUnknownResult(schema, { onExcessProperty: 'error', errors: 'all' })(value);
-        if (Result.isSuccess(decoded)) into[key] = decoded.success;
-        else
+        const decoded = Schema.decodeUnknownResult(claim.schema, { onExcessProperty: 'error', errors: 'all' })(value);
+        if (Result.isFailure(decoded))
           for (const issue of SchemaIssue.makeFormatterStandardSchemaV1()(decoded.failure.issue).issues)
             say(`${(issue.path ?? []).map(p => `.${String(p)}`).join('')}: ${issue.message}`);
       }
