@@ -1,0 +1,1342 @@
+import { execFile } from 'node:child_process';
+import { createHash, createPrivateKey, sign } from 'node:crypto';
+import { promisify } from 'node:util';
+import {
+  Cache,
+  Clock,
+  Config,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Redacted,
+  Schedule,
+  Schema,
+  Stream,
+  Semaphore,
+} from 'effect';
+import {
+  parseIssueLinks,
+  isBotLogin,
+  isAgentBranch,
+  isPostedBy,
+  branchPrefix,
+  whyUnpushable,
+  Tracker,
+  makePostableProposal,
+  makeIssueFilter,
+  parseIssueSearch,
+  formatWithheldNote,
+  makePushResult,
+  writePushTree,
+  makeStatusLabel,
+  type TrackerSetup,
+} from '../tracker.ts';
+import {
+  removeRunLink,
+  makeBodyWithStatus,
+  getStatusHeader,
+  type Applied,
+  type Comment,
+  type Event,
+  type Issue,
+} from '../event.ts';
+import { makePlugin } from '../plugin.ts';
+import { pollEvery } from './poll.ts';
+import { startGithubWebhook } from './webhook.ts';
+import type { Proposal } from '../proposal.ts';
+import type { SandboxError } from '../sandbox.ts';
+import { type Checkout, TrackerError } from '../types.ts';
+import { hostGit, mergeTreeOnto, commitPublishedTree, readGit } from '../git.ts';
+
+type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+type User = { login: string; type?: string } | null | undefined;
+type RestIssue = {
+  id: number;
+  number: number;
+  title: string;
+  body?: string | null;
+  state: 'open' | 'closed';
+  labels: (string | { name?: string })[];
+  milestone?: { title: string } | null;
+  user?: User;
+  author_association?: string;
+  html_url: string;
+  repository_url: string;
+  pull_request?: { merged_at?: string | null } | null;
+  issue_dependencies_summary?: { total_blocked_by: number };
+};
+type RestPull = {
+  number: number;
+  merged_at?: string | null;
+  head: { ref: string; sha: string; repo?: { full_name: string } | null };
+  base: { ref: string; sha?: string };
+};
+type RestComment = {
+  id: number;
+  body?: string | null;
+  user?: User;
+  author_association: string;
+  created_at: string;
+  updated_at?: string;
+  html_url: string;
+  issue_url?: string;
+  pull_request_url?: string;
+  path?: string;
+  line?: number | null;
+  in_reply_to_id?: number;
+};
+type RestLineComment = RestComment & { pull_request_review_id: number | null };
+type RestEvent = {
+  id: number;
+  event: string;
+  actor?: User;
+  created_at: string;
+  issue?: { number: number };
+  label?: { name: string };
+  requested_reviewer: User;
+  requested_team: { slug: string } | null | undefined;
+};
+type RestCommit = {
+  sha: string;
+  author?: User;
+  commit: {
+    message: string;
+    author?: { name?: string; date?: string } | null;
+    committer?: { date?: string } | null;
+  };
+};
+type RestCheck = {
+  id: number;
+  name: string;
+  status: string;
+  conclusion?: string | null;
+  completed_at?: string | null;
+  started_at?: string | null;
+  app?: { slug?: string } | null;
+};
+type RestStatus = { id: number; context: string; state: string; updated_at: string; creator: User };
+type ProjectColumnPage = {
+  data?: {
+    repository: {
+      issues: {
+        pageInfo: { hasNextPage: boolean; endCursor: string | null };
+        nodes: ({
+          number: number;
+          projectItems: {
+            nodes: ({
+              project: { number: number; owner: { login?: string } };
+              fieldValueByName: { name: string; updatedAt: string } | null;
+            } | null)[];
+          };
+        } | null)[];
+      };
+    };
+  };
+  errors?: { type?: string; message: string }[];
+};
+type RestReview = {
+  id: number;
+  state: string;
+  body?: string | null;
+  user?: User;
+  author_association: string;
+  submitted_at?: string | null;
+};
+
+const submitted = (reviews: RestReview[]) => {
+  const at = new Map(reviews.flatMap(r => (r.submitted_at ? [[r.id, r.submitted_at] as const] : [])));
+  return (c: RestLineComment): RestLineComment => ({
+    ...c,
+    created_at: at.get(c.pull_request_review_id ?? 0) ?? c.created_at,
+  });
+};
+
+const api = 'https://api.github.com';
+const columnQuery = `query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(states: OPEN, first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number projectItems(first: 20) { nodes {
+        project { number owner { ... on User { login } ... on Organization { login } } }
+        fieldValueByName(name: "Status") {
+          ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt }
+        }
+      } } }
+    }
+  }
+}`;
+
+const boardQuery = `query($owner: String!, $name: String!, $issue: Int!, $login: String!, $number: Int!, $field: String!) {
+  repository(owner: $owner, name: $name) { issue(number: $issue) { id } }
+  repositoryOwner(login: $login) {
+    ... on ProjectV2Owner {
+      projectV2(number: $number) {
+        id
+        field(name: $field) { ... on ProjectV2SingleSelectField { id options { id name } } }
+      }
+    }
+  }
+}`;
+const addItemMutation = `mutation($project: ID!, $content: ID!) {
+  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }
+}`;
+const setFieldMutation = `mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+  updateProjectV2ItemFieldValue(
+    input: { projectId: $project, itemId: $item, fieldId: $field, value: { singleSelectOptionId: $option } }
+  ) { projectV2Item { id } }
+}`;
+const clearFieldMutation = `mutation($project: ID!, $item: ID!, $field: ID!) {
+  clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) { projectV2Item { id } }
+}`;
+type Board = {
+  repository: { issue: { id: string } };
+  repositoryOwner: {
+    projectV2: {
+      id: string;
+      field: { id: string; options: { id: string; name: string }[] } | Record<string, never> | null;
+    } | null;
+  } | null;
+};
+
+const readProjectToken: Effect.Effect<string, TrackerError> = Effect.gen(function* () {
+  const set = yield* Effect.orElseSucceed(Config.option(Config.Redacted('AGENTGRAPH_PROJECT_TOKEN')), Option.none);
+  const value = Option.match(set, { onNone: () => '', onSome: Redacted.value }).trim();
+  if (value) return value;
+  return yield* Effect.tryPromise({
+    try: () => promisify(execFile)('gh', ['auth', 'token']).then(out => out.stdout.trim()),
+    catch: () => new TrackerError({ message: 'no token' }),
+  }).pipe(Effect.filterOrFail(Boolean, () => new TrackerError({ message: 'no token' })));
+});
+const members = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+const writers = new Set(['admin', 'maintain', 'write']);
+const refusals = new Set([404, 405, 409, 422]);
+
+const hidden =
+  /<!--[\s\S]*?(?:-->|$)|\u034f|[\u{e0100}-\u{e01ef}]|[\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/gu;
+
+// UNEXPECTED: GitHub hides an unclosed HTML comment and everything after it.
+const visible = (text: string | null | undefined) => (text ?? '').replace(hidden, '');
+
+const login = (user: User) => user?.login ?? 'ghost';
+const isBot = (user: User) => user?.type === 'Bot' || isBotLogin(login(user));
+const numberIn = (url = '') => Number(/\/(\d+)$/.exec(url)?.[1]);
+
+const appJwt = (id: string, pem: string, now: number) => {
+  const key = createPrivateKey(pem);
+  if (key.asymmetricKeyType !== 'rsa') throw new Error('the GitHub App key must be an RSA private key');
+  const iat = Math.floor(now / 1000) - 60;
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const input = `${part({ alg: 'RS256', typ: 'JWT' })}.${part({ iat, exp: iat + 600, iss: id })}`;
+  return `${input}.${sign('sha256', Buffer.from(input), key).toString('base64url')}`;
+};
+
+const lastAt = (c: RestComment) => (c.updated_at && c.updated_at > c.created_at ? c.updated_at : c.created_at);
+
+const toComment = (c: RestComment, self: string, trusted: boolean): Comment => {
+  const author = login(c.user);
+  const shown = trusted || author === `${self}[bot]`;
+  const comment: Comment = {
+    id: String(c.id),
+    author,
+    body: shown ? visible(c.body) : formatWithheldNote(author),
+    at: c.created_at,
+    ...(lastAt(c) !== c.created_at && { edited: lastAt(c) }),
+    ...(c.path !== undefined && { path: c.path }),
+    ...(typeof c.line === 'number' && { line: c.line }),
+    ...(c.in_reply_to_id !== undefined && { under: String(c.in_reply_to_id) }),
+  };
+  return comment;
+};
+
+const toCommitEvent = (
+  issue: number,
+  c: RestCommit,
+  at: string,
+  shown: boolean,
+  trusted = shown,
+  why?: string
+): Event => ({
+  id: `commit-${c.sha}`,
+  issue,
+  kind: 'commit',
+  actor: login(c.author),
+  bot: isBot(c.author),
+  trusted,
+  at,
+  commit: {
+    sha: c.sha,
+    title: shown ? visible(c.commit.message.split('\n')[0]) : formatWithheldNote(login(c.author), 'commit title', why),
+  },
+});
+
+const toTrackerError = (e: SandboxError) => new TrackerError({ message: e.detail });
+const git = (work: Checkout, args: string[]) => Effect.mapError(hostGit(work.git, args), toTrackerError);
+const gitText = (work: Checkout, args: string[]) => Effect.mapError(readGit(work.git, args), toTrackerError);
+
+const refPath = (branch: string) =>
+  branch.split('/').some(part => !part || part === '.' || part === '..')
+    ? Effect.fail(new TrackerError({ status: 422, message: `invalid branch "${branch}"` }))
+    : Effect.succeed(`heads/${branch.split('/').map(encodeURIComponent).join('/')}`);
+
+const requester = (fetch: Fetch = (url, init) => globalThis.fetch(url, init)) => {
+  const etags = new Map<string, { auth: string; version: string; etag: string; data: unknown; next?: string }>();
+  let reset = 0;
+  return <T>(method: string, path: string, auth: string, body?: unknown, version = '2022-11-28') =>
+    Effect.gen(function* () {
+      const url = path.startsWith('https://') ? path : api + path;
+      const entry = method === 'GET' ? etags.get(url) : undefined;
+      const cached = entry?.auth === auth && entry.version === version ? entry : undefined;
+      const again = method !== 'POST' || path.endsWith('/access_tokens');
+      const send = Effect.gen(function* () {
+        while (reset > (yield* Clock.currentTimeMillis)) yield* Effect.sleep(reset - (yield* Clock.currentTimeMillis));
+        return yield* Effect.tryPromise({
+          try: async signal => {
+            const res = await fetch(url, {
+              method,
+              signal,
+              headers: {
+                Accept: 'application/vnd.github+json',
+                Authorization: `Bearer ${auth}`,
+                'X-GitHub-Api-Version': version,
+                'User-Agent': 'agentgraph',
+                ...(cached && { 'If-None-Match': cached.etag }),
+                ...(body !== undefined && { 'Content-Type': 'application/json' }),
+              },
+              ...(body !== undefined && { body: JSON.stringify(body) }),
+            });
+            if (again && res.status >= 502 && res.status <= 504) throw new Error(`status ${res.status}`);
+            return { status: res.status, ok: res.ok, headers: res.headers, text: await res.text() };
+          },
+          catch: e => new TrackerError({ message: `GitHub ${method} ${path}: ${String(e)}` }),
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: '30 seconds',
+            orElse: () => Effect.fail(new TrackerError({ message: `GitHub ${method} ${path} timed out` })),
+          })
+        );
+      }).pipe(Effect.retry({ schedule: Schedule.exponential('1 second'), times: again ? 4 : 0 }));
+      let res = yield* send;
+      while (
+        res.status === 429 ||
+        (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(res.text)))
+      ) {
+        const now = yield* Clock.currentTimeMillis;
+        const retry = Number(res.headers.get('retry-after')) || 0;
+        const until = Math.max(
+          Number(res.headers.get('x-ratelimit-reset')) * 1000 || now + (retry > 0 ? retry * 1000 : 60_000),
+          now + Math.max(retry * 1000, 1000)
+        );
+        if (until > reset) {
+          reset = until;
+          yield* Effect.logWarning(`GitHub rate limit reached; calls wait until ${new Date(until).toISOString()}`);
+        }
+        res = yield* send;
+      }
+      if (res.status === 304 && cached) return cached as { data: T; next?: string };
+      if (!res.ok) {
+        const message = `GitHub ${method} ${path} failed with ${res.status}: ${res.text.slice(0, 200)}`;
+        return yield* new TrackerError({ status: res.status, message });
+      }
+      const data = yield* Effect.try({
+        try: () => (res.text ? JSON.parse(res.text) : undefined) as T,
+        catch: () => new TrackerError({ message: `GitHub ${method} ${path} answered with invalid JSON` }),
+      });
+      const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') ?? '')?.[1];
+      const out = { data, ...(next && { next }) };
+      const etag = res.headers.get('etag');
+      if (method === 'GET' && etag) {
+        etags.delete(url);
+        etags.set(url, { auth, version, etag, ...out });
+        if (etags.size > 1000) etags.delete(etags.keys().next().value!);
+      }
+      return out;
+    });
+};
+
+const scopes = {
+  read: { contents: 'read', issues: 'read', pull_requests: 'read' },
+  checks: { checks: 'read', statuses: 'read' },
+  comment: { issues: 'write', pull_requests: 'write' },
+  issue: { issues: 'write' },
+  push: { contents: 'write' },
+  pull_request: { contents: 'read', pull_requests: 'write' },
+  merge: { contents: 'write', pull_requests: 'write' },
+  repos: { metadata: 'read' },
+} as const;
+type TokenScope = keyof typeof scopes;
+type AppToken = (scope: TokenScope, refused?: string) => Effect.Effect<string, TrackerError>;
+const freshMs = 5_000;
+
+const appToken = (
+  app: { repo: string; id: string; key: Redacted.Redacted },
+  request: ReturnType<typeof requester>
+): AppToken => {
+  const tokens = new Map<TokenScope, { value: string; expires: number; minted: number }>();
+  const minting = Semaphore.makeUnsafe(1);
+  return (scope, refused) =>
+    minting.withPermits(1)(
+      Effect.suspend(() => {
+        const token = tokens.get(scope);
+        const kept = token && (token.value !== refused || Date.now() - token.minted < freshMs);
+        if (kept && token.expires - 60_000 > Date.now()) return Effect.succeed(token.value);
+        return asApp(app, signed =>
+          Effect.gen(function* () {
+            const { data: installation } = yield* request<{ id: number }>(
+              'GET',
+              `/repos/${app.repo}/installation`,
+              signed
+            );
+            const { data } = yield* request<{ token: string; expires_at: string }>(
+              'POST',
+              `/app/installations/${installation.id}/access_tokens`,
+              signed,
+              { permissions: scopes[scope], ...(scope !== 'repos' && { repositories: [app.repo.split('/')[1]] }) }
+            );
+            tokens.set(scope, { value: data.token, expires: Date.parse(data.expires_at), minted: Date.now() });
+            return data.token;
+          })
+        );
+      })
+    );
+};
+
+// UNEXPECTED: a token GitHub narrows to some repos or permissions loses private contents and pull requests ~10s after it is minted, answering 404; a new token reads them again.
+const authed = <T>(token: AppToken, scope: TokenScope, call: (token: string) => Effect.Effect<T, TrackerError>) =>
+  Effect.flatMap(token(scope), t =>
+    Effect.catchIf(
+      call(t),
+      e => e.status === 401 || e.status === 404,
+      e => Effect.flatMap(token(scope, t), fresh => (fresh === t ? Effect.fail(e) : call(fresh)))
+    )
+  );
+
+const asApp = <T>(
+  app: { id: string; key: Redacted.Redacted },
+  call: (jwt: string) => Effect.Effect<T, TrackerError>
+) => {
+  const signed = Effect.try({
+    try: () => appJwt(app.id, Redacted.value(app.key), Date.now()),
+    catch: e => new TrackerError({ message: (e as Error).message }),
+  }).pipe(Effect.flatMap(call));
+  return Effect.catchIf(
+    signed,
+    e => e.status === 401,
+    () => signed
+  );
+};
+
+const readAppSlug = (app: { id: string; key: Redacted.Redacted }, request: ReturnType<typeof requester>) =>
+  asApp(app, signed => request<{ slug: string }>('GET', '/app', signed)).pipe(Effect.map(({ data }) => data.slug));
+
+/** @internal */
+export const githubTracker = (
+  app: { repo: string; id: string; key: Redacted.Redacted },
+  options: {
+    fetch?: Fetch;
+    token?: AppToken;
+    trust?: readonly string[] | undefined;
+    studio?: string;
+  } = {},
+  projectToken = readProjectToken
+): Layer.Layer<Tracker> => {
+  const { trust, studio } = options;
+  const request = requester(options.fetch);
+  const token = options.token ?? appToken(app, request);
+  const graphql = <T>(auth: string, query: string, variables: Record<string, unknown>) =>
+    request<{ data?: T; errors?: { type?: string; message: string }[] }>('POST', '/graphql', auth, {
+      query,
+      variables,
+    }).pipe(
+      Effect.filterOrFail(
+        ({ data }) => !data.errors?.length && data.data !== undefined,
+        ({ data }) =>
+          new TrackerError({
+            message: data.errors?.map(e => [e.type, e.message].filter(Boolean).join(': ')).join('; ') ?? 'no data',
+          })
+      ),
+      Effect.map(({ data }) => data.data!)
+    );
+  const [owner, name] = app.repo.split('/');
+  const roles = Effect.runSync(
+    Cache.makeWith(
+      (name: string) =>
+        authed(token, 'read', t =>
+          request<{ permission: string; role_name: string }>(
+            'GET',
+            `/repos/${app.repo}/collaborators/${encodeURIComponent(name)}/permission`,
+            t
+          )
+        ).pipe(
+          Effect.map(({ data }) => writers.has(data.role_name) || writers.has(data.permission)),
+          Effect.catchIf(
+            e => e.status === 404,
+            () => Effect.succeed(false)
+          )
+        ),
+      { capacity: 1024, timeToLive: exit => (Exit.isSuccess(exit) ? '10 minutes' : 0) }
+    )
+  );
+  const may = (user: User, association?: string) =>
+    isBot(user) || !(trust ? trust.includes(login(user)) : association === undefined || members.has(association))
+      ? Effect.succeed(false)
+      : Cache.get(roles, login(user));
+  const makeCommentEvent = (issue: number, c: RestComment, self: string, kind: Event['kind'] = 'comment') =>
+    Effect.map(may(c.user, c.author_association), (trusted): Event => ({
+      id: `${c.path === undefined ? 'comment' : 'review-comment'}-${c.id}`,
+      issue,
+      kind,
+      actor: login(c.user),
+      bot: isBot(c.user),
+      trusted,
+      at: lastAt(c),
+      comment: toComment(c, self, trusted),
+    }));
+
+  const reviewed = (issue: number, r: RestReview, self: string) => {
+    const kind =
+      r.state === 'APPROVED' ? 'approved' : r.state === 'CHANGES_REQUESTED' ? 'changes_requested' : 'comment';
+    if (!r.submitted_at || (kind === 'comment' && !visible(r.body).trim())) return Effect.succeed([]);
+    return Effect.map(
+      makeCommentEvent(issue, { ...r, created_at: r.submitted_at, html_url: '' }, self, kind),
+      (m): Event[] => [{ ...m, id: `review-${r.id}`, ...(kind === 'comment' && { review: true }) }]
+    );
+  };
+
+  return Layer.sync(Tracker, () => {
+    const repo = `/repos/${app.repo}`;
+    const commitUrl = (sha: string) => `https://github.com/${app.repo}/commit/${sha}`;
+    let slug: string | undefined;
+
+    const me = Effect.suspend(() =>
+      slug !== undefined ? Effect.succeed(slug) : readAppSlug(app, request).pipe(Effect.map(s => (slug = s)))
+    );
+
+    const gh = <T>(method: string, path: string, body?: unknown, scope: TokenScope = 'read', version?: string) =>
+      authed(token, scope, t => request<T>(method, path, t, body, version)).pipe(Effect.map(r => r.data));
+
+    const missing = <A, R>(effect: Effect.Effect<A, TrackerError, R>) =>
+      Effect.catchIf(
+        effect,
+        e => e.status === 404,
+        () => Effect.succeed(undefined)
+      );
+
+    const readTip = (ref: string) =>
+      Effect.map(missing(gh<{ object: { sha: string } }>('GET', `${repo}/git/ref/${ref}`)), r => r?.object.sha);
+
+    const all = <T>(path: string, more: (page: T[]) => boolean = () => true) =>
+      Stream.runCollect(
+        Stream.paginate(path, url =>
+          Effect.map(
+            authed(token, 'read', t => request<T[]>('GET', url, t)),
+            page => [page.data, Option.fromNullishOr(more(page.data) ? page.next : undefined)] as const
+          )
+        )
+      );
+
+    const toIssue = (i: RestIssue, self: string, trusted: boolean, pull?: RestPull, parent?: number): Issue => {
+      const own = pull?.head.repo?.full_name === app.repo;
+      const author = login(i.user);
+      const shown = trusted || author === `${self}[bot]`;
+      return parseIssueLinks({
+        number: i.number,
+        title: shown ? visible(i.title) : formatWithheldNote(author, 'title'),
+        body: shown ? visible(removeRunLink(i.body ?? '')) : formatWithheldNote(author, 'issue text'),
+        ...(!shown && { withheld: true as const }),
+        state: i.pull_request?.merged_at || pull?.merged_at ? 'merged' : i.state,
+        labels: i.labels.map(l => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
+        author,
+        ...(i.milestone && { milestone: i.milestone.title }),
+        ...(parent !== undefined && { parent }),
+        ...(pull && {
+          pull: {
+            branch: own ? pull.head.ref : `${pull.head.repo?.full_name ?? 'unknown'}:${pull.head.ref}`,
+            base: pull.base.ref,
+            head: pull.head.sha,
+            ...(pull.base.sha && { baseSha: pull.base.sha }),
+          },
+        }),
+        url: i.html_url,
+      });
+    };
+
+    const addBlockedBy = (i: RestIssue, t: Issue) =>
+      i.issue_dependencies_summary?.total_blocked_by
+        ? Effect.map(all<RestIssue>(`${repo}/issues/${i.number}/dependencies/blocked_by?per_page=100`), blocking =>
+            parseIssueLinks({ ...t, dependsOn: blocking.map(b => b.number) })
+          )
+        : Effect.succeed(t);
+
+    const kinds: Record<string, Event['kind']> = {
+      merged: 'merged',
+      closed: 'closed',
+      labeled: 'label',
+      unlabeled: 'unlabel',
+      review_requested: 'review_requested',
+    };
+    const evented = (issue: number, e: RestEvent, merged: boolean) =>
+      Effect.gen(function* () {
+        const kind = kinds[e.event];
+        if (!kind || (kind === 'closed' && merged) || ((kind === 'label' || kind === 'unlabel') && !e.label))
+          return undefined;
+        const reviewer = e.requested_team?.slug ?? e.requested_reviewer?.login;
+        return {
+          id: `event-${e.id}`,
+          issue,
+          kind,
+          actor: login(e.actor),
+          bot: isBot(e.actor),
+          trusted: yield* may(e.actor),
+          at: e.created_at,
+          ...(e.label && { label: e.label.name }),
+          ...(kind === 'review_requested' && reviewer !== undefined && { reviewer }),
+        } satisfies Event;
+      });
+
+    const listState = (state?: Issue['state']) => (state === undefined ? 'all' : state === 'open' ? 'open' : 'closed');
+
+    const issues: Tracker['Service']['issues'] = (filter = {}) =>
+      Effect.gen(function* () {
+        const { state, labels = [], parent, branch } = filter;
+        if (branch !== undefined) {
+          const self = yield* me;
+          const query = new URLSearchParams({
+            state: listState(state),
+            head: `${owner}:${branch}`,
+            per_page: '100',
+          });
+          const pulls = yield* gh<(RestIssue & RestPull)[]>('GET', `${repo}/pulls?${query}`);
+          return (yield* Effect.forEach(pulls, p =>
+            Effect.map(may(p.user, p.author_association), trusted => toIssue(p, self, trusted, p))
+          )).filter(makeIssueFilter(filter));
+        }
+        const query = new URLSearchParams({
+          state: listState(state),
+          per_page: '100',
+          ...(labels.length > 0 && { labels: labels.join(',') }),
+        });
+        const issues =
+          parent === undefined
+            ? yield* all<RestIssue>(`${repo}/issues?${query}`)
+            : yield* all<RestIssue>(`${repo}/issues/${parent}/sub_issues?per_page=100`);
+        const pulls = issues.some(i => i.pull_request)
+          ? yield* all<RestPull>(`${repo}/pulls?state=${listState(state)}&per_page=100`)
+          : [];
+        const byNumber = new Map(pulls.map(p => [p.number, p]));
+        const self = yield* me;
+        return (yield* Effect.forEach(
+          issues,
+          i =>
+            Effect.flatMap(may(i.user, i.author_association), trusted =>
+              addBlockedBy(i, toIssue(i, self, trusted, byNumber.get(i.number), parent))
+            ),
+          { concurrency: 'unbounded' }
+        )).filter(makeIssueFilter(filter));
+      });
+
+    const searchIssues: Tracker['Service']['searchIssues'] = (query, options) =>
+      Effect.gen(function* () {
+        const { terms, state, limit } = yield* parseIssueSearch(query, options);
+        const params = new URLSearchParams({
+          q: [`repo:${app.repo}`, 'is:issue', ...terms, ...(state === 'all' ? [] : [`state:${state}`])].join(' '),
+          per_page: String(limit),
+        });
+        const found = yield* gh<{ items: RestIssue[] }>('GET', `/search/issues?${params}`);
+        const self = yield* me;
+        const kept = found.items
+          .filter(
+            issue =>
+              !issue.pull_request &&
+              issue.repository_url?.toLowerCase() === `${api}${repo}`.toLowerCase() &&
+              (state === 'all' || issue.state === state)
+          )
+          .slice(0, limit);
+        return yield* Effect.forEach(kept, issue =>
+          Effect.map(may(issue.user, issue.author_association), trusted => toIssue(issue, self, trusted))
+        );
+      });
+
+    const checked = (issue: number, sha: string) =>
+      Effect.all([
+        gh<{ check_runs: RestCheck[] }>('GET', `${repo}/commits/${sha}/check-runs?per_page=100`, undefined, 'checks'),
+        gh<{ statuses: RestStatus[] }>('GET', `${repo}/commits/${sha}/status`, undefined, 'checks'),
+      ]).pipe(
+        Effect.map(([runs, status]): Event[] => [
+          ...runs.check_runs.map(c => ({
+            id: `check-run-${c.id}`,
+            issue,
+            kind: 'check' as const,
+            actor: c.app?.slug ?? 'checks',
+            bot: true,
+            trusted: false,
+            at: c.completed_at ?? c.started_at ?? '',
+            check: { name: visible(c.name), conclusion: c.conclusion ?? c.status },
+          })),
+          ...status.statuses.map(s => ({
+            id: `status-${s.id}`,
+            issue,
+            kind: 'check' as const,
+            actor: login(s.creator),
+            bot: isBot(s.creator),
+            trusted: false,
+            at: s.updated_at,
+            check: { name: visible(s.context), conclusion: s.state },
+          })),
+        ]),
+        Effect.catchIf(
+          e => e.status === 403 || e.status === 404 || e.status === 422,
+          () => Effect.succeed([])
+        )
+      );
+
+    const issue: Tracker['Service']['issue'] = number =>
+      Effect.gen(function* () {
+        const self = yield* me;
+        const issue = yield* gh<RestIssue>('GET', `${repo}/issues/${number}`);
+        const isPull = !!issue.pull_request;
+        const none = Effect.succeed([]);
+        const [comments, parent, pull, lined, reviews, commits, events] = yield* Effect.all(
+          [
+            all<RestComment>(`${repo}/issues/${number}/comments?per_page=100`),
+            authed(token, 'read', t => missing(request<RestIssue>('GET', `${repo}/issues/${number}/parent`, t))).pipe(
+              Effect.map(r => r?.data)
+            ),
+            isPull ? gh<RestPull>('GET', `${repo}/pulls/${number}`) : Effect.succeed(undefined),
+            isPull ? all<RestLineComment>(`${repo}/pulls/${number}/comments?per_page=100`) : none,
+            isPull ? all<RestReview>(`${repo}/pulls/${number}/reviews?per_page=100`) : none,
+            isPull ? all<RestCommit>(`${repo}/pulls/${number}/commits?per_page=100`) : none,
+            all<RestEvent>(`${repo}/issues/${number}/events?per_page=100`),
+          ],
+          { concurrency: 'unbounded' }
+        );
+        const merged = events.some(e => e.event === 'merged');
+        // UNEXPECTED: a fork's commits name their author by email alone, which anyone can claim.
+        const own = pull?.head.repo?.full_name === app.repo;
+        const timeline: Event[] = [
+          ...(yield* Effect.forEach([...comments, ...lined.map(submitted(reviews))], c =>
+            makeCommentEvent(number, c, self)
+          )),
+          ...(yield* Effect.forEach(reviews, r => reviewed(number, r, self))).flat(),
+          ...(yield* Effect.forEach(commits, c =>
+            Effect.map(
+              !own ? Effect.succeed(false) : login(c.author) === `${self}[bot]` ? Effect.succeed(true) : may(c.author),
+              shown =>
+                toCommitEvent(number, c, c.commit.author?.date ?? '', shown, false, own ? undefined : 'from a fork')
+            )
+          )),
+          ...(yield* Effect.forEach(events, e => evented(number, e, merged))).flatMap(m => m ?? []),
+          ...(pull ? yield* checked(number, pull.head.sha) : []),
+        ];
+        const trusted = yield* may(issue.user, issue.author_association);
+        return {
+          ...(yield* addBlockedBy(issue, toIssue(issue, self, trusted, pull, parent?.number))),
+          events: timeline.sort((a, b) => a.at.localeCompare(b.at)),
+        };
+      });
+
+    const columns = Effect.runSync(
+      Effect.cached(
+        Effect.gen(function* () {
+          const auth = yield* projectToken;
+          const found: Event[] = [];
+          let after: string | null = null;
+          do {
+            const page: ProjectColumnPage = (yield* request<ProjectColumnPage>('POST', '/graphql', auth, {
+              query: columnQuery,
+              variables: { owner, name, after },
+            })).data;
+            if (!page.data || page.errors?.some(e => e.type === 'INSUFFICIENT_SCOPES'))
+              return yield* new TrackerError({ message: page.errors?.map(e => e.message).join('; ') ?? 'no data' });
+            const { issues } = page.data.repository;
+            for (const t of issues.nodes)
+              for (const item of t?.projectItems.nodes ?? []) {
+                const v = item?.fieldValueByName;
+                if (!t || !item || !v?.name) continue;
+                const by = item.project.owner.login ?? 'ghost';
+                found.push({
+                  id: `column-${by}/${item.project.number}-${t.number}-${v.updatedAt}`,
+                  issue: t.number,
+                  kind: 'column',
+                  actor: by,
+                  bot: isBotLogin(by),
+                  trusted: by === owner,
+                  at: v.updatedAt,
+                  column: { project: `${by}/${item.project.number}`, name: v.name },
+                });
+              }
+            after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : null;
+          } while (after);
+          return found;
+        }).pipe(
+          Effect.catch(e =>
+            Effect.as(
+              Effect.logError(
+                `Reading project columns needs a GitHub token with the read:project scope: run \`gh auth refresh -s read:project\`, or set AGENTGRAPH_PROJECT_TOKEN. (${e.message})`
+              ),
+              []
+            )
+          )
+        )
+      )
+    );
+
+    const readEvents: Tracker['Service']['readEvents'] = (cursor, projects) =>
+      Stream.fromIterableEffect(
+        Effect.gen(function* () {
+          const self = yield* me;
+          const after = (at?: string | null): at is string => !!at && at > cursor;
+          const from = cursor ? `since=${encodeURIComponent(cursor)}&` : '';
+          const window = `${from}sort=updated&direction=asc&per_page=100`;
+          const [comments, lined, events, open, board] = yield* Effect.all(
+            [
+              all<RestComment>(`${repo}/issues/comments?${window}`),
+              all<RestLineComment>(`${repo}/pulls/comments?${window}`),
+              all<RestEvent>(`${repo}/issues/events?per_page=100`, page => after(page.at(-1)?.created_at)),
+              all<RestPull>(`${repo}/pulls?state=open&per_page=100`),
+              projects ? columns : Effect.succeed([]),
+            ],
+            { concurrency: 'unbounded' }
+          );
+          const reviews = yield* Effect.forEach(
+            open,
+            p =>
+              Effect.map(all<RestReview>(`${repo}/pulls/${p.number}/reviews?per_page=100`), rs =>
+                rs.map(r => ({ ...r, issue: p.number }))
+              ),
+            { concurrency: 4 }
+          );
+
+          const ours = open.filter(p => p.head.repo?.full_name === app.repo && isAgentBranch(p.head.ref));
+          const commits = yield* Effect.forEach(
+            ours,
+            p =>
+              Effect.map(all<RestCommit>(`${repo}/pulls/${p.number}/commits?per_page=100`), cs =>
+                cs.map(c => ({ ...c, issue: p.number }))
+              ),
+            { concurrency: 4 }
+          );
+
+          const found: Event[] = [];
+          for (const c of commits.flat()) {
+            const at = c.commit.committer?.date ?? c.commit.author?.date;
+            if (after(at) && c.author && login(c.author) !== `${self}[bot]`)
+              found.push(toCommitEvent(c.issue, c, at, yield* may(c.author)));
+          }
+          for (const c of comments)
+            if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.issue_url), c, self));
+          for (const c of lined.map(submitted(reviews.flat())))
+            if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.pull_request_url), c, self));
+          for (const r of reviews.flat()) if (after(r.submitted_at)) found.push(...(yield* reviewed(r.issue, r, self)));
+          const merged = new Set(events.filter(e => e.event === 'merged').map(e => e.issue?.number));
+          for (const e of events) {
+            const m =
+              after(e.created_at) && e.issue
+                ? yield* evented(e.issue.number, e, merged.has(e.issue.number))
+                : undefined;
+            if (m) found.push(m);
+          }
+          found.push(
+            ...board
+              .filter(m => after(m.at))
+              .map(m => ({ ...m, trusted: m.trusted || projects!.includes(m.column!.project) }))
+          );
+          return found.sort((a, b) => a.at.localeCompare(b.at));
+        })
+      );
+
+    const pushed = new Map<string, { sha: string; tree: string }>();
+    const held = new Map<string, Set<string>>();
+    const refuse = (message: string, moved?: true) =>
+      new TrackerError({ status: 422, message, ...(moved && { moved }) });
+    let repositoryId: string | undefined;
+    const rewrite = (branch: string, before: string, after: string) =>
+      Effect.gen(function* () {
+        repositoryId ??= (yield* gh<{ node_id: string }>('GET', repo)).node_id;
+        const result = yield* gh<{ data?: { updateRefs: unknown }; errors?: { message: string }[] }>(
+          'POST',
+          '/graphql',
+          {
+            query: 'mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }',
+            variables: {
+              input: {
+                repositoryId,
+                refUpdates: [{ name: `refs/heads/${branch}`, beforeOid: before, afterOid: after, force: true }],
+              },
+            },
+          },
+          'push'
+        );
+        if (result.errors?.length || !result.data?.updateRefs) {
+          const ref = yield* refPath(branch);
+          const tip = yield* readTip(ref);
+          if (tip !== before) return yield* refuse(`${branch} moved while its ref was updated`, true);
+          return yield* new TrackerError({
+            message: `GitHub updateRefs ${branch}: ${result.errors?.map(e => e.message).join('; ') ?? 'no update returned'}`,
+          });
+        }
+      });
+
+    const push = (work: Checkout, branch: string, message: string, onto?: string, merge?: true) =>
+      Effect.gen(function* () {
+        if (!isAgentBranch(branch)) return yield* refuse(`a push goes to a ${branchPrefix} branch`);
+        const ref = yield* refPath(branch);
+        const reported = held.get(branch) ?? new Set<string>();
+        held.set(branch, reported);
+        const last = pushed.get(work.dir);
+        const parent = last?.sha ?? work.head ?? work.base;
+        const tip = yield* readTip(ref);
+        if (tip && tip !== parent)
+          return yield* refuse(`${branch} is at ${tip}, the checkout builds on ${parent}`, true);
+        const follow = last ? undefined : onto;
+        const parents = follow ? (merge ? [parent, follow] : [follow]) : [parent];
+        const from = last?.tree ?? (yield* gitText(work, ['rev-parse', `${parents[0]}^{tree}`]));
+        const { tree, held: left } = yield* writePushTree(work, from).pipe(Effect.mapError(toTrackerError));
+        if (left.length && tree === from) return makePushResult(undefined, left, reported);
+        let head = parent;
+        if (tree !== from || follow) {
+          if (tree !== from) yield* upload(work, from, tree);
+          const commit = { message, tree, parents };
+          head = (yield* gh<{ sha: string }>('POST', `${repo}/git/commits`, commit, 'push')).sha;
+        }
+        if (head === tip) return makePushResult(commitUrl(head), left, reported);
+        const force = !!follow && !merge;
+        if (force && (yield* readTip(ref)) !== tip)
+          return yield* refuse(`${branch} moved while the commit was built`, true);
+        if (tip) {
+          if (force) yield* rewrite(branch, tip, head);
+          else yield* gh('PATCH', `${repo}/git/refs/${ref}`, { sha: head, force }, 'push');
+        } else yield* gh('POST', `${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: head }, 'push');
+        yield* commitPublishedTree(work, tree).pipe(Effect.mapError(toTrackerError));
+        pushed.set(work.dir, { sha: head, tree });
+        return makePushResult(commitUrl(head), left, reported);
+      });
+
+    const upload = (work: Checkout, from: string, to: string) =>
+      Effect.gen(function* () {
+        const tree = yield* entries(work, from, to);
+        const made = (yield* gh<{ sha: string }>('POST', `${repo}/git/trees`, { base_tree: from, tree }, 'push')).sha;
+        if (made !== to) return yield* new TrackerError({ message: `GitHub built tree ${made}, expected ${to}` });
+      });
+
+    const rebase = (work: Checkout, branch: string, from: string, onto: string, local?: string) =>
+      Effect.gen(function* () {
+        if (!isAgentBranch(branch)) return yield* refuse(`a rebase goes to a ${branchPrefix} branch`);
+        const ref = yield* refPath(branch);
+        const tip = yield* readTip(ref);
+        if (!tip) return yield* refuse(`${branch} does not exist`);
+        if (local && tip !== onto) return yield* refuse(`${branch} moved to ${tip}`, true);
+        if (local) {
+          pushed.delete(work.dir);
+          work.head = onto;
+        }
+        if (yield* gitText(work, ['rev-list', '--merges', `${from}..${local ?? tip}`]))
+          return yield* refuse(`${branch} contains merge commits; rebase it by hand`);
+        const commits = (yield* gitText(work, ['rev-list', '--reverse', '--no-merges', `${from}..${local ?? tip}`]))
+          .split('\n')
+          .filter(Boolean);
+        let head = onto;
+        let tree = yield* gitText(work, ['rev-parse', `${onto}^{tree}`]);
+        for (const commit of commits) {
+          const { tree: next, files } = yield* mergeTreeOnto(work, tree, `${commit}^{tree}`, `${commit}~1^{tree}`).pipe(
+            Effect.mapError(e => refuse(e.detail ?? e.reason))
+          );
+          if (files.length > 0) {
+            if (local) yield* git(work, ['read-tree', '-u', '--reset', next]);
+            return yield* refuse(`${commit.slice(0, 7)} on ${branch} conflicts with ${onto.slice(0, 7)}`);
+          }
+          if (next === tree) continue;
+          if (local) {
+            tree = next;
+            continue;
+          }
+          yield* upload(work, tree, next);
+          const message = yield* gitText(work, ['log', '-1', '--format=%B', commit]);
+          head = (yield* gh<{ sha: string }>(
+            'POST',
+            `${repo}/git/commits`,
+            { message, tree: next, parents: [head] },
+            'push'
+          )).sha;
+          tree = next;
+        }
+        if (local) {
+          yield* git(work, ['read-tree', '-u', '--reset', tree]);
+          return onto;
+        }
+        if ((yield* readTip(ref)) !== tip) return yield* refuse(`${branch} moved while it was rebased`, true);
+        yield* rewrite(branch, tip, head);
+        yield* git(work, ['read-tree', '-u', '--reset', tree]);
+        yield* commitPublishedTree(work, tree).pipe(Effect.mapError(toTrackerError));
+        pushed.set(work.dir, { sha: head, tree });
+        return head;
+      });
+
+    const entries = (work: Checkout, from: string, to: string) =>
+      Effect.gen(function* () {
+        const fields = (yield* git(work, ['diff-tree', '-r', '-z', '--no-renames', '--no-abbrev', from, to]))
+          .toString('utf8')
+          .split('\0');
+        const changes: { path: string; mode: string; sha: string | null; upload?: true }[] = [];
+        const problems: string[] = [];
+        for (let i = 0; i + 1 < fields.length; i += 2) {
+          const [oldMode, newMode, oldSha, newSha] = fields[i]!.slice(1).split(' ') as [string, string, string, string];
+          const path = fields[i + 1]!;
+          const problem = whyUnpushable(path, [oldMode, newMode]);
+          if (problem) problems.push(problem);
+          else if (newMode === '000000') changes.push({ path, mode: oldMode, sha: null });
+          else if (oldSha === newSha) changes.push({ path, mode: newMode, sha: newSha });
+          else changes.push({ path, mode: newMode, sha: newSha, upload: true });
+        }
+        if (problems.length) return yield* refuse(`refused to push: ${problems.join('; ')}`);
+        for (const { path, sha, upload } of changes) {
+          if (!upload) continue;
+          const content = yield* git(work, ['cat-file', 'blob', sha!]);
+          const stored = yield* gh<{ sha: string }>(
+            'POST',
+            `${repo}/git/blobs`,
+            { content: content.toString('base64'), encoding: 'base64' },
+            'push'
+          ).pipe(
+            Effect.mapError(
+              e => new TrackerError({ ...(e.status && { status: e.status }), message: `${path}: ${e.message}` })
+            )
+          );
+          if (stored.sha !== sha)
+            return yield* new TrackerError({ message: `GitHub stored ${path} as ${stored.sha}, expected ${sha}` });
+        }
+        return changes.map(({ path, mode, sha }) => ({ path, mode, type: 'blob' as const, sha }));
+      });
+
+    const stack = (number: number, base: string) =>
+      Effect.gen(function* () {
+        const open = (yield* all<RestPull>(`${repo}/pulls?state=open&per_page=100`)).filter(
+          o => o.head.repo?.full_name === app.repo
+        );
+        const chain = [number];
+        for (let below = open.find(o => o.head.ref === base); below && !chain.includes(below.number);) {
+          chain.unshift(below.number);
+          const on = below.base.ref;
+          below = open.find(o => o.head.ref === on);
+        }
+        if (chain.length < 2) return;
+        const stacks = <T>(method: string, path: string, body?: unknown) =>
+          gh<T>(method, `${repo}/stacks${path}`, body, method === 'GET' ? 'read' : 'pull_request', '2026-03-10');
+        yield* stacks('POST', '', { pull_requests: chain }).pipe(
+          Effect.catchIf(
+            e => e.status === 422,
+            () =>
+              Effect.gen(function* () {
+                const found = yield* stacks<{ number: number }[]>('GET', `?pull_request=${chain.at(-2)}`);
+                const parent = Array.isArray(found) ? found[0] : undefined;
+                if (parent) yield* stacks('POST', `/${parent.number}/add`, { pull_requests: [number] });
+              })
+          ),
+          Effect.catchIf(
+            e => e.status === 404 || e.status === 422,
+            () => Effect.void
+          )
+        );
+      });
+
+    const post = (path: string, body: string) =>
+      Effect.map(gh<{ id: number; html_url: string }>('POST', `${repo}/${path}`, { body }, 'comment'), c => ({
+        url: c.html_url,
+        id: String(c.id),
+      }));
+
+    const writeField = (number: number, { project: where, field, value }: Extract<Proposal, { kind: 'field' }>) =>
+      Effect.gen(function* () {
+        const auth = yield* projectToken;
+        const [login, board] = where.split('/');
+        const found = yield* graphql<Board>(auth, boardQuery, {
+          owner,
+          name,
+          issue: number,
+          login,
+          number: Number(board),
+          field,
+        });
+        const project = found.repositoryOwner?.projectV2;
+        if (!project) return yield* new TrackerError({ message: `no project ${where}` });
+        const select = project.field;
+        if (!select || !('options' in select))
+          return yield* new TrackerError({ message: `project ${where} has no single-select ${field} field` });
+        const option = select.options.find(o => o.name === value);
+        if (value !== null && !option)
+          return yield* new TrackerError({
+            message: `project ${where} has no ${field} option ${value}; it has ${select.options.map(o => o.name).join(', ')}`,
+          });
+        const added = yield* graphql<{ addProjectV2ItemById: { item: { id: string } } }>(auth, addItemMutation, {
+          project: project.id,
+          content: found.repository.issue.id,
+        });
+        const item = { project: project.id, item: added.addProjectV2ItemById.item.id, field: select.id };
+        yield* option
+          ? graphql(auth, setFieldMutation, { ...item, option: option.id })
+          : graphql(auth, clearFieldMutation, item);
+      }).pipe(
+        Effect.mapError(e =>
+          /INSUFFICIENT_SCOPES|^no token$/.test(e.message)
+            ? new TrackerError({
+                message: `Writing project fields needs a GitHub token with the project scope: run \`gh auth refresh -s project\`, or set AGENTGRAPH_PROJECT_TOKEN. (${e.message})`,
+              })
+            : e
+        )
+      );
+
+    const act = (
+      number: number,
+      p: Proposal,
+      work?: Checkout
+    ): Effect.Effect<Partial<Omit<Applied, 'proposal'>>, TrackerError> => {
+      switch (p.kind) {
+        case 'comment':
+          return post(
+            p.under === undefined ? `issues/${number}/comments` : `pulls/${number}/comments/${p.under}/replies`,
+            p.body
+          );
+        case 'ask':
+          return post(`issues/${number}/comments`, p.question);
+        case 'react': {
+          const on =
+            p.comment === undefined ? `issues/${number}` : `${p.review ? 'pulls' : 'issues'}/comments/${p.comment}`;
+          return Effect.map(
+            gh<{ id: number }>('POST', `${repo}/${on}/reactions`, { content: 'eyes' }, 'comment'),
+            r => ({ id: String(r.id) })
+          );
+        }
+        case 'field':
+          return Effect.as(writeField(number, p), {});
+        case 'back':
+        case 'run':
+        case 'tell':
+          return Effect.succeed({});
+        case 'label':
+          return Effect.gen(function* () {
+            if (p.add?.length) yield* gh('POST', `${repo}/issues/${number}/labels`, { labels: p.add }, 'comment');
+            for (const name of p.remove ?? [])
+              yield* missing(
+                gh('DELETE', `${repo}/issues/${number}/labels/${encodeURIComponent(name)}`, undefined, 'comment')
+              );
+            return {};
+          });
+        case 'push':
+          if (work === undefined) return Effect.fail(refuse('push needs a checkout'));
+          return push(work, p.branch, p.message, p.onto, p.merge);
+        case 'rebase':
+          if (work === undefined) return Effect.fail(refuse('rebase needs a checkout'));
+          return Effect.map(rebase(work, p.branch, p.from, p.onto, p.head), head => ({
+            url: commitUrl(head),
+          }));
+        case 'pull_request':
+          return Effect.gen(function* () {
+            if (!isAgentBranch(p.branch)) return yield* refuse(`a pull request goes from a ${branchPrefix} branch`);
+            type Made = { number: number; html_url: string };
+            const left = [...(held.get(p.branch) ?? [])];
+            const note = left.length
+              ? `\n\nNot pushed: ${left.map(f => `\`${f}\``).join(', ')}. agentgraph does not push files under \`.github/\` (GitHub needs the app's Workflows permission for workflow files, and they run with the repo's secrets), so a maintainer pushes them to \`${p.branch}\`.`
+              : '';
+            const body = { title: p.title, head: p.branch, base: p.base, body: p.body + note };
+            const made = yield* gh<Made>('POST', `${repo}/pulls`, body, 'pull_request').pipe(
+              Effect.catchIf(
+                e => e.status === 422,
+                e =>
+                  Effect.flatMap(
+                    gh<(Made & { body?: string | null })[]>(
+                      'GET',
+                      `${repo}/pulls?${new URLSearchParams({ state: 'open', head: `${owner}:${p.branch}` })}`
+                    ),
+                    ([open]) =>
+                      open
+                        ? gh<Made>(
+                            'PATCH',
+                            `${repo}/pulls/${open.number}`,
+                            {
+                              title: p.title,
+                              base: p.base,
+                              body: makeBodyWithStatus(body.body, getStatusHeader(open.body ?? '')),
+                            },
+                            'pull_request'
+                          )
+                        : Effect.fail(e)
+                  )
+              )
+            );
+            yield* stack(made.number, p.base).pipe(
+              Effect.catch(e => Effect.logWarning(`stack for #${made.number}`, e))
+            );
+            return { url: made.html_url };
+          });
+        case 'merge':
+          return Effect.as(gh('PUT', `${repo}/pulls/${p.number}/merge`, { sha: p.head }, 'merge'), {});
+        case 'issue':
+          return Effect.gen(function* () {
+            const milestone =
+              p.milestone === undefined
+                ? undefined
+                : (yield* all<{ number: number; title: string }>(`${repo}/milestones?state=all&per_page=100`)).find(
+                    m => m.title === p.milestone
+                  )?.number;
+            if (p.milestone !== undefined && milestone === undefined)
+              return yield* Effect.fail(new TrackerError({ message: `no milestone ${p.milestone}` }));
+            const fields = {
+              title: p.title,
+              body: p.body,
+              ...(p.labels?.length && { labels: p.labels }),
+              ...(milestone !== undefined && { milestone }),
+            };
+            const made = yield* gh<{ id: number; number: number; html_url: string }>(
+              'POST',
+              `${repo}/issues`,
+              fields,
+              'issue'
+            );
+            const reason =
+              p.parent === undefined
+                ? undefined
+                : yield* gh('POST', `${repo}/issues/${p.parent}/sub_issues`, { sub_issue_id: made.id }, 'issue').pipe(
+                    Effect.as(undefined),
+                    Effect.catch(e => Effect.succeed(`could not link #${made.number} to #${p.parent}: ${e.message}`))
+                  );
+            return { url: made.html_url, id: String(made.number), ...(reason && { reason }) };
+          });
+      }
+    };
+
+    const apply: Tracker['Service']['apply'] = (number, proposal, work) =>
+      Effect.flatMap(makePostableProposal(proposal, studio), ({ posted, at }) =>
+        Effect.map(act(number, posted, work), (done): Applied => ({ proposal, ok: true, ...done, ...(at && { at }) }))
+      ).pipe(
+        Effect.catchIf(
+          e => e.status !== undefined && refusals.has(e.status),
+          e => Effect.succeed<Applied>({ proposal, ok: false, reason: e.message, ...(e.moved && { moved: e.moved }) })
+        )
+      );
+
+    const refused = new Set<number>();
+
+    const findPost: Tracker['Service']['findPost'] = (number, p, operation) => {
+      type Posted = { id: number; number: number; html_url: string; body?: string | null };
+      const find = (posts: Posted[], id: (post: Posted) => number) => {
+        const post = posts.find(c => isPostedBy(c.body ?? '', operation));
+        return post && { proposal: p, ok: true, url: post.html_url, id: String(id(post)) };
+      };
+      if (p.kind === 'issue')
+        return Effect.map(gh<Posted[]>('GET', `${repo}/issues?state=all&sort=created&direction=desc&per_page=100`), i =>
+          find(i, post => post.number)
+        );
+      if (p.kind !== 'comment') return Effect.succeed(undefined);
+      const thread = p.under === undefined ? `issues/${number}` : `pulls/${number}`;
+      return Effect.map(all<Posted>(`${repo}/${thread}/comments?per_page=100`), c => find(c, post => post.id));
+    };
+
+    return {
+      base: Effect.map(gh<{ default_branch: string }>('GET', repo), r => r.default_branch),
+      issues,
+      searchIssues,
+      issue,
+      readEvents,
+      apply,
+      status: (number, to, names) => Effect.asVoid(act(number, makeStatusLabel(to, names))),
+      writeStatusHeader: (number, header) =>
+        Effect.gen(function* () {
+          if (refused.has(number)) return;
+          const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
+          const next = makeBodyWithStatus(body ?? '', header);
+          if (next !== (body ?? '')) yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
+        }).pipe(
+          Effect.catchIf(
+            e => e.status === 403 || (e.status !== undefined && refusals.has(e.status)),
+            e => {
+              refused.add(number);
+              return Effect.logWarning(`cannot edit the body of #${number}; its status header stays as it is`, e);
+            }
+          )
+        ),
+      findPost,
+      slug: me,
+      ...(studio && { studio }),
+    };
+  });
+};
+
+export const readInstallationReach = (app: { repo: string; id: string; key: Redacted.Redacted }, fetch?: Fetch) =>
+  Effect.gen(function* () {
+    const request = requester(fetch);
+    const token = yield* appToken(app, request)('repos');
+    const { data } = yield* request<{ repositories: { full_name: string }[] }>(
+      'GET',
+      '/installation/repositories?per_page=100',
+      token
+    );
+    const repos = data.repositories.map(r => r.full_name);
+    const lines: string[] = [];
+    const extra = repos.filter(r => r !== app.repo);
+    if (extra.length > 0) {
+      lines.push(`The installation reaches ${extra.length} repo(s) besides ${app.repo}: ${extra.join(', ')}`);
+      lines.push('  Narrow it at https://github.com/settings/installations');
+    }
+    return lines;
+  });
+
+const setups = new Map<string, TrackerSetup>();
+
+export const github = makePlugin({
+  name: 'github',
+  settingsSchema: Schema.Struct({
+    listen: Schema.optional(
+      Schema.Struct({
+        port: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })),
+        host: Schema.optional(Schema.String),
+      })
+    ),
+  }),
+  watch: async context => {
+    const { listen } = context.settings;
+    const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
+    const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
+    if (listen && !listening)
+      throw new Error(
+        'plugins.github.listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET'
+      );
+    const poll = pollEvery(context, (i, since) => i.readEvents(since));
+    if (!listening) return poll.stop;
+    const request = requester();
+    let slug: string | undefined;
+    const readAppLogin = async () => (slug ??= await Effect.runPromise(readAppSlug(listening.app, request)));
+    const webhook = await startGithubWebhook(listening, context, { poke: poll.poke, readAppLogin }).catch(
+      async (e: unknown) => {
+        await poll.stop();
+        throw e;
+      }
+    );
+    return async () => {
+      await webhook.stop();
+      await poll.stop();
+    };
+  },
+  env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_WEBHOOK_SECRET'],
+  tracker: (host): TrackerSetup => {
+    const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = host.env;
+    if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
+    const app = { repo: host.repo, id: Redacted.value(id), key };
+    const hash = createHash('sha256').update(Redacted.value(key)).digest('hex');
+    const cached = JSON.stringify([app.repo, app.id, hash, host.studio]);
+    const known = setups.get(cached);
+    if (known) return known;
+    const token = appToken(app, requester());
+    const layers = new Map<string, Layer.Layer<Tracker>>();
+    const setup: TrackerSetup = {
+      layer: trust => {
+        const key = JSON.stringify(trust) ?? '';
+        const layer = layers.get(key) ?? githubTracker(app, { token, trust, studio: host.studio });
+        layers.set(key, layer);
+        return layer;
+      },
+      origin: { origin: `https://github.com/${app.repo}.git`, token: token('read') },
+    };
+    setups.set(cached, setup);
+    return setup;
+  },
+});

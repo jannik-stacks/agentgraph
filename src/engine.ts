@@ -1,69 +1,30 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { Effect, Layer, Schedule, Schema, Stream } from 'effect';
+import type { Instance } from './settings.ts';
+import { readDirOrEmpty } from './read.ts';
+import { Effect, Layer, Schedule, Stream } from 'effect';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
-import { parseLabels, readRunLabels, writeRunLabels, writeStoredRunLabels } from './labels.ts';
-import { PluginMetadata } from './meta.ts';
-import {
-  findPull,
-  findPullIssue,
-  type Instance,
-  mergePull,
-  readRealPath,
-  writeClosed,
-  writeImportedRun,
-  writePullToRepo,
-  writeReview,
-} from './instance.ts';
-import type * as MainModule from './main.ts';
-import type { JsonValue } from './meta.ts';
-import type { Instruction } from './run/trigger.ts';
-import { formatEngineError } from './status.ts';
-import { fileStore, getRecordPath, pruneLogs, readChecksSync, readRecordSync, readRunSync, Store } from './store.ts';
-import { findIssueDir, Tracker, type TrackerSetup, writeAgentComment } from './tracker.ts';
+import { readRunLabels, writeStoredRunLabels } from './labels.ts';
+import type { Instruction } from './run/instruction.ts';
+import { fileStore, getRecordPath, pruneLogs, readChecksSync, readRunSync, Store } from './store.ts';
+import { Tracker, type TrackerSetup, writeProposal } from './tracker.ts';
+import { formatComment } from './services.ts';
 import { findCheckVerdicts, findLatestChecks } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
-type EngineSettings = {
-  readonly name: string;
-  readonly data: string;
-  readonly instance?: string;
-  readonly checks?: InstanceHost['checks'];
-};
-
-type StoredRun = ReturnType<InstanceHost['readRuns']>[number];
-
-export type Submission =
-  | (Required<Pick<Parameters<typeof MainModule.start>[0], 'graph' | 'setup'>> & { issue: number })
-  | { import: { checkout: string; tracker: string; change: string; from?: string; issue?: string } };
-
-export type EngineHost = {
-  readonly configs: readonly EngineSettings[];
-  readonly readRuns: (config: string) => StoredRun[];
-  readonly submit: (
-    config: string,
-    origin: { job: string; version: string; input: JsonValue; labels?: Record<string, string> },
-    submission: Submission
-  ) => Promise<RunRecord[]>;
-};
-
-const readStoredRun = (data: string, id: string, versions: Record<string, string> = {}): StoredRun | undefined => {
-  const run = readRunSync(data, id);
-  if (!run) return undefined;
-  return {
-    data,
-    run,
-    labels: readRunLabels(data, id),
-    latest: findLatestChecks(readChecksSync(data, id), versions),
-  };
-};
-
-export const readStoredRuns = ({ data, checks = {} }: Pick<EngineSettings, 'data' | 'checks'>) => {
+export const readStoredRuns = ({
+  data,
+  checks = {},
+}: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] }): ReturnType<InstanceHost['readRuns']> => {
   const versions = Object.fromEntries(Object.entries(checks).map(([check, c]) => [check, c.version]));
-  return (existsSync(data) ? readdirSync(data) : []).flatMap(id => readStoredRun(data, id, versions) ?? []);
+  return readDirOrEmpty(data).flatMap(id => {
+    const run = readRunSync(data, id);
+    if (!run) return [];
+    return [
+      { data, run, labels: readRunLabels(data, id), latest: findLatestChecks(readChecksSync(data, id), versions) },
+    ];
+  });
 };
 
 export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, data: string, runs: readonly Run[]) =>
@@ -71,16 +32,17 @@ export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, dat
     Effect.forEach(
       runs.filter(run => run.status === 'waiting' && run.retried),
       run =>
-        Effect.map(Stream.runCollect(store.read(run.id)), trace =>
-          formatEngineError([...trace], getRecordPath(data, run.id, 'trace'))
-        )
+        Effect.map(Stream.runCollect(store.read(run.id)), trace => [
+          `cause    ${trace.flatMap(t => ('outcome' in t && t.outcome.kind === 'ask' ? [t.outcome.question] : [])).at(-1) ?? 'not traced'}`,
+          `trace    ${getRecordPath(data, run.id, 'trace')}`,
+        ])
     ),
     lines => lines.flat()
   );
 
 export const makeInstanceHost = (
-  config: Pick<EngineSettings, 'data' | 'checks'>,
-  tracker?: { layer: Layer.Layer<Tracker>; origin: TrackerSetup['origin'] },
+  config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] },
+  tracker?: Omit<TrackerSetup, 'layer'> & { layer: Layer.Layer<Tracker> },
   local?: { instance: Instance; drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
   const { data } = config;
@@ -92,8 +54,8 @@ export const makeInstanceHost = (
   const reads: InstanceHost['tracker'] = {
     issues: filter => provided(Effect.flatMap(Tracker, t => t.issues(filter))),
     issue: n => provided(Effect.flatMap(Tracker, t => t.issue(n))),
-    since: (cursor, columns) =>
-      service ? Stream.unwrap(Effect.map(service, t => t.since(cursor, columns))) : Stream.fail(missing),
+    readEvents: (cursor, columns) =>
+      service ? Stream.unwrap(Effect.map(service, t => t.readEvents(cursor, columns))) : Stream.fail(missing),
   };
   const host: InstanceHost = {
     data,
@@ -102,15 +64,11 @@ export const makeInstanceHost = (
     tracker: reads,
     readRuns: () => readStoredRuns(config),
   };
-  const folder = tracker?.origin.local ? dirname(tracker.origin.origin) : undefined;
   const fail = (e: unknown) => ActionError.make({ message: e instanceof Error ? e.message : String(e) });
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });
   const refuse = Effect.fail(ActionError.make({ message: 'this host serves no instance' }));
-  const owned = local && folder ? Effect.succeed(local.instance) : refuse;
-  const readIssue = (n: number) =>
-    Effect.map(reads.issue(n), issue => {
-      return { ...issue, diff: folder ? readRecordSync(join(findIssueDir(folder, n), 'diff.patch')) : '' };
-    });
+  const own = <A>(act: ((i: Instance) => Promise<A>) | false | undefined) =>
+    local && act ? attempt(() => act(local.instance)) : refuse;
   const actions = Actions.of({
     runs: () => refuse,
     run: () => refuse,
@@ -124,16 +82,18 @@ export const makeInstanceHost = (
     show: ({ issue }) =>
       Effect.gen(function* () {
         const runs = yield* store.list(issue === undefined ? {} : { issue });
-        const pull = issue && folder ? yield* attempt(() => findPull({ tracker: folder, data }, issue)) : undefined;
+        const pull = issue && tracker?.readPull ? yield* attempt(() => tracker.readPull!(data, issue)) : undefined;
         const issues =
           issue === undefined
             ? yield* reads.issues()
-            : yield* Effect.forEach([...new Set([issue, pull?.number ?? issue])], readIssue);
+            : yield* Effect.forEach([...new Set([issue, pull?.number ?? issue])], n =>
+                Effect.map(reads.issue(n), t => ({ ...t, diff: n === pull?.number ? pull.diff : '' }))
+              );
         return { issues, runs, notes: yield* readEngineErrors(store, data, runs) };
       }).pipe(Effect.mapError(fail)),
     say: ({ issue, text }) =>
-      (!tracker || tracker.origin.local
-        ? provided(writeAgentComment(issue, text))
+      (!tracker || tracker.writeAs
+        ? provided(writeProposal(issue, { kind: 'comment', body: formatComment(text) }))
         : Effect.fail(new TrackerError({ message: 'comment on the tracker; this host does not post there' }))
       ).pipe(Effect.asVoid, Effect.mapError(fail)),
     log: ({ hash }) =>
@@ -151,20 +111,13 @@ export const makeInstanceHost = (
     label: ({ id, patch }) => writeStoredRunLabels(data, id, patch).pipe(Effect.mapError(fail)),
     instruct: instruction => (local ? attempt(() => local.drive(instruction)) : refuse),
     review: ({ issue, verdict, text }) =>
-      Effect.flatMap(owned, i => attempt(() => writeReview(i, issue, verdict, text))),
-    merge: ({ issue }) => Effect.flatMap(owned, i => attempt(() => mergePull(i, issue))),
-    export: ({ issue, ...to }) =>
-      Effect.flatMap(owned, i => attempt(async () => (await writePullToRepo(i, issue, to)) ?? null)),
+      own(
+        tracker?.writePullEvent && (i => tracker.writePullEvent!(i, issue, { kind: verdict, comment: { body: text } }))
+      ),
+    merge: ({ issue }) => own(tracker?.merge && (i => tracker.merge!(i, issue))),
+    export: ({ issue, ...to }) => own(tracker?.export && (async i => (await tracker.export!(i, issue, to)) ?? null)),
     prune: ({ apply }) => attempt(() => pruneLogs(data, apply)),
-    close: ({ issue }) =>
-      Effect.gen(function* () {
-        const i = yield* owned;
-        const open = new Set((yield* reads.issues({ state: 'open' }).pipe(Effect.mapError(fail))).map(t => t.number));
-        const [moved, pull] = yield* attempt(() => Promise.all([findPullIssue(i, issue), findPull(i, issue)]));
-        const closed = [...new Set([issue, moved, pull?.number ?? issue])].filter(k => open.has(k));
-        yield* Effect.forEach(closed, k => attempt(() => writeClosed(i.tracker, i.owner, k)));
-        return closed;
-      }),
+    close: ({ issue }) => own(tracker?.close && (i => tracker.close!(i, issue))),
   });
   return { ...host, actions };
 };
@@ -217,39 +170,4 @@ export const runLocalActions = <A, E>(
 ) => {
   const handle = makeActionWebHandler(host);
   return runActions('http://local/', (input, init) => handle(new Request(input, init), 'local'), use);
-};
-
-export const makeEngineHost = (plugin: string, configs: readonly EngineSettings[], submitting = false): EngineHost => {
-  const roots = new Map<string, string>();
-  for (const { name, data } of configs) {
-    const real = readRealPath(data);
-    if (configs.filter(c => c.name === name).length > 1) throw new Error(`config ${name} is registered twice`);
-    if (roots.has(real)) throw new Error(`configs ${roots.get(real)} and ${name} share the data dir ${real}`);
-    roots.set(real, name);
-  }
-  const pick = (name: string) => {
-    const config = configs.find(c => c.name === name);
-    if (!config) throw new Error(`no config ${name}; registered: ${configs.map(c => c.name).join(', ') || 'none'}`);
-    return config;
-  };
-  return {
-    configs,
-    readRuns: name => readStoredRuns(pick(name)),
-    submit: async (name, { labels: given = {}, ...from }, submission) => {
-      if (!submitting) throw new Error(`${plugin} cannot submit runs from here`);
-      const { data } = pick(name);
-      const labels = parseLabels(given);
-      const origin = { plugin, ...from };
-      const meta = Schema.decodeUnknownSync(PluginMetadata)({ engine: { origin } });
-      if ('import' in submission) {
-        const { checkout, tracker, change, ...more } = submission.import;
-        const id = await writeImportedRun({ checkout, tracker, data }, change, { ...more, ...origin });
-        await Effect.runPromise(writeRunLabels(data, id, labels));
-        return [readStoredRun(data, id)!.run];
-      }
-      if (!existsSync(submission.graph)) throw new Error(`no graph at ${submission.graph}`);
-      const { start } = await import('./main.ts');
-      return start({ graph: submission.graph, issue: submission.issue, setup: submission.setup, data, meta, labels });
-    },
-  };
 };

@@ -23,11 +23,11 @@ Locally, the engine uses the first graph it finds in this order: <!-- code: src/
 2. Committed `.agentgraph/` at the base. Uncommitted graph edits produce a warning.
 3. Working-tree `.agentgraph/` if the base does not track it. The banner says `graph .agentgraph/ (not in git)`.
 
-The banner identifies the selected graph. <!-- code: src/instance.ts#whyGraphUncommitted src/instance.ts#formatGraphName -->
+The banner identifies the selected graph. <!-- code: bin/instance.ts#whyGraphUncommitted bin/instance.ts#formatGraphName -->
 
 Without a graph, the engine stops with copy instructions; see [First run](local.md#first-run). `agi show graph` prints the selected graph and its files.
 
-Committed graphs containing symlinks or submodules are refused. Each loop pass reloads the graph from the instance base branch. Inside the sandbox, `AGENTGRAPH_DIR` names the read-only graph copy. <!-- code: src/instance.ts#ensureGraph src/instance.ts#formatGraphName bin/run.ts#serve src/sandbox.ts#inside -->
+Committed graphs containing symlinks or submodules are refused. Each sync reloads the graph from the instance base branch. Inside the sandbox, `AGENTGRAPH_DIR` names the read-only graph copy. <!-- code: src/instance.ts#ensureGraph bin/instance.ts#formatGraphName bin/run.ts#serve src/sandbox.ts#sandboxPaths -->
 
 ## settings.yaml
 
@@ -41,35 +41,39 @@ Committed graphs containing symlinks or submodules are refused. Each loop pass r
 | `milestone` | Title; absent | New-run scope; absent includes every open issue |
 | `commands` | Map to `true`, `false` or logins; each `true` | [Command authorization](workflows.md#commands) within `trust` |
 | `status` | Status-to-name map or `false`; `agent:<status>` | [Tracker status](workflows.md#status-on-the-issue) |
-| `auth` | Plugin name; `token` | [Studio auth](plugins.md#auth); host graphs only |
-| `plugins` | Map; absent | Plugin `settingsSchema` input |
+| `plugins` | Map; absent | [Plugin settings](plugins.md#settings); key order is [hook order](plugins.md#run-hooks) |
 | `limits` | Map; below | Resource caps |
 
-<!-- code: src/folder.ts#GraphSettings src/docker.ts#sandboxImage src/workflow.ts#CommandSettings src/workflow.ts#commandVerbs src/event.ts#issueStatuses src/tracker.ts#makeStatusLabel src/services.ts#pickAuth src/plugin.ts#readPlugins --> <!-- code: src/services.ts#pickAuth -->
+<!-- code: src/folder.ts#GraphSettings src/sandbox.ts#sandboxImage src/workflow.ts#CommandSettings src/verbs.ts#verbTable src/event.ts#issueStatuses src/tracker.ts#makeStatusLabel src/services.ts#pickAuth src/plugin.ts#readPlugins --> <!-- code: src/services.ts#pickAuth -->
 
-`limits`: <!-- code: src/folder.ts#Limits src/types.ts#CommandLimits src/docker.ts#limits -->
+`limits`: <!-- code: src/folder.ts#Limits src/types.ts#CommandLimits src/plugins/runners/docker.ts#limits -->
 
 | Field | Type; default | Range or scope |
 | --- | --- | --- |
 | `memory` | Docker size; `4g` | `6m` to `64g`, per command |
 | `cpus` | Number; 1.5 | 0.01 to 64, per command |
 | `minutes` | Number; 30 | Above 0, per session, script or setup |
+| `parallel` | Integer; 2 | At least 1; concurrent scripts, check commands, setups and checkouts per instance |
+| `sessions` | Integer; 2 | At least 1; concurrent sessions and judges per instance |
+
+<!-- code: src/run/execute.ts#slotsRef -->
+
+`plugins.limits`, read by the shipped `limits` plugin. A repo graph may set it; host values win per key. `plugins: { limits: false }` in host settings turns spend caps and limit labels off. <!-- code: src/plugins/limits.ts#settings -->
+
+| Field | Type; default | Range or scope |
+| --- | --- | --- |
 | `usd-per-run` | Number; 10 | Above 0, per run |
-| `max` | Map; absent | Issue-label ceilings for `minutes` and `usd-per-run`; each defaults to its limit above |
-| `parallel` | Integer; 2 | At least 1, concurrent runs; routers exempt |
-| `sessions` | Integer; 4 | At least 1; concurrent sessions, scripts and judges per instance |
+| `max` | Map; absent | Issue-label ceilings for `minutes` and `usd-per-run`; each defaults to its limit |
 
-<!-- code: src/run/execute.ts#sessionPermitsRef -->
-
-Step `limits` override the specified `memory` and `cpus` fields. See [shared permits](workflows.md#order-and-limits) and [`box` restrictions](sandbox.md#runners). <!-- code: src/types.ts#CommandLimits src/remote.ts#whyBoxRefused src/run/check.ts#runStepChecks --> <!-- code: src/run/execute.ts#runShell src/run/execute.ts#runSession src/run/execute.ts#sessionPermitsRef src/run/check.ts#runStepChecks -->
+Step `limits` override the specified `memory` and `cpus` fields. See [shared slots](workflows.md#order-and-limits) and [`box` restrictions](sandbox.md#runners). <!-- code: src/types.ts#CommandLimits src/plugins/runners/remote.ts#whyBoxRefused src/run/check.ts#runStepChecks --> <!-- code: src/run/execute.ts#runShell src/run/execute.ts#runSession src/run/execute.ts#slotsRef src/run/check.ts#runStepChecks -->
 
 ## Workflows
 
-`workflows/<name>.md` defines a workflow named after the file. Its body describes the workflow or prompts its single step. <!-- code: src/workflow.ts#Front src/workflow.ts#compileWorkflow -->
+`workflows/<name>.md` defines a workflow named after the file. Its body describes the workflow or prompts its single step. <!-- code: src/workflow.ts#WorkflowFrontmatter src/workflow.ts#compileWorkflow -->
 
 | Field | Type; default |
 | --- | --- |
-| `on` | Required event or trigger map: `issues`, `issue_comment`, `pull_request`, `dispatch`, `feedback`, `conflict` |
+| `on` | Required event or trigger map: `issues`, `issue_comment`, `pull_request`, `dispatch`, `feedback`, `conflict`; also `comment`, `approved`, `changes_requested`, `merged` |
 | `branch` | Template expanding `{issue}`, `{parent}`; absent means detached checkout |
 | `base` | Template; instance base, else repository default branch |
 | `concurrency` | `steer`, `queue`, `cancel`; `steer` ([behavior](workflows.md#comments-while-it-works)) |
@@ -77,7 +81,7 @@ Step `limits` override the specified `memory` and `cpus` fields. See [shared per
 | `steps` | Ordered step map; one agent step named after file |
 | `checks` | Check-name list; none ([end checks](checks.md#end-checks)) |
 
-The `issues`, `issue_comment` and `pull_request` triggers hold: <!-- code: src/workflow.ts#Trigger -->
+The `issues`, `issue_comment` and `pull_request` triggers hold: <!-- code: src/plugins/defaults.ts#IssueTrigger -->
 
 | Field | Type; meaning |
 | --- | --- |
@@ -90,7 +94,9 @@ See [Project boards](workflows.md#project-boards).
 
 `dispatch` has no fields and permits [agent dispatch](workflows.md#dispatch). Humans can dispatch any workflow.
 
-`feedback` starts [retros](workflows.md#retros). Optional `restarts: true` includes runs stopped by restart; it defaults to `false`. <!-- code: src/run/trigger.ts#feedback src/run/hear.ts#findSettledRuns src/workflow.ts#Front -->
+`feedback` starts [retros](workflows.md#retros). Optional `restarts: true` includes runs stopped by restart; it defaults to `false`. <!-- code: src/run/sync.ts#feedback src/run/events.ts#findSettledRuns src/workflow.ts#WorkflowFrontmatter -->
+
+`comment`, `approved`, `changes_requested` and `merged` start nothing. Each names what that trusted event does to a live run: `answer`, `back`, `pass`, `stop` or `none`. Absent keys keep the [usual outcome](workflows.md#what-a-live-run-hears). <!-- code: src/workflow.ts#moveKinds src/event.ts#Move src/verbs.ts#pickEventMove -->
 
 ## Steps
 
@@ -142,7 +148,7 @@ If resuming fails before the harness starts, or another harness ran the session,
 
 ## Checks
 
-`checks/<name>.md`, with `run`, `agent` or both. The body is its description; see [Checks and results](checks.md). <!-- code: src/types.ts#Check src/result.ts#CheckMode src/run/checkout.ts#findFanOutItems src/run/checkout.ts#most -->
+`checks/<name>.md`, with `run`, `agent` or both. The body is its description; see [Checks and results](checks.md). <!-- code: src/types.ts#Check src/result.ts#CheckMode src/run/checkout.ts#findFanOutItems src/run/checkout.ts#defaultEachMax -->
 
 | Field | Type; default |
 | --- | --- |

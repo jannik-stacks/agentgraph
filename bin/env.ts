@@ -1,6 +1,13 @@
 import { parseArgs } from 'node:util';
-import { parseByteSize, collect, inventory, type DiskCacheEntry, pin, unpin } from '../src/disk.ts';
-import { removeOrphanedVolumes } from '../src/env.ts';
+import {
+  parseByteSize,
+  removeStaleCaches,
+  readDiskCacheEntries,
+  type DiskCacheEntry,
+  pin,
+  unpin,
+} from '../src/plugins/runners/disk.ts';
+import { removeOrphanedVolumes } from '../src/plugins/runners/env.ts';
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -18,15 +25,14 @@ const row = (i: DiskCacheEntry) =>
 const sum = (items: DiskCacheEntry[]) => gb(items.reduce((n, i) => n + i.bytes, 0));
 
 if (command === 'list') {
-  const items = await inventory({ roots: values.root, measure: true });
+  const items = await readDiskCacheEntries({ roots: values.root });
   for (const i of items.sort((a, b) => b.bytes - a.bytes)) console.log(row(i));
   console.log(`${items.length} items, ${sum(items)}`);
 } else if (command === 'collect') {
   const dry = values['dry-run'];
-  const { removed, items } = await collect({
+  const { removed, items } = await removeStaleCaches({
     dry,
     roots: values.root,
-    measure: true,
     ...(values.cap && { limit: parseByteSize(values.cap) }),
   });
   console.log(`${dry ? 'would remove' : 'removed'} ${removed.length} items, ${sum(removed)}:`);

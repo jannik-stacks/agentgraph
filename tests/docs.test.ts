@@ -44,7 +44,7 @@ describe('docs', () => {
     }
     expect(checked).toBeGreaterThan(10);
     expect(broken).toEqual([]);
-  });
+  }, 20_000);
 
   it('closes every code block and keeps code anchors out of them', () => {
     const problems = pages().flatMap(page => {

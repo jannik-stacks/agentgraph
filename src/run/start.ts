@@ -1,19 +1,20 @@
-import { Effect } from 'effect';
-import type { Said, Proposal } from '../proposal.ts';
+import { Effect, Stream } from 'effect';
+import type { AgentProposal, Proposal } from '../proposal.ts';
 import { Tracker, formatIssueLinks } from '../tracker.ts';
-import { type Workflow, begin, isRunDone } from '../workflow.ts';
-import type { Applied } from '../event.ts';
+import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
+import type { Applied, VerbCall } from '../event.ts';
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
-import { isInScope, isRetro } from './hear.ts';
+import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
+import { isCommand, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 
 export const makeRunId = (w: Pick<Workflow, 'name'>, issue: number, at: string) =>
   `${w.name}-${issue}-${at.replace(/\D/g, '')}`;
 
-export type Child = Extract<Said, { kind: 'issue' }>;
+export type IssueProposal = Extract<AgentProposal, { kind: 'issue' }>;
 
 export const startRun = <A extends RunRecord, E = never, R = never>(
   run: A,
@@ -36,7 +37,7 @@ export const startRun = <A extends RunRecord, E = never, R = never>(
     return first;
   }).pipe(Effect.scoped);
 
-export const isPart = (p: Child): p is Extract<Child, { relation: 'part' }> => p.relation === 'part';
+export const isPart = (p: IssueProposal): p is Extract<IssueProposal, { relation: 'part' }> => p.relation === 'part';
 
 const deepest = 3;
 
@@ -47,22 +48,23 @@ const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerErro
     )
   );
 
-export const createIssues = (w: Workflow, run: Run, children: Child[]) =>
+export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =>
   Effect.gen(function* () {
     if (children.length === 0) return [];
     const tracker = yield* Tracker;
     const issue = yield* tracker.issue(run.issue);
     const depth = yield* findIssueDepth(run.issue);
     const open = new Map((yield* tracker.issues({ state: 'open' })).map(t => [t.title.trim().toLowerCase(), t.number]));
+    const keys = children.map((p, i) => getOperationKey(run, run.issue, p, `file:${i}`));
     const cached = yield* Effect.forEach(children, (p, i) =>
       findAppliedBefore(
         run,
         run.issue,
-        getOperationKey(run, run.issue, p, `file:${i}`),
+        keys[i]!,
         isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined
       )
     );
-    const refusal = (p: Child, i: number) => {
+    const refusal = (p: IssueProposal, i: number) => {
       if (issue.withheld) return `#${run.issue} is withheld text from an outsider`;
       if (isPart(p) && open.has(p.title.trim().toLowerCase()) && !cached[i])
         return `${p.title}: an open issue has this title`;
@@ -84,7 +86,7 @@ export const createIssues = (w: Workflow, run: Run, children: Child[]) =>
     const applied: Applied[] = [];
     const numbers: number[] = [];
     for (const [i, p] of children.entries()) {
-      const key = getOperationKey(run, run.issue, p, `file:${i}`);
+      const key = keys[i]!;
       if (cached[i]) {
         const a = cached[i]!;
         applied.push(a);
@@ -107,7 +109,7 @@ export const createIssues = (w: Workflow, run: Run, children: Child[]) =>
       const filed: Proposal = {
         kind: 'issue',
         title: p.title,
-        body: [p.body, links].filter(Boolean).join('\n\n'),
+        body: formatParagraphs([p.body, links]),
         ...(isPart(p) ? { parent: run.issue, labels: [`size/${p.size}`] } : { labels: [p.relation] }),
       };
       const a = yield* writeOnce(run, run.issue, key, tracker.apply(run.issue, filed), filed);
@@ -162,11 +164,11 @@ export const formatSettled = (run: Run) =>
 export const findUndispatchable = (
   graph: Graph,
   run: Pick<Run, 'id'>,
-  asked: Extract<Proposal, { kind: 'run' }>[],
+  proposed: Extract<Proposal, { kind: 'run' }>[],
   isHuman = false
 ) =>
   Effect.gen(function* () {
-    const [p] = asked;
+    const [p] = proposed;
     if (!p) return [];
     const w = graph.workflows[p.workflow];
     const issue = (yield* Effect.flatMap(Tracker, f => f.issues({ state: 'open' }))).find(t => t.number === p.issue);
@@ -174,7 +176,7 @@ export const findUndispatchable = (
       r => !isRunDone(r) && r.id !== run.id
     );
     const reason =
-      asked.length > 1
+      proposed.length > 1
         ? 'propose one run at a time'
         : !w
           ? `the graph has no workflow ${p.workflow}`
@@ -187,14 +189,14 @@ export const findUndispatchable = (
                 : held
                   ? `a live run holds #${p.issue}`
                   : undefined;
-    return reason === undefined ? [] : asked.map((proposal): Applied => ({ proposal, ok: false, reason }));
+    return reason === undefined ? [] : proposed.map((proposal): Applied => ({ proposal, ok: false, reason }));
   });
 
 export const startProposedRun = (
   graph: Graph,
   run: Pick<Run, 'id'>,
   p: Extract<Proposal, { kind: 'run' }>,
-  seed?: Pick<Run, 'onto' | 'feedback' | 'said' | 'meta' | 'checkout'>
+  seed?: Pick<Run, 'onto' | 'feedback' | 'replyTo' | 'meta' | 'checkout'>
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
@@ -206,7 +208,7 @@ export const startProposedRun = (
           { id: makeRunId(w, p.issue, at), issue: p.issue, started: at },
           w.steps.find(s => s.name === p.step)
         ),
-        by: run.id,
+        parent: run.id,
         ...seed,
       };
       const started = yield* startRun(child);
@@ -216,16 +218,39 @@ export const startProposedRun = (
     return undefined;
   });
 
-export const findRecipient = (graph: Graph, issue: number, by: string) =>
+const findRecipient = (graph: Graph, issue: number, call: VerbCall) =>
   Effect.flatMap(Store, s =>
     s.list({ issue }).pipe(
-      Effect.map(rs => rs.filter(r => !isRunDone(r) && r.id !== by)),
+      Effect.map(rs =>
+        rs.filter(
+          r =>
+            !isRunDone(r) &&
+            r.id !== call.source.actor &&
+            (call.source.origin === 'run' || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
+        )
+      ),
       Effect.map(rs => rs.find(r => !isRetro(graph, r)) ?? rs[0])
     )
   );
 
-export const writeTold = (to: Run, text: string, by: string) =>
-  Effect.as(
-    Effect.flatMap(Store, s => s.trace(to.id, { at: new Date().toISOString(), step: to.step, told: { text, by } })),
-    to
-  );
+export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
+  Effect.gen(function* () {
+    const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(r => r.id !== call.source.actor);
+    const named = call.run === undefined ? undefined : runs.find(r => r.id === call.run);
+    const issue = call.issue ?? named?.issue;
+    if (issue === undefined) return { why: `no run ${call.run}` };
+    if (!call.source.trusted) return { why: `${call.source.actor} may not ${call.verb}` };
+    const event = makeCallEvent(call, issue);
+    const target = pickVerbTarget(graph, runs, event, findRouter(graph)?.name, named ?? stored);
+    if (target && 'why' in target) return { why: target.why };
+    const run = isCommand(event) ? target?.run : (named ?? stored ?? (yield* findRecipient(graph, issue, call)));
+    return run && !isRunDone(run) ? { issue, run } : { issue };
+  });
+
+export const queueVerbCall = (run: Run, call: VerbCall, meta?: Run['meta']) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const trace = yield* Stream.runCollect(store.read(run.id));
+    if (!trace.some(t => 'call' in t && t.call.id === call.id))
+      yield* store.trace(run.id, { at: call.at, step: run.step, call, ...(meta && { meta }) });
+  });

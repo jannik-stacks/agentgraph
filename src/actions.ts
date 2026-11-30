@@ -1,10 +1,9 @@
 import { Effect, Layer, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcMiddleware, RpcSerialization } from 'effect/rpc';
-import { Count, Event, Issue } from './event.ts';
-import { Proposal } from './proposal.ts';
+import { PositiveInt, Event, Issue, VerbCall } from './event.ts';
 import { ResultSheet } from './results.ts';
-import { CheckEntry, Run, RunRecord, Trace, Verdict } from './types.ts';
+import { NonNegativeInt, Run, RunRecord, TimelineLine, Verdict } from './types.ts';
 
 export const ActionError = Schema.TaggedStruct('ActionError', { message: Schema.String });
 
@@ -20,21 +19,20 @@ export const listedRunFields = [
   'rounds',
   'reason',
   'waiting',
-  'limits',
-  'said',
-  'by',
+  'costNote',
+  'meta',
+  'replyTo',
+  'parent',
   'started',
   'ended',
 ] as const;
-
-const Line = Schema.Union([Trace, CheckEntry]);
 
 export const ServedRun = Schema.Struct({
   fixture: Schema.String,
   repo: Schema.String,
   run: RunRecord.mapFields(Struct.pick(listedRunFields)),
   labels: Schema.Record(Schema.String, Schema.String),
-  trace: Schema.optionalKey(Schema.mutable(Schema.Array(Line))),
+  trace: Schema.optionalKey(Schema.mutable(Schema.Array(TimelineLine))),
   data: Schema.optionalKey(Schema.String),
   instance: Schema.optionalKey(Schema.String),
   pull: Schema.optionalKey(Schema.String),
@@ -48,13 +46,13 @@ export type ServedRun = typeof ServedRun.Type;
 export const OpenedRun = Schema.Struct({
   ...ServedRun.fields,
   run: RunRecord,
-  trace: Schema.mutable(Schema.Array(Line)),
+  trace: Schema.mutable(Schema.Array(TimelineLine)),
 });
 export type OpenedRun = typeof OpenedRun.Type;
 
 export const RunLineCount = Schema.Struct({
-  trace: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  checks: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  trace: NonNegativeInt,
+  checks: NonNegativeInt,
 });
 
 export const Trail = Schema.mutable(
@@ -75,7 +73,7 @@ export class ActionUser extends RpcMiddleware.Service<ActionUser>()('ActionUser'
 
 export const Actions = RpcGroup.make(
   Rpc.make('show', {
-    payload: { issue: Schema.optionalKey(Count) },
+    payload: { issue: Schema.optionalKey(PositiveInt) },
     success: Schema.Struct({
       issues: Schema.Array(
         Schema.Struct({
@@ -101,7 +99,7 @@ export const Actions = RpcGroup.make(
   }),
   Rpc.make('results', { success: ResultSheet, error: ActionError }),
   Rpc.make('watch', {
-    payload: { issue: Schema.optionalKey(Count) },
+    payload: { issue: Schema.optionalKey(PositiveInt) },
     success: Schema.Array(RunRecord),
     stream: true,
     error: ActionError,
@@ -111,23 +109,26 @@ export const Actions = RpcGroup.make(
     success: Schema.Array(Verdict),
     error: ActionError,
   }),
-  Rpc.make('say', { payload: { issue: Count, text: Schema.Trimmed.check(Schema.isNonEmpty()) }, error: ActionError }),
+  Rpc.make('say', {
+    payload: { issue: PositiveInt, text: Schema.Trimmed.check(Schema.isNonEmpty()) },
+    error: ActionError,
+  }),
   Rpc.make('label', {
     payload: { id: Schema.String, patch: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
     success: Schema.Record(Schema.String, Schema.String),
     error: ActionError,
   }),
   Rpc.make('review', {
-    payload: { issue: Count, verdict: Schema.Literals(['approved', 'changes_requested']), text: Schema.String },
+    payload: { issue: PositiveInt, verdict: Schema.Literals(['approved', 'changes_requested']), text: Schema.String },
     error: ActionError,
   }),
   Rpc.make('merge', {
-    payload: { issue: Count },
+    payload: { issue: PositiveInt },
     success: Schema.Struct({ base: Schema.String, head: Schema.String }),
     error: ActionError,
   }),
   Rpc.make('export', {
-    payload: { issue: Count, as: Schema.optionalKey(Schema.String), patch: Schema.optionalKey(Schema.String) },
+    payload: { issue: PositiveInt, as: Schema.optionalKey(Schema.String), patch: Schema.optionalKey(Schema.String) },
     success: Schema.NullOr(
       Schema.Union([
         Schema.Struct({ ref: Schema.String, base: Schema.String, stat: Schema.String }),
@@ -141,22 +142,16 @@ export const Actions = RpcGroup.make(
     success: Schema.Struct({ files: Schema.Number, bytes: Schema.Number }),
     error: ActionError,
   }),
-  Rpc.make('close', { payload: { issue: Count }, success: Schema.Array(Schema.Number), error: ActionError }),
+  Rpc.make('close', { payload: { issue: PositiveInt }, success: Schema.Array(Schema.Number), error: ActionError }),
   Rpc.make('instruct', {
     payload: Schema.Union([
-      Schema.Struct({
-        ...Proposal.members[10].fields,
-        kind: Schema.Literal('dispatch'),
-        text: Schema.optionalKey(Schema.String),
-      }),
       Schema.Struct({
         kind: Schema.Literal('check'),
         checks: Schema.Array(Schema.String),
         workflow: Schema.optionalKey(Schema.String),
-        issue: Schema.optionalKey(Count),
+        issue: Schema.optionalKey(PositiveInt),
       }),
-      Schema.Struct({ kind: Schema.Literal('resume'), id: Schema.String }),
-      Schema.Struct({ kind: Schema.Literal('resume'), parked: Schema.Literal(true) }),
+      VerbCall,
     ]),
     success: Schema.Array(RunRecord),
     error: ActionError,

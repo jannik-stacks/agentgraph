@@ -2,9 +2,9 @@ import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  collect,
+  removeStaleCaches,
   DiskLow,
-  inventory,
+  readDiskCacheEntries,
   type DiskCacheEntry,
   pin,
   pickCacheRemovals,
@@ -13,9 +13,9 @@ import {
   unpin,
   readEnvRefs,
   writeEnvRefs,
-} from '../src/disk.ts';
+} from '../src/plugins/runners/disk.ts';
 import { startHeartbeat } from '../src/owner.ts';
-import { envVersion } from '../src/env.ts';
+import { envVersion } from '../src/plugins/runners/env.ts';
 import { faked } from './fixtures.ts';
 import { tmp, write } from './kit.ts';
 
@@ -84,7 +84,7 @@ const box = {
 describe('inventory', () => {
   it('rejects unreadable inventory instead of reporting an empty cache', async () => {
     await faked({ 'system df': 'broken' }, async () => {
-      await expect(inventory()).rejects.toThrow(/docker system df/);
+      await expect(readDiskCacheEntries()).rejects.toThrow(/docker system df/);
     });
   });
 
@@ -94,7 +94,7 @@ describe('inventory', () => {
       await faked({ 'system df': '{}' }, async () => {
         pin('broken', ['*'], 1);
         writeFileSync(join(process.env.AGENTGRAPH_STATE!, 'pins', 'broken.json'), text);
-        await expect(inventory()).rejects.toThrow('invalid cache pin broken.json');
+        await expect(readDiskCacheEntries()).rejects.toThrow('invalid cache pin broken.json');
       });
     }
   );
@@ -102,14 +102,14 @@ describe('inventory', () => {
   it('counts a volume docker cannot measure yet as empty', async () => {
     const df = JSON.stringify({ Images: [], Volumes: [{ Name: 'agentgraph-lower-gone', Size: '-1B' }] });
     await faked({ ...box, 'system df': df }, async () => {
-      const items = await inventory();
+      const items = await readDiskCacheEntries();
       expect(items.find(i => i.refs[0] === 'agentgraph-lower-gone')?.bytes).toBe(0);
     });
   });
 
   it('counts unique bytes of our caches only, and holds what a container uses', async () => {
     await faked(box, async () => {
-      const items = await inventory();
+      const items = await readDiskCacheEntries();
       const by = Object.fromEntries(items.map(i => [i.refs[0], i]));
       expect(Object.keys(by).sort()).toEqual(['agentgraph-env/r:k1', 'agentgraph-env/r:k2', 'agentgraph-lower-gone']);
       expect(by['agentgraph-env/r:k1']).toMatchObject({
@@ -122,7 +122,7 @@ describe('inventory', () => {
     });
   });
 
-  it('reads sizes from docker system df, and volume sizes only when measuring', async () => {
+  it('reads image and volume sizes from docker system df', async () => {
     const df = readFileSync(join(import.meta.dirname, 'fixtures/docker-df.json'), 'utf8').trim();
     const id = 'sha256:fdecf296d1b113717213c2eefc8bff182d0394d8e206553e4827e41a95fdad6b';
     const env = 'agentgraph-env/acme-token-metadata-api:8955f4891bdf3f555b0dffc9';
@@ -140,13 +140,11 @@ describe('inventory', () => {
         ].join('\\n'),
       },
       async () => {
-        const by = async (measure: boolean) =>
-          Object.fromEntries((await inventory({ measure })).map(i => [i.refs[0], i.bytes]));
-        expect(await by(true)).toEqual({
+        const by = Object.fromEntries((await readDiskCacheEntries()).map(i => [i.refs[0], i.bytes]));
+        expect(by).toEqual({
           [env]: 418.4e3 + 375220 * 1024,
           'agentgraph-lower-67b09dcfc491777cfdbd7fd2': 281.5e6,
         });
-        expect((await by(false))['agentgraph-lower-67b09dcfc491777cfdbd7fd2']).toBe(0);
       }
     );
   });
@@ -177,12 +175,12 @@ describe('inventory', () => {
         'ps -a': 'agentgraph-env/r:d|x\\n',
       },
       async () => {
-        const by = Object.fromEntries((await inventory()).map(i => [i.refs[0], i]));
+        const by = Object.fromEntries((await readDiskCacheEntries()).map(i => [i.refs[0], i]));
         expect(by['agentgraph-env/r:a']?.always).toBeUndefined();
         expect(by['agentgraph-env/r:b']).toMatchObject({ always: true, gone: 'old version' });
         expect(by['agentgraph-env/r:c']).toMatchObject({ always: true, gone: 'base replaced' });
         expect(by['agentgraph-env/r:d']).toMatchObject({ always: true, held: 'container' });
-        const { removed } = await collect({ dry: true, limit: 1e15 });
+        const { removed } = await removeStaleCaches({ dry: true, limit: 1e15 });
         expect(removed.map(i => i.refs[0]).sort()).toEqual(['agentgraph-env/r:b', 'agentgraph-env/r:c']);
       }
     );
@@ -191,10 +189,10 @@ describe('inventory', () => {
   it('holds what a pin names until the pin expires', async () => {
     await faked(box, async () => {
       pin('luna', ['agentgraph-env/r:*', 'agentgraph-lower-gone'], 14);
-      const held = (await inventory()).filter(i => i.held?.startsWith('pin')).map(i => i.refs[0]);
+      const held = (await readDiskCacheEntries()).filter(i => i.held?.startsWith('pin')).map(i => i.refs[0]);
       expect(held.sort()).toEqual(['agentgraph-env/r:k1', 'agentgraph-lower-gone']);
       pin('luna', ['agentgraph-lower-gone'], -1);
-      expect((await inventory()).some(i => i.held?.startsWith('pin'))).toBe(false);
+      expect((await readDiskCacheEntries()).some(i => i.held?.startsWith('pin'))).toBe(false);
       unpin('luna');
     });
   });
@@ -203,10 +201,10 @@ describe('inventory', () => {
 describe('collect', () => {
   it('only reports in a dry run, and removes without force otherwise, never data volumes', async () => {
     await faked(box, async log => {
-      const dry = await collect({ dry: true, limit: 0 });
+      const dry = await removeStaleCaches({ dry: true, limit: 0 });
       expect(dry.removed.map(i => i.refs[0])).toContain('agentgraph-env/r:k1');
       expect(log()).not.toMatch(/^(rmi|volume rm)/m);
-      await collect({ limit: 0 });
+      await removeStaleCaches({ limit: 0 });
       expect(log()).toContain('rmi agentgraph-env/r:k1\n');
       expect(log()).toContain('volume rm agentgraph-lower-k1\n');
       expect(log()).toContain('volume rm agentgraph-lower-gone\n');
@@ -224,9 +222,9 @@ describe('collect', () => {
       write(root, { 'r/i0/case-1/tree/target/x': 'x'.repeat(5000) });
       write(root, { 'r/i0/case-1/v2/diff.patch': '' });
       write(root, { 'target-shared/CACHEDIR.TAG': 'x'.repeat(5000) });
-      const { removed } = await collect({ roots: [root] });
+      const { removed } = await removeStaleCaches({ roots: [root] });
       expect(removed.map(i => i.refs[0])).toEqual([join(root, 'r/i0/case-1/tree')]);
-      expect((await collect({ roots: [root], limit: 0 })).removed.map(i => i.refs[0])).toEqual([
+      expect((await removeStaleCaches({ roots: [root], limit: 0 })).removed.map(i => i.refs[0])).toEqual([
         join(root, 'target-shared'),
       ]);
     });
@@ -258,7 +256,9 @@ const removals = (log: () => string) =>
 describe('toolchain cache volumes', () => {
   it('lists labelled cache volumes with their size, and holds what a container or an environment uses', async () => {
     await faked(caches(), async () => {
-      const by = Object.fromEntries((await inventory()).filter(i => i.kind === 'cache').map(i => [i.refs[0], i]));
+      const by = Object.fromEntries(
+        (await readDiskCacheEntries()).filter(i => i.kind === 'cache').map(i => [i.refs[0], i])
+      );
       expect(Object.keys(by).toSorted()).toEqual([
         'agentgraph-cache-r-env',
         'agentgraph-cache-r-new',
@@ -273,9 +273,9 @@ describe('toolchain cache volumes', () => {
 
   it('removes unused cache volumes past the cap, never a mounted one or the bare default volume', async () => {
     await faked(caches(), async log => {
-      await collect({});
+      await removeStaleCaches({});
       expect(removals(log)).toEqual([]);
-      await collect({ limit: 0 });
+      await removeStaleCaches({ limit: 0 });
       expect(removals(log)).toContain('volume rm agentgraph-cache-r-new');
       expect(log()).not.toMatch(/volume rm (agentgraph-cache-r-run|agentgraph-cache|agentgraph-copy)\n/);
     });
@@ -287,10 +287,12 @@ describe('toolchain cache volumes', () => {
   ])('keeps the cache volume of a kept environment that is %s', async (_, eligible) => {
     await faked(caches(), async log => {
       pin('keep', ['agentgraph-env/r:k1'], 1);
-      await collect({ limit: 0, ...(eligible && { eligible }) });
+      await removeStaleCaches({ limit: 0, ...(eligible && { eligible }) });
       expect(log()).not.toContain('rmi agentgraph-env/r:k1');
       expect(removals(log)).not.toContain('volume rm agentgraph-cache-r-env');
-      expect((await inventory()).find(i => i.refs[0] === 'agentgraph-cache-r-env')?.held).toBe('environment');
+      expect((await readDiskCacheEntries()).find(i => i.refs[0] === 'agentgraph-cache-r-env')?.held).toBe(
+        'environment'
+      );
     });
   });
 
@@ -298,14 +300,14 @@ describe('toolchain cache volumes', () => {
     const owner = startHeartbeat();
     const live = `agentgraph-layer-x-c-o\tagentgraph.lower=agentgraph-cache-r-new,agentgraph.layer=${owner}`;
     await faked(caches(live), async () => {
-      const item = (await inventory()).find(i => i.refs[0] === 'agentgraph-cache-r-new');
+      const item = (await readDiskCacheEntries()).find(i => i.refs[0] === 'agentgraph-cache-r-new');
       expect(item?.held).toBe('live checkout');
     });
   });
 
   it('collects only the cache volumes recorded in scope', async () => {
     await faked(caches(), async log => {
-      await collect({ eligible: ['agentgraph-cache-r-new'], limit: 0 });
+      await removeStaleCaches({ eligible: ['agentgraph-cache-r-new'], limit: 0 });
       expect(removals(log)).toEqual(['volume rm agentgraph-cache-r-new']);
     });
   });
@@ -357,8 +359,8 @@ describe('findBuildDirs', () => {
 describe('environment ownership ledger', () => {
   it('rejects unknown recorded refs', () => {
     const dir = tmp('data');
-    write(dir, { '.envs/refs.jsonl': '42\n' });
-    expect(() => readEnvRefs(dir)).toThrow('invalid environment refs');
+    write(dir, { '.envs/refs.jsonl': '"x,dst=/etc"\n' });
+    expect(() => readEnvRefs(dir)).toThrow('refs.jsonl:1');
   });
 
   it('records cache volumes of any name docker accepts, and refuses others before writing', () => {
@@ -394,7 +396,7 @@ describe('scoped collection', () => {
       Volumes: [{ Name: 'agentgraph-lower-k1-c', Size: '70GB' }],
     });
     await faked({ ...box, 'volume ls --format': vols, 'system df': df }, async log => {
-      await collect({ eligible: ['agentgraph-env/r:k1'], limit: 60 * GB });
+      await removeStaleCaches({ eligible: ['agentgraph-env/r:k1'], limit: 60 * GB });
       expect(log()).toContain('rmi agentgraph-env/r:k1');
     });
   });
@@ -402,14 +404,14 @@ describe('scoped collection', () => {
   it("removes an environment's cache layer with it, and a left one alone", async () => {
     const vols = `${box['volume ls --format']}agentgraph-lower-k1-c\tagentgraph.lower=k1\\nagentgraph-lower-gone-c\tagentgraph.lower=gone\\n`;
     await faked({ ...box, 'volume ls --format': vols }, async log => {
-      const items = await inventory();
+      const items = await readDiskCacheEntries();
       expect(items.find(i => i.refs[0] === 'agentgraph-env/r:k1')?.refs).toEqual([
         'agentgraph-env/r:k1',
         'agentgraph-lower-k1',
         'agentgraph-lower-k1-c',
       ]);
       expect(items.find(i => i.refs[0] === 'agentgraph-lower-gone-c')).toMatchObject({ kind: 'lower', always: true });
-      await collect({ eligible: ['agentgraph-env/r:k1'], limit: 0 });
+      await removeStaleCaches({ eligible: ['agentgraph-env/r:k1'], limit: 0 });
       expect(
         log()
           .split('\n')
@@ -420,7 +422,7 @@ describe('scoped collection', () => {
 
   it('drops only recorded, labelled envs beside another repo', async () => {
     await faked(box, async log => {
-      await collect({ eligible: ['agentgraph-env/r:k1', 'agentgraph-env/unlabeled:abc'], limit: 0 });
+      await removeStaleCaches({ eligible: ['agentgraph-env/r:k1', 'agentgraph-env/unlabeled:abc'], limit: 0 });
       const removals = log()
         .split('\n')
         .filter(l => /^(rmi|volume rm)/.test(l));
@@ -435,7 +437,7 @@ describe('scoped collection', () => {
         ...Object.fromEntries(Object.entries(box).filter(([k]) => k !== 'image ls --filter')),
       },
       async log => {
-        await collect({ eligible: ['agentgraph-env/r:k1'], limit: 0 });
+        await removeStaleCaches({ eligible: ['agentgraph-env/r:k1'], limit: 0 });
         expect(log()).toContain('rmi agentgraph-env/r:k1');
         expect(log()).not.toContain('volume rm');
       }
@@ -446,7 +448,7 @@ describe('scoped collection', () => {
     const images = `${box['image ls']}sha256:e1 agentgraph-env/other:k1\\n`;
     await faked({ ...box, 'image ls': images }, async log => {
       pin('owned', ['agentgraph-env/r:k*'], 1);
-      await collect({ eligible: ['agentgraph-env/r:k1', 'agentgraph-env/r:k2'], limit: 0 });
+      await removeStaleCaches({ eligible: ['agentgraph-env/r:k1', 'agentgraph-env/r:k2'], limit: 0 });
       expect(
         log()
           .split('\n')
@@ -466,7 +468,7 @@ describe('scoped collection', () => {
         'volume ls --format': `${box['volume ls --format']}agentgraph-layer-live\t${labels},agentgraph.layer=${owner}\\n`,
       },
       async log => {
-        await collect({ eligible: ['agentgraph-env/r:k1'], limit: 0 });
+        await removeStaleCaches({ eligible: ['agentgraph-env/r:k1'], limit: 0 });
         expect(
           log()
             .split('\n')
@@ -557,7 +559,7 @@ describe('last use', () => {
         writeFileSync(join(envs, key), '');
         utimesSync(join(envs, key), at, at);
       }
-      const used = Object.fromEntries((await inventory()).map(i => [i.refs[0], i.used]));
+      const used = Object.fromEntries((await readDiskCacheEntries()).map(i => [i.refs[0], i.used]));
       expect(used['agentgraph-env/r:k1']).toBe(2_000_000);
     });
   });

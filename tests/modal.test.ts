@@ -7,8 +7,8 @@ import { makeSandbox } from '../src/mirror.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { makeFakeModal } from './doubles/modal.ts';
 import { makeTestGraph } from './fixtures.ts';
-import { git, tmp } from './kit.ts';
-import { type Command } from '../src/types.ts';
+import { git, makeTestContext, tmp } from './kit.ts';
+import { type SandboxCommand } from '../src/types.ts';
 
 const fake = makeFakeModal(tmp('modal'));
 afterAll(() => fake.stop());
@@ -45,7 +45,7 @@ const use = <A, E>(
   );
 };
 
-const sh = (dir: string, script: string, network: Command['network']): Command => ({
+const sh = (dir: string, script: string, network: SandboxCommand['network']): SandboxCommand => ({
   cmd: 'sh',
   args: ['-c', script],
   dir,
@@ -155,7 +155,7 @@ describe('the Modal runner', () => {
 
   it('needs Modal tokens from the instance env, and says so before anything starts', async () => {
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(Layer.build(modal.runner!({ data: tmp('data') }, { image: 'unused' }))).pipe(
+      Effect.scoped(Layer.build(modal.runner!({ ...makeTestContext({ image: 'unused' }), data: tmp('data') }))).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
       )
     );
@@ -169,10 +169,14 @@ describe('the Modal runner', () => {
       const layer = makeSandbox({ data, origin: origin() }).pipe(
         Layer.provide(
           Layer.orDie(
-            modal.runner!(
-              { data, direct: [] },
-              { image: process.env.MODAL_IMAGE ?? 'buildpack-deps:bookworm-scm', app: 'agentgraph-smoke' }
-            )
+            modal.runner!({
+              ...makeTestContext({
+                image: process.env.MODAL_IMAGE ?? 'buildpack-deps:bookworm-scm',
+                app: 'agentgraph-smoke',
+              }),
+              data,
+              direct: [],
+            })
           )
         )
       );

@@ -2,13 +2,14 @@ import { existsSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ViteDevServer } from 'vite';
-import { type Instance, readRealPath } from '../src/instance.ts';
+import { readRealPath } from '../src/instance.ts';
+import type { Instance } from '../src/settings.ts';
 import type * as InstanceModule from '../src/instance.ts';
 import type * as MainModule from '../src/main.ts';
 import type * as HarnessesModule from '../src/harnesses.ts';
 import type * as ServicesModule from '../src/services.ts';
 import type * as EngineModule from '../src/engine.ts';
-import type * as TrackerModule from '../src/tracker.ts';
+import type * as TrackerModule from '../src/trackers.ts';
 import type { Graph } from '../src/folder.ts';
 import type { Problem } from '../src/workflow.ts';
 
@@ -49,14 +50,13 @@ export type StudioInstances = { root: string; names: string[]; graph?: string };
 const loadGraph = async (
   dir: string,
   instance: Instance | undefined,
-  scope: Pick<Awaited<ReturnType<typeof MainModule.readInstanceEnv>>, 'config'>
+  scope: Pick<Awaited<ReturnType<typeof MainModule.readInstanceEnv>>, 'settings'>
 ) => {
-  const { ConfigProvider, Effect, Result } = await import('effect');
+  const { Effect, Result } = await import('effect');
   const { readConfiguredGraph } = await readModule<typeof HarnessesModule>('src/harnesses.ts');
+  const { builtins } = await readModule<typeof ServicesModule>('src/services.ts');
   const loaded = await Effect.runPromise(
-    Effect.result(
-      readConfiguredGraph(dir, instance).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-    )
+    Effect.result(readConfiguredGraph(dir, scope.settings, instance, {}, builtins))
   );
   return Result.isSuccess(loaded) ? { graph: loaded.success, problems: [] } : { problems: loaded.failure.problems };
 };
@@ -66,8 +66,7 @@ const readChoice = () => JSON.parse(process.env.AGI_STUDIO_HARNESS_CHOICE ?? '{}
 const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, name: string): Promise<ServedGraph> => {
   const { readInstance, ensureInstanceGraph } = await readModule<typeof InstanceModule>('src/instance.ts');
   const { readInstanceEnv } = await readModule<typeof MainModule>('src/main.ts');
-  const { makeTrackerSetup, settings } = await readModule<typeof ServicesModule>('src/services.ts');
-  const { ConfigProvider, Effect } = await import('effect');
+  const { makeTrackerSetup } = await readModule<typeof ServicesModule>('src/services.ts');
   const files = [join(root, name, 'instance.yaml')];
   let data: string | undefined;
   try {
@@ -77,21 +76,20 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
     if (instance.env) files.push(instance.env);
     const scope = await readInstanceEnv(instance, readChoice());
     const whyTracker = `the tracker folder ${instance.tracker} has no origin.git; restore it, or move ${instance.dir} aside to start anew`;
-    if (scope.env.AGENTGRAPH_TRACKER === 'folder' && !existsSync(join(instance.tracker, 'origin.git')))
+    if (scope.settings.tracker === 'folder' && !existsSync(join(instance.tracker, 'origin.git')))
       throw new Error(whyTracker);
-    const dir = await ensureInstanceGraph(instance, explicit ?? scope.env.AGENTGRAPH_DIR);
-    scope.env.AGENTGRAPH_DIR = dir;
-    const current = await Effect.runPromise(
-      settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-    );
+    const dir = await ensureInstanceGraph(instance, explicit ?? scope.settings.graph);
+    scope.settings.graph = dir;
+    const current = scope.settings;
     const setup = await makeTrackerSetup(current);
-    if (setup.origin.local && !existsSync(setup.origin.origin)) throw new Error(whyTracker);
+    if (setup.origin.mirror && !existsSync(setup.origin.mirror)) throw new Error(whyTracker);
     const loaded = await loadGraph(dir, instance, scope);
+    const trust = loaded.graph?.trust ?? current.trust;
     const host = await makeServedHost(instance.data, loaded.graph, {
-      layer: setup.layer(loaded.graph?.trust ?? current.trust, instance.owner),
-      origin: setup.origin,
+      ...setup,
+      layer: setup.writeAs?.(instance.owner, trust) ?? setup.layer(trust),
     });
-    return { name, title: name, dir, data: instance.data, files, local: !!setup.origin.local, host, ...loaded };
+    return { name, title: name, dir, data: instance.data, files, local: !!setup.writeAs, host, ...loaded };
   } catch (e) {
     const problems = [{ path: 'instance.yaml', message: (e as Error).message }];
     return {
@@ -107,17 +105,15 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
 
 const readPlainServed = async (): Promise<ServedGraph> => {
   const { AGI_STUDIO_DIR: dir, AGI_STUDIO_DATA: data, AGI_STUDIO_TRACKER: tracker } = process.env;
-  const { folder } = await readModule<typeof TrackerModule>('src/tracker.ts');
-  const { Option } = await import('effect');
-  const setup =
-    tracker === undefined ? undefined : folder.tracker!({ repo: '', studio: '', app: Option.none(), dir: tracker });
+  const { makeFolderSetup } = await readModule<typeof TrackerModule>('src/trackers.ts');
+  const setup = tracker === undefined ? undefined : makeFolderSetup(tracker);
   const makeHost = async (graph?: Graph) =>
     data
       ? {
-          host: await makeServedHost(data, graph, setup && { layer: setup.layer(graph?.trust), origin: setup.origin }),
+          host: await makeServedHost(data, graph, setup && { ...setup, layer: setup.layer(graph?.trust) }),
         }
       : {};
-  const local = !!setup?.origin.local;
+  const local = !!setup?.writeAs;
   const plain = { name: '', title: basename(dir ?? data ?? ''), ...(data && { data }), files: [], local };
   if (!dir) return { ...plain, ...(await makeHost()), problems: [] };
   const { readInstanceEnv } = await readModule<typeof MainModule>('src/main.ts');

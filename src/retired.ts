@@ -12,7 +12,7 @@ export const retiredWords: { word: string; example?: string; text?: RegExp }[] =
   { word: 'persona', example: 'agent', text: /\bpersonas?\b/i },
   { word: 'open-pr', example: 'pull_request', text: /\bopen-pr\b/ },
   { word: 'merge request', example: 'pull request', text: /\bmerge requests?\b/i },
-  { word: '/agentgraph', example: '/agent followed by what you want', text: /(?<![\w./-])\/agentgraph\b(?![/-])/i },
+  { word: '/agentgraph', example: 'a comment to the agent', text: /(?<![\w./-])\/agentgraph\b(?![/-])/i },
   { word: 'bots/', example: 'agents/', text: /\bbots\// },
   { word: 'for-each', example: '`each:`', text: /\bfor-each\b|\bforEach:/ },
   { word: '`over:`', example: '`each:`', text: /^\s*over:/m },
@@ -20,7 +20,15 @@ export const retiredWords: { word: string; example?: string; text?: RegExp }[] =
   { word: 'extra prompt', example: 'prompt', text: /\bextra[ -]prompt\b/i },
   { word: 'a per-repo run limit', example: 'limits in settings.yaml', text: /\bruns-per-day\b|\bmax-turns\b/ },
   { word: 'a convention or pattern note kind', example: 'notes/style', text: /\bnotes\/(convention|pattern)s?\b/ },
-  { word: 'a removed feature', text: /## Resuming|main-worktree|criteria table|adds the Closes/ },
+  { word: 'said', example: 'replyTo or answer' },
+  { word: 'told', example: 'an event from a run' },
+  { word: 'spoken', example: 'event' },
+  { word: 'heard', example: 'hook or move' },
+  { word: 'hear', example: 'hook' },
+  { word: 'asked', example: 'question' },
+  { word: 'seen', example: 'eventCursor or newsCursor' },
+  { word: 'owed', example: 'pendingChecks' },
+  { word: 'unshown', example: 'statusUnsynced' },
 ];
 
 export const formatRetiredAdvice = ({ example }: Pick<(typeof retiredWords)[number], 'example'>) =>

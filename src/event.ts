@@ -1,30 +1,30 @@
 import { Schema, type Types } from 'effect';
-import { Proposal } from './proposal.ts';
+import { OptionalText, Proposal } from './proposal.ts';
 
-export const Count = Schema.Int.check(Schema.isGreaterThan(0));
+export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
 export const issueStatuses = ['working', 'needs-review', 'needs-answer', 'done', 'stopped'] as const;
 export type IssueStatus = (typeof issueStatuses)[number];
 
 export const labelPrefix = 'agent:';
-export const limitLabels = { 'usd-per-run': 'usdPerRun', minutes: 'minutes' } as const;
 
-const Text = Schema.optionalKey(Schema.String);
+export const Move = Schema.Literals(['answer', 'back', 'pass', 'stop', 'none']);
+export type Move = typeof Move.Type;
 
 export const Issue = Schema.Struct({
-  number: Count,
+  number: PositiveInt,
   title: Schema.String,
   body: Schema.String,
   state: Schema.Literals(['open', 'closed', 'merged']),
   labels: Schema.mutable(Schema.Array(Schema.String)),
-  milestone: Text,
+  milestone: OptionalText,
   author: Schema.String,
-  parent: Schema.optionalKey(Count),
+  parent: Schema.optionalKey(PositiveInt),
   withheld: Schema.optionalKey(Schema.Literal(true)),
-  stacksOn: Schema.optionalKey(Count),
-  dependsOn: Schema.optionalKey(Schema.mutable(Schema.Array(Count))),
+  stacksOn: Schema.optionalKey(PositiveInt),
+  dependsOn: Schema.optionalKey(Schema.mutable(Schema.Array(PositiveInt))),
   pull: Schema.optionalKey(
-    Schema.Struct({ branch: Schema.String, base: Schema.String, head: Schema.String, baseSha: Text })
+    Schema.Struct({ branch: Schema.String, base: Schema.String, head: Schema.String, baseSha: OptionalText })
   ),
   url: Schema.String,
 });
@@ -35,18 +35,24 @@ export const Comment = Schema.Struct({
   author: Schema.String,
   body: Schema.String,
   at: Schema.String,
-  edited: Text,
-  agentRequest: Schema.optionalKey(Schema.Struct({ command: Text, text: Schema.String })),
-  path: Text,
-  line: Schema.optionalKey(Count),
-  under: Text,
+  edited: OptionalText,
+  path: OptionalText,
+  line: Schema.optionalKey(PositiveInt),
+  under: OptionalText,
 });
 export type Comment = Types.Mutable<typeof Comment.Type>;
 
+export const EventCall = Schema.Struct({
+  verb: Schema.String,
+  workflow: OptionalText,
+  input: Schema.Record(Schema.String, Schema.String),
+});
+export type EventCall = typeof EventCall.Type;
+
 export const Event = Schema.Struct({
-  source: Schema.optionalKey(Schema.Literal('cli')),
+  source: Schema.optionalKey(Schema.Literals(['cli', 'run'])),
   id: Schema.String,
-  issue: Count,
+  issue: PositiveInt,
   kind: Schema.Literals([
     'comment',
     'approved',
@@ -66,25 +72,37 @@ export const Event = Schema.Struct({
   at: Schema.String,
   comment: Schema.optionalKey(Comment),
   review: Schema.optionalKey(Schema.Literal(true)),
-  reviewer: Text,
-  label: Text,
+  reviewer: OptionalText,
+  label: OptionalText,
   column: Schema.optionalKey(Schema.Struct({ project: Schema.String, name: Schema.String })),
   commit: Schema.optionalKey(Schema.Struct({ sha: Schema.String, title: Schema.String })),
   check: Schema.optionalKey(Schema.Struct({ name: Schema.String, conclusion: Schema.String })),
+  call: Schema.optionalKey(EventCall),
 });
 export type Event = Types.Mutable<typeof Event.Type>;
 
+export const VerbCall = Schema.Struct({
+  ...EventCall.fields,
+  id: Schema.String,
+  at: Schema.String,
+  issue: Schema.optionalKey(PositiveInt),
+  run: OptionalText,
+  source: Schema.Struct({ origin: Schema.Literals(['cli', 'run']), actor: Schema.String, trusted: Schema.Boolean }),
+  files: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+});
+export type VerbCall = typeof VerbCall.Type;
+
 export const Applied = Schema.Struct({
-  operation: Text,
+  operation: OptionalText,
   issue: Schema.optionalKey(Schema.Number),
   proposal: Proposal,
   ok: Schema.Boolean,
-  url: Text,
+  url: OptionalText,
   held: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-  id: Text,
-  reason: Text,
+  id: OptionalText,
+  reason: OptionalText,
   moved: Schema.optionalKey(Schema.Literal(true)),
-  at: Text,
+  at: OptionalText,
 });
 export type Applied = Types.Mutable<typeof Applied.Type>;
 

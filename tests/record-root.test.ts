@@ -4,14 +4,14 @@ import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Effect, Layer, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
-import { folderTracker } from '../src/tracker.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
-import { loadGraph } from '../src/folder.ts';
+
 import { start as main, writeTriggeringIssue } from '../src/main.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, reply, seeded, start, wrote } from './fixtures.ts';
+import { harnesses, reply, seeded, start, wrote, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import { git } from './kit.ts';
 
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
@@ -38,7 +38,7 @@ it('restores an instance from a copy of its folder without the cache', async () 
   const i = await ensureInstance(root, 'test', w.seed);
   await ensureBase(i);
   const dir = await ensureGraph(i);
-  const graph = await Effect.runPromise(loadGraph(dir, harnesses));
+  const graph = await Effect.runPromise(loadShippedGraph(dir, harnesses));
   await writeTriggeringIssue(
     { ...graph, trust: [i.owner] },
     folderTracker(i.tracker, i.owner),
@@ -49,7 +49,8 @@ it('restores an instance from a copy of its folder without the cache', async () 
   Object.assign(process.env, { AGENTGRAPH_TRACKER: i.tracker, AGENTGRAPH_TRUST: i.owner });
   const push = { kind: 'push', branch: 'agentgraph/1', message: 'feat: add hello' };
   const pull = { kind: 'pull_request', branch: 'agentgraph/1', base: 'main', title: 'Add hello', body: '' };
-  const [run] = await main({ graph: dir, issue: 1, data: i.data, marked: true, base: i.base }, s =>
+  const setup = await readTestSetup();
+  const [run] = await main({ graph: dir, issue: 1, data: i.data, marked: true, base: i.base, setup }, s =>
     Layer.mergeAll(
       folderTracker(s.tracker as string, undefined, s.trust),
       fileStore(s.data),

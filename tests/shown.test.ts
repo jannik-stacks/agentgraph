@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { comments } from '../src/plugins/comments.ts';
 import { context, findIssueStatus, formatStatusHeader, proposeQuestion, type IssueWithPull } from '../src/context.ts';
 import { formatRunMark, makeBodyWithStatus, removeRunLink, type Issue } from '../src/event.ts';
 import { makeStatusLabel } from '../src/tracker.ts';
@@ -37,7 +38,7 @@ const on = (pull?: Issue, events = [spoke('maintainer'), spoke('bot[bot]')]): Is
   ...(pull && { pull: { ...pull, events: [] } }),
 });
 const bodies = (before: Run | undefined, now: Run, t = on(), runs: Run[] = []) =>
-  proposeQuestion(before, now, t, runs, 'http://studio:5492/').map(p => p.body);
+  proposeQuestion(before, now, t, runs, 'http://studio:5492/', comments.syntax!.format).map(p => p.body);
 
 describe('the issue status', () => {
   it('comes from the runs on the issue', () => {
@@ -74,14 +75,14 @@ describe('the issue status', () => {
   });
 
   it('counts a run waiting on a run it started as working', () => {
-    const child = { ...run, id: 'child', by: run.id, status: 'done' as const };
+    const child = { ...run, id: 'child', parent: run.id, status: 'done' as const };
     expect(findIssueStatus([{ ...run, status: 'waiting', waiting: { on: 'run', id: 'child' } }, child], true)).toBe(
       'working'
     );
   });
 
   it('takes a question worded like a wait on a run as a question', () => {
-    const child = { ...run, id: 'child', by: run.id, status: 'done' as const };
+    const child = { ...run, id: 'child', parent: run.id, status: 'done' as const };
     expect(findIssueStatus([{ ...run, status: 'waiting', reason: 'waiting on child' }, child], true)).toBe(
       'needs-answer'
     );
@@ -114,7 +115,7 @@ describe('the question', () => {
     expect(bodies(run, parked)[0]).toBe(
       '@maintainer Paused on an agentgraph problem, not this change. Reply `/agent` to retry.\n\nRun: http://studio:5492/runs/issue-7'
     );
-    const child = { ...run, id: 'child', by: run.id };
+    const child = { ...run, id: 'child', parent: run.id };
     expect(bodies(run, { ...run, status: 'waiting', waiting: { on: 'run', id: 'child' } }, on(), [child])).toEqual([]);
   });
 
@@ -178,7 +179,7 @@ describe('the status header', () => {
   });
 
   it('shows the spend against the usd-per-run a run works with', () => {
-    const limited = { ...run, id: 'priced', limits: { usdPerRun: { value: 40 }, minutes: { value: 30 } } };
+    const limited = { ...run, id: 'priced', costNote: 'of $40' };
     expect(header([limited])).toContain('| running | $0.42 of $40 |');
   });
 

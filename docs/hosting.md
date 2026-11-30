@@ -32,6 +32,8 @@ Containers use uid 1000. Keep credentials in service environments or secret file
 
 Follow the [recipe](../examples/deploy/vps) for commands and socket-group configuration.
 
+The recipe turns on the [webhook listener](github.md#webhooks) and publishes it on `127.0.0.1:5188` only. Put a TLS proxy in front, point the App webhook at `https://<host>/github` and keep the App's `webhook-secret` beside `app.pem`. The container health check fetches `/health`. A `plugins` key in `instance.yaml` replaces the recipe's `AGENTGRAPH_PLUGINS`, so repeat `listen` there if you set one.
+
 The Docker socket grants host control. Use matching data paths on the host and in containers. Use a separate Docker daemon from `infra/local`.
 
 ## One image
@@ -54,7 +56,7 @@ Seed the R2 bucket `agentgraph-data` with `data.tar.gz` containing `live/instanc
 
 See [box capabilities](sandbox.md#runners).
 
-Restarts restore files and toolchains without rerunning `setup`. <!-- code: src/remote.ts#whyBoxRefused -->
+Restarts restore files and toolchains without rerunning `setup`. <!-- code: src/plugins/runners/remote.ts#whyBoxRefused -->
 
 R2 checkpoints run every five minutes and on stop. A crash can lose changes since the last checkpoint. A failed restore stops startup. The recipe does not serve the studio.
 

@@ -3,38 +3,36 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlin
 import { delimiter, dirname, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { findIssueNumbers, folderTracker, Tracker, runLocked, writeIssueFile } from '../src/tracker.ts';
-import type { Proposal } from '../src/proposal.ts';
+import { Tracker } from '../src/tracker.ts';
 import {
-  ensureGraph,
-  ensureInstance,
-  writePullToRepo,
-  writeLabels,
+  findIssueNumbers,
+  folderTracker,
   mergePull,
-  ensureBase,
+  runLocked,
   writeClosed,
   writeComment,
-  writeLineComment,
-  writeReview,
-  formatGraphName,
-  whyGraphUncommitted,
-  writeInstanceProvider,
-} from '../src/instance.ts';
-import { scanIssuesAndRunningRuns, tick } from '../src/run/trigger.ts';
+  writeIssueFile,
+  writePullToRepo,
+} from '../src/plugins/folder.ts';
+import type { Proposal } from '../src/proposal.ts';
+import { ensureGraph, ensureInstance, ensureBase } from '../src/instance.ts';
+import { formatGraphName, whyGraphUncommitted, writeInstanceProvider } from '../bin/instance.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { syncIssue } from '../src/run/sync.ts';
 
 import { begin } from '../src/workflow.ts';
-import { loadGraph } from '../src/folder.ts';
+
 import { fileStore, Store } from '../src/store.ts';
 import { start as main, writeTriggeringIssue } from '../src/main.ts';
 import { createLoopLock, findLoopLock, readLoopHolder } from '../src/owner.ts';
 import { type SessionEvent } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, reply, start, wrote } from './fixtures.ts';
+import { harnesses, reply, start, wrote, makeCliCall, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import type { Services } from '../src/run/execute.ts';
 import { findStatus, git, issuePath, tmp, writeIssueAt } from './kit.ts';
 
-import { dirs, makeTrackerWorld as world } from './tracker-cli-fixtures.ts';
+import { dirs, makeTrackerWorld as world, writeLabels, writeLineComment, writeReview } from './tracker-cli-fixtures.ts';
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 const holdLock = async (dir: string) => {
@@ -50,16 +48,16 @@ describe('the human verbs on a tracker folder', () => {
     const w = world();
     await w.tracker('init', w.seed);
     await w.tracker('issue', 'A question');
-    const [run] = await w.run([[start('say'), reply({ kind: 'comment', body: 'Here is the answer.' })]], 1, {
-      kind: 'say',
-      issue: 1,
-      text: 'Explain the project',
-    });
+    const [run] = await w.run(
+      [[start('say'), reply({ kind: 'comment', body: 'Here is the answer.' })]],
+      1,
+      makeCliCall('answer', { issue: 1, input: { text: 'Explain the project' } })
+    );
     expect(run!.status).toBe('done');
     expect(await w.tracker('show', '1')).toContain('Here is the answer.');
-    await expect(w.run([], 1, { kind: 'say', issue: 1, comment: 'missing', text: 'Explain' })).rejects.toThrow(
-      'no review comment'
-    );
+    await expect(
+      w.run([], 1, makeCliCall('answer', { issue: 1, input: { text: 'Explain', under: 'missing' } }))
+    ).rejects.toThrow('no review comment');
   });
 
   it.each([0, 1])('keeps say text in the router prompt with %i checkout failures', async failures => {
@@ -69,7 +67,7 @@ describe('the human verbs on a tracker folder', () => {
     const [run] = await w.run(
       [[start('router'), reply({ kind: 'comment', body: 'Here is why.' })]],
       1,
-      { kind: 'say', issue: 1, text: 'Explain the retry path' },
+      makeCliCall('answer', { issue: 1, input: { text: 'Explain the retry path' } }),
       failures
     );
     expect(run!.status).toBe('done');
@@ -78,7 +76,7 @@ describe('the human verbs on a tracker folder', () => {
       .split('\n')
       .map(l => JSON.parse(l));
     expect(trace.filter(t => t.prompt).map(t => t.prompt.prompt)).toEqual([
-      expect.stringContaining('@cli: /agent Explain the retry path'),
+      expect.stringContaining('@cli: Explain the retry path'),
     ]);
     expect(trace.filter(t => t.outcome?.question === 'SandboxError: no commit for main')).toHaveLength(failures);
   });
@@ -86,7 +84,7 @@ describe('the human verbs on a tracker folder', () => {
   it('gives comments from two racing processes different ids', async () => {
     const dir = tmp('tracker-race');
     dirs.push(dir);
-    const trackerTs = join(import.meta.dirname, '..', 'src', 'tracker.ts');
+    const trackerTs = join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts');
     await writeIssueFile(dir, { title: 'Race', author: 'a', labels: [] }, '');
     const writer = `import { writeTimelineEvent } from ${JSON.stringify(trackerTs)};
 const comment = i => ({ issue: 1, kind: 'comment', actor: 'a', trusted: true, comment: { body: String(i) } });
@@ -174,7 +172,7 @@ await Promise.all(Array.from({ length: 50 }, (_, i) => writeTimelineEvent(proces
     const head = git(w.seed, 'rev-parse', 'HEAD');
     const pr = await writeIssueFile(w.dir, { title: 'Fix it', author: 'agentgraph[bot]', labels: [] }, '');
     writeIssueAt(issuePath(w.dir, pr, 'pull.json'), JSON.stringify({ branch: 'agentgraph/1-2', base: 'main', head }));
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     const run = begin(graph.workflows.issue!, { id: 'issue-1', issue: 1, started: '2026-10-16T00:00:01.000Z' });
     await Effect.runPromise(
       Effect.flatMap(Store, s => s.put({ ...run, checkout: { branch: 'agentgraph/1-2', base: 'main' } })).pipe(
@@ -191,7 +189,7 @@ await Promise.all(Array.from({ length: 50 }, (_, i) => writeTimelineEvent(proces
     dirs.push(dir);
     const n = await writeIssueFile(dir, { title: 'Race', author: 'morgan', labels: [] }, '');
     await writeComment(dir, 'morgan', n, 'first');
-    const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'tracker.ts'));
+    const tracker = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
     const child = spawn(
       process.execPath,
       [
@@ -233,7 +231,7 @@ await runLocked(dir, async () => {
     const w = world();
     await w.tracker('init', w.seed);
     await w.tracker('issue', 'A question');
-    const [run] = await w.run([], 1, { kind: 'say', issue: 1, text: 'Explain the project' }, 2);
+    const [run] = await w.run([], 1, makeCliCall('answer', { issue: 1, input: { text: 'Explain the project' } }), 2);
     expect(run).toMatchObject({ status: 'waiting', retried: true });
   });
 
@@ -241,7 +239,12 @@ await runLocked(dir, async () => {
     const w = world();
     await w.tracker('init', w.seed);
     await w.tracker('issue', 'A question');
-    const [parked] = await w.run([], 1, { kind: 'say', issue: 1, text: 'Remember the original request' }, 2);
+    const [parked] = await w.run(
+      [],
+      1,
+      makeCliCall('answer', { issue: 1, input: { text: 'Remember the original request' } }),
+      2
+    );
     const { waiting: _waiting, ...running } = { ...parked!, status: 'running' as const, retried: true as const };
     await Effect.runPromise(Effect.flatMap(Store, store => store.put(running)).pipe(Effect.provide(fileStore(w.data))));
     const lock = join(w.data, '.locks', `${running.id}.lock`);
@@ -263,7 +266,7 @@ await runLocked(dir, async () => {
     const w = world();
     await w.tracker('init', w.seed);
     const data = w.data;
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     const run = begin(graph.workflows.triage!, { id: 'triage-1', issue: 1, started: '2026-10-16T00:00:01.000Z' });
     const { issue: _issue, ...imported } = { ...run, id: 'import-1' };
     await Effect.runPromise(
@@ -318,7 +321,7 @@ await runLocked(dir, async () => {
     await w.tracker('init', w.seed);
     await w.tracker('issue', 'A task');
     const data = w.data;
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     const parked = {
       ...begin(graph.workflows.triage!, { id: 'triage-1', issue: 1, started: '2026-10-16T00:00:01.000Z' }),
       status: 'waiting' as const,
@@ -368,7 +371,8 @@ await runLocked(dir, async () => {
       process.execPath,
       [
         runTs,
-        'dispatch',
+        'start',
+        '--issue',
         '1',
         '--dir',
         sandboxGraph,
@@ -399,11 +403,11 @@ await runLocked(dir, async () => {
     const [run] = await Effect.runPromise(
       Effect.flatMap(Store, store => store.list()).pipe(Effect.provide(fileStore(w.data)))
     );
-    expect(run).toMatchObject({ workflow: 'triage', status: 'running', by: 'cli' });
-    await expect(w.run([], 1, { kind: 'dispatch', issue: 1, workflow: 'triage' })).rejects.toThrow(
+    expect(run).toMatchObject({ workflow: 'triage', status: 'running', parent: 'cli' });
+    await expect(w.run([], 1, makeCliCall('start', { workflow: 'triage', issue: 1 }))).rejects.toThrow(
       'a live run holds #1'
     );
-    await expect(w.run([], 1, { kind: 'dispatch', issue: 1, workflow: 'nope' })).rejects.toThrow(
+    await expect(w.run([], 1, makeCliCall('start', { workflow: 'nope', issue: 1 }))).rejects.toThrow(
       'the graph has no workflow nope'
     );
     const stored = await Effect.runPromise(
@@ -421,9 +425,10 @@ await runLocked(dir, async () => {
       process.execPath,
       [
         runTs,
-        'dispatch',
-        '1',
+        'start',
         'what is left?',
+        '--issue',
+        '1',
         '--dir',
         sandboxGraph,
         '--repo',
@@ -451,15 +456,13 @@ await runLocked(dir, async () => {
     const [run] = await Effect.runPromise(
       Effect.flatMap(Store, store => store.list()).pipe(Effect.provide(fileStore(data)))
     );
-    expect(run).toMatchObject({ workflow: 'router', status: 'running', by: 'cli', said: [{ issue: 1 }] });
+    expect(run).toMatchObject({ workflow: 'router', status: 'running', parent: 'cli', replyTo: [{ issue: 1 }] });
     await w.run([[start('router'), reply({ kind: 'comment', body: 'Only tests.' })]], 1);
     const trace = readFileSync(join(data, run!.id, 'trace.jsonl'), 'utf8')
       .trim()
       .split('\n')
       .map(l => JSON.parse(l));
-    expect(trace.find(t => t.prompt).prompt.prompt).toMatch(
-      /^## What you were asked\n\n@cli: \/agent what is left\?\n/
-    );
+    expect(trace.find(t => t.prompt).prompt.prompt).toMatch(/^## What you were asked\n\n@cli: what is left\?\n/);
   });
 
   it('recovers a PR review command passed by the repo cursor with a per-issue sweep', async () => {
@@ -479,7 +482,7 @@ await runLocked(dir, async () => {
       [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
     ]);
     await w.tracker('comment', '2', '/agent explain this line', '--line', 'hello.txt:1');
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     const run = <A, E>(effect: Effect.Effect<A, E, Services>) =>
       Effect.runPromise(
         effect.pipe(
@@ -494,7 +497,7 @@ await runLocked(dir, async () => {
         )
       );
     await w.tracker('issue', 'Newer work');
-    const [newer] = await w.run([], 3, { kind: 'dispatch', issue: 3, workflow: 'triage' });
+    const [newer] = await w.run([], 3, makeCliCall('start', { workflow: 'triage', issue: 3 }));
     await run(
       Effect.flatMap(Store, store =>
         Effect.andThen(
@@ -508,7 +511,7 @@ await runLocked(dir, async () => {
         )
       )
     );
-    expect(await run(tick(graph, undefined, false, 30_000))).toEqual([]);
+    expect(await run(syncIssue(graph, { debounce: 30_000 }))).toEqual([]);
     const recovered = await run(scanIssuesAndRunningRuns(graph));
     expect(recovered.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     expect(await w.tracker('show', '2')).toContain('Here is why.');
@@ -594,7 +597,7 @@ describe('an instance', () => {
     const i = await ensureInstance(root, 'seed', w.seed);
     const graph = join(w.seed, '.agentgraph');
     cpSync(join(import.meta.dirname, '..', 'examples', 'starter'), graph, { recursive: true });
-    const trackerTs = JSON.stringify(join(import.meta.dirname, '..', 'src', 'tracker.ts'));
+    const trackerTs = JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'));
     mkdirSync(join(graph, 'plugins'));
     writeFileSync(
       join(graph, 'plugins', 'mine.ts'),
@@ -625,7 +628,7 @@ export default { name: 'mine', tracker: host => (writeFileSync(host.dir + '.pick
     mkdirSync(join(graph, 'plugins'));
     writeFileSync(
       join(graph, 'plugins', 'moved.ts'),
-      `import { folder } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'tracker.ts'))};
+      `import { folder } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'))};
 export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: host.dir + '/issues' }) };`
     );
     const file = join(i.dir, 'instance.yaml');
@@ -656,7 +659,9 @@ export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: 
     ['failing tests', { test: 'exit 1' }, 1],
   ] as const)('runs the starter check with %s', async (_name, scripts, code) => {
     const dir = tmp('starter-check');
-    const graph = await Effect.runPromise(loadGraph(join(import.meta.dirname, '..', 'examples', 'starter'), harnesses));
+    const graph = await Effect.runPromise(
+      loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'starter'), harnesses)
+    );
     if (scripts !== undefined) writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts }));
     const checked = spawnSync('sh', ['-c', graph.checks.tests!.run!], { cwd: dir, encoding: 'utf8' });
     expect(checked.status, checked.stderr).toBe(code);
@@ -685,7 +690,7 @@ export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: 
     expect((await ensureInstance(root, 'seed', w.seed)).made).toBe(false);
     expect(await ensureBase(i)).toBeUndefined();
     expect(await ensureGraph(i, sandboxGraph)).toBe(sandboxGraph);
-    const graph = await Effect.runPromise(loadGraph(sandboxGraph, harnesses));
+    const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     expect(
       await writeTriggeringIssue(
         { ...graph, trust: [i.owner] },
@@ -702,8 +707,8 @@ export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: 
     expect(readFileSync(issuePath(i.tracker, 1), 'utf8')).toContain('urgent');
 
     Object.assign(process.env, { AGENTGRAPH_TRACKER: i.tracker, AGENTGRAPH_TRUST: i.owner });
-    const run = (turns: SessionEvent[][], issue: number | 'all' = 1) =>
-      main({ graph: sandboxGraph, issue, data: i.data, marked: true, base: i.base }, s =>
+    const run = async (turns: SessionEvent[][], issue: number | 'all' = 1) =>
+      main({ graph: sandboxGraph, issue, data: i.data, marked: true, base: i.base, setup: await readTestSetup() }, s =>
         Layer.mergeAll(
           folderTracker(s.tracker as string, undefined, s.trust),
           fileStore(s.data),
@@ -769,7 +774,14 @@ export default { name: 'moved', tracker: host => folder.tracker({ ...host, dir: 
         at: '1',
         step: 'implement',
         key: 's1',
-        event: { type: 'start', session: 's1', harness: 'custom', provider: 'original', model: 'm', home: '/tmp' },
+        sessionEvent: {
+          type: 'start',
+          session: 's1',
+          harness: 'custom',
+          provider: 'original',
+          model: 'm',
+          home: '/tmp',
+        },
       },
       { at: '2', step: 'implement', key: 's1', session: { resumed: false, ended: 'login', usd: 0 } },
       {

@@ -1,7 +1,14 @@
 import { Schema } from 'effect';
-import type { Harness, Piece } from '../src/harnesses.ts';
+import type { Harness, HarnessStreamPart } from '../src/harnesses.ts';
 import { makeResultServer } from '../src/result.ts';
-import { getBlockText, makeCacheCounts, makeLineParser, some, splitToolPattern } from './helpers.ts';
+import {
+  getBlockText,
+  makeCacheCounts,
+  makeLineParser,
+  makeToolClassifier,
+  some,
+  splitToolPattern,
+} from './helpers.ts';
 
 const { String: Str, Number: Num, Unknown, Struct, optional: opt } = Schema;
 
@@ -28,17 +35,12 @@ const writeAuth = 'umask 077; printf %s "$AGENTGRAPH_CHATGPT_AUTH" > /tmp/codex-
 export const makeCodexHarness = (): Harness => ({
   name: 'codex',
   package: '@openai/codex',
-  classify: tool => {
-    const name = splitToolPattern(tool)[1] ?? tool;
-    if (writing.includes(name)) return 'write';
-    if (['read', 'grep', 'glob'].includes(name)) return 'read';
-    return undefined;
-  },
+  classify: makeToolClassifier({ write: writing, read: ['read', 'grep', 'glob'] }),
   key: 'AGENTGRAPH_LLM_API_KEY',
   cumulative: true,
   check: ({ tools }) => [
     ...tools
-      .filter(tool => splitToolPattern(tool)[2] !== undefined && !tool.startsWith('bash('))
+      .filter(tool => splitToolPattern(tool).glob !== undefined && !tool.startsWith('bash('))
       .map(tool => `cannot limit a tool to a pattern such as ${tool}`),
     ...(writes(tools) && !isWriter(tools) ? ['can only grant edit, write and bash together'] : []),
   ],
@@ -92,7 +94,7 @@ export const makeCodexHarness = (): Harness => ({
   },
   parse: () => {
     let failed: string | undefined;
-    return makeLineParser(CodexLine, (line): Piece[] => {
+    return makeLineParser(CodexLine, (line): HarnessStreamPart[] => {
       if (line.type === 'thread.started' && line.thread_id) return [{ type: 'session', id: line.thread_id }];
       const item = line.item;
       if (line.type === 'item.completed' && item) {

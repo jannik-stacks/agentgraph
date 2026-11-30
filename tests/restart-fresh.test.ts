@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { tick } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
 import { Tracker } from '../src/tracker.ts';
 import { begin } from '../src/workflow.ts';
@@ -32,7 +32,7 @@ describe('restart after a closed pull request', () => {
     await run(Effect.flatMap(Store, s => s.put(first)));
     where.human('/agent:restart', '2026-10-17T00:00:00.000Z');
 
-    const [second] = await run(tick(unchecked));
+    const [second] = await run(syncIssue(unchecked));
 
     const runs = await run(Effect.flatMap(Store, s => s.list({ issue: 7 })));
     const pulls = await run(Effect.flatMap(Tracker, t => t.issues({})));

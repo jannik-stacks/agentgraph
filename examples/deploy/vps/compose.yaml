@@ -12,8 +12,16 @@ services:
     env_file: [.env]
     environment:
       AGENTGRAPH_APP_KEY_FILE: /run/secrets/app_key
+      AGENTGRAPH_APP_WEBHOOK_SECRET_FILE: /run/secrets/webhook_secret
+      AGENTGRAPH_PLUGINS: '{"github":{"listen":{"port":5188,"host":"0.0.0.0"}}}'
+    ports: ["127.0.0.1:5188:5188"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5188/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
     group_add: ["${DOCKER_GID:?set DOCKER_GID in .env to the group of /var/run/docker.sock}"]
-    secrets: [app_key]
+    secrets: [app_key, webhook_secret]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /var/lib/agentgraph:/var/lib/agentgraph
@@ -23,3 +31,5 @@ services:
 secrets:
   app_key:
     file: ./app.pem
+  webhook_secret:
+    file: ./webhook-secret

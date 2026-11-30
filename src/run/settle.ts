@@ -1,19 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { Effect, Stream, Schedule } from 'effect';
-import { type Workflow, isQuiet } from '../workflow.ts';
+import { type Workflow, isQuiet, isRunDone } from '../workflow.ts';
+import { isParked } from '../verbs.ts';
 import { currentRunLinkRef, Tracker } from '../tracker.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
-import { Store } from '../store.ts';
+import { Store, readLockedRun } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { LockHeldError } from '../owner.ts';
-import { type StatusChange, readPlugins } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
 import { getSha } from '../hash.ts';
-import { getRunSpend } from '../trace.ts';
-import type { Applied, Event } from '../event.ts';
+import type { Applied } from '../event.ts';
 import type { Services } from './execute.ts';
-import { runEndedChecks } from './evaluate.ts';
-import { readIssueWithPull } from './hear.ts';
+import { runChecksOnEndedRun } from './check.ts';
+import { readIssueWithPull, readRunSpend, runHooks } from './events.ts';
 import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
 
 export const useRunLink =
@@ -25,30 +24,17 @@ export const useRunLink =
         : { run: run.id, step: run.step, ...(session && { session }) }
     );
 
-export const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
-  run.status === 'waiting' && run.retried === true && run.waiting?.on === 'engine';
-
-export const readRunSpend = (id: string) =>
-  Effect.flatMap(Store, store =>
-    Effect.zipWith(
-      Stream.runCollect(Stream.filter(store.read(id), line => 'session' in line)),
-      store.readChecks(id),
-      (sessions, checks) => getRunSpend([...sessions, ...checks])
-    )
-  );
-
 export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | undefined, StoreError, Services> =>
   Effect.gen(function* () {
     const store = yield* Store;
-    if (!(yield* Effect.isSuccess(store.lock(id)))) return;
-    const ended = yield* store.get(id);
-    if (!ended?.owed?.length) return ended;
+    const ended = yield* readLockedRun(id);
+    if (!ended?.pendingChecks?.length) return ended;
     let run = ended;
-    yield* runEndedChecks(makeRunGraph(graph, ended), ended, ended.owed, {
+    yield* runChecksOnEndedRun(makeRunGraph(graph, ended), ended, ended.pendingChecks, {
       settled: name => {
-        const { owed: before = [], ...rest } = run;
+        const { pendingChecks: before = [], ...rest } = run;
         const left = before.filter(n => n !== name);
-        run = { ...rest, ...(left.length > 0 && { owed: left }) };
+        run = { ...rest, ...(left.length > 0 && { pendingChecks: left }) };
         return store.put(run);
       },
     });
@@ -63,16 +49,17 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
       .lock(`status-${run.issue}`)
       .pipe(Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('50 millis') }));
     const tracker = yield* Tracker;
+    const before = yield* store.get(run.id);
     let shown = true;
+    let next = run;
     if (!isQuiet(w)) {
-      const before = yield* store.get(run.id);
       const t = yield* readIssueWithPull(w, run, graph);
       const pulled = (t.pull ?? t.issue.pull) !== undefined;
       const others = (yield* store.list({ issue: run.issue })).filter(r => {
         const of = graph.workflows[r.workflow];
         return r.id !== run.id && of !== undefined && !isQuiet(of);
       });
-      const from = findIssueStatus(run.unshown || !before ? others : [...others, before], pulled);
+      const from = findIssueStatus(run.statusUnsynced || !before ? others : [...others, before], pulled);
       const to = findIssueStatus([...others, run], pulled)!;
       if (to !== from && graph.status !== false && tracker.status)
         shown = yield* tracker.status(run.issue, to, graph.status).pipe(
@@ -80,9 +67,15 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
           Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of issue ${run.issue}`, e), false))
         );
       if (to !== from && shown)
-        yield* announce(graph, { issue: run.issue, repo: graph.repo, to, ...(from && { from }) });
-      const said = yield* Effect.forEach(proposeQuestion(before, run, t, [...others, run], tracker.studio), p =>
-        tracker.apply((t.pull ?? t.issue).number, p)
+        next = yield* runHooks(graph, next, 'status', {
+          issue: run.issue,
+          repo: graph.repo,
+          to,
+          ...(from && { from }),
+        });
+      const posted = yield* Effect.forEach(
+        proposeQuestion(before, run, t, [...others, run], tracker.studio, graph.registry.syntaxes[0]?.format),
+        p => tracker.apply((t.pull ?? t.issue).number, p)
       );
       if (tracker.writeStatusHeader) {
         const runs = [...others, run];
@@ -105,62 +98,30 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<
           )
         );
       }
-      yield* writeAppliedTrace(run.id, run.step, said);
+      yield* writeAppliedTrace(run.id, run.step, posted);
     }
-    if (shown === !run.unshown) return run;
-    const { unshown: _unshown, ...rest } = run;
-    const next = { ...rest, ...(!shown && { unshown: true as const }) };
-    yield* store.put(next);
-    return next;
+    const ended = isRunDone(run) && !(before && isRunDone(before));
+    if (ended) next = yield* runHooks(graph, next, 'end', { issue: run.issue, status: run.status });
+    if (shown === !next.statusUnsynced && next === run && !ended) return run;
+    const { statusUnsynced: _statusUnsynced, ...rest } = next;
+    const saved = { ...rest, ...(!shown && { statusUnsynced: true as const }) };
+    yield* store.put(saved);
+    return saved;
   }).pipe(
     Effect.scoped,
     useRunLink(run),
     Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of run ${run.id}`, e), run))
   );
 
-export const writeEyes = (run: Run, issue: number, m: Event) =>
-  Effect.gen(function* () {
-    if (m.kind !== 'comment' && m.kind !== 'label' && m.kind !== 'column') return;
-    if (m.kind === 'comment' && !m.comment?.id) return;
-    const react: Extract<Proposal, { kind: 'react' }> = {
-      kind: 'react',
-      ...(m.comment && { comment: m.comment.id, ...(m.comment.path !== undefined && { review: true }) }),
-    };
-    const applied = yield* (yield* Tracker).apply(issue, react);
-    yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
-    return applied.ok ? { issue, undo: react } : undefined;
-  }).pipe(Effect.catchTag('TrackerError', e => Effect.logWarning(`react for run ${run.id}`, e)));
-
-const announce = (graph: Graph, change: StatusChange) =>
-  Effect.gen(function* () {
-    const tracker = yield* Tracker;
-    const { writeField } = tracker;
-    const { hooks } = yield* Effect.tryPromise(() => readPlugins(graph.dir, graph.plugins));
-    for (const hook of hooks)
-      yield* Effect.tryPromise(async () =>
-        hook.status(change, {
-          repo: graph.repo,
-          settings: hook.settings,
-          tracker: {
-            searchIssues: (...args) => Effect.runPromise(tracker.searchIssues(...args)),
-            ...(writeField && { writeField: (issue, field) => Effect.runPromise(writeField(issue, field)) }),
-          },
-        })
-      ).pipe(Effect.catch(e => Effect.logWarning(`status hook of plugin ${hook.plugin}`, e)));
-  }).pipe(Effect.catch(e => Effect.logWarning('status hooks', e)));
-
-export const writeMovedStatus = (w: Workflow, asked: Run, moved: Run, graph: Graph) => {
+export const writeMovedStatus = (w: Workflow, current: Run, moved: Run, graph: Graph) => {
   const { waiting: _waiting, retried: _retried, ...rest } = moved;
-  return writeStatus(w, isParked(asked) && isParked(moved) ? rest : moved, graph);
+  return writeStatus(w, isParked(current) && isParked(moved) ? rest : moved, graph);
 };
 
 export const writeAppliedTrace = (id: string, step: string, applied: Applied[]) =>
   Effect.flatMap(Store, store =>
     store.trace(id, ...applied.filter(a => !a.operation).map(a => ({ at: new Date().toISOString(), step, applied: a })))
   );
-
-export const removeThreads = (run: Run): Run =>
-  run.said ? { ...run, said: run.said.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
 
 export const getOperationKey = (run: Run, issue: number, proposal: Proposal, slot: string, tree?: string) =>
   getSha(
@@ -219,8 +180,8 @@ export const writeProposals = (
   Effect.flatMap(Tracker, tracker =>
     Effect.gen(function* () {
       const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
-      const open = (run.said ?? []).filter(s => s.under === undefined || !threads.has(s.under));
-      const places = open.length > 0 ? open : [{ issue: run.said?.[0]?.issue ?? to ?? run.issue }];
+      const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));
+      const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? run.issue }];
       const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
       const sent = proposals
         .toSorted((a, b) => Number(b.kind === 'push') - Number(a.kind === 'push'))
@@ -228,7 +189,7 @@ export const writeProposals = (
           p.kind !== 'comment'
             ? [[run.issue, p]]
             : p.under !== undefined
-              ? [[run.said?.find(s => s.under === p.under)?.issue ?? to ?? run.issue, p]]
+              ? [[run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? run.issue, p]]
               : [[place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }]]
         );
       const applied: Applied[] = [];

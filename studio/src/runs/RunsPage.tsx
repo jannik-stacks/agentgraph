@@ -1,8 +1,7 @@
 import { atom, type ExtractAtomValue, useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useEffect, useMemo, useState } from 'react';
-import { isOnIssue } from '../../../src/graph.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps } from '../../../src/status.ts';
-import { formatReason } from '../../../src/types.ts';
+import { formatReason, isOnIssue } from '../../../src/types.ts';
 import {
   getRunsAtom,
   instances,
@@ -56,11 +55,11 @@ const splitRunsByIssue = (runs: ServedRun[]) => {
   const byIssue = new Map<number, { workflows: Set<string>; title?: string | undefined; body?: string | undefined }>();
   for (const { run } of runs.toSorted((a, b) => a.run.started.localeCompare(b.run.started))) {
     if (run.issue === undefined) continue;
-    const seen = byIssue.get(run.issue) ?? { workflows: new Set() };
+    const entry = byIssue.get(run.issue) ?? { workflows: new Set() };
     byIssue.set(run.issue, {
-      workflows: seen.workflows.add(run.workflow),
-      title: run.title ?? seen.title,
-      body: run.body ?? seen.body,
+      workflows: entry.workflows.add(run.workflow),
+      title: run.title ?? entry.title,
+      body: run.body ?? entry.body,
     });
   }
   return [...byIssue]

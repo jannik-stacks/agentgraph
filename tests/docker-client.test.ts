@@ -3,19 +3,18 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync
 import { basename, delimiter, dirname, join } from 'node:path';
 import { Effect, Exit, Layer, Logger, Redacted, type Scope, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { dockerArgs, ensureDockerHost, readImage } from '../src/docker.ts';
+import { dockerArgs, ensureDockerHost, readImage } from '../src/plugins/runners/docker.ts';
 import { ensureInstance } from '../src/instance.ts';
 import { commitCheckoutOnce } from '../src/git.ts';
 import {
   dependencyDirs,
-  discard,
+  removeSharedMounts,
   createSharedMounts,
-  writeCheckoutOwner,
-  findDeadCheckouts,
   readDependencySkeleton,
   removeOrphanedVolumes,
-  written,
-} from '../src/env.ts';
+  readCacheWriteCount,
+} from '../src/plugins/runners/env.ts';
+import { findDeadCheckouts, writeCheckoutOwner } from '../src/mirror.ts';
 import { isOwnerRunning, startHeartbeat } from '../src/owner.ts';
 import { harnessSession } from '../src/harnesses.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -104,9 +103,10 @@ describe('docker with a stand-in docker client', () => {
         .find(line => line.includes('--entrypoint socat'))!;
       const name = /--name (agentgraph-tools-[a-f0-9]+)/.exec(relay)![1]!;
       expect(relay).toContain('--network agentgraph-egress --add-host host.docker.internal:host-gateway');
-      expect(relay).toContain(
-        '--read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 32m --pids-limit 64'
+      expect(relay).toMatch(
+        /^run --log-driver none --pull never --cap-drop=ALL --security-opt no-new-privileges=true /
       );
+      expect(relay).toContain('--read-only --memory 32m --pids-limit 64');
       expect(relay).toContain(
         '--entrypoint socat agentgraph-egress:local TCP-LISTEN:4321,fork,reuseaddr TCP:host.docker.internal:4321'
       );
@@ -274,6 +274,21 @@ describe('docker with a stand-in docker client', () => {
     expect(args(false).filter(a => a.endsWith(',readonly'))).toEqual(['type=bind,src=/m,dst=/m,readonly']);
   });
 
+  it('mounts a session input read-only over the checkout input, and its output writable even for a read-only command', () => {
+    const box = { mounts: [{ src: '/checkout-input', dst: '/input', readonly: true }] };
+    const binds = (io: { input?: string; output?: string }) =>
+      dockerArgs(command('/w', { readonly: true, ...io }), 'img', 'n', box).filter(a => a.startsWith('type='));
+    expect(binds({ input: '/run/k/input', output: '/run/k/output' })).toEqual([
+      'type=bind,src=/w,dst=/work,readonly',
+      'type=bind,src=/run/k/input,dst=/input,readonly',
+      'type=bind,src=/run/k/output,dst=/output',
+    ]);
+    expect(binds({})).toEqual([
+      'type=bind,src=/w,dst=/work,readonly',
+      'type=bind,src=/checkout-input,dst=/input,readonly',
+    ]);
+  });
+
   it('has no network without the proxy and returns any exit code', async () => {
     const exit = await use(layer, s => s.exec(command(tmp('work'), { args: ['-c', 'fail'] })));
     expect(Exit.isSuccess(exit) && exit.value.code).toBe(3);
@@ -346,7 +361,7 @@ describe('docker with a stand-in docker client', () => {
     expect(binds).toHaveLength(5);
     expect(binds[1]).toMatch(new RegExp(`^type=bind,src=(/private)?${mirror},dst=.*,readonly$`));
     expect(binds[2]).toMatch(new RegExp(`^type=bind,src=(/private)?${mirror}/worktrees/\\w+,dst=`));
-    expect(binds[3]).toMatch(new RegExp(`^type=bind,src=${data}/cache/news/\\w+,dst=/news,readonly$`));
+    expect(binds[3]).toMatch(new RegExp(`^type=bind,src=${data}/cache/input/\\w+,dst=/input,readonly$`));
   });
 
   it.each([
@@ -496,7 +511,7 @@ describe('docker checkout', () => {
     process.env.PATH = `${bin}${delimiter}${path}`;
     try {
       const exit = await use(
-        dockerSandbox({ data: tmp('data'), origin: join(repo, '.git'), local: true, cache: '' }),
+        dockerSandbox({ data: tmp('data'), origin: join(repo, '.git'), mirror: join(repo, '.git'), cache: '' }),
         s => s.readHead(ref)
       );
       expect(exit).toEqual(Exit.succeed(git(repo, 'rev-parse', 'main')));
@@ -935,7 +950,7 @@ describe('disk lifecycle', () => {
   it('layers overlays over the sandbox setup copy where it made a dependency dir and empty volumes elsewhere', async () => {
     await faked({ 'volume inspect': '/lower\\n/u0\\n' }, async log => {
       const sharedMounts = await createSharedMounts(
-        { image: 'img', outputs: ['node_modules', 'dist'], lower: 'agentgraph-lower-k' },
+        { image: 'img', outputs: ['node_modules', 'dist'], key: 'k' },
         'own',
         tmp('work'),
         ['node_modules', 'packages/a/node_modules']
@@ -953,7 +968,7 @@ describe('disk lifecycle', () => {
       expect(log()).toContain('type=volume,src=agentgraph-lower-k,dst=/lower,readonly');
       expect(log()).not.toContain('/u/1/upper');
       expect(log()).toContain(`cp -a '/lower/.agentgraph-env/rest/dist' '/dst/'/`);
-      await discard(sharedMounts);
+      await removeSharedMounts(sharedMounts);
       expect(log()).toContain('volume rm -f agentgraph-layer-own-0-o agentgraph-layer-own-1 agentgraph-layer-own-0');
     });
   });
@@ -963,12 +978,7 @@ describe('disk lifecycle', () => {
       { 'volume inspect': '/lower\\n/u0\\n', 'run*/lower/.agentgraph-env/data/0*-L': "'; exit 1; '" },
       async log => {
         await expect(
-          createSharedMounts(
-            { image: 'img', outputs: ['node_modules'], lower: 'agentgraph-lower-k' },
-            'link',
-            tmp('work'),
-            []
-          )
+          createSharedMounts({ image: 'img', outputs: ['node_modules'], key: 'k' }, 'link', tmp('work'), [])
         ).rejects.toThrow();
         expect(log()).not.toContain('agentgraph-env/data/0,upperdir');
         expect(log()).toContain('volume rm -f agentgraph-layer-link-0');
@@ -1002,9 +1012,9 @@ describe('disk lifecycle', () => {
 
   it('counts the files a checkout wrote over the shared cache', async () => {
     await faked({ run: '3\\n' }, async log => {
-      expect(await written([{ name: 'x-o', dst: '/cache', upper: 'x' }], 'img')).toBe(3);
+      expect(await readCacheWriteCount([{ name: 'x-o', dst: '/cache', upper: 'x' }], 'img')).toBe(3);
       expect(log()).toContain('type=volume,src=x,dst=/u,readonly');
-      expect(await written([{ name: 'y', dst: '/work/node_modules' }], 'img')).toBeUndefined();
+      expect(await readCacheWriteCount([{ name: 'y', dst: '/work/node_modules' }], 'img')).toBeUndefined();
     });
   });
 

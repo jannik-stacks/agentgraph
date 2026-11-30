@@ -2,7 +2,8 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { onTestFinished } from 'vitest';
-import { folderTracker, Tracker, currentRunLinkRef } from '../src/tracker.ts';
+import { Tracker, currentRunLinkRef } from '../src/tracker.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
 import type { Event, IssueStatus, RunLink } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -13,11 +14,11 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, result, seeded, start } from './fixtures.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, issuePath, writeIssueAt } from './kit.ts';
 import {
   type CheckEntry,
-  type Command,
+  type SandboxCommand,
   type Run,
   type SessionEvent,
   type SessionSpec,
@@ -81,8 +82,8 @@ export const services = (
   refuse: (status: IssueStatus) => boolean = () => false
 ) => {
   const specs: SessionSpec[] = [];
-  const commands: Command[] = [];
-  const order: (SessionSpec | Command)[] = [];
+  const commands: SandboxCommand[] = [];
+  const order: (SessionSpec | SandboxCommand)[] = [];
   const marks: [Proposal['kind'], RunLink | undefined][] = [];
   const recording = Layer.effect(
     Session,
@@ -94,7 +95,7 @@ export const services = (
     Sandbox,
     Effect.map(Sandbox, s => ({
       ...s,
-      exec: (c: Command) => (commands.push(c), order.push(c), s.exec(c)),
+      exec: (c: SandboxCommand) => (commands.push(c), order.push(c), s.exec(c)),
     }))
   ).pipe(Layer.provide(hostSandbox(where.origin, where.data)));
   const named = Layer.effect(
@@ -145,7 +146,7 @@ export const bodies = (t: { events: Event[] }) => t.events.flatMap(m => (m.comme
 export const driveStored = (flow: typeof w, r: Run, h: Graph) =>
   Effect.andThen(
     Effect.flatMap(Store, s => s.put(r)),
-    runWorkflow(flow, r, h)
+    runSteps(flow, r, h)
   );
 
 export const settleLongAgo = (id: string) =>

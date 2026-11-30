@@ -13,7 +13,7 @@ describe('commands', () => {
       'bin/commands.mjs',
       'bin/usage.mjs',
       'bin/run.ts',
-      'src/cli.ts',
+      'bin/cli.ts',
       'package.json',
       'studio/package.json',
     ])
@@ -21,7 +21,7 @@ describe('commands', () => {
     write(dir, {
       'README.md':
         'Run `node bin/run.ts check --dir x` and `npm run dev`.\n' +
-        '`node bin/run.ts say 1 hi --line a:1` and `node bin/run.ts dispatch 1 --workflow triage`.\n' +
+        '`node bin/run.ts say 1 hi --line a:1` and `node bin/run.ts start --issue 1 --workflow triage`.\n' +
         '`agi file put /tmp/image.png` runs in the sandbox.\n',
       'infra/github/README.md': '',
       'infra/local/sandbox/agi.mjs': readFileSync(join(root, 'infra/local/sandbox/agi.mjs'), 'utf8'),
@@ -55,7 +55,7 @@ describe('refs coverage', () => {
     const { status, stdout } = spawnSync('node', [join(dir, 'bin/refs.mjs'), '--coverage'], { encoding: 'utf8' });
     expect([status, stdout.split('\n').filter(line => line.startsWith('uncited CLI'))]).toEqual([
       1,
-      ['uncited CLI flag: --parked (src/cli.ts)'],
+      ['uncited CLI flag: --parked (bin/cli.ts)'],
     ]);
   });
 });

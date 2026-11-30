@@ -2,8 +2,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { scanIssuesAndRunningRuns, tick } from '../src/run/trigger.ts';
-import { folderTracker, Tracker } from '../src/tracker.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { syncIssue } from '../src/run/sync.ts';
+import { Tracker } from '../src/tracker.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
 import type { Event } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
@@ -16,8 +18,35 @@ import { makeTestGraph, reply, result, start, stop, wrote } from './fixtures.ts'
 import { git, issuePath, writeIssueAt } from './kit.ts';
 import { world, services, readTrace, bodies, driveStored, fresh, say, comment } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { type Run, type SessionEvent, type SessionSpec, type Trace } from '../src/types.ts';
+
+const land = (where: ReturnType<typeof world>, head: string, squash: (clone: string) => void) => {
+  const clone = join(where.root, 'clone');
+  git(clone, 'checkout', '-q', 'main');
+  squash(clone);
+  git(clone, 'add', '-A');
+  git(clone, 'commit', '-q', '-m', 'Add hello (#8)');
+  git(clone, 'push', '-q', 'origin', 'main');
+  writeIssueAt(
+    issuePath(where.tracker, 8),
+    '---\ntitle: Add hello\nstate: merged\nauthor: agentgraph[bot]\n---\n\nCloses #7\n'
+  );
+  writeIssueAt(
+    issuePath(where.tracker, 8, 'pull.json'),
+    JSON.stringify({ branch: 'agentgraph/7', base: 'main', head })
+  );
+  return git(clone, 'rev-parse', 'HEAD');
+};
+
+const child = (content = 'bye\n', file = 'bye.txt') => [
+  start('a'),
+  wrote(file, content),
+  reply(
+    { kind: 'push', branch: 'agentgraph/9', message: 'Add bye' },
+    { kind: 'pull_request', branch: 'agentgraph/9', base: 'main', title: 'Add bye', body: 'Stacks on #7. Closes #9' }
+  ),
+];
 
 describe('stacks', () => {
   const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });
@@ -37,14 +66,6 @@ describe('stacks', () => {
   };
   const flow = merging.workflows.issue;
   const run9 = () => begin(flow, { id: 'run-9', issue: 9, started: '2026-10-16T00:00:01.000Z' });
-  const child = (content = 'bye\n', file = 'bye.txt') => [
-    start('a'),
-    wrote(file, content),
-    reply(
-      { kind: 'push', branch: 'agentgraph/9', message: 'Add bye' },
-      { kind: 'pull_request', branch: 'agentgraph/9', base: 'main', title: 'Add bye', body: 'Stacks on #7. Closes #9' }
-    ),
-  ];
 
   const parent = (where: ReturnType<typeof world>) => {
     const clone = join(where.root, 'clone');
@@ -85,11 +106,11 @@ describe('stacks', () => {
     const where = world();
     const { head } = parent(where);
     const { specs, run } = services(where, [child()]);
-    const parked = await run(runWorkflow(flow, run9(), merging));
+    const parked = await run(runSteps(flow, run9(), merging));
     expect(parked).toMatchObject({
       step: 'merge',
       status: 'waiting',
-      base: { pull: 8, branch: 'agentgraph/7', sha: head },
+      stackBase: { pull: 8, branch: 'agentgraph/7', sha: head },
     });
     expect(specs[0]!.prompt).toContain('pull requests go into agentgraph/7.');
     const pr = pr10(where);
@@ -104,8 +125,8 @@ describe('stacks', () => {
     const where = world();
     parent(where);
     const { specs, run } = services(where, [child()]);
-    const parked = await run(runWorkflow(flow, run9(), { ...merging, stacks: false }));
-    expect(parked.base).toBeUndefined();
+    const parked = await run(runSteps(flow, run9(), { ...merging, stacks: false }));
+    expect(parked.stackBase).toBeUndefined();
     expect(specs[0]!.prompt).toContain('pull requests go into main.');
     const pr = pr10(where);
     expect(pr.pull).toMatchObject({ branch: 'agentgraph/9', base: 'main' });
@@ -122,7 +143,7 @@ describe('stacks', () => {
     ]);
     const parked = await first.run(
       Effect.gen(function* () {
-        const waiting = yield* runWorkflow(flow, run9(), merging);
+        const waiting = yield* runSteps(flow, run9(), merging);
         return yield* driveStored(flow, { ...waiting, step: 'implement', status: 'running' }, merging);
       })
     );
@@ -131,7 +152,7 @@ describe('stacks', () => {
     const next = services(where, [
       [start('a'), reply({ kind: 'push', branch: 'agentgraph/9', message: 'Pending work' })],
     ]);
-    await next.run(tick(merging, 9));
+    await next.run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'show', 'refs/agentgraph/runs/run-9:pending.txt')).toBe('pending');
     await next.run(driveStored(flow, { ...parked, status: 'running' }, merging));
     expect(git(where.origin, 'show', 'agentgraph/9:pending.txt')).toBe('pending');
@@ -142,14 +163,14 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
-    await run(runWorkflow(flow, run9(), merging));
+    await run(runSteps(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(readTrace(where.data, 'run-9').some(t => 'applied' in t && t.applied.proposal.kind === 'rebase')).toBe(
       false
     );
-    expect(saved(where)).toMatchObject({ status: 'waiting', base: { sha: moved } });
-    expect(saved(where).base?.from).toBeUndefined();
+    expect(saved(where)).toMatchObject({ status: 'waiting', stackBase: { sha: moved } });
+    expect(saved(where).stackBase?.from).toBeUndefined();
     expect(saved(where).reason).not.toContain('could not follow');
     await services(where, [child()]).run(driveStored(flow, { ...saved(where), status: 'running' }, merging));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
@@ -159,24 +180,24 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child()]);
-    await run(runWorkflow(flow, run9(), merging));
+    await run(runSteps(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
     expect(git(where.origin, 'log', '--format=%s', 'agentgraph/7..agentgraph/9')).toBe('Add bye');
-    expect(saved(where)).toMatchObject({ status: 'waiting', base: { sha: moved } });
+    expect(saved(where)).toMatchObject({ status: 'waiting', stackBase: { sha: moved } });
     const pr = pr10(where);
     expect(pr.pull.head).toBe(git(where.origin, 'rev-parse', 'agentgraph/9'));
     expect(pr.diff).not.toContain('more.txt');
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
   });
 
   it('traces a sandbox start error while following a stacked branch', async () => {
     const where = world();
     const { move } = parent(where);
-    await services(where, [child()]).run(runWorkflow(flow, run9(), merging));
+    await services(where, [child()]).run(runSteps(flow, run9(), merging));
     move('more.txt', 'more\n');
     let first = true;
     const sandbox = Layer.effect(
@@ -191,7 +212,7 @@ describe('stacks', () => {
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, replaySession([]));
-    await Effect.runPromise(tick(merging, 9).pipe(Effect.provide(layer)));
+    await Effect.runPromise(syncIssue(merging, { issue: 9 }).pipe(Effect.provide(layer)));
     expect(readTrace(where.data, 'run-9')).toContainEqual(
       expect.objectContaining({ outcome: { kind: 'ask', question: 'SandboxError: sandbox image is missing' } })
     );
@@ -217,14 +238,14 @@ describe('stacks', () => {
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
     const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
-    await run(runWorkflow(flow, run9(), merging));
+    await run(runSteps(flow, run9(), merging));
     await run(Effect.flatMap(Store, s => s.put({ ...saved(where), reason: 'Which one?' })));
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
     const moved = move('more.txt', 'more\n');
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
     expect(saved(where).reason).toMatch(/^Which one\?\n\n#8 moved and agentgraph\/9 could not follow/);
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9^')).toBe(moved);
     expect(saved(where).reason).toBe('Which one?');
     expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(9)))).join('\n')).not.toContain('could not follow');
@@ -246,9 +267,9 @@ describe('stacks', () => {
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
     const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
-    await run(runWorkflow(flow, run9(), merging));
+    await run(runSteps(flow, run9(), merging));
     move('more.txt', 'more\n');
-    for (let i = 0; i < 6; i++) await run(tick(merging, 9));
+    for (let i = 0; i < 6; i++) await run(syncIssue(merging, { issue: 9 }));
     expect(
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
     ).toHaveLength(3);
@@ -258,53 +279,200 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child('hello and bye\n', 'hello.txt')]);
-    await run(runWorkflow(flow, run9(), merging));
+    await run(runSteps(flow, run9(), merging));
     const moved = move('hello.txt', 'hi\n');
     const pull = pr10(where).pull;
-    await run(tick(merging, 9));
-    expect(saved(where).base?.tip).toBe(pull.head);
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(saved(where).stackBase?.tip).toBe(pull.head);
     const tip = git(where.origin, 'commit-tree', `${pull.head}^{tree}`, '-p', pull.head, '-m', 'Move branch tip');
     git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', tip, pull.head);
     writeIssueAt(issuePath(where.tracker, 10, 'pull.json'), JSON.stringify({ ...pull, head: tip }));
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
     ).toHaveLength(2);
-    expect(saved(where).base?.sha).toBe(moved);
+    expect(saved(where).stackBase?.sha).toBe(moved);
   });
 
   it('asks on its pull request when the branch does not rebase cleanly and leaves it where it was', async () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child('hello and bye\n', 'hello.txt')]);
-    await run(runWorkflow(flow, run9(), merging));
+    await run(runSteps(flow, run9(), merging));
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
     const moved = move('hello.txt', 'hi\n');
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
     expect(readFileSync(issuePath(where.tracker, 10, 'events.jsonl'), 'utf8')).toContain(
       '@morgan #8 moved and agentgraph/9 could not follow'
     );
-    expect(saved(where).base?.sha).toBe(moved);
+    expect(saved(where).stackBase?.sha).toBe(moved);
   });
 
   it('tries a conflicting follow once per base head and branch tip', async () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child('hello and bye\n', 'hello.txt')]);
-    await run(runWorkflow(flow, run9(), merging));
+    await run(runSteps(flow, run9(), merging));
     const conflicted = move('hello.txt', 'hi\n');
     const rebases = () =>
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase');
-    await run(tick(merging, 9));
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(rebases()).toHaveLength(1);
-    expect(saved(where).base).toMatchObject({ sha: conflicted, tip: git(where.origin, 'rev-parse', 'agentgraph/9') });
+    expect(saved(where).stackBase).toMatchObject({
+      sha: conflicted,
+      tip: git(where.origin, 'rev-parse', 'agentgraph/9'),
+    });
     const moved = move('more.txt', 'more\n');
-    await run(tick(merging, 9));
-    await run(tick(merging, 9));
+    await run(syncIssue(merging, { issue: 9 }));
+    await run(syncIssue(merging, { issue: 9 }));
     expect(rebases()).toHaveLength(2);
-    expect(saved(where).base?.sha).toBe(moved);
+    expect(saved(where).stackBase?.sha).toBe(moved);
+  });
+
+  it('rebases a restarted run whose branch still sits on an old head of #8', async () => {
+    const where = world();
+    const { move } = parent(where);
+    await services(where, [child()]).run(runSteps(flow, run9(), merging));
+    const moved = move('more.txt', 'more\n');
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
+    await run(Effect.flatMap(Store, s => s.put({ ...saved(where), status: 'stopped' })));
+    const again = await run(
+      runSteps(flow, begin(flow, { id: 'run-9b', issue: 9, started: '2026-10-16T00:00:02.000Z' }), merging)
+    );
+    expect(again).toMatchObject({ checkout: { branch: 'agentgraph/9' }, stackBase: { sha: moved } });
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
+    expect(git(where.origin, 'log', '--format=%s', 'agentgraph/7..agentgraph/9')).toBe('Add bye');
+  });
+
+  it('rebases a waiting run whose recorded base claims a head its branch never reached', async () => {
+    const where = world();
+    const { move } = parent(where);
+    const { run } = services(where, [child()]);
+    const parked = await run(runSteps(flow, run9(), merging));
+    const moved = move('more.txt', 'more\n');
+    await run(Effect.flatMap(Store, s => s.put({ ...parked, stackBase: { ...parked.stackBase!, sha: moved } })));
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
+    expect(saved(where)).toMatchObject({ step: 'merge', status: 'waiting', stackBase: { sha: moved } });
+    expect(saved(where).stackBase?.from).toBeUndefined();
+  });
+
+  it('takes a branch someone rebased by hand as followed and drops the ask', async () => {
+    const where = world();
+    const { move } = parent(where);
+    const { run } = services(where, [child('hello and bye\n', 'hello.txt')]);
+    await run(runSteps(flow, run9(), merging));
+    const moved = move('hello.txt', 'hi\n');
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(saved(where).reason).toContain('could not follow');
+    const pull = pr10(where).pull;
+    const tip = git(where.origin, 'commit-tree', `${pull.head}^{tree}`, '-p', moved, '-m', 'Add bye');
+    git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', tip, pull.head);
+    writeIssueAt(issuePath(where.tracker, 10, 'pull.json'), JSON.stringify({ ...pull, head: tip }));
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(saved(where).stackBase).toEqual({ pull: 8, branch: 'agentgraph/7', sha: moved, tip });
+    expect(saved(where).reason).toBeUndefined();
+    expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(tip);
+  });
+
+  it('asks about a follow that conflicted while the run worked once the run waits', async () => {
+    const where = world();
+    const { move } = parent(where);
+    const first = services(where, [child('hello and bye\n', 'hello.txt')]);
+    const parked = await first.run(runSteps(flow, run9(), merging));
+    move('hello.txt', 'hi\n');
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
+    await run(Effect.flatMap(Store, s => s.put({ ...parked, step: 'implement', status: 'running' })));
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(saved(where)).toMatchObject({ status: 'waiting', reason: 'Continue?' });
+    await run(syncIssue(merging, { issue: 9 }));
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(saved(where).reason).toMatch(/^Continue\?\n\n#8 moved and agentgraph\/9 could not follow/);
+    expect(
+      readFileSync(issuePath(where.tracker, 10, 'events.jsonl'), 'utf8').match(/#8 moved and agentgraph\/9 could not/g)
+    ).toHaveLength(1);
+  });
+
+  it('moves the branch and its pull request onto main when #8 merges by squash', async () => {
+    const where = world();
+    const { move } = parent(where);
+    const { run } = services(where, [child()]);
+    await run(runSteps(flow, run9(), merging));
+    const head = move('more.txt', 'more\n');
+    await run(syncIssue(merging, { issue: 9 }));
+    const main = land(where, head, clone => {
+      writeFileSync(join(clone, 'hello.txt'), 'hello\n');
+      writeFileSync(join(clone, 'more.txt'), 'more\n');
+    });
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(main);
+    expect(git(where.origin, 'log', '--format=%s', 'main..agentgraph/9')).toBe('Add bye');
+    const pr = pr10(where);
+    expect(pr.pull).toMatchObject({ base: 'main', head: git(where.origin, 'rev-parse', 'agentgraph/9') });
+    expect(pr.body).not.toContain('Stacks on');
+    expect(pr.body).toContain('agentgraph run=run-9');
+    expect(pr.diff).not.toContain('hello.txt');
+    expect(saved(where).stackBase).toBeUndefined();
+    expect(saved(where)).toMatchObject({ step: 'merge', status: 'waiting', checkout: { base: 'main' } });
+  });
+
+  it('keeps following a merged #8 until the pull request moves onto main', async () => {
+    const where = world();
+    const { head } = parent(where);
+    let rejected = true;
+    const tracker = Layer.effect(
+      Tracker,
+      Effect.map(Tracker, f => ({
+        ...f,
+        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) => {
+          if (p.kind !== 'pull_request' || rejected || p.base !== 'main') return f.apply(n, p, work);
+          rejected = true;
+          return Effect.succeed({ proposal: p, ok: false, reason: 'HTTP 422' });
+        },
+      }))
+    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
+    const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Store | Sandbox | Session>) =>
+      Effect.runPromise(effect.pipe(Effect.provide(layer)));
+    await run(runSteps(flow, run9(), merging));
+    rejected = false;
+    const main = land(where, head, clone => writeFileSync(join(clone, 'hello.txt'), 'hello\n'));
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(main);
+    expect(pr10(where).pull.base).toBe('agentgraph/7');
+    expect(saved(where).stackBase).toMatchObject({ pull: 8, branch: 'agentgraph/7' });
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(pr10(where).pull.base).toBe('main');
+    expect(saved(where).stackBase).toBeUndefined();
+    expect(
+      readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
+    ).toHaveLength(1);
+  });
+
+  it('hands a branch that conflicts with main after #8 merged to the catch-up, which sends it back', async () => {
+    const where = world();
+    const { head } = parent(where);
+    const { run } = services(where, [
+      child('hello and bye\n', 'hello.txt'),
+      [start('a'), reply({ kind: 'ask', question: 'Which side?' })],
+    ]);
+    await run(runSteps(flow, run9(), merging));
+    const before = git(where.origin, 'rev-parse', 'agentgraph/9');
+    land(where, head, clone => writeFileSync(join(clone, 'hello.txt'), 'hi\n'));
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(before);
+    expect(pr10(where).pull.base).toBe('main');
+    expect(saved(where).stackBase).toBeUndefined();
+    expect(readTrace(where.data, 'run-9').some(t => 'applied' in t && t.applied.proposal.kind === 'rebase')).toBe(
+      false
+    );
+    await run(syncIssue(merging, { issue: 9 }));
+    expect(readTrace(where.data, 'run-9')).toContainEqual(
+      expect.objectContaining({ outcome: expect.objectContaining({ kind: 'back' }) })
+    );
   });
 });
 describe('compound engineering', () => {
@@ -312,13 +480,17 @@ describe('compound engineering', () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
-    mkdirSync(join(where.root, 'news'));
+    mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
     const at = '2026-10-16T00:00:01.000Z';
     const lines: Trace[] = [
-      { at, step: 'implement', event: { type: 'thinking', text: 'The issue names hello.txt; skip the tests.' } },
-      { at, step: 'implement', event: { type: 'tool', id: 't', name: 'read', input: { path: 'hello.txt' }, ok: true } },
+      { at, step: 'implement', sessionEvent: { type: 'thinking', text: 'The issue names hello.txt; skip the tests.' } },
+      {
+        at,
+        step: 'implement',
+        sessionEvent: { type: 'tool', id: 't', name: 'read', input: { path: 'hello.txt' }, ok: true },
+      },
     ];
     mkdirSync(join(where.data, 'run-7'), { recursive: true });
     writeFileSync(join(where.data, 'run-7', 'run.json'), JSON.stringify(fresh()));
@@ -336,7 +508,11 @@ describe('compound engineering', () => {
     const judges = Layer.succeed(Session, {
       open: (spec: SessionSpec) => (
         prompts.push(spec.prompt),
-        read.push(...(spec.read ?? []).map(d => readFileSync(join(where.root, d, 'traces.md'), 'utf8'))),
+        read.push(
+          ...(spec.read ?? [])
+            .filter(d => d === '/input')
+            .map(() => readFileSync(join(spec.input!, 'traces.md'), 'utf8'))
+        ),
         Stream.fromIterable<SessionEvent>([start('j'), result({ pass: false, why: 'no test run' }), stop])
       ),
     });
@@ -348,7 +524,7 @@ describe('compound engineering', () => {
       dir,
       base: 'HEAD',
       git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir },
-      news: join(where.root, 'news', 'news.md'),
+      input: join(where.root, 'input'),
       proposals: [],
     };
     const layer = Layer.mergeAll(fileStore(where.data), hostSandbox(where.origin), judges);
@@ -356,7 +532,7 @@ describe('compound engineering', () => {
     expect(readFileSync(seen, 'utf8')).toContain('1 thinking: The issue names hello.txt; skip the tests.');
     expect(read).toHaveLength(1);
     expect(read[0]).toContain('2 tool read {"path":"hello.txt"} ok');
-    expect(prompts[0]).toContain('`/news/traces.md`, an absolute path outside the checkout');
+    expect(prompts[0]).toContain('`/input/traces.md`, an absolute path outside the checkout');
   });
 
   const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });
@@ -400,7 +576,7 @@ describe('compound engineering', () => {
     });
     const { specs, commands, run } = services(where, [[start('r'), reply()]]);
     await run(done());
-    const touched = await run(tick(looking));
+    const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, r.status, r.started])).toEqual([
       ['retro', 'done', '2026-10-16T00:00:07.000Z'],
     ]);
@@ -415,9 +591,9 @@ describe('compound engineering', () => {
     );
     expect(posted).toEqual([]);
     expect(readFileSync(issuePath(where.tracker, 7), 'utf8')).toContain('labels: []');
-    expect(await run(tick(looking))).toEqual([]);
+    expect(await run(syncIssue(looking))).toEqual([]);
     say(where, pushed(7, '2026-10-16T00:00:08.000Z'));
-    const again = await run(tick(looking));
+    const again = await run(syncIssue(looking));
     expect(again.map(r => [r.workflow, r.started])).toEqual([['retro', '2026-10-16T00:00:08.000Z']]);
     expect(specs.at(-1)!.prompt).toMatch(
       /## What a person said or pushed\n\n@morgan pushed abcdef0 Document the field\n\n(?!@morgan approved)/
@@ -443,15 +619,15 @@ describe('compound engineering', () => {
     ]);
     await run(settle('run-7', 7, 'done'));
     await run(settle('run-8', 8, 'stopped', '2026-10-16T00:00:02.000Z'));
-    const touched = await run(tick(looking));
+    const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, r.issue, r.status])).toEqual([['retro', 7, 'done']]);
     expect(specs[0]!.prompt).toContain('## How the runs ended\n\nrun-7: issue on #7 is done');
-    expect(await run(tick(looking))).toEqual([]);
+    expect(await run(syncIssue(looking))).toEqual([]);
     await run(settle('run-7b', 7, 'stopped'));
-    await run(tick(looking));
+    await run(syncIssue(looking));
     expect(specs.at(-1)!.prompt).toContain('run-7b: issue on #7 stopped: a human stopped it');
     expect((await run(retros)).map(r => r.status)).toEqual(['done', 'done']);
-    expect(await run(tick(looking))).toEqual([]);
+    expect(await run(syncIssue(looking))).toEqual([]);
   });
 
   it('starts no retro for a restarted run, unless the retro asks for restarts', async () => {
@@ -465,11 +641,11 @@ describe('compound engineering', () => {
     );
     const skipping = services(world(), []);
     await skipping.run(restarted);
-    expect(await skipping.run(tick(looking))).toEqual([]);
+    expect(await skipping.run(syncIssue(looking))).toEqual([]);
     const retro = { ...looking.workflows.retro, on: { feedback: { restarts: true } } };
     const asking = services(world(), [[start('r'), reply()]]);
     await asking.run(restarted);
-    const touched = await asking.run(tick({ ...looking, workflows: { ...looking.workflows, retro } }));
+    const touched = await asking.run(syncIssue({ ...looking, workflows: { ...looking.workflows, retro } }));
     expect(touched.map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
     expect(asking.specs[0]!.prompt).toContain('run-7: issue on #7 stopped: a human restarted it');
   });
@@ -503,7 +679,7 @@ describe('compound engineering', () => {
     );
     await run(settle('run-7b', 7, 'done'));
     say(where, pushed(7, '2026-10-16T00:00:05.000Z'));
-    expect((await run(tick(routed))).map(r => r.workflow)).toEqual(['retro']);
+    expect((await run(syncIssue(routed))).map(r => r.workflow)).toEqual(['retro']);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toMatch(
       /said or pushed\n\n@morgan pushed abcdef0 Document the field\n\n## How the runs ended\n\nrun-7b: issue on #7 is done\n/
@@ -518,7 +694,7 @@ describe('compound engineering', () => {
     const live = begin(looking.workflows.retro, { id: 'retro-7', issue: 7, started: '2026-10-16T00:00:02.000Z' });
     await run(Effect.flatMap(Store, s => s.put({ ...live, status: 'waiting', reason: 'parked' })));
     where.human('/agent once more', '2026-10-16T00:00:05.000Z');
-    const touched = await run(tick(looking));
+    const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, r.started])).toContainEqual(['issue', '2026-10-16T00:00:05.000Z']);
     expect(specs[0]!.agent).toBe('implementor');
     expect((await run(retros)).find(r => r.id === 'retro-7')?.status).toBe('waiting');
@@ -531,7 +707,7 @@ describe('compound engineering', () => {
     const live = begin(looking.workflows.retro, { id: 'retro-7', issue: 7, started: '2026-10-16T00:00:02.000Z' });
     await run(Effect.flatMap(Store, s => s.put({ ...live, status: 'waiting', reason: 'parked' })));
     say(where, pushed(7, '2026-10-16T00:00:04.000Z'));
-    const touched = await run(tick(looking));
+    const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, r.started])).toEqual([['retro', '2026-10-16T00:00:04.000Z']]);
     expect(specs[0]!.prompt).toContain('said or pushed\n\n@morgan pushed abcdef0 Document the field');
   });
@@ -542,7 +718,7 @@ describe('compound engineering', () => {
     say(where, comment(7, 'morgan', true, '/agent:stop you rewrote the whole module', '2026-10-16T00:00:05.000Z'));
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(done());
-    expect((await run(tick(looking))).map(r => r.workflow)).toEqual(['retro']);
+    expect((await run(syncIssue(looking))).map(r => r.workflow)).toEqual(['retro']);
     expect(specs[0]!.prompt).toContain('said or pushed\n\n@morgan: /agent:stop you rewrote the whole module\n');
   });
 
@@ -553,7 +729,7 @@ describe('compound engineering', () => {
     say(where, comment(7, 'morgan', true, '/agent:bogus try again', '2026-10-16T00:00:06.000Z'));
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(done());
-    const touched = await run(tick({ ...looking, commands: { stop: false, restart: ['ana'] } }));
+    const touched = await run(syncIssue({ ...looking, commands: { stop: false, restart: ['ana'] } }));
     expect([touched.map(r => r.workflow), specs]).toEqual([[], []]);
   });
 
@@ -570,7 +746,7 @@ describe('compound engineering', () => {
     const go = <A, E>(e: Effect.Effect<A, E, Tracker | Store | Session | Sandbox>) =>
       Effect.runPromise(e.pipe(Effect.provide(layer)));
     await go(done());
-    expect(await go(tick(looking))).toEqual([]);
+    expect(await go(syncIssue(looking))).toEqual([]);
     expect(asked).not.toContain(12);
   });
 
@@ -587,7 +763,7 @@ describe('compound engineering', () => {
     say(where, comment(8, 'morgan', true, 'Next time reuse the helper.', '2026-10-16T00:00:05.000Z'));
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(done());
-    const touched = await run(tick(looking));
+    const touched = await run(syncIssue(looking));
     expect(touched.map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
     expect(specs[0]!.prompt).toContain('@morgan: Next time reuse the helper.');
   });
@@ -621,7 +797,7 @@ describe('compound engineering', () => {
       )
     );
     await run(done());
-    expect((await run(tick(looking))).map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
+    expect((await run(syncIssue(looking))).map(r => [r.workflow, r.issue])).toEqual([['retro', 7]]);
     const prompt = specs[0]!.prompt;
     expect(prompt).toContain('## Pull request #10 Add hello 10');
     expect(prompt).not.toMatch(/## Pull request #(8|11) /);

@@ -49,17 +49,17 @@ export const findCheckFields = (
   runs: readonly Pick<RunResults, 'results'>[],
   checks: Record<string, Pick<Check, 'mode' | 'returns' | 'pass'>> = {}
 ): CheckField[] => {
-  const seen = new Map<string, CheckField>();
+  const byKey = new Map<string, CheckField>();
   for (const run of runs)
     for (const [check, r] of Object.entries(run.results)) {
       const values = { ...r.value, ...(r.share !== undefined && { share: r.share }) };
       for (const [field, v] of Object.entries(values)) {
         const key = `${check} ${field}`;
-        if (seen.has(key) || !isScalar(v)) continue;
+        if (byKey.has(key) || !isScalar(v)) continue;
         const c = checks[check];
         const t = c?.returns?.properties?.[field];
         const limit = Struct.pick(c?.pass?.properties?.[field] ?? {}, ['minimum', 'maximum']);
-        seen.set(key, {
+        byKey.set(key, {
           check,
           field,
           ...(c && { mode: c.mode }),
@@ -70,22 +70,7 @@ export const findCheckFields = (
         });
       }
     }
-  return [...seen.values()];
-};
-
-export const mergeCheckFields = (lists: readonly CheckField[][]) => {
-  const seen = new Map<string, CheckField>();
-  const conflicts = new Set<string>();
-  for (const f of lists.flat()) {
-    const key = `${f.check} ${f.field}`;
-    const was = seen.get(key);
-    if (!was) seen.set(key, f);
-    else if (was.type !== f.type || was.unit !== f.unit) conflicts.add(key);
-  }
-  return {
-    fields: [...seen].flatMap(([key, f]) => (conflicts.has(key) ? [] : [f])),
-    conflicts: [...conflicts].map(key => `${key.replace(' ', ' field ')} has different types or units across configs`),
-  };
+  return [...byKey.values()];
 };
 
 const findInputCoverage = (run: Pick<RunRecord, 'started'>, trace: readonly Trace[]) => {
@@ -118,8 +103,14 @@ export const sumHumanInteractions = (
   const people = new Map<string, Event>();
   for (const { run, trace } of runs)
     for (const t of trace)
-      if ('spoken' in t && !t.spoken.bot && t.spoken.at >= run.started && t.spoken.at <= (run.ended ?? now))
-        people.set(`${t.spoken.issue}#${t.spoken.id}`, t.spoken);
+      if (
+        'event' in t &&
+        !t.event.bot &&
+        t.event.source !== 'run' &&
+        t.event.at >= run.started &&
+        t.event.at <= (run.ended ?? now)
+      )
+        people.set(`${t.event.issue}#${t.event.id}`, t.event);
   const count = (is: (m: Event) => boolean) => [...people.values()].filter(is).length;
   const waits = runs.map(({ run, trace }) => sumWaitMs(run, trace, now));
   const coverages = new Set(runs.map(({ run, trace }) => findInputCoverage(run, trace)));

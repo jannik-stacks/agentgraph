@@ -3,29 +3,25 @@ import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
-import { ConfigProvider, Effect, identity, Layer, type Semaphore } from 'effect';
-import {
-  instruct,
-  issueDebounceMs,
-  runPass,
-  scanIssuesAndRunningRuns,
-  scanTrackerEvents,
-  type startLoopDrives,
-  tick,
-  type Instruction,
-} from './run/trigger.ts';
+import { ConfigProvider, Effect, identity, Layer, Stream, Struct } from 'effect';
+import { runInstruction, type Instruction } from './run/instruction.ts';
+import { issueDebounceMs, syncIssue, type DriveFork } from './run/sync.ts';
+import { syncTracker, type makeDrivePool } from './run/pool.ts';
+import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
+import { findTriggerColumns } from './run/events.ts';
 import { Tracker, isBotLogin } from './tracker.ts';
-import { makeEnvProvider, makeHarnessConfigProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
-import { type Instance, readRealPath } from './instance.ts';
+import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
+import { readRealPath } from './instance.ts';
+import type { Instance } from './settings.ts';
 import type { Graph } from './folder.ts';
-import { makeProductionLayers, type makeTrackerSetup, readTrackerName, settings, type Settings } from './services.ts';
+import { builtins, makeProductionLayers, type makeTrackerSetup, passed, readSettings } from './services.ts';
 import { Store } from './store.ts';
 import { LockHeldError } from './owner.ts';
 import { parseLabels, writeRunLabels } from './labels.ts';
-import { sessionPermitsRef, type Services } from './run/execute.ts';
+import { slotsRef } from './run/execute.ts';
 import { type Run, type RunRecord, StoreError } from './types.ts';
 
-export const secretSettings = ['AGENTGRAPH_APP_KEY', 'AGENTGRAPH_PROXY_KEYS'];
+const secretSettings = ['AGENTGRAPH_APP_KEY', 'AGENTGRAPH_PROXY_KEYS'];
 const readText = (file: string) => readFile(file.replace(/^~(?=\/|$)/, homedir()), 'utf8');
 
 export const readEnvFile = async (file: string | undefined): Promise<Record<string, string>> =>
@@ -41,6 +37,7 @@ const instanceSettings = [
   'AGENTGRAPH_TRUST',
   'AGENTGRAPH_DIR',
   'AGENTGRAPH_PROVIDER',
+  'AGENTGRAPH_PLUGINS',
 ];
 
 type Vars = Record<string, string | undefined>;
@@ -57,9 +54,10 @@ export const removeShellSettings = (instances: number) => {
 export const readEngineEnv = async (layers: Vars[]): Promise<Record<string, string>> => {
   const expanded: Vars[] = [];
   for (const vars of layers) expanded.push(vars, await readEnvFile(vars.AGENTGRAPH_APP_ENV));
-  const merged: Record<string, string> = {};
-  for (const vars of expanded)
-    for (const [name, value] of Object.entries(vars)) if (value !== undefined) merged[name] = value;
+  const merged: Record<string, string> = Object.assign(
+    {},
+    ...expanded.map(vars => Object.fromEntries(Object.entries(vars).filter(([, value]) => value !== undefined)))
+  );
   for (const name of [...secretSettings, ...splitNames(merged.AGENTGRAPH_SESSION_ENV ?? '')]) {
     const file = expanded.findLast(vars => vars[name] ?? vars[`${name}_FILE`])?.[`${name}_FILE`];
     if (file) merged[name] = await readText(file);
@@ -75,11 +73,12 @@ const readInstanceVars = (i: Partial<Instance>): Vars => ({
   AGENTGRAPH_TRACKER: i.trackerName,
   AGENTGRAPH_RUNNER: i.runner,
   AGENTGRAPH_DIR: i.graph,
+  AGENTGRAPH_PLUGINS: i.plugins && JSON.stringify(i.plugins),
 });
 
 export const readInstanceEnv = async (
   instance?: Partial<Instance>,
-  choice: Parameters<typeof makeHarnessConfigProvider>[0] = {},
+  choice: Partial<Record<'config' | 'provider' | 'harness', string | undefined>> = {},
   defaults: Record<string, string> = {},
   flags: Record<string, string> = {}
 ) => {
@@ -102,17 +101,13 @@ export const readInstanceEnv = async (
           AGENTGRAPH_STUDIO_URL: `${env.AGENTGRAPH_STUDIO_URL.replace(/\/+$/, '')}/${basename(instance.dir)}`,
         }),
     });
-  const named = await Effect.runPromise(
-    readTrackerName.pipe(Effect.provideService(ConfigProvider.ConfigProvider, makeEnvProvider(env)))
+  for (const [key, value] of Object.entries(choice)) if (value) env[`AGENTGRAPH_${key.toUpperCase()}`] = value;
+  const settings = await readSettings.pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, makeEnvProvider({ AGENTGRAPH_REPO: '', ...env })),
+    Effect.runPromise
   );
-  env.AGENTGRAPH_TRACKER = named || (instance ? 'folder' : '');
-  return {
-    env,
-    config: makeHarnessConfigProvider(
-      { ...choice, provider: choice.provider || env.AGENTGRAPH_PROVIDER },
-      makeEnvProvider(env)
-    ),
-  };
+  env.AGENTGRAPH_TRACKER = settings.tracker ||= instance ? 'folder' : '';
+  return { env, config: makeEnvProvider(env), settings };
 };
 
 export const writeTriggeringIssue = async (
@@ -149,7 +144,7 @@ export const writeTriggeringIssue = async (
   return Number(applied.id);
 };
 
-export const temporary = (data: string): string[] => {
+export const findTemporaryPaths = (data: string): string[] => {
   const temps = [...new Set(['/tmp', tmpdir()].flatMap(d => [resolve(d), readRealPath(d)]))];
   return [data, join(data, 'mirror.git')].filter(p =>
     [resolve(p), readRealPath(p)].some(at => temps.some(t => at === t || at.startsWith(t + sep)))
@@ -157,12 +152,25 @@ export const temporary = (data: string): string[] => {
 };
 
 const warnTemporary = (data: string) =>
-  Effect.forEach(temporary(data), p => Effect.logWarning(`${p} is under a temp dir, which the OS may empty`));
+  Effect.forEach(findTemporaryPaths(data), p => Effect.logWarning(`${p} is under a temp dir, which the OS may empty`));
 
 const failLoopLock = (error: unknown): never => {
   const cause = error instanceof StoreError ? error.cause : undefined;
   throw cause instanceof LockHeldError ? cause : error;
 };
+
+export const readTrackerEvents = (
+  setup: Awaited<ReturnType<typeof makeTrackerSetup>>,
+  graph: Graph,
+  config: ConfigProvider.ConfigProvider,
+  since: string
+) =>
+  Effect.runPromise(
+    Stream.runCollect(Stream.unwrap(Effect.map(Tracker, t => t.readEvents(since, findTriggerColumns(graph))))).pipe(
+      Effect.provide(setup.layer(graph.trust)),
+      Effect.provideService(ConfigProvider.ConfigProvider, config)
+    )
+  );
 
 export const start = (
   one: {
@@ -175,66 +183,54 @@ export const start = (
     marked?: true;
     base?: string;
     instance?: Instance;
-    setup?: Awaited<ReturnType<typeof readInstanceEnv>> & {
+    setup: Awaited<ReturnType<typeof readInstanceEnv>> & {
       tracker: Awaited<ReturnType<typeof makeTrackerSetup>>;
     };
-    choice?: Parameters<typeof makeHarnessConfigProvider>[0];
-    drives?: ReturnType<typeof startLoopDrives>;
-    sessions?: Semaphore.Semaphore;
+    pool?: ReturnType<typeof makeDrivePool>;
+    slots?: typeof slotsRef.Service;
     poll?: true;
   },
-  services: (s: Settings) => Layer.Layer<Services> = makeProductionLayers(one.setup?.tracker),
-  defaults: Record<string, string> = {},
+  services: ReturnType<typeof makeProductionLayers> = makeProductionLayers(one.setup.tracker),
   signal?: AbortSignal
 ): Promise<RunRecord[]> => {
-  const provided = <A, E, R>(effect: Effect.Effect<A, E, R>, graph?: Graph) =>
-    Effect.provide(
-      effect,
-      Layer.unwrap(
-        Effect.map(settings, s =>
-          services(
-            graph
-              ? {
-                  ...s,
-                  repo: graph.repo,
-                  trust: graph.trust,
-                  image: graph.image ?? s.image,
-                }
-              : s
-          )
-        )
-      )
-    );
   const program = Effect.gen(function* () {
-    const scope = one.setup ?? (yield* Effect.tryPromise(() => readInstanceEnv(one.instance, one.choice, defaults)));
-    const graph = yield* readConfiguredGraph(one.graph, one.instance, {
-      ...(one.base !== undefined && { base: one.base }),
-    }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config));
+    const scope = one.setup;
+    const graph = yield* readConfiguredGraph(
+      one.graph,
+      scope.settings,
+      one.instance,
+      { ...(one.base !== undefined && { base: one.base }) },
+      builtins
+    );
     const config = makeEnvProvider({
       AGENTGRAPH_REPO: graph.repo,
       AGENTGRAPH_DIR: one.graph,
       AGENTGRAPH_DATA: one.data,
     }).pipe(ConfigProvider.orElse(scope.config));
+    const configured = {
+      ...scope.settings,
+      ...Struct.pick(graph, ['repo', 'trust', 'image']),
+      graph: one.graph,
+      data: one.data,
+    };
     yield* warnTemporary(one.data);
     const labels = parseLabels(one.labels ?? {});
-    const look = (fork?: Parameters<typeof tick>[5]) => {
-      const { drives } = one;
+    const look = (fork?: DriveFork) => {
+      const { pool } = one;
       const driven = one.instruction
-        ? instruct(graph, one.instruction, one.meta)
-        : one.poll && drives
-          ? scanTrackerEvents(graph, drives.cursor, fork, drives.gates, drives.due).pipe(
-              Effect.map(next => ((drives.cursor = next), []))
-            )
+        ? runInstruction(graph, one.instruction, one.meta)
+        : one.poll && pool
+          ? Effect.as(scanInbox(graph, one.data, fork, pool.gates), [])
           : one.issue === 'all'
             ? scanIssuesAndRunningRuns(
                 graph,
-                drives && one.setup?.tracker.origin.local === false ? issueDebounceMs : 0,
+                pool && one.setup.tracker.debounce ? issueDebounceMs : 0,
                 one.meta,
                 fork,
-                drives?.gates
+                pool?.gates
               )
-            : tick(graph, one.issue, one.marked, 0, one.meta, fork);
-      return provided(
+            : syncIssue(graph, { issue: one.issue, marked: one.marked, meta: one.meta, fork });
+      return Effect.provide(
         !Object.keys(labels).length
           ? driven
           : Effect.updateService(driven, Store, store => ({
@@ -247,14 +243,14 @@ export const start = (
                   store.put(run)
                 ),
             })),
-        graph
+        Layer.unwrap(Effect.map(passed, passed => services({ ...configured, passed })))
       ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config));
     };
-    return yield* one.drives ? runPass(one.drives, look) : look();
+    return yield* one.pool ? syncTracker(one.pool, look) : look();
   });
   return Effect.runPromise(
     program.pipe(
-      one.sessions ? Effect.provideService(sessionPermitsRef, one.sessions) : identity,
+      one.slots ? Effect.provideService(slotsRef, one.slots) : identity,
       one.instance ? Effect.annotateLogs('instance', basename(one.instance.dir)) : identity
     ),
     { signal }

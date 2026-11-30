@@ -1,18 +1,20 @@
-import { getSettings } from './settings.ts';
+import type { InstanceFile } from './settings.ts';
+import type { Workflow } from './workflow.ts';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { cp, lstat, mkdir, open as openFile, rm, symlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Config, ConfigProvider, Effect, Layer, Option, Redacted, Stream } from 'effect';
+import { Config, ConfigProvider, Effect, Layer, Redacted, Stream } from 'effect';
 import { type Graph, type HarnessCheck, GraphError, loadGraph } from './folder.ts';
+import { isCommittedGraph } from './mirror.ts';
 import { Sandbox, type SandboxError } from './sandbox.ts';
 import { getListPriceUsd, type Prices, readPrices } from './prices.ts';
 import { Session } from './session.ts';
 import { formatRedactedText } from './context.ts';
-import { type Command, type Exit, type SessionEvent, type SessionSpec, SessionStop } from './types.ts';
+import { type SandboxCommand, type CommandExit, type SessionEvent, type SessionSpec, SessionStop } from './types.ts';
 
-export type Piece =
+export type HarnessStreamPart =
   | { type: 'session'; id: string; model?: string }
   | Extract<SessionEvent, { type: 'text' | 'thinking' | 'tool' | 'usage' }>
   | { type: 'done'; ended: Extract<SessionEvent, { type: 'end' }>['ended']; error?: string };
@@ -28,8 +30,8 @@ export type Harness = HarnessCheck & {
   command: (
     spec: Omit<SessionSpec, 'model'>,
     route: ModelRoute
-  ) => Pick<Command, 'cmd' | 'args'> & Partial<Pick<Command, 'env' | 'readonly'>> & { input: string };
-  parse: () => (line: unknown) => Piece[];
+  ) => Pick<SandboxCommand, 'cmd' | 'args'> & Partial<Pick<SandboxCommand, 'env' | 'readonly'>> & { input: string };
+  parse: () => (line: unknown) => HarnessStreamPart[];
   cumulative?: true;
 };
 
@@ -47,23 +49,32 @@ export type Provider = {
 
 export type HarnessSettings = { harnesses: Harness[]; providers?: Provider[]; harness?: string; provider?: string };
 
-export const readHarnessSettings = Effect.gen(function* () {
-  const file = yield* Effect.orDie(Config.String('AGENTGRAPH_CONFIG').pipe(Config.withDefault('')));
+export const harnessChoice = {
+  config: Config.String('AGENTGRAPH_CONFIG').pipe(Config.withDefault('')),
+  harness: Config.String('AGENTGRAPH_HARNESS').pipe(Config.withDefault('')),
+  provider: Config.String('AGENTGRAPH_PROVIDER').pipe(Config.withDefault('')),
+};
+
+export const readHarnessFile = ({
+  config: file,
+  harness,
+  provider: named,
+}: Record<keyof typeof harnessChoice, string>) => {
   const path = file ? resolve(file) : 'agentgraph.config.ts';
-  const harness = yield* Effect.orDie(Config.String('AGENTGRAPH_HARNESS').pipe(Config.withDefault('')));
-  const named = yield* Effect.orDie(Config.String('AGENTGRAPH_PROVIDER').pipe(Config.withDefault('')));
-  return yield* Effect.tryPromise({
+  return Effect.tryPromise({
     try: async () => {
       const settings: HarnessSettings | undefined = (
         await (file ? import(pathToFileURL(path).href) : import('#config'))
       ).default;
       if (!Array.isArray(settings?.harnesses)) throw new Error('has no default export with a harnesses list');
       const names = settings.harnesses.map(h => h.name);
-      const twice = names.find((name, i) => names.indexOf(name) !== i);
-      if (twice) throw new Error(`lists the harness ${twice} twice`);
-      const providers = settings.providers?.map(p => p.name) ?? [];
-      const duplicate = providers.find((name, i) => providers.indexOf(name) !== i);
-      if (duplicate) throw new Error(`lists the provider ${duplicate} twice`);
+      for (const [kind, listed] of [
+        ['harness', names],
+        ['provider', settings.providers?.map(p => p.name) ?? []],
+      ] as const) {
+        const twice = listed.find((name, i) => listed.indexOf(name) !== i);
+        if (twice) throw new Error(`lists the ${kind} ${twice} twice`);
+      }
       const chosenHarness = harness || settings.harness;
       const chosenProvider = named || settings.provider;
       if (chosenHarness && !names.includes(chosenHarness)) throw new Error(`has no harness ${chosenHarness}`);
@@ -80,34 +91,38 @@ export const readHarnessSettings = Effect.gen(function* () {
     },
     catch: e => new GraphError({ problems: [{ path, message: (e as Error).message }] }),
   });
-});
+};
 
-export const readOverrides = Config.all({
-  repo: Config.option(Config.String('AGENTGRAPH_REPO')),
-  trust: Config.option(Config.String('AGENTGRAPH_TRUST')),
-  image: Config.option(Config.String('AGENTGRAPH_IMAGE')),
-}).pipe(
-  Config.map(env => ({
-    ...(Option.isSome(env.repo) && { repo: env.repo.value }),
-    ...(Option.isSome(env.trust) && {
-      trust: env.trust.value
-        .split(',')
-        .map(login => login.trim())
-        .filter(Boolean),
-    }),
-    ...(Option.isSome(env.image) && { image: env.image.value }),
-  }))
-);
+export const readHarnessSettings = Effect.flatMap(Effect.orDie(Config.all(harnessChoice)), readHarnessFile);
+
+export const getSettings = (
+  graph: Pick<Graph, 'image' | 'limits'>,
+  instance: Partial<typeof InstanceFile.Type>,
+  workflow: Pick<Workflow, 'base'> | undefined,
+  flags: { [K in 'repo' | 'trust' | 'image']?: Graph[K] | undefined } & { parallel?: number; base?: string }
+) => ({
+  repo: flags.repo ?? instance.repo ?? '',
+  trust: flags.trust ?? instance.trust ?? (instance.owner === undefined ? undefined : [instance.owner]),
+  image: flags.image ?? instance.image ?? graph.image,
+  parallel: flags.parallel ?? instance.limits?.parallel ?? graph.limits.parallel,
+  base: flags.base ?? workflow?.base ?? instance.base,
+});
 
 export const readConfiguredGraph = (
   dir: string,
+  s: Record<keyof typeof harnessChoice | 'data', string> &
+    Parameters<typeof getSettings>[3] & { plugins: Record<string, unknown> },
   instance: Parameters<typeof getSettings>[1] = {},
-  flags: Parameters<typeof getSettings>[3] = {}
+  flags: Parameters<typeof getSettings>[3] = {},
+  builtins: readonly unknown[] = []
 ) =>
   Effect.gen(function* () {
-    const settings = yield* readHarnessSettings;
-    const graph = yield* loadGraph(dir, settings.harnesses, settings.harness);
-    const overrides = { ...(yield* Effect.orDie(readOverrides)), ...flags };
+    const settings = yield* readHarnessFile(s);
+    const graph = yield* loadGraph(dir, settings.harnesses, settings.harness, builtins, {
+      host: s.plugins,
+      origin: isCommittedGraph(s, dir) ? 'repo' : 'host',
+    });
+    const overrides = { ...s, ...flags };
     const resolved = getSettings(graph, instance, undefined, overrides);
     return {
       ...graph,
@@ -126,15 +141,6 @@ export const readConfiguredGraph = (
 
 export const makeEnvProvider = (env?: Record<string, string>) =>
   ConfigProvider.fromEnv({ env, preserveEmptyStrings: true });
-
-export const makeHarnessConfigProvider = (
-  choice: Partial<Record<'config' | 'provider' | 'harness', string | undefined>>,
-  fallback = makeEnvProvider()
-) => {
-  const names = { config: 'AGENTGRAPH_CONFIG', provider: 'AGENTGRAPH_PROVIDER', harness: 'AGENTGRAPH_HARNESS' };
-  const chosen = Object.entries(choice).flatMap(([k, v]) => (v ? [[names[k as keyof typeof names], v] as const] : []));
-  return ConfigProvider.fromEnv({ env: Object.fromEntries(chosen) }).pipe(ConfigProvider.orElse(fallback));
-};
 
 const inputFile = '.agentgraph/input';
 const usageFile = '.agentgraph/usage';
@@ -158,7 +164,8 @@ export const splitNames = (text: string) => text.split(/[\s,]+/).filter(Boolean)
 export const parseModelUrls = (url: string): Record<string, string> =>
   /^[\w*-]+=/.test(url) ? parseNamePairs(url) : { '*': url };
 
-const priced = (prices: Prices, models: string[], u: Extract<Piece, { type: 'usage' }>) => {
+type Usage = Extract<HarnessStreamPart, { type: 'usage' }>;
+const priced = (prices: Prices, models: string[], u: Usage) => {
   const [cacheRead, cacheWrite] = [u.cacheRead ?? 0, u.cacheWrite ?? 0];
   const usd = getListPriceUsd(prices, models, {
     input: u.input - cacheRead - cacheWrite,
@@ -169,7 +176,6 @@ const priced = (prices: Prices, models: string[], u: Extract<Piece, { type: 'usa
   return usd === undefined ? { ...u, unpriced: models[0] ?? 'unknown' } : { ...u, usd };
 };
 
-type Usage = Extract<Piece, { type: 'usage' }>;
 const counts = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
 type Counts = Partial<Pick<Usage, (typeof counts)[number]>>;
 
@@ -244,7 +250,7 @@ export const harnessSession = (
             const harness = s.harnesses.find(h => h.name === spec.harness);
             if (!harness)
               return yield* new SessionStop({ reason: 'sandbox', detail: `no harness ${spec.harness} in the config` });
-            const classes = spec.tools.map(tool => harness.classify?.(tool));
+            const classes = spec.tools.map(tool => harness.classify(tool));
             if (classes.some(value => value !== 'read' && value !== 'write'))
               return yield* new SessionStop({
                 reason: 'sandbox',
@@ -293,10 +299,10 @@ export const harnessSession = (
             let session: string | undefined;
             let model = route.model;
             let reply = '';
-            let done: Extract<Piece, { type: 'done' }> | undefined;
+            let done: Extract<HarnessStreamPart, { type: 'done' }> | undefined;
             let tail = '';
 
-            const step = (raw: string | Pick<Exit, 'code' | 'used'>): SessionEvent[] => {
+            const step = (raw: string | Pick<CommandExit, 'code' | 'used'>): SessionEvent[] => {
               if (typeof raw !== 'string') {
                 const ended = done?.ended ?? 'error';
                 const final = reply || (ended === 'error' ? (done?.error ?? tail.trim()) : '');
@@ -363,6 +369,8 @@ export const harnessSession = (
                 ...wrapped(cmd, args),
                 dir: spec.dir,
                 home,
+                ...(spec.input && { input: spec.input }),
+                ...(spec.output && { output: spec.output }),
                 readonly: !!readonly || classes.every(value => value === 'read'),
                 env: {
                   ...env,

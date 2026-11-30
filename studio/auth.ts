@@ -1,10 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { jwtVerify, SignJWT } from 'jose';
 import type { Plugin } from 'vite';
-import type * as AuthsModule from '../src/auths.ts';
+import type * as MirrorModule from '../src/mirror.ts';
+import type * as HashModule from '../src/hash.ts';
 import type * as InstanceModule from '../src/instance.ts';
 import type * as MainModule from '../src/main.ts';
 import type { AuthResult } from '../src/plugin.ts';
@@ -20,7 +23,8 @@ const loginSeconds = 12 * 3600;
 const studioVariable = /^(AGENTGRAPH_AUTH|AGENTGRAPH_STUDIO_\w+)$/;
 
 const readStudioAuth = async (served: ServedGraph[]) => {
-  const { readInstance, isCommittedGraph } = await readModule<typeof InstanceModule>('src/instance.ts');
+  const { readInstance } = await readModule<typeof InstanceModule>('src/instance.ts');
+  const { isCommittedGraph } = await readModule<typeof MirrorModule>('src/mirror.ts');
   const { readEnvFile } = await readModule<typeof MainModule>('src/main.ts');
   const { pickAuth } = await readModule<typeof ServicesModule>('src/services.ts');
   const listed: StudioInstances | undefined = JSON.parse(process.env.AGI_STUDIO_INSTANCES ?? 'null') ?? undefined;
@@ -56,7 +60,8 @@ const readStudioAuth = async (served: ServedGraph[]) => {
     .filter(([variable]) => variable !== 'AGENTGRAPH_STUDIO_TOKEN' || name === 'token' || !env.AGENTGRAPH_STUDIO_KEY)
     .toSorted(([a], [b]) => a.localeCompare(b));
   const key = createHash('sha256').update(JSON.stringify(secrets)).digest();
-  return { name, check: chosen[0]!.auth({ env }), env, key };
+  const data = listed?.root ?? env.AGENTGRAPH_DATA ?? join(homedir(), '.agentgraph');
+  return { name, check: chosen[0]!.auth({ data, env }), env, key };
 };
 
 const users = new WeakMap<IncomingMessage, string>();
@@ -102,7 +107,7 @@ export const makeStudioAuthPlugin = (served = makeServedGraphs()): Plugin => ({
   enforce: 'pre',
   async configureServer(server) {
     const { name, check, env, key } = await readStudioAuth(await served.read());
-    const { isSameSecret } = await readModule<typeof AuthsModule>('src/auths.ts');
+    const { isSameSecret } = await readModule<typeof HashModule>('src/hash.ts');
     const { readRequestBody } = await readModule<typeof ToolsModule>('src/tools.ts');
     const { host } = server.config.server;
     const { logger } = server.config;

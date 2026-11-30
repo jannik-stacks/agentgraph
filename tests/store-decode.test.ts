@@ -1,6 +1,6 @@
 import { Effect, Logger, Stream } from 'effect';
 import { expect, it, vi } from 'vitest';
-import { fileStore, readChecksSync, readRunSync, Store } from '../src/store.ts';
+import { fileStore, pruneLogs, readChecksSync, readRunSync, Store, writeIdleRunsCompressed } from '../src/store.ts';
 import { tmp, write } from './kit.ts';
 
 const run = {
@@ -56,4 +56,23 @@ it('names the file and row of a trace or check line that does not decode, and sk
   expect(readChecksSync(dir, 'r1')).toEqual([check]);
   expect(error).toHaveBeenCalledWith(expect.stringMatching(/skipped incomplete JSONL row at line 2/));
   await expect(withStore(dir, s => Stream.runCollect(s.read('r1')))).rejects.toThrow(/r1\/trace\.jsonl:2/);
+});
+
+it('still treats a stray file in the data folder as a run with no trace or checks', async () => {
+  const dir = tmp('store-decode');
+  write(dir, { 'r1/run.json': JSON.stringify(run), stray: 'x' });
+  const warnings: string[] = [];
+  const logger = Logger.layer([Logger.make(({ message }) => void warnings.push(String(message)))]);
+  const read = await withStore(dir, s =>
+    Effect.all([
+      s.listRecords().pipe(Effect.provide(logger)),
+      Stream.runCollect(s.read('stray')),
+      s.readChecks('stray'),
+      Effect.promise(() => writeIdleRunsCompressed(dir, 1)),
+      Effect.promise(() => pruneLogs(dir)),
+    ])
+  );
+  expect(read).toEqual([[run], [], [], undefined, { files: 0, bytes: 0 }]);
+  expect(warnings).toEqual([expect.stringMatching(/^1 skipped run .*stray\/run\.json.*ENOTDIR/s)]);
+  await expect(withStore(dir, s => s.getRecord('stray'))).rejects.toThrow(/ENOTDIR/);
 });

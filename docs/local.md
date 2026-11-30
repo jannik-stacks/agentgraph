@@ -40,19 +40,19 @@ agi merge 1
 git merge agentgraph/1
 ```
 
-See [graph selection](reference.md#which-graph-runs) and [CLI](cli.md). Keep durable data outside temporary folders. <!-- code: src/main.ts#temporary -->
+See [graph selection](reference.md#which-graph-runs) and [CLI](cli.md). Keep durable data outside temporary folders. <!-- code: src/main.ts#findTemporaryPaths -->
 
 ## Who drives
 
 `start`, `say` and `review changes` drive until the issue waits or ends. If a loop holds the checkout, they only post. See [several instances](#one-loop-for-several-instances). <!-- code: src/owner.ts#createLoopLock src/owner.ts#readLoopHolder -->
 
-The CLI prints next commands. `show` includes errors and trace paths. Ctrl-C interrupts; the next drive resumes. <!-- code: src/status.ts#formatEngineError src/main.ts#start -->
+The CLI prints next commands. `show` includes errors and trace paths. Ctrl-C interrupts; the next drive resumes. <!-- code: src/engine.ts#readEngineErrors src/main.ts#start -->
 
 ## Where the result lands
 
-Drives export `agentgraph/<n>` and print diff stats. Your checkout, index, HEAD and other branches stay unchanged. Branches you moved or checked out stay yours. Deleted branches require `export`; `--as` exports under another name. <!-- code: src/instance.ts#writePullToRepo -->
+Drives export `agentgraph/<n>` and print diff stats. Your checkout, index, HEAD and other branches stay unchanged. Branches you moved or checked out stay yours. Deleted branches require `export`; `--as` exports under another name. <!-- code: src/plugins/folder.ts#writePullToRepo -->
 
-`merge` closes the open issue identified by the branch's run record, including retry branches. Without a matching record, it closes no issue. <!-- code: src/instance.ts#findPull src/instance.ts#mergePull -->
+`merge` closes the open issue identified by the branch's run record, including retry branches. Without a matching record, it closes no issue. <!-- code: src/instance.ts#findPull src/plugins/folder.ts#mergePull -->
 
 Host git imports objects and writes exported refs without hooks or signing; engine checkouts stay inside instances. <!-- code: src/git.ts#hostGit src/mirror.ts#makeSandbox -->
 
@@ -82,13 +82,13 @@ See [records](runs.md#instanceyaml), [flags](cli.md#flags) and [graphs](referenc
 
 Settings use the first value from flags, the instance env file, `instance.yaml`, the shell, then provider defaults. <!-- code: src/main.ts#readEngineEnv src/main.ts#readInstanceEnv src/services.ts#readTrackerName src/harnesses.ts#readConfiguredGraph -->
 
-An empty `trust` list trusts nobody; see [trust](workflows.md#trust-and-scope). <!-- code: src/settings.ts#getSettings -->
+An empty `trust` list trusts nobody; see [trust](workflows.md#trust-and-scope). <!-- code: src/harnesses.ts#getSettings -->
 
 The studio rereads settings on reload; an explicit `--dir` stays in force. <!-- code: src/instance.ts#ensureGraph src/instance.ts#ensureInstanceGraph studio/served.ts#readInstanceServed studio/plugins.ts#makeStudioPagesPlugin bin/run.ts#serve -->
 
 ### One loop for several instances
 
-`loop --instance a --instance b` drives both instances. Outside a repo without `--instance`, it selects records with `loop: true`. Each instance keeps its settings and session permits. `--parallel` caps drives across instances; `--provider` applies to all. Put other flags in each record. <!-- code: bin/run.ts#loop bin/run.ts#serve src/run/trigger.ts#startLoopDrives -->
+`loop --instance a --instance b` drives both instances. Outside a repo without `--instance`, it selects records with `loop: true`. Each instance keeps its settings and slots. `--parallel` caps sandbox commands across instances; `--provider` applies to all. Put other flags in each record. <!-- code: bin/run.ts#loop bin/run.ts#serve src/run/pool.ts#makeDrivePool -->
 
 Multi-instance loops and studios ignore shell settings for App credentials, tracker, repository, trust, graph and provider, and report this. Use instance records or env files. Failed instances leave others running; the process exits 1. Ctrl-C stops all instances and releases locks. <!-- code: src/main.ts#start src/main.ts#removeShellSettings -->
 
@@ -96,12 +96,12 @@ Multi-instance loops and studios ignore shell settings for App credentials, trac
 
 ```sh
 agi loop --detach --instance a --instance b
-agi stop --instance a --instance b
-agi restart --instance a --instance b
+agi loop stop --instance a --instance b
+agi loop restart --instance a --instance b
 ```
 
 Loops run in the foreground. `--detach` starts them in the background and prints the PID and log path. Logs append under `<data root>/logs/`. <!-- code: bin/run.ts#detach -->
 
-`stop` sends SIGINT and waits for lock release; `--force` sends SIGTERM. Name every instance the loop serves. `restart` stops and starts it detached. Without names, commands select the current repo. Outside a repo, `stop` selects all loops; `restart` selects `loop: true` records. <!-- code: bin/run.ts#stopLoops -->
+`loop stop` sends SIGINT and waits for lock release; `--force` sends SIGTERM. Name every instance the loop serves. `loop restart` stops and starts it detached. Without names, commands select the current repo. Outside a repo, `loop stop` selects all loops; `loop restart` selects `loop: true` records. <!-- code: bin/run.ts#stopLoops -->
 
 Each checkout has one loop lock under `AGENTGRAPH_STATE`. Worktrees need separate instances. A second loop prints commands to stop or restart the holder. Locks from dead processes are recovered automatically. <!-- code: src/owner.ts#createLoopLock src/owner.ts#isOwnerRunning src/owner.ts#readStateDir -->

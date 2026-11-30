@@ -48,8 +48,12 @@ for (const [file, s] of Object.entries(text)) {
   reading[file] = rest;
 }
 
-const all = Object.values(reading).join('\n');
+const studio = join(import.meta.dirname, '..', 'studio', 'src');
+const shown = readdirSync(studio, { recursive: true })
+  .filter(f => /\.tsx?$/.test(f))
+  .map(f => readFileSync(join(studio, f), 'utf8'));
+const all = [...Object.values(reading), ...shown].join('\n');
 const read = key => new RegExp(`\\.${key}\\b|[{,]\\s*${key}\\s*[,}=]|\\['${key}'\\]|\\b${key}\\s*\\(`).test(all);
 const unread = declared.filter(({ key }) => !read(key));
-for (const { file, key } of unread) console.log(`${file}: schema field ${key} is never read in src`);
+for (const { file, key } of unread) console.log(`${file}: schema field ${key} is never read in src or studio`);
 process.exit(unread.length ? 1 : 0);

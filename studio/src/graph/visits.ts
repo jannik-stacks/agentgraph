@@ -1,10 +1,10 @@
-import type { WorkflowGraph } from '../../../src/graph.ts';
+import type { WorkflowGraph } from './graph.ts';
 import { getStepDoerKind } from './chips.ts';
 import { makeTrailOutcome, type RunDrawnOnWorkflow } from './scenarios.ts';
 import type { Trail } from '../../../src/actions.ts';
-import { formatReason, type CheckEntry, type Trace } from '../../../src/types.ts';
+import { formatReason, type TimelineLine } from '../../../src/types.ts';
 
-export const makeRunTrail = (trace: (Trace | CheckEntry)[]): Trail => {
+export const makeRunTrail = (trace: TimelineLine[]): Trail => {
   let before: Omit<Trail[number]['at'], 'step'> = { status: 'running', tries: 0, rounds: {} };
   return trace.flatMap(line => {
     if (!('outcome' in line)) return [];

@@ -1,9 +1,10 @@
 import { Schema } from 'effect';
-import type { Harness, Piece } from '../src/harnesses.ts';
+import type { Harness, HarnessStreamPart } from '../src/harnesses.ts';
 import { makeResultServer } from '../src/result.ts';
 import {
   makeCacheCounts,
   makeLineParser,
+  makeToolClassifier,
   makePrefixedToolForms,
   modelTimeouts,
   some,
@@ -38,7 +39,7 @@ const permission = (tools: string[], read: string[] = []) => {
   if (read.length)
     rules.external_directory = Object.fromEntries([['*', 'deny'], ...read.map(d => [`${d}/*`, 'allow'])]);
   for (const tool of makePrefixedToolForms(tools)) {
-    const [, name = tool, glob] = splitToolPattern(tool);
+    const { name, glob } = splitToolPattern(tool);
     const current = rules[name];
     if (glob === undefined) rules[name] = 'allow';
     else if (current !== 'allow')
@@ -52,12 +53,10 @@ const deniedByOpencode = 'prevents you from using this specific tool call';
 export const opencode = (): Harness => ({
   name: 'opencode',
   package: 'opencode-ai',
-  classify: tool => {
-    const name = splitToolPattern(tool)[1] ?? tool;
-    if (['edit', 'write', 'bash', 'task', 'todowrite', 'lsp', 'batch'].includes(name)) return 'write';
-    if (['read', 'grep', 'glob', 'list', 'webfetch', 'websearch', 'todoread', 'skill'].includes(name)) return 'read';
-    return undefined;
-  },
+  classify: makeToolClassifier({
+    write: ['edit', 'write', 'bash', 'task', 'todowrite', 'lsp', 'batch'],
+    read: ['read', 'grep', 'glob', 'list', 'webfetch', 'websearch', 'todoread', 'skill'],
+  }),
   key: 'AGENTGRAPH_LLM_API_KEY',
   home: () => ({
     links: {
@@ -148,7 +147,7 @@ export const opencode = (): Harness => ({
   },
   parse: () =>
     makeLineParser(OpencodeLine, line => {
-      const session: Piece[] = line.sessionID ? [{ type: 'session', id: line.sessionID }] : [];
+      const session: HarnessStreamPart[] = line.sessionID ? [{ type: 'session', id: line.sessionID }] : [];
       const part = line.part ?? {};
       if (line.type === 'error')
         return [
@@ -175,7 +174,7 @@ export const opencode = (): Harness => ({
       }
       if (part.type === 'step-finish') {
         const t = part.tokens;
-        const usage: Piece[] = t
+        const usage: HarnessStreamPart[] = t
           ? [
               {
                 type: 'usage',

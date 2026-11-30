@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -8,7 +8,7 @@ import { stringify } from 'yaml';
 import { ensureInstance } from '../src/instance.ts';
 import { createLoopLock, findLoopLock, readLoopHolder } from '../src/owner.ts';
 import { seeded } from './fixtures.ts';
-import { git, tmp } from './kit.ts';
+import { git, isPidRunning, tmp } from './kit.ts';
 import { removeAfter } from './world.ts';
 
 const cli = join(import.meta.dirname, '../bin/run.ts');
@@ -40,7 +40,7 @@ const makeLoops = async (names: string[], shared = false) => {
       join(graph, 'plugins/ready.ts'),
       `
 import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
 }; } };`
@@ -89,6 +89,8 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
 
 const stopAfter = (child: ChildProcess) =>
   onTestFinished(() => void (child.exitCode === null && child.signalCode === null && child.kill('SIGKILL')));
+
+const killAfter = (pid: number) => onTestFinished(() => void (isPidRunning(pid) && process.kill(pid, 'SIGKILL')));
 
 it('takes over a lock whose holder exited on this host, even with a fresh heartbeat', async () => {
   const w = await makeLoops(['stale']);
@@ -146,7 +148,7 @@ it('stops a loop and returns once it released the checkout', async () => {
   stopAfter(loop.child);
   await vi.waitFor(() => expect(existsSync(w.instances[0]!.ready)).toBe(true), { timeout: 20_000 });
   expect(readLoopHolder(w.instances[0]!.checkout)).toEqual({ pid: loop.child.pid, host: hostname(), stopping: false });
-  const stop = w.spawnAgi('stop', '--instance', 'run');
+  const stop = w.spawnAgi('loop', 'stop', '--instance', 'run');
   const stopped = await stop.closed;
   expect([stopped.code, stopped.output, readLoopHolder(w.instances[0]!.checkout)]).toEqual([
     0,
@@ -154,7 +156,7 @@ it('stops a loop and returns once it released the checkout', async () => {
     undefined,
   ]);
   expect((await loop.closed).code).toBe(0);
-  const again = w.agi('stop', '--instance', 'run');
+  const again = w.agi('loop', 'stop', '--instance', 'run');
   expect([again.status, again.stdout]).toEqual([0, 'no loop on run\n']);
 });
 
@@ -164,27 +166,42 @@ it('detaches a loop with a default log, restarts it and stops every loop', async
   const pattern = /^loop pid (\d+) on left, right; log (.+loop-left\+right-\d{4}-\d\d-\d\d\.log)$/m;
   expect([started.status, started.stdout]).toEqual([0, expect.stringMatching(pattern)]);
   const [, pid, log] = pattern.exec(started.stdout)!;
+  const pids = [Number(pid)];
+  killAfter(Number(pid));
   try {
     expect(w.instances.map(i => readLoopHolder(i.checkout)?.pid)).toEqual([Number(pid), Number(pid)]);
-    const partial = w.agi('stop', '--instance', 'left');
+    const partial = w.agi('loop', 'stop', '--instance', 'left');
     expect([partial.status, partial.stderr]).toEqual([
       2,
-      expect.stringContaining('agi stop --instance left --instance right'),
+      expect.stringContaining('agi loop stop --instance left --instance right'),
     ]);
-    const restarted = w.agi('restart', '--instance', 'left', '--instance', 'right');
+    const restarted = w.agi('loop', 'restart', '--instance', 'left', '--instance', 'right');
     expect([restarted.status, restarted.stdout]).toEqual([
       0,
       expect.stringMatching(new RegExp(`^stopping pid ${pid} \\(left, right\\)[^]*${pattern.source}`, 'm')),
     ]);
     const next = Number(pattern.exec(restarted.stdout)![1]);
+    killAfter(next);
+    pids.push(next);
     expect(next).not.toBe(Number(pid));
     expect(w.instances.map(i => readLoopHolder(i.checkout)?.pid)).toEqual([next, next]);
   } finally {
-    const stopped = w.agi('stop');
+    const stopped = w.agi('loop', 'stop');
     expect([stopped.status, w.instances.map(i => readLoopHolder(i.checkout))]).toEqual([0, [undefined, undefined]]);
+    await vi.waitFor(() => expect(pids.filter(isPidRunning)).toEqual([]), { timeout: 10_000 });
   }
   expect(readFileSync(log!, 'utf8')).toContain('left: ');
   const fresh = join(w.root, '..', 'fresh');
   git(w.root, 'clone', '-q', w.instances[0]!.checkout, fresh);
   expect((await ensureInstance(w.root, undefined, fresh)).made).toBe(true);
+});
+
+it('waits for the next sync once its tracker folder is gone instead of spinning', async () => {
+  const w = await makeLoops(['left', 'right']);
+  const loop = w.spawnAgi('loop', '--instance', 'left', '--instance', 'right');
+  stopAfter(loop.child);
+  await vi.waitFor(() => expect(w.instances.every(i => existsSync(i.ready))).toBe(true), { timeout: 20_000 });
+  rmSync(join(w.root, '..'), { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  await new Promise(done => setTimeout(done, 3000));
+  expect(loop.output().split('the settings did not refresh').length - 1).toBeLessThanOrEqual(2);
 });

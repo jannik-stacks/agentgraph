@@ -4,15 +4,14 @@ import { join } from 'node:path';
 import { Effect, Exit, Layer, type Scope } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeModalRunner } from '../examples/plugins/modal/modal.ts';
-import { sandboxImage } from '../src/docker.ts';
 import { makeSandbox } from '../src/mirror.ts';
-import { boxRunner } from '../src/remote.ts';
-import { Sandbox } from '../src/sandbox.ts';
+import { boxRunner } from '../src/plugins/runners/remote.ts';
+import { Sandbox, sandboxImage } from '../src/sandbox.ts';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { startBoxServer } from './doubles/box.ts';
 import { makeFakeModal } from './doubles/modal.ts';
 import { git, tmp } from './kit.ts';
-import { type Command } from '../src/types.ts';
+import { type SandboxCommand } from '../src/types.ts';
 
 const origin = () => {
   const dir = tmp('origin');
@@ -27,7 +26,7 @@ const docker = () =>
   process.env.AGENTGRAPH_E2E === '1' &&
   spawnSync('docker', ['image', 'inspect', sandboxImage], { encoding: 'utf8' }).status === 0;
 
-const sh = (dir: string, script: string, more: Partial<Command> = {}): Command => ({
+const sh = (dir: string, script: string, more: Partial<SandboxCommand> = {}): SandboxCommand => ({
   cmd: 'sh',
   args: ['-c', script],
   dir,

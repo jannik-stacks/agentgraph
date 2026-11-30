@@ -1,7 +1,8 @@
 import { formatSpend, getRunSpend } from './trace.ts';
 import { makeStudioRunUrl, type Event, type Issue, type IssueStatus } from './event.ts';
-import { formatFailedTryFeedback } from './workflow.ts';
-import { formatReason, type CheckEntry, type Run, type Seen, type Trace } from './types.ts';
+import { formatFailedTryFeedback, formatParagraphs } from './workflow.ts';
+import { isCommand, unmarkedNote } from './verbs.ts';
+import { formatReason, type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
 
 export type IssueWithPull = { issue: Issue & { events: Event[] }; pull?: Issue & { events: Event[] } };
 
@@ -9,17 +10,17 @@ const cap = 20_000;
 
 export const formatEventLine = (m: Event): string => {
   const c = m.comment;
-  const said = c
+  const detail = c
     ? `${c.path ? ` on ${c.path}${c.line ? `:${c.line}` : ''}, id ${c.under ?? c.id}` : ''}: ${c.body}`
     : '';
   const who = `@${m.actor}`;
   switch (m.kind) {
     case 'comment':
-      return `${who}${said}`;
+      return `${who}${detail}`;
     case 'approved':
-      return `${who} approved${said}`;
+      return `${who} approved${detail}`;
     case 'changes_requested':
-      return `${who} requested changes${said}`;
+      return `${who} requested changes${detail}`;
     case 'review_requested':
       return `${who} asked ${m.reviewer ?? 'someone'} for a review`;
     case 'commit':
@@ -39,8 +40,8 @@ export const formatEventLine = (m: Event): string => {
 };
 
 const timeline = (t: IssueWithPull, keep: (m: Event) => boolean) =>
-  [t.issue, ...(t.pull ? [t.pull] : [])]
-    .flatMap(issue => issue.events.filter(keep))
+  getEvents(t)
+    .filter(keep)
     .sort((a, b) => a.at.localeCompare(b.at))
     .map(m => (t.pull ? `#${m.issue} ${formatEventLine(m)}` : formatEventLine(m)));
 
@@ -59,7 +60,7 @@ export function context(t: IssueWithPull, shown: Event[] = []): string {
     size -= lines[i]!.length - short.length;
     lines[i] = short;
   }
-  return [...heads, lines.length > 0 && `## Timeline\n\n${lines.join('\n\n')}`].filter(Boolean).join('\n\n');
+  return formatParagraphs([...heads, lines.length > 0 && `## Timeline\n\n${lines.join('\n\n')}`]);
 }
 
 export const getEvents = (t: Pick<IssueWithPull, 'issue' | 'pull'>) => [t.issue, t.pull].flatMap(x => x?.events ?? []);
@@ -71,20 +72,20 @@ const isEngineStatus = (m: Event) => m.bot && (m.kind === 'label' || m.kind === 
 export function formatRequest(t: IssueWithPull, run: Pick<Run, 'started' | 'sessions'>, since: string) {
   const { started } = run;
   const events = getEvents(t).toSorted((a, b) => a.at.localeCompare(b.at));
-  const said = events.filter(m => m.trusted && m.comment?.agentRequest !== undefined && m.at === started);
-  if (said.length === 0) return { text: '', shown: [] };
+  const requests = events.filter(m => m.trusted && m.comment !== undefined && m.at === started);
+  if (requests.length === 0) return { text: '', shown: [] };
   const looked = Object.values(run.sessions)
-    .flatMap(s => s.seen?.at ?? [])
+    .flatMap(s => s.newsCursor?.at ?? [])
     .toSorted()[0];
-  const threads = new Set(said.map(thread).filter(Boolean));
-  const around = events.filter(m => !said.includes(m) && threads.has(thread(m)));
-  const asked = events.filter(
+  const threads = new Set(requests.map(thread).filter(Boolean));
+  const around = events.filter(m => !requests.includes(m) && threads.has(thread(m)));
+  const requested = events.filter(
     m =>
-      said.includes(m) ||
+      requests.includes(m) ||
       (m.trusted &&
         !m.bot &&
         m.comment &&
-        m.comment.agentRequest?.command === undefined &&
+        !isCommand(m) &&
         !around.includes(m) &&
         m.at > since &&
         (looked === undefined || m.at <= looked))
@@ -92,36 +93,36 @@ export function formatRequest(t: IssueWithPull, run: Pick<Run, 'started' | 'sess
   const before = around.filter(m => m.at < started);
   const after = around.filter(m => m.at > started);
   return {
-    text: [
-      `## What you were asked\n\n${asked.map(formatEventLine).join('\n\n')}`,
+    text: formatParagraphs([
+      `## What you were asked\n\n${requested.map(formatEventLine).join('\n\n')}`,
+      requests.some(m => !m.call) && unmarkedNote,
       before.length > 0 && `Earlier in its review thread:\n\n${before.map(formatEventLine).join('\n\n')}`,
       after.length > 0 && `Later in its review thread:\n\n${after.map(formatEventLine).join('\n\n')}`,
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
-    shown: [...asked, ...around],
+    ]),
+    shown: [...requested, ...around],
   };
 }
 
-export function news(t: IssueWithPull, seen: Seen): { text: string; seen: Seen } {
+export function formatNews(t: IssueWithPull, cursor: NewsCursor): { text: string; newsCursor: NewsCursor } {
   const pull = (t.pull ?? t.issue).pull;
-  const moved = pull?.baseSha !== undefined && seen.base !== undefined && pull.baseSha !== seen.base;
+  const moved = pull?.baseSha !== undefined && cursor.base !== undefined && pull.baseSha !== cursor.base;
   const events = getEvents(t);
   const answered = (m: Event) =>
     thread(m) !== undefined && events.some(b => b.bot && b.at > m.at && thread(b) === thread(m));
   const lines = [
     moved && `The base ${pull.base} moved to ${pull.baseSha!.slice(0, 7)}.`,
-    ...timeline(t, m => m.at > seen.at && (m.kind === 'check' || (!m.bot && !answered(m)))),
+    ...timeline(t, m => m.at > cursor.at && (m.kind === 'check' || (!m.bot && !answered(m)))),
   ].filter(Boolean);
-  const at = events.reduce((at, m) => (m.at > at ? m.at : at), seen.at);
+  const at = events.reduce((at, m) => (m.at > at ? m.at : at), cursor.at);
   return {
     text: lines.length > 0 ? `## New since you last looked\n\n${lines.join('\n\n')}` : '',
-    seen: { at, ...(pull?.baseSha !== undefined && { base: pull.baseSha }) },
+    newsCursor: { at, ...(pull?.baseSha !== undefined && { base: pull.baseSha }) },
   };
 }
 
 const findRunStatus = (run: Run, runs: Run[], pulled: boolean): IssueStatus =>
-  run.status === 'running' || runs.some(r => r.by === run.id && run.waiting?.on === 'run' && run.waiting.id === r.id)
+  run.status === 'running' ||
+  runs.some(r => r.parent === run.id && run.waiting && 'id' in run.waiting && run.waiting.id === r.id)
     ? 'working'
     : run.status === 'waiting'
       ? run.reason || run.waiting || !pulled
@@ -135,14 +136,19 @@ export const findIssueStatus = (runs: Run[], pulled: boolean): IssueStatus | und
 };
 
 const formatUpdate = (text: string, run: Run, pull?: string, studio?: string) =>
-  [
+  formatParagraphs([
     text,
     [pull && `Pull request: ${pull}`, studio && `Run: ${makeStudioRunUrl(studio, run.id)}`].filter(Boolean).join('\n'),
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  ]);
 
-export function proposeQuestion(before: Run | undefined, run: Run, t: IssueWithPull, runs: Run[], studio?: string) {
+export function proposeQuestion(
+  before: Run | undefined,
+  run: Run,
+  t: IssueWithPull,
+  runs: Run[],
+  studio?: string,
+  format?: (call: { verb: string }) => string
+) {
   const reason = formatReason(run);
   if (
     run.status !== 'waiting' ||
@@ -154,12 +160,14 @@ export function proposeQuestion(before: Run | undefined, run: Run, t: IssueWithP
   const events = getEvents(t).filter(m => m.trusted && !m.bot);
   const pull = (t.pull ?? (t.issue.pull ? t.issue : undefined))?.url;
   const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
+  const say = (verb: string) => `\`${format ? format({ verb }) : `agi ${verb} ${run.issue}`}\``;
+  const reply = format ? 'Reply' : 'Run';
   const hint =
-    run.waiting?.on === 'limits'
-      ? `${reason}\n\nReply \`/agent:stop\` to end the run.`
+    run.waiting && 'why' in run.waiting
+      ? `${reason}\n\n${reply} ${say('stop')} to end the run.`
       : run.waiting
-        ? 'Paused on an agentgraph problem, not this change. Reply `/agent` to retry.'
-        : `${reason}\n\nReply \`/agent\` and your answer, or \`/agent:stop\` to end the run.`;
+        ? `Paused on an agentgraph problem, not this change. ${reply} ${say('answer')} to retry.`
+        : `${reason}\n\n${reply} ${say('answer')} and your answer, or ${say('stop')} to end the run.`;
   const text = `@${who} ${hint}`;
   return [{ kind: 'comment' as const, body: formatUpdate(text, run, pull, studio) }];
 }
@@ -196,7 +204,7 @@ export const formatStatusHeader = (
       r.workflow,
       r.step,
       r.status,
-      `${formatSpend(spend(r))}${r.limits ? ` of $${r.limits.usdPerRun.value}` : ''}`,
+      `${formatSpend(spend(r))}${r.costNote ? ` ${r.costNote}` : ''}`,
       (r.checkout && links.pull) ?? '',
       links.studio ? `[${r.id}](${makeStudioRunUrl(links.studio, r.id)})` : r.id,
     ].join(' | ')
@@ -267,8 +275,8 @@ const entry = (t: Trace): string | undefined => {
               : '';
     return `outcome ${o.kind}${why ? `: ${clip(why, 300)}` : ''} -> ${t.run.step} ${t.run.status}`;
   }
-  if (!('event' in t)) return;
-  const e = t.event;
+  if (!('sessionEvent' in t)) return;
+  const e = t.sessionEvent;
   if (e.type === 'text' || e.type === 'thinking') return `${e.type}: ${clip(e.text, 600)}`;
   if (e.type !== 'tool') return;
   const how = e.denied ? 'denied' : e.exit !== undefined ? `exit ${e.exit}` : e.ok === false ? 'failed' : 'ok';
@@ -303,8 +311,8 @@ export function transcript(
         const on = t.item ? ` on ${clip(t.item.split('\n')[0]!, 120)}` : '';
         sections.push({ head: `### ${t.step}, ${p.agent}, ${p.resume ? 'resumed' : 'fresh'}${on}`, entries: [] });
       }
-      const said = entry(t);
-      if (said) sections.at(-1)!.entries.push(`${n + 1} ${said}`);
+      const line = entry(t);
+      if (line) sections.at(-1)!.entries.push(`${n + 1} ${line}`);
     });
     if (checks.length > 0) sections.push({ head: '### Checks', entries: checks.map(checked) });
     const head = `## Run ${run.id} (${run.workflow}, ${run.status}, ${formatSpend(getRunSpend([...lines, ...checks]))})`;

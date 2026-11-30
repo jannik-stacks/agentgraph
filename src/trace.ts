@@ -1,6 +1,16 @@
 import type { Types } from 'effect';
 import { sumSpend } from './stats.ts';
-import type { CheckEntry, Exit, Outcome, Run, RunRecord, SessionStop, Trace, Verdict } from './types.ts';
+import type {
+  CheckEntry,
+  CommandExit,
+  Outcome,
+  Run,
+  RunRecord,
+  SessionStop,
+  TimelineLine,
+  Trace,
+  Verdict,
+} from './types.ts';
 
 export const makeOutcomeLine = (step: string, outcome: Outcome, next: Run, failure?: SessionStop['reason']): Trace => ({
   at: new Date().toISOString(),
@@ -17,24 +27,26 @@ export const makeOutcomeLine = (step: string, outcome: Outcome, next: Run, failu
   },
 });
 
-export const findLatestChecks = (entries: CheckEntry[], versions: Record<string, string> = {}, from = '') => {
+export const findLatestChecks = (entries: CheckEntry[], versions: Record<string, string> = {}) => {
   const latest = new Map<string, CheckEntry>();
   const current = (e: CheckEntry) => versions[e.check.check] === undefined || versions[e.check.check] === e.version;
   for (const e of entries.toSorted((a, b) => a.at.localeCompare(b.at))) {
-    if (e.item !== undefined || e.at < from) continue;
+    if (e.item !== undefined) continue;
     const was = latest.get(e.check.check);
     if (!was || current(e) || !current(was)) latest.set(e.check.check, e);
   }
   return [...latest.values()].map(e => (current(e) ? e : { ...e, older: true as const }));
 };
 
-export const getRunSpend = (lines: (Trace | CheckEntry)[]) =>
-  sumSpend(lines.map(line => ('session' in line ? line.session : 'check' in line ? line : {})));
+export const getRunSpend = (lines: TimelineLine[]) =>
+  sumSpend(
+    lines.map(line => ('session' in line ? line.session : 'hook' in line ? line.hook : 'check' in line ? line : {}))
+  );
 
 export const formatSpend = ({ usd, unpriced }: ReturnType<typeof sumSpend>) =>
   `$${usd.toFixed(2)}${unpriced === undefined ? '' : '+'}`;
 
-export const pickUsed = (x?: Pick<Exit, 'used'>) => (x?.used ? { used: x.used } : {});
+export const pickUsed = (x?: Pick<CommandExit, 'used'>) => (x?.used ? { used: x.used } : {});
 
 export const findCheckVerdicts = (
   runs: { run: Pick<RunRecord, 'id' | 'issue'>; checks: CheckEntry[] }[],

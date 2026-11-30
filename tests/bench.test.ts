@@ -393,13 +393,13 @@ const addArmRun = async (set: string, repo: string, base: string, input: BenchIn
       at: '2026-10-22T10:00:00.000Z',
       step: 'implement',
       key: 'k',
-      event: { type: 'start', session: 's', harness: 'opencode', model: 'smart', home: '/home' },
+      sessionEvent: { type: 'start', session: 's', harness: 'opencode', model: 'smart', home: '/home' },
     },
     {
       at: '2026-10-22T10:00:30.000Z',
       step: 'implement',
       key: 'k',
-      event: { type: 'usage', input: 100, cacheRead: 90, output: 5 },
+      sessionEvent: { type: 'usage', input: 100, cacheRead: 90, output: 5 },
     },
     {
       at: '2026-10-22T10:01:00.000Z',

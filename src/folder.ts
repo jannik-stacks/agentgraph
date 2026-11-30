@@ -2,55 +2,40 @@ import { getSha } from './hash.ts';
 import { readOrUndefined } from './read.ts';
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
-import { Data, Effect, Result, Schema } from 'effect';
+import { Data, Effect, Result, Schema, SchemaIssue } from 'effect';
 import { parse } from 'yaml';
-import { Count, issueStatuses, labelPrefix, limitLabels, type Event, type Issue } from './event.ts';
-import { Kind } from './proposal.ts';
+import { PositiveInt, issueStatuses } from './event.ts';
+import { ProposalKind } from './proposal.ts';
 import { readPlugins } from './plugin.ts';
+import { isRecord } from './meta.ts';
 import { formatRetiredAdvice, retiredWords } from './retired.ts';
 import { defaultPass, defaultReturns, whyPassUndecided } from './result.ts';
 import {
   CommandSettings,
-  commandVerbs,
   compileWorkflow,
-  findTrustedLabel,
-  formatIssues,
   splitFrontmatter,
+  WorkflowFrontmatter,
   type Doc,
   type Problem,
   type Workflow,
 } from './workflow.ts';
 import { Agent, Check, CommandLimits, type Run } from './types.ts';
+import { isVerb } from './verbs.ts';
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const Limits = Schema.Struct({
   ...CommandLimits.fields,
   minutes: Positive.pipe(Schema.withDecodingDefaultType(Effect.succeed(30))),
-  usdPerRun: Positive.pipe(Schema.withDecodingDefaultType(Effect.succeed(10))),
-  parallel: Count.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
-  sessions: Count.pipe(Schema.withDecodingDefaultType(Effect.succeed(4))),
-  max: Schema.optionalKey(
-    Schema.Struct({ minutes: Schema.optionalKey(Positive), usdPerRun: Schema.optionalKey(Positive) }).pipe(
-      Schema.encodeKeys({ usdPerRun: 'usd-per-run' })
-    )
-  ),
-})
-  .pipe(Schema.encodeKeys({ usdPerRun: 'usd-per-run' }))
-  .check(
-    Schema.makeFilter(l => {
-      const low = Object.entries(limitLabels).find(([, field]) => (l.max?.[field] ?? l[field]) < l[field]);
-      return !low || `max ${low[0]} is below ${low[0]} ${l[low[1]]}`;
-    })
-  );
-type Limits = typeof Limits.Type;
-type RunLimits = NonNullable<Run['limits']>;
+  parallel: PositiveInt.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
+  sessions: PositiveInt.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
+});
 
-export type Graph = Omit<typeof GraphSettings.Type, 'auth'> & {
+export type Graph = Omit<typeof GraphSettings.Type, 'plugins'> & {
   dir: string;
   repo: string;
+  registry: Awaited<ReturnType<typeof readPlugins>>;
   sha: string;
-  tools?: string[];
   trust?: string[];
   agents: Record<string, Doc<Agent> & { readonly?: true; package?: string }>;
   skills: Record<string, Doc<SkillFile>>;
@@ -66,7 +51,6 @@ export class GraphError extends Data.TaggedError('GraphError')<{ problems: Probl
 
 export const GraphSettings = Schema.Struct({
   plugins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  auth: Schema.optionalKey(Schema.String),
   setup: Schema.optionalKey(Schema.String),
   toolchain: Schema.optionalKey(Schema.String),
   image: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9][\w./:@-]*$/))),
@@ -105,15 +89,14 @@ const reads = (texts: string[], name: string) =>
   texts.some(text => new RegExp(`AGENTGRAPH_DIR[^\\n]*['"\`/]${name.replace(/\W/g, '\\$&')}['"\`/]`).test(text));
 
 const unknownKinds = (body: string, say: (message: string) => void) => {
-  const seen = new Set<string>();
+  const known = new Set<string>();
   for (const [, name] of body.matchAll(/"kind":\s*"([\w-]+)"/g)) {
-    if (seen.has(name!) || Schema.is(Kind)(name)) continue;
-    seen.add(name!);
+    if (known.has(name!) || Schema.is(ProposalKind)(name)) continue;
+    known.add(name!);
     say(`names the proposal kind ${name}, which the engine does not have`);
   }
 };
 
-/** @internal */
 export const retiredIn = (text: string, say: (message: string) => void) => {
   for (const retired of retiredWords) {
     const found = retired.text?.exec(text);
@@ -121,7 +104,17 @@ export const retiredIn = (text: string, say: (message: string) => void) => {
   }
 };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const formatLeaf: SchemaIssue.LeafHook = issue =>
+  issue._tag === 'UnexpectedKey' && issue.ast._tag === 'Objects'
+    ? `is unexpected, expected: ${issue.ast.propertySignatures.map(p => `"${String(p.name)}"`).join(' | ')}`
+    : SchemaIssue.defaultLeafHook(issue);
+
+const formatIssues = (issue: SchemaIssue.Issue) => {
+  const known = new Set<string>();
+  return SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: formatLeaf })(issue)
+    .issues.map(({ path, message }) => ({ key: path?.join('.') || 'frontmatter', message }))
+    .filter(({ key }) => !known.has(key) && known.add(key));
+};
 
 const decode = <S extends Schema.ConstraintDecoder<unknown>>(
   schema: S,
@@ -154,6 +147,55 @@ const markdown = async (dir: string, sub: string): Promise<File[]> => {
 
 const getDocName = (path: string) => (path.endsWith('/SKILL.md') ? basename(path.slice(0, -9)) : basename(path, '.md'));
 
+const readDocs = <T>(
+  files: File[],
+  problems: Problem[],
+  read: (data: unknown, say: (m: string) => void, name: string) => T | undefined
+) => {
+  const out: Record<string, Doc<T>> = {};
+  for (const file of files) {
+    const say = (message: string) => problems.push({ path: file.path, message });
+    const name = getDocName(file.path);
+    let parsed: ReturnType<typeof splitFrontmatter> | undefined;
+    try {
+      parsed = splitFrontmatter(file.text);
+    } catch (e) {
+      say(`frontmatter: ${(e as Error).message}`);
+    }
+    const value = parsed && read(parsed.data, say, name);
+    if (name in out) say(`${name} is defined twice`);
+    if (value !== undefined) out[name] = { ...value, name, path: file.path, body: parsed!.body };
+  }
+  return out;
+};
+
+export const compileWorkflows = (files: File[], problems: Problem[], names: Parameters<typeof compileWorkflow>[2]) =>
+  readDocs(files, problems, (data, say, name) => {
+    const front = decode(WorkflowFrontmatter, data, say);
+    return front && compileWorkflow(front, name, names, say);
+  });
+
+export const compileTriggers = (
+  workflows: Record<string, Workflow>,
+  triggers: Graph['registry']['triggers'],
+  problems: Problem[]
+) => {
+  for (const w of Object.values(workflows))
+    for (const [key, value] of Object.entries(w.on)) {
+      if (!Object.hasOwn(triggers, key)) {
+        problems.push({ path: w.path, message: `on.${key}: no loaded plugin registers the trigger ${key}` });
+        continue;
+      }
+      const decoded = Schema.decodeUnknownResult(triggers[key]!.settingsSchema, { onExcessProperty: 'error' })(value);
+      if (Result.isSuccess(decoded)) w.on[key] = decoded.success ?? {};
+      else
+        for (const { path, message } of SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: formatLeaf })(
+          decoded.failure.issue
+        ).issues)
+          problems.push({ path: w.path, message: `${['on', key, ...(path ?? [])].join('.')}: ${message}` });
+    }
+};
+
 const compile = (
   settingsText: string | undefined,
   groups: Record<'agents' | 'skills' | 'checks' | 'workflows', File[]>,
@@ -162,30 +204,8 @@ const compile = (
 ) => {
   const problems: Problem[] = [];
   const sayer = (path: string) => (message: string) => problems.push({ path, message });
-  const front = (file: File) => {
-    try {
-      return splitFrontmatter(file.text);
-    } catch (e) {
-      sayer(file.path)(`frontmatter: ${(e as Error).message}`);
-      return undefined;
-    }
-  };
-
   const settings = parseGraphSettings(settingsText, sayer('settings.yaml'));
-
-  const docs = <T>(files: File[], read: (data: unknown, say: (m: string) => void) => T | undefined) => {
-    const out: Record<string, Doc<T>> = {};
-    for (const file of files) {
-      const parsed = front(file);
-      const value = parsed && read(parsed.data, sayer(file.path));
-      const name = getDocName(file.path);
-      if (name in out) sayer(file.path)(`${name} is defined twice`);
-      if (value !== undefined) out[name] = { ...value, name, path: file.path, body: parsed!.body };
-    }
-    return out;
-  };
-
-  const agents = docs(groups.agents, (data, say) => {
+  const agents = readDocs(groups.agents, problems, (data, say) => {
     const decoded = decode(Agent, data, say);
     const agent = decoded && { ...decoded, harness: forced || decoded.harness || (harnesses[0]?.name ?? '') };
     const harness = agent && harnesses.find(h => h.name === agent.harness);
@@ -193,7 +213,7 @@ const compile = (
       say(`harness: ${agent.harness} is not in the config, which has ${harnesses.map(h => h.name).join(', ')}`);
     return agent;
   });
-  const skills = docs(groups.skills, (data, say) => {
+  const skills = readDocs(groups.skills, problems, (data, say) => {
     const { description, uses } = isRecord(data) ? data : {};
     return decode(
       SkillFile,
@@ -206,7 +226,7 @@ const compile = (
   const used = new Set(Object.values(skills).flatMap(s => s.uses ?? []));
   for (const skill of Object.values(skills))
     for (const name of skill.uses ?? []) if (!(name in skills)) sayer(skill.path)(`uses: unknown skill ${name}`);
-  const checks = docs(groups.checks, (data, say): Check | undefined => {
+  const checks = readDocs(groups.checks, problems, (data, say): Check | undefined => {
     const check = decode(Check, data, say);
     if (!check) return;
     if (check.run === undefined && check.agent === undefined) say('name run, agent or both');
@@ -229,21 +249,18 @@ const compile = (
     judged: Object.values(checks).flatMap(c => (c.agent === undefined ? [] : [c.name])),
     warned: Object.values(checks).flatMap(c => (c.mode === 'warn' || c.mode === 'info' ? [c.name] : [])),
   };
-  const workflows: Record<string, Workflow> = {};
-  for (const file of groups.workflows) {
-    const loaded = compileWorkflow(file.path, file.text, names);
-    problems.push(...loaded.problems);
-    if (loaded.workflow) workflows[loaded.workflow.name] = loaded.workflow;
-  }
+  const workflows: Record<string, Workflow> = compileWorkflows(groups.workflows, problems, names);
   for (const w of Object.values(workflows))
     for (const step of w.steps) {
       if ('agent' in step.does && step.does.skill) used.add(step.does.skill);
       if (step.conflict && !['back', 'ask'].includes(step.conflict) && !workflows[step.conflict]?.on.conflict)
         sayer(w.path)(`steps.${step.name}.conflict: back, ask or a workflow on conflict, not ${step.conflict}`);
     }
+  for (const w of Object.values(workflows))
+    if (isVerb(w.name)) sayer(w.path)(`${w.name} is the verb ${w.name}; rename the workflow`);
   for (const name of Object.keys(settings?.commands ?? {}))
-    if (!commandVerbs.includes(name) && !workflows[name]?.on.issue_comment)
-      sayer('settings.yaml')(`commands.${name}: no command or comment workflow is named ${name}`);
+    if (!isVerb(name) && !workflows[name]?.on.issue_comment)
+      sayer('settings.yaml')(`commands.${name}: no verb or comment workflow is named ${name}`);
   if (Object.keys(workflows).length === groups.workflows.length) {
     const steps = Object.values(workflows).flatMap(w => w.steps);
     const usedChecks = new Set([...steps, ...Object.values(workflows)].flatMap(s => s.checks));
@@ -278,7 +295,9 @@ const readDocText = (files: File[], name?: string) => files.find(f => getDocName
 export const loadGraph = (
   dir: string,
   harnesses: readonly HarnessCheck[],
-  harness?: string
+  harness?: string,
+  builtins: readonly unknown[] = [],
+  { host = {}, origin = 'host' }: { host?: Record<string, unknown>; origin?: 'host' | 'repo' } = {}
 ): Effect.Effect<Graph, GraphError> =>
   Effect.gen(function* () {
     const entries = yield* Effect.tryPromise({
@@ -338,7 +357,10 @@ export const loadGraph = (
     const registry = settings
       ? yield* Effect.tryPromise({
           try: () =>
-            readPlugins(dir, settings.plugins, {
+            readPlugins(dir, host, {
+              builtins,
+              origin,
+              ...(settings.plugins && { listed: settings.plugins }),
               isReserved: name =>
                 harnesses.some(
                   harness =>
@@ -373,9 +395,9 @@ export const loadGraph = (
       for (const message of harness.check?.({ ...agent, tools: checked }) ?? [])
         problems.push({ path: agent.path, message: `harness: ${harness.name} ${message}` });
     }
+    if (registry) compileTriggers(parts.workflows, registry.triggers, problems);
     if (problems.length > 0 || !settings || !registry) return yield* new GraphError({ problems });
-    const tools = Object.keys(registry.tools);
-    const { auth: _, ...rest } = settings;
+    const { plugins: _plugins, ...rest } = settings;
     const scripts = read.scripts.map(f => `${f.path}\0${f.text}`).join('\0');
     const checks = Object.fromEntries(
       Object.entries(parts.checks).map(([name, check]) => [
@@ -408,58 +430,12 @@ export const loadGraph = (
           .join('')
       ),
       ...rest,
-      ...(tools.length && { tools }),
+      registry,
       ...parts,
       agents,
       checks,
     };
   });
 
-export const parseIssueLimits = (
-  limits: Limits,
-  issue: Pick<Issue, 'labels'> & { events: readonly Event[] }
-): RunLimits | { why: string } => {
-  const read = (key: keyof typeof limitLabels): RunLimits['minutes'] | { why: string } => {
-    const field = limitLabels[key];
-    const prefix = `${labelPrefix}${key}:`;
-    const set = issue.labels.flatMap(name => {
-      const event = name.startsWith(prefix) ? findTrustedLabel(issue.events, name) : undefined;
-      return event ? [{ name, actor: event.actor, at: event.at }] : [];
-    });
-    const label = set[0];
-    if (set.length > 1) return { why: `${set.map(l => l.name).join(' and ')} both set ${key}. Remove all but one.` };
-    if (!label) return { value: limits[field] };
-    const text = label.name.slice(prefix.length);
-    const value = /^\d+(\.\d+)?$/.test(text) ? Number(text) : 0;
-    const max = limits.max?.[field] ?? limits[field];
-    if (value <= 0) return { why: `${label.name} is not a number above 0.` };
-    if (value > max)
-      return {
-        why: `${label.name} is over the max ${key} of ${max}. Use ${max} or less, or raise limits.max in settings.yaml and reply /agent.`,
-      };
-    return { value, label };
-  };
-  const usdPerRun = read('usd-per-run');
-  if ('why' in usdPerRun) return usdPerRun;
-  const minutes = read('minutes');
-  return 'why' in minutes ? minutes : { usdPerRun, minutes };
-};
-
-export const makeRunGraph = (graph: Graph, run: Pick<Run, 'limits'>): Graph =>
-  run.limits
-    ? {
-        ...graph,
-        limits: { ...graph.limits, usdPerRun: run.limits.usdPerRun.value, minutes: run.limits.minutes.value },
-      }
-    : graph;
-
-export const formatLimitRaise = (limits: Limits, run: RunLimits, key: keyof typeof limitLabels) => {
-  const field = limitLabels[key];
-  const { value, label } = run[field];
-  const max = limits.max?.[field] ?? limits[field];
-  const from = label ? `from ${label.name}` : 'from settings.yaml';
-  if (value >= max)
-    return `${from}, the max. Raise limits.max ${key} in settings.yaml, then add a higher ${labelPrefix}${key} label to continue.`;
-  const next = `${labelPrefix}${key}:${Math.min(max, Math.ceil(value * 1.5))}`;
-  return `${from}. ${label ? `Replace ${label.name} with ${next}` : `Add ${next}`}, up to the max of ${max}, to continue.`;
-};
+export const makeRunGraph = (graph: Graph, run: Pick<Run, 'minutes'>): Graph =>
+  run.minutes === undefined ? graph : { ...graph, limits: { ...graph.limits, minutes: run.minutes } };

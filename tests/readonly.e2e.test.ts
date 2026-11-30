@@ -4,9 +4,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { sandboxImage } from '../src/docker.ts';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { Sandbox } from '../src/sandbox.ts';
+import { Sandbox, sandboxImage } from '../src/sandbox.ts';
 import { git, tmp } from './kit.ts';
 
 const up = () =>

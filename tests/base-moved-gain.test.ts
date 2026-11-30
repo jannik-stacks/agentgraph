@@ -2,10 +2,9 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { tick } from '../src/run/trigger.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
-import { compileWorkflow } from '../src/workflow.ts';
-import { reply, result, start, wrote } from './fixtures.ts';
+import { compileWorkflowText, reply, result, start, wrote } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 import { graph, judged, services, say, comment } from './world.ts';
 import { parked, merging, behind } from './base-moved-fixtures.ts';
@@ -53,7 +52,7 @@ describe('what the base gained', () => {
       [start('j'), result({ pass: false, why: 'hello.txt still calls fromHex' })],
       [start('i1'), reply({ kind: 'ask', question: 'Switch to hex.decode?' })],
     ]);
-    await run(tick(merging({ checks: ['upstream'] }, upstream)));
+    await run(syncIssue(merging({ checks: ['upstream'] }, upstream)));
     expect(behind(where)).toBe('0');
     const [judge, session] = specs.map(s => s.prompt);
     expect(judge).toMatch(said);
@@ -78,7 +77,7 @@ describe('what the base gained', () => {
       [start('i1'), reply({ kind: 'ask', question: 'Switch?' })],
     ]);
     await run(Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, status: 'done' }))));
-    await run(tick(merging({ checks: ['upstream'] }, upstream)));
+    await run(syncIssue(merging({ checks: ['upstream'] }, upstream)));
     expect(specs.map(s => s.prompt)[1]).toMatch(/^the merge step sent this back: upstream/);
     expect(await stored(run)).toMatchObject({
       step: 'implement',
@@ -103,11 +102,11 @@ describe('what the base gained', () => {
         )
       )
     );
-    await run(tick(merging({ checks: ['upstream'] }, upstream)));
+    await run(syncIssue(merging({ checks: ['upstream'] }, upstream)));
     expect(specs).toHaveLength(0);
     expect((await stored(run)).moved?.onto).toBe(git(where.origin, 'rev-parse', 'main'));
     say(where, comment(7, 'morgan', true, '/agent formal', new Date(Date.now() - 60_000).toISOString()));
-    await run(tick(merging({ checks: ['upstream'] }, upstream)));
+    await run(syncIssue(merging({ checks: ['upstream'] }, upstream)));
     expect(specs[0]!.prompt).toMatch(said);
     expect((await stored(run)).moved).toBeUndefined();
   });
@@ -115,22 +114,22 @@ describe('what the base gained', () => {
   it('passes and forgets the range when the judge finds nothing', async () => {
     const where = await removal();
     const { specs, run } = services(where, [judged]);
-    await run(tick(merging({ checks: ['upstream'] }, upstream)));
+    await run(syncIssue(merging({ checks: ['upstream'] }, upstream)));
     expect(specs).toHaveLength(1);
     expect(await stored(run)).toMatchObject({
       step: 'merge',
       status: 'waiting',
     });
     expect((await stored(run)).moved).toBeUndefined();
-    await run(tick(merging({ checks: ['upstream'] }, upstream)));
+    await run(syncIssue(merging({ checks: ['upstream'] }, upstream)));
     expect(specs).toHaveLength(1);
   });
 
   it('asks on a conflict when the step says so, though it has a way back', async () => {
     const where = await removal('hello.txt');
     const { specs, run } = services(where, []);
-    await run(tick(merging({ conflict: 'ask' })));
-    await run(tick(merging({ conflict: 'ask' })));
+    await run(syncIssue(merging({ conflict: 'ask' })));
+    await run(syncIssue(merging({ conflict: 'ask' })));
     expect(specs).toHaveLength(0);
     expect(await stored(run)).toMatchObject({
       step: 'merge',
@@ -142,9 +141,9 @@ describe('what the base gained', () => {
   it('refuses conflict and each values the engine cannot honor', () => {
     const names = { agents: ['a'], skills: [], checks: [] };
     const text = '---\non: dispatch\nsteps:\n  work: { agent: a, each: merged }\n  merge: { wait: human }\n---\n';
-    expect(compileWorkflow('w.md', text, names).problems[0]?.message).toMatch(/each/);
+    expect(compileWorkflowText('w.md', text, names).problems[0]?.message).toMatch(/each/);
     expect(
-      compileWorkflow('w.md', '---\non: dispatch\nsteps:\n  merge: { wait: human, conflict: back }\n---\n', names)
+      compileWorkflowText('w.md', '---\non: dispatch\nsteps:\n  merge: { wait: human, conflict: back }\n---\n', names)
         .problems[0]?.message
     ).toMatch(/back needs back/);
   });

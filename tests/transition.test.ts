@@ -1,17 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { makeCommentWithAgentRequest, parseAgentRequest } from '../src/tracker.ts';
 import type { Event } from '../src/event.ts';
 import type { Graph } from '../src/folder.ts';
+import { begin, makeRunWithFreshRound, transition } from '../src/workflow.ts';
 import {
-  begin,
-  cancelled,
-  fold,
-  pickCommandTarget,
   getEventOutcome,
-  makeRunWithFreshRound,
-  transition,
-} from '../src/workflow.ts';
+  makeEventWithCall,
+  mergeOutcomes,
+  pickVerbTarget as pickCommandTarget,
+  unmarkedNote,
+} from '../src/verbs.ts';
 import { fixture } from './fixtures.ts';
+import { comments } from '../src/plugins/comments.ts';
 import { type Outcome, type Run } from '../src/types.ts';
 
 const w = fixture('kit').workflows.issue!;
@@ -32,7 +31,7 @@ const failed: Outcome = {
 };
 
 describe('begin', () => {
-  it('starts at the first step, running, unshown, with no counters', () => {
+  it('starts at the first step, running, statusUnsynced, with no counters', () => {
     expect(start).toEqual({
       id: 'r1',
       issue: 7,
@@ -43,7 +42,7 @@ describe('begin', () => {
       tries: 0,
       rounds: {},
       sessions: {},
-      unshown: true,
+      statusUnsynced: true,
     });
   });
 });
@@ -248,7 +247,7 @@ describe('transition, waiting for an answer', () => {
     const next = transition(w, asked, { kind: 'answer', text: 'use the v2 API' });
     expect(next).toMatchObject({ step: 'implement', status: 'running', tries: 3, feedback: 'use the v2 API' });
     expect(next.reason).toBeUndefined();
-    expect(next.answers).toEqual([{ asked: asked.reason, said: 'use the v2 API' }]);
+    expect(next.answers).toEqual([{ question: asked.reason, answer: 'use the v2 API' }]);
     expect(transition(w, next, failed).status).toBe('waiting');
   });
 
@@ -282,7 +281,7 @@ describe('transition, settled runs', () => {
     expect(transition(w, run, { kind: 'answer', text: 'use v2' })).toEqual({
       ...run,
       feedback: 'types failed\n\nuse v2',
-      answers: [{ asked: '', said: 'use v2' }],
+      answers: [{ question: '', answer: 'use v2' }],
     });
   });
 
@@ -304,9 +303,10 @@ describe('getEventOutcome', () => {
     ...more,
   });
   const comment = (body: string) =>
-    said('comment', {
-      comment: makeCommentWithAgentRequest({ id: 'c1', author: 'morgan', body, at: '2026-10-16T01:00:00Z' }),
-    });
+    makeEventWithCall(
+      { ...kit, registry: { syntaxes: [comments.syntax!] } },
+      said('comment', { comment: { id: 'c1', author: 'morgan', body, at: '2026-10-16T01:00:00Z' } })
+    );
   const waiting = at('merge', { status: 'waiting' });
   const asked = at('implement', { status: 'waiting', reason: 'which API?' });
   const kit = fixture('kit');
@@ -350,6 +350,80 @@ describe('getEventOutcome', () => {
     expect(heard(asked, comment('/agent:stop wrong issue'))).toEqual({ kind: 'stop', why: 'wrong issue' });
   });
 
+  it.each([
+    [
+      'answers any trusted comment',
+      { comment: 'answer' },
+      asked,
+      comment('looks good'),
+      undefined,
+      { kind: 'answer', text: `looks good\n\n${unmarkedNote}` },
+    ],
+    ['never hears a bot', { comment: 'answer' }, asked, { ...comment('looks good'), bot: true }, undefined, undefined],
+    ['silences a marked comment', { comment: 'none' }, asked, comment('/agent v2'), undefined, undefined],
+    [
+      'still takes a command',
+      { comment: 'none' },
+      asked,
+      comment('/agent:stop'),
+      undefined,
+      { kind: 'stop', why: 'a human said stop' },
+    ],
+    ['stops on a merge', { merged: 'stop' }, waiting, said('merged'), undefined, { kind: 'stop', why: 'merged' }],
+    [
+      'answers a review outside a human wait',
+      { changes_requested: 'answer' },
+      asked,
+      said('changes_requested'),
+      undefined,
+      { kind: 'answer', text: 'changes requested' },
+    ],
+    [
+      'keeps the usual answer where back does not apply',
+      { comment: 'back' },
+      asked,
+      comment('/agent v2'),
+      undefined,
+      { kind: 'answer', text: 'v2' },
+    ],
+    [
+      'sends a comment back at a human wait',
+      { comment: 'back' },
+      waiting,
+      comment('redo it'),
+      undefined,
+      { kind: 'back', why: 'redo it' },
+    ],
+    ['lets a hook overrule the map', { comment: 'answer' }, asked, comment('looks good'), 'none', undefined],
+    [
+      'lets a hook wake without a map',
+      {},
+      asked,
+      comment('looks good'),
+      'answer',
+      { kind: 'answer', text: `looks good\n\n${unmarkedNote}` },
+    ],
+    [
+      'ignores a hook pass outside a human wait',
+      { comment: 'answer' },
+      asked,
+      comment('/agent v2'),
+      'pass',
+      { kind: 'answer', text: 'v2' },
+    ],
+    [
+      'never revives a finished run',
+      { comment: 'answer' },
+      at('implement', { status: 'done' }),
+      comment('hi'),
+      'answer',
+      undefined,
+    ],
+  ] as const)('on map: %s', (_, on, run, m, hooked, outcome) => {
+    const mapped = { ...w, on: { ...w.on, ...on } };
+    expect(getEventOutcome(mapped, run, m, [], pickCommandTarget(kit, [run], m, undefined), hooked)).toEqual(outcome);
+  });
+
   it('ignores comments without the command, untrusted authors, other issues and finished runs', () => {
     expect(getEventOutcome(w, asked, comment('looks good'))).toBeUndefined();
     expect(getEventOutcome(w, asked, { ...comment('/agent v2'), trusted: false })).toBeUndefined();
@@ -360,7 +434,10 @@ describe('getEventOutcome', () => {
   it('running: a comment is an answer, cancel parks the run, stop, restart and closing end it', () => {
     const running = at('implement');
     expect(getEventOutcome(w, running, comment('/agent use v2'))).toEqual({ kind: 'answer', text: 'use v2' });
-    expect(heard(running, comment('/agent:cancel'))).toEqual({ kind: 'ask', question: cancelled });
+    expect(heard(running, comment('/agent:cancel'))).toEqual({
+      kind: 'ask',
+      question: 'Cancelled. Answer with how to go on from here, or stop the run.',
+    });
     expect(heard(running, comment('/agent:stop'))).toEqual({ kind: 'stop', why: 'a human said stop' });
     expect(getEventOutcome(w, running, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
     expect(heard(running, comment('/agent:restart'))).toEqual({
@@ -387,7 +464,11 @@ describe('getEventOutcome', () => {
     ['/agent:stop', 'implement', { kind: 'stop', why: 'a human said stop' }],
     ['/agent:stop wrong issue', 'implement', { kind: 'stop', why: 'wrong issue' }],
     ['Thanks. /agent:stop', 'implement', { kind: 'stop', why: 'Thanks.' }],
-    ['/agent:cancel', 'implement', { kind: 'ask', question: cancelled }],
+    [
+      '/agent:cancel',
+      'implement',
+      { kind: 'ask', question: 'Cancelled. Answer with how to go on from here, or stop the run.' },
+    ],
     ['/agent:restart', 'implement', { kind: 'stop', why: 'a human restarted it', restarted: true }],
     ['/agent:restart:review', 'implement', { kind: 'stop', why: 'a human restarted it', restarted: true }],
     ['/agent:issue:restart:triage', 'implement', { kind: 'stop', why: 'a human restarted it', restarted: true }],
@@ -413,29 +494,18 @@ describe('getEventOutcome', () => {
   });
 
   it.each([
-    ['/agent fix it', {}, undefined],
-    ['/agent:stop', { restart: false }, { verb: 'stop', text: '', run: 'r1', workflow: 'issue' }],
-    [
-      '/agent:restart:review again',
-      {},
-      { verb: 'restart', step: 'review', text: 'again', run: 'r1', workflow: 'issue' },
-    ],
-    ['/agent:plan fix it', {}, { text: 'fix it', workflow: 'plan' }],
-    ['/agent:issue:restart', {}, { verb: 'restart', text: '', run: 'r1', workflow: 'issue' }],
-    [
-      '/agent:bogus',
-      {},
-      '`/agent:bogus` is not a command. Use `/agent:stop`, `/agent:cancel`, `/agent:restart`, `/agent:restart:<step>`, `/agent:issue`, `/agent:plan`.',
-    ],
-    [
-      '/agent:restart:nope',
-      {},
-      '`/agent:restart:nope`: issue has no step nope. Its steps are triage, implement, review, merge.',
-    ],
-    ['/agent:restart', { restart: false }, '`/agent:restart` is turned off here.'],
-    ['/agent:restart', { restart: ['ana', 'bob'] }, 'Only ana, bob may use `/agent:restart`.'],
-    ['/agent:plan fix it', { plan: false }, '`/agent:plan` is turned off here.'],
-    ['/agent:issue:restart', { restart: false }, '`/agent:restart` is turned off here.'],
+    ['/agent fix it', {}, { verb: 'answer', input: { text: 'fix it' }, run: undefined, workflow: undefined }],
+    ['/agent:stop', { restart: false }, { verb: 'stop', input: { why: '' }, run: 'r1', workflow: 'issue' }],
+    ['/agent:restart:review again', {}, { verb: 'restart', input: { step: 'review' }, run: 'r1', workflow: 'issue' }],
+    ['/agent:plan fix it', {}, { verb: 'answer', input: { text: 'fix it' }, workflow: 'plan' }],
+    ['/agent:issue:restart', {}, { verb: 'restart', input: {}, run: 'r1', workflow: 'issue' }],
+    ['/agent:bogus', {}, 'bogus is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.'],
+    ['/agent:wait:why', {}, 'wait is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.'],
+    ['/agent:restart:nope', {}, 'issue has no step nope. Its steps are triage, implement, review, merge.'],
+    ['/agent:restart', { restart: false }, 'restart is turned off here.'],
+    ['/agent:restart', { restart: ['ana', 'bob'] }, 'Only ana, bob may use restart.'],
+    ['/agent:plan fix it', { plan: false }, 'plan is turned off here.'],
+    ['/agent:issue:restart', { restart: false }, 'restart is turned off here.'],
   ])('picks what %s with %j asks, and of which run', (body, commands, expected) => {
     const target = pickCommandTarget({ ...kit, commands }, [at('implement')], comment(body), undefined);
     expect(
@@ -454,11 +524,16 @@ describe('getEventOutcome', () => {
       },
     };
     const pick = (body: string) => {
-      const target = pickCommandTarget(dotted, [at('implement')], comment(body), undefined);
-      return target && ('why' in target ? target.why : [target.verb, target.step, target.workflow?.name, target.text]);
+      const m = makeEventWithCall({ ...dotted, registry: { syntaxes: [comments.syntax!] } }, {
+        ...comment(body),
+        call: undefined,
+      } as never);
+      const target = pickCommandTarget(dotted, [at('implement')], m, undefined);
+      return (
+        target &&
+        ('why' in target ? target.why : [target.verb, target.input.step, target.workflow?.name, target.input.text])
+      );
     };
-    const valid =
-      '`/agent:stop`, `/agent:cancel`, `/agent:restart`, `/agent:restart:<step>`, `/agent:issue`, `/agent:plan`, `/agent:plan.more`';
     expect(
       [
         '/agent:restart:implement.more please',
@@ -471,23 +546,14 @@ describe('getEventOutcome', () => {
         '/agent: fix it',
       ].map(pick)
     ).toEqual([
-      ['restart', 'implement.more', 'issue', 'please'],
-      ['restart', 'implement', 'issue', 'please'],
-      [undefined, undefined, 'plan.more', 'go'],
-      [undefined, undefined, 'plan', 'go'],
-      `\`/agent:stop:!\` is not a command. Use ${valid}.`,
-      `\`/agent:stop,\` is not a command. Use ${valid}.`,
-      `\`/agent:restart:\` is not a command. Use ${valid}.`,
-      undefined,
-    ]);
-    expect(comment('/agent:restart:implement.more please').comment?.agentRequest).toEqual({
-      command: 'restart:implement.more',
-      text: 'please',
-    });
-    expect([':stop flaky', 'go on', ':cancel'].map(parseAgentRequest)).toEqual([
-      { command: 'stop', text: 'flaky' },
-      { text: 'go on' },
-      { command: 'cancel', text: '' },
+      ['restart', 'implement.more', 'issue', undefined],
+      ['restart', 'implement', 'issue', undefined],
+      ['answer', undefined, 'plan.more', 'go'],
+      ['answer', undefined, 'plan', 'go'],
+      'stop takes why.',
+      'stop, is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
+      'restart takes step.',
+      ['answer', undefined, undefined, 'fix it'],
     ]);
   });
 
@@ -496,14 +562,22 @@ describe('getEventOutcome', () => {
     const told = { ...comment('/agent:stop'), actor: 'router-1' };
     const commands = { restart: false, stop: ['morgan'] };
     expect(pickCommandTarget({ ...kit, commands }, [at('implement')], cli, undefined)).toEqual({
-      why: '`/agent:restart` is turned off here.',
+      why: 'restart is turned off here.',
     });
     expect(pickCommandTarget({ ...kit, commands }, [at('implement')], told, undefined, at('implement'))).toEqual({
-      why: 'Only morgan may use `/agent:stop`.',
+      why: 'Only morgan may use stop.',
     });
   });
 
   const told = (body: string) => ({ ...comment(body), actor: 'router-1' });
+
+  it('refuses an answer told under a comment id that is not a plain id', () => {
+    const m = {
+      ...told('/agent fix it'),
+      call: { verb: 'answer', input: { text: 'x', under: '../../issues/7/comments#' } },
+    };
+    expect(pickCommandTarget(kit, [], m, undefined, at('implement'))).toEqual({ why: 'answer takes text and under.' });
+  });
 
   it('refuses a command naming a workflow that is told to a run of another one', () => {
     const live = at('implement', { status: 'waiting', reason: 'which API?' });
@@ -512,8 +586,8 @@ describe('getEventOutcome', () => {
         pickCommandTarget(kit, [], told(b), undefined, live)
       )
     ).toEqual([
-      { why: '`/agent:plan:restart:implement` names plan, but the run it goes to is issue.' },
-      { why: '`/agent:plan` names plan, but the run it goes to is issue.' },
+      { why: 'the call names plan, but the run it goes to is issue.' },
+      { why: 'the call names plan, but the run it goes to is issue.' },
     ]);
     expect(heard(live, told('/agent:plan:restart:implement'), {}, [live])).toBeUndefined();
   });
@@ -540,8 +614,11 @@ describe('getEventOutcome', () => {
 
   it('folds a burst into one outcome: the first that is not an answer, else every answer', () => {
     const answer = (text: string) => ({ kind: 'answer', text }) as const;
-    expect(fold([answer('a'), answer('b')])).toEqual(answer('a\n\nb'));
-    expect(fold([answer('a'), { kind: 'stop', why: 'x' }, { kind: 'pass' }])).toEqual({ kind: 'stop', why: 'x' });
-    expect(fold([])).toBeUndefined();
+    expect(mergeOutcomes([answer('a'), answer('b')])).toEqual(answer('a\n\nb'));
+    expect(mergeOutcomes([answer('a'), { kind: 'stop', why: 'x' }, { kind: 'pass' }])).toEqual({
+      kind: 'stop',
+      why: 'x',
+    });
+    expect(mergeOutcomes([])).toBeUndefined();
   });
 });

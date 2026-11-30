@@ -1,17 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { Context, Effect, Semaphore, Stream, Option } from 'effect';
+import { existsSync } from 'node:fs';
+import { cp, mkdir, rm, rmdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { Context, Deferred, Effect, Exit, Stream, Option, Result } from 'effect';
 import { Tracker } from '../tracker.ts';
 import { Store } from '../store.ts';
 import { Session } from '../session.ts';
-import { type SandboxError, Sandbox } from '../sandbox.ts';
+import { type SandboxError, Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getRecordedResult } from '../result.ts';
-import { readPlugins } from '../plugin.ts';
 import { startTools } from '../tools.ts';
+import { readPluginHost } from '../plugin.ts';
+import { isRecord } from '../meta.ts';
+import { removeNonFilesUnder, readFileUnder } from '../read.ts';
 import { formatRedactedText, formatSqueezed } from '../context.ts';
-import { type Checkout, type SessionSpec, SessionStop, type Trace, type TrackerError } from '../types.ts';
+import { type Checkout, formatCause, type SessionSpec, SessionStop, type Trace, type TrackerError } from '../types.ts';
 
 export type Services = Tracker | Store | Session | Sandbox;
 
@@ -39,7 +44,6 @@ export const runShell = (
   graph: Graph,
   dir: string,
   env: Record<string, string>,
-  minutes: number,
   network: 'none' | 'proxy' = 'none'
 ) =>
   Effect.flatMap(Sandbox, s =>
@@ -52,27 +56,74 @@ export const runShell = (
         graph: graph.dir,
         env,
         network,
-        minutes,
+        minutes: graph.limits.minutes,
       })
-    ).pipe(withSessionPermit(graph))
+    ).pipe(waitForSlot(graph, 'parallel'))
   );
 
 type Ended = Pick<Extract<Trace, { session: unknown }>['session'], 'ended' | 'exit' | 'used'>;
 
-export const sessionPermitsRef = Context.Reference<Semaphore.Semaphore>('agentgraph/sessionPermits', {
-  defaultValue: () => Semaphore.makeUnsafe(1),
+type SlotRank = { stage: number; started: string };
+
+type SlotCap = { size: number; held: number };
+
+export const makeSlots = (first = 1) => {
+  const waiting: { rank: SlotRank; caps: SlotCap[]; entered: Deferred.Deferred<void> }[] = [];
+  const admit = () => {
+    for (const next of waiting.slice()) {
+      if (next.caps.some(c => c.held >= c.size)) continue;
+      for (const c of next.caps) c.held++;
+      waiting.splice(waiting.indexOf(next), 1);
+      Deferred.doneUnsafe(next.entered, Exit.void);
+    }
+  };
+  const open =
+    (caps: [SlotCap, ...SlotCap[]]) =>
+    (rank: SlotRank, resized = caps[0].size) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.uninterruptibleMask(restore => {
+        const mine = { rank, caps, entered: Deferred.makeUnsafe<void>() };
+        caps[0].size = resized;
+        waiting.push(mine);
+        waiting.sort((a, b) => b.rank.stage - a.rank.stage || a.rank.started.localeCompare(b.rank.started));
+        admit();
+        const leave = Effect.sync(() => {
+          for (const c of caps) c.held--;
+          admit();
+        });
+        return restore(Deferred.await(mine.entered)).pipe(
+          Effect.onInterrupt(() =>
+            waiting.includes(mine) ? Effect.sync(() => void waiting.splice(waiting.indexOf(mine), 1)) : leave
+          ),
+          Effect.andThen(Effect.ensuring(restore(effect), leave))
+        );
+      });
+  const own = { size: first, held: 0 };
+  return Object.assign(open([own]), { narrow: (inner = 1) => open([{ size: inner, held: 0 }, own]) });
+};
+
+type Slots = ReturnType<ReturnType<typeof makeSlots>['narrow']>;
+
+export const slotsRef = Context.Reference<{ sessions: Slots; parallel: Slots }>('agentgraph/slots', {
+  defaultValue: () => ({ sessions: makeSlots(), parallel: makeSlots() }),
 });
 
-const withSessionPermit =
-  (graph: Graph) =>
+export const slotRankRef = Context.Reference<() => SlotRank | undefined>('agentgraph/slotRank', {
+  defaultValue: () => () => ({ stage: Infinity, started: '' }),
+});
+
+export const waitForSlot =
+  (graph: Graph, kind: 'sessions' | 'parallel') =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.flatMap(sessionPermitsRef, permits =>
-      Effect.andThen(permits.resize(graph.limits.sessions), permits.withPermits(1)(effect))
-    );
+    Effect.gen(function* () {
+      const slots = yield* slotsRef;
+      const rank = (yield* slotRankRef)();
+      return yield* rank ? slots[kind](rank, graph.limits[kind])(effect) : effect;
+    });
 
 export const runSession = <A = never, R = never>(
   graph: Graph,
-  into: string | Trace[],
+  into: string | { run: string; lines: Trace[] },
   step: string,
   spec: SessionSpec,
   o: Parameters<typeof openSession<A, R>>[4] & { fresh?: string } = {}
@@ -91,28 +142,32 @@ export const runSession = <A = never, R = never>(
 
 const openSession = <A, R>(
   graph: Graph,
-  into: string | Trace[],
+  into: string | { run: string; lines: Trace[] },
   step: string,
-  spec: SessionSpec,
+  given: SessionSpec,
   {
     item,
     until,
+    first,
     aside,
     dropped,
+    from,
   }: Partial<{
     item: string | undefined;
-    until: Effect.Effect<A, never, R> | undefined;
+    until: ((input: string) => Effect.Effect<A, never, R>) | undefined;
+    first: (input: string) => Effect.Effect<A | undefined, never, R>;
     aside: Extract<Trace, { prompt: unknown }>['aside'];
     dropped: string;
+    from: string;
   }>,
   droppable = false
 ) =>
   Effect.gen(function* () {
     const session = yield* Session;
     const store = yield* Store;
-    const seen = {
-      id: spec.resume?.id,
-      home: spec.resume?.home,
+    const latest = {
+      id: given.resume?.id,
+      home: given.resume?.home,
       final: '',
       text: '',
       spend: sumSpend([]),
@@ -122,19 +177,43 @@ const openSession = <A, R>(
     let started = false;
     const key = randomUUID().slice(0, 8);
     const write = (line: Trace) =>
-      typeof into === 'string' ? store.trace(into, line) : Effect.sync(() => void into.push(line));
+      typeof into === 'string' ? store.trace(into, line) : Effect.sync(() => void into.lines.push(line));
+    const run = store.getRunDir(typeof into === 'string' ? into : into.run);
+    const dirs = { input: join(run, key, 'input'), output: join(run, key, 'output') };
+    yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: async () => {
+          await Promise.all(Object.values(dirs).map(dir => mkdir(dir, { recursive: true })));
+          for (const [source, target] of [
+            [from, dirs.input],
+            [join(run, 'files'), join(dirs.input, 'files')],
+          ] as const)
+            if (source && existsSync(source)) await cp(source, target, { recursive: true });
+        },
+        catch: e => new SessionStop({ reason: 'sandbox', detail: `session input: ${formatCause(e)}` }),
+      }),
+      () =>
+        Effect.promise(() =>
+          rm(dirs.input, { recursive: true, force: true })
+            .then(() => isOutputKept(dirs.output))
+            .then(() => rmdir(dirs.output))
+            .then(() => rmdir(dirname(dirs.output)))
+            .catch(() => undefined)
+        )
+    );
+    const spec = { ...given, ...dirs, read: [...(given.read ?? []), sandboxPaths.output] };
     const ended = (how: Ended) =>
       write({
         at: new Date().toISOString(),
         step,
         key,
         session: {
-          ...(seen.id !== undefined && { id: seen.id }),
+          ...(latest.id !== undefined && { id: latest.id }),
           resumed: !!spec.resume,
           ...(dropped !== undefined && { dropped }),
           ...(aside && { aside: true as const }),
           ...how,
-          ...seen.spend,
+          ...latest.spend,
         },
       });
     yield* write({
@@ -147,14 +226,14 @@ const openSession = <A, R>(
     });
     const tracker = yield* Effect.serviceOption(Tracker);
     const box = yield* Effect.serviceOption(Sandbox);
-    const custom = spec.tools.filter(name => graph.tools?.includes(name));
+    const custom = spec.tools.filter(name => Object.hasOwn(graph.registry.tools, name));
+    const host = custom.length ? yield* Effect.orDie(readPluginHost(graph.registry.env)) : undefined;
     const server = custom.length
       ? yield* Effect.acquireRelease(
           Effect.tryPromise({
             try: async () => {
               if (Option.isNone(tracker)) throw new Error('custom tools need a tracker');
-              const registry = await readPlugins(graph.dir, graph.plugins);
-              const tools = Object.fromEntries(custom.map(name => [name, registry.tools[name]!]));
+              const tools = Object.fromEntries(custom.map(name => [name, graph.registry.tools[name]!]));
               const route =
                 Option.isSome(box) && box.value.tools ? await Effect.runPromise(box.value.tools(spec.dir)) : undefined;
               return startTools(
@@ -162,8 +241,9 @@ const openSession = <A, R>(
                 {
                   repo: graph.repo,
                   tracker: { searchIssues: (...args) => Effect.runPromise(tracker.value.searchIssues(...args)) },
+                  host: host!,
                 },
-                event => Effect.runPromise(write({ at: new Date().toISOString(), step, event, key })),
+                event => Effect.runPromise(write({ at: new Date().toISOString(), step, sessionEvent: event, key })),
                 { save: (bytes, signal) => Effect.runPromise(store.putFile(bytes, signal)), session: key },
                 route
               );
@@ -174,75 +254,112 @@ const openSession = <A, R>(
           server => Effect.promise(() => server.close())
         )
       : undefined;
-    const talked = session
-      .open(server ? { ...spec, tools: spec.tools.filter(name => !custom.includes(name)), mcp: server } : spec)
-      .pipe(
-        Stream.runForEach(event => {
-          if (event.type === 'start') {
-            started = true;
-            Object.assign(seen, { id: event.session, home: event.home });
-          }
-          if (event.type === 'text') seen.text = event.text;
-          if (event.type === 'usage') seen.spend = sumSpend([seen.spend, event]);
-          if (event.type === 'tool' && spec.returns)
-            seen.result = getRecordedResult(spec.returns, event) ?? seen.result;
-          if (event.type === 'end') {
-            seen.final = event.final;
-            end = {
-              ended: event.exit === 0 ? event.ended : 'error',
-              exit: event.exit,
-              ...pickUsed(event),
-            };
-          }
-          return write({ at: new Date().toISOString(), step, event, key });
-        }),
-        Effect.scoped,
-        withSessionPermit(graph),
-        Effect.catchTag('SessionStop', e =>
-          droppable && !started && e.reason !== 'human' && e.reason !== 'login'
-            ? Effect.sync(() => {
-                seen.final = e.detail ?? e.reason;
-                end = { ended: e.reason };
-              })
-            : Effect.fail(e)
-        ),
-        Effect.tapError(e => (e._tag === 'SessionStop' ? ended({ ended: e.reason }) : Effect.void)),
-        Effect.as(undefined)
-      );
+    const opened = Stream.suspend(() =>
+      session.open(server ? { ...spec, tools: spec.tools.filter(name => !custom.includes(name)), mcp: server } : spec)
+    ).pipe(
+      Stream.runForEach(event => {
+        if (event.type === 'start') {
+          started = true;
+          Object.assign(latest, { id: event.session, home: event.home });
+        }
+        if (event.type === 'text') latest.text = event.text;
+        if (event.type === 'usage') latest.spend = sumSpend([latest.spend, event]);
+        if (event.type === 'tool' && spec.returns)
+          latest.result = getRecordedResult(spec.returns, event) ?? latest.result;
+        if (event.type === 'end') {
+          latest.final = event.final;
+          end = {
+            ended: event.exit === 0 ? event.ended : 'error',
+            exit: event.exit,
+            ...pickUsed(event),
+          };
+        }
+        return write({ at: new Date().toISOString(), step, sessionEvent: event, key });
+      }),
+      Effect.scoped,
+      Effect.as(undefined)
+    );
+    const talked = (
+      first ? Effect.flatMap(first(dirs.input), a => (a === undefined ? opened : Effect.succeed({ a }))) : opened
+    ).pipe(
+      waitForSlot(graph, 'sessions'),
+      Effect.catchTag('SessionStop', e =>
+        droppable && !started && e.reason !== 'human' && e.reason !== 'login'
+          ? Effect.sync(() => {
+              latest.final = e.detail ?? e.reason;
+              end = { ended: e.reason };
+              return undefined;
+            })
+          : Effect.fail(e)
+      ),
+      Effect.tapError(e => (e._tag === 'SessionStop' ? ended({ ended: e.reason }) : Effect.void))
+    );
     const cut = until
       ? yield* Effect.raceFirst(
           talked,
-          Effect.map(until, a => ({ a }))
+          Effect.map(until(dirs.input), a => ({ a }))
         )
       : yield* talked;
     if (cut) end = { ended: 'human' };
-    const final = seen.final || seen.text;
+    const final = latest.final || latest.text;
     if (!cut && end.ended !== 'stop' && /Failed to authenticate|Invalid API key|\b401\b/.test(final))
       end = { ...end, ended: 'login' };
     yield* ended(end);
+    const output = yield* Effect.promise(() => readOutput(dirs.output));
     const unstarted = droppable && !started && !cut && end.ended !== 'stop' && end.ended !== 'login';
     return {
-      id: seen.id,
-      home: seen.home ?? spec.dir,
+      id: latest.id,
+      home: latest.home ?? spec.dir,
       final,
-      result: seen.result,
+      result: latest.result,
+      ...(output && { output }),
       ...end,
       ...(cut && { cut: cut.a }),
       ...(unstarted && { lost: formatSqueezed(final || end.ended, 200) }),
     };
   }).pipe(Effect.scoped);
 
+const maxOutputMiB = 64;
+
+const isOutputKept = async (dir: string) => {
+  if ((await removeNonFilesUnder(dir)) <= maxOutputMiB * 1_048_576) return true;
+  await rm(dir, { recursive: true, force: true });
+  return false;
+};
+
+const readOutput = async (dir: string) => {
+  const read = await readFileUnder(dir, 'result.json').then(
+    text => (text === undefined ? undefined : Result.succeed(text)),
+    (e: unknown) => Result.fail(formatCause(e))
+  );
+  if (await isOutputKept(dir)) return read;
+  await mkdir(dir);
+  return Result.fail(
+    `/output held over ${maxOutputMiB} MiB, so the engine dropped it; keep session output under ${maxOutputMiB} MiB`
+  );
+};
+
+const parseResultFile = (output: Result.Result<string, string>) => {
+  if (Result.isFailure(output)) return output.failure;
+  try {
+    const value: unknown = JSON.parse(output.success);
+    return isRecord(value) ? value : 'result.json: not a JSON object';
+  } catch (e) {
+    return `result.json: ${formatCause(e)}`;
+  }
+};
+
 export const runJudge = (
   graph: Graph,
-  into: Trace[],
+  into: { run: string; lines: Trace[] },
   step: string,
   spec: SessionSpec,
-  item?: string,
+  o: { item: string | undefined; from: string },
   fresh = spec.prompt
 ) => {
   const { resume: _, ...unresumed } = spec;
   const once = (s: SessionSpec) =>
-    runSession(graph, into, step, s, { item, fresh }).pipe(
+    runSession(graph, into, step, s, { ...o, fresh }).pipe(
       Effect.flatMap(j =>
         j.ended === 'stop'
           ? Effect.succeed(j)
@@ -261,23 +378,26 @@ export const runJudge = (
     );
   return judge(spec, { ...unresumed, prompt: fresh }).pipe(
     Effect.flatMap(j =>
-      j.result || !j.id ? Effect.succeed(j) : judge({ ...spec, prompt: nudge, resume: { id: j.id, home: j.home } })
+      j.result || j.output || !j.id
+        ? Effect.succeed(j)
+        : judge({ ...spec, prompt: nudge, resume: { id: j.id, home: j.home } })
     ),
-    Effect.flatMap(({ result, final, id, home }) =>
-      result
-        ? Effect.succeed({ value: result, ...(id !== undefined && { id }), home })
+    Effect.flatMap(({ result, output, final, id, home }) => {
+      const value = output ? parseResultFile(output) : result;
+      return value
+        ? Effect.succeed({ value, ...(id !== undefined && { id }), home })
         : new SessionStop({
             reason: 'provider',
             detail: `session gave no result, final: ${formatSqueezed(final, 200)}`,
+          });
+    }),
+    Effect.mapError(e =>
+      e._tag === 'SessionStop'
+        ? new SessionStop({
+            reason: e.reason,
+            detail: `check ${spec.agent} could not be judged: ${e.detail ?? e.reason}`,
           })
-    ),
-    Effect.catchTag('SessionStop', e =>
-      Effect.fail(
-        new SessionStop({
-          reason: e.reason,
-          detail: `check ${spec.agent} could not be judged: ${e.detail ?? e.reason}`,
-        })
-      )
+        : e
     )
   );
 };

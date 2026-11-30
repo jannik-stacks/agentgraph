@@ -3,13 +3,14 @@ import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
-import { scanIssuesAndRunningRuns, tick } from '../src/run/trigger.ts';
-import { folderTracker, Tracker } from '../src/tracker.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { syncIssue } from '../src/run/sync.ts';
+import { Tracker } from '../src/tracker.ts';
+import { folderTracker } from '../src/plugins/folder.ts';
 import type { Event } from '../src/event.ts';
-import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { begin, cancelled, transition } from '../src/workflow.ts';
+import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
@@ -30,7 +31,7 @@ import {
   check,
   pullRequest,
 } from './world.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
 
 describe('coworker', () => {
@@ -44,20 +45,20 @@ describe('coworker', () => {
     say(where, comment(8, 'ana', true, 'mind the edge case', '2026-10-16T00:00:02.000Z'));
     say(where, check(8, 'test', 'failure', '2026-10-16T00:00:03.000Z'));
     const { specs, run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
-    await run(runWorkflow(flow, begun(), small));
+    await run(runSteps(flow, begun(), small));
     expect(specs[0]!.prompt).toContain('## Pull request #8 Add hello');
     expect(specs[0]!.prompt).toContain('#7 @morgan: /agent');
     expect(specs[0]!.prompt).toContain('#8 @ana: mind the edge case');
     expect(specs[0]!.prompt).toContain('#8 check test: failure');
     expect(specs[0]!.prompt).toContain('holds what is new');
-    expect(specs[0]!.read).toEqual([expect.any(String)]);
+    expect(specs[0]!.read).toEqual([expect.any(String), '/output']);
     expect(specs[0]!.prompt).toContain(specs[0]!.read![0]!);
   });
 
   const parked = async (where: ReturnType<typeof world>, turns: SessionEvent[][]) => {
     pullRequest(where);
     const s = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })], ...turns]);
-    const asked = await s.run(runWorkflow(flow, begun(), small));
+    const asked = await s.run(runSteps(flow, begun(), small));
     expect(asked).toMatchObject({ status: 'waiting', sessions: { implement: { id: 'a' } } });
     return { ...s, asked };
   };
@@ -86,8 +87,8 @@ describe('coworker', () => {
     const where = world();
     const { specs, run, asked } = await parked(where, [[start('a'), reply({ kind: 'comment', body: 'ok' })]]);
     await run(driveStored(flow, transition(flow, asked, { kind: 'answer', text: 'hello' }), small));
-    expect(specs[1]!.prompt).toContain('/news/news.md holds what is new');
-    expect(specs[1]!.read).toEqual(['/news']);
+    expect(specs[1]!.prompt).toContain('/input/news.md holds what is new');
+    expect(specs[1]!.read).toEqual(['/input', '/output']);
   });
 
   it('resumes with only the feedback when nothing is new, and names a moved base and a flipped check', async () => {
@@ -126,8 +127,9 @@ describe('coworker', () => {
       open: (spec: SessionSpec) =>
         Stream.fromEffect(
           Effect.gen(function* () {
-            expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/news/news.md');
-            expect(spec.read).toEqual(['/news']);
+            expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/input/news.md');
+            expect(spec.read).toEqual(['/input', '/output']);
+            file = join(spec.input!, 'news.md');
             expect(file.startsWith(spec.dir)).toBe(false);
             mkdirSync(join(spec.dir, '.agentgraph'));
             symlinkSync(target, join(spec.dir, '.agentgraph', 'news.md'));
@@ -148,19 +150,12 @@ describe('coworker', () => {
     const layer = Layer.mergeAll(
       folderTracker(where.tracker),
       fileStore(where.data),
-      Layer.effect(
-        Sandbox,
-        Effect.map(Sandbox, s => ({
-          ...s,
-          checkout: (...args: Parameters<typeof s.checkout>) =>
-            s.checkout(...args).pipe(Effect.tap(work => Effect.sync(() => (file = work.news)))),
-        }))
-      ).pipe(Layer.provide(hostSandbox(where.origin))),
+      hostSandbox(where.origin),
       session
     );
     const agents = Object.fromEntries(Object.entries(small.agents).map(([k, a]) => [k, { ...a, tools: ['read'] }]));
     const done = await Effect.runPromise(
-      runWorkflow({ ...flow, concurrency: 'queue' }, begun(), { ...small, agents }).pipe(
+      runSteps({ ...flow, concurrency: 'queue' }, begun(), { ...small, agents }).pipe(
         Effect.provide(layer),
         Effect.provide(TestClock.layer())
       )
@@ -201,7 +196,7 @@ describe('coworker', () => {
       session
     );
     const go = (w: typeof flow) =>
-      Effect.runPromise(runWorkflow(w, begun(), small).pipe(Effect.provide(layer), Effect.provide(TestClock.layer())));
+      Effect.runPromise(runSteps(w, begun(), small).pipe(Effect.provide(layer), Effect.provide(TestClock.layer())));
     return { specs, go };
   };
   const bye = comment(7, 'ana', true, '/agent say bye too', later(1));
@@ -211,7 +206,7 @@ describe('coworker', () => {
     const where = world();
     const { specs, go } = during(where, bye, [greet, [start('a'), reply(push, pull)]]);
     const done = await go(flow);
-    expect(done).toMatchObject({ status: 'done', seen: later(1) });
+    expect(done).toMatchObject({ status: 'done', eventCursor: later(1) });
     expect(specs).toHaveLength(2);
     expect(specs[1]!.resume?.id).toBe('a');
     expect(specs[1]!.prompt).toContain('@ana: /agent say bye too');
@@ -223,16 +218,24 @@ describe('coworker', () => {
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
     const { specs, go } = during(where, bye, [asks, greet]);
     const done = await go({ ...flow, concurrency: 'queue' });
-    expect(done).toMatchObject({ status: 'done', answers: [{ asked: 'Hello or hi?', said: 'say bye too' }] });
+    expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
     expect(specs).toHaveLength(2);
     expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
+  });
+
+  it('still puts 👀 on a queued comment taken during a drive', async () => {
+    const where = world();
+    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    const done = await during(where, bye, [asks, greet]).go({ ...flow, concurrency: 'queue' });
+    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe(`eyes ${later(1)}\n`);
+    expect(reactions(where.data, done.id)).toEqual([true]);
   });
 
   it('cancel: a comment cuts the session short and the step starts again at once with it, in the same session', async () => {
     const where = world();
     const { specs, go } = during(where, bye, [greet], true);
     const done = await go({ ...flow, concurrency: 'cancel' });
-    expect(done).toMatchObject({ status: 'done', tries: 0, seen: later(1) });
+    expect(done).toMatchObject({ status: 'done', tries: 0, eventCursor: later(1) });
     expect(specs).toHaveLength(2);
     expect(specs[1]!.resume?.id).toBe('a');
     expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
@@ -242,7 +245,11 @@ describe('coworker', () => {
 
   it('cancel parks a working run with its session, and stop ends it, whatever the concurrency', async () => {
     const parked = await during(world(), comment(7, 'ana', true, '/agent:cancel', later(1)), [], true).go(flow);
-    expect(parked).toMatchObject({ status: 'waiting', reason: cancelled, sessions: { implement: { id: 'a' } } });
+    expect(parked).toMatchObject({
+      status: 'waiting',
+      reason: 'Cancelled. Answer with how to go on from here, or stop the run.',
+      sessions: { implement: { id: 'a' } },
+    });
     const stop = comment(7, 'ana', true, '/agent:stop wrong issue', later(1));
     const stopped = await during(world(), stop, [], true).go({ ...flow, concurrency: 'queue' });
     expect(stopped).toMatchObject({ status: 'stopped', reason: 'wrong issue' });
@@ -264,15 +271,15 @@ describe('coworker', () => {
     const where = world();
     say(where, labelled('mallory', false, 'label', '2026-10-16T00:00:01.000Z'));
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect(await run(tick(assigned))).toEqual([]);
+    expect(await run(syncIssue(assigned))).toEqual([]);
     say(where, labelled('morgan', true, 'label', '2026-10-16T00:00:02.000Z'));
-    const [asked] = await run(tick(assigned));
+    const [asked] = await run(syncIssue(assigned));
     expect(asked).toMatchObject({ issue: 7, status: 'waiting' });
     expect(specs).toHaveLength(1);
     say(where, labelled('mallory', false, 'unlabel', later(1)));
-    expect(await run(tick(assigned))).toEqual([]);
+    expect(await run(syncIssue(assigned))).toEqual([]);
     say(where, labelled('morgan', true, 'unlabel', later(2)));
-    const [stopped] = await run(tick(assigned));
+    const [stopped] = await run(syncIssue(assigned));
     expect(stopped).toMatchObject({ id: asked!.id, status: 'stopped', reason: 'the agentgraph label was removed' });
     expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe('eyes #7\n');
     expect(reactions(where.data, asked!.id)).toEqual([true]);
@@ -285,9 +292,9 @@ describe('coworker', () => {
     say(where, labelled('mallory', false, 'unlabel', '2026-10-16T00:00:02.000Z'));
     say(where, labelled('mallory', false, 'label', '2026-10-16T00:00:03.000Z'));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect(await run(tick(assigned, 7, true))).toEqual([]);
+    expect(await run(syncIssue(assigned, { issue: 7, marked: true }))).toEqual([]);
     say(where, labelled('morgan', true, 'label', '2026-10-16T00:00:04.000Z'));
-    expect((await run(tick(assigned, 7, true))).map(r => r.status)).toEqual(['waiting']);
+    expect((await run(syncIssue(assigned, { issue: 7, marked: true }))).map(r => r.status)).toEqual(['waiting']);
   });
 
   const ready = {
@@ -354,7 +361,7 @@ describe('coworker', () => {
       [start('a'), wrote('hello.txt', 'TODO\n'), reply(push, pull)],
       [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })],
     ]);
-    const asked = await run(runWorkflow(flow, begun(), small));
+    const asked = await run(runSteps(flow, begun(), small));
     const issue = await run(Effect.flatMap(Tracker, f => f.issue(7)));
     expect(asked).toMatchObject({ status: 'waiting', tries: 1 });
     expect(findStatus(where.tracker, 7)).toBe('needs-answer');
@@ -380,9 +387,7 @@ describe('coworker', () => {
       [start('a'), reply(push, pull)],
       [start('a'), ...(fixed ? [wrote('hello.txt', 'hello\n')] : []), reply(push, pull)],
     ]);
-    const done = await run(
-      runWorkflow(typed, begin(typed, { id: 'run-7', issue: 7, started: fresh().started }), checked)
-    );
+    const done = await run(runSteps(typed, begin(typed, { id: 'run-7', issue: 7, started: fresh().started }), checked));
     expect(specs).toHaveLength(3);
     expect(specs[2]!.prompt).toContain(findings);
     expect(done).toMatchObject({ status: fixed ? 'done' : 'waiting', tries: fixed ? 2 : 3 });
@@ -412,7 +417,7 @@ describe('coworker', () => {
       [start('r'), reply({ kind: 'comment', body: 'Fine.' })],
     ]);
     await run(
-      runWorkflow(reviewed, begin(reviewed, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), small)
+      runSteps(reviewed, begin(reviewed, { id: 'run-7', issue: 7, started: '2026-10-16T00:00:01.000Z' }), small)
     );
     expect(specs[0]!.prompt).not.toContain('## The change on the branch');
     expect(specs[1]!.prompt).toMatch(/## The change on the branch\n\n````diff\n[\s\S]*\+hello\n````/);
@@ -432,7 +437,7 @@ describe('coworker', () => {
       [start('a'), reply()],
       [start('r'), reply()],
     ]);
-    await run(runWorkflow(unbranched, begun(), { ...small, workflows: { issue: unbranched } }));
+    await run(runSteps(unbranched, begun(), { ...small, workflows: { issue: unbranched } }));
     expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual(['/agent']);
     expect(findStatus(where.tracker, 7)).toBe('done');
   });
@@ -440,7 +445,7 @@ describe('coworker', () => {
   it('tells a waiting run how to be answered under its question', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    await run(runWorkflow(flow, begun(), small));
+    await run(runSteps(flow, begun(), small));
     const issue = bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))));
     expect(issue.filter(b => b.includes(replyHint))).toEqual([`@morgan Hello or hi?\n\n${replyHint}`]);
   });
@@ -448,9 +453,11 @@ describe('coworker', () => {
   it('asks the next question in a new comment after an answer', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    await run(runWorkflow(flow, begun(), small));
+    await run(runSteps(flow, begun(), small));
     where.human('/agent hi', new Date().toISOString());
-    await services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]).run(tick(small, 7));
+    await services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]).run(
+      syncIssue(small, { issue: 7 })
+    );
     expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual([
       '/agent',
       `@morgan Hello or hi?\n\n${replyHint}`,
@@ -466,7 +473,7 @@ describe('coworker', () => {
     const line = { id: 'r1', author: 'morgan', body: 'why hello?', at, path: 'hello.txt', line: 1 };
     say(where, { ...comment(8, 'morgan', true, 'why hello?', at), comment: line });
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
-    await run(runWorkflow(flow, { ...begun(), said: [{ issue: 7 }] }, small));
+    await run(runSteps(flow, { ...begun(), replyTo: [{ issue: 7 }] }, small));
     expect(specs[0]!.prompt).toContain('@morgan on hello.txt:1, id r1: why hello?');
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under, c.path])).toEqual([
@@ -489,9 +496,9 @@ describe('coworker', () => {
     say(where, { ...comment(8, 'morgan', true, line.body, at), comment: line });
     const { branch: _branch, ...unbranched } = flow;
     const { run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
-    const said = [{ issue: 8, under: 'r1' }];
+    const replyTo = [{ issue: 8, under: 'r1' }];
     const done = await run(
-      runWorkflow(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } })
+      runSteps(unbranched, { ...begun(), replyTo }, { ...small, workflows: { issue: unbranched } })
     );
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
@@ -508,9 +515,9 @@ describe('coworker', () => {
     say(where, { ...comment(8, 'morgan', true, answer.body, at), comment: answer });
     const { branch: _branch, ...unbranched } = flow;
     const { run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
-    const said = [{ issue: 8, under: 'r2' }];
+    const replyTo = [{ issue: 8, under: 'r2' }];
     const done = await run(
-      runWorkflow(unbranched, { ...begun(), said }, { ...small, workflows: { issue: unbranched } })
+      runSteps(unbranched, { ...begun(), replyTo }, { ...small, workflows: { issue: unbranched } })
     );
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
@@ -529,23 +536,23 @@ describe('coworker', () => {
     let review = comment(8, 'morgan', true, '/agent yes, bye too', '');
     const [again, done] = await run(
       Effect.gen(function* () {
-        yield* runWorkflow(flow, begun(), small);
+        yield* runSteps(flow, begun(), small);
         say(where, comment(8, 'morgan', true, '/agent hello', at()));
-        const [again] = yield* tick(small, 7);
+        const [again] = yield* syncIssue(small, { issue: 7 });
         const now = at();
-        review = { ...review, at: now, comment: { ...review.comment!, at: now, id: now } };
+        review = { ...review, at: now, comment: { ...review.comment!, at: now, id: 'r2' } };
         say(where, { ...review, comment: { ...review.comment!, path: 'hello.txt', line: 1 } });
-        const [done] = yield* tick(small, 7);
+        const [done] = yield* syncIssue(small, { issue: 7 });
         return [again, done];
       })
     );
-    expect(again).toMatchObject({ status: 'waiting', said: [{ issue: 8 }] });
-    expect(done).toMatchObject({ status: 'done', said: [{ issue: 8 }] });
+    expect(again).toMatchObject({ status: 'waiting', replyTo: [{ issue: 8 }] });
+    expect(done).toMatchObject({ status: 'done', replyTo: [{ issue: 8 }] });
     const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body.split('\n')[0], c.under, c.path])).toEqual([
       ['@morgan Hello or hi?', undefined, undefined],
       ['@morgan And bye?', undefined, undefined],
-      ['Said bye.', review.at, 'hello.txt'],
+      ['Said bye.', 'r2', 'hello.txt'],
     ]);
     expect(readFileSync(issuePath(where.tracker, 8), 'utf8')).toMatch(
       /\n---\n\n<!-- agentgraph status -->\n> ※ Done\n\n<details><summary>Runs<\/summary>\n\n[^]*\| issue \| implement \| done \| \$0\.00 of \$10 \|[^]*<!-- end agentgraph status -->\n\nCloses #7\n/

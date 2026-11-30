@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
-import { appendJsonlRows, getRecordPath, readJsonlRows } from './store.ts';
+import { appendJsonlRows, getRecordPath } from './store.ts';
+import { readJsonlRows } from './read.ts';
 import type { Run } from './types.ts';
 
 const LabelRecord = Schema.Record(
@@ -31,13 +32,12 @@ export const readRunLabels = (data: string, id: string): typeof LabelRecord.Type
 };
 
 export const writeRunLabels = (data: string, id: string, patch: Record<string, string | null>) => {
-  const log = labelsLog(data, id);
-  parseLabels(
+  const labels = parseLabels(
     Object.fromEntries(Object.entries({ ...readRunLabels(data, id), ...patch }).filter(([, v]) => v !== null))
   );
   const at = new Date().toISOString();
   const rows = Object.entries(patch).map(([key, value]) => ({ at, key, value }));
-  return Effect.map(rows.length ? appendJsonlRows(log, rows) : Effect.void, () => readRunLabels(data, id));
+  return Effect.as(rows.length ? appendJsonlRows(labelsLog(data, id), rows) : Effect.void, labels);
 };
 
 export const writeStoredRunLabels = (data: string, id: string, patch: Record<string, string | null>) =>

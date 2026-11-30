@@ -190,15 +190,15 @@ const probes: Record<string, () => Promise<Hit[]> | Hit[]> = {
   },
 };
 
-const asked = process.argv.slice(2);
-if (asked.some(name => !Object.hasOwn(probes, name))) {
+const picked = process.argv.slice(2);
+if (picked.some(name => !Object.hasOwn(probes, name))) {
   console.error(`usage: node bin/leak-probe.ts [${Object.keys(probes).join('] [')}]`);
   process.exit(2);
 }
 const skips: string[] = [];
 const hits = (
   await Promise.all(
-    (asked.length ? asked : Object.keys(probes)).map(async name => {
+    (picked.length ? picked : Object.keys(probes)).map(async name => {
       try {
         return await probes[name]!();
       } catch (e) {

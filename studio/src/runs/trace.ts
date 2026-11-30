@@ -1,10 +1,16 @@
 import { Struct } from 'effect';
 import { listedRunFields, type OpenedRun, type RunLineCount, type ServedRun } from '../../../src/actions.ts';
 import type { Located } from '../../../src/store.ts';
-import { isOnIssue } from '../../../src/graph.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
-import { type CheckEntry, type CheckResult, type Outcome, type RunRecord, type Trace } from '../../../src/types.ts';
+import {
+  type CheckResult,
+  type Outcome,
+  type RunRecord,
+  type TimelineLine,
+  type Trace,
+  isOnIssue,
+} from '../../../src/types.ts';
 
 export const formatNumber = (n: number) =>
   Math.abs(n) >= 1e6
@@ -13,11 +19,10 @@ export const formatNumber = (n: number) =>
       ? `${(n / 1e3).toFixed(1)}k`
       : String(Number.isInteger(n) ? n : Number(n.toPrecision(3)));
 
-export type Line = Trace | CheckEntry;
+export const mergeLines = (...lists: TimelineLine[][]): TimelineLine[] =>
+  lists.flat().toSorted((a, b) => a.at.localeCompare(b.at));
 
-export const mergeLines = (...lists: Line[][]): Line[] => lists.flat().toSorted((a, b) => a.at.localeCompare(b.at));
-
-export const getRunLineCount = (lines: Line[]): typeof RunLineCount.Type => {
+export const getRunLineCount = (lines: TimelineLine[]): typeof RunLineCount.Type => {
   const checks = lines.filter(line => 'check' in line).length;
   return { trace: lines.length - checks, checks };
 };
@@ -58,7 +63,7 @@ export const findTraceLinks = (trace: Trace[]): { pull?: string; branch?: string
   return { ...(pull && { pull }), ...(branch && { branch }) };
 };
 
-export const makeRunSummary = (run: RunRecord, lines: Line[]) => ({
+export const makeRunSummary = (run: RunRecord, lines: TimelineLine[]) => ({
   ...getRunSpend(lines),
   ...(lines.length > 0 && { lastAt: lines.at(-1)!.at }),
   trail: isOnIssue(run) ? makeRunTrail(lines) : [],
@@ -77,16 +82,16 @@ export const pickListedRun = (run: RunRecord, body: boolean) =>
 
 export type { OpenedRun, ServedRun };
 
-export type TraceLineWithKey<K extends string> = Extract<Line, Record<K, unknown>>;
+export type TraceLineWithKey<K extends string> = Extract<TimelineLine, Record<K, unknown>>;
 
 export type SessionTraceLines = {
   prompt?: TraceLineWithKey<'prompt'>;
-  events: TraceLineWithKey<'event'>[];
+  events: TraceLineWithKey<'sessionEvent'>[];
   end?: TraceLineWithKey<'session'>;
 };
 
-export const splitTraceIntoVisitedSteps = (trace: Line[]) => {
-  const visits: { step: string; parts: (SessionTraceLines | Line)[]; lines: Line[] }[] = [];
+export const splitTraceIntoVisitedSteps = (trace: TimelineLine[]) => {
+  const visits: { step: string; parts: (SessionTraceLines | TimelineLine)[]; lines: TimelineLine[] }[] = [];
   const keyed = new Map<string, SessionTraceLines>();
   let open: SessionTraceLines | undefined;
   for (const line of trace) {
@@ -101,7 +106,7 @@ export const splitTraceIntoVisitedSteps = (trace: Line[]) => {
       parts.push(made);
       return made;
     };
-    if (!('prompt' in line || 'event' in line || 'session' in line)) {
+    if (!('prompt' in line || 'sessionEvent' in line || 'session' in line)) {
       parts.push(line);
       continue;
     }
@@ -109,20 +114,22 @@ export const splitTraceIntoVisitedSteps = (trace: Line[]) => {
       const session = keyed.get(line.key) ?? fresh();
       keyed.set(line.key, session);
       if ('prompt' in line) session.prompt = line;
-      else if ('event' in line) session.events.push(line);
+      else if ('sessionEvent' in line) session.events.push(line);
       else session.end = line;
       continue;
     }
     if ('prompt' in line) (open = fresh()).prompt = line;
-    else if ('event' in line) {
-      const started = open?.events.some(e => e.event.type === 'start');
-      if (!open || (line.event.type === 'start' && started)) open = fresh();
+    else if ('sessionEvent' in line) {
+      const started = open?.events.some(e => e.sessionEvent.type === 'start');
+      if (!open || (line.sessionEvent.type === 'start' && started)) open = fresh();
       open.events.push(line);
     } else {
       const id = line.session.id;
       const same = parts.findLast(
         (p): p is SessionTraceLines =>
-          'events' in p && !p.end && p.events.some(e => e.event.type === 'start' && e.event.session === id)
+          'events' in p &&
+          !p.end &&
+          p.events.some(e => e.sessionEvent.type === 'start' && e.sessionEvent.session === id)
       );
       (same ?? open ?? fresh()).end = line;
       if (!same || same === open) open = undefined;
@@ -131,7 +138,7 @@ export const splitTraceIntoVisitedSteps = (trace: Line[]) => {
   return visits;
 };
 
-export const lineAt = (trace: Line[], at: string | null) =>
+export const lineAt = (trace: TimelineLine[], at: string | null) =>
   at === null
     ? undefined
     : (trace.find(l => 'applied' in l && l.applied.at === at) ??

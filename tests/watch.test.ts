@@ -1,0 +1,288 @@
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Effect } from 'effect';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  makePlugin,
+  readPlugins,
+  type Event,
+  type WatchContext,
+  type WatchInstance,
+  type WatchMember,
+} from '../src/plugin.ts';
+import { pollEvery } from '../src/plugins/poll.ts';
+import { findPathUnder, readFileUnder } from '../src/read.ts';
+import { appendInboxEvents, readInbox, writeInboxAcks } from '../src/run/inbox.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
+import { makeTestContext } from './kit.ts';
+import { makeTestEvent } from './world.ts';
+
+type WatchHostContext = Parameters<NonNullable<Parameters<ReturnType<typeof makeWatchHost>['serve']>[0]['watch']>>[0];
+
+const tmp = () => mkdtempSync(join(tmpdir(), 'agentgraph-watch-'));
+
+const makePluginFiles = async (data: string) => {
+  let context: WatchHostContext | undefined;
+  await makeWatchHost().serve({
+    name: 'a',
+    repo: 'o/r',
+    plugin: 'p',
+    every: 5,
+    data,
+    readEvents: async () => [],
+    lap: () => {},
+    sweep: () => {},
+    watch: async c => ((context = c), async () => {}),
+  });
+  return context!.readInstances()[0]!.files;
+};
+
+const commit = (at: string, n: number): Event =>
+  makeTestEvent({
+    id: `c${n}`,
+    issue: 7,
+    kind: 'commit',
+    actor: 'morgan',
+    trusted: true,
+    at,
+    commit: { sha: `s${n}`, title: 't' },
+  });
+
+const watchOnce = async (events: Event[], cursor?: string) => {
+  const files = await makePluginFiles(tmp());
+  if (cursor) await files.write('cursor', cursor);
+  const chunks: number[] = [];
+  const writes: string[] = [];
+  const reads: string[] = [];
+  const instance: WatchInstance = {
+    name: 'a',
+    repo: 'o/r',
+    every: 5,
+    files: { read: files.read, write: async (path, text) => (writes.push(text), files.write(path, text)) },
+    readEvents: async () => [],
+  };
+  const context: WatchContext = {
+    ...makeTestContext(),
+    readInstances: () => [instance],
+    deliver: async ({ events: chunk }) => (chunks.push(chunk.length), { added: chunk.length, dropped: 0 }),
+  };
+  const start = Date.now();
+  const poll = pollEvery(context, async (_, since) => (reads.push(since), events));
+  await vi.waitFor(() => expect(writes.length).toBeGreaterThan(Math.ceil(events.length / 500)));
+  await poll.stop();
+  return { chunks, writes, reads, start, cursor: await files.read('cursor') };
+};
+
+describe('pollEvery', () => {
+  it('delivers a backfill in sorted chunks of 500 and leaves the cursor at the read start', async () => {
+    const events = Array.from({ length: 1200 }, (_, n) =>
+      commit(new Date(Date.parse('2026-10-16T00:00:00.000Z') + (1199 - n) * 1000).toISOString(), n)
+    );
+    const { chunks, writes, start, cursor } = await watchOnce(events, '2026-10-15T00:00:00.000Z');
+    expect(chunks).toEqual([500, 500, 200]);
+    expect(writes.slice(0, 3)).toEqual([
+      '2026-10-16T00:08:19.000Z',
+      '2026-10-16T00:16:39.000Z',
+      '2026-10-16T00:19:59.000Z',
+    ]);
+    expect(Date.parse(cursor!)).toBeGreaterThanOrEqual(start);
+    expect(Date.parse(cursor!)).toBeLessThan(start + 5000);
+  });
+
+  it('reads from the cursor minus five minutes and never moves the cursor past the read start', async () => {
+    const { reads, writes, start, cursor } = await watchOnce(
+      [commit('2099-01-01T00:00:00.000Z', 1)],
+      '2026-10-16T00:10:00.000Z'
+    );
+    expect(reads).toEqual(['2026-10-16T00:05:00.000Z']);
+    expect(writes.every(at => Date.parse(at) < start + 5000)).toBe(true);
+    expect(cursor).toBe(writes.at(-1));
+  });
+
+  it('still reads once more after a poke, however often it was poked', async () => {
+    const reads: string[] = [];
+    const instance: WatchInstance = {
+      name: 'a',
+      repo: 'o/r',
+      every: 5,
+      files: await makePluginFiles(tmp()),
+      readEvents: async () => [],
+    };
+    const context: WatchContext = {
+      ...makeTestContext(),
+      readInstances: () => [instance],
+      deliver: async () => ({ added: 0, dropped: 0 }),
+    };
+    const poll = pollEvery(context, async (_, since) => (reads.push(since), []), { gapMs: 20, tickMs: 5 });
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    poll.poke('a');
+    poll.poke('a');
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await poll.stop();
+    expect(reads).toHaveLength(2);
+  });
+});
+
+const ESCAPES = ['../secret', 'sub/../../secret', '/etc/passwd', './cursor', 'a//b', 'out/secret', 'sub/link'];
+
+const makeEscapeRoot = () => {
+  const root = tmp();
+  const outside = tmp();
+  writeFileSync(join(outside, 'secret'), 'secret');
+  mkdirSync(join(root, 'sub'));
+  symlinkSync(outside, join(root, 'out'));
+  symlinkSync(join(outside, 'secret'), join(root, 'sub', 'link'));
+  return root;
+};
+
+describe('plugin files', () => {
+  it.each(ESCAPES)('refuses the path %s', async path => {
+    await expect(findPathUnder(makeEscapeRoot(), path)).rejects.toThrow();
+  });
+
+  it('writes through no symlink, caps the size and reads a missing file as nothing', async () => {
+    const data = tmp();
+    const files = await makePluginFiles(data);
+    const root = join(data, 'plugins', 'p');
+    mkdirSync(root, { recursive: true });
+    const outside = tmp();
+    writeFileSync(join(outside, 'secret'), 'secret');
+    mkdirSync(join(root, 'sub'));
+    symlinkSync(outside, join(root, 'out'));
+    symlinkSync(join(outside, 'secret'), join(root, 'sub', 'link'));
+    await expect(files.write('out/x', 'x')).rejects.toThrow('symlink');
+    await expect(readFileUnder(root, 'sub/link')).rejects.toThrow('symlink');
+    await expect(files.write('big', 'x'.repeat(1_048_577))).rejects.toThrow('bytes');
+    await files.write('sub/cursor', 'now');
+    expect([readFileSync(join(root, 'sub', 'cursor'), 'utf8'), await readFileUnder(root, 'none')]).toEqual([
+      'now',
+      undefined,
+    ]);
+  });
+});
+
+const makeServed = (plugin: string, name: string, watch?: WatchMember) => ({
+  name,
+  repo: 'o/r',
+  plugin,
+  every: 5,
+  data: tmp(),
+  readEvents: async () => [],
+  lap: () => {},
+  sweep: () => {},
+  ...(watch && { watch: (more: WatchHostContext) => watch({ ...makeTestContext(), ...more }) }),
+});
+
+const broken: WatchMember = async () => {
+  throw new Error('no port');
+};
+
+describe('watch', () => {
+  const watcher = makePlugin({ name: 'watcher', watch: async () => async () => {} });
+
+  it('refuses a watch on a repo plugin, fails a serve whose watch throws, starts each watch once and binds deliver to its plugin', async () => {
+    const dir = tmp();
+    mkdirSync(join(dir, 'plugins'));
+    writeFileSync(
+      join(dir, 'plugins', 'w.ts'),
+      "import { makePlugin } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: 'w', watch: async () => async () => {} });\n"
+    );
+    await expect(readPlugins(dir)).rejects.toThrow(
+      'plugins/w.ts: watch runs on the host; a repo plugin cannot have it'
+    );
+    expect(Object.keys((await readPlugins(undefined, {}, { builtins: [watcher] })).watches)).toEqual(['watcher']);
+    await expect(makeWatchHost().serve(makeServed('broken', 'a', broken))).rejects.toThrow('no port');
+    const contexts: WatchContext[] = [];
+    const mine: WatchMember = async c => (contexts.push(c), async () => {});
+    const watching = makeWatchHost();
+    await watching.serve(makeServed('mine', 'a', mine));
+    await watching.serve(makeServed('mine', 'b', mine));
+    const other = makeServed('other', 'c');
+    await watching.serve(other);
+    const m = commit(new Date().toISOString(), 1);
+    expect([
+      contexts.length,
+      contexts[0]!.readInstances().map(i => i.name),
+      await contexts[0]!.deliver({ instance: 'c', events: [m] }),
+      readInbox(other.data).pending,
+    ]).toEqual([1, ['a', 'b'], { why: 'plugin mine does not serve c' }, []]);
+    await watching.stop();
+  });
+
+  it('reads stale pending rows again with a fresh verdict and replays young ones when an instance is served', async () => {
+    const data = tmp();
+    const old = commit('2026-10-16T00:00:00.000Z', 1);
+    const young = commit(new Date().toISOString(), 2);
+    await Effect.runPromise(appendInboxEvents(data, [old, young]));
+    const watching = makeWatchHost();
+    const since: string[] = [];
+    const laps: number[] = [];
+    const served = {
+      name: 'a',
+      repo: 'o/r',
+      plugin: 'github',
+      every: 5,
+      data,
+      readEvents: async (at: string) => (since.push(at), [{ ...old, trusted: false }]),
+      lap: () => laps.push(1),
+      sweep: () => {},
+    };
+    await watching.serve(served);
+    expect([since, readInbox(data).pending.map(p => p.event), laps.length > 0]).toEqual([
+      ['2026-10-15T23:55:00.000Z'],
+      [young, { ...old, trusted: false }],
+      true,
+    ]);
+  });
+
+  it('forgets acked rows older than a day when an instance is served, and keeps pending rows and recent keys', async () => {
+    const data = tmp();
+    const day = 86_400_000;
+    const gone = commit(new Date(Date.now() - 2 * day).toISOString(), 1);
+    const waiting = commit(new Date(Date.now() - 2 * day).toISOString(), 2);
+    const recent = commit(new Date(Date.now() - 3_600_000).toISOString(), 3);
+    await Effect.runPromise(appendInboxEvents(data, [gone, waiting, recent]));
+    const acked = readInbox(data).pending.filter(p => p.event !== waiting && p.event.id !== waiting.id);
+    await Effect.runPromise(
+      writeInboxAcks(
+        data,
+        acked.map(p => p.key)
+      )
+    );
+    await makeWatchHost().serve({ ...makeServed('github', 'a'), data, readEvents: async () => [waiting] });
+    const text = readFileSync(join(data, 'inbox', 'events.jsonl'), 'utf8');
+    expect([
+      text.includes(`"sha":"${gone.commit!.sha}"`),
+      readInbox(data).pending.map(p => p.event),
+      (await Effect.runPromise(appendInboxEvents(data, [recent]))).added,
+    ]).toEqual([false, [waiting], 0]);
+  });
+
+  it('laps again while pending rows wait, and stops once they are taken', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const data = tmp();
+      await Effect.runPromise(appendInboxEvents(data, [commit(new Date().toISOString(), 1)]));
+      let laps = 0;
+      const watching = makeWatchHost();
+      await watching.serve({ ...makeServed('github', 'a'), data, lap: () => void laps++ });
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(laps).toBeGreaterThan(2);
+      await Effect.runPromise(
+        writeInboxAcks(
+          data,
+          readInbox(data).pending.map(p => p.key)
+        )
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+      const settled = laps;
+      await vi.advanceTimersByTimeAsync(60_000);
+      await watching.stop();
+      expect(laps).toBe(settled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

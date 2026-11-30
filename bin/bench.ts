@@ -6,18 +6,24 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { getSha } from '../src/hash.ts';
 import { parseArgs, parseEnv, stripVTControlCharacters } from 'node:util';
-import { dockerArgs, readImage, type CheckoutContainerSpec } from '../src/docker.ts';
+import { dockerArgs, readImage, type CheckoutContainerSpec } from '../src/plugins/runners/docker.ts';
 import { isModelPriced, readPrices, type TokenCounts } from '../src/prices.ts';
-import { dependencyDirs, discard, readSandboxSetup, createSharedMounts, manifest, written } from '../src/env.ts';
-import { collect, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '../src/disk.ts';
+import {
+  dependencyDirs,
+  removeSharedMounts,
+  readSandboxSetup,
+  createSharedMounts,
+  manifest,
+  readCacheWriteCount,
+} from '../src/plugins/runners/env.ts';
+import { removeStaleCaches, ensureFreeDisk, readEnvRefs, writeEnvRefs } from '../src/plugins/runners/disk.ts';
 import { getMean, getRounded } from '../src/stats.ts';
 import { getRunOrigin } from '../src/meta.ts';
+import { isRunDone } from '../src/workflow.ts';
 import type * as MainModule from '../src/main.ts';
-import { writeIssueFile } from '../src/tracker.ts';
+import { writeComment, writeIssueFile } from '../src/plugins/folder.ts';
 import { addGraphArgs } from '../src/git.ts';
-import { ConfigProvider, Effect } from 'effect';
-import { writeComment } from '../src/instance.ts';
-import { makeEngineHost, type Submission } from '../src/engine.ts';
+import { Effect } from 'effect';
 import { appendJsonlRows, getRecordPath, readChecksSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { parseLabelPatch, parseLabels } from '../src/labels.ts';
 import { parseNamePairs } from '../src/harnesses.ts';
@@ -38,7 +44,8 @@ import {
 import { waitForLock } from '../src/owner.ts';
 import { parseGraphSettings } from '../src/folder.ts';
 import { parse, stringify } from 'yaml';
-import { hostSettings, makeTrackerSetup, settings } from '../src/services.ts';
+import { hostSettings, makeTrackerSetup } from '../src/services.ts';
+import { sandboxImage } from '../src/sandbox.ts';
 import {
   type BenchInput,
   findSlotLock,
@@ -49,7 +56,9 @@ import {
   readLatestRunChecks,
   readRunChange,
   readSlotRun,
+  makeEngineHost,
   referenceArms,
+  type Submission,
 } from '../bench/runs.ts';
 import { formatReason, type CheckEntry, type CheckResult } from '../src/types.ts';
 
@@ -385,7 +394,7 @@ const guard = (set: string, claude: boolean) => {
   if (b.now !== undefined && b.now > limits.codex)
     throw new Error(`Codex weekly use is ${b.now}%, over ${limits.codex}%`);
   const calls = readJsonl(join(set, 'log.jsonl')).filter(
-    l => l.event === 'start' && /opus|sonnet/.test(String(l.judge))
+    l => l.sessionEvent === 'start' && /opus|sonnet/.test(String(l.judge))
   );
   if (claude && calls.length >= limits.claude) throw new Error(`${calls.length} claude judge calls, the limit`);
 };
@@ -461,7 +470,7 @@ const makeArmRunLabels = (set: string, input: BenchInput) => {
 };
 
 const submitBenchRun = (set: string, input: BenchInput, submission: Submission) =>
-  makeEngineHost('bench', [{ name: basename(set), data: join(set, 'data') }], true).submit(
+  makeEngineHost([{ name: basename(set), data: join(set, 'data') }], true).submit(
     basename(set),
     {
       job: basename(set),
@@ -567,10 +576,7 @@ const engineArm = async (c: Case & Commands, arm: string, at: string, repo: stri
     AGENTGRAPH_TRACKER: dir,
     AGENTGRAPH_DIR: graph,
   });
-  const current = await Effect.runPromise(
-    settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-  );
-  const setup = { ...scope, tracker: await makeTrackerSetup(current) };
+  const setup = { ...scope, tracker: await makeTrackerSetup(scope.settings) };
   let answers = 0;
   let status: string | undefined;
   let reason: string | undefined;
@@ -578,7 +584,7 @@ const engineArm = async (c: Case & Commands, arm: string, at: string, repo: stri
     const [run] = await submitBenchRun(set, input, { graph, issue, setup });
     status = run?.status;
     reason = run && formatReason(run);
-    if (!run || run.status === 'done' || run.status === 'stopped') break;
+    if (!run || isRunDone(run)) break;
     if (run.status !== 'waiting') continue;
     if (!reason || answers) break;
     await writeComment(dir, 'maintainer', issue, answer);
@@ -626,7 +632,9 @@ export const readCaseImage = async (
 };
 
 export const harnessError = (data: string, id: string) => {
-  const ends = readTraceSync(data, id).flatMap(t => ('event' in t && t.event.type === 'end' ? [t.event] : []));
+  const ends = readTraceSync(data, id).flatMap(t =>
+    'sessionEvent' in t && t.sessionEvent.type === 'end' ? [t.sessionEvent] : []
+  );
   const last = ends.at(-1);
   return last?.ended === 'error' ? `harness error: ${last.final.slice(0, 160)}` : undefined;
 };
@@ -810,7 +818,7 @@ export const stats = (diff: string, human: string[] = []) => {
     overlap: union.size ? getRounded(mine.filter(p => human.includes(p)).length / union.size) : 1,
   };
 };
-let image = Effect.runSync(hostSettings.image);
+let image = Effect.runSync(hostSettings.image) ?? sandboxImage;
 
 const imageId = (tag: string) =>
   spawnSync('docker', ['image', 'inspect', '--format', '{{.Id}}', tag], { encoding: 'utf8' }).stdout?.trim() ||
@@ -939,10 +947,10 @@ const check = async (c: Case & Commands, tree: string, diff: string, hidden: str
   };
   try {
     const result = scored();
-    const writes = await written(sharedMounts, from);
+    const writes = await readCacheWriteCount(sharedMounts, from);
     return { ...result, ...(writes !== undefined && { cache: writes }) };
   } finally {
-    await discard(sharedMounts);
+    await removeSharedMounts(sharedMounts);
   }
 };
 
@@ -1017,8 +1025,8 @@ const target = (from: string, spec: string) => {
 };
 
 export const couplings = (diff: string, issue: string, base: Base) => {
-  const said = flat(issue);
-  const mentioned = (name: string) => said.includes(flat(name));
+  const issueText = flat(issue);
+  const mentioned = (name: string) => issueText.includes(flat(name));
   const parts = splitUnifiedDiffByFile(diff).filter(f => !noise.test(f.path));
   const added = (part: string) =>
     part
@@ -1283,7 +1291,7 @@ const score = async (arm: string, caseDir: string, set: string, repo: string, dr
     const found = readSlotRun(set, input);
     if (found && isArmScorable(found)) await scoreRuns(c, set, repo, [input]);
   }
-  if (cache) await collect({ eligible: readEnvRefs(findCaseWorkDir(set, c)), ...(drop && { limit: 0 }) });
+  if (cache) await removeStaleCaches({ eligible: readEnvRefs(findCaseWorkDir(set, c)), ...(drop && { limit: 0 }) });
 };
 
 const flips: [RegExp, string][] = [

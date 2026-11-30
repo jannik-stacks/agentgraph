@@ -5,7 +5,7 @@ import { rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileStore, Store } from '../src/store.ts';
-import { tmp } from './kit.ts';
+import { makeTestContext, tmp } from './kit.ts';
 import { tool } from '../src/plugin.ts';
 import { Effect, Schema } from 'effect';
 import { startTools } from '../src/tools.ts';
@@ -26,8 +26,8 @@ const open = async (trace: Parameters<typeof startTools>[2] = () => {}) => {
     },
   });
   const endpoint = await startTools(
-    { read: { tool: read, settings: undefined, plugin: 'files' } },
-    { repo: 'o/r', tracker: { searchIssues: async () => [] } },
+    { read: { tool: read, context: () => makeTestContext(), plugin: 'files' } },
+    { repo: 'o/r', tracker: { searchIssues: async () => [] }, host: { data: '/unused', env: {} } },
     trace,
     {
       save: (bytes, signal) =>

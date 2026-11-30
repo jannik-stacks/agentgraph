@@ -1,18 +1,20 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { getRunOrigin } from '../src/meta.ts';
-import { makeVersionLabels } from '../src/labels.ts';
 import { getListPriceUsd, isModelPriced, readPrices, type TokenCounts } from '../src/prices.ts';
 import { getRounded, sumSpend } from '../src/stats.ts';
 import { findLatestChecks } from '../src/trace.ts';
-import { findCheckFields, mergeCheckFields, type ResultSheet } from '../src/results.ts';
-import { readChecksSync, readRecordSync, readRunSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
+import { findCheckFields, type ResultSheet } from '../src/results.ts';
+import { readChecksSync, readRunSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { getSha } from '../src/hash.ts';
-import { readDirOrEmpty } from '../src/read.ts';
-import { type EngineHost, makeEngineHost } from '../src/engine.ts';
-import { readRealPath } from '../src/instance.ts';
-import { type CheckEntry, type InstanceHosts, type RunRecord } from '../src/types.ts';
+import { readDirOrEmpty, readRecordSync } from '../src/read.ts';
+import { Effect, Schema } from 'effect';
+import { readStoredRuns } from '../src/engine.ts';
+import { readRealPath, writeImportedRun } from '../src/instance.ts';
+import { makeVersionLabels, parseLabels, writeRunLabels } from '../src/labels.ts';
+import type * as MainModule from '../src/main.ts';
+import { getRunOrigin, type JsonValue, PluginMetadata } from '../src/meta.ts';
+import { type CheckEntry, type InstanceHost, type InstanceHosts, type RunRecord } from '../src/types.ts';
 
 export type BenchInput = {
   case: string;
@@ -22,6 +24,62 @@ export type BenchInput = {
   graph?: string;
   labels?: Record<string, string>;
   attempt?: number;
+};
+
+type BenchStoreSettings = {
+  readonly name: string;
+  readonly data: string;
+  readonly instance?: string;
+  readonly checks?: InstanceHost['checks'];
+};
+
+export type Submission =
+  | (Required<Pick<Parameters<typeof MainModule.start>[0], 'graph' | 'setup'>> & { issue: number })
+  | { import: { checkout: string; tracker: string; change: string; from?: string; issue?: string } };
+
+export type EngineHost = {
+  readonly configs: readonly BenchStoreSettings[];
+  readonly readRuns: (config: string) => ReturnType<InstanceHost['readRuns']>;
+  readonly submit: (
+    config: string,
+    origin: { job: string; version: string; input: JsonValue; labels?: Record<string, string> },
+    submission: Submission
+  ) => Promise<RunRecord[]>;
+};
+
+export const makeEngineHost = (configs: readonly BenchStoreSettings[], submitting = false): EngineHost => {
+  const roots = new Map<string, string>();
+  for (const { name, data } of configs) {
+    const real = readRealPath(data);
+    if (configs.filter(c => c.name === name).length > 1) throw new Error(`config ${name} is registered twice`);
+    if (roots.has(real)) throw new Error(`configs ${roots.get(real)} and ${name} share the data dir ${real}`);
+    roots.set(real, name);
+  }
+  const pick = (name: string) => {
+    const config = configs.find(c => c.name === name);
+    if (!config) throw new Error(`no config ${name}; registered: ${configs.map(c => c.name).join(', ') || 'none'}`);
+    return config;
+  };
+  return {
+    configs,
+    readRuns: name => readStoredRuns(pick(name)),
+    submit: async (name, { labels: given = {}, ...from }, submission) => {
+      if (!submitting) throw new Error('bench cannot submit runs from here');
+      const { data } = pick(name);
+      const labels = parseLabels(given);
+      const origin = { plugin: 'bench', ...from };
+      const meta = Schema.decodeUnknownSync(PluginMetadata)({ engine: { origin } });
+      if ('import' in submission) {
+        const { checkout, tracker, change, ...more } = submission.import;
+        const id = await writeImportedRun({ checkout, tracker, data }, change, { ...more, ...origin });
+        await Effect.runPromise(writeRunLabels(data, id, labels));
+        return [readRunSync(data, id)!];
+      }
+      if (!existsSync(submission.graph)) throw new Error(`no graph at ${submission.graph}`);
+      const { start } = await import('../src/main.ts');
+      return start({ graph: submission.graph, issue: submission.issue, setup: submission.setup, data, meta, labels });
+    },
+  };
 };
 
 export const referenceArms = ['base', 'human'];
@@ -137,7 +195,7 @@ export const readRunUsage = (data: string, id: string) => {
   const opened: Record<string, number> = {};
   const times: number[] = [];
   for (const t of traces) {
-    const e = 'event' in t ? t.event : undefined;
+    const e = 'sessionEvent' in t ? t.sessionEvent : undefined;
     const key = String('key' in t ? t.key : undefined);
     if ('setup' in t) split.setup += t.setup.ms;
     if (e?.type === 'tool') split.tools += e.ms ?? 0;
@@ -176,15 +234,14 @@ export const getBenchUsageCost = (u: { usd?: number; tokens?: Record<string, Tok
 };
 
 export const makeSetHost = (sets: readonly string[], hosts: InstanceHosts = {}) => {
-  const seen = new Set<string>();
+  const dataDirs = new Set<string>();
   return makeEngineHost(
-    'bench',
     [
       ...Object.entries(hosts).flatMap(([name, host]) =>
         'why' in host ? [] : [{ name, data: host.data, instance: name, ...(host.checks && { checks: host.checks }) }]
       ),
       ...sets.map(set => ({ name: set, data: join(set, 'data') })),
-    ].filter(({ data }) => !seen.has(readRealPath(data)) && !!seen.add(readRealPath(data)))
+    ].filter(({ data }) => !dataDirs.has(readRealPath(data)) && !!dataDirs.add(readRealPath(data)))
   );
 };
 
@@ -390,6 +447,21 @@ export const readBenchRows = (host: Pick<EngineHost, 'configs' | 'readRuns'>) =>
 };
 
 export type BenchRow = ReturnType<typeof readBenchRows>[number];
+
+const mergeCheckFields = (lists: readonly (typeof ResultSheet.Type.fields)[]) => {
+  const byKey = new Map<string, (typeof lists)[number][number]>();
+  const conflicts = new Set<string>();
+  for (const f of lists.flat()) {
+    const key = `${f.check} ${f.field}`;
+    const was = byKey.get(key);
+    if (!was) byKey.set(key, f);
+    else if (was.type !== f.type || was.unit !== f.unit) conflicts.add(key);
+  }
+  return {
+    fields: [...byKey].flatMap(([key, f]) => (conflicts.has(key) ? [] : [f])),
+    conflicts: [...conflicts].map(key => `${key.replace(' ', ' field ')} has different types or units across configs`),
+  };
+};
 
 export const readBenchData = (host: Pick<EngineHost, 'configs' | 'readRuns'>) => {
   const rows = readBenchRows(host);

@@ -3,17 +3,17 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 
-import { instruct, tick } from '../src/run/trigger.ts';
+import { runInstruction } from '../src/run/instruction.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { Tracker } from '../src/tracker.ts';
-import { isOnIssue } from '../src/graph.ts';
 import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
-import { makeTestGraph, reply, start } from './fixtures.ts';
+import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
 import { bodies, services, settleLongAgo, world } from './world.ts';
-import { runWorkflow } from '../src/run/drive.ts';
+import { runSteps } from '../src/run/steps.ts';
 import { findStatus, issuePath } from './kit.ts';
-import { type Run } from '../src/types.ts';
+import { type Run, isOnIssue } from '../src/types.ts';
 
 const small = makeTestGraph('graph');
 const { branch: _branch, ...unbranched } = small.workflows.issue!;
@@ -49,14 +49,14 @@ describe('resume', () => {
       };
       await run(Effect.flatMap(Store, store => store.put(original)));
       const resumed = await run(
-        instruct(graph, selection === 'id' ? { kind: 'resume', id: 'retro-7' } : { kind: 'resume', parked: true })
+        runInstruction(graph, selection === 'id' ? makeCliCall('resume', { run: 'retro-7' }) : makeCliCall('resume'))
       );
       expect(resumed).toHaveLength(1);
       expect(resumed[0]).toMatchObject({ id: 'retro-7', status: 'running', feedback: 'Keep the original feedback.' });
       expect(resumed[0]!.reason).toBeUndefined();
       expect(resumed[0]!.retried).toBeUndefined();
       const back = resumed.filter(isOnIssue)[0]!;
-      expect((await run(runWorkflow(flow, back, graph))).status).toBe('done');
+      expect((await run(runSteps(flow, back, graph))).status).toBe('done');
       expect(specs).toHaveLength(1);
       expect(specs[0]!.resume).toEqual(original.sessions.implement);
       expect(marks).toEqual([]);
@@ -74,7 +74,7 @@ describe('resume', () => {
       const parentFlow = { ...flow, name: 'issue', on: { issue_comment: {} } };
       const combined = { ...graph, workflows: { ...graph.workflows, issue: parentFlow } };
       await services(where, [[start('i'), reply()]]).run(
-        runWorkflow(
+        runSteps(
           parentFlow,
           begin(parentFlow, { id: 'issue-7', issue: 7, started: '2026-10-16T00:00:00.000Z' }),
           combined
@@ -82,15 +82,15 @@ describe('resume', () => {
       );
       await run(settleLongAgo('issue-7'));
       const { waiting: _waiting, ...working } = parked('retro-7');
-      const paused = await run(runWorkflow(flow, { ...working, status: 'running' }, combined));
+      const paused = await run(runSteps(flow, { ...working, status: 'running' }, combined));
       expect(paused.waiting).toMatchObject({ on: 'engine' });
       expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual(['/agent']);
       expect(findStatus(where.tracker, 7)).toBe('done');
       const next = services(where, [[start('r'), reply()]]);
-      if (via === 'cli') await next.run(instruct(combined, { kind: 'resume', parked: true }));
+      if (via === 'cli') await next.run(runInstruction(combined, makeCliCall('resume')));
       else {
         where.human('/agent retry', new Date(Date.now() + 1).toISOString());
-        await next.run(tick(combined, 7));
+        await next.run(syncIssue(combined, { issue: 7 }));
       }
       const after = await next.run(Effect.flatMap(Tracker, f => f.issue(7)));
       expect(bodies(after)).toEqual(['/agent', ...(via === 'reply' ? ['/agent retry'] : [])]);
@@ -117,11 +117,8 @@ describe('resume', () => {
       notRetried,
     ];
     await run(Effect.flatMap(Store, store => Effect.forEach(runs, r => store.put(r))));
-    expect((await run(instruct(graph, { kind: 'resume', parked: true }))).map(r => r.id)).toEqual([
-      'retro-1',
-      'retro-2',
-    ]);
-    expect(await run(instruct(graph, { kind: 'resume', parked: true }))).toEqual([]);
+    expect((await run(runInstruction(graph, makeCliCall('resume')))).map(r => r.id)).toEqual(['retro-1', 'retro-2']);
+    expect(await run(runInstruction(graph, makeCliCall('resume')))).toEqual([]);
   });
 
   it('leaves a locked run to its current driver', async () => {
@@ -132,7 +129,7 @@ describe('resume', () => {
       Effect.gen(function* () {
         const store = yield* Store;
         yield* store.lock(before.id);
-        return yield* Effect.result(instruct(graph, { kind: 'resume', id: before.id }));
+        return yield* Effect.result(runInstruction(graph, makeCliCall('resume', { run: before.id })));
       }).pipe(Effect.scoped)
     );
     expect(result).toMatchObject({ _tag: 'Failure', failure: { _tag: 'StoreError' } });
@@ -147,9 +144,9 @@ describe('resume', () => {
     const { run } = services(world(), []);
     const before = id === 'question' ? asking(id, 'Which version?') : { ...parked(id), step: 'gone' };
     await run(Effect.flatMap(Store, store => store.put(before)));
-    await expect(run(instruct(graph, { kind: 'resume', id: id === 'missing' ? 'absent' : id }))).rejects.toThrow(
-      message
-    );
+    await expect(
+      run(runInstruction(graph, makeCliCall('resume', { run: id === 'missing' ? 'absent' : id })))
+    ).rejects.toThrow(message);
     expect(await run(Effect.flatMap(Store, store => store.get(id)))).toEqual(before);
   });
 });

@@ -13,7 +13,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { folderTracker, Tracker, writeIssueFile } from '../src/tracker.ts';
+import { Tracker } from '../src/tracker.ts';
+import { folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
@@ -209,7 +210,7 @@ describe('folderTracker', () => {
           child: child.ok,
           merge: merge.reason,
           missing: missing._tag === 'Failure' && missing.failure.status,
-          events: (yield* Stream.runCollect(tracker.since(''))).map(m => [m.kind, m.label, m.trusted]),
+          events: (yield* Stream.runCollect(tracker.readEvents(''))).map(m => [m.kind, m.label, m.trusted]),
         };
       }).pipe(Effect.provide(folderTracker(dir)))
     );
@@ -249,7 +250,7 @@ describe('folderTracker files', () => {
         const moved = findStatus(dir, n);
         yield* tracker.status!(n, 'done', { stopped: 'halted' });
         const refused = yield* Effect.flip(tracker.status!(n, 'done', { done: '../out' }));
-        const events = yield* Stream.runCollect(tracker.since(''));
+        const events = yield* Stream.runCollect(tracker.readEvents(''));
         return { moved, refused: refused.message, bodies: events.map(m => m.comment?.body) };
       }).pipe(Effect.provide(folderTracker(dir)))
     );
@@ -287,7 +288,7 @@ describe('folderTracker files', () => {
     expect(readdirSync(dir).filter(f => !/^\d+$/.test(f))).toEqual([]);
   });
 
-  it('skips a half-filed draft, refuses unsafe status folders, and stops on the old flat layout', async () => {
+  it('still skips a half-filed draft and refuses unsafe status folders', async () => {
     const dir = temp();
     mkdirSync(join(dir, '.new-draft'));
     writeFileSync(join(dir, '.new-draft', 'issue.md'), '');
@@ -306,10 +307,6 @@ describe('folderTracker files', () => {
     expect(refused.all).toEqual([1]);
     expect(refused.messages.every(m => m.startsWith('status done cannot be the folder name'))).toBe(true);
     expect(findStatus(dir, n)).toBe('');
-    writeFileSync(join(dir, '2.md'), '---\ntitle: Old\nauthor: a\nlabels: []\n---\n');
-    await expect(writeIssueFile(dir, { title: 'Two', author: 'a', labels: [] }, '')).rejects.toThrow(
-      'holds 2.md in the old flat layout'
-    );
   });
 });
 
@@ -331,7 +328,7 @@ describe('folderTracker push', () => {
       dir: work,
       base: git(work, 'rev-parse', 'HEAD'),
       git: { GIT_DIR: mirror, GIT_WORK_TREE: work },
-      news: '',
+      input: '',
     };
     const push = () =>
       Effect.runPromise(

@@ -23,7 +23,7 @@ const findServedPlaces = (path: string, data = false) => {
   return found.length || shown ? found : served(path.replace(/^\/[^/]*/, '') || '/runs');
 };
 
-const readAskedRun = (path: string, query: URLSearchParams) => {
+const readRequestedRun = (path: string, query: URLSearchParams) => {
   const [route, id] = path.split('/').filter(Boolean);
   return route === 'runs' && id ? decodeURIComponent(id) : route === 'results' ? query.get('run') : null;
 };
@@ -33,7 +33,7 @@ const label = (place: string | undefined) => place ?? 'all instances';
 export const NotFound = ({ why }: { why?: ReactNode }) => {
   const { path, query } = useAtomValue(locationAtom);
   const data = query.get('data');
-  const run = readAskedRun(path, query);
+  const run = readRequestedRun(path, query);
   const search = query.size ? `?${query}` : '';
   const { candidates, holding } = useMemo(() => {
     const candidates = findServedPlaces(path, !!data);
@@ -48,18 +48,18 @@ export const NotFound = ({ why }: { why?: ReactNode }) => {
   }, [path, data, run]);
   const held = useAtomValue(holding);
   const open = candidates.filter((_, i) => held[i]);
-  const asked = `${makeInstanceHref(path)}${search}`;
+  const requested = `${makeInstanceHref(path)}${search}`;
   const [first] = path.split('/').filter(Boolean);
   return (
     <div className="space-y-2 p-4 text-zinc-500">
       <p>
         {why ??
           (shown?.name
-            ? `${shown.name} has no page at ${asked}.`
+            ? `${shown.name} has no page at ${requested}.`
             : !instances.length
-              ? `This studio has no page at ${asked}.`
+              ? `This studio has no page at ${requested}.`
               : instances.some(one => isServed(path, one.name))
-                ? `${asked} needs an instance.`
+                ? `${requested} needs an instance.`
                 : `This studio serves no instance named ${first}.`)}
       </p>
       {open.length > 0 ? (

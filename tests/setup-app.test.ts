@@ -105,4 +105,63 @@ describe('setupApp', () => {
     expect(env).toBe(`AGENTGRAPH_APP_ID=7\nAGENTGRAPH_APP_KEY_FILE=${join(home, 'key.pem')}\n`);
     expect(statSync(join(home, 'key.pem')).mode & 0o777).toBe(0o600);
   });
+
+  it('asks for webhook deliveries and saves the webhook secret 0600', async () => {
+    const dir = tmp('config');
+    const fetch = (async () =>
+      Response.json({
+        id: 7,
+        slug: 'acme',
+        pem: 'pem',
+        html_url: 'https://github.com/apps/acme',
+        webhook_secret: 'FAKE-hook-canary',
+      })) as typeof globalThis.fetch;
+    const logged: string[] = [];
+    let base = '';
+    let ready = () => {};
+    const started = new Promise<void>(resolve => (ready = resolve));
+    const finished = setupApp({
+      dir,
+      port: 0,
+      fetch,
+      webhookUrl: 'https://hooks.example.org/github',
+      log: line => logged.push(line),
+      listening: url => ((base = url), ready()),
+    });
+    await started;
+    const page = await (await globalThis.fetch(`${base}/`)).text();
+    const sent = JSON.parse(/value="([^"]+)"/.exec(page)![1]!.replace(/&quot;/g, '"'));
+    const state = /\?state=([\w-]+)/.exec(page)?.[1];
+    await globalThis.fetch(`${base}/created?code=c1&state=${state}`, { redirect: 'manual' });
+    const env = readFileSync(await finished, 'utf8');
+    const home = join(dir, 'acme');
+    expect([
+      sent.hook_attributes,
+      sent.default_events,
+      env,
+      readFileSync(join(home, 'webhook-secret'), 'utf8'),
+      statSync(join(home, 'webhook-secret')).mode & 0o777,
+      logged.join('\n').includes('FAKE-hook-canary'),
+    ]).toEqual([
+      { url: 'https://hooks.example.org/github', active: true },
+      ['issues', 'issue_comment', 'pull_request', 'pull_request_review', 'pull_request_review_comment', 'push'],
+      `AGENTGRAPH_APP_ID=7\nAGENTGRAPH_APP_KEY_FILE=${join(home, 'key.pem')}\nAGENTGRAPH_APP_WEBHOOK_SECRET_FILE=${join(home, 'webhook-secret')}\n`,
+      'FAKE-hook-canary',
+      0o600,
+      false,
+    ]);
+  });
+
+  it.each([
+    ['http://hooks.example.org/github', 'needs an https URL'],
+    ['hooks.example.org/github', 'needs an https URL'],
+    ['https://smee.io/abc', 'smee.io relays every delivery'],
+    ['https://eu.smee.io/abc', 'smee.io relays every delivery'],
+  ])('refuses the webhook URL %s before starting', async (webhookUrl, why) => {
+    const listening: string[] = [];
+    await expect(
+      setupApp({ dir: tmp('config'), port: 0, webhookUrl, listening: url => void listening.push(url) })
+    ).rejects.toThrow(why);
+    expect(listening).toEqual([]);
+  });
 });

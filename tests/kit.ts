@@ -2,8 +2,27 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { findIssueDir } from '../src/tracker.ts';
+import { findIssueDir } from '../src/plugins/folder.ts';
+import type { HookContext, PluginContext } from '../src/plugin.ts';
 import type { RunRecord } from '../src/types.ts';
+
+export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> => ({
+  settings: settings as S,
+  env: {},
+  files: { read: async () => undefined, write: async () => {} },
+  log: () => {},
+});
+
+export const makeTestHookContext = <S = undefined>(
+  settings?: S,
+  write: HookContext<S>['write'] = async (_, proposal) => ({ proposal, ok: true })
+): HookContext<S> => ({
+  ...makeTestContext(settings),
+  repo: 'acme/app',
+  tracker: { searchIssues: async () => [] },
+  meta: { read: () => undefined },
+  write,
+});
 
 export const makeRun = (run: Partial<RunRecord> & Pick<RunRecord, 'id'>): RunRecord => ({
   workflow: 'issue',
@@ -15,6 +34,14 @@ export const makeRun = (run: Partial<RunRecord> & Pick<RunRecord, 'id'>): RunRec
   started: '',
   ...run,
 });
+
+export const isPidRunning = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
 
 export const tmp = (name: string) => mkdtempSync(join(tmpdir(), `agentgraph-${name}-`));
 

@@ -93,12 +93,12 @@ const start = async (like: string, o: Pick<Options, 'version' | 'name' | 'parall
 const workspace = (dir: string, w: string, k: number, io?: Io) => {
   const { tune: t, steps } = tuneRows(dir);
   const inc = steps.filter(s => s.verdict === 'kept').at(-1)!;
-  const seen = idsOf(t.cases, 'mine', 'fit');
+  const visible = idsOf(t.cases, 'mine', 'fit');
   const hidden = idsOf(t.cases, 'validate', 'test');
   const redact = (text: string) => hidden.reduce((s, id) => s.replaceAll(id, 'a held-out case'), text);
   cpSync(join(dir, 'cands', inc.id, 'graph'), join(w, 'graph'), { recursive: true });
-  for (const id of seen) cpSync(join(dir, 'cases', id), join(w, 'cases', id), { recursive: true });
-  writeFileAtomic(join(w, 'cases.json'), Object.fromEntries(seen.map(id => [id, t.cases[id]])));
+  for (const id of visible) cpSync(join(dir, 'cases', id), join(w, 'cases', id), { recursive: true });
+  writeFileAtomic(join(w, 'cases.json'), Object.fromEntries(visible.map(id => [id, t.cases[id]])));
   const fit = idsOf(t.cases, 'fit');
   for (const row of (io?.rows ?? readVariantRows)(dir, inc.id).filter(r => fit.includes(r.case))) {
     const to = join(w, 'runs', row.case, `r${row.repeat}`);

@@ -60,9 +60,9 @@ const trace = [
   {
     at,
     step: 'implement',
-    event: { type: 'start', session: 's1', harness: 'pi', provider: 'litellm', model: 'gpt-6.1-sol' },
+    sessionEvent: { type: 'start', session: 's1', harness: 'pi', provider: 'litellm', model: 'gpt-6.1-sol' },
   },
-  { at, step: 'implement', event: { type: 'text', text: 'done' } },
+  { at, step: 'implement', sessionEvent: { type: 'text', text: 'done' } },
   { at, step: 'implement', session: { id: 's1', resumed: false, ended: 'stop', usd: 0.1 } },
   { at, step: 'implement', check: { check: 'tests', pass: true, ms: 5 } },
   {
@@ -72,7 +72,7 @@ const trace = [
     run: { step: 'review', status: 'running', tries: 0, rounds: {} },
   },
   { at, step: 'review', saved: { step: 'review' } },
-  { at, step: 'review', event: { type: 'start', session: 's2', harness: 'pi', model: 'smart' } },
+  { at, step: 'review', sessionEvent: { type: 'start', session: 's2', harness: 'pi', model: 'smart' } },
 ] as Trace[];
 
 describe('a run as rows', () => {
@@ -100,7 +100,7 @@ describe('a run as rows', () => {
   it('keeps the rows of a visit no new line reached, so only the newest visit renders again', () => {
     const make = (lines: Trace[]) => runRow({ fixture: 'kit/issue', repo: 'o/r', labels: {}, run, trace: lines }, true);
     const before = make(trace);
-    const after = make([...trace, { at, step: 'review', event: { type: 'text', text: 'more' } } as Trace]);
+    const after = make([...trace, { at, step: 'review', sessionEvent: { type: 'text', text: 'more' } } as Trace]);
     expect(after.children?.[0]).toBe(before.children?.[0]);
     expect(after.children?.[1]).not.toBe(before.children?.[1]);
   });
@@ -153,7 +153,11 @@ describe("a run's pull request and branch", () => {
 
   it('shows the spend against usd-per-run, with the label that set it', () => {
     const label = { name: 'agent:usd-per-run:40', actor: 'morgan', at };
-    const limited = { ...run, limits: { usdPerRun: { value: 40, label }, minutes: { value: 30 } } };
+    const limited = {
+      ...run,
+      costNote: 'of $40',
+      meta: { limits: { usdPerRun: { value: 40, label }, minutes: { value: 30 } } },
+    };
     const head = renderToStaticMarkup(
       runRow({ fixture: 'kit/issue', repo: 'o/r', labels: {}, run: limited, trace }).summary as never
     );
@@ -194,14 +198,14 @@ const findSessionRows = (trace: Trace[]) =>
     .children!.flatMap(visit => visit.children!)
     .filter(row => !row.raw || 'session' in (row.raw as object));
 
-const getLineKind = (line: object) => ['prompt', 'event', 'session'].find(k => k in line);
+const getLineKind = (line: object) => ['prompt', 'sessionEvent', 'session'].find(k => k in line);
 
 describe('sessions in a trace', () => {
   it('ties each prompt, its events and its end together in an older trace without keys', () => {
     const sessions = findSessionRows(real);
     expect(sessions.map(s => s.children?.map(c => getLineKind(c.raw as object)))).toEqual([
-      ['prompt', 'event', 'event', 'event', 'event'],
-      ['prompt', 'event', 'event', 'event', 'event'],
+      ['prompt', 'sessionEvent', 'sessionEvent', 'sessionEvent', 'sessionEvent'],
+      ['prompt', 'sessionEvent', 'sessionEvent', 'sessionEvent', 'sessionEvent'],
       ['prompt'],
       ['prompt'],
     ]);
@@ -235,9 +239,9 @@ describe('sessions in a trace', () => {
     expect(session?.children?.map(c => getLineKind(c.raw as object))).toEqual(
       stored.map(getLineKind).filter(k => k && k !== 'session')
     );
-    expect(session?.children?.filter(c => (c.raw as { event?: { type: string } }).event?.type === 'tool')).toHaveLength(
-      10
-    );
+    expect(
+      session?.children?.filter(c => (c.raw as { sessionEvent?: { type: string } }).sessionEvent?.type === 'tool')
+    ).toHaveLength(10);
     expect(text(session)).toMatch(/implementor [^,]*smart .*10 tool calls .*ended stop, exit 0, \$0\.04/);
   });
 
@@ -266,7 +270,7 @@ describe('a deep link into a run', () => {
   const pr = 'https://github.com/o/r/pull/8';
   const lines = [
     ...trace,
-    { at: '2026-10-16T05:01:00.000Z', step: 'review', event: { type: 'text', text: 'looking' } },
+    { at: '2026-10-16T05:01:00.000Z', step: 'review', sessionEvent: { type: 'text', text: 'looking' } },
     {
       at: '2026-10-16T05:02:00.000Z',
       step: 'review',
@@ -340,7 +344,7 @@ describe('a deep link into a run', () => {
   });
 
   it('opens the session that holds a targeted event', () => {
-    const event = lines.find(l => 'event' in l && l.event.type === 'text' && l.step === 'review')!;
+    const event = lines.find(l => 'sessionEvent' in l && l.sessionEvent.type === 'text' && l.step === 'review')!;
     const row = runRow({ fixture: 'kit/issue', repo: 'o/r', labels: {}, run, trace: lines }, true, false, event);
     const session = row.children!.at(-1)!.children!.find(c => c.children?.some(e => e.raw === event))!;
     expect(session.open).toBe(true);

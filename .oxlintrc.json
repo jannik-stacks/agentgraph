@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "import", "unicorn", "oxc"],
+  "plugins": ["typescript", "import", "unicorn", "oxc", "node"],
   "jsPlugins": ["./bin/style.mjs"],
   "categories": {
     "correctness": "error"
@@ -126,7 +126,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(workflow|trace|git|folder|context|graph|env|disk|tracker|store|session|sandbox|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(workflow|verbs|trace|git|folder|context|graph|tracker|store|session|sandbox|mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "values import values only"
               }
             ]
@@ -137,6 +137,7 @@
     {
       "files": [
         "src/workflow.ts",
+        "src/verbs.ts",
         "src/folder.ts",
         "src/context.ts",
         "src/graph.ts",
@@ -150,7 +151,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(git|env|disk|tracker|store|session|sandbox|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(git|tracker|store|session|sandbox|mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "logic imports values and logic only"
               }
             ]
@@ -159,14 +160,14 @@
       }
     },
     {
-      "files": ["src/env.ts", "src/disk.ts", "src/git.ts"],
+      "files": ["src/git.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "regex": "^\\./(tracker|store|session|sandbox|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(tracker|store|session|sandbox|mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "libs import logic and below"
               }
             ]
@@ -182,7 +183,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "ports import libs and below"
               }
             ]
@@ -191,23 +192,32 @@
       }
     },
     {
-      "files": [
-        "src/docker.ts",
-        "src/mirror.ts",
-        "src/remote.ts",
-        "src/github.ts",
-        "src/harnesses.ts",
-        "src/trackers.ts",
-        "src/runners.ts"
-      ],
+      "files": ["src/mirror.ts", "src/harnesses.ts", "src/trackers.ts", "src/runners.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "regex": "^\\./(run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "adapters import ports and below"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/plugins/**"],
+      "rules": {
+        "import/no-relative-parent-imports": "off",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(run/[\\w/]+|services|main)\\.ts$",
+                "message": "plugins import ports and below"
               }
             ]
           }
@@ -223,8 +233,28 @@
           {
             "patterns": [
               {
-                "regex": "^\\.\\./(docker|mirror|runners|remote|github|harnesses|services|main|instance|status)\\.ts$",
+                "regex": "^(\\.\\./)+(mirror|runners|github|harnesses|services|main|instance|status)\\.ts$",
                 "message": "engine imports ports and below, never adapters"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/run/pull/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(mirror|runners|github|harnesses|services|main|instance|status)\\.ts$",
+                "message": "engine imports ports and below, never adapters"
+              },
+              {
+                "regex": "^\\.\\./(sync|steps|scan|pool|watch|instruction)\\.ts$",
+                "message": "pull request code sits below the scheduler and the run walk"
               }
             ]
           }
@@ -293,7 +323,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(git|env|disk|tracker|store|session|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(git|tracker|store|session|mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "logic imports values and logic only"
               }
             ]
@@ -309,7 +339,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(tracker|store|session|docker|mirror|runners|remote|github|harnesses|run/\\w+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(tracker|store|session|mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "libs import logic and below"
               }
             ]
@@ -337,6 +367,66 @@
       "files": ["examples/**", "tests/**", "studio/*.ts"],
       "rules": {
         "style/no-of-for": "error"
+      }
+    },
+    {
+      "files": ["src/**", "harnesses/**"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "a network call without a timeout can hang the loop; call fetch inside Effect.tryPromise with its signal and Effect.timeoutOrElse, and add the file to the fetch allowlist in .oxlintrc.json"
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "Reflect",
+            "property": "apply"
+          },
+          {
+            "object": "Reflect",
+            "property": "get"
+          },
+          {
+            "object": "globalThis",
+            "property": "fetch",
+            "message": "a network call without a timeout can hang the loop; call fetch inside Effect.tryPromise with its signal and Effect.timeoutOrElse, and add the file to the fetch allowlist in .oxlintrc.json"
+          }
+        ],
+        "node/no-process-env": "error"
+      }
+    },
+    {
+      "files": ["src/plugins/github.ts", "src/plugins/runners/remote.ts", "harnesses/providers.ts"],
+      "rules": {
+        "no-restricted-globals": "off",
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "Reflect",
+            "property": "apply"
+          },
+          {
+            "object": "Reflect",
+            "property": "get"
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/main.ts",
+        "src/services.ts",
+        "src/git.ts",
+        "src/owner.ts",
+        "src/tools.ts",
+        "src/plugins/runners/disk.ts",
+        "src/plugins/runners/env.ts"
+      ],
+      "rules": {
+        "node/no-process-env": "off"
       }
     }
   ],

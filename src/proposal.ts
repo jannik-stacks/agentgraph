@@ -1,20 +1,32 @@
 import { Schema, Struct } from 'effect';
 
-const Text = Schema.optionalKey(Schema.String);
+export const OptionalText = Schema.optionalKey(Schema.String);
 const Names = Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String)));
 
-const Comment = Schema.Struct({ kind: Schema.Literal('comment'), body: Schema.String, under: Text });
+export const CommentId = Schema.String.check(Schema.isPattern(/^[\w-]+$/));
+
+const Comment = Schema.Struct({
+  kind: Schema.Literal('comment'),
+  body: Schema.String,
+  under: Schema.optionalKey(CommentId),
+});
 const React = Schema.Struct({
   kind: Schema.Literal('react'),
-  comment: Text,
+  comment: OptionalText,
   review: Schema.optionalKey(Schema.Boolean),
 });
 const Label = Schema.Struct({ kind: Schema.Literal('label'), add: Names, remove: Names });
+const Field = Schema.Struct({
+  kind: Schema.Literal('field'),
+  project: Schema.String,
+  field: Schema.String,
+  value: Schema.NullOr(Schema.String),
+});
 const Push = Schema.Struct({
   kind: Schema.Literal('push'),
   branch: Schema.String,
   message: Schema.String,
-  onto: Text,
+  onto: OptionalText,
   merge: Schema.optionalKey(Schema.Literal(true)),
 });
 const Rebase = Schema.Struct({
@@ -22,7 +34,7 @@ const Rebase = Schema.Struct({
   branch: Schema.String,
   from: Schema.String,
   onto: Schema.String,
-  head: Text,
+  head: OptionalText,
 });
 const PullRequest = Schema.Struct({
   kind: Schema.Literal('pull_request'),
@@ -34,7 +46,7 @@ const PullRequest = Schema.Struct({
 const Merge = Schema.Struct({ kind: Schema.Literal('merge'), number: Schema.Int, head: Schema.String });
 const Filed = Schema.Struct({
   kind: Schema.Literal('issue'),
-  milestone: Text,
+  milestone: OptionalText,
   title: Schema.String,
   body: Schema.String,
   parent: Schema.optionalKey(Schema.Int),
@@ -47,14 +59,21 @@ const Run = Schema.Struct({
   kind: Schema.Literal('run'),
   workflow: Schema.String,
   issue: Schema.Int,
-  step: Text,
+  step: OptionalText,
 });
-const Tell = Schema.Struct({ kind: Schema.Literal('tell'), issue: Schema.Int, text: Schema.String });
+const Tell = Schema.Struct({
+  kind: Schema.Literal('tell'),
+  issue: Schema.Int,
+  verb: Schema.String,
+  workflow: OptionalText,
+  input: Schema.Record(Schema.String, Schema.String),
+});
 
 export const Proposal = Schema.Union([
   Comment,
   React,
   Label,
+  Field,
   Push,
   Rebase,
   PullRequest,
@@ -69,7 +88,7 @@ export type Proposal = typeof Proposal.Type;
 
 const { kind, title, body } = Filed.fields;
 
-export const Said = Schema.Union([
+export const AgentProposal = Schema.Union([
   Comment,
   Label,
   Push.mapFields(Struct.omit(['onto', 'merge'])),
@@ -91,6 +110,6 @@ export const Said = Schema.Union([
   Run,
   Tell,
 ]);
-export type Said = typeof Said.Type;
+export type AgentProposal = typeof AgentProposal.Type;
 
-export const Kind = Schema.Literals([...new Set(Said.members.map(m => m.fields.kind.literal))]);
+export const ProposalKind = Schema.Literals([...new Set(AgentProposal.members.map(m => m.fields.kind.literal))]);

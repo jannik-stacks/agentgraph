@@ -3,15 +3,15 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { runWorkflow } from '../src/run/drive.ts';
-import { loadGraph } from '../src/folder.ts';
-import { folderTracker } from '../src/tracker.ts';
+import { runSteps } from '../src/run/steps.ts';
+
+import { folderTracker } from '../src/plugins/folder.ts';
 import { Session } from '../src/session.ts';
 import { fileStore } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
-import { reply, start } from './fixtures.ts';
+import { reply, start, loadShippedGraph } from './fixtures.ts';
 import { write } from './kit.ts';
 import { readTrace, world } from './world.ts';
 import { type SessionSpec } from '../src/types.ts';
@@ -42,7 +42,7 @@ export default makePlugin({ name: 'search', tools: { issues: search, private: se
         '---\ntitle: Another greeting\nstate: open\nauthor: morgan\nlabels: []\n---\nOutside the selected tracker.\n',
     });
     const graph = await Effect.runPromise(
-      loadGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }]).pipe(
+      loadShippedGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }]).pipe(
         Effect.map(graph => ({ ...graph, repo: 'owner/repository' })),
         Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
       )
@@ -79,7 +79,7 @@ export default makePlugin({ name: 'search', tools: { issues: search, private: se
       },
     });
     const done = await Effect.runPromise(
-      runWorkflow(
+      runSteps(
         workflow,
         begin(workflow, { id: 'tool-run', issue: 7, started: '2026-10-16T00:00:01.000Z' }),
         graph
@@ -90,7 +90,7 @@ export default makePlugin({ name: 'search', tools: { issues: search, private: se
       )
     );
     expect(done.status).toBe('done');
-    expect(graph.tools).toEqual(['issues', 'private']);
+    expect(Object.keys(graph.registry.tools)).toEqual(['issues', 'private']);
     expect(listed).toEqual([['issues']]);
     expect(results).toEqual([
       expect.objectContaining({
@@ -101,13 +101,13 @@ export default makePlugin({ name: 'search', tools: { issues: search, private: se
     expect(specs[0]!.tools).toEqual([]);
     expect(specs[0]!.mcp!.tools).toEqual(['issues']);
     const trace = readTrace(where.data, 'tool-run');
-    const calls = trace.flatMap(line => ('event' in line && line.event.type === 'tool' ? [line] : []));
+    const calls = trace.flatMap(line => ('sessionEvent' in line && line.sessionEvent.type === 'tool' ? [line] : []));
     expect(calls).toEqual([
       expect.objectContaining({
         at: expect.any(String),
         key: expect.any(String),
         step: 'triage',
-        event: expect.objectContaining({
+        sessionEvent: expect.objectContaining({
           type: 'tool',
           name: 'issues',
           input: { query: 'greeting' },

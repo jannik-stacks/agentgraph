@@ -5,13 +5,13 @@ import { Effect, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
-import { folderTracker, writeIssueFile } from '../src/tracker.ts';
+import { folderTracker, makeFolderSetup, writeIssueFile } from '../src/plugins/folder.ts';
 
-import { instruct } from '../src/run/trigger.ts';
+import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
-import type { Instance } from '../src/instance.ts';
-import { makeTestGraph, reply, start } from './fixtures.ts';
+import type { Instance } from '../src/settings.ts';
+import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
 import { services, world } from './world.ts';
 
 const folders: string[] = [];
@@ -50,8 +50,8 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
   const host = makeInstanceHost(
     { data },
     {
+      ...makeFolderSetup(tracker),
       layer: folderTracker(tracker, 'morgan', ['morgan']),
-      origin: { origin: join(tracker, 'origin.git'), local: true },
     }
   );
   const read = await callLocal(host, client =>
@@ -63,7 +63,7 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
       shown: client.show({ issue }),
     })
   );
-  const events = await Effect.runPromise(Stream.runCollect(host.tracker.since('')));
+  const events = await Effect.runPromise(Stream.runCollect(host.tracker.readEvents('')));
   expect({
     records: read.records.map(run => run.id),
     issues: read.issues.map(i => i.title),
@@ -85,11 +85,7 @@ it.each([
   ['labels a missing run', (client: LocalClient) => client.label({ id: 'r9', patch: { arm: 'x' } }), 'no run r9'],
   ['reads without a tracker', (client: LocalClient) => client.show({}), 'serves no tracker'],
   ['says without a tracker', (client: LocalClient) => client.say({ issue: 1, text: 'hi' }), 'serves no tracker'],
-  [
-    'instructs without a drive',
-    (client: LocalClient) => client.instruct({ kind: 'resume', parked: true }),
-    'serves no instance',
-  ],
+  ['instructs without a drive', (client: LocalClient) => client.instruct(makeCliCall('resume')), 'serves no instance'],
 ])('refuses when it %s', async (_name, act, error) => {
   const { data } = await makeInstance();
   await expect(
@@ -132,9 +128,9 @@ it('resumes a parked run through the engine services the host was given', async 
   );
   const host = makeInstanceHost({ data: where.data }, undefined, {
     instance: { tracker: where.tracker, owner: 'local' } as Instance,
-    drive: instruction => run(instruct(graph, instruction)),
+    drive: instruction => run(runInstruction(graph, instruction)),
   });
-  const resumed = await callLocal(host, client => client.instruct({ kind: 'resume', parked: true }));
+  const resumed = await callLocal(host, client => client.instruct(makeCliCall('resume')));
   expect(resumed.map(r => [r.id, r.status, r.retried])).toEqual([['retro-7', 'running', undefined]]);
 });
 
@@ -177,7 +173,7 @@ it('keeps engine writes to the local CLI and lets a studio user say and label', 
       runActions('http://local/', (input, init) => handle(new Request(input, init), 'morgan'), use)
     ).catch((e: Error) => e.message);
   expect([
-    await asStudio(client => client.instruct({ kind: 'resume', parked: true })),
+    await asStudio(client => client.instruct(makeCliCall('resume'))),
     await asStudio(client => client.review({ issue: 1, verdict: 'approved', text: '' })),
     await asStudio(client => client.merge({ issue: 1 })),
     await asStudio(client => client.export({ issue: 1 })),

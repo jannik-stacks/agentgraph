@@ -24,9 +24,9 @@ Without `returns`, exit 0 passes; output supplies findings. Otherwise, the last 
 
 ## Judges
 
-Judges submit validated `result` calls. The engine requests missing results again and retries crashes once. Without a result, `block` and `stop` park the run; `info` and `warn` record failure. <!-- code: src/run/execute.ts#runJudge src/result.ts#makeResultServer src/result.ts#resultTool src/result.ts#getRecordedResult -->
+Judges submit validated `result` calls, or write `/output/result.json`, which wins over the call (not on the `box` runner). The engine requests missing results again and retries crashes once. Without a result, `block` and `stop` park the run; `info` and `warn` record failure. <!-- code: src/run/execute.ts#runJudge src/result.ts#makeResultServer src/result.ts#resultTool src/result.ts#getRecordedResult -->
 
-`each` judges items separately. Failed items, excess items above `max` or slicer errors fail the check. See [sessions](reference.md#sessions). Passed items may be reused while diffs and prompts match. Changed checks, answers and restarts invalidate reuse. Trace readers and custom schemas prevent reuse. <!-- code: src/run/check.ts#passes src/graph.ts#makeWorkflowGraph -->
+`each` judges items separately. Failed items, excess items above `max` or slicer errors fail the check. See [sessions](reference.md#sessions). Passed items may be reused while diffs and prompts match. Changed checks, answers and restarts invalidate reuse. Trace readers and custom schemas prevent reuse. <!-- code: src/run/check.ts#passes studio/src/graph/graph.ts#makeWorkflowGraph -->
 
 ## Script variables
 
@@ -49,11 +49,11 @@ Scripts use the checkout; see [network](sandbox.md#the-network). <!-- code: src/
 
 ## End checks
 
-Workflow `checks` inspect kept changes in throwaway checkouts without tracker access. Only `info` and `warn` are allowed; neither changes run status. Inapplicable checks record n/a; checks that cannot run record `empty`. See [records](runs.md#the-check-record). <!-- code: src/workflow.ts#transition src/run/evaluate.ts#runEndedChecks -->
+Workflow `checks` inspect kept changes in throwaway checkouts without tracker access. Only `info` and `warn` are allowed; neither changes run status. Inapplicable checks record n/a; checks that cannot run record `empty`. See [records](runs.md#the-check-record). <!-- code: src/workflow.ts#transition src/run/check.ts#runChecksOnEndedRun -->
 
 See [run limits](workflows.md#limits-on-an-issue).
 
-`agi check <name>... --runs` checks ended runs, keeping `info` mode and using `warn` otherwise. `--workflow` and `--issue` filter runs. Checks already evaluated later under their current version are skipped. The studio marks later results “checked later”. <!-- code: src/run/evaluate.ts#runLaterChecks --> `reads: traces` uses an empty folder beside traces, even without kept files.
+`agi check <name>... --runs` checks ended runs, keeping `info` mode and using `warn` otherwise. `--workflow` and `--issue` filter runs. Checks already evaluated later under their current version are skipped. The studio marks later results “checked later”. <!-- code: src/run/check.ts#runLaterChecks --> `reads: traces` uses an empty folder beside traces, even without kept files.
 
 ## The Results tab
 

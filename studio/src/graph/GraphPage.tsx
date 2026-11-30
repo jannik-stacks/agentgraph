@@ -5,7 +5,8 @@ import { atomWithStorage } from 'jotai/utils';
 import { useMemo } from 'react';
 import { fixtures } from 'virtual:fixtures';
 import { served } from 'virtual:served';
-import { isOnIssue, makeWorkflowGraph } from '../../../src/graph.ts';
+import { isOnIssue } from '../../../src/types.ts';
+import { makeWorkflowGraph } from './graph.ts';
 import { queryParam, getRunsAtom, selectedStepAtom, shown } from '../state.ts';
 import { Problems } from '../Problems.tsx';
 import { accent, AutoHeight, Combobox, Muted, Select } from '../ui.tsx';
@@ -151,7 +152,7 @@ const Canvas = ({
           fixture: f.id,
           workflow: f.workflow.name,
           dispatched: f.workflow.on.dispatch !== undefined,
-          heard: f.workflow.on.feedback !== undefined,
+          listens: f.workflow.on.feedback !== undefined,
           graph,
           run,
           visits: run && makeWorkflowRunVisits(graph, run.trail, run.run).visits,
@@ -162,11 +163,13 @@ const Canvas = ({
   const laid = useMemo(() => {
     const dispatched = graphs.filter(g => g.dispatched);
     const starts: Start[] = graphs.flatMap(({ workflow, graph }) => {
-      const heard = graphs.filter(g => g.heard && g.workflow !== workflow);
-      const asked = graph.nodes.filter(n => n.doer === 'human');
+      const listens = graphs.filter(g => g.listens && g.workflow !== workflow);
+      const people = graph.nodes.filter(n => n.doer === 'human');
       return [
         ...graph.nodes.filter(n => n.dispatches).flatMap(n => dispatched.map(t => ({ node: n, target: t }))),
-        ...(asked.length > 0 ? asked : graph.nodes.slice(-1)).flatMap(n => heard.map(t => ({ node: n, target: t }))),
+        ...(people.length > 0 ? people : graph.nodes.slice(-1)).flatMap(n =>
+          listens.map(t => ({ node: n, target: t }))
+        ),
       ].map(({ node, target }) => ({ workflow, step: node.step, target: target.workflow }));
     });
     return layout(graphs, starts, hidden);

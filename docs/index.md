@@ -32,7 +32,8 @@ Contributors: [Engine and code](patterns.md). Workflow comparisons: [Bench](benc
 | **try** | One step attempt |
 | **proposal** | Write or action requested from the engine |
 | **run** | One workflow execution |
+| **sync** | One read of the tracker up to now: start, wake and drive runs, write status back |
 | **retro** | Workflow started by `feedback` |
 | **trace** | Run event log |
 
-<!-- code: src/types.ts#Agent src/folder.ts#SkillFile src/types.ts#Check src/types.ts#Run src/proposal.ts#Said src/run/hear.ts#isRetro src/types.ts#Trace -->
+<!-- code: src/types.ts#Agent src/folder.ts#SkillFile src/types.ts#Check src/types.ts#Run src/proposal.ts#AgentProposal src/run/events.ts#isRetro src/types.ts#Trace -->

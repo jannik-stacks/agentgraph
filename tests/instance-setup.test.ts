@@ -15,20 +15,21 @@ import { ConfigProvider, Effect, Layer } from 'effect';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { stringify } from 'yaml';
 import type { InstanceFile } from '../src/settings.ts';
-import { ensureInstance, formatGraphName, readInstance } from '../src/instance.ts';
-import { getCachePath } from '../src/env.ts';
+import { ensureInstance, readInstance } from '../src/instance.ts';
+import { formatGraphName } from '../bin/instance.ts';
+import { getCachePath } from '../src/mirror.ts';
 import { readInstanceEnv, start } from '../src/main.ts';
 import { createLoopLock, findLoopLock } from '../src/owner.ts';
 import { settings, makeTrackerSetup } from '../src/services.ts';
 import { local } from '../src/runners.ts';
 import { makeServedGraphs } from '../studio/served.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { folderTracker, writeIssueFile } from '../src/tracker.ts';
-import { makeTestGraph, seeded } from './fixtures.ts';
+import { folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
+import { makeTestGraph, seeded, readTestSetup } from './fixtures.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { git, tmp } from './kit.ts';
+import { git, makeTestContext, tmp } from './kit.ts';
 import { makeStudioPagesPlugin } from '../studio/plugins.ts';
 import { studioDir } from './studio.ts';
 import { pathToFileURL } from 'node:url';
@@ -89,7 +90,7 @@ it('keeps named instance data and trust under tracker and App overrides', async 
   writeFileSync(
     join(plugin, 'selected.ts'),
     `import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'selected', tracker: host => {
   const setup = folder.tracker(host);
   return { ...setup, layer: (trust, as) => { writeFileSync(${JSON.stringify(trust)}, JSON.stringify(trust)); return setup.layer(trust, as); } };
@@ -241,7 +242,8 @@ export default { harnesses: [{ ...opencode(), name: 'scoped' }, { ...opencode(),
     expect((await reader.read())[0]?.graph?.agents.a?.harness).toBe('other');
     expect(w.run('check').status).toBe(0);
     const instance = readInstance(w.root, 'config')!;
-    const result = await start({ graph: w.graph, issue: 'all', data: instance.data, instance }, s =>
+    const setup = await readTestSetup({}, instance);
+    const result = await start({ graph: w.graph, issue: 'all', data: instance.data, instance, setup }, s =>
       Layer.mergeAll(
         folderTracker(instance.tracker, undefined, s.trust),
         fileStore(s.data),
@@ -296,7 +298,7 @@ it('checks model readiness of the local model hosts', async () => {
   process.env.PATH = `${bin}:${path ?? ''}`;
   try {
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(Layer.build(local.runner!({ data: w.root, direct: ['missing-model'] }, undefined)))
+      Effect.scoped(Layer.build(local.runner!({ ...makeTestContext(), data: w.root, direct: ['missing-model'] })))
     );
     expect(JSON.stringify(exit)).toContain('Nothing answers to missing-model');
   } finally {
@@ -316,7 +318,7 @@ it('selects the committed graph before discovering tracker and execution plugins
     join(graph, 'plugins/selected.ts'),
     `
 import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'selected', tracker: host => {
   writeFileSync(${JSON.stringify(selected)}, import.meta.dirname);
   return folder.tracker(host);
@@ -412,7 +414,7 @@ it.each(LOG_OVERRIDES)('--logs %s overrides environment value %s through executi
 import { writeFileSync } from 'node:fs';
 import { Effect, Layer } from ${JSON.stringify(import.meta.resolve('effect'))};
 import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'logs', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => Layer.unwrap(Effect.map(settings, s => {
   writeFileSync(${JSON.stringify(saved)}, s.checkLogs); return setup.layer(trust, as);
@@ -644,7 +646,7 @@ import { writeFileSync } from 'node:fs';
 import { Effect, Layer, Redacted } from ${JSON.stringify(import.meta.resolve('effect'))};
 import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
 import { readHarnessSettings } from ${JSON.stringify(new URL('../src/harnesses.ts', import.meta.url).href)};
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'selected', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
   writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ proxy: s.proxy.url, key: s.passed.ANTHROPIC_API_KEY ? Redacted.value(s.passed.ANTHROPIC_API_KEY) : undefined, provider: harness.provider }));
@@ -652,7 +654,7 @@ layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: re
 })) }; } };`
   );
   await writeIssueFile(w.instance.tracker, { title: 'Repair', author: 'owner', labels: [] }, '');
-  const result = w.run('dispatch', '1', '--workflow', 'repair', '--tracker', 'selected');
+  const result = w.run('start', '--issue', '1', '--workflow', 'repair', '--tracker', 'selected');
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
   expect(JSON.parse(readFileSync(captured, 'utf8'))).toEqual({
     proxy: 'claude=',
@@ -672,7 +674,7 @@ it('releases the loop lock on SIGTERM before a replacement starts', async () => 
     join(w.graph, 'plugins/ready.ts'),
     `
 import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
 }; } };`
@@ -708,7 +710,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
   }
 });
 
-it('keeps the last settings when the instance env vanishes between passes, then still releases its lock', async () => {
+it('keeps the last settings when the instance env vanishes between syncs, then still releases its lock', async () => {
   const w = await makeInstance('rotate');
   const env = join(w.root, 'model.env');
   writeFileSync(env, 'ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_EVERY=0.002\n');
@@ -719,7 +721,7 @@ it('keeps the last settings when the instance env vanishes between passes, then 
     join(w.graph, 'plugins/ready.ts'),
     `
 import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
 }; } };`
@@ -744,7 +746,7 @@ layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return
   try {
     await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 20_000 });
     rmSync(env);
-    await vi.waitFor(() => expect(output).toContain('the settings did not refresh, the next pass keeps the last'), {
+    await vi.waitFor(() => expect(output).toContain('the settings did not refresh, the next sync keeps the last'), {
       timeout: 20_000,
     });
     expect(exited).toBeUndefined();
@@ -770,7 +772,7 @@ const makeInstances = async (names: string[]) => {
         join(graph, 'plugins/ready.ts'),
         `
 import { writeFileSync } from 'node:fs';
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => { writeFileSync(${JSON.stringify(ready)}, 'ready'); return setup.layer(trust, as); }
 }; } };`
@@ -884,10 +886,10 @@ import { writeFileSync } from 'node:fs';
 import { Effect, Layer, Option } from ${JSON.stringify(import.meta.resolve('effect'))};
 import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
 import { readHarnessSettings } from ${JSON.stringify(new URL('../src/harnesses.ts', import.meta.url).href)};
-import { folder } from ${JSON.stringify(new URL('../src/tracker.ts', import.meta.url).href)};
+import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
 export default { name: 'ready', tracker: host => { const setup = folder.tracker(host); return { ...setup,
 layer: (trust, as) => Layer.unwrap(Effect.map(Effect.all({ settings, harness: readHarnessSettings }), ({ settings: s, harness }) => {
-  writeFileSync(${JSON.stringify(join(w.root, `captured-${name}`))}, JSON.stringify({ studio: s.studio, app: Option.getOrUndefined(s.app)?.id, provider: harness.provider }));
+  writeFileSync(${JSON.stringify(join(w.root, `captured-${name}`))}, JSON.stringify({ studio: s.studio, app: s.pluginEnv.AGENTGRAPH_APP_ID, provider: harness.provider }));
   return setup.layer(trust, as);
 })) }; } };`
     );

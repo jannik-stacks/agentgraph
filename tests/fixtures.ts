@@ -1,14 +1,28 @@
+import type { VerbCall } from '../src/event.ts';
+import { comments } from '../src/plugins/comments.ts';
+import { eyes } from '../src/plugins/eyes.ts';
+import { limits } from '../src/plugins/limits.ts';
+import { makePluginFiles } from '../src/plugin.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
 import settings from '../agentgraph.config.ts';
-import type { Graph } from '../src/folder.ts';
+import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src/folder.ts';
+import { plugins } from '../src/plugins/index.ts';
+import { readInstanceEnv } from '../src/main.ts';
+import type { TrackerSetup } from '../src/tracker.ts';
 import type { Result } from '../src/result.ts';
-import { compileWorkflow, type Problem, type Workflow } from '../src/workflow.ts';
+import type { Problem } from '../src/workflow.ts';
 import { commit, git, tmp } from './kit.ts';
 import { type Check, type SessionEvent } from '../src/types.ts';
 
 export const { harnesses } = settings;
+
+export const readTestSetup = async (
+  defaults: Record<string, string> = {},
+  instance?: Parameters<typeof readInstanceEnv>[0],
+  tracker: Partial<TrackerSetup> = {}
+) => ({ ...(await readInstanceEnv(instance, {}, defaults)), tracker: tracker as TrackerSetup });
 
 export const plant = (dir: string, admin?: string) => {
   const evil = tmp('evil');
@@ -40,7 +54,22 @@ export const plant = (dir: string, admin?: string) => {
 
 const root = join(import.meta.dirname, 'fixtures');
 
+export const loadShippedGraph = (dir: string, checks: Parameters<typeof loadGraph>[1], harness?: string) =>
+  loadGraph(dir, checks, harness, plugins);
+
 export const graphs = ['agentgraph', 'clarinet', 'kit', 'graph', 'loop'];
+
+export const builtinTriggers: Graph['registry']['triggers'] = Object.fromEntries(
+  plugins.flatMap(p =>
+    Object.entries(('triggers' in p && p.triggers) || {}).map(([key, trigger]) => [key, { ...trigger, plugin: p.name }])
+  )
+);
+
+const compileWithTriggers = (...args: Parameters<typeof compileWorkflows>) => {
+  const workflows = compileWorkflows(...args);
+  compileTriggers(workflows, builtinTriggers, args[1]);
+  return workflows;
+};
 
 export const fixture = (graph: string) => {
   const dir = join(root, graph);
@@ -58,19 +87,42 @@ export const fixture = (graph: string) => {
   const checks = Object.fromEntries(
     Object.entries(file.checks).map(([name, check]) => [name, typeof check === 'string' ? { mode: check } : check])
   );
-  const workflows: Record<string, Workflow> = {};
   const problems: Problem[] = [];
-  for (const name of readdirSync(join(dir, 'workflows'))) {
-    const path = join(dir, 'workflows', name);
-    const loaded = compileWorkflow(path, readFileSync(path, 'utf8'), names);
-    problems.push(...loaded.problems);
-    if (loaded.workflow) workflows[loaded.workflow.name] = loaded.workflow;
-  }
+  const files = readdirSync(join(dir, 'workflows')).map(name => join(dir, 'workflows', name));
+  const workflows = compileWithTriggers(
+    files.map(path => ({ path, text: readFileSync(path, 'utf8') })),
+    problems,
+    names
+  );
   return { names, checks, workflows, problems };
+};
+
+export const compileWorkflowText = (path: string, text: string, names: Parameters<typeof compileWorkflows>[2]) => {
+  const problems: Problem[] = [];
+  return { workflow: Object.values(compileWithTriggers([{ path, text }], problems, names))[0], problems };
 };
 
 const kinds = ['comment', 'label', 'push', 'pull_request', 'merge', 'issue', 'ask', 'back'] as const;
 const doc = <T>(name: string, fields: T) => ({ ...fields, name, path: `${name}.md`, body: `You are ${name}.` });
+
+export const makeTestHook = (
+  plugin: { name: string; on?: object },
+  settings?: unknown,
+  from: 'shipped' | 'host' | 'repo' = 'shipped'
+): Graph['registry']['hooks'][number] => ({
+  plugin: plugin.name,
+  from,
+  context: h => ({ settings, env: {}, files: makePluginFiles(h.data, plugin.name), log: () => {} }),
+  ...plugin.on,
+});
+
+export const withPluginSettings = (graph: Graph, plugin: { name: string; on?: object }, settings: unknown): Graph => ({
+  ...graph,
+  registry: {
+    ...graph.registry,
+    hooks: graph.registry.hooks.map(h => (h.plugin === plugin.name ? makeTestHook(plugin, settings, h.from) : h)),
+  },
+});
 
 export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 'mode'>> = {}): Graph => {
   const f = fixture(graph);
@@ -93,7 +145,20 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       Object.entries(f.checks).map(([n, { mode }]) => [n, doc(n, { mode, ...checks[n], version: 'fixture' })])
     ),
     workflows: f.workflows,
-    limits: { minutes: 1, usdPerRun: 10, parallel: 2, sessions: 4 },
+    limits: { minutes: 1, parallel: 2, sessions: 2 },
+    registry: {
+      tools: {},
+      pages: [],
+      hooks: [makeTestHook(eyes), makeTestHook(limits, { usdPerRun: 10 })],
+      trackers: {},
+      syntaxes: [comments.syntax!],
+      triggers: builtinTriggers,
+      watches: {},
+      runners: {},
+      auths: {},
+      origins: {},
+      env: [],
+    },
   };
 };
 
@@ -188,4 +253,31 @@ export const reply = (...proposals: unknown[]): SessionEvent => ({
   final: `Done.\n\n\`\`\`agentgraph\n${proposals.map(p => JSON.stringify(p)).join('\n')}\n\`\`\``,
   ended: 'stop',
   exit: 0,
+});
+
+export const makeCliCall = (verb: string, fields: Partial<VerbCall> = {}): VerbCall => ({
+  id: `cli-${verb}-${fields.issue ?? fields.run ?? 'all'}-${Math.random().toString(36).slice(2)}`,
+  at: new Date().toISOString(),
+  source: { origin: 'cli', actor: 'cli', trusted: true },
+  verb,
+  input: {},
+  ...fields,
+});
+
+export const makeTell = (issue: number, text: string, workflows = ['plan']) => ({
+  kind: 'tell' as const,
+  issue,
+  ...comments.syntax!.match(
+    {
+      id: 'tell',
+      issue,
+      kind: 'comment',
+      actor: 'run',
+      bot: false,
+      trusted: true,
+      at: '',
+      comment: { id: '', author: 'run', at: '', body: `/agent${text.startsWith(':') ? '' : ' '}${text}` },
+    },
+    { workflows }
+  )!,
 });

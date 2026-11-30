@@ -17,14 +17,7 @@ export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'st
 
     if (!graph.setup || work.ready) return;
     const started = Date.now();
-    const out = yield* runShell(
-      graph.setup,
-      graph,
-      work.dir,
-      { AGENTGRAPH_BASE: work.base },
-      graph.limits.minutes,
-      'proxy'
-    );
+    const out = yield* runShell(graph.setup, graph, work.dir, { AGENTGRAPH_BASE: work.base }, 'proxy');
     const setup = { ms: Date.now() - started, exit: out.code, ...pickUsed(out) };
     yield* Effect.flatMap(Store, s => s.trace(run.id, { at: new Date().toISOString(), step: run.step, setup }));
     if (out.code !== 0)
@@ -34,12 +27,13 @@ export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'st
       });
   });
 
-export const readCheckoutDiff = (work: Checkout, ...args: string[]) =>
-  Effect.flatMap(writeCheckoutTree(work), to =>
-    readGit(work.git, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--text', ...args, work.base, to])
-  );
+const readDiff = (work: Checkout, ...args: string[]) =>
+  readGit(work.git, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--text', ...args]);
 
-export const most = 20;
+export const readCheckoutDiff = (work: Checkout, ...args: string[]) =>
+  Effect.flatMap(writeCheckoutTree(work), to => readDiff(work, ...args, work.base, to));
+
+export const defaultEachMax = 20;
 
 export class EachFailed extends Data.TaggedError('EachFailed')<{ detail: string }> {}
 
@@ -58,19 +52,15 @@ export const findFanOutItems = (
   each: string,
   graph: Graph,
   work: Checkout,
-  minutes: number,
   env: Record<string, string> = { AGENTGRAPH_BASE: work.base }
 ) => {
   if (each === 'hunks') return Effect.map(readCheckoutDiff(work), splitHunks);
   if (each === 'merged')
     return env.AGENTGRAPH_FROM
-      ? Effect.map(
-          readGit(work.git, ['diff', '--no-color', '--no-ext-diff', '--text', env.AGENTGRAPH_FROM, work.base]),
-          splitHunks
-        )
+      ? Effect.map(readDiff(work, env.AGENTGRAPH_FROM, work.base), splitHunks)
       : Effect.succeed([]);
   if (each === 'files') return Effect.map(readCheckoutDiff(work, '--name-only'), lines);
-  return Effect.flatMap(runShell(each, graph, work.dir, env, minutes), out =>
+  return Effect.flatMap(runShell(each, graph, work.dir, env), out =>
     out.code === 0 ? Effect.succeed(lines(out.output)) : Effect.fail(new EachFailed({ detail: out.output.trim() }))
   );
 };

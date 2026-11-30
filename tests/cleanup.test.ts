@@ -3,14 +3,13 @@ import { join } from 'node:path';
 import { Effect, Logger, Semaphore } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { removeBranch } from '../src/disk.ts';
-import { getCheckoutPaths } from '../src/env.ts';
+import { getCheckoutPaths, removeBranch } from '../src/mirror.ts';
 import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
 import { Tracker } from '../src/tracker.ts';
-import { runWorkflow } from '../src/run/drive.ts';
-import { scanIssuesAndRunningRuns } from '../src/run/trigger.ts';
+import { runSteps } from '../src/run/steps.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { commit, git, issuePath, write, writeIssueAt } from './kit.ts';
 import { fresh, graph, say, services, world } from './world.ts';
 
@@ -408,7 +407,7 @@ describe('landed checkout cleanup', () => {
     const engine = services(run, []);
     const begun = { ...fresh(), step: 'work' };
     await engine.run(Effect.flatMap(Store, s => s.put(begun)));
-    const ended = await engine.run(runWorkflow(flow, begun, selected));
+    const ended = await engine.run(runSteps(flow, begun, selected));
     expect(ended.status).toBe('done');
     expect(ended.checkout).toEqual({ branch: resolvedBranch, base: resolvedBase });
     const path = getCheckoutPaths(run.data, 'checkout').dir;

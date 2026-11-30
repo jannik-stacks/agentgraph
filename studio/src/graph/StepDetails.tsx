@@ -1,7 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useState } from 'react';
-import { makeWorkflowGraph } from '../../../src/graph.ts';
-import type { Line } from '../runs/trace.ts';
+import { makeWorkflowGraph } from './graph.ts';
 import type { Step, Workflow } from '../../../src/workflow.ts';
 import { Code, Markdown } from '../Markdown.tsx';
 import { RunLine } from '../runs/rows.tsx';
@@ -10,7 +9,7 @@ import { atLink } from '../runs/trace.ts';
 import { accent, cx, Field, Fields, Link, Live, Tooltip } from '../ui.tsx';
 import { checkModeTips, Section, Term, To } from './panel.tsx';
 import type { Fixture, RunDrawnOnWorkflow } from './scenarios.ts';
-import { type CheckResult, type Trace } from '../../../src/types.ts';
+import { type CheckResult, type TimelineLine, type Trace } from '../../../src/types.ts';
 
 const Prompt = ({ title, text }: { title: string; text: string }) => (
   <Section title={title}>
@@ -18,7 +17,7 @@ const Prompt = ({ title, text }: { title: string; text: string }) => (
   </Section>
 );
 
-const latest = (name: string, lines: Line[]): CheckResult | undefined => {
+const latest = (name: string, lines: TimelineLine[]): CheckResult | undefined => {
   for (const line of lines.toReversed()) {
     if ('check' in line && line.check.check === name) return line.check;
     if ('outcome' in line && line.outcome.kind === 'failed') {
@@ -31,10 +30,13 @@ const latest = (name: string, lines: Line[]): CheckResult | undefined => {
 
 type PromptLine = Extract<Trace, { prompt: unknown }>;
 
-const findCheckSource = (name: string, lines: Line[]) => {
+const findCheckSource = (name: string, lines: TimelineLine[]) => {
   const prompt = lines.findLast((l): l is PromptLine => 'prompt' in l && l.prompt.check === name);
   if (!prompt) return lines.findLast(l => 'check' in l && l.check.check === name);
-  return lines.findLast(l => 'event' in l && l.event.type === 'end' && 'key' in l && l.key === prompt.key) ?? prompt;
+  return (
+    lines.findLast(l => 'sessionEvent' in l && l.sessionEvent.type === 'end' && 'key' in l && l.key === prompt.key) ??
+    prompt
+  );
 };
 
 const formatCheckTime = (ms: number) =>
@@ -54,7 +56,7 @@ const CheckItem = ({
   name: string;
   check: Fixture['checks'][string] | undefined;
   path: string;
-  lines: Line[] | undefined;
+  lines: TimelineLine[] | undefined;
   run: string | undefined;
 }) => {
   const [shown, setShown] = useState<'script' | 'judge' | 'findings'>();
@@ -168,16 +170,20 @@ const concurrency = {
   cancel: 'A trusted comment stops the session, and the step starts again at once with it as feedback.',
 };
 
-const startsOn = (event: string, t: NonNullable<Workflow['on'][keyof Workflow['on']]>) =>
-  t.label
-    ? `Adding the ${t.label} label to an issue starts a run.`
-    : event === 'dispatch'
-      ? 'A run proposal from another workflow starts a run.'
-      : event === 'feedback'
-        ? 'What a trusted person says or pushes where another run worked starts a retro.'
-        : t.branches
-          ? `${event.replace('_', ' ')} on ${t.branches.join(', ')}: accepted, starts nothing yet.`
-          : `Each ${event.replace('_', ' ')} event starts a run.`;
+const startsOn = (event: string, t: unknown) => {
+  const { label, branches }: { label?: string; branches?: string[] } = typeof t === 'object' && t !== null ? t : {};
+  return typeof t === 'string'
+    ? `A trusted ${event.replace('_', ' ')} event reaches a live run as ${t}.`
+    : label
+      ? `Adding the ${label} label to an issue starts a run.`
+      : event === 'dispatch'
+        ? 'A run proposal from another workflow starts a run.'
+        : event === 'feedback'
+          ? 'What a trusted person says or pushes where another run worked starts a retro.'
+          : branches
+            ? `${event.replace('_', ' ')} on ${branches.join(', ')}: accepted, starts nothing yet.`
+            : `Each ${event.replace('_', ' ')} event starts a run.`;
+};
 
 export const WorkflowDetails = ({ workflow }: { workflow: Workflow }) => (
   <div className="space-y-5 p-4 text-xs">
@@ -187,7 +193,7 @@ export const WorkflowDetails = ({ workflow }: { workflow: Workflow }) => (
         {Object.entries(workflow.on).map(([event, t], i) => (
           <span key={event}>
             {i > 0 && ', '}
-            <Term tip={startsOn(event, t ?? {})}>{event.replace('_', ' ')}</Term>
+            <Term tip={startsOn(event, t)}>{event.replace('_', ' ')}</Term>
           </span>
         ))}
       </Field>
@@ -219,7 +225,7 @@ export const WorkflowDetails = ({ workflow }: { workflow: Workflow }) => (
   </div>
 );
 
-const LiveCheckList = ({ id, list }: { id: string; list: (lines: Line[] | undefined) => ReactNode }) => {
+const LiveCheckList = ({ id, list }: { id: string; list: (lines: TimelineLine[] | undefined) => ReactNode }) => {
   const opened = useAtomValue(runAtom(id));
   return (
     <>
@@ -258,7 +264,7 @@ export const StepDetails = ({
 }) => {
   const { workflow, checks } = fixture;
   const { does } = step;
-  const checkList = (lines: Line[] | undefined) => (
+  const checkList = (lines: TimelineLine[] | undefined) => (
     <ul className="space-y-1.5">
       {step.checks.map(name => (
         <CheckItem

@@ -1,16 +1,20 @@
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Context, Effect, Exit, Fiber, Layer, Redacted, type Scope, Stream } from 'effect';
+import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { makeSandbox } from '../src/mirror.ts';
-import { boxRunner } from '../src/remote.ts';
+import { boxRunner } from '../src/plugins/runners/remote.ts';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';
 import { startBoxServer } from './doubles/box.ts';
 import { git, tmp } from './kit.ts';
-import { type Command } from '../src/types.ts';
+import { type SandboxCommand } from '../src/types.ts';
 
 const origin = () => {
   const dir = tmp('origin');
@@ -34,7 +38,7 @@ const remote = (url: string) => {
 const use = <A, E>(layer: Layer.Layer<Sandbox>, f: (s: Sandbox['Service']) => Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromiseExit(Sandbox.pipe(Effect.flatMap(f), Effect.scoped, Effect.provide(layer)));
 
-const sh = (dir: string, script: string, more: Partial<Command> = {}): Command => ({
+const sh = (dir: string, script: string, more: Partial<SandboxCommand> = {}): SandboxCommand => ({
   cmd: 'sh',
   args: ['-c', script],
   dir,
@@ -102,7 +106,10 @@ describe('remote sandbox', () => {
     [{ limits: { ...graph.limits, memory: '8g' } }, 'a box cannot enforce memory or cpus limits'],
     [{ limits: { ...graph.limits, cpus: 4 } }, 'a box cannot enforce memory or cpus limits'],
     [
-      { tools: ['search'], agents: { [agent.name]: { ...agent, tools: ['search'] } } },
+      {
+        registry: { ...graph.registry, tools: { search: {} as Graph['registry']['tools'][string] } },
+        agents: { [agent.name]: { ...agent, tools: ['search'] } },
+      },
       `${agent.path}: a box cannot serve host tools`,
     ],
   ] satisfies [Partial<Graph>, string | undefined][])(
@@ -136,7 +143,7 @@ describe('remote sandbox', () => {
     expect(exit).toEqual(Exit.succeed(['one', 'two', 'three', { code: 3 }]));
   });
 
-  it('brings the session home, the graph and the news to the box, on the network of its graph', async () => {
+  it('brings the session home, the graph and the input to the box, on the network of its graph', async () => {
     const graph = tmp('graph');
     writeFileSync(join(graph, 'rules.md'), 'rules\n');
     writeFileSync(join(graph, '..odd'), 'odd\n');
@@ -147,7 +154,7 @@ describe('remote sandbox', () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
         const work = yield* s.checkout('main', undefined, undefined, { network: 'models' });
-        writeFileSync(work.news, 'news\n');
+        writeFileSync(join(work.input, 'news.md'), 'news\n');
         return yield* s.exec(
           sh(
             work.dir,
@@ -155,7 +162,7 @@ describe('remote sandbox', () => {
             {
               home,
               graph,
-              env: { NEWS: work.news },
+              env: { NEWS: '/input/news.md' },
               network: 'proxy',
             }
           )
@@ -367,5 +374,32 @@ describe('remote sandbox', () => {
     );
     await mute.close();
     expect(JSON.stringify(exit)).toContain('without an exit code');
+  });
+
+  it('gives up on a box that never answers, also when it closes', async () => {
+    const dead = createServer(() => undefined).listen(0);
+    await once(dead, 'listening');
+    const url = `http://127.0.0.1:${(dead.address() as AddressInfo).port}`;
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          Effect.exit(
+            Effect.scoped(
+              Effect.flatMap(Sandbox, s =>
+                Effect.flatMap(s.checkout('main'), work => s.exec(sh(work.dir, 'true', { minutes: 30 })))
+              )
+            )
+          ).pipe(Effect.provide(remote(url)))
+        );
+        while (!fiber.pollUnsafe()) {
+          yield* Effect.promise(() => new Promise(resolve => setTimeout(resolve, 20)));
+          yield* TestClock.adjust('1 minute');
+        }
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+    dead.closeAllConnections();
+    dead.close();
+    expect(JSON.stringify(exit)).toContain('timed out');
   });
 });

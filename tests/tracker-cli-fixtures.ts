@@ -2,21 +2,59 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach } from 'vitest';
-import { folderTracker, Tracker, writeIssueFile } from '../src/tracker.ts';
-import { mergePull, writeClosed, writeComment, writeLineComment, writeReview } from '../src/instance.ts';
-import { formatIssueList, formatIssueTimeline } from '../src/status.ts';
-import { type Instruction } from '../src/run/trigger.ts';
+import { Tracker, type TrackerSetup } from '../src/tracker.ts';
+import {
+  folderTracker,
+  makeFolderSetup,
+  mergePull,
+  writeClosed,
+  writeComment,
+  writeIssueFile,
+} from '../src/plugins/folder.ts';
+import type { Instance } from '../src/settings.ts';
+import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
+import { type Instruction } from '../src/run/instruction.ts';
 import { fileStore } from '../src/store.ts';
 import { start as main } from '../src/main.ts';
 import { Sandbox, SandboxError } from '../src/sandbox.ts';
 import type { Settings } from '../src/services.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { seeded } from './fixtures.ts';
+import { seeded, readTestSetup } from './fixtures.ts';
 import { git, issuePath } from './kit.ts';
 import { type SessionEvent } from '../src/types.ts';
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
+
+const writePullEvent = (
+  i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
+  n: number,
+  event: Parameters<NonNullable<TrackerSetup['writePullEvent']>>[2]
+) => makeFolderSetup(i.tracker).writePullEvent!(i as Instance, n, event);
+
+export const writeLineComment = (
+  i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
+  n: number,
+  body: string,
+  line: string
+) => {
+  const [, path = '', at] = /^(.+):(\d+)$/.exec(line) ?? [];
+  return writePullEvent(i, n, { kind: 'comment', comment: { body, path, line: Number(at) } });
+};
+
+export const writeReview = (
+  i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
+  n: number,
+  verdict: 'approved' | 'changes_requested',
+  text: string
+) => writePullEvent(i, n, { kind: verdict, comment: { body: text } });
+
+export const writeLabels = (dir: string, as: string, n: number, add: string[]) =>
+  Effect.runPromise(
+    Effect.flatMap(Tracker, f => f.apply(n, { kind: 'label', add, remove: [] })).pipe(
+      Effect.provide(folderTracker(dir, as))
+    )
+  );
 
 export const dirs: string[] = [];
 afterEach(() => {
@@ -97,7 +135,7 @@ export const makeTrackerWorld = () => {
   };
   Object.assign(process.env, { AGENTGRAPH_TRACKER: dir, AGENTGRAPH_PROXY_KEYS: 'implementor=k1,reviewer=k2' });
   const seen: Settings[] = [];
-  const run = (
+  const run = async (
     turns: SessionEvent[][],
     issue: number | 'all' = 'all',
     instruction?: Instruction,
@@ -126,8 +164,9 @@ export const makeTrackerWorld = () => {
         replaySession(turns)
       );
     };
+    const setup = await readTestSetup();
     return main(
-      { graph: sandboxGraph, issue, data, ...(instruction && { instruction }), ...(marked && { marked }) },
+      { graph: sandboxGraph, issue, data, ...(instruction && { instruction }), ...(marked && { marked }), setup },
       services
     );
   };

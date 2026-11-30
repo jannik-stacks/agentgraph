@@ -163,9 +163,14 @@ it('reads a run the server answers 404 and null for as gone, not as a failure', 
   }
 });
 
+const tell = (at: string) => ({
+  at,
+  step: 'implement',
+  event: { id: at, issue: 7, kind: 'comment', actor: 'me', bot: false, trusted: true, at, source: 'run' },
+});
+
 it('fetches a run once across a quick remount, then on its own topic only the lines past those it holds', async () => {
   vi.stubGlobal('location', new URL('http://studio/runs'));
-  const told = (at: string) => ({ at, step: 'implement', told: { text: at, by: 'me' } });
   const check = (at: string) => ({
     at,
     step: 'implement',
@@ -174,8 +179,8 @@ it('fetches a run once across a quick remount, then on its own topic only the li
     usd: 0,
   });
   const tails = [
-    [told('1'), told('3')],
-    [check('2'), told('4')],
+    [tell('1'), tell('3')],
+    [check('2'), tell('4')],
   ];
   const asked: unknown[] = [];
   vi.stubGlobal(

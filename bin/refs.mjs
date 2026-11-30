@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Proposal, Said } from '../src/proposal.ts';
+import { Proposal, AgentProposal } from '../src/proposal.ts';
 import { findCodeBlocks, findHeadings } from './markdown.ts';
 import { readUsage } from './usage.mjs';
 
@@ -162,11 +162,10 @@ const userFacing = () => {
         for (const lit of piece.matchAll(/Schema\.Literals?\(([^)]*)\)/g)) add('value', file, strings(lit[1]));
       }
     }
-    for (const lit of text.matchAll(/EventName = Schema\.Literals?\(([^)]*)\)/g)) add('value', file, strings(lit[1]));
   }
   const literals = ast =>
     ast._tag === 'Literal' ? [ast.literal] : ast._tag === 'Union' ? ast.types.flatMap(literals) : [];
-  for (const { propertySignatures } of Said.ast.types)
+  for (const { propertySignatures } of AgentProposal.ast.types)
     for (const p of propertySignatures) {
       add('field', 'src/proposal.ts', [p.name]);
       add('value', 'src/proposal.ts', literals(p.type));
@@ -183,26 +182,27 @@ const userFacing = () => {
     'src/context.ts',
     strings(balanced(context, context.indexOf('{', context.indexOf('const statuses'))))
   );
-  const cli = readUsage(root, 'src/cli.ts');
+  const cli = readUsage(root, 'bin/cli.ts');
   add(
     'CLI flag',
-    'src/cli.ts',
+    'bin/cli.ts',
     [...cli.flags].map(flag => `--${flag}`)
   );
-  add('CLI command', 'src/cli.ts', [...cli.words]);
+  add('CLI command', 'bin/cli.ts', [...cli.words]);
   for (const file of [
     ...readdirSync(join(root, 'src'), { recursive: true })
       .filter(f => f.endsWith('.ts'))
       .map(f => `src/${f}`),
     'bin/run.ts',
+    'bin/cli.ts',
   ])
     add(
       'env var',
       file,
       [...read(file).matchAll(/\bAGENTGRAPH_[A-Z0-9_]+\b/g)].map(m => m[0])
     );
-  const seen = new Set();
-  return items.filter(i => !seen.has(`${i.what} ${i.name}`) && seen.add(`${i.what} ${i.name}`));
+  const visited = new Set();
+  return items.filter(i => !visited.has(`${i.what} ${i.name}`) && visited.add(`${i.what} ${i.name}`));
 };
 
 const findCodeLines = page => {

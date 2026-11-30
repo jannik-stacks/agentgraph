@@ -4,10 +4,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { readLocalHttp } from './doubles/http.ts';
 import { afterEach, expect, it, vi } from 'vitest';
+import { loadShippedGraph } from './fixtures.ts';
 import { rmSync } from 'node:fs';
 import { Effect } from 'effect';
-import { loadGraph } from '../src/folder.ts';
-import { tmp, write } from './kit.ts';
+
+import { makeTestContext, tmp, write } from './kit.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { startTools } from '../src/tools.ts';
 
@@ -39,10 +40,14 @@ const startRegistered = async (
     'plugins/tools.ts': `import { makePlugin, tool } from '${new URL('../src/plugin.ts', import.meta.url).href}'; import { Schema } from '${import.meta.resolve('effect')}'; export default makePlugin({ name: 'fixture', tools: { ${records} } });`,
   });
   const graph = await Effect.runPromise(
-    loadGraph(dir, [{ name: 'fixture', package: 'fixture', classify: name => (name === 'read' ? 'read' : undefined) }])
+    loadShippedGraph(dir, [
+      { name: 'fixture', package: 'fixture', classify: name => (name === 'read' ? 'read' : undefined) },
+    ])
   );
   const selected = Object.fromEntries(
-    graph.tools!.filter(name => graph.agents.reader!.tools.includes(name)).map(name => [name, available[name]!])
+    Object.keys(graph.registry.tools)
+      .filter(name => graph.agents.reader!.tools.includes(name))
+      .map(name => [name, available[name]!])
   );
   return startTools(
     selected,
@@ -76,8 +81,8 @@ const open = async (
 ) => {
   const trace: Parameters<Parameters<typeof startTools>[2]>[0][] = [];
   const endpoint = await startRegistered(
-    { issues: { tool: tool({ inputSchema, execute }), settings: {}, plugin: 'issues' } },
-    { repo: 'owner/repo', tracker: { searchIssues: async () => [] } },
+    { issues: { tool: tool({ inputSchema, execute }), context: () => makeTestContext({}), plugin: 'issues' } },
+    { repo: 'owner/repo', tracker: { searchIssues: async () => [] }, host: { data: '/unused', env: {} } },
     event => {
       trace.push(event);
     },
@@ -215,8 +220,14 @@ it('rejects the wrong session path and peers outside its allowed subnet', async 
   wrong.pathname = '/unknown';
   expect((await readLocalHttp(wrong, { method: 'POST' })).status).toBe(404);
   const blocked = await startRegistered(
-    { issues: { tool: tool({ inputSchema: schema, execute: async () => 'ok' }), settings: {}, plugin: 'issues' } },
-    { repo: 'o/r', tracker: { searchIssues: async () => [] } },
+    {
+      issues: {
+        tool: tool({ inputSchema: schema, execute: async () => 'ok' }),
+        context: () => makeTestContext({}),
+        plugin: 'issues',
+      },
+    },
+    { repo: 'o/r', tracker: { searchIssues: async () => [] }, host: { data: '/unused', env: {} } },
     () => {},
     {
       host: '127.0.0.1',
@@ -240,8 +251,14 @@ it('scrubs a credential from a tool error in the result and the trace', async ()
 
 it('does not expose errors thrown by its trace sink', async () => {
   const endpoint = await startRegistered(
-    { issues: { tool: tool({ inputSchema: schema, execute: async () => 'ok' }), settings: {}, plugin: 'issues' } },
-    { repo: 'o/r', tracker: { searchIssues: async () => [] } },
+    {
+      issues: {
+        tool: tool({ inputSchema: schema, execute: async () => 'ok' }),
+        context: () => makeTestContext({}),
+        plugin: 'issues',
+      },
+    },
+    { repo: 'o/r', tracker: { searchIssues: async () => [] }, host: { data: '/unused', env: {} } },
     () => {
       throw new Error(credential);
     }
@@ -273,9 +290,9 @@ it('bounds and scrubs descriptions, schemas and large trace inputs', async () =>
     inputSchema: jsonSchema({ type: 'object', properties: { query: { type: 'string', default: credential } } }),
     execute: async () => 'ok',
   });
-  const context = { repo: 'o/r', tracker: { searchIssues: async () => [] } };
+  const context = { repo: 'o/r', tracker: { searchIssues: async () => [] }, host: { data: '/unused', env: {} } };
   const endpoint = await startRegistered(
-    { issues: { tool: definition, settings: {}, plugin: 'issues' } },
+    { issues: { tool: definition, context: () => makeTestContext({}), plugin: 'issues' } },
     context,
     () => {},
     undefined,
@@ -300,7 +317,7 @@ it('bounds and scrubs descriptions, schemas and large trace inputs', async () =>
     execute: async () => 'ok',
   });
   await expect(
-    startRegistered({ huge: { tool: huge, settings: {}, plugin: 'huge' } }, context, () => {})
+    startRegistered({ huge: { tool: huge, context: () => makeTestContext({}), plugin: 'huge' } }, context, () => {})
   ).rejects.toThrow('tool schema exceeds 16384 bytes');
   const opened = await open(async ({ query }) => query);
   await opened.call('x'.repeat(4096));
@@ -336,13 +353,22 @@ it.each(['', '0.0.0.0', '::', '::0', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0'])(
   'refuses wildcard listen address %s',
   async host => {
     const definitions = {
-      issues: { tool: tool({ inputSchema: schema, execute: async () => 'ok' }), settings: {}, plugin: 'issues' },
+      issues: {
+        tool: tool({ inputSchema: schema, execute: async () => 'ok' }),
+        context: () => makeTestContext({}),
+        plugin: 'issues',
+      },
     };
     await expect(
-      startRegistered(definitions, { repo: 'o/r', tracker: { searchIssues: async () => [] } }, () => {}, {
-        host,
-        subnet: '127.0.0.0/8',
-      })
+      startRegistered(
+        definitions,
+        { repo: 'o/r', tracker: { searchIssues: async () => [] }, host: { data: '/unused', env: {} } },
+        () => {},
+        {
+          host,
+          subnet: '127.0.0.0/8',
+        }
+      )
     ).rejects.toThrow('tools need a specific IP listen address');
   }
 );
@@ -408,11 +434,11 @@ it('finishes cancellation tracing before closing without waiting for native work
             return new Promise<string>(() => {});
           },
         }),
-        settings: {},
+        context: () => makeTestContext({}),
         plugin: 'issues',
       },
     },
-    { repo: 'o/r', tracker: { searchIssues: async () => [] } },
+    { repo: 'o/r', tracker: { searchIssues: async () => [] }, host: { data: '/unused', env: {} } },
     async () => {
       recorded();
       await gate;
@@ -667,11 +693,11 @@ it('waits for detached file-read traces before closing the session', async () =>
             return 'done';
           },
         }),
-        settings: {},
+        context: () => makeTestContext({}),
         plugin: 'issues',
       },
     },
-    { repo: 'o/r', tracker: { searchIssues: async () => [] } },
+    { repo: 'o/r', tracker: { searchIssues: async () => [] }, host: { data: '/unused', env: {} } },
     async event => {
       if (event.name === 'file_read') {
         recorded();

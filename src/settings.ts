@@ -1,7 +1,6 @@
 import { Effect, Schema } from 'effect';
-import { GraphSettings, type Graph } from './folder.ts';
-import type { Workflow } from './workflow.ts';
-import { Count } from './event.ts';
+import { GraphSettings } from './folder.ts';
+import { PositiveInt } from './event.ts';
 
 export const InstanceFile = Schema.Struct({
   checkout: Schema.String,
@@ -18,18 +17,13 @@ export const InstanceFile = Schema.Struct({
   readonly: Schema.optionalKey(Schema.Boolean),
   exported: Schema.mutableKey(Schema.Record(Schema.String, Schema.String)),
   image: GraphSettings.fields.image,
-  limits: Schema.optionalKey(Schema.Struct({ parallel: Count })),
+  limits: Schema.optionalKey(Schema.Struct({ parallel: PositiveInt })),
+  plugins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 });
 
-export const getSettings = (
-  graph: Pick<Graph, 'image' | 'limits'>,
-  instance: Partial<typeof InstanceFile.Type>,
-  workflow: Pick<Workflow, 'base'> | undefined,
-  flags: Partial<Pick<Graph, 'repo' | 'trust' | 'image'>> & { parallel?: number; base?: string }
-) => ({
-  repo: flags.repo ?? instance.repo ?? '',
-  trust: flags.trust ?? instance.trust ?? (instance.owner === undefined ? undefined : [instance.owner]),
-  image: flags.image ?? instance.image ?? graph.image,
-  parallel: flags.parallel ?? instance.limits?.parallel ?? graph.limits.parallel,
-  base: flags.base ?? workflow?.base ?? instance.base,
-});
+export type Instance = Omit<typeof InstanceFile.Type, 'tracker'> & {
+  dir: string;
+  tracker: string;
+  trackerName?: string;
+  data: string;
+};

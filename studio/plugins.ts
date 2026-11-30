@@ -66,22 +66,25 @@ const readFolderPages = async (dir: string | undefined, instances: InstanceHosts
   const settings = parseGraphSettings(text, message => {
     throw new Error(`${dir}/settings.yaml: ${message}`);
   });
-  const { pages, names } = await readPlugins(dir, settings?.plugins, { instances });
-  const idle = names.filter(name => !pages.some(page => page.name === name));
+  const { pages, origins } = await readPlugins(dir, settings?.plugins);
+  const idle = Object.keys(origins).filter(name => !pages.some(page => page.name === name));
   if (idle.length) throw new Error(`${dir}: ${idle.join(', ')} serve no studio page, the only member read here`);
-  return pages;
+  return bindPages(pages, instances);
 };
+
+const bindPages = (pages: Awaited<ReturnType<typeof PluginModule.readPlugins>>['pages'], hosts: InstanceHosts) =>
+  pages.map(page => ({ ...page, read: () => page.read(hosts), watch: page.watch(hosts) }));
 
 const readStudioPages = async (served: ReturnType<typeof makeServedGraphs>) => {
   const { readPlugins } = await readModule<typeof PluginModule>('src/plugin.ts');
   const all = await served.read();
   const scoped = await Promise.all(
     all.map(async one => {
-      const { pages } = await readPlugins(one.graph?.dir, one.graph?.plugins, {
-        builtins: [await makeResultsPlugin(one)],
-        instances: readHosts([one]),
-      });
-      return pages.map(page => ({ ...page, instance: one.name }));
+      const { pages } = await readPlugins(undefined, {}, { builtins: [await makeResultsPlugin(one)] });
+      return bindPages([...pages, ...(one.graph?.registry.pages ?? [])], readHosts([one])).map(page => ({
+        ...page,
+        instance: one.name,
+      }));
     })
   );
   const studio = await readFolderPages(process.env.AGI_STUDIO_PLUGINS, readHosts(all));

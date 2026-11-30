@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { readInstallationReach } from '../src/github.ts';
+import { randomUUID } from 'node:crypto';
+import type { Instance } from '../src/settings.ts';
+import { readInstallationReach } from '../src/plugins/github.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
@@ -15,57 +17,46 @@ import { hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Config, ConfigProvider, Effect, Fiber, Redacted, Schedule, Schema, Semaphore, Stream } from 'effect';
-import { readArgs } from '../src/cli.ts';
+import { ConfigProvider, Effect, Fiber, Redacted, Schedule, Schema, Stream } from 'effect';
+import { readArgs } from './cli.ts';
 import { makeInstanceHost, readEngineErrors, runLocalActions } from '../src/engine.ts';
-import { startLoopDrives, type Instruction } from '../src/run/trigger.ts';
+import { makeDrivePool } from '../src/run/pool.ts';
+import { type Instruction } from '../src/run/instruction.ts';
+import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
-import { formatAgentComment, Tracker, waitForTrackerEdit } from '../src/tracker.ts';
-import { readConfiguredGraph, readHarnessSettings, splitNames, type Provider } from '../src/harnesses.ts';
+import { Tracker, type TrackerSetup } from '../src/tracker.ts';
+import { readHarnessFile, readConfiguredGraph, splitNames, type Provider } from '../src/harnesses.ts';
 import {
   ensureInstanceGraph,
   ensureInstance,
-  writePullToRepo,
   findInstances,
   readInstance,
   readPickedInstance,
   readRealPath,
-  findPullIssue,
   findRepo,
-  ensureBase,
-  writeLineComment,
-  writeInstanceProvider,
-  formatGraphName,
-  whyGraphUncommitted,
   writeImportedRun,
-  type Instance,
 } from '../src/instance.ts';
+import { findPullIssue, formatGraphName, whyGraphUncommitted, writeInstanceProvider } from './instance.ts';
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
-import { removeShellSettings, readInstanceEnv, start, writeTriggeringIssue } from '../src/main.ts';
+import { removeShellSettings, readInstanceEnv, readTrackerEvents, start, writeTriggeringIssue } from '../src/main.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
+import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
+import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
 import {
-  findLoginProvider,
-  findRunsWaitingOnPeople,
-  formatInstanceFlags,
-  formatIssueList,
-  formatIssueTimeline,
-  formatNextSteps,
-  formatShellWord,
-} from '../src/status.ts';
-import { isOnIssue } from '../src/graph.ts';
-import {
+  builtins,
+  formatComment,
   makeTrackerSetup,
   pickTracker,
   readHostSettings,
-  hostSettings,
   makeRunner,
-  settings,
   whyRunnerRefuses,
 } from '../src/services.ts';
+import { sandboxImage } from '../src/sandbox.ts';
 import { fileStore, Store, writeIdleRunsCompressed } from '../src/store.ts';
 import { parseLabelPatch, parseLabels, writeStoredRunLabels } from '../src/labels.ts';
-import { formatReason, type RunRecord } from '../src/types.ts';
+import { formatReason, type RunRecord, isOnIssue } from '../src/types.ts';
 
 const manifest = new URL('../package.json', import.meta.url);
 const { version } = parseJson(
@@ -76,7 +67,7 @@ const { version } = parseJson(
 const parsed = await readArgs(process.argv.slice(2), version);
 if (typeof parsed === 'number') process.exit(parsed);
 const { values, rest } = parsed;
-let { verb } = parsed;
+const { verb } = parsed;
 const overrides = values.base === undefined ? {} : { base: values.base };
 const usage = `see agi ${verb} --help`;
 class Failure extends Error {
@@ -99,7 +90,7 @@ type InstanceEnv = Awaited<ReturnType<typeof readInstanceEnv>>;
 const isIssueNumber = (k: number) => Number.isInteger(k) && k > 0;
 const n = Number(rest[0]);
 const numbered = () => (isIssueNumber(n) ? n : fail(`${verb} takes an issue number\n${usage}`));
-const said = () => rest.slice(1).join(' ').trim();
+const readText = () => rest.slice(1).join(' ').trim();
 const startLabels = (() => {
   try {
     return parseLabels(parseLabelPatch(values['run-label'] ?? []));
@@ -133,14 +124,17 @@ const makeHarnessChoice = (provider: string | undefined) => ({
 const formatUnserved = (provider: Provider, harness: string) =>
   `${provider.name} does not serve ${harness}. It serves ${provider.harnesses.join(' and ')}.`;
 const checkGraph = async (graph: string, i: Instance | undefined) => {
-  const dir = scope.env.AGENTGRAPH_DIR;
+  const dir = scope.settings.graph;
   const host = { dir: graph, fromRepo: !!dir && !isAbsolute(dir) };
   const picked = selection && existsSync(graph) && (await pickTracker(selection, host));
   const problems = await Effect.runPromise(
-    Effect.all([readHarnessSettings, readConfiguredGraph(graph, i, overrides), Config.all(hostSettings)]).pipe(
-      Effect.flatMap(([{ providers = [], provider: named }, loaded, s]) => {
+    Effect.all([
+      readHarnessFile(scope.settings),
+      readConfiguredGraph(graph, scope.settings, i, overrides, builtins),
+    ]).pipe(
+      Effect.flatMap(([{ providers = [], provider: named }, loaded]) => {
         const provider = providers.find(p => p.name === named);
-        return Effect.map(whyRunnerRefuses(s, host, loaded), refused => [
+        return Effect.map(whyRunnerRefuses(scope.settings, host, loaded), refused => [
           ...(provider ? findUnserved(provider, loaded) : []),
           ...(refused ? [{ path: 'runner', message: refused }] : []),
         ]);
@@ -160,9 +154,9 @@ const pickProvider = async (
   after: string,
   scope: InstanceEnv
 ): Promise<{ provider: Provider; ready?: boolean }> => {
-  const { providers = [], provider: named } = await Effect.runPromise(
-    readHarnessSettings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-  ).catch((e: Error) => fail(e.message, 1));
+  const { providers = [], provider: named } = await Effect.runPromise(readHarnessFile(scope.settings)).catch(
+    (e: Error) => fail(e.message, 1)
+  );
   if (named)
     return {
       provider:
@@ -192,11 +186,10 @@ const pickProvider = async (
   return picked;
 };
 
-const readProviderHost = async (scope: InstanceEnv) => ({
-  ...(await Effect.runPromise(
-    Config.all(hostSettings).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-  )),
-  env: scope.env,
+const readProviderHost = ({ settings, env }: InstanceEnv) => ({
+  ...settings,
+  image: settings.image ?? sandboxImage,
+  env: { ...env, ...(settings.graph !== undefined && { AGENTGRAPH_DIR: settings.graph }) },
 });
 
 const applySettings = async (provider: Provider, i: Instance, scope: InstanceEnv) =>
@@ -215,15 +208,15 @@ const findUnserved = (provider: Provider, graph: Graph) =>
       message: formatUnserved(provider, a.harness),
     }));
 
-const connect = async (i: Instance, graph: string, after: string, local: boolean, first: InstanceEnv, tag = '') => {
+const connect = async (i: Instance, graph: string, after: string, first: InstanceEnv, tag = '') => {
   const { provider, ready } = await pickProvider(i, after, first);
   let scope = await readInstanceEnv(i, makeHarnessChoice(provider.name), defaults, commandEnv);
-  scope.env.AGENTGRAPH_DIR = graph;
+  scope.settings.graph = graph;
   if (values.save && values.provider) writeInstanceProvider(i, provider.name);
   const harness = values.harness ?? provider.harnesses[0]!;
   if (!provider.harnesses.includes(harness)) fail(`${formatUnserved(provider, harness)}\n${after}`);
   console.log(
-    `${tag}agentgraph ${version}: ${harness} on ${provider.name}, ${await formatGraphName(i, graph)}, ${local ? 'local' : scope.env.AGENTGRAPH_TRACKER} tracker`
+    `${tag}agentgraph ${version}: ${harness} on ${provider.name}, ${await formatGraphName(i, graph)}, ${scope.settings.tracker} tracker`
   );
   console.log(`${tag}repo     ${i.checkout}, base ${i.base}`);
   const at = await readProviderHost(scope);
@@ -233,18 +226,16 @@ const connect = async (i: Instance, graph: string, after: string, local: boolean
       (() => Promise.reject(new Error([`${provider.name} is not ready`, provider.setup].filter(Boolean).join('\n'))))
     )(at).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
   scope = await applySettings(provider, i, scope).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
-  scope.env.AGENTGRAPH_DIR = graph;
+  scope.settings.graph = graph;
+  const s = scope.settings;
   const runner = await Effect.runPromise(
     Effect.gen(function* () {
-      const s = yield* settings;
-      const { image = s.image } = yield* readConfiguredGraph(graph, i, overrides);
+      const { image } = yield* readConfiguredGraph(graph, s, i, overrides, builtins);
       return yield* makeRunner({ ...s, image });
     }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
   ).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
-  console.log(`${tag}runner   ${scope.env.AGENTGRAPH_RUNNER ?? 'local'}`);
-  const aliases = new Map(
-    splitNames(scope.env.AGENTGRAPH_MODELS ?? '').map(pair => pair.split('=', 2) as [string, string])
-  );
+  console.log(`${tag}runner   ${s.runner}`);
+  const aliases = new Map(splitNames(s.proxy.models).map(pair => pair.split('=', 2) as [string, string]));
   return { provider, scope, runner, ...(values.model && { model: aliases.get(values.model) ?? values.model }) };
 };
 
@@ -254,13 +245,9 @@ const loadServedGraph = async (
   instance: Instance,
   scope: InstanceEnv
 ) => {
-  const loaded = await Effect.runPromise(
-    readConfiguredGraph(graph, instance, overrides).pipe(
-      Effect.provideService(ConfigProvider.ConfigProvider, scope.config)
-    )
-  );
+  const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, instance, overrides, builtins));
   if (model)
-    scope.env.AGENTGRAPH_MODELS = ['*', ...Object.values(loaded.agents).flatMap(a => a.model ?? [])]
+    scope.settings.proxy.models = ['*', ...Object.values(loaded.agents).flatMap(a => a.model ?? [])]
       .map(alias => `${alias}=${model}`)
       .join(',');
   const unserved = findUnserved(provider, loaded);
@@ -271,7 +258,7 @@ const loadServedGraph = async (
 };
 
 const prepare = async (i: Instance, graph: string, after: string) => {
-  const connection = await connect(i, graph, after, !!trackerSetup.origin.local, scope);
+  const connection = await connect(i, graph, after, scope);
   scope = connection.scope;
   const loaded = await loadServedGraph(connection, graph, i, scope).catch((e: Error) =>
     fail(`${e.message}\n${after}`, 1)
@@ -286,7 +273,7 @@ const trapInterrupt = (release?: () => Promise<void>) => {
       await release?.();
       process.exit(signal === 'SIGTERM' ? 143 : 130);
     }
-    console.error('stopping; runs resume where they were on the next drive (Ctrl-C again quits now)');
+    console.error('stopping; runs resume where they were on the next sync (Ctrl-C again quits now)');
     stopping.abort();
   };
   process.on('SIGINT', stop);
@@ -295,8 +282,13 @@ const trapInterrupt = (release?: () => Promise<void>) => {
 
 let trackerSetup: Awaited<ReturnType<typeof makeTrackerSetup>>;
 
+const callVerbs = ['stop', 'cancel', 'restart', 'answer', 'resume'];
+if (verb === 'start' && values.issue === undefined && values.step !== undefined)
+  fail('start takes --step only with --issue');
 const instruction =
-  (verb === 'check' && values.runs) || verb === 'resume' || verb === 'dispatch' ? instructed() : undefined;
+  (verb === 'check' && values.runs) || callVerbs.includes(verb) || (verb === 'start' && values.issue !== undefined)
+    ? instructed()
+    : undefined;
 const host = await readHostSettings({ data: values.data }).catch((e: Error) => fail(e.message));
 const root = host.data;
 const defaults = {
@@ -308,20 +300,22 @@ const commandEnv = {
   ...(values.runner !== undefined && { AGENTGRAPH_RUNNER: values.runner }),
 };
 const named = values.instance ?? [];
-if (verb === 'stop' || verb === 'restart') {
+if (verb === 'loop' && rest.length && !['stop', 'restart'].includes(rest[0]!))
+  fail(`loop takes stop or restart\n${usage}`);
+const control = verb === 'loop' ? rest[0] : undefined;
+if (control) {
   const repo = named.length ? undefined : await findRepo(resolve(values.repo ?? '.'));
   const all = findInstances(root);
   const picked = named.length
     ? await Promise.all(named.map(name => readPickedInstance(root, name, false))).catch((e: Error) => fail(e.message))
     : repo
       ? all.filter(i => i.checkout === readRealPath(repo))
-      : all.filter(i => verb === 'stop' || i.loop);
+      : all.filter(i => control === 'stop' || i.loop);
   await stopLoops(
     picked.filter(i => i !== undefined),
     all
   );
-  if (verb === 'stop') process.exit(0);
-  verb = 'loop';
+  if (control === 'stop') process.exit(0);
   values.detach = true;
 }
 if (named.length > 1 && verb !== 'loop') fail(`${verb} takes one --instance\n${usage}`);
@@ -346,9 +340,9 @@ const i = isGraphCheck
       )
     : undefined;
 let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), defaults, commandEnv);
-const graphDir = values.dir ?? scope.env.AGENTGRAPH_DIR;
+const graphDir = values.dir ?? scope.settings.graph;
 const selected = i ? formatInstanceFlags(i.checkout, root, basename(i.dir)) : '';
-const selection = scope.env.AGENTGRAPH_TRACKER!;
+const selection = scope.settings.tracker;
 if (isGraphCheck) await checkGraph(resolve(values.dir!), i);
 if (!i) {
   if (verb === 'show') await showInstances(root);
@@ -382,44 +376,59 @@ if (!i) {
     ['folder', 'github'].includes(selection)
       ? ''
       : await ensureInstanceGraph(i, graphDir).catch((e: Error) => fail(e.message, 1));
-  scope.env.AGENTGRAPH_DIR = graph;
+  scope.settings.graph = graph;
   if (verb === 'show' && rest[0] === 'graph') {
     console.log(`graph ${graph}`);
     for (const file of readdirSync(graph, { recursive: true, encoding: 'utf8' }).toSorted()) console.log(`  ${file}`);
     process.exit(0);
   }
-  const opened = await openTracker(i, scope);
-  await runOnInstance(values.base === undefined ? opened.i : { ...opened.i, base: values.base }, opened, graph);
+  await runOnInstance(values.base === undefined ? i : { ...i, base: values.base }, await openTracker(i, scope), graph);
 }
 
 async function openTracker(instance: Instance, scope: InstanceEnv) {
-  const current = await Effect.runPromise(
-    settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-  );
+  const current = scope.settings;
   const setup = await makeTrackerSetup(current).catch((e: Error) => fail(e.message, 1));
-  if (setup.origin.local && !existsSync(setup.origin.origin))
+  if (setup.origin.mirror && !existsSync(setup.origin.mirror))
     fail(
       `the tracker folder ${instance.tracker} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
     );
-  const i = setup.origin.local ? { ...instance, tracker: dirname(setup.origin.origin) } : instance;
-  return { i, setup, current };
+  return { setup, current };
 }
 
 function instructed() {
+  const call = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    source: { origin: 'cli', actor: 'cli', trusted: true },
+  } as const;
   if (verb === 'resume') {
-    if (values.parked && rest.length === 0) return { kind: 'resume', parked: true } as const;
-    if (!values.parked && rest.length === 1) return { kind: 'resume', id: rest[0]! } as const;
+    if (values.parked && rest.length === 0) return { ...call, verb, input: {} };
+    if (!values.parked && rest.length === 1) return { ...call, verb, run: rest[0]!, input: {} };
     return fail('usage: agi resume <run id>|--parked');
   }
-  if (verb === 'dispatch') {
-    if (!values.workflow) fail('dispatch takes --workflow <name>');
+  if (verb === 'start') {
+    const issue = Number(values.issue);
+    if (!isIssueNumber(issue) || !values.workflow) fail('start --issue takes an issue number and --workflow <name>');
+    const text = rest.join(' ').trim();
     return {
-      kind: 'dispatch' as const,
-      issue: numbered(),
+      ...call,
+      verb,
+      issue,
       workflow: values.workflow!,
-      ...(values.step && { step: values.step }),
-      ...(said() && { text: said() }),
+      input: { ...(values.step && { step: values.step }), ...(text && { text }) },
     };
+  }
+  if (verb !== 'check') {
+    const text = readText();
+    const input =
+      verb === 'answer'
+        ? { text }
+        : verb === 'stop'
+          ? { ...(text && { why: text }) }
+          : verb === 'restart' && text
+            ? { step: text }
+            : {};
+    return { ...call, verb, issue: numbered(), input };
   }
   if (!values.runs || rest.length === 0) fail('usage: agi check <check>... --runs [--workflow <name>] [--issue <n>]');
   const issue = Number(values.issue);
@@ -432,16 +441,12 @@ function instructed() {
   };
 }
 
-async function runOnInstance(
-  i: Instance,
-  { setup, current }: Pick<Awaited<ReturnType<typeof openTracker>>, 'setup' | 'current'>,
-  graph: string
-) {
+async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType<typeof openTracker>>, graph: string) {
   trackerSetup = setup;
-  const getTracker = () => Effect.runPromise(Effect.provide(Tracker, setup.layer(current.trust, i.owner)));
+  const writer = setup.writeAs?.(i.owner, current.trust);
   const startInstruction = async (instruction: Instruction) => {
     const graph = await synced();
-    const { provider } = await prepare(i, graph, 'Nothing was driven.');
+    await prepare(i, graph, 'Nothing was driven.');
     trapInterrupt();
     return start(
       {
@@ -452,10 +457,8 @@ async function runOnInstance(
         ...overrides,
         setup: { ...scope, tracker: trackerSetup },
         instruction,
-        choice: makeHarnessChoice(provider),
       },
       undefined,
-      {},
       stopping.signal
     );
   };
@@ -464,14 +467,14 @@ async function runOnInstance(
       runLocalActions(
         makeInstanceHost(
           { data: i.data },
-          { layer: setup.layer(current.trust, i.owner), origin: setup.origin },
+          { ...setup, layer: writer ?? setup.layer(current.trust) },
           { instance: i, drive: startInstruction }
         ),
         call
       )
     ).catch((e: Error) => fail(e.message, 1));
   const synced = async () => {
-    const why = setup.origin.local && (await ensureBase(i));
+    const why = await setup.ensureBase?.(i);
     if (why) fail(why, 1);
     const uncommitted = await whyGraphUncommitted(i, graph);
     if (uncommitted) console.error(uncommitted);
@@ -482,62 +485,74 @@ async function runOnInstance(
       await synced();
       return openStudio(i);
     case 'start': {
-      if (!setup.origin.local) fail("open the issue on the tracker; the App's own issues do not start runs");
+      if (instruction) return printRuns(await act(client => client.instruct(instruction)));
+      const writeAs = setup.writeAs ?? fail("open the issue on the tracker; the App's own issues do not start runs");
       const text = rest.join(' ').trim();
       if (!text) fail(`start takes the issue text\n${usage}`);
       const graph = await synced();
-      const { loaded, provider } = await prepare(i, graph, 'Nothing was filed.');
+      const { loaded } = await prepare(i, graph, 'Nothing was filed.');
       if (values['run-label'] && readLoopHolder(i.checkout))
         fail(
           `a loop drives this repo, so the run is not started here: start without --run-label, then agi label <run id>${selected}`
         );
       const issue = await writeTriggeringIssue(
         loaded,
-        setup.layer(loaded.trust, i.owner),
+        writeAs(i.owner, loaded.trust),
         text,
         i.owner,
         values.workflow,
         values.label
       ).catch((e: Error) => fail(e.message));
       console.log(`#${issue} ${text.split('\n')[0]}`);
-      return drive(i, issue, graph, provider);
+      return runIssueInForeground(i, issue, graph);
     }
     case 'say': {
-      if (!setup.origin.local) fail("comment on the tracker; the App's own comments do not reach runs");
-      if (!said()) fail(`say takes text\n${usage}`);
-      const issue = await findPullIssue(i, numbered());
+      const tracker = writer ?? fail("comment on the tracker; the App's own comments do not reach runs");
+      if (!readText()) fail(`say takes text\n${usage}`);
+      const issue = await findPullIssue(tracker, i.data, numbered());
       const graph = await synced();
-      const { provider } = await prepare(i, graph, 'Nothing was posted.');
-      if (values.line) await writeLineComment(i, n, formatAgentComment(said()), values.line);
-      else await act(client => client.say({ issue: n, text: said() }));
+      await prepare(i, graph, 'Nothing was posted.');
+      if (values.line) {
+        const [, path, line] = /^(.+):(\d+)$/.exec(values.line) ?? fail('--line takes <path>:<line>');
+        await setup.writePullEvent?.(i, n, {
+          kind: 'comment',
+          comment: { body: formatComment(readText()), path: path!, line: Number(line) },
+        });
+      } else await act(client => client.say({ issue: n, text: readText() }));
       if (values.label)
-        await Effect.runPromise((await getTracker()).apply(issue, { kind: 'label', add: values.label, remove: [] }));
-      return drive(i, issue, graph, provider);
+        await Effect.runPromise(
+          (await Effect.runPromise(Effect.provide(Tracker, tracker))).apply(issue, {
+            kind: 'label',
+            add: values.label,
+            remove: [],
+          })
+        );
+      return runIssueInForeground(i, issue, graph);
     }
     case 'review': {
-      if (!setup.origin.local) fail('review this pull request on the tracker');
+      if (!setup.writePullEvent) fail('review this pull request on the tracker');
       const verdict = ({ approve: 'approved', changes: 'changes_requested' } as const)[
         rest[1] as 'approve' | 'changes'
       ];
       if (!verdict) fail('review takes approve or changes');
       const text = rest.slice(2).join(' ').trim();
-      const issue = await findPullIssue(i, numbered());
+      const issue = await findPullIssue(setup.layer(current.trust), i.data, numbered());
       const graph = await synced();
       const prepared = verdict === 'changes_requested' && (await prepare(i, graph, 'Nothing was posted.'));
       await act(client => client.review({ issue: n, verdict, text }));
-      if (prepared) return drive(i, issue, graph, prepared.provider);
+      if (prepared) return runIssueInForeground(i, issue, graph);
       console.log(`approved #${n}`);
       return;
     }
     case 'merge': {
-      if (!setup.origin.local) fail('merge this pull request on the tracker');
+      if (!setup.merge) fail('merge this pull request on the tracker');
       await synced();
       const pull = await act(client => client.merge({ issue: numbered() }));
       console.log(`${pull.base} at ${pull.head.slice(0, 7)} in agentgraph`);
       return report(i, n, true);
     }
     case 'export': {
-      if (!setup.origin.local) fail('export applies to a local tracker');
+      if (!setup.export) fail('export applies to a local tracker');
       const result = await act(client =>
         client.export({
           issue: numbered(),
@@ -553,7 +568,7 @@ async function runOnInstance(
       return;
     }
     case 'close': {
-      if (!setup.origin.local) fail('close this issue on the tracker');
+      if (!setup.close) fail('close this issue on the tracker');
       const closed = await act(client => client.close({ issue: numbered() }));
       console.log(closed.length ? `closed #${closed.join(' and #')}` : `nothing open on #${n}`);
       return;
@@ -566,21 +581,17 @@ async function runOnInstance(
         return;
       }
       const lines = [
-        ...(scope.env.AGENTGRAPH_TRACKER === 'github'
+        ...(scope.settings.tracker === 'github'
           ? await Effect.runPromise(
               readInstallationReach({
-                repo: scope.env.AGENTGRAPH_REPO!,
+                repo: scope.settings.repo,
                 id: scope.env.AGENTGRAPH_APP_ID!,
                 key: Redacted.make(scope.env.AGENTGRAPH_APP_KEY!),
               })
             )
           : []),
         ...findRunsWaitingOnPeople(runs).flatMap(run =>
-          formatNextSteps(
-            run,
-            scope.env.AGENTGRAPH_TRACKER === 'github' ? scope.env.AGENTGRAPH_REPO : undefined,
-            selected
-          )
+          formatNextSteps(run, scope.settings.tracker === 'github' ? scope.settings.repo : undefined, selected)
         ),
         ...notes,
       ];
@@ -589,8 +600,11 @@ async function runOnInstance(
       return;
     }
     case 'check':
-    case 'resume':
-    case 'dispatch': {
+    case 'stop':
+    case 'cancel':
+    case 'restart':
+    case 'answer':
+    case 'resume': {
       if (verb === 'check' && !values.runs) return checkGraph(await synced(), i);
       return printRuns(await act(client => client.instruct(instruction!)));
     }
@@ -639,10 +653,10 @@ function watchRuns(i: Instance, issue: number) {
   };
 }
 
-async function drive(i: Instance, issue: number, graph: string, provider: string) {
+async function runIssueInForeground(i: Instance, issue: number, graph: string) {
   trapInterrupt();
   if (readLoopHolder(i.checkout)) {
-    console.log(`a loop drives this repo and takes #${issue} on its next pass; agi show ${issue}${selected}`);
+    console.log(`a loop drives this repo and takes #${issue} on its next sync; agi show ${issue}${selected}`);
     return;
   }
   const stop = watchRuns(i, issue);
@@ -655,11 +669,9 @@ async function drive(i: Instance, issue: number, graph: string, provider: string
       instance: i,
       ...overrides,
       setup: { ...scope, tracker: trackerSetup },
-      choice: makeHarnessChoice(provider),
       labels: startLabels,
     },
     undefined,
-    {},
     stopping.signal
   ).catch((e: unknown) => {
     if (!stopping.signal.aborted) throw e;
@@ -671,7 +683,7 @@ async function drive(i: Instance, issue: number, graph: string, provider: string
     process.exit(130);
   }
   if (runs.length === 0) console.log(`nothing to do on #${issue}`);
-  return trackerSetup.origin.local ? report(i, issue) : printRuns(runs);
+  return trackerSetup.export ? report(i, issue) : printRuns(runs);
 }
 
 function openStudio(i: Instance) {
@@ -703,9 +715,10 @@ async function report(
   i: Instance,
   issue: number,
   merged = false,
-  written?: Awaited<ReturnType<typeof writePullToRepo>>
+  written?: Awaited<ReturnType<NonNullable<TrackerSetup['export']>>>
 ) {
-  const result = written ?? (await writePullToRepo(i, issue, { auto: true }).catch((e: Error) => ({ why: e.message })));
+  const result =
+    written ?? (await trackerSetup.export?.(i, issue, { auto: true }).catch((e: Error) => ({ why: e.message })));
   if (result && 'why' in result)
     console.log(
       `not written to your repo: ${result.why}\n  agi export ${issue} ${i.readonly ? '--patch <file>' : '--as <branch>'}${selected}`
@@ -720,7 +733,7 @@ async function report(
   }
   const runs = await listRuns(i.data, { issue });
   const waiting = findRunsWaitingOnPeople(runs).flatMap(run =>
-    formatNextSteps(run, scope.env.AGENTGRAPH_TRACKER === 'github' ? scope.env.AGENTGRAPH_REPO : undefined, selected)
+    formatNextSteps(run, scope.settings.tracker === 'github' ? scope.settings.repo : undefined, selected)
   );
   for (const line of waiting.filter(l => !l.startsWith('  '))) console.log(line);
   const last = runs.toSorted((a, b) => a.started.localeCompare(b.started)).at(-1);
@@ -732,10 +745,7 @@ async function report(
     const name = findLoginProvider([...trace], last.step);
     if (name) {
       const providers = await Effect.runPromise(
-        readHarnessSettings.pipe(
-          Effect.map(settings => settings.providers ?? []),
-          Effect.provideService(ConfigProvider.ConfigProvider, scope.config)
-        )
+        readHarnessFile(scope.settings).pipe(Effect.map(settings => settings.providers ?? []))
       ).catch((e: Error) => {
         console.error(`Could not read login providers: ${e.message}`);
         return [];
@@ -760,21 +770,26 @@ async function loop(instances: Instance[]) {
   if (parallel !== undefined && !(Number.isInteger(parallel) && parallel > 0))
     fail(`--parallel takes a whole number above 0\n${usage}`);
   if (parallel !== undefined && values.once) fail(`--parallel caps a continuous loop; drop --once or --parallel`);
-  const shared = parallel === undefined ? undefined : Semaphore.makeUnsafe(parallel);
+  const shared = parallel === undefined ? undefined : makeSlots(parallel);
   const served: Promise<void>[] = [];
   trapInterrupt(() => (stopping.abort(), Promise.allSettled(served).then(() => {})));
   const several = instances.length > 1;
   removeShellSettings(instances.length);
+  const watching = values.once ? undefined : makeWatchHost();
   let failed = 0;
-  await Promise.all(
-    instances.map(i =>
-      serve(i, several ? `${basename(i.dir)}: ` : '', shared, served).catch((e: unknown) => {
-        if (!several) throw e;
-        failed++;
-        console.error(`${basename(i.dir)}: stopped: ${e instanceof Error ? e.message : String(e)}`);
-      })
-    )
-  );
+  try {
+    await Promise.all(
+      instances.map(i =>
+        serve(i, several ? `${basename(i.dir)}: ` : '', shared, served, watching).catch((e: unknown) => {
+          if (!several) throw e;
+          failed++;
+          console.error(`${basename(i.dir)}: stopped: ${e instanceof Error ? e.message : String(e)}`);
+        })
+      )
+    );
+  } finally {
+    await watching?.stop();
+  }
   if (failed) process.exit(1);
 }
 
@@ -792,7 +807,7 @@ async function stopLoops(picked: Instance[], all: Instance[]) {
     const also = all.filter(i => !checkouts.has(i.checkout) && readLoopHolder(i.checkout)?.pid === pid);
     if (also.length)
       fail(
-        `pid ${pid} also loops on ${also.map(i => basename(i.dir)).join(', ')}; name every instance it serves: agi ${verb}${formatLoopFlags([...names, ...also.map(i => basename(i.dir))])}`
+        `pid ${pid} also loops on ${also.map(i => basename(i.dir)).join(', ')}; name every instance it serves: agi loop ${control}${formatLoopFlags([...names, ...also.map(i => basename(i.dir))])}`
       );
   }
   for (const [pid, names] of held) {
@@ -807,7 +822,7 @@ async function detach(instances: Instance[]) {
   const log = join(root, 'logs', `loop-${names.join('+')}-${new Date().toISOString().slice(0, 10)}.log`);
   const args = process.argv
     .slice(2)
-    .map(arg => (arg === 'restart' ? 'loop' : arg))
+    .filter(arg => arg !== 'restart')
     .filter(arg => !/^--(detach|force)(=|$)/.test(arg));
   mkdirSync(dirname(log), { recursive: true });
   appendFileSync(log, `== ${new Date().toISOString()} agi ${args.join(' ')}\n`);
@@ -833,8 +848,9 @@ async function detach(instances: Instance[]) {
 async function serve(
   instance: Instance,
   tag: string,
-  shared: Semaphore.Semaphore | undefined,
-  served: Promise<void>[]
+  shared: ReturnType<typeof makeSlots> | undefined,
+  served: Promise<void>[],
+  watching?: ReturnType<typeof makeWatchHost>
 ) {
   const lock = await createLoopLock(
     instance.checkout,
@@ -856,85 +872,98 @@ async function serve(
   const ended = Promise.withResolvers<void>();
   served.push(ended.promise);
   try {
-    await serveLocked(instance, tag, shared);
+    await serveLocked(instance, tag, shared, watching);
   } finally {
     await lock.release();
     ended.resolve();
   }
 }
 
-async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Semaphore | undefined) {
-  let scope = await readInstanceEnv(instance, makeHarnessChoice(values.provider), defaults, commandEnv);
-  scope.env.AGENTGRAPH_DIR = await ensureInstanceGraph(instance, values.dir ?? scope.env.AGENTGRAPH_DIR);
-  const opened = await openTracker(instance, scope);
-  const { i } = opened;
-  let { setup, current } = opened;
-  const moved = setup.origin.local && (await ensureBase(i));
+async function serveLocked(
+  i: Instance,
+  tag: string,
+  shared: ReturnType<typeof makeSlots> | undefined,
+  watching?: ReturnType<typeof makeWatchHost>
+) {
+  let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), defaults, commandEnv);
+  scope.settings.graph = await ensureInstanceGraph(i, values.dir ?? scope.settings.graph);
+  let { setup, current } = await openTracker(i, scope);
+  const moved = await setup.ensureBase?.(i);
   if (moved) fail(moved, 1);
-  const uncommitted = await whyGraphUncommitted(i, scope.env.AGENTGRAPH_DIR);
+  const uncommitted = await whyGraphUncommitted(i, scope.settings.graph);
   if (uncommitted) console.error(tag + uncommitted);
-  const connection = await connect(
-    i,
-    scope.env.AGENTGRAPH_DIR,
-    'Nothing was driven.',
-    !!setup.origin.local,
-    scope,
-    tag
-  );
+  const connection = await connect(i, scope.settings.graph, 'Nothing was driven.', scope, tag);
   scope = connection.scope;
-  const drives = values.once ? undefined : startLoopDrives(shared);
-  const sessions = Semaphore.makeUnsafe(1);
+  const pool = values.once ? undefined : makeDrivePool();
+  const slots = { sessions: makeSlots(), parallel: shared?.narrow() ?? makeSlots() };
   const done = new AbortController();
   const halted = AbortSignal.any([stopping.signal, done.signal]);
   const selected = formatInstanceFlags(i.checkout, root, basename(i.dir));
   let why = '';
-  const drive = (poll?: true) =>
+  const sync = (poll?: true) =>
     start(
       {
-        graph: scope.env.AGENTGRAPH_DIR!,
+        graph: scope.settings.graph!,
         issue: 'all',
         data: i.data,
         instance: i,
         ...overrides,
         setup: { ...scope, tracker: setup },
-        choice: makeHarnessChoice(connection.provider.name),
-        sessions,
-        ...(drives && { drives }),
+        slots,
+        ...(pool && { pool }),
         ...(poll && { poll }),
       },
       undefined,
-      {},
       halted
     ).catch((e: unknown) => (halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])));
-  const polling =
-    drives &&
-    !setup.origin.local &&
-    (async () => {
-      while (!halted.aborted) {
-        await sleep(current.every * 60_000, undefined, { signal: halted }).catch(() => {});
-        if (!why && !halted.aborted) await drive(true);
+  let lapping: Promise<void> | undefined;
+  let again = false;
+  const lap = () => {
+    again = true;
+    lapping ??= (async () => {
+      while (again && !halted.aborted) {
+        again = false;
+        if (!why) await sync(true);
       }
+      lapping = undefined;
     })();
+  };
+  let woken: AbortController | undefined;
+  let loaded: Graph | undefined;
+  let unserve: (() => unknown) | undefined;
   try {
     while (!stopping.signal.aborted) {
-      const graph = scope.env.AGENTGRAPH_DIR!;
-      current = await Effect.runPromise(
-        settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
-      );
+      const graph = scope.settings.graph!;
+      current = scope.settings;
       await writeIdleRunsCompressed(i.data, current.compress).catch((e: Error) =>
         console.error(`${tag}compressing idle runs failed: ${e.message}`)
       );
       why ||= await loadServedGraph(connection, graph, i, scope).then(
-        () => '',
+        g => ((loaded = g), ''),
         (e: Error) => e.message
       );
+      if (pool && loaded && !unserve)
+        unserve = await watching?.serve({
+          name: basename(i.dir),
+          repo: current.repo,
+          plugin: setup.plugin ?? '',
+          ...(setup.watch && { watch: setup.watch }),
+          data: i.data,
+          get every() {
+            return current.every;
+          },
+          ...(setup.dir !== undefined && { dir: setup.dir }),
+          readEvents: since => readTrackerEvents(setup, loaded!, scope.config, since),
+          lap,
+          sweep: () => woken?.abort(),
+        });
       if (why) console.error(tag + why);
       else {
-        const decided: RunRecord[] = await drive();
-        const runs = [...new Map([...decided, ...(drives?.settled.splice(0) ?? [])].map(r => [r.id, r])).values()];
+        const decided: RunRecord[] = await sync();
+        const runs = [...new Map([...decided, ...(pool?.settled.splice(0) ?? [])].map(r => [r.id, r])).values()];
         printRuns(runs, tag);
-        for (const issue of new Set((setup.origin.local ? runs : []).filter(isOnIssue).map(r => r.issue))) {
-          const result = await writePullToRepo(i, issue, { auto: true }).catch((e: Error) => ({ why: e.message }));
+        for (const issue of new Set((setup.export ? runs : []).filter(isOnIssue).map(r => r.issue))) {
+          const result = await setup.export!(i, issue, { auto: true }).catch((e: Error) => ({ why: e.message }));
           if (result)
             console.log(
               tag +
@@ -945,13 +974,11 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
         }
       }
       if (values.once || stopping.signal.aborted) break;
-      const woken = new AbortController();
-      const signal = AbortSignal.any([stopping.signal, woken.signal]);
-      await Promise.race([
-        sleep(current.every * 60_000, undefined, { signal }),
-        ...(setup.origin.local ? [waitForTrackerEdit(i.tracker, signal)] : []),
-      ]).catch(() => {});
-      woken.abort();
+      woken = new AbortController();
+      await sleep(current.every * 60_000, undefined, {
+        signal: AbortSignal.any([stopping.signal, woken.signal]),
+      }).catch(() => {});
+      woken = undefined;
       if (stopping.signal.aborted) break;
       const last = scope;
       try {
@@ -962,12 +989,12 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
         );
       } catch (e) {
         scope = last;
-        console.error(`${tag}the settings did not refresh, the next pass keeps the last: ${(e as Error).message}`);
+        console.error(`${tag}the settings did not refresh, the next sync keeps the last: ${(e as Error).message}`);
       }
       try {
-        const moved = setup.origin.local && (await ensureBase(i));
+        const moved = await setup.ensureBase?.(i);
         if (moved) throw new Error(moved);
-        scope.env.AGENTGRAPH_DIR = await ensureInstanceGraph(i, values.dir ?? scope.env.AGENTGRAPH_DIR);
+        scope.settings.graph = await ensureInstanceGraph(i, values.dir ?? scope.settings.graph);
         ({ setup } = await openTracker(i, scope));
         why = '';
       } catch (e) {
@@ -975,9 +1002,10 @@ async function serveLocked(instance: Instance, tag: string, shared: Semaphore.Se
       }
     }
   } finally {
+    unserve?.();
     done.abort();
-    await polling;
-    await drives?.stop();
+    await lapping;
+    await pool?.stop();
   }
 }
 

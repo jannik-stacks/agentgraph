@@ -1,3 +1,4 @@
+import { makeCliCall } from './fixtures.ts';
 import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { createStudioServer, runStudioAction, startStudioServer, studioDir } from './studio.ts';
-import { writeIssueFile } from '../src/tracker.ts';
+import { writeIssueFile } from '../src/plugins/folder.ts';
 import { makeRun } from './kit.ts';
 
 it('encodes page data, hides reader failures and sends change topics per watch root', async () => {
@@ -229,16 +230,14 @@ dataSchema: Schema.String, read: () => Effect.succeed('') } });
   vi.stubEnv('AGI_STUDIO_DIR', dir);
   vi.stubEnv('AGI_STUDIO_DATA', join(dir, 'data'));
   try {
-    await expect(createStudioServer()).rejects.toThrow(
-      `plugins/${name}.ts: plugin ${name} already defined in the built-in plugins`
-    );
+    await expect(createStudioServer()).rejects.toThrow(`studio page ${name} is defined twice`);
   } finally {
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-it.each(['team-dashboard', 'snake_case', 'A1-b_2'])('serves the data route of plugin %s', async name => {
+it.each(['team-dashboard', 'snake_case', 'a1-b_2'])('serves the data route of plugin %s', async name => {
   const root = mkdtempSync(join(tmpdir(), 'agentgraph-plugin-name-'));
   const dir = join(root, 'graph');
   mkdirSync(join(dir, 'plugins', 'pages'), { recursive: true });
@@ -301,7 +300,7 @@ it('runs instance actions through the RPC client and refuses foreign requests', 
       await act(actions => actions.label({ id: 'r1', patch: { arm: 'base' } })),
       await act(actions => actions.label({ id: 'r2', patch: { arm: 'x' } })),
       await act(actions => actions.say({ issue, text: 'hi' })),
-      await act(actions => actions.instruct({ kind: 'resume', id: 'r1' })),
+      await act(actions => actions.instruct(makeCliCall('resume', { run: 'r1' }))),
       await post({ 'content-type': 'application/ndjson', 'sec-fetch-site': 'cross-site' }),
       await post({ 'content-type': 'text/plain' }),
       [(await fetch(`${base}/api/actions`)).status, null],

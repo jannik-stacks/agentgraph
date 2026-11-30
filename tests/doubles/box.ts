@@ -63,7 +63,7 @@ export const startBoxServer = async (dir: string, { frame = true } = {}) => {
           script,
           'run',
           minutes,
-          ...argv.map(arg => arg.replace(/^(\w+=)(\/(homes|graph|news)(\/.*)?)$/s, `$1${root}$2`)),
+          ...argv.map(arg => arg.replace(/^(\w+=)(\/(homes|graph|input|output)(\/.*)?)$/s, `$1${root}$2`)),
         ],
         {
           env: { ...env, ...sent.secrets, AGENTGRAPH_RUN: url.searchParams.get('id') ?? '' },

@@ -15,7 +15,7 @@ The driver runs each case, arm, point and repeat, then scores it. `--cases` narr
 
 Each attempt has its own graph and tracker under `attempts/<n>/`; runs share `<set>/data/`. Sessions cannot read another attempt's tracker or the references. Graph changes and labels create separate slots; engine and harness upgrades require a label to rerun existing slots. The driver reports version differences without rerunning them.
 
-The `human` and `base` references are imported runs of the merged change and no change. Scorers append `bench/*` check results without tracker writes. Run labels describe the case, arm, model, repeat and attempt; version labels come from the run record. <!-- code: bin/bench.ts#whyPointUnready bench/runs.ts#isBenchRunDone --> <!-- code: bench/start-runs.ts#formatStaleSlots --> <!-- code: bench/runs.ts#getBenchSlot bench/runs.ts#makeBenchAttempt bench/runs.ts#readBenchSlots bin/bench.ts#runArm bin/bench.ts#writeAttemptImport src/engine.ts#makeEngineHost -->
+The `human` and `base` references are imported runs of the merged change and no change. Scorers append `bench/*` check results without tracker writes. Run labels describe the case, arm, model, repeat and attempt; version labels come from the run record. <!-- code: bin/bench.ts#whyPointUnready bench/runs.ts#isBenchRunDone --> <!-- code: bench/start-runs.ts#formatStaleSlots --> <!-- code: bench/runs.ts#getBenchSlot bench/runs.ts#makeBenchAttempt bench/runs.ts#readBenchSlots bin/bench.ts#runArm bin/bench.ts#writeAttemptImport bench/runs.ts#makeEngineHost -->
 
 ## Cases
 
@@ -32,7 +32,7 @@ Each case folder holds `case.json`, `issue.md` and `merged.diff`; optional `hidd
 
 Case commands override repository recipes. Hidden tests must fail on base and pass on the merged change; the merged change must also apply and pass setup, suite and typecheck. Invalid cases and skipped tests record reasons.
 
-Image selection uses case `image`, graph `image`, then the operator fallback and stock sandbox. Bench pins the Docker ID for resumes; a labelled comparison selects its own ID. Scoped cleanup preserves live environments and pins; low disk warns, or holds work with `AGENTGRAPH_DISK_LOW=block`. <!-- code: bin/bench.ts#readCaseImage src/docker.ts#readImage --> <!-- code: src/disk.ts#collect src/disk.ts#ensureFreeDisk -->
+Image selection uses case `image`, graph `image`, then the operator fallback and stock sandbox. Bench pins the Docker ID for resumes; a labelled comparison selects its own ID. Scoped cleanup preserves live environments and pins; low disk warns, or holds work with `AGENTGRAPH_DISK_LOW=block`. <!-- code: bin/bench.ts#readCaseImage src/plugins/runners/docker.ts#readImage --> <!-- code: src/plugins/runners/disk.ts#removeStaleCaches src/plugins/runners/disk.ts#ensureFreeDisk -->
 
 ## Arms
 

@@ -1,21 +1,26 @@
-import { basename } from 'node:path';
-import { Schema, SchemaIssue } from 'effect';
+import { Schema } from 'effect';
 import { parse } from 'yaml';
-import { Count, labelPrefix, limitLabels, type Event, type Issue } from './event.ts';
-import { Kind } from './proposal.ts';
-import { CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
+import { PositiveInt, type Move, type Event, type Issue } from './event.ts';
+import { ProposalKind } from './proposal.ts';
+import { isRecord } from './meta.ts';
+import { type Agent, CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
 
 export type Doc<T> = T & { name: string; path: string; body: string };
 
 export type Problem = { path: string; message: string };
 
 export type Workflow = Doc<{
-  on: Partial<
-    Record<
-      'issues' | 'issue_comment' | 'pull_request' | 'dispatch' | 'feedback' | 'conflict',
-      { label?: string; column?: string; project?: string; branches?: string[] }
-    > & { feedback: { restarts?: boolean } }
-  >;
+  on: Record<string, unknown> &
+    Partial<
+      Record<
+        'issues' | 'issue_comment' | 'pull_request',
+        { label?: string; column?: string; project?: string; branches?: string[] }
+      > &
+        Record<'dispatch' | 'conflict', object> & { feedback: { restarts?: boolean } } & Record<
+          (typeof moveKinds)[number],
+          Move
+        >
+    >;
   branch?: string;
   base?: string;
   concurrency: 'steer' | 'queue' | 'cancel';
@@ -39,50 +44,38 @@ export type Step = {
   each?: string;
 };
 
+export const getStepReturns = ({ does }: Step, agents: Record<string, Pick<Agent, 'returns'>>): Agent['returns'] =>
+  'agent' in does ? (agents[does.agent]?.returns ?? []) : 'run' in does ? does.returns : [];
+
 export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status === 'stopped';
 
 const Names = Schema.mutable(Schema.Array(Schema.String));
-const Trigger = Schema.NullOr(
-  Schema.Struct({
-    label: Schema.optionalKey(Schema.String),
-    column: Schema.optionalKey(Schema.String),
-    project: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]+\/\d+$/, { message: 'owner/number' }))),
-    branches: Schema.optionalKey(Names),
-  })
-);
-const EventName = Schema.Literals(['issues', 'issue_comment', 'pull_request', 'dispatch', 'feedback', 'conflict']);
+export const moveKinds = ['comment', 'approved', 'changes_requested', 'merged'] as const;
+
+export const isMoveKind = (kind: Event['kind']): kind is (typeof moveKinds)[number] =>
+  (moveKinds as readonly string[]).includes(kind);
 
 const StepFile = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   run: Schema.optionalKey(Schema.String),
-  returns: Schema.optionalKey(Schema.mutable(Schema.Array(Kind))),
+  returns: Schema.optionalKey(Schema.mutable(Schema.Array(ProposalKind))),
   reads: Schema.optionalKey(Schema.Literal('traces')),
   wait: Schema.optionalKey(Schema.Literal('human')),
   follow: Schema.optionalKey(Schema.Literals(['merge', 'rebase', 'none'])),
   conflict: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())),
   skill: Schema.optionalKey(Schema.String),
   checks: Schema.optionalKey(Names),
-  tries: Schema.optionalKey(Count),
+  tries: Schema.optionalKey(PositiveInt),
   carry: Schema.optionalKey(Schema.Boolean),
   back: Schema.optionalKey(Schema.String),
   until: Schema.optionalKey(Schema.String),
-  rounds: Schema.optionalKey(Count),
+  rounds: Schema.optionalKey(PositiveInt),
   each: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())),
   limits: Schema.optionalKey(CommandLimits),
 });
 
-const Front = Schema.Struct({
-  on: Schema.Union([
-    EventName,
-    Schema.Struct({
-      issues: Schema.optionalKey(Trigger),
-      issue_comment: Schema.optionalKey(Trigger),
-      pull_request: Schema.optionalKey(Trigger),
-      dispatch: Schema.optionalKey(Schema.Null),
-      feedback: Schema.optionalKey(Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) }))),
-      conflict: Schema.optionalKey(Schema.Null),
-    }),
-  ]),
+export const WorkflowFrontmatter = Schema.Struct({
+  on: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown)]),
   branch: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.String),
   concurrency: Schema.optionalKey(Schema.Literals(['steer', 'queue', 'cancel'])),
@@ -91,50 +84,22 @@ const Front = Schema.Struct({
   checks: Schema.optionalKey(Names),
 });
 
-const decode = Schema.decodeUnknownResult(Front, { onExcessProperty: 'error', errors: 'all' });
-
 export const splitFrontmatter = (text: string): { data: unknown; body: string } => {
   const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(text);
   return m ? { data: parse(m[1] ?? '') ?? {}, body: (m[2] ?? '').trim() } : { data: {}, body: text.trim() };
 };
 
-const formatLeaf: SchemaIssue.LeafHook = issue =>
-  issue._tag === 'UnexpectedKey' && issue.ast._tag === 'Objects'
-    ? `is unexpected, expected: ${issue.ast.propertySignatures.map(p => `"${String(p.name)}"`).join(' | ')}`
-    : SchemaIssue.defaultLeafHook(issue);
-
-export const formatIssues = (issue: SchemaIssue.Issue) => {
-  const seen = new Set<string>();
-  return SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: formatLeaf })(issue)
-    .issues.map(({ path, message }) => ({ key: path?.join('.') || 'frontmatter', message }))
-    .filter(({ key }) => !seen.has(key) && seen.add(key));
-};
-
 export function compileWorkflow(
-  path: string,
-  text: string,
-  names: Record<'agents' | 'skills' | 'checks', string[]> & { judged?: string[]; warned?: string[] }
-): { workflow?: Workflow; problems: Problem[] } {
-  const problems: Problem[] = [];
-  const say = (key: string, message: string) => problems.push({ path, message: `${key}: ${message}` });
-  let file: { data: unknown; body: string };
-  try {
-    file = splitFrontmatter(text);
-  } catch (e) {
-    return { problems: [{ path, message: `frontmatter: ${(e as Error).message}` }] };
-  }
-  const decoded = decode(file.data);
-  if (decoded._tag === 'Failure') {
-    for (const { key, message } of formatIssues(decoded.failure.issue)) say(key, message);
-    return { problems };
-  }
-  const front = decoded.success;
-  const name = basename(path, '.md');
-  if (commandVerbs.includes(name))
-    problems.push({ path, message: `${name} is the command /agent:${name}; rename the workflow` });
-  const trigger = typeof front.on === 'string' ? undefined : front.on.issues;
-  if (trigger?.project !== undefined && trigger.column === undefined) say('on.issues.project', 'project needs column');
-
+  front: typeof WorkflowFrontmatter.Type,
+  name: string,
+  names: Record<'agents' | 'skills' | 'checks', string[]> & { judged?: string[]; warned?: string[] },
+  report: (message: string) => void
+): Omit<Workflow, 'name' | 'path' | 'body'> | undefined {
+  let failed = false;
+  const say = (key: string, message: string) => {
+    failed = true;
+    report(`${key}: ${message}`);
+  };
   if (front.steps && front.agent) say('agent', 'only a workflow without steps names its agent');
   if (!front.steps && !front.agent && names.agents.length !== 1)
     say('agent', 'a workflow without steps names its agent');
@@ -205,30 +170,29 @@ export function compileWorkflow(
       ...(s.conflict !== undefined && { conflict: s.conflict }),
     };
   });
-  if (problems.length > 0) return { problems };
+  if (failed) return undefined;
 
-  const on = typeof front.on === 'string' ? { [front.on]: {} } : front.on;
-  const workflow: Workflow = {
-    name,
-    path,
-    body: file.body,
-    on: Object.fromEntries(Object.entries(on).map(([event, trigger]) => [event, trigger ?? {}])),
+  const on = typeof front.on === 'string' ? { [front.on]: null } : front.on;
+  return {
+    on,
     ...(front.branch !== undefined && { branch: front.branch }),
     ...(front.base !== undefined && { base: front.base }),
     concurrency: front.concurrency ?? 'steer',
     steps,
     checks: front.checks ?? [],
   };
-  return { workflow, problems };
 }
 
 export const isHumanWaitStep = (step: Step) => 'wait' in step.does;
 export const isQuiet = (w: Workflow) => w.on.feedback !== undefined || w.on.conflict !== undefined;
 const entered = (step: Step): Run['status'] => (isHumanWaitStep(step) ? 'waiting' : 'running');
 
+export const removeThreads = (run: Run): Run =>
+  run.replyTo ? { ...run, replyTo: run.replyTo.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
+
 const fresh = ({ feedback: _feedback, reason: _reason, waiting: _waiting, retried: _retried, ...run }: Run): Run => run;
 
-export const unchanged = (returns: readonly string[], held: boolean) =>
+export const whyNoChange = (returns: readonly string[], held: boolean) =>
   !held && returns.includes('push')
     ? 'no change was made: change the files the issue needs and push them, or ask'
     : undefined;
@@ -249,8 +213,8 @@ const readable = (findings: string) =>
     .map(line => {
       try {
         const finding: unknown = JSON.parse(line);
-        if (finding && typeof finding === 'object' && 'why' in finding && typeof finding.why === 'string')
-          return 'at' in finding && typeof finding.at === 'string' ? `${finding.at}: ${finding.why}` : finding.why;
+        if (isRecord(finding) && typeof finding.why === 'string')
+          return typeof finding.at === 'string' ? `${finding.at}: ${finding.why}` : finding.why;
       } catch {}
       return line;
     })
@@ -269,7 +233,7 @@ export function begin(w: Workflow, run: Pick<Run, 'id' | 'issue' | 'started' | '
     tries: 0,
     rounds: {},
     sessions: {},
-    unshown: true,
+    statusUnsynced: true,
     ...(report && { feedback: formatReport(before, report) }),
   };
 }
@@ -278,22 +242,24 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
   const i = w.steps.findIndex(s => s.name === run.step);
   const step = w.steps[i];
   if (!step) return run;
-  const owed = w.checks.length > 0 && { owed: w.checks };
+  const pendingChecks = w.checks.length > 0 && { pendingChecks: w.checks };
   const stop = (why: string): Run => ({
     ...fresh(run),
     status: 'stopped',
     reason: why,
-    ...owed,
+    ...pendingChecks,
     ...(o.kind === 'stop' && o.restarted && { restarted: o.restarted }),
   });
   const ask = (question: string, waiting?: Run['waiting']): Run =>
     isQuiet(w)
       ? stop(question)
-      : { ...fresh(run), status: 'waiting', ...(waiting ? { waiting } : { reason: question }) };
+      : waiting && 'why' in waiting
+        ? { ...removeThreads(run), status: 'waiting', waiting }
+        : { ...fresh(run), status: 'waiting', ...(waiting ? { waiting } : { reason: question }) };
 
   const forward = (): Run => {
     const next = w.steps[i + 1];
-    if (!next) return { ...fresh(run), status: 'done', ...owed };
+    if (!next) return { ...fresh(run), status: 'done', ...pendingChecks };
     const { [next.name]: dropped, ...rest } = run.sessions;
     const sessions = dropped?.same ? run.sessions : rest;
     return {
@@ -329,7 +295,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
   if (run.status === 'running') {
     switch (o.kind) {
       case 'pass':
-        return o.answered ? { ...fresh(run), status: 'done', ...owed } : forward();
+        return o.answered ? { ...fresh(run), status: 'done', ...pendingChecks } : forward();
       case 'failed': {
         const tries = run.tries + 1;
         const text = formatFailedTryFeedback(o);
@@ -347,11 +313,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
                 'How should I proceed?',
               ].join('\n\n')
             : text;
-        const feedback = [
-          ...(run.answers ?? []).map(answer => answer.said),
-          text,
-          o.proposals.length === 0 && unapplied,
-        ]
+        const feedback = [...(run.answers ?? []).map(a => a.answer), text, o.proposals.length === 0 && unapplied]
           .filter(Boolean)
           .join('\n\n');
         return tries < step.tries ? { ...fresh(run), tries, feedback } : { ...ask(question), tries, feedback };
@@ -371,20 +333,20 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
       case 'answer':
         return {
           ...run,
-          feedback: [run.feedback, o.text].filter(Boolean).join('\n\n'),
-          answers: [...(run.answers ?? []), { asked: '', said: o.text }],
+          feedback: formatParagraphs([run.feedback, o.text]),
+          answers: [...(run.answers ?? []), { question: '', answer: o.text }],
         };
     }
   }
-  if (run.status === 'waiting' && run.waiting?.on === 'limits') {
+  if (run.status === 'waiting' && run.waiting && 'why' in run.waiting) {
     if (o.kind === 'stop') return stop(o.why);
     if (o.kind !== 'answer') return run;
     const { waiting: _waiting, ...rest } = run;
-    const said = o.text.trim();
+    const text = o.text.trim();
     return {
       ...rest,
       status: entered(step),
-      ...(said && { feedback: [run.feedback, said].filter(Boolean).join('\n\n') }),
+      ...(text && { feedback: formatParagraphs([run.feedback, text]) }),
     };
   }
   if (run.status === 'waiting' && isHumanWaitStep(step)) {
@@ -400,8 +362,8 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     const tries = run.tries >= step.tries ? step.tries - 1 : run.tries;
     const noRoundsLeft = run.tries < step.tries && step.back?.rounds !== undefined && taken >= step.back.rounds;
     const rounds = noRoundsLeft ? { ...run.rounds, [step.name]: taken - 1 } : run.rounds;
-    const answers = [...(run.answers ?? []), { asked: formatReason(run) ?? '', said: o.text }];
-    const feedback = run.retried ? [run.feedback, o.text].filter(Boolean).join('\n\n') : o.text;
+    const answers = [...(run.answers ?? []), { question: formatReason(run) ?? '', answer: o.text }];
+    const feedback = run.retried ? formatParagraphs([run.feedback, o.text]) : o.text;
     return { ...fresh(run), status: entered(step), tries, rounds, feedback, answers };
   }
   return run;
@@ -415,21 +377,10 @@ export function makeRunWithFreshRound(w: Workflow, run: Run): Run {
   return { ...run, rounds: { ...run.rounds, [run.step]: taken - 1 } };
 }
 
-const issueSources: Record<string, (trigger: NonNullable<Workflow['on']['issues']>, m: Event) => boolean> = {
-  label: (t, m) => m.kind === 'label' && m.label === t.label && m.trusted,
-  column: (t, m) =>
-    m.kind === 'column' &&
-    m.column?.name === t.column &&
-    (t.project === undefined ? m.trusted : t.project === m.column?.project),
-};
-
 export const findTrustedLabel = (events: readonly Event[], label: string) => {
   const last = events.filter(m => (m.kind === 'label' || m.kind === 'unlabel') && m.label === label).at(-1);
   return last?.kind === 'label' && last.trusted ? last : undefined;
 };
-
-export const isIssueTriggered = (w: Workflow, m: Event) =>
-  w.on.issues !== undefined && Object.values(issueSources).some(matches => matches(w.on.issues!, m));
 
 export const formatTemplate = (template: string, t: Pick<Issue, 'number' | 'parent'>) =>
   template.replaceAll('{issue}', String(t.number)).replaceAll('{parent}', String(t.parent ?? ''));
@@ -438,135 +389,13 @@ export const isTemplateBranch = (template: string, branch: string, issue?: numbe
   new RegExp(
     `^${template
       .split(/(\{[^}]*\})/)
-      .map(p =>
-        p === '{issue}' && issue !== undefined
-          ? issue
-          : /^\{.*\}$/.test(p)
-            ? '.+'
-            : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      )
+      .map(p => (p === '{issue}' && issue !== undefined ? issue : /^\{.*\}$/.test(p) ? '.+' : RegExp.escape(p)))
       .join('')}(-\\d+)?$`
   ).test(branch);
-
-export const getAgentRequest = (m: Event) => (m.kind === 'comment' ? m.comment?.agentRequest : undefined);
 
 export const CommandSettings = Schema.Record(
   Schema.String,
   Schema.Union([Schema.Boolean, Schema.Array(Schema.String)])
 );
 
-export const commandVerbs = ['stop', 'cancel', 'restart'];
-
-export function pickCommandTarget(
-  graph: { workflows: Record<string, Workflow>; commands?: typeof CommandSettings.Type },
-  runs: Run[],
-  m: Event,
-  router: string | undefined,
-  to?: Run
-) {
-  const said = getAgentRequest(m);
-  if (said?.command === undefined) return undefined;
-  const token = `:${said.command}`;
-  const picks = Object.values(graph.workflows).filter(w => w.on.issue_comment);
-  const words = said.command.split(':');
-  const picked = picks.find(w => w.name === words[0]);
-  const [verb, step, ...extra] = picked ? words.slice(1) : words;
-  if (
-    (verb !== undefined && !commandVerbs.includes(verb)) ||
-    (step !== undefined && verb !== 'restart') ||
-    step === '' ||
-    extra.length
-  )
-    return {
-      why: `\`/agent${token}\` is not a command. Use ${[...commandVerbs, 'restart:<step>', ...picks.map(w => w.name)]
-        .map(c => `\`/agent:${c}\``)
-        .join(', ')}.`,
-    };
-  if (to && picked && to.workflow !== picked.name)
-    return { why: `\`/agent${token}\` names ${picked.name}, but the run it goes to is ${to.workflow}.` };
-  const worked = runs
-    .filter(
-      r =>
-        r.issue === m.issue &&
-        r.started < m.at &&
-        graph.workflows[r.workflow] &&
-        !graph.workflows[r.workflow]!.on.feedback
-    )
-    .toSorted((a, b) => a.started.localeCompare(b.started));
-  const work = worked.filter(r => r.workflow !== router || r.workflow === picked?.name);
-  const pool = work.length ? work : worked;
-  const run =
-    to ?? pool.findLast(r => (!isRunDone(r) || (r.ended ?? '') >= m.at) && (!picked || r.workflow === picked.name));
-  const workflow = picked ?? graph.workflows[(run ?? pool.at(-1))?.workflow ?? ''] ?? picks[0];
-  if (step !== undefined && !workflow?.steps.some(s => s.name === step))
-    return {
-      why: `\`/agent${token}\`: ${workflow?.name ?? 'the issue'} has no step ${step}. Its steps are ${
-        workflow?.steps.map(s => s.name).join(', ') ?? 'none'
-      }.`,
-    };
-  const whyNot = (name: string) => {
-    const allowed = graph.commands?.[name] ?? true;
-    if (allowed === false) return `\`/agent:${name}\` is turned off here.`;
-    if (allowed !== true && !allowed.includes(m.actor)) return `Only ${allowed.join(', ')} may use \`/agent:${name}\`.`;
-    return undefined;
-  };
-  const why = [picked?.name, verb].map(name => name && whyNot(name)).find(Boolean);
-  return why ? { why } : { verb, step, text: said.text, run, workflow };
-}
-
-/** @internal */
-export const cancelled = 'Cancelled. Say /agent and how to go on from here, or /agent:stop to end the run.';
-
-export function getEventOutcome(
-  w: Workflow,
-  run: Run,
-  m: Event,
-  lined: Event[] = [],
-  target?: ReturnType<typeof pickCommandTarget>
-): Outcome | undefined {
-  if (!m.trusted || m.issue !== run.issue) return undefined;
-  const label = w.on.issues?.label;
-  if (m.kind === 'unlabel' && label !== undefined && m.label === label && run.status !== 'done')
-    return { kind: 'stop', why: `the ${label} label was removed` };
-  const waiting = run.status === 'waiting';
-  if (
-    waiting &&
-    run.waiting?.on === 'limits' &&
-    m.trusted &&
-    (m.kind === 'label' || m.kind === 'unlabel') &&
-    Object.keys(limitLabels).some(key => m.label?.startsWith(`${labelPrefix}${key}:`))
-  )
-    return { kind: 'answer', text: '' };
-  if (m.kind === 'closed' && !isRunDone(run)) return { kind: 'stop', why: 'closed' };
-  const said = getAgentRequest(m);
-  const body = m.comment?.body.trim() ?? '';
-  const command = target && !('why' in target) && target.run?.id === run.id ? target : undefined;
-  if (said?.command !== undefined && !command) return undefined;
-  if (command?.verb === 'stop' && !isRunDone(run)) return { kind: 'stop', why: command.text || 'a human said stop' };
-  if (command?.verb === 'restart' && !isRunDone(run))
-    return { kind: 'stop', why: 'a human restarted it', restarted: true };
-  if (command?.verb === 'cancel') return run.status === 'running' ? { kind: 'ask', question: cancelled } : undefined;
-  const step = w.steps.find(s => s.name === run.step);
-  if (waiting && step && isHumanWaitStep(step)) {
-    if (m.kind === 'merged' || m.kind === 'approved' || (m.kind === 'label' && m.label === 'approved'))
-      return { kind: 'pass' };
-    if (m.kind === 'changes_requested') {
-      const notes = lined.flatMap(l =>
-        l.trusted && l.kind === 'comment' && l.comment?.path && l.at <= m.at
-          ? `${l.comment.path}${l.comment.line ? `:${l.comment.line}` : ''}, id ${l.comment.under ?? l.comment.id}: ${l.comment.agentRequest?.text ?? l.comment.body}`
-          : []
-      );
-      return { kind: 'back', why: [body || 'changes requested', ...notes].join('\n') };
-    }
-  }
-  if (said !== undefined && !isRunDone(run)) return { kind: 'answer', text: command?.text ?? said.text };
-  return undefined;
-}
-
-export const fold = (outcomes: Outcome[]): Outcome | undefined => {
-  const answers = outcomes.flatMap(o => (o.kind === 'answer' ? [o.text] : []));
-  return (
-    outcomes.find(o => o.kind !== 'answer') ??
-    (answers.length > 0 ? { kind: 'answer', text: answers.join('\n\n') } : undefined)
-  );
-};
+export const formatParagraphs = (parts: unknown[]) => parts.filter(Boolean).join('\n\n');
