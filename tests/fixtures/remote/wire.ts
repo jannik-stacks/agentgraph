@@ -7,6 +7,8 @@ import { Echo } from './echo.ts';
 
 export const Count = Rpc.make('wire.count', { payload: { from: Schema.Int }, success: Schema.Int, stream: true });
 
+export const Wait = Rpc.make('wire.wait', { payload: { marker: Schema.String } });
+
 export const Bind = Rpc.make('wire.bind', {
   payload: { caller: Schema.String, refuse: Schema.optionalKey(Schema.Boolean) },
   success: Schema.Struct({ caller: Schema.String, operation: Schema.String, said: Schema.String }),
@@ -17,7 +19,7 @@ export default definePlugin({
   name: 'wire',
   keys: { wire: Schema.Struct({ greeting: Schema.String }) },
   needs: { say: optional(Echo) },
-  handles: [Count, Bind],
+  handles: [Count, Wait, Bind],
   hooks: {
     async *'wire.count'({ from }, { files, signal }) {
       try {
@@ -26,6 +28,11 @@ export default definePlugin({
       } finally {
         writeFileSync(join(files.dir, 'stopped'), String(signal.aborted));
       }
+    },
+    'wire.wait': async ({ marker }, { files, signal }) => {
+      writeFileSync(join(files.dir, marker), 'started');
+      await new Promise(resolve => signal.addEventListener('abort', resolve));
+      writeFileSync(join(files.dir, marker), String(signal.aborted));
     },
     'wire.bind': async ({ refuse }, { caller, operation, keys, needs }) => {
       if (refuse) throw new Refused({ reason: `wire refuses ${caller}` });

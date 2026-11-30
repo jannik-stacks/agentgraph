@@ -11,7 +11,7 @@ import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { schedule } from '../src/plugins/index.ts';
 import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
 import echo from './fixtures/remote/echo.ts';
-import { Bind, Count } from './fixtures/remote/wire.ts';
+import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const data = process.env.AGENTGRAPH_DATA!;
@@ -23,8 +23,8 @@ const connect = (list: unknown[] = [echo], settings: Record<string, unknown> = {
     { dir, launch: makeProcessArgs }
   );
 
-const waitFor = async (path: string) => {
-  for (let i = 0; i < 100 && !existsSync(path); i++) await sleep(50);
+const waitFor = async (path: string, text = 'true') => {
+  for (let i = 0; i < 100 && !(existsSync(path) && readFileSync(path, 'utf8') === text); i++) await sleep(50);
   return readFileSync(path, 'utf8');
 };
 
@@ -39,6 +39,17 @@ describe('a plugin listed with container', () => {
     controller.abort();
     await iterator.return?.();
     expect(await waitFor(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
+  });
+
+  it('interrupts a served handler that answers once when the call aborts', async () => {
+    const registry = await connect();
+    const controller = new AbortController();
+    const host = registry.openRequests('engine', { data, env: {} }, controller.signal);
+    const waited = host.need('wire.wait', { marker: 'waited' }, Wait).catch((e: unknown) => e);
+    await waitFor(join(data, 'plugins', 'wire', 'waited'), 'started');
+    controller.abort();
+    await waited;
+    expect(await waitFor(join(data, 'plugins', 'wire', 'waited'))).toBe('true');
   });
 
   it('carries a declared error back as its class', async () => {
