@@ -6,14 +6,13 @@ import { expect, it } from 'vitest';
 import { makeInstanceHost, runLocalActions } from '../src/engine.ts';
 
 import { harnesses, loadShippedGraph } from './fixtures.ts';
-import { writeTriggeringIssue } from '../src/main.ts';
+import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import { makeTrackerSetup } from '../src/services.ts';
-import type { Instance } from '../src/settings.ts';
 import { findSubjects } from '../src/subjects.ts';
+import { writeClosedIssue } from '../src/plugins/pulls.ts';
 
 it('starts, says and closes on a third tracker plugin that core does not know', async () => {
   const setup = await makeTrackerSetup({
-    tracker: 'memo',
     config: join(import.meta.dirname, 'fixtures/memo-tracker/agentgraph.config.ts'),
     repo: 'o/r',
     studio: '',
@@ -27,14 +26,9 @@ it('starts, says and closes on a third tracker plugin that core does not know', 
   );
   const issue = await writeTriggeringIssue({ ...graph, trust: ['morgan'] }, writer, 'Fix it', 'morgan', 'issue');
   const data = mkdtempSync(join(tmpdir(), 'agentgraph-memo-'));
-  const host = makeInstanceHost(
-    { data },
-    { layer: writer, local: setup.local },
-    { instance: { data, owner: 'morgan' } as Instance, drive: async () => [] }
-  );
-  const closed = await Effect.runPromise(
-    runLocalActions(host, client => Effect.andThen(client.say({ issue, text: 'go on' }), client.close({ issue })))
-  );
+  const host = makeInstanceHost({ data }, { layer: writer, local: setup.local }, { drive: async () => [] });
+  await Effect.runPromise(runLocalActions(host, client => client.say({ issue, text: 'go on' })));
+  const closed = await Effect.runPromise(Effect.provide(writeClosedIssue(data, issue), writer));
   const [note] = await Effect.runPromise(Effect.provide(findSubjects(), writer));
   expect([issue, closed, note]).toEqual([1, [1], expect.objectContaining({ author: 'morgan', state: 'closed' })]);
   expect((globalThis as { memoNotes?: { comments: string[] }[] }).memoNotes?.[0]?.comments).toEqual([

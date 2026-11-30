@@ -1,12 +1,10 @@
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
-import { ConfigProvider, Effect, type Layer } from 'effect';
-import { readGraphSource, readInstance, runGit, runRepoGit, writeInstance } from '../src/instance.ts';
-import { findBranch, findBranchIssue } from '../src/plugins/pulls.ts';
-import { findPull } from '../src/plugins/folder.ts';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+import { findRepo, readGraphSource, readInstance, runGit, runRepoGit, writeInstance } from '../src/instance.ts';
+import { readEngineEnv, readEnvFile } from '../src/main.ts';
+import { readConfiguredPlugins, readHostSettings } from '../src/services.ts';
 import { isCommittedGraph } from '../src/mirror.ts';
 import type { Instance } from '../src/settings.ts';
-import { findSubjects, type Subjects } from '../src/subjects.ts';
 
 export const writeInstanceProvider = (i: Instance, provider: string) => {
   i.provider = provider;
@@ -52,15 +50,20 @@ export const formatGraphName = async (i: Instance, graph: string) => {
   return `.agentgraph/ at ${i.base} ${at}`.trim();
 };
 
-export const findPullIssue = (
-  tracker: Layer.Layer<Subjects>,
-  data: string,
-  n: number,
-  config: ConfigProvider.ConfigProvider
-) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const pull = findPull(yield* findSubjects(), n, yield* findBranch(data, n));
-      return (pull && (yield* findBranchIssue(data, pull.pull.branch))) ?? n;
-    }).pipe(Effect.provide(tracker), Effect.provideService(ConfigProvider.ConfigProvider, config))
+export const readInstanceVerbs = async (argv: string[]) => {
+  const head = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv;
+  const [data, repo, config, name] = ['data', 'repo', 'config', 'instance'].map(flag => {
+    const at = head.findIndex(arg => arg === `--${flag}` || arg.startsWith(`--${flag}=`));
+    return at < 0 ? undefined : head[at]!.includes('=') ? head[at]!.slice(flag.length + 3) : head[at + 1];
+  });
+  const root = await readHostSettings({ data }).then(
+    host => host.data,
+    () => undefined
   );
+  const saved = root && name ? readInstance(root, name) : undefined;
+  const checkout = saved && !repo ? saved.checkout : await findRepo(resolve(repo ?? '.'));
+  const i = saved ?? (root && checkout ? readInstance(root, name ?? basename(checkout)) : undefined);
+  const flags = config ? { AGENTGRAPH_CONFIG: resolve(config) } : {};
+  const env = await readEngineEnv([process.env, await readEnvFile(i?.env), flags]);
+  return (await readConfiguredPlugins(env.AGENTGRAPH_CONFIG ?? '')).verbs;
+};

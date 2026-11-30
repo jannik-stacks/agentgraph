@@ -14,7 +14,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, readSubjectEvents, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
 import { builtinTriggers, fakeDocker, harnesses, makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
-import { folder, makeFolderLayer } from '../src/plugins/folder.ts';
+import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { findStatus, git, issuePath, tmp, writePlugin, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { startTime } from './setup/global.ts';
 import {

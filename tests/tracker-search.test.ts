@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
+import { writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { findSubjects } from '../src/subjects.ts';
 import { tmp, issuePath } from './kit.ts';
 

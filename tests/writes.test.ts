@@ -1,6 +1,6 @@
 import { Effect, Layer } from 'effect';
 import { expect, test } from 'vitest';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { readSubject, Subjects, writeSubject } from '../src/subjects.ts';
 import { getOperationKey, useRunLink, writeOnce, writeStatus } from '../src/run/settle.ts';
 import { transition } from '../src/workflow.ts';

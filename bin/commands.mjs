@@ -22,9 +22,18 @@ const takes = file => readUsage(root, `bin/${file}`);
 const known = Object.fromEntries(bins.map(f => [f, takes(f)]));
 known['../infra/local/sandbox/agi.mjs'] = takes('../infra/local/sandbox/agi.mjs');
 const table = takes('cli.ts');
+const plugin = read('examples/plugins/trackers/folder-cli.ts');
 known['run.ts'] = {
-  flags: new Set([...known['run.ts'].flags, ...table.flags]),
-  words: new Set([...known['run.ts'].words, ...table.words]),
+  flags: new Set([
+    ...known['run.ts'].flags,
+    ...table.flags,
+    ...[...plugin.matchAll(/flags: \[([^\]]*)\]/g)].flatMap(m => [...m[1].matchAll(/'([\w-]+)'/g)].map(f => f[1])),
+  ]),
+  words: new Set([
+    ...known['run.ts'].words,
+    ...table.words,
+    ...[...plugin.matchAll(/^ {2}([a-z][\w-]*): \{/gm)].map(m => m[1]),
+  ]),
 };
 const everyFlag = new Set(Object.values(known).flatMap(k => [...k.flags]));
 

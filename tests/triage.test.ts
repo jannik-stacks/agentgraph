@@ -17,7 +17,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { findSubjects, readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
 import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubjects, wrapRequest } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { type Run, type SessionEvent } from '../src/types.ts';
 import { graph as plain, makeTestEvent } from './world.ts';

@@ -7,7 +7,7 @@ import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { createStudioServer, runStudioAction, startStudioServer, studioDir } from './studio.ts';
-import { writeIssueFile } from '../src/plugins/folder.ts';
+import { writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import { makeRun, makeIssueSubject } from './kit.ts';
 
 const sdk = pathToFileURL(join(studioDir, '../src/plugin.ts')).href;
@@ -26,7 +26,7 @@ export default makePlugin({ name: '${name}', ${plugins[name]} });
   );
   writeFileSync(
     join(dir, 'agentgraph.config.ts'),
-    `import config from ${JSON.stringify(join(studioDir, '../agentgraph.config.ts'))};
+    `import config from ${JSON.stringify(join(studioDir, '../examples/plugins/trackers/agentgraph.config.ts'))};
 ${names.map((_, i) => `import p${i} from './p${i}.ts';`).join('\n')}
 export default { ...config, plugins: [...config.plugins, ${names.map((_, i) => `p${i}`).join(', ')}] };
 `
@@ -341,7 +341,7 @@ it('reads ?data= only inside the stores a studio page watches', async () => {
   writeFileSync(join(graph!, 'settings.yaml'), 'plugins: {}\n');
   writeFileSync(
     join(root, 'agentgraph.config.ts'),
-    `import config from ${JSON.stringify(join(studioDir, '../agentgraph.config.ts'))};
+    `import config from ${JSON.stringify(join(studioDir, '../examples/plugins/trackers/agentgraph.config.ts'))};
 export default { ...config, bench: { sets: [${JSON.stringify(shared!)}] } };
 `
   );

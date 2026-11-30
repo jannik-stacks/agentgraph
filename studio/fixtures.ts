@@ -146,11 +146,12 @@ export const makeStudioDevApiPlugin = (
     },
     async load(source) {
       if (source === '\0virtual:served') {
-        const served = (await reader.read()).map(({ name, title, problems, local }) => ({
+        const served = (await reader.read()).map(({ name, title, problems, local, verbs }) => ({
           name,
           title,
           problems,
           local,
+          verbs,
         }));
         return {
           code: `export const served = ${JSON.stringify(served)};`,

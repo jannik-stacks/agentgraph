@@ -12,7 +12,7 @@ let state: {
   makeLiveJsonAtom: (path: string, topics: string[], read?: undefined, instance?: string) => Atom;
 };
 const fetched: string[] = [];
-const served = (name: string) => ({ name, title: name, local: false, problems: [] });
+const served = (name: string) => ({ name, title: name, local: false, verbs: [], problems: [] });
 const asked = (instance = 'bench') => fetched.filter(url => url === `/api/topic?instance=${instance}`).length;
 
 beforeAll(async () => {

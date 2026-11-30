@@ -9,7 +9,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, loadShippedGraph } from './fixtures.ts';
-import { makeFolderLayer } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, issuePath, writeIssueAt } from './kit.ts';
 import { formatReason, type Agent, type SessionEvent } from '../src/types.ts';
 

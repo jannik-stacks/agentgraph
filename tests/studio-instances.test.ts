@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { readInstanceEnv } from '../src/main.ts';
 import { ensureInstance } from '../src/instance.ts';
 import { seeded } from './fixtures.ts';
@@ -136,7 +136,7 @@ it('ignores instance settings from the shell when it serves several instances, a
     );
   }
   vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['left', 'right'] }));
-  vi.stubEnv('AGENTGRAPH_TRACKER', 'github');
+  vi.stubEnv('AGENTGRAPH_TRACKER_DIR', join(dir, 'elsewhere'));
   const warned = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     const served = await makeServedGraphs().read();
@@ -144,7 +144,7 @@ it('ignores instance settings from the shell when it serves several instances, a
       { name: 'left', local: true, problems: [] },
       { name: 'right', local: true, problems: [] },
     ]);
-    expect(warned).toHaveBeenCalledWith(expect.stringContaining('ignoring AGENTGRAPH_TRACKER from the shell'));
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining('ignoring AGENTGRAPH_TRACKER_DIR from the shell'));
   } finally {
     warned.mockRestore();
     vi.unstubAllEnvs();
@@ -165,5 +165,28 @@ it.each(['plugins', 'runs'])('refuses to serve an instance named %s, which would
   expect([ran.status, ran.stderr.trim()]).toEqual([
     2,
     `an instance named ${name} would hide the studio pages at /${name}; rename ${join(root, name)}`,
+  ]);
+});
+
+it('serves an instance whose tracker folder is set apart from its own, and names its verbs', async () => {
+  const { root: dir, seed } = seeded('studio-tracker-dir', { 'README.md': 'hello' });
+  removeAfter(dir);
+  const root = join(dir, 'instances');
+  const i = await ensureInstance(root, 'moved', seed);
+  writeFileSync(
+    join(i.dir, 'instance.yaml'),
+    `checkout: ${seed}\nbase: main\nowner: o\nexported: {}\ngraph: ${starter}\n`
+  );
+  const tracker = join(dir, 'elsewhere');
+  mkdirSync(tracker);
+  renameSync(join(i.tracker, 'origin.git'), join(tracker, 'origin.git'));
+  vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['moved'] }));
+  vi.stubEnv('AGENTGRAPH_TRACKER_DIR', tracker);
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const [served] = await makeServedGraphs().read();
+  expect([served?.problems, served?.local, served?.verbs]).toEqual([
+    [],
+    true,
+    expect.arrayContaining(['say', 'merge', 'review']),
   ]);
 });

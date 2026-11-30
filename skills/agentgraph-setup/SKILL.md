@@ -115,10 +115,12 @@ user, in plain short sentences:
   correctly. The [graph reference](https://github.com/jannik-stacks/agentgraph/blob/main/docs/reference.md)
   lists every field.
 - The proposals they did not pick, so they can revisit them.
-- How to try it locally: with Docker running as a non-root user, `git config user.name` set and an Anthropic
-  key, `export ANTHROPIC_API_KEY=...` then `agi start --provider anthropic --save --dir .agentgraph "<a small
-  task>"`. The first start builds the sandbox image, about 3 minutes. Once the folder is committed, plain
-  `agi start` and the GitHub App read it.
+- How to try it locally, without GitHub: with a clone of agentgraph, Docker running as a non-root user,
+  `git config user.name` set and an Anthropic key, `export ANTHROPIC_API_KEY=...
+  AGENTGRAPH_CONFIG=<clone>/examples/plugins/trackers/agentgraph.config.ts`, then `agi open --provider
+  anthropic --save --dir .agentgraph "<a small task>"`. That config swaps GitHub for the folder tracker, which
+  keeps issues on disk. The first run builds the sandbox image, about 3 minutes. Once the folder is committed,
+  `agi open` and the GitHub App read it.
 
 Ask before committing anything. If they say yes, commit only that folder on a branch of their choosing, with
 `git commit -- .agentgraph` so other staged work stays out. The repo's commit hooks run its own code; say so

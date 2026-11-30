@@ -3,7 +3,13 @@ import { join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { ConfigProvider, Config, Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
-import { ensureGraph, ensureInstanceGraph, ensureInstance, findInstances } from '../src/instance.ts';
+import {
+  ensureGraph,
+  ensureInstanceGraph,
+  ensureInstance,
+  findInstances,
+  readPickedInstance,
+} from '../src/instance.ts';
 import { readInstanceEnv } from '../src/main.ts';
 import { hostSettings } from '../src/services.ts';
 import { commit } from './kit.ts';
@@ -49,11 +55,13 @@ it('reads every instance field strictly and resolves paths against its folder', 
     image: 'sandbox:custom',
     limits: { parallel: 1 },
   });
-  writeFileSync(file, stringify({ ...record, unknown: true }));
+  writeFileSync(file, stringify({ ...record, tracker: 'ready' }));
+  const rejected = `instance live: ${file}: Expected no excess property at ["tracker"]`;
   const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(findInstances(join(root, 'instances'))).toEqual([]);
-  expect(warn).toHaveBeenCalledWith(expect.stringContaining(`skipping ${file}: `));
+  expect(warn).toHaveBeenCalledWith(`skipping ${rejected}`);
   warn.mockRestore();
+  await expect(readPickedInstance(join(root, 'instances'), 'live', false)).rejects.toThrow(rejected);
   writeFileSync(file, stringify(record));
   await expect(ensureGraph(read!)).resolves.toBe(seed);
 });
@@ -119,22 +127,14 @@ it('treats an empty AGENTGRAPH_PROVIDER as unset so the record provider wins', a
   }
 });
 
-const readTracker = async (instance: object, flags = {}) =>
-  (await readInstanceEnv({ data: '/unused', ...instance }, {}, {}, flags)).env.AGENTGRAPH_TRACKER;
+const readTracker = async (instance: object) =>
+  (await readInstanceEnv({ data: '/unused', ...instance })).settings.tracker;
 
-it('lets an instance tracker beat the tracker env and the App env, below the --tracker flag', async () => {
-  for (const name of ['AGENTGRAPH_TRACKER', 'AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_KEY_FILE'])
-    vi.stubEnv(name, '');
-  vi.stubEnv('AGENTGRAPH_APP_ID', '42');
-  try {
-    expect(await readTracker({})).toBe('github');
-    expect(await readTracker({ trackerName: 'folder' })).toBe('folder');
-    vi.stubEnv('AGENTGRAPH_TRACKER', 'github');
-    expect(await readTracker({ trackerName: 'folder' })).toBe('folder');
-    expect(await readTracker({ trackerName: 'folder' }, { AGENTGRAPH_TRACKER: 'github' })).toBe('github');
-  } finally {
-    vi.unstubAllEnvs();
-  }
+it('picks the tracker from the plugin list in the instance env, over the shell', async () => {
+  const { root } = seeded('instance-tracker', { 'file.txt': 'content' });
+  const env = join(root, 'github.env');
+  writeFileSync(env, `AGENTGRAPH_CONFIG=${join(import.meta.dirname, '..', 'agentgraph.config.ts')}\n`);
+  expect([await readTracker({}), await readTracker({ env })]).toEqual(['folder', 'github']);
 });
 
 it('picks the runner from --runner, then the instance env file, then instance.yaml, then the shell, then local', async () => {

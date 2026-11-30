@@ -5,11 +5,10 @@ import { parseEnv } from 'node:util';
 import { ConfigProvider, Effect, identity, Layer, Struct } from 'effect';
 import { runInstruction, type Instruction } from './run/instruction.ts';
 import { syncIssue, type DriveFork } from './run/sync.ts';
-import { isBotLogin } from './event.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
 import { findTriggerColumns } from './run/events.ts';
-import { readSubjectEvents, type Subjects, writeSubject } from './subjects.ts';
+import { readSubjectEvents } from './subjects.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
@@ -32,7 +31,7 @@ const instanceSettings = [
   'AGENTGRAPH_APP_ID',
   'AGENTGRAPH_APP_KEY',
   'AGENTGRAPH_APP_KEY_FILE',
-  'AGENTGRAPH_TRACKER',
+  'AGENTGRAPH_TRACKER_DIR',
   'AGENTGRAPH_REPO',
   'AGENTGRAPH_TRUST',
   'AGENTGRAPH_DIR',
@@ -69,7 +68,6 @@ const readInstanceVars = (i: Partial<Instance>): Vars => ({
   AGENTGRAPH_TRUST: i.trust?.join(','),
   AGENTGRAPH_IMAGE: i.image,
   AGENTGRAPH_PROVIDER: i.provider,
-  AGENTGRAPH_TRACKER: i.trackerName,
   AGENTGRAPH_RUNNER: i.runner,
   AGENTGRAPH_DIR: i.graph,
 });
@@ -91,7 +89,6 @@ export const readInstanceEnv = async (
     Object.assign(env, {
       AGENTGRAPH_REPO: env.AGENTGRAPH_REPO ?? '',
       ...(env.AGENTGRAPH_TRUST === undefined && instance.owner !== undefined && { AGENTGRAPH_TRUST: instance.owner }),
-      AGENTGRAPH_TRACKER_DIR: instance.tracker ?? '',
       ...(instance.data && { AGENTGRAPH_DATA: instance.data }),
       ...(env.AGENTGRAPH_STUDIO_URL &&
         instance.dir && {
@@ -103,40 +100,9 @@ export const readInstanceEnv = async (
     Effect.provideService(ConfigProvider.ConfigProvider, makeEnvProvider({ AGENTGRAPH_REPO: '', ...env })),
     Effect.runPromise
   );
-  env.AGENTGRAPH_TRACKER = settings.tracker ||= instance ? 'folder' : '';
+  if (instance?.tracker && !settings.trackerDir && settings.trackerEnv.includes('AGENTGRAPH_TRACKER_DIR'))
+    env.AGENTGRAPH_TRACKER_DIR = settings.trackerDir = instance.tracker;
   return { env, config: makeEnvProvider(env), settings };
-};
-
-export const writeTriggeringIssue = async (
-  graph: Graph,
-  tracker: Layer.Layer<Subjects>,
-  text: string,
-  author: string,
-  workflow?: string,
-  more: string[] = []
-): Promise<number> => {
-  const labelled = Object.values(graph.workflows).flatMap(w =>
-    w.on.issues?.label ? [[w.name, w.on.issues.label]] : []
-  );
-  const picked = labelled.filter(([name]) => (workflow ?? name) === name);
-  const label = picked.length === 1 ? picked[0]![1]! : undefined;
-  if (!label)
-    throw new Error(`name one workflow with a label: --workflow ${picked.map(([name]) => name).join('|') || '<name>'}`);
-  if (labelled.filter(([, l]) => l === label).length > 1) throw new Error(`${label} starts more than one workflow`);
-  if (isBotLogin(author) || (graph.trust && !graph.trust.includes(author)))
-    throw new Error(`${author} may not start runs on this graph`);
-  const [title = '', ...body] = text.split('\n');
-  const applied = await Effect.runPromise(
-    writeSubject(0, {
-      kind: 'issue',
-      ...(graph.milestone !== undefined && { milestone: graph.milestone }),
-      title,
-      body: body.join('\n').trim(),
-      labels: [...new Set([label, ...more])],
-    }).pipe(Effect.provide(tracker))
-  );
-  if (!applied.ok || !applied.id) throw new Error(applied.reason ?? 'tracker did not return an issue number');
-  return Number(applied.id);
 };
 
 export const findTemporaryPaths = (data: string): string[] => {
