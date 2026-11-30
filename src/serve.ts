@@ -419,7 +419,7 @@ type PluginSpec = {
   data: string;
 };
 
-const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => string[]) => {
+const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => string[], evict: () => void) => {
   const container = spec.container === true ? {} : spec.container;
   const sockets = join(spec.data, 'sockets', randomUUID().slice(0, 8));
   const files = join(spec.data, 'plugins', spec.name);
@@ -439,11 +439,12 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
+  const exited = once(child, 'exit');
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => (stderr += chunk)).pipe(process.stderr, { end: false });
   const [line] = await Promise.race([
     once(createInterface({ input: child.stdout }), 'line'),
-    once(child, 'exit').then(([code]) => {
+    exited.then(([code]) => {
       throw new Error(/^\w*Error: (.*)$/m.exec(stderr)?.[1] ?? `plugin ${spec.module} exited ${code}`);
     }),
   ]);
@@ -471,7 +472,9 @@ const runPlugin = async (spec: PluginSpec, launch: (launch: PluginLaunch) => str
       ])
     )
   );
-  await listenSocket(join(sockets, 'engine.sock'), secret, request => needed.handler(request));
+  const server = await listenSocket(join(sockets, 'engine.sock'), secret, request => needed.handler(request));
+  const close = () => (evict(), server.close(), rm(sockets, { recursive: true, force: true }));
+  void exited.then(close, close);
   const keys = claims.flatMap(claim => (claim.at === 'settings' && claim.key !== name ? [claim.key] : []));
   const send =
     (tag: string): RequestHook =>
@@ -517,9 +520,12 @@ export const startPlugin = (spec: PluginSpec, launch: (launch: PluginLaunch) => 
   const key = JSON.stringify([spec, launch.name]);
   const known = plugins.get(key);
   if (known) return known;
-  const started = runPlugin(spec, launch);
+  const evict = () => {
+    if (plugins.get(key) === started) plugins.delete(key);
+  };
+  const started = runPlugin(spec, launch, evict);
   plugins.set(key, started);
-  started.catch(() => plugins.delete(key));
+  started.catch(evict);
   return started;
 };
 

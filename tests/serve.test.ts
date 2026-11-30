@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,6 +11,7 @@ import { type GraphKeys, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { schedule } from '../src/plugins/index.ts';
 import { makeReadHandlers } from '../src/plugins/subjects.ts';
+import { Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
 import { First } from './fixtures/remote/relay.ts';
 import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
@@ -246,6 +247,27 @@ await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { di
       timeout: 10_000,
     });
     expect(run.status).toBe(0);
+  });
+
+  it('starts a crashed plugin again and removes its sockets', async () => {
+    const sockets = join(data, 'sockets');
+    mkdirSync(sockets, { recursive: true });
+    const before = new Set(readdirSync(sockets));
+    const open = async () =>
+      (await readPlugins([], { './crash.ts': { container: true } }, { dir, launch: makeProcessArgs })).openRequests(
+        'engine',
+        { data, env: {} }
+      );
+    const first = await open();
+    const pid = await first.need('crash.pid', undefined, Pid);
+    const own = join(
+      sockets,
+      readdirSync(sockets).find(name => !before.has(name))!
+    );
+    await first.need('crash.exit', undefined, Exit).catch(() => {});
+    for (let i = 0; i < 100 && existsSync(own); i++) await sleep(50);
+    expect(existsSync(own)).toBe(false);
+    expect(await (await open()).need('crash.pid', undefined, Pid)).not.toBe(pid);
   });
 
   it('serves nothing without a secret', () => {
