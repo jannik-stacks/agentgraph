@@ -3,16 +3,15 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlin
 import { delimiter, dirname, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { Tracker } from '../src/tracker.ts';
 import {
   findIssueNumbers,
-  folderTracker,
   mergePull,
   runLocked,
   writeClosed,
   writeComment,
   writeIssueFile,
   writePullToRepo,
+  makeFolderLayer,
 } from '../src/plugins/folder.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { ensureGraph, ensureInstance, ensureBase } from '../src/instance.ts';
@@ -28,6 +27,7 @@ import { createLoopLock, findLoopLock, readLoopHolder } from '../src/owner.ts';
 import { type SessionEvent } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
+import { findSubjects } from '../src/reads.ts';
 import { harnesses, reply, start, wrote, makeCliCall, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import type { Services } from '../src/run/execute.ts';
 import { findStatus, git, issuePath, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -219,7 +219,7 @@ await runLocked(dir, async () => {
     const exited = new Promise(done => child.on('exit', done));
     await new Promise<void>(held => child.stdout.on('data', () => held()));
     const [listed] = await Promise.all([
-      Effect.runPromise(Effect.flatMap(Tracker, f => f.issues()).pipe(Effect.provide(folderTracker(dir)))),
+      Effect.runPromise(findSubjects().pipe(Effect.provide(makeFolderLayer(dir)))),
       writeComment(dir, 'morgan', n, 'second'),
     ]);
     expect(await exited).toBe(0);
@@ -500,7 +500,7 @@ await runLocked(dir, async () => {
         effect.pipe(
           Effect.provide(
             Layer.mergeAll(
-              folderTracker(w.dir),
+              makeFolderLayer(w.dir),
               fileStore(w.data),
               hostSandbox(w.origin),
               replaySession([[start('router'), reply({ kind: 'comment', body: 'Here is why.' })]])
@@ -709,7 +709,7 @@ export default { ...config, plugins: [...config.plugins, moved] };`
     expect(
       await writeTriggeringIssue(
         { ...graph, trust: [i.owner] },
-        folderTracker(i.tracker, i.owner),
+        makeFolderLayer(i.tracker, i.owner),
         'Add a greeting',
         i.owner,
         'issue'
@@ -725,7 +725,7 @@ export default { ...config, plugins: [...config.plugins, moved] };`
     const run = async (turns: SessionEvent[][], issue: number | 'all' = 1) =>
       main({ graph: sandboxGraph, issue, data: i.data, marked: true, base: i.base, setup: await readTestSetup() }, s =>
         Layer.mergeAll(
-          folderTracker(s.tracker as string, undefined, s.trust),
+          makeFolderLayer(s.tracker as string, undefined, s.trust),
           fileStore(s.data),
           hostSandbox(join(s.tracker as string, 'origin.git')),
           replaySession(turns)

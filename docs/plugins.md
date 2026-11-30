@@ -1,22 +1,17 @@
 # Plugins
 
 ```ts
-import { makePlugin, tool } from '@jannik-stacks/agi/plugins';
+import { definePlugin, FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 
 export default makePlugin({
   name: 'issues',
+  needs: definePlugin({ name: 'issues', needs: { find: FindSubjects } }).needs,
   tools: {
     issues: tool({
       description: 'Search issues in this repository by keywords',
       inputSchema: Schema.Struct({ query: Schema.String }),
-      execute: async ({ query }, ctx) =>
-        (await ctx.tracker.searchIssues(query, { limit: 10 })).map(({ number, title, url, body }) => ({
-          number,
-          title,
-          url,
-          body: body.slice(0, 500),
-        })),
+      execute: async ({ query }, ctx) => ctx.need('subjects.find', { query, limit: 10 }),
     }),
   },
 });
@@ -72,20 +67,20 @@ const dashboard = makeRemotePlugin({ manifest, spawn: new URL('./dashboard/dashb
 export default { ...config, plugins: [...config.plugins, dashboard], bench: { sets: [] } };
 ```
 
-The config gives the engine the manifest for graph validation. On the first service call it opens the URL or starts a child process, then compares `GET /manifest` with the configured JSON. A mismatch fails the call. A spawned service runs as the host user in `<data>/plugins/<name>`. A URL service can run in a separate container. <!-- code: src/remote-plugin.ts#makeService src/remote-plugin.ts#openService src/remote-plugin.ts#startService examples/deploy/plugin/compose.yaml -->
+The config gives the engine the manifest for graph validation. On the first service call it opens the URL or starts a child process, then compares `GET /manifest` with the configured JSON. A mismatch fails the call. A manifest field this engine does not know fails the load, so a manifest from another version is not half read. A spawned service runs as the host user in `<data>/plugins/<name>`. A URL service can run in a separate container. <!-- code: src/remote-plugin.ts#makeService src/remote-plugin.ts#openService src/remote-plugin.ts#startService examples/deploy/plugin/compose.yaml -->
 
 | Service environment | Use |
 | --- | --- |
 | `AGENTGRAPH_PLUGIN_ARGS` | JSON argument to the exported plugin factory. A module may also export a definition. |
 | `AGENTGRAPH_PLUGIN_SETTINGS` | Graph settings for a spawned service. Configure these on the server for a URL service. |
-| `AGENTGRAPH_PLUGIN_SECRET` | Bearer secret. Spawn generates one. A URL service checks it if set. |
+| `AGENTGRAPH_PLUGIN_SECRET` | Bearer secret. Spawn generates one. A service with `AGENTGRAPH_PLUGIN_PORT` refuses to start without it. |
 | `AGENTGRAPH_PLUGIN_PORT` | Listen on all interfaces at this port. Without it the child uses a free loopback port and exits when stdin closes. |
 
 The service imports the module and calls its factory before clearing the setup variables. In the [Compose example](../examples/deploy/plugin/compose.yaml), `limits` needs no service settings, because the engine sends its keys with each call. <!-- code: src/plugin-service.ts src/define.ts#definePlugin -->
 
-Tools, hooks and page reads use `POST /tools/<name>`, `/hooks/<kind>` and `/page`. A service can request an operation on the open response stream. The caller answers at `/answers` with the call and request IDs. The host checks which operations the call allows. A hook can write a `comment`, `label`, `react` or `field` proposal only on the run's issue and the issues the engine delivered to it. <!-- code: src/remote-plugin.ts#answer src/plugin-service.ts#routes src/plugin-service.ts#server src/run/events.ts#readHooks -->
+Tools, hooks and page reads use `POST /tools/<name>`, `/hooks/<kind>` and `/page`. A hook or request call must name its caller, subject and operation, or the service answers 400. A service can request an operation on the open response stream. The caller answers at `/answers` with the call and request IDs. The host checks which operations the call allows. A hook can write a `comment`, `label`, `react` or `field` proposal only on the run's issue and the issues the engine delivered to it. <!-- code: src/remote-plugin.ts#answer src/plugin-service.ts#routes src/plugin-service.ts#server src/run/events.ts#readHooks -->
 
-A plugin lists the requests it handles in `handles` and the requests it calls in `needs`. The engine builds one handler table at load. A request with two handlers, a required need without a handler, or a need whose schemas differ from the handler's is a load error. A call checks the payload, result and error against the request schemas. The handler runs with its own keys, files and environment. The engine sets the caller, the subject and an operation ID, and a payload cannot change them. The subject is the run's item as `{ plugin, id }`: the tracker plugin that owns it and its ID there, such as `{ plugin: 'github', id: '178' }`. Hook inputs carry no issue number; a hook reads `subject` from its context. A service answers a request at `POST /requests/<name>`, and a `Refused` error keeps its tag across the service. GitHub handles `board.setField`. The engine handles `instances.read` itself and answers a watch with the instances it serves. <!-- code: src/dispatch.ts#makeHandlers src/dispatch.ts#makeDispatch src/requests.ts#runRequest src/define.ts#definePlugin src/plugins/github.ts#github -->
+A plugin lists the requests it handles in `handles` and the requests it calls in `needs`, and it can call only those; the engine itself may call any handled request. A request that streams, such as `events` or `command.run`, takes an `async function*` hook, and a request that answers once takes a plain hook. A request listed twice, a handled request without a hook, or a schema check the digest cannot represent fails `definePlugin`. The engine builds one handler table at load. A request with two handlers, a required need without a handler, or a need whose schemas differ from the handler's is a load error. A call checks the payload, result and error against the request schemas. The handler runs with its own keys, files and environment. The engine sets the caller, the subject and an operation ID, and a payload cannot change them. The subject is the run's item as `{ plugin, id }`: the tracker plugin that owns it and its ID there, such as `{ plugin: 'github', id: '178' }`. Hook inputs carry no issue number; a hook reads `subject` from its context. A service answers a request at `POST /requests/<name>`. A declared error is encoded with the request's error schema where the handler throws it and decoded once at the caller, so a `Refused` or a plain string error crosses a service unchanged. GitHub handles `board.setField`. The engine handles `instances.read` itself and answers a watch with the instances it serves. <!-- code: src/dispatch.ts#makeHandlers src/dispatch.ts#makeDispatch src/requests.ts#runRequest src/define.ts#definePlugin src/plugins/github.ts#github -->
 
 ## Settings
 
@@ -160,7 +155,7 @@ An event hook gets the event, issue, run and proposed move. It can use `signal` 
 export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
 ```
 
-A loop starts each non-tracker watch and the selected tracker's watch, once per plugin name across its instances. `readInstances()` lists the instances the plugin serves and their workflow `on` maps. A served watch holds `POST /watch` open until the host closes the call. It can ask to deliver events. Its instance handles cannot read tracker events. See [run starts](workflows.md#run-starts) for event ownership and schedule slots. <!-- code: src/services.ts#pickTracker src/run/watch.ts#makeWatchHost src/remote-plugin.ts#makeService src/plugin-service.ts#watchUntilClosed -->
+A loop starts each non-tracker watch and the selected tracker's watch, once per plugin name across its instances. `readInstances()` lists the instances the plugin serves and their workflow `on` maps. A served watch holds `POST /watch` open until the host closes the call. It can ask to deliver events. Its instance handles cannot read tracker events. A watch gets a `signal`; stopping the watch aborts it and every request the watch is waiting on. An `events` hook of `definePlugin` reads only its plugin settings key. When it yields an invalid item or a delivery fails, the engine closes the stream, logs why and starts it again after a backoff of up to one minute. See [run starts](workflows.md#run-starts) for event ownership and schedule slots. <!-- code: src/services.ts#pickTracker src/run/watch.ts#makeWatchHost src/remote-plugin.ts#makeService src/plugin-service.ts#watchUntilClosed -->
 
 `deliver({ instance, events, sweep })` returns `{ added, dropped }` or `{ why }`. The inbox deduplicates events, drops malformed or future-dated entries (over five minutes ahead), and rejects entries with a source or a call. A sweep requests a tracker scan. <!-- code: src/run/watch.ts#makeWatchHost src/run/inbox.ts#appendInboxEvents -->
 
@@ -168,11 +163,13 @@ A loop starts each non-tracker watch and the selected tracker's watch, once per 
 
 ## Trackers
 
-A tracker factory receives the repository, Studio URL and optional tracker directory. It returns `layer(trust)` for issue reads and writes, and an `origin` for git. A folder tracker also supplies local review, merge, close and export operations. A custom tracker can wrap the shipped factory and preserve its origin. [Folder tracker example](../examples/plugins/trackers/my-folder.ts). <!-- code: src/plugin.ts#TrackerHost src/tracker.ts#TrackerSetup src/services.ts#makeTrackerSetup -->
+A tracker factory receives the repository, Studio URL and optional tracker directory. It returns `layer(trust)`, whose service handles the write requests `subject.write`, `subject.findWrite`, `subject.setStatus` and `subject.setHeader`, and an `origin` for git. The tracker plugin also handles the `subject.read`, `subjects.find`, `subjects.events` and `checkout.base` requests, which `makeReadHandlers` builds. A folder tracker also supplies local review, merge, close and export operations. A custom tracker can wrap the shipped factory and its read handlers and preserve its origin. [Folder tracker example](../examples/plugins/trackers/my-folder.ts). <!-- code: src/plugin.ts#TrackerHost src/tracker.ts#TrackerSetup src/writes.ts#WriteHandlers src/services.ts#makeTrackerSetup src/plugins/subjects.ts#makeReadHandlers -->
 
 ## Runners
 
-A runner factory takes `RunnerHost` (data folder, image, cache and direct hosts) and returns a `Runner` layer. `open` supplies command execution for a checkout. `whyRefused` reports settings it cannot enforce. `makeBoxRunner({ op, run })` in `@jannik-stacks/agi/runners` connects a remote runner. See [runner selection](sandbox.md#runners) and the [Modal example](../examples/plugins/modal/modal.ts). <!-- code: src/plugin.ts#RunnerHost src/sandbox.ts#Runner src/plugins/runners/remote.ts#makeBoxRunner -->
+A runner factory takes `RunnerHost` (data folder, image, cache and direct hosts) and returns a `Runner` layer. `open` prepares a checkout as a workspace. `whyRefused` reports settings it cannot enforce. `makeBoxRunner({ op, run })` in `@jannik-stacks/agi/runners` connects a remote runner. See [runner selection](sandbox.md#runners) and the [Modal example](../examples/plugins/modal/modal.ts). <!-- code: src/plugin.ts#RunnerHost src/sandbox.ts#Runner src/plugins/runners/remote.ts#makeBoxRunner -->
+
+The engine runs every command through the `command.run` request. The payload holds the argv, workspace references, a profile (network, read-only root, limits, tool relay), environment values, credential references and a timeout. The handler streams `line` frames and then one `exit` frame with the code and usage. An aborted signal stops the command. Credentials travel as references, and the handler reads each value with `credential.read` while the command runs. `makeRunnerPlugin` turns a runner factory into a plugin that handles `command.run` in the opened workspace. `AGENTGRAPH_RUNNER` picks the one handler when several plugins offer it. <!-- code: src/requests.ts#RunCommand src/command.ts#readCommandLines src/plugins/runners/serve.ts#makeRunnerPlugin src/plugin.ts#readPicks -->
 
 ## Comment syntax
 
@@ -180,7 +177,7 @@ A syntax plugin supplies `match(event, { workflows })` and `format(call)`. The f
 
 ## Auth
 
-Studio checks requests and live connections with one auth plugin. Selection uses `npm run dev -- --auth <name>`, instance `AGENTGRAPH_AUTH`, shell `AGENTGRAPH_AUTH`, then `token`. The plugin returns `user`, `login` or `refuse`. The [Cloudflare Access example](../examples/plugins/cloudflare-access.ts) checks signed headers. <!-- code: src/plugin.ts#AuthResult src/services.ts#pickAuth studio/auth.ts#readStudioAuth studio/auth.ts#makeStudioAuthPlugin -->
+Studio checks requests and live connections with one auth plugin. Selection uses `npm run dev -- --auth <name>`, instance `AGENTGRAPH_AUTH`, shell `AGENTGRAPH_AUTH`, then `token`. The plugin handles the `login.check` request and returns `user`, `login` or `refuse`. The [Cloudflare Access example](../examples/plugins/cloudflare-access.ts) checks signed headers. <!-- code: src/requests.ts#CheckLogin src/services.ts#pickAuth studio/auth.ts#readStudioAuth studio/auth.ts#makeStudioAuthPlugin -->
 
 `token` prints a login URL. Set `AGENTGRAPH_STUDIO_TOKEN` for a fixed token. `password` reads `AGENTGRAPH_STUDIO_PASSWORD`. Selecting `none` grants access to anyone who can reach Studio. `AGENTGRAPH_STUDIO_API_TOKEN` grants bearer access when the plugin requests login. Signed sessions last one hour and renew up to twelve hours. `AGENTGRAPH_STUDIO_KEY` takes at least 32 characters. Changed signing inputs invalidate sessions. `POST /auth/logout` clears the cookie. Studio rejects cross-origin writes and live connections. <!-- code: src/plugins/auths.ts studio/auth.ts#makeStudioAuthPlugin -->
 

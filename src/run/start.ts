@@ -1,6 +1,7 @@
 import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
-import { Tracker, formatIssueLinks } from '../tracker.ts';
+import { Tracker, formatIssueLinks, writeSubject } from '../tracker.ts';
+import { findSubjects, readSubject, type Subjects } from '../reads.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
 import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { Store } from '../store.ts';
@@ -44,8 +45,8 @@ export const isPart = (p: IssueProposal): p is Extract<IssueProposal, { relation
 
 const deepest = 3;
 
-const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerError, Tracker> =>
-  Effect.flatMap(Tracker, f => f.issue(n)).pipe(
+const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerError, Subjects> =>
+  readSubject(n).pipe(
     Effect.flatMap(t =>
       t.parent === undefined || above >= deepest ? Effect.succeed(above) : findIssueDepth(t.parent, above + 1)
     )
@@ -56,9 +57,9 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
     if (children.length === 0) return [];
     const tracker = yield* Tracker;
     const n = readIssueNumber(run.subject);
-    const issue = yield* tracker.issue(n);
+    const issue = yield* readSubject(n);
     const depth = yield* findIssueDepth(n);
-    const open = new Map((yield* tracker.issues({ state: 'open' })).map(t => [t.title.trim().toLowerCase(), t.number]));
+    const open = new Map((yield* findSubjects({ state: 'open' })).map(t => [t.title.trim().toLowerCase(), t.number]));
     const keys = children.map((p, i) => getOperationKey(run, n, p, `file:${i}`));
     const cached = yield* Effect.forEach(children, (p, i) =>
       findAppliedBefore(run, n, keys[i]!, isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined)
@@ -101,7 +102,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
       const same = isPart(p) ? undefined : open.get(p.title.trim().toLowerCase());
       if (same !== undefined) {
         const comment: Proposal = { kind: 'comment', body: [p.body, links].join('\n\n') };
-        applied.push(yield* writeOnce(run, same, key, tracker.apply(same, comment), comment));
+        applied.push(yield* writeOnce(run, same, key, writeSubject(same, comment), comment));
         numbers.push(same);
         continue;
       }
@@ -111,7 +112,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
         body: formatParagraphs([p.body, links]),
         ...(isPart(p) ? { parent: n, labels: [`size/${p.size}`] } : { labels: [p.relation] }),
       };
-      const a = yield* writeOnce(run, n, key, tracker.apply(n, filed), filed);
+      const a = yield* writeOnce(run, n, key, writeSubject(n, filed), filed);
       applied.push(a);
       if (!a.ok) break;
       numbers.push(Number(a.id));
@@ -120,7 +121,7 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
     if (parts.length === 0) return applied;
     const summary: Proposal = { kind: 'comment', body: `Split into:\n\n${parts.map(n => `- [ ] #${n}`).join('\n')}` };
     applied.push(
-      yield* writeOnce(run, n, getOperationKey(run, n, summary, 'file-summary'), tracker.apply(n, summary), summary)
+      yield* writeOnce(run, n, getOperationKey(run, n, summary, 'file-summary'), writeSubject(n, summary), summary)
     );
     for (const [i, k] of numbers.entries()) {
       const p = children[i]!;
@@ -131,16 +132,13 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
   }).pipe(useRunLink(run));
 
 export const readFiledIssues = () =>
-  Effect.map(
-    Effect.flatMap(Tracker, f => f.issues({ state: 'open' })),
-    open => {
-      const listed = open.filter(t => t.labels.some(l => l === 'follow-up' || l === 'graph'));
-      return (
-        listed.length > 0 &&
-        `Open follow-up and graph issues. To add to one, propose an issue with its exact title:\n${listed.map(t => `- #${t.number} ${t.title}`).join('\n')}`
-      );
-    }
-  );
+  Effect.map(findSubjects({ state: 'open' }), open => {
+    const listed = open.filter(t => t.labels.some(l => l === 'follow-up' || l === 'graph'));
+    return (
+      listed.length > 0 &&
+      `Open follow-up and graph issues. To add to one, propose an issue with its exact title:\n${listed.map(t => `- #${t.number} ${t.title}`).join('\n')}`
+    );
+  });
 
 export const formatSettled = (run: Run) =>
   `${run.workflow} on #${run.subject.id} ${
@@ -163,7 +161,7 @@ export const findUndispatchable = (
     const [p] = proposed;
     if (!p) return [];
     const w = graph.workflows[p.workflow];
-    const issue = (yield* Effect.flatMap(Tracker, f => f.issues({ state: 'open' }))).find(t => t.number === p.issue);
+    const issue = (yield* findSubjects({ state: 'open' })).find(t => t.number === p.issue);
     const held = (yield* Effect.flatMap(Store, s => s.list())).some(
       r => isRunOn(r, p.issue) && !isRunDone(r) && r.id !== run.id
     );

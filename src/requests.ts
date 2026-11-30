@@ -1,9 +1,10 @@
-import { Predicate, Result, Schema, SchemaRepresentation } from 'effect';
+import { Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
 import { Event, issueStatuses, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
-import { JsonValue } from './meta.ts';
+import { isRecord, JsonValue } from './meta.ts';
 import { Watch } from './result.ts';
+import { CommandLimits, ResourceUsage, SandboxError } from './types.ts';
 
 export const Status = Schema.Literals(issueStatuses);
 
@@ -17,12 +18,21 @@ export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Sche
 export type PluginRequest = Rpc.AnyWithProps;
 type Codec = Schema.Codec<unknown, unknown>;
 
-export const readRequest = ({ _tag, payloadSchema, successSchema, errorSchema }: PluginRequest) => {
+export const readRequest = ({ payloadSchema, successSchema, errorSchema }: PluginRequest) => {
   const stream = RpcSchema.isStreamSchema(successSchema);
   const [success, error] = stream ? [successSchema.success, successSchema.error] : [successSchema, errorSchema];
-  const shape = SchemaRepresentation.toRepresentations([payloadSchema.ast, success.ast, error.ast]);
-  const codecs = { payload: payloadSchema as Codec, success: success as Codec, error: error as Codec };
-  return { name: _tag, ...codecs, stream, digest: getSha(JSON.stringify({ stream, shape }), 16) };
+  return { payload: payloadSchema as Codec, success: success as Codec, error: error as Codec, stream };
+};
+
+export const readDigest = (request: PluginRequest) => {
+  const { payload, success, error, stream } = readRequest(request);
+  const shape = SchemaRepresentation.toRepresentations([payload.ast, success.ast, error.ast]);
+  const text = JSON.stringify({ stream, shape }, (_, value: unknown) => {
+    if (isRecord(value) && value._tag === 'Filter' && !value.representation)
+      throw new Error(`request ${request._tag} has a check its digest cannot represent; use a built-in check`);
+    return value;
+  });
+  return getSha(text, 16);
 };
 
 export const runCodec = (where: string, part: string, codec: Codec, how: 'encode' | 'decode', value: unknown) => {
@@ -50,14 +60,36 @@ export const runRequest = async (
   run: (payload: unknown) => Promise<unknown>
 ) => {
   if (!request) return run(input);
-  const { payload, success, error } = readRequest(request);
-  const result = await run(runCodec(where, 'payload', payload, how, input)).catch((thrown: unknown) => {
-    if (thrown instanceof RequestFailure) throw runCodec(where, 'error', error, 'decode', thrown.failure);
-    if (thrown instanceof StrayError || Schema.is(error)(thrown)) throw thrown;
+  const { payload, success, error, stream } = readRequest(request);
+  const fail = (thrown: unknown): never => {
+    if (how === 'encode' && thrown instanceof RequestFailure)
+      throw runCodec(where, 'error', error, 'decode', thrown.failure);
+    if (how === 'decode' && Schema.is(error)(thrown))
+      throw new RequestFailure(`${where} failed: ${String(thrown)}`, runCodec(where, 'error', error, 'encode', thrown));
+    if (thrown instanceof StrayError) throw thrown;
     throw new StrayError(`${where} threw outside its error schema: ${String(thrown)}`, { cause: thrown });
-  });
-  return runCodec(where, 'result', success, how === 'encode' ? 'decode' : 'encode', result);
+  };
+  const result = await run(runCodec(where, 'payload', payload, how, input)).catch(fail);
+  const convert = (part: string, value: unknown) =>
+    runCodec(where, part, success, how === 'encode' ? 'decode' : 'encode', value);
+  return stream
+    ? mapItems(result as AsyncIterable<unknown>, item => convert('item', item), fail)
+    : convert('result', result);
 };
+
+async function* mapItems(
+  items: AsyncIterable<unknown>,
+  convert: (item: unknown) => unknown,
+  fail: (e: unknown) => never
+) {
+  const iterator = items[Symbol.asyncIterator]();
+  try {
+    for (let next = await iterator.next().catch(fail); !next.done; next = await iterator.next().catch(fail))
+      yield convert(next.value);
+  } finally {
+    await iterator.return?.();
+  }
+}
 
 const StatusChanged = Rpc.make('status.changed', {
   payload: { from: Schema.optionalKey(Status), to: Status },
@@ -100,23 +132,63 @@ export const ReadInstances = Rpc.make('instances.read', {
   success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
 });
 
-export interface Requests {
-  'status.changed': typeof StatusChanged;
-  'session.checked': typeof SessionChecked;
-  events: typeof Events;
-}
+const EnvName = Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/));
+const Reference = Schema.NonEmptyString;
 
-export const sent: Readonly<Record<string, { request: PluginRequest; hook: 'status' | 'session' | 'watch' }>> = {
+export const RunCommand = Rpc.make('command.run', {
+  payload: {
+    argv: Schema.NonEmptyArray(Schema.String),
+    workspace: Schema.Struct({
+      work: Reference,
+      home: Schema.optionalKey(Reference),
+      graph: Schema.optionalKey(Reference),
+      input: Schema.optionalKey(Reference),
+      output: Schema.optionalKey(Reference),
+    }),
+    profile: Schema.Struct({
+      network: Schema.Literals(['none', 'proxy', 'open']),
+      readonly: Schema.optionalKey(Schema.Literal(true)),
+      limits: Schema.optionalKey(CommandLimits),
+      tools: Schema.optionalKey(Schema.Struct({ url: Schema.String, host: Schema.String })),
+    }),
+    env: Schema.Record(EnvName, Schema.String),
+    credentials: Schema.Record(EnvName, Reference),
+    timeoutMs: Schema.Finite.check(Schema.isGreaterThan(0)),
+  },
+  success: Schema.Union([
+    Schema.Struct({ type: Schema.Literal('line'), text: Schema.String }),
+    Schema.Struct({ type: Schema.Literal('exit'), code: Schema.Int, used: ResourceUsage }),
+  ]),
+  error: SandboxError,
+  stream: true,
+});
+
+export const ReadCredential = Rpc.make('credential.read', {
+  payload: { reference: Reference },
+  success: Schema.String,
+  error: Refused,
+});
+
+export const CheckLogin = Rpc.make('login.check', {
+  payload: {
+    url: Schema.String,
+    headers: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+    form: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  },
+  success: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal('user'), user: Schema.String }),
+    Schema.Struct({ kind: Schema.Literal('login'), url: Schema.String }),
+    Schema.Struct({ kind: Schema.Literal('refuse'), why: Schema.String }),
+  ]),
+});
+
+export const sent = {
   'status.changed': { request: StatusChanged, hook: 'status' },
   'session.checked': { request: SessionChecked, hook: 'session' },
   events: { request: Events, hook: 'watch' },
-};
+} as const;
+export type Requests = { [R in keyof typeof sent]: (typeof sent)[R]['request'] };
 
 export type Binding = { caller: string; subject: Subject | undefined; operation: string };
 
-export const readFailure = (error: unknown) =>
-  error instanceof RequestFailure
-    ? { failure: error.failure }
-    : Predicate.hasProperty(error, '_tag')
-      ? { failure: { ...error } }
-      : {};
+export const readFailure = (error: unknown) => (error instanceof RequestFailure ? { failure: error.failure } : {});

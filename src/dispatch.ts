@@ -2,49 +2,65 @@ import { Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
 import type { PluginManifest } from './remote-plugin.ts';
+import { routed } from './reads.ts';
 import { type Binding, runRequest } from './requests.ts';
 
-type Handler = { plugin: string; digest: string; handle: RequestHook };
-export type Handlers = ReadonlyMap<string, Handler>;
+type RequestHandler = { plugin: string; request: string; digest: string; handle: RequestHook };
+type HandlerTable = { handlers: ReadonlyMap<string, RequestHandler>; needs: ReadonlyMap<string, readonly string[]> };
 
 export const makeHandlers = (
-  plugins: readonly (Pick<PluginManifest, 'name' | 'needs' | 'handles'> & {
-    hooks: Record.ReadonlyRecord<string, RequestHook>;
+  plugins: readonly (Pick<PluginManifest, 'name' | 'needs'> & {
+    handles: Record.ReadonlyRecord<string, { digest: string; hook: RequestHook }>;
   })[]
-): Handlers => {
-  const handlers = new Map<string, Handler>();
-  for (const { name, hooks, handles = {} } of plugins)
-    for (const [request, handle] of Record.toEntries(hooks)) {
-      const known = handlers.get(request);
+): HandlerTable => {
+  const handlers = new Map<string, RequestHandler>();
+  for (const { name, handles } of plugins)
+    for (const [request, { digest, hook }] of Record.toEntries(handles)) {
+      const key = routed.has(request) ? `${name}/${request}` : request;
+      const known = handlers.get(key);
       if (known)
         throw new Error(`${request} takes one handler, but plugin ${known.plugin} and plugin ${name} both handle it`);
-      if (!Object.hasOwn(handles, request)) throw new Error(`plugin ${name} hooks ${request} without its request`);
-      handlers.set(request, { plugin: name, digest: handles[request]!, handle });
+      handlers.set(key, { plugin: name, request, digest, handle: hook });
     }
-  for (const { name, needs = {} } of plugins)
-    for (const { request, optional, digest } of Record.values(needs)) {
-      const handler = handlers.get(request);
-      if (!handler && !optional) throw new Error(`plugin ${name} needs ${request}, which no listed plugin handles`);
-      if (handler && handler.digest !== digest)
-        throw new Error(`plugin ${name} needs ${request} with another schema than plugin ${handler.plugin} handles`);
+  const needs = new Map<string, readonly string[]>();
+  for (const { name, needs: wanted = {} } of plugins) {
+    const handled: string[] = [];
+    for (const { request, optional, digest } of Record.values(wanted)) {
+      const found = [...handlers.values()].filter(handler => handler.request === request);
+      if (!found.length && !optional)
+        throw new Error(`plugin ${name} needs ${request}, which no listed plugin handles`);
+      const other = found.find(handler => handler.digest !== digest);
+      if (other)
+        throw new Error(`plugin ${name} needs ${request} with another schema than plugin ${other.plugin} handles`);
+      if (found.length) handled.push(request);
     }
-  return handlers;
+    needs.set(name, handled);
+  }
+  return { handlers, needs };
 };
 
 export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | keyof Binding>>(
-  handlers: Handlers,
+  { handlers, needs }: HandlerTable,
   open: (plugin: string, binding: Binding) => O
 ) => {
-  const handled = [...handlers.keys()];
   const host = (plugin: string, binding: Binding): O & RequestHost => {
+    const subject = binding.subject && Object.freeze({ ...binding.subject });
+    const handled = plugin === 'engine' ? [...handlers.values()].map(h => h.request) : (needs.get(plugin) ?? []);
     const self: O & RequestHost = {
       ...open(plugin, binding),
       ...binding,
+      subject,
       handled,
       need: (request, payload, schema) => {
-        const handler = handlers.get(request);
-        if (!handler)
-          return Promise.reject(new Error(`plugin ${plugin} needs ${request}, which no listed plugin handles`));
+        const handler = handlers.get(
+          routed.has(request) ? `${subject?.plugin ?? self.tracker?.plugin}/${request}` : request
+        );
+        if (!handled.includes(request) || !handler)
+          return Promise.reject(
+            new Error(
+              `plugin ${plugin} calls ${request}, which ${handler ? 'it does not list in needs' : 'no listed plugin handles'}`
+            )
+          );
         return runRequest(
           `${request} from plugin ${plugin} to plugin ${handler.plugin}`,
           schema,
@@ -52,7 +68,7 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
           payload,
           encoded => {
             const operation = getSha(JSON.stringify([binding.operation, request, encoded]));
-            const next = { caller: plugin, subject: binding.subject, operation };
+            const next = { caller: plugin, subject, operation };
             return handler.handle(
               encoded,
               handler.plugin === 'engine' ? { ...self, ...next } : host(handler.plugin, next)

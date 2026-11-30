@@ -1,13 +1,14 @@
 import { Effect, Option } from 'effect';
 import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
-import { type Event, type Issue, readIssueNumber } from '../event.ts';
+import { type Event, type Issue } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
-import { Tracker } from '../tracker.ts';
+import { findSubjects, readCheckoutBase, readSubject, type Subjects } from '../reads.ts';
+import type { Tracker } from '../tracker.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { getEvents } from '../context.ts';
-import { Sandbox, SandboxError } from '../sandbox.ts';
+import { Sandbox } from '../sandbox.ts';
 import { ensureGraphRef, readGit, commitCheckout, readEngineVersions } from '../git.ts';
 import {
   readIssueWithPull,
@@ -25,14 +26,21 @@ import { readBaseGain, moveCheckoutOnto, moveSavedWork } from './pull/follow.ts'
 import { findStackBase } from './pull/branch.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
-import { type Outcome, type Run, type SessionStop, type StoreError, type TrackerError, formatCause } from '../types.ts';
+import {
+  type Outcome,
+  type Run,
+  type SessionStop,
+  type StoreError,
+  type TrackerError,
+  formatCause,
+  SandboxError,
+} from '../types.ts';
 
 const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 
 export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run, StoreError, Services> =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const tracker = yield* Tracker;
     let current = run;
     const settle = (outcome: Outcome, next: Run, failure?: SessionStop['reason']) =>
       Effect.gen(function* () {
@@ -70,15 +78,15 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         return outcome !== undefined;
       });
     const walk = Effect.gen(function* () {
-      const base = w.base ?? (yield* tracker.base);
-      const issue = yield* tracker.issue(readIssueNumber(run.subject));
+      const base = w.base ?? (yield* readCheckoutBase);
+      const issue = yield* readSubject(run.subject);
       current = yield* writeStatus(w, { ...current, title: issue.title, body: issue.body, graph: graph.sha }, graph);
       yield* store.put(current);
       const stacked =
         graph.stacks &&
         !current.stackBase &&
         issue.stacksOn !== undefined &&
-        findStackBase(w, issue.stacksOn, yield* tracker.issues({ state: 'open' }));
+        findStackBase(w, issue.stacksOn, yield* findSubjects({ state: 'open' }));
       if (stacked) yield* store.put((current = { ...current, stackBase: stacked }));
       const { own, ...closed } = yield* readOwnBranch(w, current, w.branch && formatTemplate(w.branch, issue));
       current = { ...current, ...closed };
@@ -147,7 +155,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
     const halt = (
       e: SandboxError | SessionStop | TrackerError,
       admitted = false
-    ): Effect.Effect<void, StoreError, Store | Tracker> => {
+    ): Effect.Effect<void, StoreError, Store | Tracker | Subjects> => {
       const why = formatFailure(e);
       if (e._tag === 'SessionStop' && e.reason === 'human')
         return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: 'Stopped by a person.' }));

@@ -7,7 +7,8 @@ import { getCheckoutPaths, removeBranch } from '../src/mirror.ts';
 import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
-import { Tracker } from '../src/tracker.ts';
+import { Subjects } from '../src/reads.ts';
+import { readIssueNumber } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { commit, git, issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -47,6 +48,20 @@ const cleanOldRun = async (exact: boolean) => {
   await engine.run(scanIssuesAndRunningRuns(graph));
   return run;
 };
+
+const observe =
+  (on: { read?: (n: number) => void; branch?: (name: string) => void }) => (subjects: Subjects['Service']) =>
+    Subjects.of({
+      ...subjects,
+      read: subject => {
+        on.read?.(readIssueNumber(subject));
+        return subjects.read(subject);
+      },
+      find: filter => {
+        if (filter.branch) on.branch?.(filter.branch);
+        return subjects.find(filter);
+      },
+    });
 
 describe('landed checkout cleanup', () => {
   it.each([7, 9])('keeps a branch reused by issue #%s after the cleanup snapshot', async issue => {
@@ -135,14 +150,8 @@ describe('landed checkout cleanup', () => {
     await engine.run(
       Effect.updateService(
         Effect.andThen(scanIssuesAndRunningRuns(graph), scanIssuesAndRunningRuns(graph)),
-        Tracker,
-        tracker => ({
-          ...tracker,
-          issues: filter => {
-            if (filter?.branch) branches.push(filter.branch);
-            return tracker.issues(filter);
-          },
-        })
+        Subjects,
+        observe({ branch: b => branches.push(b) })
       )
     );
     expect(branches).toEqual(['agentgraph/7']);
@@ -311,13 +320,7 @@ describe('landed checkout cleanup', () => {
     await engine.run(Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' })));
     const fetched: number[] = [];
     await engine.run(
-      Effect.updateService(scanIssuesAndRunningRuns(graph), Tracker, tracker => ({
-        ...tracker,
-        issue: n => {
-          fetched.push(n);
-          return tracker.issue(n);
-        },
-      }))
+      Effect.updateService(scanIssuesAndRunningRuns(graph), Subjects, observe({ read: n => fetched.push(n) }))
     );
     expect(fetched).toEqual([]);
   });
@@ -498,14 +501,8 @@ describe('landed checkout cleanup', () => {
     await engine.run(
       Effect.updateService(
         Effect.andThen(scanIssuesAndRunningRuns(graph), scanIssuesAndRunningRuns(graph)),
-        Tracker,
-        tracker => ({
-          ...tracker,
-          issue: n => {
-            fetched.push(n);
-            return tracker.issue(n);
-          },
-        })
+        Subjects,
+        observe({ read: n => fetched.push(n) })
       )
     );
     expect(fetched).toEqual([]);
@@ -573,13 +570,7 @@ describe('landed checkout cleanup', () => {
     const looked: string[] = [];
     const removed: string[] = [];
     const pass = Effect.updateService(
-      Effect.updateService(scanIssuesAndRunningRuns(graph), Tracker, tracker => ({
-        ...tracker,
-        issues: filter => {
-          if (filter?.branch) looked.push(filter.branch);
-          return tracker.issues(filter);
-        },
-      })),
+      Effect.updateService(scanIssuesAndRunningRuns(graph), Subjects, observe({ branch: b => looked.push(b) })),
       Sandbox,
       sandbox => ({
         ...sandbox,

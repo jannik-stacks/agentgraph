@@ -116,7 +116,11 @@ const makeFiles = (
 
 export const startTools = async (
   tools: Awaited<ReturnType<typeof readPlugins>>['tools'],
-  context: Pick<ToolContext<unknown>, 'repo' | 'tracker'> & { host: PluginHost; key?: (plugin: string) => unknown },
+  context: Pick<ToolContext<unknown>, 'repo'> & {
+    need: (plugin: string) => ToolContext<unknown>['need'];
+    host: PluginHost;
+    key?: (plugin: string) => unknown;
+  },
   trace: Parameters<typeof makeFiles>[0],
   storage: Parameters<typeof makeFiles>[1],
   route = { host: '127.0.0.1', subnet: '127.0.0.0/8' },
@@ -259,7 +263,7 @@ export const startTools = async (
               prices: context.host.prices,
               key: context.key?.(entry.plugin),
               repo: context.repo,
-              tracker: context.tracker,
+              need: context.need(entry.plugin),
               readFile: (ref: string) => track(calls, files.read(ref, controller.signal)),
             },
           });

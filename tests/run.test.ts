@@ -6,15 +6,16 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { harnessSession } from '../src/harnesses.ts';
-import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
-import { Sandbox, SandboxError } from '../src/sandbox.ts';
+import { Tracker, writeSubject } from '../src/tracker.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { getEventOutcome, makeEventWithCall } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
+import { readSubject, readSubjectEvents } from '../src/reads.ts';
 import { builtinTriggers, fakeDocker, harnesses, makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { folder, makeFolderLayer } from '../src/plugins/folder.ts';
 import { findStatus, git, issuePath, makeRemotePluginSource, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { startTime } from './setup/global.ts';
 import {
@@ -36,14 +37,14 @@ import { readEngineVersion } from '../src/git.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { board, github } from '../src/plugins/index.ts';
 import { writeStatus } from '../src/run/settle.ts';
-import { type Checkout, type SandboxCommand, type Run, type SessionEvent } from '../src/types.ts';
+import { type Checkout, type SandboxCommand, type Run, type SessionEvent, SandboxError } from '../src/types.ts';
 
 const registry = { registry: { triggers: builtinTriggers } };
 
 const writeStatusHook = (name: string, body: string) =>
   makeRemotePluginSource(
     name,
-    `import { makePlugin } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', on: { status: async (change, ctx) => { ${body} } } });\n`
+    `import { definePlugin, FindSubjects, makePlugin, optional } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', needs: definePlugin({ name: '${name}', needs: { find: optional(FindSubjects) } }).needs, on: { status: async (change, ctx) => { ${body} } } });\n`
   );
 
 describe('drive', () => {
@@ -78,7 +79,7 @@ describe('drive', () => {
       )
     );
     const layer = Layer.mergeAll(
-      folderTracker(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       sandbox,
       replaySession([[start('a'), wrote('pending.txt', 'keep me\n'), reply({ kind: 'ask', question: 'Continue?' })]])
@@ -95,7 +96,7 @@ describe('drive', () => {
     if (kind === 'docker') {
       writeFileSync(`${work!.dir}.owner`, '999999:gone');
       const restarted = Layer.mergeAll(
-        folderTracker(where.tracker),
+        makeFolderLayer(where.tracker),
         fileStore(where.data),
         dockerSandbox({ data: where.data, origin: where.origin, cache: '' }),
         replaySession([[start('b'), reply({ kind: 'ask', question: 'Other run' })]])
@@ -141,7 +142,7 @@ describe('drive', () => {
           ),
       }))
     ).pipe(Layer.provide(dockerSandbox({ data: where.data, origin: where.origin, cache: '' })));
-    const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, replaySession([]));
+    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, replaySession([]));
     const done = await Effect.runPromise(
       runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small).pipe(
         Effect.provide(layer)
@@ -174,7 +175,7 @@ describe('drive', () => {
     const previous = process.env.PATH;
     process.env.PATH = `${bin}${delimiter}${previous}`;
     const layer = Layer.mergeAll(
-      folderTracker(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       dockerSandbox({ data: where.data, origin: where.origin, cache: '' }),
       replaySession([])
@@ -244,20 +245,28 @@ describe('drive', () => {
     const a = writeStatusHook('a', "throw new Error('board down');");
     const b = writeStatusHook(
       'b',
-      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.tracker.searchIssues('hello') })); await ctx.write(Number(ctx.subject.id), { kind: 'field', project: 'acme/3', field: 'Status', value: change.to }); await ctx.files.write('stray.json', JSON.stringify(await ctx.write(Number(ctx.subject.id) + 1, { kind: 'field', project: 'acme/3', field: 'Status', value: 'stray' })));"
+      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.need('subjects.find', { query: 'hello' }) })); await ctx.write(Number(ctx.subject.id), { kind: 'field', project: 'acme/3', field: 'Status', value: change.to }); await ctx.files.write('stray.json', JSON.stringify(await ctx.write(Number(ctx.subject.id) + 1, { kind: 'field', project: 'acme/3', field: 'Status', value: 'stray' })));"
     );
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
-    const registry = await readPlugins([a, b]);
+    const registry = await readPlugins([folder(), a, b]);
     const asked = await run(
       Effect.flatMap(Tracker, f =>
         runSteps(w, fresh(), { ...graph, registry }).pipe(
           Effect.provideService(Tracker, {
             ...f,
-            apply: (n, p, work) =>
-              p.kind === 'field'
-                ? Effect.sync(() => (fields.push([n, p]), { proposal: p, ok: true }))
-                : f.apply(n, p, work),
+            writes: {
+              ...f.writes,
+              'subject.write': (payload, binding) =>
+                payload.proposal.kind === 'field'
+                  ? Effect.sync(
+                      () => (
+                        fields.push([Number(binding.subject.id), payload.proposal]),
+                        { proposal: payload.proposal, ok: true }
+                      )
+                    )
+                  : f.writes['subject.write']!(payload, binding),
+            },
           })
         )
       )
@@ -285,10 +294,18 @@ describe('drive', () => {
         runSteps(w, fresh(), { ...graph, registry }).pipe(
           Effect.provideService(Tracker, {
             ...f,
-            apply: (n, p, work) =>
-              p.kind === 'field'
-                ? Effect.sync(() => (fields.push([n, p]), { proposal: p, ok: true }))
-                : f.apply(n, p, work),
+            writes: {
+              ...f.writes,
+              'subject.write': (payload, binding) =>
+                payload.proposal.kind === 'field'
+                  ? Effect.sync(
+                      () => (
+                        fields.push([Number(binding.subject.id), payload.proposal]),
+                        { proposal: payload.proposal, ok: true }
+                      )
+                    )
+                  : f.writes['subject.write']!(payload, binding),
+            },
           })
         )
       )
@@ -321,7 +338,7 @@ describe('drive', () => {
       Object.entries(small.agents).map(([n, a]) => [n, { ...a, package: 'opencode-ai' }])
     );
     const layer = Layer.mergeAll(
-      folderTracker(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       dockerSandbox({ data: where.data, origin: where.origin, cache: '' }),
       replaySession([[start('a'), reply({ kind: 'ask', question: 'Continue?' })]])
@@ -431,8 +448,8 @@ describe('drive', () => {
       newsCursor: { at: expect.any(String) },
     });
 
-    const tracker = await run(Effect.flatMap(Tracker, f => f.issue(7)));
-    const pr = await run(Effect.flatMap(Tracker, f => f.issue(8)));
+    const tracker = await run(readSubject(7));
+    const pr = await run(readSubject(8));
     expect(bodies(tracker)).toEqual(['/agent', 'Brief: add hello.txt']);
     expect(readFileSync(issuePath(where.tracker, 8), 'utf8')).toContain(
       '<!-- agentgraph status -->\n> ※ Waiting for an answer at review, step 3 of 4\n'
@@ -506,7 +523,7 @@ describe('drive', () => {
     ]);
 
     where.human('/agent it is fine, ship it', '2026-10-17T00:00:00.000Z');
-    const said = await run(Effect.flatMap(Tracker, f => Stream.runCollect(f.readEvents('2026-10-16T23:00:00.000Z'))));
+    const said = await run(readSubjectEvents('2026-10-16T23:00:00.000Z'));
     const answer = said.flatMap(m => getEventOutcome(registry, w, asked, makeEventWithCall(graph, m)) ?? [])[0]!;
     expect(answer).toEqual({ kind: 'answer', text: 'it is fine, ship it' });
     const waiting = await run(driveStored(w, transition(w, asked, answer), graph));
@@ -614,12 +631,10 @@ describe('drive', () => {
     const at = (step: string, session?: string) => ({ run: 'run-7', step, ...(session && { session }) });
     const landed = (step: string, session: string) => ({ ...at(step, session), operation: expect.any(String) });
     expect(marks).toEqual([
-      ['label', at('triage')],
       ['comment', landed('triage', 't1')],
       ['push', landed('implement', 'i1')],
       ['pull_request', landed('implement', 'i1')],
-      ['label', at('implement', 'i1')],
-      ['comment', at('implement', 'i1')],
+      ['comment', landed('implement', 'i1')],
     ]);
   });
 
@@ -687,11 +702,11 @@ describe('drive', () => {
       [start('d1'), reply({ ...pull, title: 'feat: greet', body: 'Adds `hello.txt`.' })],
     ]);
     expect(await run(runSteps(describing, fresh(), graph))).toMatchObject({ step: 'merge', status: 'waiting' });
-    expect(await run(Effect.flatMap(Tracker, f => f.issue(8)))).toMatchObject({
+    expect(await run(readSubject(8))).toMatchObject({
       title: 'feat: greet',
       body: 'Adds `hello.txt`.',
     });
-    await run(Effect.flatMap(Tracker, f => f.apply(7, { ...pull, title: 'feat: greet', body: 'Rewritten.' })));
+    await run(writeSubject(7, { ...pull, title: 'feat: greet', body: 'Rewritten.' }));
     expect(readFileSync(issuePath(where.tracker, 8), 'utf8')).toMatch(
       /\n<!-- agentgraph status -->\n> ※ Waiting for review at merge, [^]*<!-- end agentgraph status -->\n\nRewritten\.\n$/
     );
@@ -726,7 +741,7 @@ describe('drive', () => {
     expect(specs).toHaveLength(2);
     expect(parked).toMatchObject({ step: 'triage', status: 'waiting', retried: true });
     expect(parked.waiting).toMatchObject({ on: 'engine' });
-    const said = (await run(Effect.flatMap(Tracker, f => f.issue(7)))).events.flatMap(m => m.comment?.body ?? []);
+    const said = (await run(readSubject(7))).events.flatMap(m => m.comment?.body ?? []);
     expect(said.filter(b => b.includes('npm registry'))).toEqual([]);
   });
 
@@ -776,7 +791,7 @@ describe('drive', () => {
     expect(stopped.reason).toMatch(/^safety: /);
     expect(specs).toHaveLength(3);
     expect(() => git(where.origin, 'rev-parse', '--verify', '-q', 'agentgraph/7')).toThrow();
-    const issue = await run(Effect.flatMap(Tracker, f => f.issue(7)));
+    const issue = await run(readSubject(7));
     expect(bodies(issue).at(-1)).toBe('Brief');
     expect(readFileSync(issuePath(where.tracker, 7), 'utf8')).toContain('\n> ※ Stopped at implement, step 2 of 4\n');
     expect(findStatus(where.tracker, 7)).toBe('stopped');
@@ -789,7 +804,7 @@ describe('drive', () => {
     const retro = { ...w, name: 'retro', on: { feedback: {} } };
     const quiet = { ...graph, workflows: { ...graph.workflows, retro } };
     const { run } = services(where, []);
-    const comments = async () => bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))));
+    const comments = async () => bodies(await run(readSubject(7)));
     const settle = async (of: typeof w, r: Run) => {
       const shown = await run(writeStatus(of, r, quiet));
       await run(Effect.flatMap(Store, s => s.put(shown)));
@@ -966,7 +981,7 @@ describe('drive', () => {
         checkout: () => Effect.fail(new SandboxError({ reason: 'host', detail })),
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
-    const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), missing, replaySession([]));
+    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), missing, replaySession([]));
     const parked = await Effect.runPromise(runSteps(w, fresh(), graph).pipe(Effect.provide(layer)));
     expect(parked).toMatchObject({
       status: 'waiting',
@@ -1039,7 +1054,7 @@ describe('drive', () => {
     const session = harnessSession({ data: where.data, proxy: { url: 'http://proxy', keys }, harnesses }).pipe(
       Layer.provide(sandbox)
     );
-    const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, session);
+    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, session);
     await Effect.runPromise(runSteps(w, fresh(), graph).pipe(Effect.provide(layer)));
     const text = readFileSync(join(where.data, 'run-7', 'trace.jsonl'), 'utf8');
     expect(text).toContain('"prompt"');
@@ -1081,7 +1096,7 @@ describe('setup', () => {
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(
-      folderTracker(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       sandbox,
       replaySession(stopping().slice(0, 1))
@@ -1111,7 +1126,7 @@ describe('setup', () => {
       proxy: { url: 'http://proxy', keys: Redacted.make('') },
       harnesses,
     }).pipe(Layer.provide(sandbox));
-    const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), sandbox, session);
+    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, session);
     await Effect.runPromise(runSteps(w, fresh(), { ...graph, setup: 'test -e README.md' }).pipe(Effect.provide(layer)));
     const trace = readTrace(where.data, 'run-7');
     expect(trace.flatMap(t => ('setup' in t ? [t.setup.used] : []))).toContainEqual(used);
@@ -1129,7 +1144,7 @@ describe('setup', () => {
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(
-      folderTracker(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       sandbox,
       replaySession(stopping())

@@ -1,7 +1,9 @@
-import type { VerbCall } from '../src/event.ts';
+import type { Subject, VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
 import { eyes, folder, github, limits } from '../src/plugins/index.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
+import { Subjects } from '../src/reads.ts';
+import { Effect, Layer } from 'effect';
 import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
@@ -9,7 +11,7 @@ import { parse } from 'yaml';
 import settings from '../agentgraph.config.ts';
 import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src/folder.ts';
 import { readInstanceEnv } from '../src/main.ts';
-import type { TrackerSetup } from '../src/tracker.ts';
+import type { Tracker, TrackerSetup } from '../src/tracker.ts';
 import type { Result } from '../src/result.ts';
 import type { Problem } from '../src/workflow.ts';
 import { commit, git, tmp } from './kit.ts';
@@ -20,8 +22,8 @@ export const { harnesses } = settings;
 export const readTestSetup = async (
   defaults: Record<string, string> = {},
   instance?: Parameters<typeof readInstanceEnv>[0],
-  tracker: Partial<TrackerSetup> = {}
-) => ({ ...(await readInstanceEnv(instance, {}, defaults)), tracker: tracker as TrackerSetup });
+  tracker: Partial<TrackerSetup<Tracker | Subjects>> = {}
+) => ({ ...(await readInstanceEnv(instance, {}, defaults)), tracker: tracker as TrackerSetup<Tracker | Subjects> });
 
 export const plant = (dir: string, admin?: string) => {
   const evil = tmp('evil');
@@ -151,6 +153,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     keys: [],
     registry: {
       handlers: new Map(),
+      needs: new Map(),
       contexts: {},
       tools: {},
       pages: {},
@@ -162,7 +165,10 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       triggers: builtinTriggers,
       watches: {},
       runners: {},
-      auths: {},
+      offered: {},
+      openRequests: () => {
+        throw new Error('no requests in fixtures');
+      },
       env: {},
     },
   };
@@ -287,3 +293,30 @@ export const makeTell = (issue: number, text: string, workflows = ['plan']) => (
     { workflows }
   )!,
 });
+
+export const spySubjects = (
+  spy: (tag: string, subject: Subject | undefined, payload: unknown) => Effect.Effect<void> | void
+) =>
+  Layer.effect(
+    Subjects,
+    Effect.map(Subjects, s =>
+      Subjects.of({
+        ...s,
+        read: subject =>
+          Effect.andThen(
+            Effect.suspend(() => spy('subject.read', subject, undefined) ?? Effect.void),
+            s.read(subject)
+          ),
+        find: filter =>
+          Effect.andThen(
+            Effect.suspend(() => spy('subjects.find', undefined, filter) ?? Effect.void),
+            s.find(filter)
+          ),
+        events: (cursor, columns) =>
+          Effect.andThen(
+            Effect.suspend(() => spy('subjects.events', undefined, { cursor, columns }) ?? Effect.void),
+            s.events(cursor, columns)
+          ),
+      })
+    )
+  );

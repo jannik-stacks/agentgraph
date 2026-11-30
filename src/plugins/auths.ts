@@ -1,33 +1,36 @@
 import { isSameSecret } from '../hash.ts';
 import { Redacted } from 'effect';
-import { type AuthRequest, type AuthResult, makePlugin, type PluginContext } from '../plugin.ts';
+import { CheckLogin, makeHandler, makePlugin } from '../plugin.ts';
 
 const loginPath = '/auth/login';
 
-const makeSecretCheck =
-  (name: string, variable: string, inUrl: boolean) =>
-  ({ env }: PluginContext) => {
+const makeSecretCheck = (name: string, variable: string, inUrl: boolean) =>
+  makeHandler(CheckLogin, async ({ url: href, form }, { env }) => {
     if (!env[variable]) throw new Error(`auth ${name} needs ${variable}`);
-    const secret = Redacted.value(env[variable]);
-    return ({ url, form }: AuthRequest): AuthResult => {
-      const given = form?.get('secret') ?? (inUrl && url.pathname === loginPath ? url.searchParams.get('token') : null);
-      if (given === null) return { kind: 'login', url: loginPath };
-      return isSameSecret(given, secret) ? { kind: 'user', user: name } : { kind: 'refuse', why: `wrong ${name}` };
-    };
-  };
+    const url = new URL(href);
+    const given = form?.secret ?? (inUrl && url.pathname === loginPath ? url.searchParams.get('token') : null);
+    if (given === null) return { kind: 'login' as const, url: loginPath };
+    return isSameSecret(given, Redacted.value(env[variable]))
+      ? { kind: 'user' as const, user: name }
+      : { kind: 'refuse' as const, why: `wrong ${name}` };
+  });
 
-export const none = () => makePlugin({ name: 'none', auth: () => () => ({ kind: 'user', user: 'anyone' }) });
+export const none = () =>
+  makePlugin({
+    name: 'none',
+    handles: makeHandler(CheckLogin, async () => ({ kind: 'user' as const, user: 'anyone' })),
+  });
 
 export const token = () =>
   makePlugin({
     name: 'token',
     env: ['AGENTGRAPH_STUDIO_TOKEN'],
-    auth: makeSecretCheck('token', 'AGENTGRAPH_STUDIO_TOKEN', true),
+    handles: makeSecretCheck('token', 'AGENTGRAPH_STUDIO_TOKEN', true),
   });
 
 export const password = () =>
   makePlugin({
     name: 'password',
     env: ['AGENTGRAPH_STUDIO_PASSWORD'],
-    auth: makeSecretCheck('password', 'AGENTGRAPH_STUDIO_PASSWORD', false),
+    handles: makeSecretCheck('password', 'AGENTGRAPH_STUDIO_PASSWORD', false),
   });

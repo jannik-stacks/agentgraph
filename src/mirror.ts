@@ -15,8 +15,9 @@ import { Effect, Layer, Semaphore, Stream } from 'effect';
 import { commitCheckout, commitCheckoutOnce, hostGit, readGit, readBranches, readWorktreeAdmin } from './git.ts';
 import { isOwnerRunning, startHeartbeat } from './owner.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
-import { type RunnerCheckout, Runner, Sandbox, SandboxError } from './sandbox.ts';
-import { type Checkout, type SandboxCommand, type CommandExit, type TrackerError } from './types.ts';
+import { type RunnerCheckout, Runner, Sandbox } from './sandbox.ts';
+import { type RunCommandCall, readCommandLines } from './command.ts';
+import { type Checkout, type SandboxCommand, type CommandExit, type TrackerError, SandboxError } from './types.ts';
 
 export const writeCheckoutOwner = (dir: string) => {
   mkdirSync(dirname(dir), { recursive: true });
@@ -212,6 +213,7 @@ export const makeSandbox = (o: {
   origin: string;
   mirror?: string;
   token?: Effect.Effect<string, TrackerError>;
+  run: RunCommandCall;
 }): Layer.Layer<Sandbox, never, Runner> =>
   Layer.effect(
     Sandbox,
@@ -220,7 +222,7 @@ export const makeSandbox = (o: {
       const mirror = o.mirror ?? join(o.data, 'mirror.git');
       let configured = false;
       const lock = mirrorLocks.get(mirror) ?? mirrorLocks.set(mirror, Semaphore.makeUnsafe(1)).get(mirror)!;
-      const opened = new Map<string, RunnerCheckout>();
+      const opened = new Map<string, Pick<RunnerCheckout, 'tools'>>();
       const toRef = (name?: string) => (o.mirror && name === 'origin/HEAD' ? 'HEAD' : name);
       const inMirror = (args: string[], env: Record<string, string> = {}) => readGit({ GIT_DIR: mirror, ...env }, args);
 
@@ -282,9 +284,9 @@ export const makeSandbox = (o: {
 
       const open = (work: Checkout, graph: Parameters<Sandbox['Service']['checkout']>[3]) =>
         Effect.gen(function* () {
-          const { lines, tools, ...found } = yield* runner.open(work, graph);
+          const { lines: _, tools, ...found } = yield* runner.open(work, graph);
           yield* Effect.acquireRelease(
-            Effect.sync(() => opened.set(work.dir, { lines, ...(tools && { tools }) })),
+            Effect.sync(() => opened.set(work.dir, { ...(tools && { tools }) })),
             () => Effect.sync(() => opened.delete(work.dir))
           );
           return Object.assign(work, found);
@@ -380,7 +382,7 @@ export const makeSandbox = (o: {
           Effect.mapError(() => infra(`${dir} is not a checkout of this sandbox`))
         );
 
-      const lines = (c: SandboxCommand) => Stream.unwrap(Effect.map(find(c.dir), box => box.lines(c)));
+      const lines = (c: SandboxCommand) => Stream.unwrap(Effect.as(find(c.dir), readCommandLines(o.run, c)));
 
       return {
         readBranches: () =>

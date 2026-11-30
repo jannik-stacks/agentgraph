@@ -1,20 +1,22 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { makeRunGraph, type Graph } from '../src/folder.ts';
 import { formatRaise, readLimits } from '../src/plugins/limits.ts';
+import { board, eyes, limits } from '../src/plugins/index.ts';
 import type { Event } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
 import type { HookContext } from '../src/plugin.ts';
-import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
+import { writeSubject } from '../src/tracker.ts';
+import { readSubject } from '../src/reads.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { SessionStop } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { transition } from '../src/workflow.ts';
 import { readHookMoves } from '../src/run/events.ts';
 import { fakeDocker, makeTestHook, reply, start, withLimits } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { driveStored, fresh, graph, makeTestEvent, readTrace, services, w, world } from './world.ts';
 
 const base = { usdPerRun: 10, minutes: 30 };
@@ -27,6 +29,26 @@ const issue = (...events: Event[]) => ({
 });
 
 describe('issue limits', () => {
+  it('fails the load on an argument to a shipped plugin that takes none, and names the setting', () => {
+    const loads = [
+      () => limits({ max: { 'usd-per-run': 50 } } as never),
+      () => board({ project: 'acme/3' } as never),
+      () => eyes(),
+    ];
+    const failed = loads.map(load => {
+      try {
+        return load().name;
+      } catch (error) {
+        return (error as Error).message;
+      }
+    });
+    expect(failed).toEqual([
+      'limits() takes no arguments; set limits or limits-max in settings.yaml',
+      'board() takes no arguments; set plugins.board in settings.yaml',
+      'eyes',
+    ]);
+  });
+
   it('keeps the graph values without labels', () => {
     expect(readLimits(base, max, issue())).toEqual({ usdPerRun: { value: 10 }, minutes: { value: 30 } });
   });
@@ -124,8 +146,8 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     'Spent $0.50 of the $0.4 usd-per-run limit, from the limits key. Add agent:usd-per-run:1, up to the max of 5, to continue.';
   const label = (where: ReturnType<typeof world>, name: string, as = 'morgan') =>
     Effect.runPromise(
-      Effect.flatMap(Tracker, t => Effect.andThen(t.apply(7, { kind: 'label', add: [name] }), t.issue(7))).pipe(
-        Effect.provide(folderTracker(where.tracker, as))
+      Effect.andThen(writeSubject(7, { kind: 'label', add: [name] }), readSubject(7)).pipe(
+        Effect.provide(makeFolderLayer(where.tracker, as))
       )
     ).then(i => i.events.at(-1)!);
 
@@ -229,7 +251,12 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
         return Stream.concat(Stream.make(start('t1')), Stream.fail(new SessionStop({ reason: 'timeout' })));
       },
     });
-    const layer = Layer.mergeAll(folderTracker(where.tracker), fileStore(where.data), hostSandbox(where.origin), late);
+    const layer = Layer.mergeAll(
+      makeFolderLayer(where.tracker),
+      fileStore(where.data),
+      hostSandbox(where.origin),
+      late
+    );
     const drive = (r: Parameters<typeof driveStored>[1], h: Graph) =>
       Effect.runPromise(driveStored(w, r, h).pipe(Effect.provide(layer)));
     return { seen, drive, layer };
@@ -284,7 +311,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const written = withHook(capped, writer);
     const waited = await run(runSteps(w, fresh(), written));
     const again = await run(driveStored(w, transition(w, waited, { kind: 'answer', text: '' }), written));
-    const labels = await run(Effect.flatMap(Tracker, t => t.issue(7)));
+    const labels = await run(readSubject(7));
     expect(labels.labels).toContain('agent:usd-per-run:5');
     expect(again).toMatchObject({ status: 'waiting', waiting: { on: 'limits', why: over } });
     expect(specs).toHaveLength(1);

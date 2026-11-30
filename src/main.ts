@@ -2,13 +2,14 @@ import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
-import { ConfigProvider, Effect, identity, Layer, Stream, Struct } from 'effect';
+import { ConfigProvider, Effect, identity, Layer, Struct } from 'effect';
 import { runInstruction, type Instruction } from './run/instruction.ts';
 import { issueDebounceMs, syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
 import { findTriggerColumns } from './run/events.ts';
-import { Tracker, isBotLogin } from './tracker.ts';
+import { type Tracker, isBotLogin, writeSubject } from './tracker.ts';
+import { readSubjectEvents } from './reads.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
@@ -126,15 +127,13 @@ export const writeTriggeringIssue = async (
     throw new Error(`${author} may not start runs on this graph`);
   const [title = '', ...body] = text.split('\n');
   const applied = await Effect.runPromise(
-    Effect.flatMap(Tracker, t =>
-      t.apply(0, {
-        kind: 'issue',
-        ...(graph.milestone !== undefined && { milestone: graph.milestone }),
-        title,
-        body: body.join('\n').trim(),
-        labels: [...new Set([label, ...more])],
-      })
-    ).pipe(Effect.provide(tracker))
+    writeSubject(0, {
+      kind: 'issue',
+      ...(graph.milestone !== undefined && { milestone: graph.milestone }),
+      title,
+      body: body.join('\n').trim(),
+      labels: [...new Set([label, ...more])],
+    }).pipe(Effect.provide(tracker))
   );
   if (!applied.ok || !applied.id) throw new Error(applied.reason ?? 'tracker did not return an issue number');
   return Number(applied.id);
@@ -162,7 +161,7 @@ export const readTrackerEvents = (
   since: string
 ) =>
   Effect.runPromise(
-    Stream.runCollect(Stream.unwrap(Effect.map(Tracker, t => t.readEvents(since, findTriggerColumns(graph))))).pipe(
+    readSubjectEvents(since, findTriggerColumns(graph)).pipe(
       Effect.provide(setup.layer(graph.trust)),
       Effect.provideService(ConfigProvider.ConfigProvider, config)
     )

@@ -7,12 +7,13 @@ import { afterEach, expect, it } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
 import { comments } from '../src/plugins/comments.ts';
-import { folderTracker, makeFolderSetup, writeIssueFile } from '../src/plugins/folder.ts';
+import { makeFolderSetup, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 
 import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import type { Instance } from '../src/settings.ts';
+import { findSubjects } from '../src/reads.ts';
 import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
 import { services, world } from './world.ts';
 
@@ -53,19 +54,19 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
     { data, format: comments().syntax!.format },
     {
       ...makeFolderSetup(tracker),
-      layer: folderTracker(tracker, 'morgan', ['morgan']),
+      layer: makeFolderLayer(tracker, 'morgan', ['morgan']),
     }
   );
   const read = await callLocal(host, client =>
     Effect.all({
       records: host.store.listRecords(),
-      issues: host.tracker.issues({ state: 'open' }),
+      issues: findSubjects({ state: 'open' }).pipe(Effect.provide(makeFolderLayer(tracker, 'morgan', ['morgan']))),
       labels: client.label({ id: 'r1', patch: { arm: 'base' } }),
       said: client.say({ issue, text: 'go on' }),
       shown: client.show({ issue }),
     })
   );
-  const events = await Effect.runPromise(Stream.runCollect(host.tracker.readEvents('')));
+  const events = await Effect.runPromise(host.tracker.readEvents(''));
   expect({
     records: read.records.map(run => run.id),
     issues: read.issues.map(i => i.title),
@@ -97,7 +98,7 @@ it('posts nothing on a tracker that is not local, as agi say', async () => {
   const { data, tracker, issue } = await makeInstance();
   const host = makeInstanceHost(
     { data },
-    { layer: folderTracker(tracker), origin: { origin: 'https://github.com/o/r' } }
+    { layer: makeFolderLayer(tracker), origin: { origin: 'https://github.com/o/r' } }
   );
   await expect(callLocal(host, client => client.say({ issue, text: 'hi' }))).rejects.toThrow(
     'this host does not post there'

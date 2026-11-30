@@ -118,32 +118,13 @@ export const Applied = Schema.Struct({
 });
 export type Applied = Types.Mutable<typeof Applied.Type>;
 
-export type RunLink = { run: string; step: string; session?: string; operation?: string };
+export const RunLink = Schema.Struct({
+  run: Schema.String,
+  step: Schema.String,
+  session: OptionalText,
+  operation: OptionalText,
+});
+export type RunLink = typeof RunLink.Type;
 
 export const makeStudioRunUrl = (studio: string, run: string) =>
   `${studio.replace(/\/+$/, '')}/runs/${encodeURIComponent(run)}`;
-
-export const formatRunMark = (text: string, url?: string) => {
-  const mark = url ? `[⁂](${url.replaceAll('(', '%28').replaceAll(')', '%29')})` : '⁂';
-  const trimmed = text.trimEnd();
-  return trimmed ? `${trimmed}\n\n${mark}` : mark;
-};
-
-const statusSection = /<!-- agentgraph status -->\n?([\s\S]*?)\n?(?:<!-- end agentgraph status -->|$)\s*/;
-
-export const getStatusHeader = (body: string) => statusSection.exec(body)?.[1] ?? '';
-
-export const makeBodyWithStatus = (body: string, header: string) => {
-  const text = body.replace(statusSection, '').trimStart();
-  return [header && `<!-- agentgraph status -->\n${header}\n<!-- end agentgraph status -->`, text]
-    .filter(Boolean)
-    .join('\n\n');
-};
-
-export const removeRunLink = (body: string) =>
-  body
-    .replace(statusSection, '')
-    .replace(/<!--\s*agentgraph\b[\s\S]*?(?:-->|$)|[ \t]*\[⁂\]\([^)]*\)/g, '')
-    .replace(/<details><summary>(?:<a href="[^"]*">⁂<\/a>|⁂)<\/summary>\s*<\/details>/g, '')
-    .replace(/\s*⁂\s*$/, '')
-    .trimEnd();

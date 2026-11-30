@@ -4,7 +4,7 @@ import { Deferred, Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
+import { readSubject, findSubjects } from '../src/reads.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -12,6 +12,7 @@ import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, wrote, makeTell } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git, issuePath, makeIssueSubject } from './kit.ts';
 import {
   world,
@@ -52,15 +53,19 @@ describe('a run branch that moved', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) => {
-          if (p.kind === 'comment' && p.body === 'Second' && fail) {
-            fail = false;
-            return Effect.fail(new TrackerError({ message: 'connection failed' }));
-          }
-          return f.apply(n, p, work);
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) => {
+            const p = payload.proposal;
+            if (p.kind === 'comment' && p.body === 'Second' && fail) {
+              fail = false;
+              return Effect.fail(new TrackerError({ message: 'connection failed' }));
+            }
+            return f.writes['subject.write']!(payload, binding);
+          },
         },
       }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const proposals: Proposal[] = [
       makeTell(8, 'Remember this'),
       push,
@@ -101,7 +106,7 @@ describe('a run branch that moved', () => {
           )
         ).toBe(true);
         const done = yield* driveStored(flow, transition(flow, parked, { kind: 'answer', text: 'Retry' }), kit);
-        return [done, yield* Effect.flatMap(Tracker, f => f.issue(7))] as const;
+        return [done, yield* readSubject(7)] as const;
       }).pipe(Effect.provide(layer))
     );
     expect(done.status).toBe('done');
@@ -130,7 +135,7 @@ describe('a run branch that moved', () => {
           small
         );
         yield* driveStored(flow, transition(flow, asked, { kind: 'answer', text: 'This one' }), small);
-        return yield* Effect.flatMap(Tracker, f => f.issue(7));
+        return yield* readSubject(7);
       })
     );
     expect(bodies(issue).filter(body => /^@\S+ Which\?\n/.test(body))).toHaveLength(2);
@@ -143,15 +148,19 @@ describe('a run branch that moved', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) => {
-          if (p.kind === 'issue' && p.title === 'Second part' && fail) {
-            fail = false;
-            return Effect.fail(new TrackerError({ message: 'connection failed' }));
-          }
-          return f.apply(n, p, work);
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) => {
+            const p = payload.proposal;
+            if (p.kind === 'issue' && p.title === 'Second part' && fail) {
+              fail = false;
+              return Effect.fail(new TrackerError({ message: 'connection failed' }));
+            }
+            return f.writes['subject.write']!(payload, binding);
+          },
         },
       }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const proposals = ['First part', 'Second part'].map(title => ({
       kind: 'issue',
       title,
@@ -182,7 +191,7 @@ describe('a run branch that moved', () => {
           small
         );
         const done = yield* driveStored(flow, transition(flow, parked, { kind: 'answer', text: 'Retry' }), small);
-        return [done, yield* Effect.flatMap(Tracker, f => f.issues())] as const;
+        return [done, yield* findSubjects()] as const;
       }).pipe(Effect.provide(layer))
     );
     expect(done.status).toBe('done');
@@ -223,7 +232,7 @@ describe('a run branch that moved', () => {
       })
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(
-      folderTracker(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       sandbox,
       replaySession([[start('a'), wrote('hello.txt', 'hi'), reply(push, pull)]])
@@ -369,7 +378,10 @@ describe('a run branch that moved', () => {
   const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
   const failingPush = (
-    pushed: (p: Proposal, real: ReturnType<Tracker['Service']['apply']>) => ReturnType<Tracker['Service']['apply']>,
+    pushed: (
+      p: Proposal,
+      real: ReturnType<NonNullable<Tracker['Service']['writes']['subject.write']>>
+    ) => ReturnType<NonNullable<Tracker['Service']['writes']['subject.write']>>,
     turns: SessionEvent[][]
   ) => {
     const where = world();
@@ -381,12 +393,17 @@ describe('a run branch that moved', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) => {
-          attempted.push(p);
-          return p.kind === 'push' ? pushed(p, f.apply(n, p, work)) : f.apply(n, p, work);
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) => {
+            const p = payload.proposal;
+            attempted.push(p);
+            const real = f.writes['subject.write']!(payload, binding);
+            return p.kind === 'push' ? pushed(p, real) : real;
+          },
         },
       }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(failing, fileStore(where.data), hostSandbox(where.origin), replaySession(turns));
     const drive = (replyTo?: Run['replyTo']) =>
       Effect.runPromise(
@@ -400,7 +417,7 @@ describe('a run branch that moved', () => {
         ).pipe(Effect.provide(layer))
       );
     const replies = async () =>
-      (await Effect.runPromise(Effect.flatMap(Tracker, f => f.issue(8)).pipe(Effect.provide(layer)))).events
+      (await Effect.runPromise(readSubject(8).pipe(Effect.provide(layer)))).events
         .flatMap(m => m.comment ?? [])
         .filter(c => c.author === 'agentgraph[bot]')
         .map(c => [c.body, c.under]);

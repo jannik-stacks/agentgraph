@@ -3,13 +3,13 @@ import { Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
 import { definePlugin, optional, readPlugins, Refused } from '../src/plugin.ts';
-import { Echo } from './fixtures/remote/echo.ts';
+import { Echo, Fail } from './fixtures/remote/echo.ts';
 import { makeTestHookContext, serveManifest, serveModule, tmp } from './kit.ts';
 
 const Ask = Rpc.make('test.ask', {
   payload: { text: Schema.String, subject: Schema.optionalKey(Schema.String) },
   success: Schema.Unknown,
-  error: Refused,
+  error: Schema.Union([Refused, Schema.String]),
 });
 const Look = Rpc.make('test.look', {
   payload: { text: Schema.String },
@@ -19,10 +19,18 @@ const Look = Rpc.make('test.look', {
 
 const asker = definePlugin({
   name: 'asker',
-  needs: { look: optional(Look), echo: optional(Echo) },
+  needs: { look: optional(Look), echo: optional(Echo), fail: optional(Fail) },
   handles: [Ask],
-  hooks: { 'test.ask': async ({ text }, { needs }) => (text === 'hi' ? needs.look!({ text }) : needs.echo!({ text })) },
+  hooks: {
+    'test.ask': async ({ text }, { needs, subject }) => {
+      if (text === 'mutate') Reflect.set(subject!, 'id', '9');
+      if (text === 'fail') return needs.fail!({ text: 'plain' });
+      return text === 'echo' || text === 'refuse' ? needs.echo!({ text }) : needs.look!({ text });
+    },
+  },
 });
+
+const starter = definePlugin({ name: 'starter', needs: { ask: Ask } });
 
 const looker = (name = 'looker', broken = false) =>
   definePlugin({
@@ -40,19 +48,28 @@ const looker = (name = 'looker', broken = false) =>
 const binding = { caller: 'engine', subject: { plugin: 'tracker', id: '7' }, operation: 'op-1' };
 const data = tmp('dispatch');
 
-const ask = async (text: string, plugins: unknown[], payload: object = {}) => {
+const open = async (
+  text: string,
+  plugins: unknown[],
+  payload: object = {},
+  caller = 'starter',
+  request = 'test.ask'
+) => {
   const names = new Set(plugins.map(plugin => (plugin as { name: string }).name));
   const settings = { looker: { mark: 'own' }, echo: { key: 'echo-own' } };
   const registry = await readPlugins(
-    plugins,
+    [starter, ...plugins],
     Record.filter(settings, (_, name) => names.has(name))
   );
-  const host = makeDispatch(registry.handlers, plugin => ({
+  const host = makeDispatch(registry, plugin => ({
     ...makeTestHookContext(),
     ...registry.contexts[plugin]?.({ data, env: {} }),
   }));
-  return host('engine', binding).need('test.ask', { text, ...payload }, Ask);
+  return { host, answer: host(caller, binding).need(request, { text, ...payload }, Ask) };
 };
+
+const ask = (text: string, plugins: unknown[], payload: object = {}) =>
+  open(text, plugins, payload).then(({ answer }) => answer);
 
 describe('needs across plugins', () => {
   it('runs the handler of another plugin in the engine with its own keys, files and the bound subject', async () => {
@@ -79,7 +96,12 @@ describe('needs across plugins', () => {
       key: 'echo-own',
     });
     const refused = await ask('refuse', [asker, echo]).catch((e: unknown) => e);
-    expect([refused instanceof Refused, String(refused)]).toEqual([true, 'Refused: echo refuses asker']);
+    const failed = await ask('fail', [asker, echo]).catch((e: unknown) => e);
+    expect([refused instanceof Refused, String(refused), failed]).toEqual([
+      true,
+      'Refused: echo refuses asker',
+      'plain',
+    ]);
   });
 
   it('names the request and both plugins when the payload or the result is outside the request', async () => {
@@ -87,8 +109,18 @@ describe('needs across plugins', () => {
       /test\.look from plugin asker to plugin looker .*test\.look: the result does not match the request/
     );
     await expect(ask('hi', [asker, looker()], { text: 4 })).rejects.toThrow(
-      'test.ask from plugin engine to plugin asker: the payload does not match the request'
+      'test.ask from plugin starter to plugin asker: the payload does not match the request'
     );
+  });
+
+  it('refuses a request the calling plugin does not list in its needs, by name alone too', async () => {
+    const { answer } = await open('hi', [asker, looker(), definePlugin({ name: 'sneaky' })], {}, 'sneaky', 'test.look');
+    await expect(answer).rejects.toThrow('plugin sneaky calls test.look, which it does not list in needs');
+  });
+
+  it('keeps the subject a hook changed out of the next request', async () => {
+    const answer = (await ask('mutate', [asker, looker()])) as { text: string };
+    expect(JSON.parse(answer.text).subject).toEqual({ plugin: 'tracker', id: '7' });
   });
 
   it('fails the load on a missing handler, a second handler and a manifest under another name', async () => {

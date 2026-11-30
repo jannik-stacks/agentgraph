@@ -2,7 +2,8 @@ import { Effect } from 'effect';
 import { type Issue, isRunOn, readIssueNumber } from '../../event.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { Tracker, findBranchPull } from '../../tracker.ts';
+import { findBranchPull } from '../../tracker.ts';
+import { findSubjects, readSubject } from '../../reads.ts';
 import { type Workflow, formatTemplate } from '../../workflow.ts';
 import type { Run, RunRecord } from '../../types.ts';
 
@@ -35,7 +36,7 @@ const readNewestBranch = <B extends string | undefined>(
       .toSorted((a, b) => a.started.localeCompare(b.started))
       .at(-1);
     const branch = named(run);
-    return { run, branch, pulls: branch === undefined ? [] : yield* (yield* Tracker).issues({ branch }) };
+    return { run, branch, pulls: branch === undefined ? [] : yield* findSubjects({ branch }) };
   });
 
 export const readEarlierBranch = (w: Workflow, run: Run, named: string) =>
@@ -85,7 +86,7 @@ export const findHold = (graph: Graph, r: Run, open: Issue[]) =>
 
 const isWorkLanded = (w: Workflow, n: number) =>
   Effect.gen(function* () {
-    const parent = yield* (yield* Tracker).issue(n);
+    const parent = yield* readSubject(n);
     if (parent.pull) return parent.state === 'merged';
     const { branch, pulls } = yield* readNewestBranch(
       n,

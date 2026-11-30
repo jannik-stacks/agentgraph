@@ -7,13 +7,12 @@ import { basename, join } from 'node:path';
 import { Context, Effect, Exit, Fiber, Layer, Redacted, type Scope, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { makeSandbox } from '../src/mirror.ts';
 import { boxRunner } from '../src/plugins/runners/remote.ts';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';
 import { startBoxServer } from './doubles/box.ts';
-import { git, tmp } from './kit.ts';
+import { git, serveSandbox, tmp } from './kit.ts';
 import { type SandboxCommand } from '../src/types.ts';
 
 const origin = () => {
@@ -32,7 +31,7 @@ const origin = () => {
 
 const remote = (url: string) => {
   const data = tmp('data');
-  return makeSandbox({ data, origin: origin() }).pipe(Layer.provide(boxRunner({ url, data })));
+  return serveSandbox({ data, origin: origin() }, boxRunner({ url, data }));
 };
 
 const use = <A, E>(layer: Layer.Layer<Sandbox>, f: (s: Sandbox['Service']) => Effect.Effect<A, E, Scope.Scope>) =>

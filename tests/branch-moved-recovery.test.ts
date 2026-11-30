@@ -2,15 +2,15 @@ import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
-import type { Proposal } from '../src/proposal.ts';
+import { Tracker, writeSubject } from '../src/tracker.ts';
+import { readSubject } from '../src/reads.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, driveStored, fresh, pullRequest } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
@@ -73,12 +73,20 @@ describe('a run branch that moved', () => {
       Tracker,
       Effect.map(Tracker, f => ({
         ...f,
-        apply: (n: number, p: Proposal, work?: Parameters<typeof f.apply>[2]) =>
-          p.kind === 'push' && !refused
-            ? Effect.sync(() => ((refused = true), { proposal: p, ok: false, moved: true as const, reason: 'gone' }))
-            : f.apply(n, p, work),
+        writes: {
+          ...f.writes,
+          'subject.write': (payload, binding) =>
+            payload.proposal.kind === 'push' && !refused
+              ? Effect.sync(
+                  () => (
+                    (refused = true),
+                    { proposal: payload.proposal, ok: false, moved: true as const, reason: 'gone' }
+                  )
+                )
+              : f.writes['subject.write']!(payload, binding),
+        },
       }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(
       tracker,
       fileStore(where.data),
@@ -157,9 +165,8 @@ describe('a run branch that moved', () => {
       Effect.scoped(
         Effect.gen(function* () {
           const sandbox = yield* Sandbox;
-          const tracker = yield* Tracker;
           const work = yield* sandbox.checkout('main', 'agentgraph/7');
-          expect(yield* tracker.apply(7, { kind: 'rebase', branch: 'agentgraph/7', from, onto }, work)).toMatchObject({
+          expect(yield* writeSubject(7, { kind: 'rebase', branch: 'agentgraph/7', from, onto }, work)).toMatchObject({
             ok: true,
           });
         })
@@ -222,7 +229,7 @@ describe('a run branch that moved', () => {
     await run(
       runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
-    expect((await run(Effect.flatMap(Tracker, f => f.issue(8)))).state).toBe('open');
+    expect((await run(readSubject(8))).state).toBe('open');
     expect(
       readTrace(where.data, 'run-7').some(t => 'applied' in t && t.applied.ok && t.applied.proposal.kind === 'merge')
     ).toBe(false);
@@ -254,7 +261,7 @@ describe('a run branch that moved', () => {
     await run(
       runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
-    expect((await run(Effect.flatMap(Tracker, f => f.issue(8)))).state).toBe('merged');
+    expect((await run(readSubject(8))).state).toBe('merged');
   });
 
   it.each(['symlink'])('folder tracker refuses unsafe push content: %s', async () => {

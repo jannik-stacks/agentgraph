@@ -4,13 +4,12 @@ import { join } from 'node:path';
 import { Effect, Exit, Layer, type Scope } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeModalRunner } from '../examples/plugins/modal/modal.ts';
-import { makeSandbox } from '../src/mirror.ts';
 import { boxRunner } from '../src/plugins/runners/remote.ts';
 import { Sandbox, sandboxImage } from '../src/sandbox.ts';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { startBoxServer } from './doubles/box.ts';
 import { makeFakeModal } from './doubles/modal.ts';
-import { git, tmp } from './kit.ts';
+import { git, serveSandbox, tmp } from './kit.ts';
 import { type SandboxCommand } from '../src/types.ts';
 
 const origin = () => {
@@ -50,19 +49,14 @@ afterAll(async () => {
 
 const runners: [string, boolean, (data: string, origin: string) => Layer.Layer<Sandbox>][] = [
   ['local', !docker(), (data, origin) => dockerSandbox({ data, origin, cache: '' })],
-  [
-    'box',
-    false,
-    (data, origin) => makeSandbox({ data, origin }).pipe(Layer.provide(boxRunner({ url: server.url, data }))),
-  ],
+  ['box', false, (data, origin) => serveSandbox({ data, origin }, boxRunner({ url: server.url, data }))],
   [
     'modal',
     false,
     (data, origin) =>
-      makeSandbox({ data, origin }).pipe(
-        Layer.provide(
-          Layer.orDie(makeModalRunner(modal.client, { image: 'unused' }, { data }, { urls: [], direct: [] }))
-        )
+      serveSandbox(
+        { data, origin },
+        Layer.orDie(makeModalRunner(modal.client, { image: 'unused' }, { data }, { urls: [], direct: [] }))
       ),
   ],
 ];

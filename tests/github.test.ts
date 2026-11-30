@@ -2,12 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConfigProvider, Deferred, Effect, Fiber, Logger, Redacted, Result, Stream } from 'effect';
+import { ConfigProvider, Deferred, Effect, Fiber, Layer, Logger, Redacted, Result } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { Tracker, currentRunLinkRef } from '../src/tracker.ts';
+import { Tracker, currentRunLinkRef, runWrite, writeSubject } from '../src/tracker.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { githubTracker } from '../src/plugins/github.ts';
+import { githubTracker, makeGithub } from '../src/plugins/github.ts';
+import { findSubjects } from '../src/reads.ts';
 import { makeProductionLayers, settings } from '../src/services.ts';
 import { tmp } from './kit.ts';
 import { type Checkout, TrackerError } from '../src/types.ts';
@@ -75,7 +76,7 @@ const writeField = (
   field = 'Status'
 ) =>
   Effect.runPromiseExit(
-    Effect.flatMap(Tracker, t => t.apply(7, { kind: 'field', project: 'acme/3', field, value })).pipe(
+    writeSubject(7, { kind: 'field', project: 'acme/3', field, value }).pipe(
       Effect.provide(githubTracker(app, { fetch: f.fetch }, token))
     )
   );
@@ -189,13 +190,12 @@ describe('githubTracker', () => {
               },
             },
     });
-    const found = await run(
-      f,
-      Effect.gen(function* () {
-        const tracker = yield* Tracker;
-        yield* tracker.searchIssues('cache failure', { state: 'closed', limit: 5 });
-        return yield* tracker.searchIssues('cache failure', { state: 'closed', limit: 5 });
-      })
+    const github = makeGithub(app, { fetch: f.fetch });
+    const found = await Effect.runPromise(
+      Effect.andThen(
+        github.reads.find({ query: 'cache failure', state: 'closed', limit: 5 }),
+        github.reads.find({ query: 'cache failure', state: 'closed', limit: 5 })
+      )
     );
     const searches = f.calls.filter(call => call.path.startsWith('/search/issues'));
     const params = new URL(searches[0]!.path, 'https://api.github.com').searchParams;
@@ -220,10 +220,7 @@ describe('githubTracker', () => {
         },
       ],
     });
-    const found = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.issues({ branch: 'agentgraph/7' }))
-    );
+    const found = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.find({ branch: 'agentgraph/7' }));
     const calls = f.calls.filter(c => c.path.startsWith('/repos/o/r/pulls'));
     expect(calls).toHaveLength(1);
     expect(new URL(calls[0]!.path, 'https://api.github.com').searchParams.get('head')).toBe('o:agentgraph/7');
@@ -247,20 +244,14 @@ describe('githubTracker', () => {
         },
       ],
     });
-    const found = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.issues({ branch: 'agentgraph/7' }))
-    );
+    const found = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.find({ branch: 'agentgraph/7' }));
     expect(f.calls.filter(c => c.path.startsWith('/repos/o/r/pulls'))).toHaveLength(1);
     expect(found).toEqual([]);
   });
 
   it('searches all states without adding a state qualifier', async () => {
     const f = fake({ 'GET /search/issues': { items: [] } });
-    await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.searchIssues('cache', { state: 'all' }))
-    );
+    await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.find({ query: 'cache', state: 'all' }));
     const search = f.calls.find(call => call.path.startsWith('/search/issues'))!;
     expect(new URL(search.path, 'https://api.github.com').searchParams.get('q')).toBe('repo:o/r is:issue cache');
   });
@@ -271,10 +262,7 @@ describe('githubTracker', () => {
     ['"Cache failure" in:title', 'Cache failure'],
   ])('strips search operators and qualifiers from %s', async (query, keywords) => {
     const f = fake({ 'GET /search/issues': { items: [] } });
-    await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.searchIssues(query))
-    );
+    await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.find({ query }));
     const search = f.calls.find(call => call.path.startsWith('/search/issues'))!;
     expect(new URL(search.path, 'https://api.github.com').searchParams.get('q')).toBe(
       `repo:o/r is:issue ${keywords} state:open`
@@ -285,7 +273,7 @@ describe('githubTracker', () => {
     'rejects an empty or excessive keyword query before requesting GitHub: %s',
     async query => {
       const f = fake({});
-      const found = await run(f, Effect.result(Effect.flatMap(Tracker, tracker => tracker.searchIssues(query))));
+      const found = await Effect.runPromise(Effect.result(makeGithub(app, { fetch: f.fetch }).reads.find({ query })));
       expect(found._tag).toBe('Failure');
       expect(f.calls).toEqual([]);
     }
@@ -297,14 +285,8 @@ describe('githubTracker', () => {
       'GET /repos/o/r/issues/7/comments': [],
       'GET /repos/o/r/issues/7/events': [],
     });
-    await run(
-      f,
-      Effect.gen(function* () {
-        const tracker = yield* Tracker;
-        yield* tracker.issue(7);
-        yield* tracker.issue(7);
-      })
-    );
+    const github = makeGithub(app, { fetch: f.fetch });
+    await Effect.runPromise(Effect.andThen(github.reads.issue(7), github.reads.issue(7)));
     const minted = f.calls.filter(c => c.path.endsWith('/access_tokens'));
     expect(minted).toHaveLength(1);
     const jwt = minted[0]!.headers.get('authorization')!.replace('Bearer ', '');
@@ -346,7 +328,7 @@ describe('githubTracker', () => {
           )
         )
       );
-      const list = Effect.flatMap(Tracker, tracker => tracker.issues({ state: 'open' }));
+      const list = findSubjects({ state: 'open' });
       const first = await Effect.runPromise(Effect.provide(list, make(configured)));
       const second = await Effect.runPromise(
         Effect.provide(
@@ -393,10 +375,7 @@ describe('githubTracker', () => {
       'GET /repos/o/r/issues/7/events': [],
     });
     try {
-      const t = await run(
-        f,
-        Effect.flatMap(Tracker, tracker => tracker.issue(7))
-      );
+      const t = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.issue(7));
       expect(t.number).toBe(7);
     } finally {
       now.mockRestore();
@@ -412,13 +391,12 @@ describe('githubTracker', () => {
     const now = vi.spyOn(Date, 'now');
     const initial = Date.now();
     try {
-      await run(
-        f,
+      const github = makeGithub(app, { fetch: f.fetch });
+      await Effect.runPromise(
         Effect.gen(function* () {
-          const tracker = yield* Tracker;
-          yield* tracker.issue(7);
+          yield* github.reads.issue(7);
           now.mockReturnValue(initial + 6_000);
-          yield* tracker.issue(7);
+          yield* github.reads.issue(7);
         })
       );
       expect(f.calls.filter(c => c.path.endsWith('/access_tokens'))).toHaveLength(1);
@@ -432,13 +410,13 @@ describe('githubTracker', () => {
     const f = fake({
       'GET /repos/o/r/issues': () => ({ body: [issue(7)], headers: { etag: '"v1"' } }),
     });
+    const github = makeGithub(app, { fetch: f.fetch, token: () => Effect.sync(() => auth) });
     await Effect.runPromise(
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
-        yield* tracker.issues();
+        yield* github.reads.find({});
         auth = 'second';
-        yield* tracker.issues();
-      }).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch, token: () => Effect.sync(() => auth) })))
+        yield* github.reads.find({});
+      })
     );
     expect(
       f.calls.filter(c => c.path.startsWith('/repos/o/r/issues')).map(c => c.headers.get('if-none-match'))
@@ -455,13 +433,13 @@ describe('githubTracker', () => {
         ++reads === 1 ? { status, headers, body: { message: 'API rate limit exceeded' } } : { body: [] },
     });
     const warnings: unknown[] = [];
+    const github = makeGithub(app, { fetch: f.fetch });
     const counts = await Effect.runPromise(
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
-        const limited = yield* Effect.forkChild(tracker.issues());
+        const limited = yield* Effect.forkChild(github.reads.find({}));
         yield* TestClock.adjust('0 seconds');
         const pending = yield* Effect.forkChild(
-          Effect.all([tracker.issues(), tracker.issues({ state: 'open' })], { concurrency: 2 })
+          Effect.all([github.reads.find({}), github.reads.find({ state: 'open' })], { concurrency: 2 })
         );
         yield* TestClock.adjust('9 seconds');
         const before = reads;
@@ -470,7 +448,6 @@ describe('githubTracker', () => {
         yield* Fiber.join(pending);
         return [before, reads];
       }).pipe(
-        Effect.provide(githubTracker(app, { fetch: f.fetch })),
         Effect.provide(TestClock.layer()),
         Effect.provide(Logger.layer([Logger.make(({ message }) => void warnings.push(message))]))
       )
@@ -490,19 +467,19 @@ describe('githubTracker', () => {
             : { body: [] };
       },
     });
+    const github = makeGithub(app, { fetch: f.fetch });
     const counts = await Effect.runPromise(
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
-        const pending = yield* Effect.forkChild(tracker.issues());
+        const pending = yield* Effect.forkChild(github.reads.find({}));
         yield* TestClock.adjust('0 seconds');
-        const limited = yield* Effect.forkChild(tracker.issues());
+        const limited = yield* Effect.forkChild(github.reads.find({}));
         yield* TestClock.adjust('1 second');
         const before = reads;
         yield* TestClock.adjust('9 seconds');
         yield* Fiber.join(pending);
         yield* Fiber.join(limited);
         return [before, reads];
-      }).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch })), Effect.provide(TestClock.layer()))
+      }).pipe(Effect.provide(TestClock.layer()))
     );
     expect(counts).toEqual([2, 4]);
   });
@@ -512,10 +489,7 @@ describe('githubTracker', () => {
       'GET /repos/o/r/issues?state=open&per_page=100': [issue(7, { milestone: { title: 'v1' } }), issue(9)],
       'GET /repos/o/r/pulls?state=open&per_page=100': [],
     });
-    const issues = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.issues({ state: 'open' }))
-    );
+    const issues = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.find({ state: 'open' }));
     expect(issues.map(t => t.milestone)).toEqual(['v1', undefined]);
   });
 
@@ -531,10 +505,7 @@ describe('githubTracker', () => {
       'GET /repos/o/r/issues/7/dependencies/blocked_by?per_page=100': [issue(5), issue(4)],
       'GET /repos/o/r/pulls?state=open&per_page=100': [],
     });
-    const issues = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.issues({ state: 'open' }))
-    );
+    const issues = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.find({ state: 'open' }));
     expect(issues.map(t => [t.stacksOn, t.dependsOn])).toEqual([
       [3, [5, 4]],
       [undefined, undefined],
@@ -551,9 +522,8 @@ describe('githubTracker', () => {
       ],
       'GET /repos/o/r/pulls?state=open&per_page=100': [pull(8)],
     });
-    const issues = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.issues({ state: 'open', labels: ['ready'] }))
+    const issues = await Effect.runPromise(
+      makeGithub(app, { fetch: f.fetch }).reads.find({ state: 'open', labels: ['ready'] })
     );
     expect(issues.map(t => t.number)).toEqual([7, 8, 10]);
     expect(issues[1]).toMatchObject({ title: 'Issue 8', body: 'Do it now' });
@@ -587,12 +557,9 @@ describe('githubTracker', () => {
             }),
       'GET /repos/o/r/pulls': [],
     });
-    const [first, second] = await run(
-      f,
-      Effect.gen(function* () {
-        const tracker = yield* Tracker;
-        return [yield* tracker.issues(), yield* tracker.issues()];
-      })
+    const github = makeGithub(app, { fetch: f.fetch });
+    const [first, second] = await Effect.runPromise(
+      Effect.all([github.reads.find({}), github.reads.find({})], { concurrency: 1 })
     );
     expect(served).toBe(1);
     expect(second).toEqual(first);
@@ -659,10 +626,7 @@ describe('githubTracker', () => {
       },
       'GET /repos/o/r/commits/abc/status': { statuses: [] },
     });
-    const t = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.issue(8))
-    );
+    const t = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.issue(8));
     expect(t.parent).toBe(3);
     expect(t.pull).toEqual({ branch: 'fork/r:fix', base: 'main', head: 'abc' });
     const shown = (m: (typeof t.events)[number]) =>
@@ -721,14 +685,13 @@ describe('githubTracker', () => {
     });
     const logs: string[] = [];
     const logger = Logger.layer([Logger.make(({ message }) => logs.push(String(message)))]);
+    const github = makeGithub(app, { fetch: f.fetch }, token);
     const events = await Effect.runPromise(
-      Effect.flatMap(Tracker, tracker =>
-        Effect.andThen(
-          Stream.runCollect(tracker.readEvents('2026-10-16T00:00:00Z', [])),
-          Stream.runCollect(tracker.readEvents('2026-10-16T00:00:00Z', []))
-        )
-      ).pipe(Effect.provide(githubTracker(app, { fetch: f.fetch }, token)), Effect.provide(logger))
-    ).then(chunk => [...chunk]);
+      Effect.andThen(
+        github.reads.readEvents('2026-10-16T00:00:00Z', []),
+        github.reads.readEvents('2026-10-16T00:00:00Z', [])
+      ).pipe(Effect.provide(logger))
+    );
     expect([
       events.map(m => [m.issue, m.actor, m.trusted, m.column?.project, m.column?.name]),
       f.calls.filter(c => c.path === '/graphql').length,
@@ -851,10 +814,7 @@ describe('githubTracker', () => {
       'GET /repos/o/r/collaborators/bob/permission': { permission: 'write' },
     });
     const t = await Effect.runPromise(
-      Effect.provide(
-        Effect.flatMap(Tracker, tracker => tracker.issue(8)),
-        githubTracker(app, { fetch: f.fetch, trust: ['bob', 'stx-agentgraph[bot]'] })
-      )
+      makeGithub(app, { fetch: f.fetch, trust: ['bob', 'stx-agentgraph[bot]'] }).reads.issue(8)
     );
     expect(t.title).toBe('Issue 8');
     expect(t.events.map(m => [m.kind, m.actor, m.trusted, m.comment?.body])).toEqual([
@@ -882,10 +842,7 @@ describe('githubTracker', () => {
       'GET /repos/o/r/issues/8/events': [],
       'GET /repos/o/r/collaborators/ana/permission': { permission: 'write' },
     });
-    const t = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.issue(8))
-    );
+    const t = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.issue(8));
     expect(t.events.map(m => m.commit?.title)).toEqual([
       'Fix it',
       'Bot fix',
@@ -921,10 +878,7 @@ describe('githubTracker', () => {
       'GET /repos/o/r/collaborators/erin/permission': { permission: 'read' },
       'GET /repos/o/r/collaborators/alice/permission': { permission: 'admin' },
     });
-    const t = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.issue(8))
-    );
+    const t = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.issue(8));
     expect([t.title, t.body, t.withheld]).toEqual([
       '(title by @erin withheld: not a collaborator)',
       '(issue text by @erin withheld: not a collaborator)',
@@ -951,12 +905,9 @@ describe('githubTracker', () => {
       'GET /repos/o/r/collaborators/bob/permission': { permission: 'write' },
     });
     const events = await Effect.runPromise(
-      Effect.provide(
-        Effect.flatMap(Tracker, tracker => Stream.runCollect(tracker.readEvents(cursor))),
-        githubTracker(app, { fetch: f.fetch, trust: ['alice'] })
-      )
+      makeGithub(app, { fetch: f.fetch, trust: ['alice'] }).reads.readEvents(cursor)
     );
-    expect([...events].map(m => [m.actor, m.trusted, m.commit?.title])).toEqual([
+    expect(events.map(m => [m.actor, m.trusted, m.commit?.title])).toEqual([
       ['alice', true, 'Change by alice'],
       ['bob', false, '(commit title by @bob withheld: not a collaborator)'],
     ]);
@@ -981,13 +932,11 @@ describe('githubTracker', () => {
       'GET /repos/o/r/issues/events?per_page=100': [],
       'GET /repos/o/r/pulls?state=open&per_page=100': [],
     });
-    const [one, events] = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(7), Stream.runCollect(tracker.readEvents(cursor))]))
-    );
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const [one, events] = await Effect.runPromise(Effect.all([reads.issue(7), reads.readEvents(cursor)]));
     const edited = ['comment-1', '2026-10-16T10:00:00Z', true, '2026-10-16T08:00:00Z', '2026-10-16T10:00:00Z'];
     const dated = (m: (typeof one.events)[number]) => [m.id, m.at, m.trusted, m.comment?.at, m.comment?.edited];
-    expect([...events].map(dated)).toEqual([edited]);
+    expect(events.map(dated)).toEqual([edited]);
     expect(one.events.map(dated)).toEqual([
       ['comment-2', '2026-10-16T08:00:00Z', true, '2026-10-16T08:00:00Z', undefined],
       edited,
@@ -1010,15 +959,15 @@ describe('githubTracker', () => {
       ],
       'GET /repos/o/r/collaborators/ana/permission': { permission: 'write' },
     });
-    const layer = githubTracker(app, { fetch: f.fetch });
-    const read = Effect.flatMap(Tracker, tracker => tracker.issue(8));
+    const github = makeGithub(app, { fetch: f.fetch });
+    const read = github.reads.issue(8);
     const now = vi.spyOn(Date, 'now');
     const initial = Date.now();
     try {
-      await Effect.runPromise(Effect.provide(Effect.all([read, read], { concurrency: 2 }), layer));
-      await Effect.runPromise(Effect.provide(read, layer));
+      await Effect.runPromise(Effect.all([read, read], { concurrency: 2 }));
+      await Effect.runPromise(read);
       now.mockReturnValue(initial + 700_000);
-      await Effect.runPromise(Effect.provide(read, layer));
+      await Effect.runPromise(read);
     } finally {
       now.mockRestore();
     }
@@ -1039,10 +988,7 @@ describe('githubTracker', () => {
       'GET /repos/o/r/pulls/8/commits': [],
       'GET /repos/o/r/issues/8/events': [],
     });
-    const t = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.issue(8))
-    );
+    const t = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.issue(8));
     expect(t.events).toEqual([]);
   });
 
@@ -1067,13 +1013,12 @@ describe('githubTracker', () => {
       let later = 0;
       Date.now = () => clock() + later;
       try {
-        const [young, old] = await run(
-          f,
+        const { reads } = makeGithub(app, { fetch: f.fetch });
+        const [young, old] = await Effect.runPromise(
           Effect.gen(function* () {
-            const tracker = yield* Tracker;
-            const young = yield* Effect.result(tracker.issue(8));
+            const young = yield* Effect.result(reads.issue(8));
             later = 6_000;
-            return [young, yield* tracker.issue(8)] as const;
+            return [young, yield* reads.issue(8)] as const;
           })
         );
         expect(young._tag === 'Failure' && young.failure.status).toBe(status);
@@ -1157,10 +1102,7 @@ describe('githubTracker', () => {
       'GET /repos/o/r/collaborators/bob/permission': { role_name: 'maintain', permission: 'write' },
       'GET /repos/o/r/collaborators/erin/permission': { permission: 'read' },
     });
-    const events = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => Stream.runCollect(tracker.readEvents(cursor)))
-    ).then(chunk => [...chunk]);
+    const events = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.readEvents(cursor));
     expect(
       events.map(m => [m.issue, m.kind, m.actor, m.trusted, m.comment?.body ?? m.label ?? m.commit?.title])
     ).toEqual([
@@ -1226,17 +1168,15 @@ describe('githubTracker', () => {
       'GET /repos/o/r/collaborators/alice/permission': { permission: 'admin' },
       'GET /repos/o/r/collaborators/bob/permission': { permission: 'admin' },
     });
-    const read = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(8), Stream.runCollect(tracker.readEvents(cursor))]))
-    );
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const read = await Effect.runPromise(Effect.all([reads.issue(8), reads.readEvents(cursor)]));
     expect(read[0].events.map(m => [m.id, m.kind, m.bot, m.review ?? false, m.reviewer])).toEqual([
       ['comment-1', 'comment', false, false, undefined],
       ['review-comment-2', 'comment', true, false, undefined],
       ['review-3', 'comment', false, true, undefined],
       ['event-4', 'review_requested', false, false, 'bob'],
     ]);
-    expect([...read[1]].map(m => m.id)).toEqual(['comment-1', 'review-comment-2', 'event-4']);
+    expect(read[1].map(m => m.id)).toEqual(['comment-1', 'review-comment-2', 'event-4']);
   });
 
   it('dates line comments by their review, so a pending review drafted before the cursor is still heard', async () => {
@@ -1267,16 +1207,14 @@ describe('githubTracker', () => {
       'GET /repos/o/r/pulls?state=open&per_page=100': [pull(8)],
       'GET /repos/o/r/collaborators/bob/permission': { permission: 'admin' },
     });
-    const read = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => Effect.all([tracker.issue(8), Stream.runCollect(tracker.readEvents(cursor))]))
-    );
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const read = await Effect.runPromise(Effect.all([reads.issue(8), reads.readEvents(cursor)]));
     const dated = (events: (typeof read)[0]['events']) => events.map(m => [m.id, m.at, m.comment?.at]);
     expect(dated(read[0].events)).toEqual([
       ['review-comment-2', sent, sent],
       ['review-3', sent, sent],
     ]);
-    expect(dated([...read[1]])).toEqual(dated(read[0].events));
+    expect(dated(read[1])).toEqual(dated(read[0].events));
   });
 
   it('shows a status by swapping labels, and fails when the repo refuses either half of the swap', async () => {
@@ -1285,7 +1223,7 @@ describe('githubTracker', () => {
       const f = fake(routes);
       const result = await run(
         f,
-        Effect.result(Effect.flatMap(Tracker, t => t.status!(7, 'done', { done: 'shipped', working: 'busy' })))
+        Effect.result(runWrite('subject.setStatus', 7, { to: 'done', names: { done: 'shipped', working: 'busy' } }))
       );
       return { result, writes: f.calls.filter(c => c.method !== 'GET' && !c.path.startsWith('/app')) };
     };
@@ -1316,7 +1254,6 @@ describe('githubTracker', () => {
     const applied = await run(
       f,
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
         return yield* Effect.forEach(
           [
             { kind: 'comment', body: 'done' },
@@ -1325,7 +1262,7 @@ describe('githubTracker', () => {
             { kind: 'issue', title: 'Follow up', body: 'later', parent: 7, labels: ['size/M'] },
             { kind: 'back', why: 'no' },
           ] satisfies Proposal[],
-          p => tracker.apply(7, p)
+          p => writeSubject(7, p)
         );
       })
     );
@@ -1358,14 +1295,12 @@ describe('githubTracker', () => {
     });
     const result = await run(
       f,
-      Effect.flatMap(Tracker, t =>
-        t.apply(0, {
-          kind: 'issue',
-          title: 'Work',
-          body: 'Ready',
-          milestone: 'release',
-        })
-      )
+      writeSubject(0, {
+        kind: 'issue',
+        title: 'Work',
+        body: 'Ready',
+        milestone: 'release',
+      })
     );
     expect(result).toMatchObject({ ok: true, id: '10' });
     expect(f.calls.find(c => c.method === 'POST' && c.path === '/repos/o/r/issues')?.body).toEqual({
@@ -1379,15 +1314,13 @@ describe('githubTracker', () => {
     const f = fake({ 'GET /repos/o/r/milestones?state=all&per_page=100': [] });
     const failure = await run(
       f,
-      Effect.flatMap(Tracker, t =>
-        Effect.flip(
-          t.apply(0, {
-            kind: 'issue',
-            title: 'Work',
-            body: 'Ready',
-            milestone: 'missing',
-          })
-        )
+      Effect.flip(
+        writeSubject(0, {
+          kind: 'issue',
+          title: 'Work',
+          body: 'Ready',
+          milestone: 'missing',
+        })
       )
     );
     expect(failure.message).toBe('no milestone missing');
@@ -1401,9 +1334,7 @@ describe('githubTracker', () => {
     });
     const applied = await run(
       f,
-      Effect.flatMap(Tracker, tracker =>
-        tracker.apply(7, { kind: 'issue', title: 'Part', body: 'Done when complete', parent: 7 })
-      )
+      writeSubject(7, { kind: 'issue', title: 'Part', body: 'Done when complete', parent: 7 })
     );
     expect(applied).toMatchObject({
       ok: true,
@@ -1430,7 +1361,7 @@ describe('githubTracker', () => {
           [7, { kind: 'react', comment: '3' }],
           [8, { kind: 'react', comment: '5', review: true }],
         ] satisfies [number, Proposal][],
-        ([n, p]) => Effect.flatMap(Tracker, tracker => tracker.apply(n, p))
+        ([n, p]) => writeSubject(n, p)
       )
     );
     expect(applied.map(a => [a.ok, a.id])).toEqual([
@@ -1464,7 +1395,7 @@ describe('githubTracker', () => {
           [8, { kind: 'comment', body: 'Fixed.', under: '5' }],
           [7, { kind: 'react' }],
         ] satisfies [number, Proposal][],
-        ([n, p]) => Effect.flatMap(Tracker, tracker => tracker.apply(n, p))
+        ([n, p]) => writeSubject(n, p)
       ).pipe(
         Effect.provideService(currentRunLinkRef, mark),
         Effect.provide(githubTracker(app, { fetch: f.fetch, studio: 'http://studio:5492/' }))
@@ -1496,10 +1427,7 @@ describe('githubTracker', () => {
       ],
     });
     const find = (n: number, p: Proposal, operation: string) =>
-      run(
-        f,
-        Effect.flatMap(Tracker, tracker => tracker.findPost(n, p, operation))
-      );
+      run(f, runWrite('subject.findWrite', n, { proposal: p }, operation));
     const comment: Proposal = { kind: 'comment', body: 'Done.' };
     expect(await find(7, comment, 'aa')).toMatchObject({ ok: true, id: '31', url: 'u31' });
     expect(await find(7, comment, 'a')).toBeUndefined();
@@ -1512,9 +1440,9 @@ describe('githubTracker', () => {
 
   it('keeps a plain ⁂ without a studio URL, and nothing extra outside a run', async () => {
     const f = fake({ 'POST /repos/o/r/issues/7/comments': { id: 31, html_url: 'u31' } });
-    const say = (body: string) => Effect.flatMap(Tracker, tracker => tracker.apply(7, { kind: 'comment', body }));
-    await run(f, Effect.provideService(say('Hi.'), currentRunLinkRef, { run: 'r', step: 's' }));
-    await run(f, say('Plain. <!-- agentgraph run=fake -->'));
+    const hi = writeSubject(7, { kind: 'comment', body: 'Hi.' });
+    await run(f, Effect.provideService(hi, currentRunLinkRef, { run: 'r', step: 's' }));
+    await run(f, writeSubject(7, { kind: 'comment', body: 'Plain. <!-- agentgraph run=fake -->' }));
     const [marked, plain] = f.calls.filter(c => c.method === 'POST' && c.body?.body).map(c => c.body?.body);
     expect(marked).toMatch(/^Hi\.\n\n⁂\n<!-- agentgraph run=r step=s at=\S+ -->$/);
     expect(plain).toBe('Plain.');
@@ -1531,21 +1459,14 @@ describe('githubTracker', () => {
         return { body: {} };
       },
     });
-    const write = (header: string) =>
-      run(
-        f,
-        Effect.flatMap(Tracker, t => t.writeStatusHeader!(7, header))
-      );
+    const write = (header: string) => run(f, runWrite('subject.setHeader', 7, { header }));
     await write('※ working on implement');
     body = body.replace('Human text.', 'Human text, edited.');
     await write('※ done');
     await write('※ done');
     expect(body).toBe('<!-- agentgraph status -->\n※ done\n<!-- end agentgraph status -->\n\nHuman text, edited.');
     expect(f.calls.filter(c => c.method === 'PATCH')).toHaveLength(2);
-    const read = await run(
-      f,
-      Effect.flatMap(Tracker, t => t.issue(7))
-    );
+    const read = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.issue(7));
     expect(read.body).toBe('Human text, edited.');
   });
 
@@ -1554,8 +1475,9 @@ describe('githubTracker', () => {
       'GET /repos/o/r/issues/7': { number: 7, body: 'x' },
       'PATCH /repos/o/r/issues/7': () => ({ status: 403, body: { message: 'Resource not accessible by integration' } }),
     });
-    const write = Effect.flatMap(Tracker, t =>
-      Effect.andThen(t.writeStatusHeader!(7, '※ done'), t.writeStatusHeader!(7, '※ done'))
+    const write = Effect.andThen(
+      runWrite('subject.setHeader', 7, { header: '※ done' }),
+      runWrite('subject.setHeader', 7, { header: '※ done' })
     );
     await run(f, write);
     expect(f.calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
@@ -1576,10 +1498,7 @@ describe('githubTracker', () => {
       f,
       Effect.flatMap(Tracker, t => t.writeData!(7, 'bench', { case: 'c1', note: 'a -- b' }))
     );
-    await run(
-      f,
-      Effect.flatMap(Tracker, t => t.writeStatusHeader!(7, '※ done'))
-    );
+    await run(f, runWrite('subject.setHeader', 7, { header: '※ done' }));
     await run(
       f,
       Effect.flatMap(Tracker, t => t.writeData!(7, 'budget', { usd: 1 }))
@@ -1588,10 +1507,7 @@ describe('githubTracker', () => {
       f,
       Effect.flatMap(Tracker, t => t.readData!(7))
     );
-    const shown = await run(
-      f,
-      Effect.flatMap(Tracker, t => t.issue(7))
-    );
+    const shown = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.issue(7));
     expect(data).toEqual({
       bench: { case: 'c1', note: 'a -- b' },
       budget: { usd: 1 },
@@ -1616,15 +1532,13 @@ describe('githubTracker', () => {
     const open = (f: ReturnType<typeof fake>) =>
       run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(9, {
-            kind: 'pull_request',
-            branch: 'agentgraph/12',
-            base: 'agentgraph/11',
-            title: 'T',
-            body: 'B',
-          })
-        )
+        writeSubject(9, {
+          kind: 'pull_request',
+          branch: 'agentgraph/12',
+          base: 'agentgraph/11',
+          title: 'T',
+          body: 'B',
+        })
       );
     const stackCalls = (f: ReturnType<typeof fake>) =>
       f.calls.filter(c => c.path.includes('/stacks')).map(c => [c.method, c.path, c.body]);
@@ -1685,16 +1599,15 @@ describe('githubTracker', () => {
       'POST /repos/o/r/pulls': { html_url: 'u' },
       'PUT /repos/o/r/pulls/8/merge': {},
     });
-    await run(
-      f,
+    const github = makeGithub(app, { fetch: f.fetch });
+    await Effect.runPromise(
       Effect.gen(function* () {
-        const tracker = yield* Tracker;
-        yield* tracker.issue(7);
-        yield* tracker.apply(7, { kind: 'comment', body: 'a' });
-        yield* tracker.apply(7, { kind: 'comment', body: 'b' });
-        yield* tracker.apply(7, { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 't', body: 'b' });
-        yield* tracker.apply(8, { kind: 'merge', number: 8, head: 'h' });
-      })
+        yield* github.reads.issue(7);
+        yield* writeSubject(7, { kind: 'comment', body: 'a' });
+        yield* writeSubject(7, { kind: 'comment', body: 'b' });
+        yield* writeSubject(7, { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 't', body: 'b' });
+        yield* writeSubject(8, { kind: 'merge', number: 8, head: 'h' });
+      }).pipe(Effect.provide(Layer.succeed(Tracker, github.tracker)))
     );
     const permissions = [
       { contents: 'read', issues: 'read', pull_requests: 'read' },
@@ -1716,17 +1629,11 @@ describe('githubTracker', () => {
       'PUT /repos/o/r/pulls/8/merge': () => ({ status: 409, body: { message: 'Head branch was modified' } }),
       'POST /repos/o/r/issues/7/comments': () => ({ status: 502, body: {} }),
     });
-    const merged = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => tracker.apply(8, { kind: 'merge', number: 8, head: 'stale' }))
-    );
+    const merged = await run(f, writeSubject(8, { kind: 'merge', number: 8, head: 'stale' }));
     expect(merged.ok).toBe(false);
     expect(merged.reason).toMatch(/409/);
     expect(f.calls.at(-1)!.body).toEqual({ sha: 'stale' });
-    const failed = await run(
-      f,
-      Effect.flatMap(Tracker, tracker => Effect.flip(tracker.apply(7, { kind: 'comment', body: 'x' })))
-    );
+    const failed = await run(f, Effect.flip(writeSubject(7, { kind: 'comment', body: 'x' })));
     expect(failed._tag).toBe('TrackerError');
     expect(failed.status).toBe(502);
   });
@@ -1753,7 +1660,7 @@ describe('githubTracker', () => {
             signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
           });
         };
-        const request = Effect.flatMap(Tracker, tracker => tracker.apply(7, { kind: 'comment', body: 'Hello' })).pipe(
+        const request = writeSubject(7, { kind: 'comment', body: 'Hello' }).pipe(
           Effect.provide(githubTracker(app, { fetch: stalled })),
           Effect.result
         );
@@ -1776,10 +1683,7 @@ describe('githubTracker', () => {
     const flaky = (url: string, init?: RequestInit) =>
       down-- > 0 ? Promise.reject(new TypeError('fetch failed')) : f.fetch(url, init);
     const failed = await Effect.runPromise(
-      Effect.provide(
-        Effect.flatMap(Tracker, tracker => Effect.flip(tracker.apply(7, { kind: 'comment', body: 'x' }))),
-        githubTracker(app, { fetch: flaky })
-      )
+      Effect.provide(Effect.flip(writeSubject(7, { kind: 'comment', body: 'x' })), githubTracker(app, { fetch: flaky }))
     );
     expect(failed.status).toBe(503);
     expect(f.calls.map(c => `${c.method} ${c.path}`)).toEqual([
@@ -1872,10 +1776,7 @@ describe('githubTracker', () => {
       return { ...api, remote };
     };
     const pushTo = (f: ReturnType<typeof fake>, work: Checkout, branch = 'agentgraph/7', message = 'Fix the typo') =>
-      run(
-        f,
-        Effect.flatMap(Tracker, tracker => tracker.apply(7, { kind: 'push', branch, message }, work))
-      );
+      run(f, writeSubject(7, { kind: 'push', branch, message }, work));
     const writes = (f: ReturnType<typeof fake>) =>
       f.calls.filter(c => c.method !== 'GET' && (c.path.includes('/git/') || c.path === '/graphql'));
 
@@ -1898,8 +1799,7 @@ describe('githubTracker', () => {
       const { dir, base, work } = repo();
       const f = dataApi(work);
       writeFileSync(join(dir, 'a.txt'), 'two\n');
-      const push = (message: string) =>
-        Effect.flatMap(Tracker, tracker => tracker.apply(7, { kind: 'push', branch: 'agentgraph/7', message }, work));
+      const push = (message: string) => writeSubject(7, { kind: 'push', branch: 'agentgraph/7', message }, work);
       const [first, second] = await run(
         f,
         Effect.gen(function* () {
@@ -1959,10 +1859,7 @@ describe('githubTracker', () => {
         kind === 'push'
           ? { kind: 'push', branch: 'agentgraph/7', onto, message: 'Rewrite' }
           : { kind: 'rebase', branch: 'agentgraph/7', from: base, onto };
-      const applied = await run(
-        f,
-        Effect.flatMap(Tracker, tracker => tracker.apply(7, proposal, work))
-      );
+      const applied = await run(f, writeSubject(7, proposal, work));
       expect(applied).toMatchObject({ ok: false, reason: expect.stringMatching(/moved/) });
       expect(f.remote(['rev-parse', 'refs/heads/agentgraph/7'])).toBe(human);
       expect(f.calls.filter(c => c.method === 'PATCH' && c.body?.force)).toEqual([]);
@@ -1982,9 +1879,7 @@ describe('githubTracker', () => {
       });
       const applied = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(7, { kind: 'push', branch: 'agentgraph/7', message: 'Rewrite', onto: base }, work)
-        )
+        writeSubject(7, { kind: 'push', branch: 'agentgraph/7', message: 'Rewrite', onto: base }, work)
       );
       expect(applied).toMatchObject({ ok: false, moved: true, reason: expect.stringMatching(/moved/) });
       expect(f.calls.filter(c => c.method === 'PATCH')).toEqual([]);
@@ -2017,12 +1912,7 @@ describe('githubTracker', () => {
       git('reset', '-q', '--hard', base);
       const f = dataApi(work);
       f.remote(['update-ref', 'refs/heads/agentgraph/9', tip]);
-      const applied = await run(
-        f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(9, { kind: 'rebase', branch: 'agentgraph/9', from: base, onto }, work)
-        )
-      );
+      const applied = await run(f, writeSubject(9, { kind: 'rebase', branch: 'agentgraph/9', from: base, onto }, work));
       expect(applied.ok).toBe(true);
       const commit = f.calls.find(c => c.path === '/repos/o/r/git/commits')!.body!;
       expect(commit).toMatchObject({ message: 'Child', parents: [onto] });
@@ -2061,12 +1951,7 @@ describe('githubTracker', () => {
         'GET /repos/o/r/git/ref/heads/agentgraph/7': { object: { sha: tip } },
         'PATCH /repos/o/r/git/refs/heads/agentgraph/7': {},
       });
-      const applied = await run(
-        f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(7, { kind: 'rebase', branch: 'agentgraph/7', from: base, onto }, work)
-        )
-      );
+      const applied = await run(f, writeSubject(7, { kind: 'rebase', branch: 'agentgraph/7', from: base, onto }, work));
       expect(applied).toMatchObject({ ok: false, reason: expect.stringMatching(/merge commit/) });
       expect(writes(f)).toEqual([]);
     });
@@ -2089,18 +1974,16 @@ describe('githubTracker', () => {
       });
       const applied = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(
-            7,
-            {
-              kind: 'rebase',
-              branch: 'agentgraph/7',
-              from: base,
-              onto,
-              head,
-            },
-            work
-          )
+        writeSubject(
+          7,
+          {
+            kind: 'rebase',
+            branch: 'agentgraph/7',
+            from: base,
+            onto,
+            head,
+          },
+          work
         )
       );
       expect(applied.ok).toBe(!conflict);
@@ -2178,12 +2061,10 @@ describe('githubTracker', () => {
       } as const;
       const [pushed, opened] = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          Effect.all([
-            tracker.apply(7, { kind: 'push', branch: 'agentgraph/7', message: 'Fix' }, work),
-            tracker.apply(7, pr),
-          ])
-        )
+        Effect.all([
+          writeSubject(7, { kind: 'push', branch: 'agentgraph/7', message: 'Fix' }, work),
+          writeSubject(7, pr),
+        ])
       );
       expect([pushed.ok, opened.ok]).toEqual([false, true]);
       expect(pushed).toMatchObject({
@@ -2202,23 +2083,16 @@ describe('githubTracker', () => {
       workflow(dir);
       writeFileSync(join(dir, 'a.txt'), 'two\n');
       const f = dataApi(work, { 'POST /repos/o/r/pulls': () => ({ status: 201, body: { number: 9, html_url: 'u' } }) });
-      const pushed = await run(
-        f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(7, { kind: 'push', branch: 'agentgraph/7', message: 'Fix' }, work)
-        )
-      );
+      const pushed = await run(f, writeSubject(7, { kind: 'push', branch: 'agentgraph/7', message: 'Fix' }, work));
       const opened = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          tracker.apply(7, {
-            kind: 'pull_request',
-            branch: 'agentgraph/7',
-            base: 'main',
-            title: 'Fix',
-            body: 'Closes #7',
-          })
-        )
+        writeSubject(7, {
+          kind: 'pull_request',
+          branch: 'agentgraph/7',
+          base: 'main',
+          title: 'Fix',
+          body: 'Closes #7',
+        })
       );
       expect([pushed.held, opened.ok]).toEqual([['.github/workflows/x.yml'], true]);
       expect(f.calls.find(c => c.path === '/repos/o/r/pulls')!.body?.body).toBe('Closes #7');
@@ -2231,15 +2105,13 @@ describe('githubTracker', () => {
       const f = dataApi(work);
       const results = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          Effect.gen(function* () {
-            const proposal = { kind: 'push', branch: 'agentgraph/7', message: 'Fix' } as const;
-            const first = yield* tracker.apply(7, proposal, work);
-            writeFileSync(join(dir, 'a.txt'), 'three\n');
-            const second = yield* tracker.apply(7, proposal, work);
-            return [first, second, yield* tracker.apply(7, proposal, work)];
-          })
-        )
+        Effect.gen(function* () {
+          const proposal = { kind: 'push', branch: 'agentgraph/7', message: 'Fix' } as const;
+          const first = yield* writeSubject(7, proposal, work);
+          writeFileSync(join(dir, 'a.txt'), 'three\n');
+          const second = yield* writeSubject(7, proposal, work);
+          return [first, second, yield* writeSubject(7, proposal, work)];
+        })
       );
       expect(results.map(r => r.ok)).toEqual([false, true, true]);
       expect(results.map(r => r.held)).toEqual(Array.from({ length: 3 }, () => ['.github/workflows/x.yml']));
@@ -2256,14 +2128,12 @@ describe('githubTracker', () => {
       const f = dataApi(work);
       const [first, second] = await run(
         f,
-        Effect.flatMap(Tracker, tracker =>
-          Effect.gen(function* () {
-            const proposal = { kind: 'push', branch: 'agentgraph/7', message: 'Fix' } as const;
-            const first = yield* tracker.apply(7, proposal, work);
-            workflow(dir);
-            return [first, yield* tracker.apply(7, proposal, work)];
-          })
-        )
+        Effect.gen(function* () {
+          const proposal = { kind: 'push', branch: 'agentgraph/7', message: 'Fix' } as const;
+          const first = yield* writeSubject(7, proposal, work);
+          workflow(dir);
+          return [first, yield* writeSubject(7, proposal, work)];
+        })
       );
       expect(first).toMatchObject({ ok: true, held: [] });
       expect(second).toMatchObject({

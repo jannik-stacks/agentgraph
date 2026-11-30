@@ -1,15 +1,6 @@
-import { Context, Data, Redacted, type Effect, type Stream, type Scope } from 'effect';
+import { Context, Redacted, type Effect, type Stream, type Scope } from 'effect';
 import type { Graph } from './folder.ts';
-import { type Checkout, type SandboxCommand, type CommandExit } from './types.ts';
-
-export class SandboxError extends Data.TaggedError('SandboxError')<{
-  reason: 'timeout' | 'infra' | 'host';
-  detail: string;
-}> {
-  override get message() {
-    return this.detail || this.reason;
-  }
-}
+import { type Checkout, type SandboxCommand, type CommandExit, type SandboxError } from './types.ts';
 
 export const sandboxImage = 'agentgraph-sandbox:local';
 

@@ -1,5 +1,16 @@
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../read.ts';
-import { makePlugin, type PluginWatch } from '../plugin.ts';
+import { makePlugin, makePluginFiles, type PluginWatch } from '../plugin.ts';
+import type { RequestHost } from '../define.ts';
+import {
+  getStatusHeader,
+  isPostedBy,
+  makeBodyWithStatus,
+  makePostableProposal,
+  makePushResult,
+  removeRunLink,
+  whyUnpushable,
+  writePushTree,
+} from './posts.ts';
 import { reviewTriggers } from './defaults.ts';
 import { ensureBase, runRepoGit, runTrackerGit, isAncestor, readInstance, runGit, writeInstance } from '../instance.ts';
 import type { Instance } from '../settings.ts';
@@ -9,19 +20,9 @@ import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:f
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename, dirname, join, resolve } from 'node:path';
-import { Effect, Layer, Schema, Stream, Semaphore } from 'effect';
+import { Effect, Layer, Schema, Semaphore } from 'effect';
 import { stringify } from 'yaml';
-import {
-  makeBodyWithStatus,
-  getStatusHeader,
-  removeRunLink,
-  type Applied,
-  type Comment,
-  Event,
-  Issue,
-  isRunOn,
-  readIssueNumber,
-} from '../event.ts';
+import { type Applied, type Comment, Event, Issue, isRunOn, readIssueNumber } from '../event.ts';
 import type { Proposal } from '../proposal.ts';
 import { hostGit, readGit, mergeTreeOnto, commitPublishedTree } from '../git.ts';
 import { waitForLock } from '../owner.ts';
@@ -29,23 +30,23 @@ import { fileStore, Store, writeFileAtomic } from '../store.ts';
 import { splitFrontmatter } from '../workflow.ts';
 import { JsonValue } from '../meta.ts';
 import { type Checkout, TrackerError } from '../types.ts';
+import { makeSubjectsLayer, makeTrackerError, type SubjectFilter } from '../reads.ts';
+import {
+  formatWithheldNote,
+  makeIssueFilter,
+  makeReadHandlers,
+  parseIssueLinks,
+  parseIssueSearch,
+} from './subjects.ts';
+import { makeDispatch, makeHandlers } from '../dispatch.ts';
 import {
   branchPrefix,
   findBranchPull,
-  formatWithheldNote,
   isAgentBranch,
   isBotLogin,
-  isPostedBy,
-  makeIssueFilter,
-  makePostableProposal,
-  makePushResult,
-  parseIssueLinks,
-  parseIssueSearch,
   Tracker,
   type TrackerSetup,
-  whyUnpushable,
   writeProposal,
-  writePushTree,
 } from '../tracker.ts';
 
 const parseIssueFile = (text: string) => {
@@ -60,17 +61,14 @@ const holding = new AsyncLocalStorage<readonly { dir: string; held: boolean }[]>
 const readRuns = (data: string) =>
   Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data))));
 
-export const findPull = async (tracker: Layer.Layer<Tracker>, data: string, n: number) => {
-  const [issues, runs] = await Promise.all([
-    Effect.runPromise(Effect.flatMap(Tracker, t => t.issues()).pipe(Effect.provide(tracker))),
-    readRuns(data),
-  ]);
+export const findPull = async (issues: readonly Issue[], data: string, n: number) => {
+  const runs = await readRuns(data);
   const own = issues.find(t => t.number === n && t.pull);
   const branch = runs
     .filter(r => isRunOn(r, n) && r.checkout?.branch)
     .toSorted((a, b) => a.started.localeCompare(b.started))
     .at(-1)?.checkout?.branch;
-  return findBranchPull(own ? [own] : issues, own?.pull?.branch ?? branch);
+  return findBranchPull(own ? [own] : [...issues], own?.pull?.branch ?? branch);
 };
 
 export const findBranchIssue = async (data: string, branch: string) =>
@@ -222,6 +220,101 @@ export const writeTimelineEvent = async (
   return id;
 };
 
+const makeFolderReads = (dir: string, trust?: readonly string[]) => {
+  const shown = (t: Issue): Issue =>
+    t.author === me || (trust ? trust.includes(t.author) : !isBotLogin(t.author))
+      ? parseIssueLinks({ ...t, body: removeRunLink(t.body) })
+      : {
+          ...t,
+          title: formatWithheldNote(t.author, 'title'),
+          body: formatWithheldNote(t.author, 'issue text'),
+          withheld: true,
+        };
+  const readEvents = async (n: number) =>
+    parseJsonlRows(getIssuePath(dir, n, 'events.jsonl'), (await readIssueFile(dir, n, 'events.jsonl')) ?? '', Event);
+  const labelsPath = (n: number) => getIssuePath(dir, n, 'labels.json');
+  const adopt = async (n: number) => {
+    const [t, file, stored, timeline] = await Promise.all([
+      readIssue(dir, n),
+      stat(getIssuePath(dir, n)).catch(readOrUndefined),
+      readIssueFile(dir, n, 'labels.json'),
+      stat(getIssuePath(dir, n, 'events.jsonl')).catch(readOrUndefined),
+    ]);
+    if (!t || !file) return;
+    if (stored === undefined && timeline) return writeFileAtomic(labelsPath(n), t.labels);
+    const was = stored === undefined ? [] : parseJson(Schema.Array(Schema.String), stored, labelsPath(n));
+    const changed = [
+      ...was.filter(l => !t.labels.includes(l)).map(label => ({ kind: 'unlabel' as const, label })),
+      ...t.labels.filter(l => !was.includes(l)).map(label => ({ kind: 'label' as const, label })),
+    ];
+    if (changed.length === 0) return;
+    const bot = isBotLogin(t.author);
+    const rows = changed.map(c => {
+      const id = `${n}-${randomUUID().slice(0, 8)}`;
+      return { id, issue: n, ...c, actor: t.author, bot, trusted: !bot, at: file.mtime.toISOString() };
+    });
+    if (t.author && t.author !== me)
+      await appendFile(getIssuePath(dir, n, 'events.jsonl'), rows.map(m => `${JSON.stringify(m)}\n`).join(''));
+    writeFileAtomic(labelsPath(n), t.labels);
+  };
+  const readTimeline = async (n: number) => {
+    await adopt(n);
+    return readEvents(n);
+  };
+  const readIssueEvents = async (n: number) =>
+    (await readTimeline(n)).map(m => {
+      const trusted = m.trusted && (!trust || trust.includes(m.actor));
+      if (!m.comment) return { ...m, trusted };
+      const body = trusted || m.actor === me ? removeRunLink(m.comment.body) : formatWithheldNote(m.actor);
+      return { ...m, trusted, comment: { ...m.comment, body } };
+    });
+  const must = async (n: number) => {
+    const t = await readIssue(dir, n);
+    if (!t) throw new TrackerError({ status: 404, message: `no issue #${n}` });
+    return t;
+  };
+  const io = <A>(f: () => Promise<A>) =>
+    Effect.tryPromise({
+      try: () => runLocked(dir, f),
+      catch: makeTrackerError,
+    });
+  const find = ({ query, limit, ...filter }: SubjectFilter) =>
+    query === undefined
+      ? io(async () => (await readIssues(dir)).filter(makeIssueFilter(filter)).map(shown))
+      : Effect.flatMap(parseIssueSearch(query, { ...filter, ...(limit && { limit }) }), ({ terms, state, limit }) =>
+          io(async () =>
+            (await readIssues(dir))
+              .filter(issue => !issue.pull)
+              .filter(issue => state === 'all' || issue.state === state)
+              .filter(issue =>
+                terms.every(term => `${issue.title}\n${issue.body}`.toLowerCase().includes(term.toLowerCase()))
+              )
+              .slice(0, limit)
+              .map(shown)
+          )
+        );
+  return {
+    readEvents,
+    labelsPath,
+    adopt,
+    readTimeline,
+    must,
+    find,
+    issue: (n: number) => io(async () => ({ ...shown(await must(n)), events: await readIssueEvents(n) })),
+    events: (cursor: string) =>
+      io(async () =>
+        (await Promise.all(findIssueNumbers(dir).map(readIssueEvents)))
+          .flat()
+          .filter(m => m.at > cursor)
+          .toSorted((a, b) => a.at.localeCompare(b.at))
+      ),
+    base: readGit({ GIT_DIR: join(dir, 'origin.git') }, ['symbolic-ref', 'HEAD']).pipe(
+      Effect.map(out => out.replace(/^refs\/heads\//, '')),
+      Effect.mapError(e => new TrackerError({ message: e.detail }))
+    ),
+  };
+};
+
 /** @internal */
 export const folderTracker = (dir: string, as?: string, trust?: readonly string[]): Layer.Layer<Tracker> =>
   Layer.effect(
@@ -255,57 +348,7 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
       const pushed = new Map<string, string>();
       const held = new Map<string, Set<string>>();
 
-      const shown = (t: Issue): Issue =>
-        t.author === me || (trust ? trust.includes(t.author) : !isBotLogin(t.author))
-          ? parseIssueLinks({ ...t, body: removeRunLink(t.body) })
-          : {
-              ...t,
-              title: formatWithheldNote(t.author, 'title'),
-              body: formatWithheldNote(t.author, 'issue text'),
-              withheld: true,
-            };
-      const readEvents = async (n: number) =>
-        parseJsonlRows(
-          getIssuePath(dir, n, 'events.jsonl'),
-          (await readIssueFile(dir, n, 'events.jsonl')) ?? '',
-          Event
-        );
-      const labelsPath = (n: number) => getIssuePath(dir, n, 'labels.json');
-      const adopt = async (n: number) => {
-        const [t, file, stored, timeline] = await Promise.all([
-          readIssue(dir, n),
-          stat(getIssuePath(dir, n)).catch(readOrUndefined),
-          readIssueFile(dir, n, 'labels.json'),
-          stat(getIssuePath(dir, n, 'events.jsonl')).catch(readOrUndefined),
-        ]);
-        if (!t || !file) return;
-        if (stored === undefined && timeline) return writeFileAtomic(labelsPath(n), t.labels);
-        const was = stored === undefined ? [] : parseJson(Schema.Array(Schema.String), stored, labelsPath(n));
-        const changed = [
-          ...was.filter(l => !t.labels.includes(l)).map(label => ({ kind: 'unlabel' as const, label })),
-          ...t.labels.filter(l => !was.includes(l)).map(label => ({ kind: 'label' as const, label })),
-        ];
-        if (changed.length === 0) return;
-        const bot = isBotLogin(t.author);
-        const rows = changed.map(c => {
-          const id = `${n}-${randomUUID().slice(0, 8)}`;
-          return { id, issue: n, ...c, actor: t.author, bot, trusted: !bot, at: file.mtime.toISOString() };
-        });
-        if (t.author && t.author !== me)
-          await appendFile(getIssuePath(dir, n, 'events.jsonl'), rows.map(m => `${JSON.stringify(m)}\n`).join(''));
-        writeFileAtomic(labelsPath(n), t.labels);
-      };
-      const readTimeline = async (n: number) => {
-        await adopt(n);
-        return readEvents(n);
-      };
-      const readIssueEvents = async (n: number) =>
-        (await readTimeline(n)).map(m => {
-          const trusted = m.trusted && (!trust || trust.includes(m.actor));
-          if (!m.comment) return { ...m, trusted };
-          const body = trusted || m.actor === me ? removeRunLink(m.comment.body) : formatWithheldNote(m.actor);
-          return { ...m, trusted, comment: { ...m.comment, body } };
-        });
+      const { readEvents, labelsPath, adopt, readTimeline, must } = makeFolderReads(dir, trust);
       const say = (m: Omit<Parameters<typeof writeTimelineEvent>[1], 'actor' | 'trusted'>) =>
         writeTimelineEvent(dir, { ...m, actor: who, trusted: who !== me });
       const tip = async (work: Checkout, branch: string) => {
@@ -322,11 +365,6 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
         const number = await fileIssue(dir, { labels: [], author: who, ...front }, body);
         writePull(dir, number, pull);
         return number;
-      };
-      const must = async (n: number) => {
-        const t = await readIssue(dir, n);
-        if (!t) throw new TrackerError({ status: 404, message: `no issue #${n}` });
-        return t;
       };
 
       const writeDiff = async (work: Checkout, k: number, base: string, head: string) =>
@@ -507,79 +545,59 @@ export const folderTracker = (dir: string, as?: string, trust?: readonly string[
       const io = <A>(f: () => Promise<A>) =>
         Effect.tryPromise({
           try: f,
-          catch: e => (e instanceof TrackerError ? e : new TrackerError({ message: (e as Error).message })),
+          catch: makeTrackerError,
         });
       const locked = <A>(f: () => Promise<A>) =>
         lock.withPermits(1)(Effect.uninterruptible(io(() => runLocked(dir, f))));
 
       return {
-        searchIssues: (query, options) =>
-          Effect.flatMap(parseIssueSearch(query, options), ({ terms, state, limit }) =>
-            locked(async () =>
-              (await readIssues(dir))
-                .filter(issue => !issue.pull)
-                .filter(issue => state === 'all' || issue.state === state)
-                .filter(issue =>
-                  terms.every(term => `${issue.title}\n${issue.body}`.toLowerCase().includes(term.toLowerCase()))
-                )
-                .slice(0, limit)
-                .map(shown)
-            )
-          ),
         plugin: 'folder',
-        base: readGit({ GIT_DIR: join(dir, 'origin.git') }, ['symbolic-ref', 'HEAD']).pipe(
-          Effect.map(out => out.replace(/^refs\/heads\//, '')),
-          Effect.mapError(e => new TrackerError({ message: e.detail }))
-        ),
-        issues: filter => locked(async () => (await readIssues(dir)).filter(makeIssueFilter(filter)).map(shown)),
-        issue: n => locked(async () => ({ ...shown(await must(n)), events: await readIssueEvents(n) })),
-        readEvents: cursor =>
-          Stream.fromIterableEffect(
-            locked(async () =>
-              (await Promise.all(findIssueNumbers(dir).map(readIssueEvents)))
-                .flat()
-                .filter(m => m.at > cursor)
-                .sort((a, b) => a.at.localeCompare(b.at))
-            )
-          ),
-        apply: (n, p, work) =>
-          Effect.flatMap(makePostableProposal(p), ({ posted }) => locked(() => apply(n, posted, work))).pipe(
-            Effect.map(a => ({ ...a, proposal: p }))
-          ),
-        status: (n, to, names) =>
-          locked(async () => {
-            const folder = names ? names[to] : to;
-            if (folder !== undefined && !isStatusFolder(folder))
-              throw new TrackerError({ message: `status ${to} cannot be the folder name "${folder}"` });
-            const from = findIssueDir(dir, n);
-            const into = folder === undefined ? join(dir, String(n)) : join(dir, folder, String(n));
-            if (!existsSync(join(from, 'issue.md'))) throw new TrackerError({ status: 404, message: `no issue #${n}` });
-            if (from === into) return;
-            await mkdir(dirname(into), { recursive: true });
-            await rename(from, into);
-          }),
-        writeStatusHeader: (n, header) =>
-          locked(async () => {
-            const t = await must(n);
-            const body = makeBodyWithStatus(t.body, header);
-            if (body !== t.body) writeIssue(dir, { ...t, body });
-          }),
+        writes: {
+          'subject.write': ({ proposal, link, work }, { subject }) =>
+            Effect.map(
+              locked(() => apply(Number(subject.id), makePostableProposal(proposal, link).posted, work)),
+              a => ({ ...a, proposal })
+            ),
+          'subject.findWrite': ({ proposal: p }, { subject, operation }) =>
+            locked(async (): Promise<Applied | undefined> => {
+              const n = Number(subject.id);
+              if (p.kind === 'comment') {
+                const c = (await readTimeline(n)).find(
+                  m => m.comment && isPostedBy(m.comment.body, operation)
+                )?.comment;
+                return c && { proposal: p, ok: true, id: c.id, url: `${getIssuePath(dir, n)}#${c.id}` };
+              }
+              if (p.kind !== 'issue') return undefined;
+              const t = (await readIssues(dir)).find(t => isPostedBy(t.body, operation));
+              return t && { proposal: p, ok: true, url: t.url, id: String(t.number) };
+            }),
+          'subject.setStatus': ({ to, names }, { subject }) =>
+            locked(async () => {
+              const n = Number(subject.id);
+              const folder = names ? names[to] : to;
+              if (folder !== undefined && !isStatusFolder(folder))
+                throw new TrackerError({ message: `status ${to} cannot be the folder name "${folder}"` });
+              const from = findIssueDir(dir, n);
+              const into = folder === undefined ? join(dir, String(n)) : join(dir, folder, String(n));
+              if (!existsSync(join(from, 'issue.md')))
+                throw new TrackerError({ status: 404, message: `no issue #${n}` });
+              if (from === into) return;
+              await mkdir(dirname(into), { recursive: true });
+              await rename(from, into);
+            }),
+          'subject.setHeader': ({ header }, { subject }) =>
+            locked(async () => {
+              const t = await must(Number(subject.id));
+              const body = makeBodyWithStatus(t.body, header);
+              if (body !== t.body) writeIssue(dir, { ...t, body });
+            }),
+        },
         readData: n =>
           locked(async () => ({ ...(await readItemData(dir, n)), folder: { labels: (await must(n)).labels } })),
         writeData: (n, owner, value) =>
           locked(async () => {
             await must(n);
             writeFileAtomic(getIssuePath(dir, n, 'data.json'), { ...(await readItemData(dir, n)), [owner]: value });
-          }),
-        findPost: (n, p, operation) =>
-          locked(async (): Promise<Applied | undefined> => {
-            if (p.kind === 'comment') {
-              const c = (await readTimeline(n)).find(m => m.comment && isPostedBy(m.comment.body, operation))?.comment;
-              return c && { proposal: p, ok: true, id: c.id, url: `${getIssuePath(dir, n)}#${c.id}` };
-            }
-            if (p.kind !== 'issue') return undefined;
-            const t = (await readIssues(dir)).find(t => isPostedBy(t.body, operation));
-            return t && { proposal: p, ok: true, url: t.url, id: String(t.number) };
           }),
       };
     })
@@ -602,7 +620,7 @@ const writePullEvent = async (
   n: number,
   { kind, comment }: Parameters<NonNullable<TrackerSetup['writePullEvent']>>[2]
 ) => {
-  const pull = await findPull(folderTracker(i.tracker), i.data, n);
+  const pull = await findPull(await readIssues(i.tracker!), i.data, n);
   if (!pull) throw new Error(`#${n} has no pull request`);
   if (kind !== 'comment' && pull.state !== 'open') throw new Error(`#${n} has no open pull request`);
   await writeTrustedEvent(i.tracker, i.owner, { issue: pull.number, kind, comment });
@@ -620,7 +638,7 @@ export const writeClosed = (dir: string, as: string, n: number) =>
 /** @internal */
 export const mergePull = (i: Pick<Instance, 'tracker' | 'owner' | 'data'>, n: number) =>
   runLocked(i.tracker, async () => {
-    const pr = await findPull(folderTracker(i.tracker), i.data, n);
+    const pr = await findPull(await readIssues(i.tracker!), i.data, n);
     if (!pr || pr.state !== 'open') throw new Error(`#${n} has no open pull request`);
     const { base, branch, head } = pr.pull;
     const at = await runTrackerGit(i, ['rev-parse', `refs/heads/${base}`]);
@@ -637,7 +655,7 @@ export const mergePull = (i: Pick<Instance, 'tracker' | 'owner' | 'data'>, n: nu
 
 /** @internal */
 export const writePullToRepo: NonNullable<TrackerSetup['export']> = async (i, n, to = {}) => {
-  const pr = await findPull(folderTracker(i.tracker), i.data, n);
+  const pr = await findPull(await readIssues(i.tracker!), i.data, n);
   if (!pr) return undefined;
   const { branch, base, head } = pr.pull;
   const stat = await runTrackerGit(i, [
@@ -716,14 +734,14 @@ export const makeFolderSetup = (dir: string | undefined): TrackerSetup => {
     origin: { origin: mirror, mirror },
     ensureBase: i => ensureBase(at(i)),
     readPull: async (data, issue) => {
-      const pull = await findPull(folderTracker(dir), data, issue);
+      const pull = await findPull(await readIssues(dir), data, issue);
       return pull && { number: pull.number, diff: readRecordSync(getIssuePath(dir, pull.number, 'diff.patch')) };
     },
     writePullEvent: (i, issue, event) => writePullEvent(at(i), issue, event),
     merge: (i, issue) => mergePull(at(i), issue),
     close: async (i, issue) => {
       const open = new Set((await readIssues(dir)).filter(t => t.state === 'open').map(t => t.number));
-      const pull = await findPull(folderTracker(dir), i.data, issue);
+      const pull = await findPull(await readIssues(dir), i.data, issue);
       const moved = (pull && (await findBranchIssue(i.data, pull.pull.branch))) ?? issue;
       const closed = [...new Set([issue, moved, pull?.number ?? issue])].filter(k => open.has(k));
       for (const k of closed) await writeClosed(dir, i.owner, k);
@@ -740,11 +758,41 @@ const readItemData = async (dir: string, n: number) =>
     getIssuePath(dir, n, 'data.json')
   );
 
+const readFolder = (tracker: RequestHost['tracker']) => {
+  if (!tracker?.dir) throw new TrackerError({ message: 'the folder tracker needs a folder: --tracker <dir>' });
+  return makeFolderReads(tracker.dir, tracker.trust);
+};
+
 export const folder = () =>
   makePlugin({
     name: 'folder',
     data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     triggers: reviewTriggers,
     watch: watchTrackerEdits,
+    handles: makeReadHandlers({
+      read: (subject, { tracker }) => readFolder(tracker).issue(readIssueNumber(subject)),
+      find: (filter, { tracker }) => readFolder(tracker).find(filter),
+      events: ({ cursor }, { tracker }) => readFolder(tracker).events(cursor),
+      base: (_, { tracker }) => readFolder(tracker).base,
+    }),
     tracker: ({ dir }) => makeFolderSetup(dir),
   });
+
+export const makeFolderSubjects = (dir: string, trust?: readonly string[]) => {
+  const table = makeHandlers([{ name: 'folder', handles: folder().handles ?? {} }]);
+  const tracker = { plugin: 'folder', dir, ...(trust && { trust }) };
+  return makeSubjectsLayer(tracker, subject =>
+    makeDispatch(table, () => ({
+      settings: undefined,
+      env: {},
+      files: makePluginFiles(dir, 'folder'),
+      log: () => {},
+      repo: dir,
+      tracker,
+      signal: new AbortController().signal,
+    }))('engine', { caller: 'engine', subject, operation: 'engine' })
+  );
+};
+
+export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[]) =>
+  Layer.merge(folderTracker(dir, as, trust), makeFolderSubjects(dir, trust));

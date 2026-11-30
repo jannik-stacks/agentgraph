@@ -11,7 +11,7 @@ export default {
 } satisfies HarnessSettings;
 ```
 
-The host imports these factories in `agentgraph.config.ts`. A plugin is a named entry that can supply a tracker, a runner, auth, comment syntax, triggers, a watch, tools, hooks or a page. The table below shows where each runs. The engine builds a registry from this list and calls hooks in list order. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
+The host imports these factories in `agentgraph.config.ts`. A plugin is a named entry that can supply a tracker, a runner, comment syntax, request handlers, triggers, a watch, tools, hooks or a page. The table below shows where each runs. The engine builds a registry from this list and calls hooks in list order. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
 
 ## Run
 
@@ -30,8 +30,9 @@ The host imports these factories in `agentgraph.config.ts`. A plugin is a named 
 | Plugin field | Where it runs | Examples |
 | --- | --- | --- |
 | `tracker` | Runs in engine | `github`, `folder` read issues and apply writes. |
-| `runner` | Runs in engine | `local`, `box` create the sandbox where commands execute. |
-| `auth` | Runs in engine code (Studio server process) | `token`, `password`, `none` decide who can use Studio. |
+| `runner` | Runs in engine | `local`, `box` open the sandbox workspace for a checkout. |
+| `command.run` handler | Runs where the plugin runs | `local`, `box` run each command and stream its lines. |
+| `login.check` handler | Runs where the plugin runs | `token`, `password`, `none` decide who can use Studio. |
 | `syntax` | Runs in engine | `comments` parses and formats commands. |
 | `triggers` | Runs in engine | `match` returns a call, `move` selects a review response, `columns` requests tracker data. |
 | `watch` on a local entry | Runs in engine | The selected tracker watches for changes. |

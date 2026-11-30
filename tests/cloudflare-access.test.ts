@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { expect, it } from 'vitest';
 import { cloudflareAccess } from '../examples/plugins/cloudflare-access.ts';
-import { readPlugins } from '../src/plugin.ts';
+import { makeTestHookContext } from './kit.ts';
 
 it('lets in verified Cloudflare Access emails on an allowed domain and refuses the rest', async () => {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
@@ -13,10 +13,7 @@ it('lets in verified Cloudflare Access emails on an allowed domain and refuses t
   await new Promise<void>(resolve => jwks.listen(0, '127.0.0.1', resolve));
   const team = `http://127.0.0.1:${(jwks.address() as AddressInfo).port}`;
   try {
-    const { auths } = await readPlugins([
-      cloudflareAccess({ team: `${team}/some/path`, audience: 'studio-aud', domains: ['example.test'] }),
-    ]);
-    const check = auths['cloudflare-access']!({ data: '/unused', env: {} });
+    const plugin = cloudflareAccess({ team: `${team}/some/path`, audience: 'studio-aud', domains: ['example.test'] });
     const sign = (email: string, claims: { audience?: string; key?: CryptoKey } = {}) =>
       new SignJWT({ email })
         .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
@@ -25,10 +22,10 @@ it('lets in verified Cloudflare Access emails on an allowed domain and refuses t
         .setExpirationTime('5m')
         .sign(claims.key ?? privateKey);
     const ask = async (assertion?: string) =>
-      check({
-        url: new URL('http://studio/'),
-        headers: assertion === undefined ? {} : { 'cf-access-jwt-assertion': assertion },
-      });
+      plugin.handles!['login.check']!.hook(
+        { url: 'http://studio/', headers: assertion === undefined ? {} : { 'cf-access-jwt-assertion': assertion } },
+        makeTestHookContext()
+      );
     expect([
       await ask(await sign('ana@example.test')),
       await ask(await sign('bo@eu.example.test')),

@@ -1,67 +1,23 @@
-import { type ToolContext } from './plugin.ts';
-import { Context, Effect, type Layer } from 'effect';
-import {
-  issueStatuses,
-  labelPrefix,
-  makeStudioRunUrl,
-  formatRunMark,
-  removeRunLink,
-  type Applied,
-  type Comment,
-  type Issue,
-  type IssueStatus,
-  type RunLink,
-} from './event.ts';
+import { randomUUID } from 'node:crypto';
+import { Context, Effect, type Layer, Schema } from 'effect';
+import type { Rpc } from 'effect/rpc';
+import { makeSubject, type Comment, type Issue, type RunLink } from './event.ts';
 import type { Proposal } from './proposal.ts';
+import { runRequest } from './requests.ts';
 import type { JsonValue } from './meta.ts';
-import { readGit } from './git.ts';
-import { type Checkout, TrackerError, type InstanceHost } from './types.ts';
+import { type WriteHandlers, type Writes, writes } from './writes.ts';
+import { type Checkout, TrackerError } from './types.ts';
 import type { Instance } from './settings.ts';
 
 export const currentRunLinkRef = Context.Reference<RunLink | undefined>('agentgraph/currentRunLink', {
   defaultValue: () => undefined,
 });
 
-const makeStudioRunUrlAt = (studio: string, run: string, at: string) => `${makeStudioRunUrl(studio, run)}?at=${at}`;
-
-const formatBodyWithRunLink = (body: string, mark: RunLink, at: string, studio = '') => {
-  const fields = Object.entries({ ...mark, at })
-    .filter(([, v]) => v)
-    .map(([k, v]) => `${k}=${v.replace(/[^\w.:-]/g, '')}`);
-  const url = studio && mark.run ? makeStudioRunUrlAt(studio, mark.run, at) : undefined;
-  return `${formatRunMark(removeRunLink(body), url)}\n<!-- agentgraph ${fields.join(' ')} -->`;
-};
-
-export const makePostableProposal = (p: Proposal, studio?: string) =>
-  Effect.map(currentRunLinkRef, (mark): { posted: Proposal; at?: string } => {
-    if (!('body' in p)) return { posted: p };
-    if (!mark) return { posted: { ...p, body: removeRunLink(p.body) } };
-    const at = new Date().toISOString();
-    return { posted: { ...p, body: formatBodyWithRunLink(p.body, mark, at, studio) }, at };
-  });
-
-export const isPostedBy = (body: string, operation: string) => body.includes(` operation=${operation} `);
-
 export class Tracker extends Context.Service<
   Tracker,
-  InstanceHost['tracker'] & {
+  {
     plugin: string;
-    base: Effect.Effect<string, TrackerError>;
-    searchIssues: (
-      ...args: Parameters<ToolContext['tracker']['searchIssues']>
-    ) => Effect.Effect<Awaited<ReturnType<ToolContext['tracker']['searchIssues']>>, TrackerError>;
-    apply: (number: number, proposal: Proposal, work?: Checkout) => Effect.Effect<Applied, TrackerError>;
-    findPost: (
-      number: number,
-      proposal: Proposal,
-      operation: string
-    ) => Effect.Effect<Applied | undefined, TrackerError>;
-    status?: (
-      number: number,
-      to: IssueStatus,
-      names?: Partial<Record<IssueStatus, string>>
-    ) => Effect.Effect<void, TrackerError>;
-    writeStatusHeader?: (number: number, header: string) => Effect.Effect<void, TrackerError>;
+    writes: WriteHandlers;
     readData?: (number: number) => Effect.Effect<Record<string, JsonValue>, TrackerError>;
     writeData?: (number: number, owner: string, value: JsonValue) => Effect.Effect<void, TrackerError>;
     slug?: Effect.Effect<string, TrackerError>;
@@ -69,20 +25,11 @@ export class Tracker extends Context.Service<
   }
 >()('agentgraph/Tracker') {}
 
-export const makeStatusLabel = (
-  to: IssueStatus,
-  names: Partial<Record<IssueStatus, string>> = Object.fromEntries(issueStatuses.map(s => [s, `${labelPrefix}${s}`]))
-): Proposal => ({
-  kind: 'label',
-  add: names[to] === undefined ? [] : [names[to]],
-  remove: Object.values(names).filter(name => name !== names[to]),
-});
-
-export type TrackerSetup = {
-  layer: (trust?: readonly string[]) => Layer.Layer<Tracker>;
+export type TrackerSetup<S = Tracker> = {
+  layer: (trust?: readonly string[]) => Layer.Layer<S>;
   origin: { origin: string; mirror?: string; token?: Effect.Effect<string, TrackerError> };
   debounce?: boolean;
-  writeAs?: (as: string | undefined, trust?: readonly string[]) => Layer.Layer<Tracker>;
+  writeAs?: (as: string | undefined, trust?: readonly string[]) => Layer.Layer<S>;
   ensureBase?: (i: Instance) => Promise<string | undefined>;
   readPull?: (data: string, issue: number) => Promise<{ number: number; diff: string } | undefined>;
   writePullEvent?: (
@@ -99,51 +46,6 @@ export type TrackerSetup = {
   ) => Promise<{ ref: string; base: string; stat: string } | { why: string } | undefined>;
 };
 
-export const parseIssueSearch = (
-  query: string,
-  { state = 'open', limit = 20 }: NonNullable<Parameters<Tracker['Service']['searchIssues']>[1]> = {}
-) =>
-  Effect.suspend(() => {
-    const terms = (
-      query.replace(/-?[\w-]+:(?:"[^"]*"|[^\s)]+)/g, ' ').match(/[\p{L}\p{N}_]+(?:[./-][\p{L}\p{N}_]+)*/gu) ?? []
-    ).filter(term => !/^(AND|OR|NOT)$/i.test(term));
-    if (!terms.length || query.length > 256)
-      return Effect.fail(new TrackerError({ message: 'searchIssues needs keywords up to 256 characters' }));
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
-      return Effect.fail(new TrackerError({ message: 'searchIssues limit must be an integer from 1 to 100' }));
-    if (!['open', 'closed', 'all'].includes(state))
-      return Effect.fail(new TrackerError({ message: 'searchIssues state must be open, closed or all' }));
-    return Effect.succeed({ terms, state, limit });
-  });
-
-export const writeProposal = (issue: number, proposal: Proposal) =>
-  Effect.flatMap(Tracker, tracker => tracker.apply(issue, proposal)).pipe(
-    Effect.filterOrFail(
-      applied => applied.ok,
-      applied => new TrackerError({ message: applied.reason ?? `${proposal.kind} was refused` })
-    )
-  );
-
-export const makeIssueFilter =
-  (filter: NonNullable<Parameters<Tracker['Service']['issues']>[0]> = {}) =>
-  (t: Issue) =>
-    (filter.state === undefined || t.state === filter.state) &&
-    (filter.parent === undefined || t.parent === filter.parent) &&
-    (filter.branch === undefined || t.pull?.branch === filter.branch) &&
-    (filter.labels ?? []).every(l => t.labels.includes(l));
-
-export const parseIssueLinks = (t: Issue): Issue => {
-  const lines = [...t.body.matchAll(/^[ \t]*(stacks|depends) on #(\d+)\.?[ \t]*$/gim)];
-  const stacks = lines.find(([, how]) => how!.toLowerCase() === 'stacks')?.[2];
-  const depends = lines.flatMap(([, how, n]) => (how!.toLowerCase() === 'depends' ? [Number(n)] : []));
-  const dependsOn = [...new Set([...(t.dependsOn ?? []), ...depends])];
-  return {
-    ...t,
-    ...(t.stacksOn === undefined && stacks !== undefined && { stacksOn: Number(stacks) }),
-    ...(dependsOn.length > 0 && { dependsOn }),
-  };
-};
-
 export const formatIssueLinks = (t: Pick<Issue, 'stacksOn' | 'dependsOn'>) =>
   [
     ...(t.stacksOn === undefined ? [] : [`Stacks on #${t.stacksOn}`]),
@@ -157,53 +59,46 @@ export const findBranchPull = (issues: Issue[], branch: string | undefined) =>
 
 export const isBotLogin = (login: string) => login.endsWith('[bot]');
 
-export const formatWithheldNote = (author: string, what = 'comment', why = 'not a collaborator') =>
-  `(${what} by @${author} withheld: ${why})`;
-
 export const branchPrefix = 'agentgraph/';
 export const isAgentBranch = (branch: string) => branch.startsWith(branchPrefix);
 
-export const whyUnpushable = (path: string, modes: string[]) =>
-  modes.some(mode => !['100644', '100755', '000000'].includes(mode))
-    ? `${path} has mode ${modes.join(' to ')}; only regular files can be pushed`
-    : /^\.github\//i.test(path) || /(^|\/)\.git(\/|$)/i.test(path)
-      ? `${path} is under .github/ or .git/`
-      : undefined;
-
-export const writePushTree = (work: Checkout, from: string) =>
+export const runWrite = <R extends keyof Writes>(
+  name: R,
+  issue: number,
+  payload: Rpc.Payload<Writes[R]>,
+  operation?: string
+): Effect.Effect<Rpc.Success<Writes[R]>, TrackerError, Tracker> =>
   Effect.gen(function* () {
-    yield* readGit(work.git, ['add', '-A']);
-    const tree = yield* readGit(work.git, ['write-tree']);
-    const held = (yield* readGit(work.git, [
-      'diff-tree',
-      '-r',
-      '--name-only',
-      '--no-renames',
-      from,
-      tree,
-      '--',
-      '.github',
-    ]))
-      .split('\n')
-      .filter(Boolean);
-    if (!held.length) return { tree, held };
-    yield* readGit(work.git, ['reset', '-q', from, '--', '.github']);
-    return { tree: yield* readGit(work.git, ['write-tree']), held };
+    const tracker = yield* Tracker;
+    const handle = tracker.writes[name];
+    if (!handle) return yield* new TrackerError({ message: `tracker ${tracker.plugin} does not handle ${name}` });
+    const link = yield* currentRunLinkRef;
+    const binding = {
+      caller: 'engine',
+      subject: makeSubject(tracker, issue),
+      operation: operation ?? link?.operation ?? randomUUID(),
+    };
+    const where = `${name} to plugin ${tracker.plugin}`;
+    const request = writes[name];
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+    const send = (decoded: unknown) =>
+      runPromise(handle(decoded as Rpc.Payload<Writes[R]>, binding) as Effect.Effect<unknown, TrackerError>);
+    return (yield* Effect.tryPromise({
+      try: () =>
+        runRequest(where, request, 'encode', payload, encoded => runRequest(where, request, 'decode', encoded, send)),
+      catch: e => (Schema.is(TrackerError)(e) ? e : new TrackerError({ message: `${where}: ${String(e)}` })),
+    })) as Rpc.Success<Writes[R]>;
   });
 
-export const makePushResult = (
-  url: string | undefined,
-  held: string[],
-  reported: Set<string>
-): Omit<Applied, 'proposal'> => {
-  const fresh = held.filter(f => !reported.has(f));
-  for (const path of held) reported.add(path);
-  return {
-    ok: fresh.length === 0,
-    held,
-    ...(url && { url }),
-    ...(fresh.length > 0 && {
-      reason: `${url ? `Pushed ${url}.` : 'Nothing pushed.'} Not pushed: ${fresh.map(f => `\`${f}\``).join(', ')}. Files under .github/ need a maintainer; do not claim they were added.`,
-    }),
-  };
-};
+export const writeSubject = (issue: number, proposal: Proposal, work?: Checkout) =>
+  Effect.flatMap(currentRunLinkRef, link =>
+    runWrite('subject.write', issue, { proposal, ...(link && { link }), ...(work && { work }) })
+  );
+
+export const writeProposal = (issue: number, proposal: Proposal) =>
+  writeSubject(issue, proposal).pipe(
+    Effect.filterOrFail(
+      applied => applied.ok,
+      applied => new TrackerError({ message: applied.reason ?? `${proposal.kind} was refused` })
+    )
+  );

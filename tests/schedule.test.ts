@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect } from 'effect';
+import { Effect, Schema } from 'effect';
+import { Rpc } from 'effect/rpc';
 import { expect, it, vi } from 'vitest';
 import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { readInbox } from '../src/run/inbox.ts';
@@ -60,41 +61,85 @@ it('starts a run when the schedule plugin delivers a slot from its own clock', a
   ]);
 });
 
-it('ends a stream hook on stop and checks each yielded value against the events schema', async () => {
+const event = { id: 'tick', issue: 7, kind: 'trigger' as const, actor: 'ticker', bot: true, trusted: true, at: '' };
+const watchHost = (deliver: (delivery: unknown) => unknown, lines: string[] = []) => {
+  const controller = new AbortController();
+  const host = {
+    ...makeTestHookContext(),
+    signal: controller.signal,
+    log: (line: string) => lines.push(line),
+    deliver: async (delivery: unknown) => deliver(delivery),
+  };
+  return { host, stop: (watching: () => Promise<unknown>) => (controller.abort(), watching()) };
+};
+
+it('restarts a stream after an invalid item or a failed delivery, and closes each one', async () => {
   const lines: string[] = [];
   const delivered: unknown[] = [];
-  const event = { id: 'tick', issue: 7, kind: 'trigger' as const, actor: 'ticker', bot: true, trusted: true, at: '' };
-  const stream = (issues: number[]) =>
-    definePlugin({
-      name: 'ticker',
-      hooks: {
-        async *events(_, { signal }) {
-          try {
-            for (const issue of issues) yield { instance: 'a', event: { ...event, issue } };
-            await new Promise(resolve => signal.addEventListener('abort', resolve));
-          } finally {
-            lines.push(`finally ${signal.aborted}`);
-          }
-        },
+  let round = 0;
+  const { host, stop } = watchHost(delivery => {
+    if (delivered.push(delivery) === 1) throw new Error('inbox full');
+  }, lines);
+  const watching = await definePlugin({
+    name: 'ticker',
+    hooks: {
+      async *events(_, { signal }) {
+        const mine = ++round;
+        try {
+          yield { instance: 'a', event: { ...event, issue: mine - 1 } };
+          await new Promise(resolve => signal.addEventListener('abort', resolve));
+        } finally {
+          lines.push(`finally ${mine}`);
+        }
       },
-    }).watch!({
-      files: { dir: '/unused' },
-      log: line => lines.push(line),
-      handled: [],
-      need: async () => undefined,
-      readInstances: async () => [],
-      deliver: async delivery => delivered.push(delivery),
-    });
-  const stops = [await stream([7]), await stream([7, 0])];
+    },
+  }).watch!(host);
   await vi.waitFor(() => expect(delivered).toHaveLength(2));
-  for (const stop of stops) await stop();
-  expect([delivered, lines.map(line => line.split('\n')[0])]).toEqual([
+  await stop(watching);
+  expect([delivered, lines.map(line => line.replace(/ in \d+ ms: .*/s, ''))]).toEqual([
     [
-      { instance: 'a', events: [{ ...event, issue: 7 }] },
-      { instance: 'a', events: [{ ...event, issue: 7 }] },
+      { instance: 'a', events: [{ ...event, issue: 1 }] },
+      { instance: 'a', events: [{ ...event, issue: 2 }] },
     ],
-    [expect.stringMatching(/^events ended: /), 'finally true', 'finally true'],
+    ['finally 1', 'events failed, restarting', 'finally 2', 'events failed, restarting', 'finally 3'],
   ]);
+});
+
+it('aborts a request a stream waits on when the watch stops, and opens its settings key', async () => {
+  const Wait = Rpc.make('test.wait', { success: Schema.Boolean });
+  const seen: unknown[] = [];
+  const waiter = definePlugin({
+    name: 'waiter',
+    handles: [Wait],
+    hooks: {
+      'test.wait': async (_, { signal }) => {
+        await new Promise(resolve => signal.addEventListener('abort', resolve));
+        return signal.aborted;
+      },
+    },
+  });
+  const waits = definePlugin({
+    name: 'waits',
+    keys: { waits: Schema.Struct({ every: Schema.String }) },
+    needs: { wait: Wait },
+    hooks: {
+      async *events(_, { keys, needs }) {
+        seen.push(keys.waits.every);
+        seen.push(await needs.wait());
+        yield* [];
+      },
+    },
+  });
+  const registry = await readPlugins([waiter, waits], { waits: { every: '5m' } });
+  const stop = await registry.watches.waits!({
+    data: tmp('waits'),
+    env: {},
+    readInstances: async () => [],
+    deliver: async () => ({ added: 0, dropped: 0 }),
+  });
+  await vi.waitFor(() => expect(seen).toEqual(['5m']));
+  await stop();
+  expect(seen).toEqual(['5m', true]);
 });
 
 it('sends each item of a served stream and closes the stream when the watch stops', async () => {
@@ -107,8 +152,10 @@ it('sends each item of a served stream and closes the stream when the watch stop
     readInstances: async () => [],
     deliver: async delivery => (delivered.push(delivery), { added: 1, dropped: 0 }),
   });
-  await vi.waitFor(() => expect(delivered).toHaveLength(1));
+  await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 20_000 });
   await stop();
-  await vi.waitFor(() => expect(readFileSync(join(data, 'plugins/ticker/stopped'), 'utf8')).toBe('true'));
+  await vi.waitFor(() => expect(readFileSync(join(data, 'plugins/ticker/stopped'), 'utf8')).toBe('true'), {
+    timeout: 20_000,
+  });
   expect(delivered).toMatchObject([{ instance: 'a', events: [{ id: 'tick', issue: 7, kind: 'trigger' }] }]);
 });

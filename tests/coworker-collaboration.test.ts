@@ -5,8 +5,7 @@ import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
+import { readSubject, Subjects } from '../src/reads.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -14,6 +13,7 @@ import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
   replyHint,
@@ -148,7 +148,7 @@ describe('coworker', () => {
         ).pipe(Stream.flatMap(() => Stream.fromIterable([start('a'), reply(push, pull)]))),
     });
     const layer = Layer.mergeAll(
-      folderTracker(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       hostSandbox(where.origin),
       session
@@ -190,7 +190,7 @@ describe('coworker', () => {
       }))
     ).pipe(Layer.provide(replaySession(turns)));
     const layer = Layer.mergeAll(
-      folderTracker(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       hostSandbox(where.origin),
       session
@@ -344,13 +344,15 @@ describe('coworker', () => {
     writeIssueAt(issuePath(where.tracker, 8), '---\ntitle: Merged\nstate: merged\nauthor: morgan\nlabels: []\n---\n');
     say(where, { issue: 8, kind: 'merged', actor: 'morgan', trusted: true, at: '2026-10-16T00:00:01.000Z' });
     const tracker = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, f => ({
+      Subjects,
+      Effect.map(Subjects, f => ({
         ...f,
-        issue: (n: number) =>
-          n === 8 ? Effect.fail(new TrackerError({ status: 404, message: 'Not Found' })) : f.issue(n),
+        read: subject =>
+          readIssueNumber(subject) === 8
+            ? Effect.fail(new TrackerError({ status: 404, message: 'Not Found' }))
+            : f.read(subject),
       }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const session = replaySession([[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), session);
     const runs = await Effect.runPromise(scanIssuesAndRunningRuns(ready).pipe(Effect.provide(layer)));
@@ -364,7 +366,7 @@ describe('coworker', () => {
       [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })],
     ]);
     const asked = await run(runSteps(flow, begun(), small));
-    const issue = await run(Effect.flatMap(Tracker, f => f.issue(7)));
+    const issue = await run(readSubject(7));
     expect(asked).toMatchObject({ status: 'waiting', tries: 1 });
     expect(findStatus(where.tracker, 7)).toBe('needs-answer');
     expect(bodies(issue)).toEqual(['/agent', `@morgan Hello or hi?\n\n${replyHint}`]);
@@ -395,7 +397,7 @@ describe('coworker', () => {
     expect(specs).toHaveLength(3);
     expect(specs[2]!.prompt).toContain(findings);
     expect(done).toMatchObject({ status: fixed ? 'done' : 'waiting', tries: fixed ? 2 : 3 });
-    const issue = bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))));
+    const issue = bodies(await run(readSubject(7)));
     expect(issue.join('\n')).not.toContain(findings);
     if (!fixed) {
       expect(done.reason).toBe(
@@ -446,7 +448,7 @@ describe('coworker', () => {
       [start('r'), reply()],
     ]);
     await run(runSteps(unbranched, begun(), { ...small, workflows: { issue: unbranched } }));
-    expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual(['/agent']);
+    expect(bodies(await run(readSubject(7)))).toEqual(['/agent']);
     expect(findStatus(where.tracker, 7)).toBe('done');
   });
 
@@ -454,7 +456,7 @@ describe('coworker', () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     await run(runSteps(flow, begun(), small));
-    const issue = bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))));
+    const issue = bodies(await run(readSubject(7)));
     expect(issue.filter(b => b.includes(replyHint))).toEqual([`@morgan Hello or hi?\n\n${replyHint}`]);
   });
 
@@ -466,7 +468,7 @@ describe('coworker', () => {
     await services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]).run(
       syncIssue(small, { issue: 7 })
     );
-    expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual([
+    expect(bodies(await run(readSubject(7)))).toEqual([
       '/agent',
       `@morgan Hello or hi?\n\n${replyHint}`,
       '/agent hi',
@@ -483,7 +485,7 @@ describe('coworker', () => {
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
     await run(runSteps(flow, { ...begun(), replyTo: [{ issue: 7 }] }, small));
     expect(specs[0]!.prompt).toContain('@morgan on hello.txt:1, id r1: why hello?');
-    const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
+    const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under, c.path])).toEqual([
       ['Asked for.', 'r1', 'hello.txt'],
     ]);
@@ -508,7 +510,7 @@ describe('coworker', () => {
     const done = await run(
       runSteps(unbranched, { ...begun(), replyTo }, { ...small, workflows: { issue: unbranched } })
     );
-    const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
+    const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([['Asked for.', 'r1']]);
   });
@@ -527,7 +529,7 @@ describe('coworker', () => {
     const done = await run(
       runSteps(unbranched, { ...begun(), replyTo }, { ...small, workflows: { issue: unbranched } })
     );
-    const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
+    const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([['Asked for.', 'r1']]);
   });
@@ -556,7 +558,7 @@ describe('coworker', () => {
     );
     expect(again).toMatchObject({ status: 'waiting', replyTo: [{ issue: 8 }] });
     expect(done).toMatchObject({ status: 'done', replyTo: [{ issue: 8 }] });
-    const pr = (await run(Effect.flatMap(Tracker, f => f.issue(8)))).events.flatMap(m => m.comment ?? []);
+    const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body.split('\n')[0], c.under, c.path])).toEqual([
       ['@morgan Hello or hi?', undefined, undefined],
       ['@morgan And bye?', undefined, undefined],
@@ -566,6 +568,6 @@ describe('coworker', () => {
       /\n---\n\n<!-- agentgraph status -->\n> ※ Done\n\n<details><summary>Runs<\/summary>\n\n[^]*\| issue \| implement \| done \| \$0\.00 of \$10 \|[^]*<!-- end agentgraph status -->\n\nCloses #7\n/
     );
     expect(readFileSync(issuePath(where.tracker, 7), 'utf8')).not.toContain('agentgraph status');
-    expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual(['/agent']);
+    expect(bodies(await run(readSubject(7)))).toEqual(['/agent']);
   });
 });

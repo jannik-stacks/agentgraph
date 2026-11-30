@@ -4,7 +4,7 @@ import { ConfigProvider, Effect, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { makeEnvProvider } from '../src/harnesses.ts';
 import { makeProductionLayers, makeTrackerSetup, pickTracker, readHostSettings, settings } from '../src/services.ts';
-import { Tracker } from '../src/tracker.ts';
+import { findSubjects } from '../src/reads.ts';
 import { writeIssueFile } from '../src/plugins/folder.ts';
 import { tmp } from './kit.ts';
 
@@ -80,7 +80,7 @@ it('picks a tracker plugin by name, else a tracker folder at the path, and fails
         )
       )
     );
-    const issues = Effect.flatMap(Tracker, t => t.issues());
+    const issues = findSubjects();
     return Effect.runPromise(Effect.provide(issues, makeProductionLayers()(s))).then(all => all.map(i => i.title));
   };
   expect(await titles({ AGENTGRAPH_TRACKER: 'mine', AGENTGRAPH_TRACKER_DIR: mine })).toEqual(['from mine']);

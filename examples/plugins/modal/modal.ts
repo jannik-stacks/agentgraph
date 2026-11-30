@@ -2,8 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { lookup } from 'node:dns/promises';
 import { Config, Effect, Layer, Option, Redacted, Stream } from 'effect';
-import { makePlugin } from '@jannik-stacks/agi/plugins';
-import { makeBoxRunner, type Runner, type RunnerHost, SandboxError } from '@jannik-stacks/agi/runners';
+import { makeBoxRunner, makeRunnerPlugin, type Runner, type RunnerHost, SandboxError } from '@jannik-stacks/agi/runners';
 
 type ModalProcess = {
   stdin: WritableStream<Uint8Array>;
@@ -160,7 +159,7 @@ export const makeModalRunner = (
 const sdk = String('modal');
 
 export const modal = (settings: ModalSettings) =>
-  makePlugin({
+  makeRunnerPlugin({
     name: 'modal',
     runner: host =>
       Layer.unwrap(

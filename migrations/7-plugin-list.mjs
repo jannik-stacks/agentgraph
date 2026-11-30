@@ -22,10 +22,13 @@ for (const file of files) {
   for (const { key, value } of moved) {
     const name = String(key);
     const json = JSON.stringify(value?.toJSON?.() ?? value?.value);
+    const max = name === 'limits' && value?.toJSON?.().max;
     console.log(
       json === 'false'
         ? `${file}: plugins.${name} removed; leave ${name}() out of plugins in agentgraph.config.ts`
-        : `${file}: plugins.${name} removed; pass ${json} to ${name}() in agentgraph.config.ts, or move graph settings to settings.yaml`
+        : max
+          ? `${file}: plugins.limits removed; set limits-max: ${JSON.stringify(max)} in settings.yaml`
+          : `${file}: plugins.${name} removed; pass ${json} to ${name}() in agentgraph.config.ts, or move graph settings to settings.yaml`
     );
     doc.deleteIn(['plugins', key]);
   }

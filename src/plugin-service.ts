@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { asSchema, type Tool } from 'ai';
-import { Effect, Redacted, Schema, type SchemaAST } from 'effect';
+import { Effect, Predicate, Redacted, Schema, type SchemaAST } from 'effect';
 import { isRecord } from './meta.ts';
 import {
   parseSettings,
@@ -20,7 +20,8 @@ import { makePriceUsd, readPricesPath } from './prices.ts';
 import { parseJson, readFileUnder, writeFileUnder } from './read.ts';
 import { hookKinds, SchemaDocument, type AskFields, type PluginManifest, type ServiceLine } from './remote-plugin.ts';
 import { readRequestBody } from './tools.ts';
-import { readFailure, RequestFailure, runRequest } from './requests.ts';
+import { type Binding, readFailure, RequestFailure, runRequest } from './requests.ts';
+import { Subject } from './event.ts';
 
 type Definition = ReturnType<typeof makePlugin<unknown>>;
 
@@ -67,14 +68,14 @@ const Body = Schema.Struct({
   meta: Schema.optionalKey(Schema.Unknown),
   key: Schema.optionalKey(Schema.Unknown),
   caller: Schema.optionalKey(Schema.String),
-  subject: Schema.optionalKey(Schema.UndefinedOr(Schema.Struct({ plugin: Schema.String, id: Schema.String }))),
+  subject: Schema.optionalKey(Schema.NullOr(Subject)),
   operation: Schema.optionalKey(Schema.String),
   handled: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
   const engine = [
-    ...(['tracker', 'runner', 'auth', 'syntax'] as const).filter(field => plugin[field]),
+    ...(['tracker', 'runner', 'syntax'] as const).filter(field => plugin[field]),
     ...Object.keys(plugin.triggers ?? {}).map(key => `trigger ${key}`),
   ];
   if (engine.length)
@@ -110,7 +111,9 @@ const describePlugin = async (plugin: Definition): Promise<PluginManifest> => {
       page: { ...plugin.page, schema: toDocument(plugin.page.schema, `plugin ${plugin.name} page`) },
     }),
     ...(plugin.needs && { needs: plugin.needs }),
-    ...(plugin.handles && { handles: plugin.handles }),
+    ...(plugin.handles && {
+      handles: Object.fromEntries(Object.entries(plugin.handles).map(([r, h]) => [r, h.digest])),
+    }),
   };
 };
 
@@ -129,6 +132,9 @@ if (mode === '--manifest') {
 
 const settings: unknown = JSON.parse(process.env.AGENTGRAPH_PLUGIN_SETTINGS ?? '{}');
 const secret = process.env.AGENTGRAPH_PLUGIN_SECRET;
+const port = process.env.AGENTGRAPH_PLUGIN_PORT;
+if (port !== undefined && !secret)
+  throw new Error('AGENTGRAPH_PLUGIN_PORT listens on all interfaces; set AGENTGRAPH_PLUGIN_SECRET too');
 const priceUsd = makePriceUsd(Effect.runSync(Effect.orDie(readPricesPath)));
 for (const name of ['PLUGIN_SETTINGS', 'PLUGIN_ARGS', 'PLUGIN_SECRET', 'PRICES'])
   delete process.env[`AGENTGRAPH_${name}`];
@@ -166,7 +172,10 @@ const routes = new Map<string, Route>([
     const run = definition.on?.[kind] as Route | undefined;
     return run ? [[`/hooks/${kind}`, run]] : [];
   }),
-  ...Object.entries(definition.hooks ?? {}).map(([request, hook]): [string, Route] => [`/requests/${request}`, hook]),
+  ...Object.entries(definition.handles ?? {}).map(([request, { hook }]): [string, Route] => [
+    `/requests/${request}`,
+    hook as Route,
+  ]),
   ...(definition.watch ? [['/watch', watchUntilClosed] as const] : []),
   ...(definition.page ? [['/page', readPage] as const] : []),
 ]);
@@ -203,13 +212,12 @@ const server = createServer(async (request, response) => {
       controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
       send({ ask: id, ...fields } as ServiceLine);
     });
-  const { caller = 'engine', subject, operation = body.call, handled = [] } = body;
+  const { caller, subject, operation, handled } = body;
+  if (/^\/(hooks|requests)\//.test(path) && [caller, subject, operation, handled].includes(undefined))
+    return void response.writeHead(400).end();
   const context: Context & { priceUsd: typeof priceUsd } = {
     ...base,
-    caller,
-    subject,
-    operation,
-    handled,
+    ...({ caller, subject: subject ?? undefined, operation, handled } as Binding & Pick<Context, 'handled'>),
     need: (request, payload, schema) =>
       runRequest(`${request} from plugin ${manifest.name}`, schema, 'encode', payload, encoded =>
         ask({ op: 'need', request, payload: encoded })
@@ -233,7 +241,6 @@ const server = createServer(async (request, response) => {
         }),
     },
     claim: (at, name, key, step) => ask({ op: 'readClaim', at, name, key, ...(step !== undefined && { step }) }),
-    tracker: { searchIssues: (query, options) => ask({ op: 'searchIssues', query, ...(options && { options }) }) },
     write: (issue, proposal) => ask({ op: 'write', issue, proposal }),
     readInstances: async () =>
       ((await ask({ op: 'readInstances' })) as WatchInstance[]).map(i => ({
@@ -255,6 +262,14 @@ const server = createServer(async (request, response) => {
   response.writeHead(200, { 'content-type': 'application/x-ndjson' });
   try {
     const result = await found(body.input, context, body.call);
+    if (Predicate.hasProperty(result, Symbol.asyncIterator)) {
+      send({ stream: true });
+      for await (const item of result as AsyncIterable<unknown>) {
+        if (controller.signal.aborted) break;
+        send({ item });
+      }
+      return void response.end(`${JSON.stringify({ done: true })}\n`);
+    }
     response.end(`${JSON.stringify({ done: true, result })}\n`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -262,7 +277,6 @@ const server = createServer(async (request, response) => {
   }
 });
 
-const port = process.env.AGENTGRAPH_PLUGIN_PORT;
 server.listen(Number(port ?? 0), port === undefined ? '127.0.0.1' : '0.0.0.0', () => {
   const address = server.address();
   if (address && typeof address !== 'string') process.stdout.write(`${JSON.stringify({ port: address.port })}\n`);

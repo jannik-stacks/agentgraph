@@ -1,7 +1,8 @@
-import { Cache, Duration, Effect, Option, Semaphore, Stream } from 'effect';
+import { Cache, Duration, Effect, Option, Semaphore } from 'effect';
 import { readInbox, writeInboxAcks } from './inbox.ts';
 import { Tracker, isAgentBranch } from '../tracker.ts';
-import { type Event, type Issue, readIssueNumber } from '../event.ts';
+import { findSubjects, Subjects } from '../reads.ts';
+import { type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { Store } from '../store.ts';
@@ -28,13 +29,15 @@ const readIssueScan = (
 ) =>
   Effect.gen(function* () {
     const tracker = yield* Tracker;
+    const subjects = yield* Subjects;
     const [listing, invalidate] = yield* Effect.cachedInvalidateWithTTL(
-      tracker.issues({ state: 'open' }),
+      subjects.find({ state: 'open' }),
       Duration.infinity
     );
     const listed = yield* listing;
     const fetched = [...listed];
-    const readFresh = (n: number) => tracker.issue(n).pipe(Effect.tap(t => Effect.sync(() => fetched.push(t))));
+    const readFresh = (n: number) =>
+      subjects.read(makeSubject(subjects.tracker, n)).pipe(Effect.tap(t => Effect.sync(() => fetched.push(t))));
     const closed = yield* Cache.make({ lookup: readFresh, capacity: Number.MAX_SAFE_INTEGER });
     const read = (n: number) => (listed.some(t => t.number === n) ? readFresh(n) : Cache.get(closed, n));
     const all = yield* Effect.flatMap(Store, s => s.list());
@@ -46,8 +49,9 @@ const readIssueScan = (
           ).toISOString()
         : '');
     const columns = findTriggerColumns(graph);
-    const latest = yield* Effect.cached(poll?.latest ?? Stream.runCollect(tracker.readEvents(cursor, columns)));
-    const history = cursor && !poll ? yield* Effect.cached(Stream.runCollect(tracker.readEvents('', columns))) : latest;
+    const write = tracker.writes['subject.write'];
+    const latest = yield* Effect.cached(poll?.latest ?? subjects.events(cursor, columns));
+    const history = cursor && !poll ? yield* Effect.cached(subjects.events('', columns)) : latest;
     const deferred = new Set<number>();
     const look = (n: number, meta?: Run['meta']) =>
       syncIssue(graph, {
@@ -55,27 +59,33 @@ const readIssueScan = (
         marked: true,
         debounce,
         meta,
-        fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Tracker, tracker))),
+        fork:
+          fork &&
+          ((id, effect) =>
+            fork(id, Effect.provideService(Effect.provideService(effect, Tracker, tracker), Subjects, subjects))),
         defer: n => deferred.add(n),
       }).pipe(
+        Effect.provideService(Subjects, {
+          ...subjects,
+          read: subject =>
+            subject.plugin === subjects.tracker.plugin ? read(readIssueNumber(subject)) : subjects.read(subject),
+          find: filter =>
+            Object.keys(filter).join() === 'state' && filter.state === 'open' ? listing : subjects.find(filter),
+          events: at => Effect.map(at < cursor ? history : latest, events => events.filter(m => m.at > at)),
+        }),
         Effect.provideService(Tracker, {
           ...tracker,
-          issue: read,
-          issues: filter =>
-            filter?.state === 'open' &&
-            !filter.labels?.length &&
-            filter.parent === undefined &&
-            filter.branch === undefined
-              ? listing
-              : tracker.issues(filter),
-          readEvents: at =>
-            Stream.fromIterableEffect(at < cursor ? history : latest).pipe(Stream.filter(m => m.at > at)),
-          apply: (...args) =>
-            Effect.tap(tracker.apply(...args), a =>
-              a.ok && ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
-                ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
-                : Effect.void
-            ),
+          writes: {
+            ...tracker.writes,
+            ...(write && {
+              'subject.write': (payload, binding) =>
+                Effect.tap(write(payload, binding), a =>
+                  a.ok && ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
+                    ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
+                    : Effect.void
+                ),
+            }),
+          },
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
       );
@@ -90,7 +100,6 @@ export const scanIssuesAndRunningRuns = (
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const tracker = yield* Tracker;
     const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, debounce, fork);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks);
     const from = pickNewest(...all.map(r => r.started));
@@ -123,11 +132,9 @@ export const scanIssuesAndRunningRuns = (
         const isLanded = (t: Issue) => t.state === 'merged' && t.pull?.branch === branch;
         const pull = (
           fetched.find(isLanded) ??
-          (yield* tracker
-            .issues({ branch })
-            .pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped PR lookup ${branch}`, e), [])))).find(
-            isLanded
-          )
+          (yield* findSubjects({ branch }).pipe(
+            Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped PR lookup ${branch}`, e), []))
+          )).find(isLanded)
         )?.pull;
         yield* sandbox
           .removeBranch(

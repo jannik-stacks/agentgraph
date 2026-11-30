@@ -7,11 +7,18 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Config, ConfigProvider, Effect, Layer, Redacted, Stream } from 'effect';
 import { type Graph, type HarnessCheck, GraphError, loadGraph } from './folder.ts';
-import { Sandbox, type SandboxError } from './sandbox.ts';
+import { Sandbox } from './sandbox.ts';
 import { getListPriceUsd, type Prices, readPrices } from './prices.ts';
 import { Session } from './session.ts';
 import { formatRedactedText } from './context.ts';
-import { type SandboxCommand, type CommandExit, type SessionEvent, type SessionSpec, SessionStop } from './types.ts';
+import {
+  type SandboxCommand,
+  type CommandExit,
+  type SessionEvent,
+  type SessionSpec,
+  SessionStop,
+  type SandboxError,
+} from './types.ts';
 
 export type HarnessStreamPart =
   | { type: 'session'; id: string; model?: string }

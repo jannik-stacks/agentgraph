@@ -2,7 +2,8 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach } from 'vitest';
-import { Tracker, type TrackerSetup } from '../src/tracker.ts';
+import { findSubjects, readSubject } from '../src/reads.ts';
+import { writeSubject, type TrackerSetup } from '../src/tracker.ts';
 import {
   folderTracker,
   makeFolderSetup,
@@ -10,19 +11,20 @@ import {
   writeClosed,
   writeComment,
   writeIssueFile,
+  makeFolderLayer,
 } from '../src/plugins/folder.ts';
 import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
 import { type Instruction } from '../src/run/instruction.ts';
 import { fileStore } from '../src/store.ts';
 import { start as main } from '../src/main.ts';
-import { Sandbox, SandboxError } from '../src/sandbox.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import type { Settings } from '../src/services.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { seeded, readTestSetup } from './fixtures.ts';
 import { git, issuePath } from './kit.ts';
-import { type SessionEvent } from '../src/types.ts';
+import { type SessionEvent, SandboxError } from '../src/types.ts';
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 
@@ -50,11 +52,7 @@ export const writeReview = (
 ) => writePullEvent(i, n, { kind: verdict, comment: { body: text } });
 
 export const writeLabels = (dir: string, as: string, n: number, add: string[]) =>
-  Effect.runPromise(
-    Effect.flatMap(Tracker, f => f.apply(n, { kind: 'label', add, remove: [] })).pipe(
-      Effect.provide(folderTracker(dir, as))
-    )
-  );
+  Effect.runPromise(writeSubject(n, { kind: 'label', add, remove: [] }).pipe(Effect.provide(folderTracker(dir, as))));
 
 export const dirs: string[] = [];
 afterEach(() => {
@@ -79,7 +77,6 @@ export const makeTrackerWorld = () => {
       return at < 0 ? undefined : args.splice(at, 2)[1];
     };
     const n = Number(args[0]);
-    const issues = Effect.provide(Tracker, folderTracker(dir));
     switch (verb) {
       case 'init':
         git(root, 'init', '-q', '--bare', '-b', 'main', join(dir, 'origin.git'));
@@ -93,9 +90,7 @@ export const makeTrackerWorld = () => {
       }
       case 'label':
         await Effect.runPromise(
-          Effect.flatMap(Tracker, f => f.apply(n, { kind: 'label', add: [args[1]!] })).pipe(
-            Effect.provide(folderTracker(dir, as))
-          )
+          writeSubject(n, { kind: 'label', add: [args[1]!] }).pipe(Effect.provide(folderTracker(dir, as)))
         );
         return '';
       case 'comment': {
@@ -122,11 +117,11 @@ export const makeTrackerWorld = () => {
         return `${pull.base} at ${pull.head}`;
       }
       case 'show': {
-        const f = await Effect.runPromise(issues);
-        if (!args[0]) return formatIssueList(await Effect.runPromise(f.issues()));
+        const layer = makeFolderLayer(dir);
+        if (!args[0]) return formatIssueList(await Effect.runPromise(findSubjects().pipe(Effect.provide(layer))));
         const diff = issuePath(dir, n, 'diff.patch');
         return formatIssueTimeline(
-          await Effect.runPromise(f.issue(n)),
+          await Effect.runPromise(readSubject(n).pipe(Effect.provide(layer))),
           existsSync(diff) ? readFileSync(diff, 'utf8') : ''
         ).trim();
       }
@@ -147,7 +142,7 @@ export const makeTrackerWorld = () => {
       seen.push(s);
       const trackerDir = s.tracker as string;
       return Layer.mergeAll(
-        folderTracker(trackerDir),
+        makeFolderLayer(trackerDir),
         fileStore(s.data),
         Layer.effect(
           Sandbox,

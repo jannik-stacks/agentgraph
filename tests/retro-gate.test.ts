@@ -5,11 +5,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import type { Event } from '../src/event.ts';
 
-import { folderTracker } from '../src/plugins/folder.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, loadShippedGraph } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { appendIssueAt, issuePath, writeIssueAt } from './kit.ts';
 import { formatReason, type Agent, type SessionEvent } from '../src/types.ts';
 
@@ -64,7 +64,7 @@ const implement = (failed: number): SessionEvent[] => [
 const ticks = async (where: ReturnType<typeof world>, turns: SessionEvent[][][], g = graph) => {
   const layer = (sessions: SessionEvent[][]) =>
     Layer.mergeAll(
-      folderTracker(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       hostSandbox(where.origin),
       replaySession(sessions)
@@ -133,7 +133,7 @@ describe('a run step', () => {
       }))
     ).pipe(Layer.provide(fileStore(where.data)));
     const layer = Layer.mergeAll(
-      folderTracker(where.tracker),
+      makeFolderLayer(where.tracker),
       store,
       hostSandbox(where.origin),
       replaySession([implement(1)])

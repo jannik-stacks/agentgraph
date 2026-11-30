@@ -1,5 +1,5 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
-import { Applied, PositiveInt, Event, Move, VerbCall, type Issue, Subject } from './event.ts';
+import { Applied, PositiveInt, Event, Move, VerbCall, Subject } from './event.ts';
 import { PluginMetadata, ownerPattern } from './meta.ts';
 import { OptionalText, ProposalKind } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
@@ -162,15 +162,28 @@ export const isOnSubject = <R extends Pick<RunRecord, 'subject'>>(run: R): run i
 export const CommandLimits = Schema.Struct({
   memory: Schema.optionalKey(
     Schema.String.check(
-      Schema.makeFilter(value => {
-        const match = /^(\d+)([bkmg]?)$/i.exec(value);
-        const bytes = match ? Number(match[1]) * 1024 ** 'bkmg'.indexOf((match[2] || 'b').toLowerCase()) : 0;
-        return (bytes >= 6 * 1024 ** 2 && bytes <= 64 * 1024 ** 3) || 'expected a Docker size from 6m to 64g';
-      })
+      Schema.makeFilter(
+        value => {
+          const match = /^(\d+)([bkmg]?)$/i.exec(value);
+          const bytes = match ? Number(match[1]) * 1024 ** 'bkmg'.indexOf((match[2] || 'b').toLowerCase()) : 0;
+          return (bytes >= 6 * 1024 ** 2 && bytes <= 64 * 1024 ** 3) || 'expected a Docker size from 6m to 64g';
+        },
+        { representation: { id: 'docker-size', payload: { minimum: '6m', maximum: '64g' } } }
+      )
     )
   ),
   cpus: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0.01, maximum: 64 }))),
 });
+
+const { TaggedError: makeErrorClass } = Schema;
+export class SandboxError extends makeErrorClass<SandboxError>()('SandboxError', {
+  reason: Schema.Literals(['timeout', 'infra', 'host']),
+  detail: Schema.String,
+}) {
+  override get message() {
+    return this.detail || this.reason;
+  }
+}
 
 export type SandboxCommand = {
   limits?: typeof CommandLimits.Type;
@@ -189,7 +202,7 @@ export type SandboxCommand = {
   minutes: number;
 };
 
-const ResourceUsage = Schema.optionalKey(Schema.Struct({ peak: Schema.Number, cpu: Schema.Number, oom: Flag }));
+export const ResourceUsage = Schema.optionalKey(Schema.Struct({ peak: Schema.Number, cpu: Schema.Number, oom: Flag }));
 
 export type CommandExit = { code: number; output: string; used?: typeof ResourceUsage.Type };
 
@@ -380,11 +393,11 @@ export type CheckEntry = typeof CheckEntry.Type;
 export const TimelineLine = Schema.Union([Trace, CheckEntry]);
 export type TimelineLine = typeof TimelineLine.Type;
 
-export class TrackerError extends Data.TaggedError('TrackerError')<{
-  status?: number;
-  message: string;
-  moved?: true;
-}> {}
+export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError', {
+  status: Schema.optionalKey(Schema.Number),
+  message: Schema.String,
+  moved: Schema.optionalKey(Schema.Literal(true)),
+}) {}
 
 export class StoreError extends Data.TaggedError('StoreError')<{ path: string; cause: unknown }> {
   override get message() {
@@ -405,11 +418,7 @@ export type InstanceHost = {
     readLog: (hash: string) => Effect.Effect<string | undefined, StoreError>;
   };
   readonly tracker: {
-    issues: (
-      filter?: Partial<Pick<Issue, 'state' | 'labels' | 'parent'>> & Partial<Pick<NonNullable<Issue['pull']>, 'branch'>>
-    ) => Effect.Effect<Issue[], TrackerError>;
-    issue: (number: number) => Effect.Effect<Issue & { events: Event[] }, TrackerError>;
-    readEvents: (cursor: string, columns?: readonly string[]) => Stream.Stream<Event, TrackerError>;
+    readEvents: (cursor: string, columns?: readonly string[]) => Effect.Effect<Event[], TrackerError>;
   };
 };
 

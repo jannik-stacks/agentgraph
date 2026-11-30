@@ -1,17 +1,18 @@
 import { Effect, Layer, Redacted } from 'effect';
 import { ensureDockerHost, dockerRunner } from './runners/docker.ts';
-import { makePlugin } from '../plugin.ts';
 import { boxRunner } from './runners/remote.ts';
-import { Runner, SandboxError } from '../sandbox.ts';
+import { makeRunnerPlugin } from './runners/serve.ts';
+import { Runner } from '../sandbox.ts';
+import { SandboxError } from '../types.ts';
 
 export const local = () =>
-  makePlugin({
+  makeRunnerPlugin({
     name: 'local',
     runner: host => dockerRunner(host).pipe(Layer.provide(Layer.effectDiscard(ensureDockerHost(host)))),
   });
 
 export const box = () =>
-  makePlugin({
+  makeRunnerPlugin({
     name: 'box',
     env: ['AGENTGRAPH_SANDBOX_URL'],
     runner: ({ env, data }) =>
