@@ -174,17 +174,17 @@ export const writeSubject = (issue: number, proposal: Proposal, work?: Checkout)
     Effect.gen(function* () {
       const link = yield* currentRunLinkRef;
       const checkout = randomUUID();
-      if (work) {
-        leases.set(checkout, work);
-        yield* Effect.addFinalizer(() => Effect.sync(() => leases.delete(checkout)));
-      }
-      return yield* runSubjectRequest(WriteSubject, issue, {
+      const write = runSubjectRequest(WriteSubject, issue, {
         proposal,
         ...(link && { link }),
         ...(work && { checkout }),
       });
+      if (!work) return yield* write;
+      leases.set(checkout, work);
+      yield* Effect.addFinalizer(() => Effect.sync(() => leases.delete(checkout)));
+      return yield* Effect.uninterruptible(write);
     })
-  ).pipe(Effect.uninterruptible);
+  );
 
 export const writeProposal = (issue: number, proposal: Proposal) =>
   writeSubject(issue, proposal).pipe(
