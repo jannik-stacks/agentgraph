@@ -135,6 +135,28 @@ describe('a plugin listed with container', () => {
     expect(await readMarker(join(data, 'plugins', 'ticker', 'stopped'))).toBe('true');
   });
 
+  it('lets a served watch read instances only when it lists instances.read, through the engine', async () => {
+    const registry = await readPlugins(
+      [],
+      { './lister.ts': { container: true }, './sneak.ts': { container: true } },
+      { dir, launch: makeProcessArgs }
+    );
+    const watchOnce = async (name: string) => {
+      const delivered = Promise.withResolvers<{ instance: string }>();
+      const stop = await registry.watches[name]!({
+        data,
+        env: {},
+        readInstances: async () => [{ name: 'main', on: {} }] as never,
+        deliver: async delivery => (delivered.resolve(delivery), { added: 1, dropped: 0 }),
+      });
+      const { instance } = await delivered.promise;
+      await stop();
+      return instance;
+    };
+    expect(await watchOnce('lister')).toBe('main');
+    expect(await watchOnce('sneak')).toMatch(/^refused: .*instances\.read/);
+  });
+
   it('runs a shipped plugin by its bare name', async () => {
     const registry = await readPlugins([schedule()], { schedule: { container: true } }, { launch: makeProcessArgs });
     expect(Object.keys(registry.watches)).toEqual(['schedule']);

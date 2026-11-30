@@ -318,6 +318,7 @@ const servePlugin = async (specifier: string) => {
     secret,
     Record.fromEntries(Record.values(plugin.needs).map(need => [need.request, need]))
   );
+  const listed = new Set(Record.values(plugin.needs).map(need => need.request));
   const openHost = (headers: Readonly<Record<string, string>>, signal: AbortSignal): RequestHost => {
     const context = parseJson(CallContext, headers[contextHeader] ?? '', `plugin ${plugin.name} call`);
     const call = { [callHeader]: headers[callHeader] ?? '' };
@@ -332,9 +333,11 @@ const servePlugin = async (specifier: string) => {
       meta: { read: () => context.meta },
       claim: async (_at, _name, key) => context.claims[key],
       need: (request, payload, schema) =>
-        runRequest(`${request} from plugin ${plugin.name}`, schema, 'encode', payload, encoded =>
-          engine.call(request, encoded, call, signal)
-        ),
+        listed.has(request)
+          ? runRequest(`${request} from plugin ${plugin.name}`, schema, 'encode', payload, encoded =>
+              engine.call(request, encoded, call, signal)
+            )
+          : Promise.reject(new Error(`plugin ${plugin.name} calls ${request}, which it does not list in needs`)),
     };
   };
   const handler = makeWireHandler(
