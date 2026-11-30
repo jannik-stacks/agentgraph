@@ -1,5 +1,15 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
@@ -378,6 +388,59 @@ await runLocked(dir, async () => {
     });
     expect(invalid.status).not.toBe(0);
     expect(invalid.stderr).toContain('usage: agi resume');
+  });
+
+  it('queues restart and resume on the runs while a loop holds the checkout', async () => {
+    const w = world();
+    await w.tracker('init', w.seed);
+    await w.tracker('issue', 'A task');
+    await w.tracker('issue', 'Another task');
+    const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
+    const make = (id: string, issue: number) =>
+      begin(graph.workflows.triage!, { id, subject: makeIssueSubject(issue), started: '2026-10-16T00:00:01.000Z' });
+    const waiting = { ...make('triage-1', 1), status: 'waiting' as const };
+    const parked = {
+      ...make('triage-2', 2),
+      status: 'waiting' as const,
+      retried: true as const,
+      waiting: { on: 'engine' as const, error: 'SandboxError' as const },
+    };
+    const list = () => Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(w.data))));
+    await Effect.runPromise(
+      Effect.flatMap(Store, s => Effect.andThen(s.put(waiting), s.put(parked))).pipe(Effect.provide(fileStore(w.data)))
+    );
+    const state = join(w.root, 'state');
+    vi.stubEnv('AGENTGRAPH_STATE', state);
+    const lock = await createLoopLock(realpathSync(w.seed));
+    const flags = ['--dir', sandboxGraph, '--repo', w.seed, '--data', join(w.root, 'instances')];
+    const env = {
+      ...process.env,
+      NODE_OPTIONS: '',
+      AGENTGRAPH_STATE: state,
+      AGENTGRAPH_TRACKER_DIR: w.dir,
+      AGENTGRAPH_PROVIDER: 'litellm',
+      AGENTGRAPH_PROXY_KEYS: '*=test',
+      AGENTGRAPH_RUNNER: 'box',
+      AGENTGRAPH_SANDBOX_URL: 'http://unused',
+    };
+    const said = [
+      ['restart', '1'],
+      ['resume', 'triage-2'],
+    ].map(args => spawnSync(process.execPath, [runTs, ...args, ...flags], { encoding: 'utf8', env }));
+    await lock.release();
+    vi.unstubAllEnvs();
+    expect(said.map(r => [r.status, r.stdout.trim().split('\n').at(-1)])).toEqual([
+      [0, 'a loop drives this repo and takes restart on its next sync; queued on triage-1'],
+      [0, 'a loop drives this repo and takes resume on its next sync; queued on triage-2'],
+    ]);
+    expect((await list()).map(r => [r.id, r.status])).toEqual([
+      ['triage-1', 'waiting'],
+      ['triage-2', 'running'],
+    ]);
+    await w.run([], 'all');
+    const after = await list();
+    expect(after.find(r => r.id === 'triage-1')).toMatchObject({ status: 'stopped', restarted: true });
+    expect(after.filter(r => r.id.startsWith('triage-1-'))).toHaveLength(1);
   });
 
   it('dispatches with the router checks through the CLI without an App', async () => {

@@ -47,6 +47,8 @@ const findPullOwner = (graph: Graph, issue: number) =>
     return owner ? readIssueNumber(owner.subject) : issue;
   });
 
+const byStart = (a: Run, b: Run) => a.started.localeCompare(b.started);
+
 const refuse = (why: string) => new TrackerError({ message: why });
 
 const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<Run['meta']> }) =>
@@ -82,7 +84,8 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
 const runVerb = (
   graph: Graph,
   call: VerbCall,
-  meta?: Run['meta']
+  meta?: Run['meta'],
+  queue?: boolean
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
     const supplied = yield* parseRunMeta(meta);
@@ -104,9 +107,12 @@ const runVerb = (
         return yield* refuse(`no review comment ${call.input.under} on #${issue.number}`);
     }
     const placed = { ...call, issue: call.issue ?? queued.issue };
-    if (queued.run) yield* queueVerbCall(queued.run, placed, supplied.meta);
-    else if (call.verb !== 'answer' && call.verb !== 'restart')
+    const runs = queue ? yield* Effect.flatMap(Store, s => s.list()) : [];
+    const run = queued.run ?? runs.toSorted(byStart).findLast(r => isRunOn(r, queued.issue));
+    if (run) yield* queueVerbCall(run, placed, supplied.meta);
+    else if (queue || (call.verb !== 'answer' && call.verb !== 'restart'))
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
+    if (queue && run) return [run];
     return yield* syncIssue(graph, { issue: queued.issue, marked: true, meta: supplied.meta, calls: [placed] }).pipe(
       Effect.provideService(Subjects, { ...subjects, events: () => Effect.succeed([]) })
     );
@@ -115,10 +121,11 @@ const runVerb = (
 export const runInstruction = (
   graph: Graph,
   instruction: Instruction,
-  meta?: Run['meta']
+  meta?: Run['meta'],
+  queue?: boolean
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    if ('verb' in instruction) return yield* runVerb(graph, instruction, meta);
+    if ('verb' in instruction) return yield* runVerb(graph, instruction, meta, queue);
     const { checks, kind: _kind, issue, ...where } = instruction;
     const unknown = checks.filter(name => !(name in graph.checks));
     if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
