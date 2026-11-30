@@ -54,7 +54,8 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | --- | --- |
 | `agent`, `run`, `wait` | Choose exactly one. Name an agent, give a shell command or set `wait: human`. |
 | `returns`, `reads` | A script can grant proposal kinds (default `[run]`) and read `traces`. An agent takes these fields from its role. |
-| `skill`, `carry` | An agent uses the named skill or a skill matching the step name. Set `carry: true` to pass the successful reply to the next step. |
+| `skill` | An agent uses the named skill or a skill matching the step name. |
+| `needs` | Earlier steps whose replies this step receives, one `## What the <step> step reported` section each, in `needs` order. It must include the step before it or equal that step's `needs`. Adjacent steps with the same `needs` run together. |
 | `checks`, `tries` | Check names and attempt count. A step with checks gets three tries. Other steps and waits get one. A wait inherits the script-only checks of its `back` step unless it lists its own. |
 | `back`, `until`, `rounds` | Return to this or an earlier step. An agent with `back` requires a sentence in `until`. The default return cap is three, with no cap at a human wait. |
 | `each` | Split agent work by `files`, `hunks` or a command's output. Above 20 items the agent receives all items together. |

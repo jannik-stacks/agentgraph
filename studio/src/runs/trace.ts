@@ -3,6 +3,7 @@ import { listedRunFields, type OpenedRun, type RunLineCount, type ServedRun } fr
 import type { Located } from '../../../src/store.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
+import { formatReportedText } from '../../../src/workflow.ts';
 import {
   type CheckResult,
   type Outcome,
@@ -48,7 +49,7 @@ export const detail = (o: Outcome) =>
         ? o.question
         : 'text' in o
           ? o.text
-          : '';
+          : formatReportedText(o.reported);
 
 export const findTraceLinks = (trace: Trace[]): { pull?: string; branch?: string } => {
   let pull: string | undefined;

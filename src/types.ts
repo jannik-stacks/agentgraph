@@ -72,7 +72,11 @@ export const CheckResult = Schema.Struct({
 export type CheckResult = Types.Mutable<typeof CheckResult.Type>;
 
 export const Outcome = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal('pass'), answered: Flag, text: OptionalText }),
+  Schema.Struct({
+    kind: Schema.Literal('pass'),
+    answered: Flag,
+    reported: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  }),
   Schema.Struct({
     kind: Schema.Literal('failed'),
     checks: Schema.mutable(Schema.Array(CheckResult)),

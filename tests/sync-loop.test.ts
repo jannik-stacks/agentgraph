@@ -339,8 +339,8 @@ describe('syncIssue', () => {
       Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'stopped', reported: { triage: 'Edit hello.txt' } }))
     );
     where.human('/agent:restart:implement', '2026-10-16T00:01:00.000Z');
-    const carrying = { ...w, steps: w.steps.map(s => ({ ...s, carry: s.name === 'triage' })) };
-    await run(syncIssue({ ...graph, workflows: { issue: carrying } }));
+    const reading = { ...w, steps: w.steps.map(s => (s.name === 'implement' ? { ...s, reads: ['triage'] } : s)) };
+    await run(syncIssue({ ...graph, workflows: { issue: reading } }));
     expect(specs[0]!.prompt).toContain('## What the triage step reported\n\nEdit hello.txt');
   });
 
