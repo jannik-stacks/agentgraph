@@ -4,6 +4,7 @@ import { formatRunMark, makeBodyWithStatus, makeStatusLabel, removeRunLink } fro
 import { comments } from '../src/plugins/comments.ts';
 import { context, findIssueStatus, formatStatusHeader, proposeQuestion, type IssueWithPull } from '../src/context.ts';
 import { type Issue } from '../src/event.ts';
+import { makeTestEvent } from './world.ts';
 
 import { type Run } from '../src/types.ts';
 
@@ -120,6 +121,8 @@ describe('the question', () => {
     expect(bodies(run, { ...run, status: 'stopped', reason: 'Spent $3.' })).toEqual([]);
   });
 
+  const asking = { issue: 7, kind: 'comment' as const, actor: 'maintainer', trusted: true, at: '2026-10-22T10:00:00Z' };
+
   it('is asked once, mentioning who last spoke', () => {
     const asked = { ...run, status: 'waiting' as const, reason: 'Which one?' };
     expect(bodies(run, asked, on())).toEqual([
@@ -130,6 +133,14 @@ describe('the question', () => {
     ).toEqual([
       '@maintainer Which one?\n\nReply `/agent` and your answer, or remove the `agent:ready` label to end the run.',
     ]);
+    expect(
+      comments().syntax!.refuse!(
+        'start is not a verb.',
+        makeTestEvent({ ...asking, call: { verb: 'start', input: {} } })
+      )
+    ).toBe(
+      'start is not a verb. To start a run, add its trigger label, or comment /agent:<workflow> for a workflow without one.'
+    );
     expect(proposeQuestion(run, asked, on(), []).map(p => p.body)).toEqual([
       '@maintainer Which one?\n\nRun `agi answer 7` and your answer, or `agi stop 7` to end the run.',
     ]);

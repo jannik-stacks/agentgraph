@@ -58,9 +58,9 @@ The GitHub tracker requires write access and excludes bot accounts. An explicit 
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Add the trigger label                     | Start a run. After a run of the workflow has ended, adding the label again starts a new run.      |
 | Remove the trigger label                  | Stop the run.                                                                                     |
-| Remove the trigger label and add it again | A run paused on an engine problem goes on at the step where it stopped, with its earlier answers. |
+| Remove the trigger label and add it again | Stop the run, then start a new one.                                                               |
 | Close the issue or pull request           | Stop the run.                                                                                     |
-| Reopen the issue                          | Start a run when the trigger label is still on the issue.                                         |
+| Reopen the issue                          | Start a run for each workflow whose trigger label was on the issue before the reopen.             |
 | Approve or merge, request changes         | Pass a human wait, or send the change back. See [review events](#review-events).                  |
 
 | Comment                                                         | Effect                                                          |
@@ -70,7 +70,7 @@ The GitHub tracker requires write access and excludes bot accounts. An explicit 
 | `/agent:restart[:<step>]`                                       | Start again, optionally from a named step.                      |
 | `/agent:<workflow> [text]`, `/agent:<workflow>:<verb>[:<step>]` | Select a comment workflow and send the answer or command to it. |
 
-Comments offer only the commands that have no native gesture. A comment with `/agent:start`, `/agent:stop` or `/agent:resume` gets a reply that names the gesture to use instead. The CLI keeps all verbs. A label event from before the end of a run starts no other run, so a replayed event does nothing. The GitHub tracker reads a reopen as one event per label on the issue. The folder tracker has no reopen event; editing its labels works like adding and removing them. <!-- code: src/plugins/comments.ts#comments src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/run/sync.ts#startTriggeredRuns -->
+Comments offer only the commands that have no native gesture. A comment with `/agent:start`, `/agent:stop` or `/agent:resume` gets a reply that names the gesture to use instead. The CLI keeps all verbs. A label event from before the end of a run starts no other run, so a replayed event does nothing. Any trusted start gesture, an added label or a reopen with the label on, continues a run paused on an engine problem at the step where it stopped, with its earlier answers. The GitHub tracker reads a reopen as one event per label on the issue. The folder tracker has no reopen event; editing its labels works like adding and removing them. <!-- code: src/plugins/comments.ts#comments src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/run/sync.ts#startTriggeredRuns -->
 
 The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `restart`, `resume` and the session hook's `wait`. A comment can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows and verbs such as `restart`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/plugins/comments.ts#comments src/run/pull/closed.ts#readOwnBranch src/run/sync.ts#startWorkflowRun -->
 

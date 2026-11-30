@@ -367,6 +367,49 @@ describe('coworker', () => {
     expect(specs).toHaveLength(2);
   });
 
+  it('starts no run on a label added while the run was live, and one on a label added after it ended', async () => {
+    const where = world();
+    writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
+    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    const { specs, run } = services(where, [asks, asks]);
+    say(where, marked('morgan', true, '2026-10-16T00:00:03.000Z'));
+    const [asked] = await run(scanIssuesAndRunningRuns(ready));
+    say(where, { ...marked('morgan', true, '2099-01-01T00:00:01Z'), id: 'during' });
+    await run(Effect.flatMap(Store, s => s.put({ ...asked!, status: 'stopped', ended: '2099-01-01T00:00:01.900Z' })));
+    expect(await run(scanIssuesAndRunningRuns(ready))).toEqual([]);
+    say(where, { ...marked('morgan', true, '2099-01-01T00:00:02Z'), kind: 'unlabel' });
+    say(where, { ...marked('morgan', true, '2099-01-01T00:00:03Z'), id: 'after' });
+    const [again] = await run(scanIssuesAndRunningRuns(ready));
+    expect(again).toMatchObject({ workflow: 'issue', status: 'waiting' });
+    expect(specs).toHaveLength(2);
+  });
+
+  it('lends no trust from a reopen to a trigger label someone else added in the same second', async () => {
+    const where = world();
+    writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
+    const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
+    say(where, { ...marked('morgan', true, later(1)), id: 'reopen', kind: 'reopened' });
+    say(where, marked('mallory', false, later(1)));
+    expect(await run(syncIssue(ready, { issue: 7, marked: true }))).toEqual([]);
+    expect(specs).toEqual([]);
+  });
+
+  it('starts every workflow whose trigger label is on a reopened issue', async () => {
+    const where = world();
+    writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
+    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    const { specs, run } = services(where, [asks, asks]);
+    const workflows = Object.fromEntries(
+      ['build', 'review'].map(name => [name, { ...flow, name, on: { issues: { label: name } } }])
+    );
+    for (const label of ['build', 'review'])
+      say(where, { ...marked('morgan', true, later(1)), id: `reopen-${label}`, kind: 'reopened', label });
+    const both = { ...small, workflows };
+    const started = await run(syncIssue(both, { issue: 7, marked: true }));
+    expect(started.map(r => r.workflow).toSorted()).toEqual(['build', 'review']);
+    expect(specs).toHaveLength(2);
+  });
+
   it('goes on with a parked run at its step when the ready label is removed and added again', async () => {
     const where = world();
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');

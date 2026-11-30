@@ -131,7 +131,7 @@ The engine runs every command through the `command.run` request. The payload hol
 
 ## Comment syntax
 
-A syntax plugin supplies `match(event, { workflows })` and `format(call)`. The first match in config order wins. The optional `verbs` lists the verbs a comment may call; without it every verb but `wait` is open. The optional `refuse(why, event)` can reword or suppress a refusal. A trigger's optional `match`, `move` and `columns` functions run in the engine. A served plugin registers an `on` key by schema and delivers the event through its watch. <!-- code: src/plugin.ts#Syntax src/plugin.ts#Trigger src/verbs.ts#makeEventWithCall src/verbs.ts#formatRefusal src/run/events.ts#findTriggerColumns -->
+A syntax plugin supplies `match(event, { workflows })` and `format(call)`. The first match in config order wins. The optional `gesture(verb, label)` names the tracker gesture that replaces a verb, and comments cannot call a verb that has one. The engine uses it in its hints. The optional `refuse(why, event)` can reword or suppress a refusal. A trigger's optional `match`, `move` and `columns` functions run in the engine. A served plugin registers an `on` key by schema and delivers the event through its watch. <!-- code: src/plugin.ts#Syntax src/plugin.ts#Trigger src/verbs.ts#makeEventWithCall src/verbs.ts#formatRefusal src/run/events.ts#findTriggerColumns -->
 
 ## Auth
 

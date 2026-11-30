@@ -154,7 +154,7 @@ export function proposeQuestion(
   t: IssueWithPull,
   runs: Run[],
   studio?: string,
-  syntax?: Pick<Syntax, 'format' | 'verbs'>,
+  syntax?: Pick<Syntax, 'format' | 'gesture'>,
   label?: string
 ) {
   const reason = formatReason(run);
@@ -170,14 +170,13 @@ export function proposeQuestion(
   const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
   const say = (verb: string) => `\`${syntax ? syntax.format({ verb }) : `agi ${verb} ${run.subject.id}`}\``;
   const reply = syntax ? 'Reply' : 'Run';
-  const native = syntax?.verbs && !syntax.verbs.includes('stop');
-  const stop = !native ? say('stop') : label ? `remove the \`${label}\` label` : 'close the issue';
+  const stop = syntax?.gesture?.('stop', label);
   const hint =
     run.waiting && 'why' in run.waiting
-      ? `${reason}\n\n${native ? `To end the run, ${stop}.` : `${reply} ${stop} to end the run.`}`
+      ? `${reason}\n\n${stop ? `To end the run, ${stop}.` : `${reply} ${say('stop')} to end the run.`}`
       : run.waiting
         ? `Paused on an agentgraph problem, not this change. ${reply} ${say('answer')} to retry.`
-        : `${reason}\n\n${reply} ${say('answer')} and your answer, or ${stop} to end the run.`;
+        : `${reason}\n\n${reply} ${say('answer')} and your answer, or ${stop ?? say('stop')} to end the run.`;
   return [{ kind: 'comment' as const, body: formatUpdate(`@${who} ${hint}`, run, pull, studio) }];
 }
 

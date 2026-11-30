@@ -294,11 +294,9 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             yield* store.put(aside.run);
             return;
           }
+          const last = pickNewest(...took.map(a => a.at))!;
           const moved = yield* readContinuedRun(
-            {
-              ...transition(w, aside?.run ?? woken, aside?.outcome ?? outcome),
-              eventCursor: pickNewest(...took.map(a => a.at))!,
-            },
+            { ...transition(w, aside?.run ?? woken, aside?.outcome ?? outcome), eventCursor: last, ended: last },
             took.map(unmove)
           );
           yield* s.record(run, outcome, yield* writeMovedStatus(w, run, moved, graph));
@@ -329,9 +327,11 @@ const startWorkflowRun = (s: SyncState, w: Workflow, issue: number, at: string, 
     const { graph } = s;
     const last = s.all
       .filter(r => isRunOn(r, issue) && r.workflow === w.name)
+      .map(s.current)
       .sort((a, b) => a.started.localeCompare(b.started))
       .at(-1);
-    const step = w.steps.find(s => s.name === restart);
+    const from = restart ?? (last?.status === 'stopped' && last.retried ? last.step : undefined);
+    const step = w.steps.find(s => s.name === from);
     const restarts = s.events.filter(n => {
       const t = n.issue === issue && pickVerbTarget(graph, s.runs, n, s.router);
       return restart !== undefined && !!t && !('why' in t) && t.verb === 'restart';
@@ -342,14 +342,14 @@ const startWorkflowRun = (s: SyncState, w: Workflow, issue: number, at: string, 
         w,
         {
           ...makeRunStart(w, makeSubject(s.tracker, issue), at),
-          ...(restart !== undefined && last?.reported && { reported: last.reported }),
+          ...(from !== undefined && last?.reported && { reported: last.reported }),
         },
         step
       ),
       ...s.supplied,
       ...(restartedAt && restartedAt > at && { eventCursor: restartedAt }),
       ...(m?.kind === 'comment' && { replyTo: s.findReplyThreads([m]) }),
-      ...(restart !== undefined && last?.answers && { answers: last.answers }),
+      ...(from !== undefined && last?.answers && { answers: last.answers }),
     };
     const run = yield* startRun(begun, run =>
       Effect.andThen(
@@ -396,18 +396,16 @@ const startTriggeredRuns = (s: SyncState) =>
       if (target && (['stop', 'cancel', 'resume'].includes(target.verb) || (target.verb === 'answer' && target.run)))
         continue;
       const relabelled = events.some(
-        n => n.issue === m.issue && n.label === m.label && n.at > m.at && (n.kind === 'label' || n.kind === 'unlabel')
+        n =>
+          n.issue === m.issue &&
+          n.label === m.label &&
+          (n.at > m.at || (m.kind === 'reopened' && n.at === m.at)) &&
+          (n.kind === 'label' || n.kind === 'unlabel')
       );
       const sourced = Object.values(graph.workflows).find(w =>
         findTriggerCalls(graph, w, m).some(c => c.verb === 'start' && c.source.trusted)
       );
-      const parked = runs
-        .map(s.current)
-        .filter(r => isRunOn(r, m.issue) && r.workflow === sourced?.name && r.started < m.at)
-        .toSorted((a, b) => a.started.localeCompare(b.started))
-        .at(-1);
-      const resumed = parked?.status === 'stopped' && parked.retried && (parked.eventCursor ?? m.at) < m.at;
-      const restart = target?.verb === 'restart' ? (target.input.step ?? '') : resumed ? parked.step : undefined;
+      const restart = target?.verb === 'restart' ? (target.input.step ?? '') : undefined;
       const routed =
         router !== undefined &&
         m.kind === 'comment' &&
@@ -436,11 +434,14 @@ const startTriggeredRuns = (s: SyncState) =>
             isRunOn(r, m.issue) &&
             isDeliveredTo(graph, r.workflow, m) &&
             (m.at <= (r.eventCursor ?? r.started) ||
-              (sourced && !m.trigger && r.workflow === w.name && r.status === 'done' && m.at <= (r.ended ?? m.at)))
+              (sourced && !m.trigger && r.workflow === w.name && Date.parse(m.at) <= Date.parse(r.ended ?? '')))
         );
       const held = busy.some(
         r =>
-          isRunOn(r, m.issue) && (restart === undefined ? isDeliveredTo(graph, r.workflow, m) : r.workflow === w.name)
+          isRunOn(r, m.issue) &&
+          (restart === undefined
+            ? isDeliveredTo(graph, r.workflow, m) && !(sourced && r.started === m.at)
+            : r.workflow === w.name)
       );
       if (held || old) continue;
       const run = yield* startWorkflowRun(s, w, m.issue, m.at, m, restart);

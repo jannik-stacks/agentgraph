@@ -389,7 +389,7 @@ describe('syncIssue', () => {
       'Only ana may use restart.',
       'cancel is turned off here.',
       'bogus is not a verb. Use answer, cancel, restart or a workflow name.',
-      'stop is not a verb. Use answer, cancel, restart or a workflow name. To stop a run, remove its trigger label or close the issue.',
+      'stop is not a verb. Use answer, cancel, restart or a workflow name. To stop a run, close the issue.',
       'issue has no step nope. Its steps are triage, implement, review, merge.',
     ]);
   });

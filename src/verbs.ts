@@ -134,8 +134,8 @@ export function pickVerbTarget(
   const picked = picks.find(w => w.name === call.workflow);
   if (call.workflow !== undefined && !picked)
     return { why: `${call.workflow} is not a comment workflow. Use one of ${picks.map(w => w.name).join(', ')}.` };
-  const offered =
-    (m.source ? undefined : findSyntax(graph, m)?.syntax.verbs) ?? Object.keys(verbTable).filter(v => v !== 'wait');
+  const gesture = m.source ? undefined : findSyntax(graph, m)?.syntax.gesture;
+  const offered = Object.keys(verbTable).filter(v => v !== 'wait' && !gesture?.(v));
   if (!isVerb(call.verb) || !offered.includes(call.verb))
     return { why: `${call.verb} is not a verb. Use ${offered.join(', ')} or a workflow name.` };
   const verb = call.verb;

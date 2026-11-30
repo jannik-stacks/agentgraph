@@ -57,7 +57,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
           yield* settle(
             queued.outcome,
             yield* readContinuedRun(
-              { ...transition(w, current, queued.outcome), eventCursor: queued.at },
+              { ...transition(w, current, queued.outcome), eventCursor: queued.at, ended: queued.at },
               queued.events
             )
           );
