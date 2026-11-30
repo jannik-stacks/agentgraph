@@ -301,30 +301,43 @@ describe('stacks', () => {
     const tip = git(where.origin, 'rev-parse', 'agentgraph/9');
     const edited = git(where.origin, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'Edit by hand');
     let first = true;
-    const store = Layer.effect(
-      Store,
-      Effect.map(Store, s => ({
+    const sandbox = Layer.effect(
+      Sandbox,
+      Effect.map(Sandbox, s => ({
         ...s,
-        lock: (id: string) => {
-          if (first) {
-            first = false;
-            git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', edited, tip);
-          }
-          return s.lock(id);
-        },
+        readHead: (ref: string) =>
+          Effect.tap(s.readHead(ref), () =>
+            Effect.sync(() => {
+              if (!first || ref !== 'agentgraph/9') return;
+              first = false;
+              git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', edited, tip);
+            })
+          ),
       }))
-    ).pipe(Layer.provide(fileStore(where.data)));
-    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), store, hostSandbox(where.origin), replaySession([]));
+    ).pipe(Layer.provide(hostSandbox(where.origin)));
+    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, replaySession([]));
     await Effect.runPromise(syncIssue(merging, { issue: 9 }).pipe(Effect.provide(layer)));
     const rebases = () =>
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase');
     expect(git(where.origin, 'rev-parse', 'agentgraph/9')).toBe(edited);
     expect(rebases()).toHaveLength(0);
     expect(saved(where).stackBase?.sha).not.toBe(moved);
-    writeIssueAt(issuePath(where.tracker, 10, 'pull.json'), JSON.stringify({ ...pr10(where).pull, head: edited }));
     await services(where, []).run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
     expect(rebases()).toHaveLength(1);
+    expect(saved(where).stackBase?.sha).toBe(moved);
+  });
+
+  it('follows a branch moved by hand on the next pass without a tracker edit', async () => {
+    const where = world();
+    const { move } = parent(where);
+    await services(where, [child()]).run(runSteps(flow, run9(), merging));
+    const moved = move('more.txt', 'more\n');
+    const tip = git(where.origin, 'rev-parse', 'agentgraph/9');
+    const edited = git(where.origin, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'Edit by hand');
+    git(where.origin, 'update-ref', 'refs/heads/agentgraph/9', edited, tip);
+    await services(where, []).run(syncIssue(merging, { issue: 9 }));
+    expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
     expect(saved(where).stackBase?.sha).toBe(moved);
   });
 

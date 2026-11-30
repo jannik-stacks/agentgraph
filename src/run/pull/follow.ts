@@ -79,8 +79,8 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
       : { branch: stacked.branch, sha: on.pull.head, pull: stacked.pull };
     const named = formatRunBranch(w, given, issues);
     const tipSha =
-      findBranchPull(issues, named)?.pull.head ??
       (named && (yield* sandbox.readHead(named).pipe(Effect.orElseSucceed(() => undefined)))) ??
+      findBranchPull(issues, named)?.pull.head ??
       '';
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;
     const run = (yield* store.get(given.id)) ?? given;
