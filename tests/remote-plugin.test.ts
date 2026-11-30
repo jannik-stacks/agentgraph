@@ -42,19 +42,19 @@ describe('a plugin behind a plugin service', () => {
         context: {
           ...context(host),
           repo: 'acme/app',
-          tracker: { searchIssues: async () => [issue] },
+          need: async () => [issue],
           readFile: async () => {
             throw new Error('no files');
           },
         },
       }
-    )) as { env: Record<string, string>; cwd: string; files: string[]; found: number[] };
+    )) as { env: Record<string, string>; cwd: string; files: string[]; found: unknown };
     const own = join(data, 'plugins', 'peek');
     expect({ ...seen, env: dropAdded(seen.env) }).toEqual({
       env: { PEEK_KEY: 'granted' },
       cwd: realpathSync(own),
       files: ['seen.txt'],
-      found: [4],
+      found: [issue],
     });
     expect(JSON.stringify(seen.env)).not.toContain('engine-data-canary');
     expect(readFileSync(join(own, 'seen.txt'), 'utf8')).toBe('seen');
@@ -88,7 +88,7 @@ describe('a plugin behind a plugin service', () => {
         {
           toolCallId: 't',
           messages: [],
-          context: { ...context(host), repo: 'r', tracker: { searchIssues: async () => [] } },
+          context: { ...context(host), repo: 'r', need: async () => [] },
         }
       )
     ).rejects.toThrow('differs from its entry');

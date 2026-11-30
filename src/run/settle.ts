@@ -3,6 +3,7 @@ import { Effect, Stream, Schedule } from 'effect';
 import { type Workflow, isQuiet, isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
 import { currentRunLinkRef, Tracker } from '../tracker.ts';
+import type { Subjects } from '../reads.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
 import { Store, readLockedRun } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
@@ -42,7 +43,11 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     return w ? yield* writeStatus(w, run, graph) : run;
   }).pipe(Effect.scoped);
 
-export const writeStatus = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run, StoreError, Tracker | Store> =>
+export const writeStatus = (
+  w: Workflow,
+  run: Run,
+  graph: Graph
+): Effect.Effect<Run, StoreError, Tracker | Subjects | Store> =>
   Effect.gen(function* () {
     const store = yield* Store;
     yield* store

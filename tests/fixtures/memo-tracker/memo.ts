@@ -1,6 +1,6 @@
-import { Effect, Layer, Stream } from 'effect';
+import { Effect, Layer } from 'effect';
 import { makePlugin } from '@jannik-stacks/agi/plugins';
-import { Tracker, type TrackerSetup } from '@jannik-stacks/agi/trackers';
+import { makeReadHandlers, Tracker, type TrackerSetup } from '@jannik-stacks/agi/trackers';
 
 type Note = {
   number: number;
@@ -21,11 +21,6 @@ const makeMemoTracker = (as = 'memo') =>
     Tracker,
     Tracker.of({
       plugin: 'memo',
-      base: Effect.succeed('main'),
-      issues: () => Effect.succeed(notes.map(toIssue)),
-      issue: n => Effect.succeed({ ...toIssue(notes[n - 1]!), events: [] }),
-      readEvents: () => Stream.empty,
-      searchIssues: () => Effect.succeed([]),
       findPost: () => Effect.succeed(undefined),
       apply: (n, proposal) =>
         Effect.sync(() => {
@@ -46,6 +41,12 @@ const makeMemoTracker = (as = 'memo') =>
 export const memo = () =>
   makePlugin({
     name: 'memo',
+    ...makeReadHandlers({
+      read: ({ id }) => Effect.succeed({ ...toIssue(notes[Number(id) - 1]!), events: [] }),
+      find: ({ query }) => Effect.succeed(query === undefined ? notes.map(toIssue) : []),
+      events: () => Effect.succeed([]),
+      base: () => Effect.succeed('main'),
+    }),
     tracker: (): TrackerSetup => ({
       layer: () => makeMemoTracker(),
       writeAs: as => makeMemoTracker(as),

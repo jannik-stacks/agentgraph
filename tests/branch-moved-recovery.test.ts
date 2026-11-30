@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { Tracker } from '../src/tracker.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
+import { readSubject } from '../src/reads.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore } from '../src/store.ts';
@@ -11,6 +11,7 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, driveStored, fresh, pullRequest } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
@@ -78,7 +79,7 @@ describe('a run branch that moved', () => {
             ? Effect.sync(() => ((refused = true), { proposal: p, ok: false, moved: true as const, reason: 'gone' }))
             : f.apply(n, p, work),
       }))
-    ).pipe(Layer.provide(folderTracker(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(
       tracker,
       fileStore(where.data),
@@ -222,7 +223,7 @@ describe('a run branch that moved', () => {
     await run(
       runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
-    expect((await run(Effect.flatMap(Tracker, f => f.issue(8)))).state).toBe('open');
+    expect((await run(readSubject(8))).state).toBe('open');
     expect(
       readTrace(where.data, 'run-7').some(t => 'applied' in t && t.applied.ok && t.applied.proposal.kind === 'merge')
     ).toBe(false);
@@ -254,7 +255,7 @@ describe('a run branch that moved', () => {
     await run(
       runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
-    expect((await run(Effect.flatMap(Tracker, f => f.issue(8)))).state).toBe('merged');
+    expect((await run(readSubject(8))).state).toBe('merged');
   });
 
   it.each(['symlink'])('folder tracker refuses unsafe push content: %s', async () => {

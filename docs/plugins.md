@@ -10,13 +10,7 @@ export default makePlugin({
     issues: tool({
       description: 'Search issues in this repository by keywords',
       inputSchema: Schema.Struct({ query: Schema.String }),
-      execute: async ({ query }, ctx) =>
-        (await ctx.tracker.searchIssues(query, { limit: 10 })).map(({ number, title, url, body }) => ({
-          number,
-          title,
-          url,
-          body: body.slice(0, 500),
-        })),
+      execute: async ({ query }, ctx) => ctx.need('subjects.find', { query, limit: 10 }),
     }),
   },
 });
@@ -168,7 +162,7 @@ A loop starts each non-tracker watch and the selected tracker's watch, once per 
 
 ## Trackers
 
-A tracker factory receives the repository, Studio URL and optional tracker directory. It returns `layer(trust)` for issue reads and writes, and an `origin` for git. A folder tracker also supplies local review, merge, close and export operations. A custom tracker can wrap the shipped factory and preserve its origin. [Folder tracker example](../examples/plugins/trackers/my-folder.ts). <!-- code: src/plugin.ts#TrackerHost src/tracker.ts#TrackerSetup src/services.ts#makeTrackerSetup -->
+A tracker factory receives the repository, Studio URL and optional tracker directory. It returns `layer(trust)` for issue writes and an `origin` for git. The tracker plugin also handles the `subject.read`, `subjects.find`, `subjects.events` and `checkout.base` requests, which `makeReadHandlers` builds. A folder tracker also supplies local review, merge, close and export operations. A custom tracker can wrap the shipped factory and its read handlers and preserve its origin. [Folder tracker example](../examples/plugins/trackers/my-folder.ts). <!-- code: src/plugin.ts#TrackerHost src/tracker.ts#TrackerSetup src/services.ts#makeTrackerSetup src/plugins/subjects.ts#makeReadHandlers -->
 
 ## Runners
 

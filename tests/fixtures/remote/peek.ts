@@ -16,9 +16,9 @@ export default makePlugin({
     peek: tool({
       description: 'Shows what the tool sees.',
       inputSchema: Schema.Struct({ query: Schema.String }),
-      execute: async ({ query }, { files, tracker }) => ({
+      execute: async ({ query }, { files, need }) => ({
         ...(await look(files)),
-        found: (await tracker.searchIssues(query)).map(issue => issue.number),
+        found: await need('subjects.find', { query }),
       }),
     }),
   },

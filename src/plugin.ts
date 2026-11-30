@@ -16,7 +16,7 @@ import type { Proposal } from './proposal.ts';
 import { type hookKinds, makeService, PluginManifest, type ServedEntry } from './remote-plugin.ts';
 import type { Run, Trace } from './types.ts';
 import { ReadInstances, type SessionResult } from './requests.ts';
-import { routed } from './requests/reads.ts';
+import { routed } from './reads.ts';
 import type { PageHost } from './page.ts';
 
 registerHooks({

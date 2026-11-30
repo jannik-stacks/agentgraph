@@ -44,6 +44,6 @@ Each body must contain a `## Done when` heading. The engine checks the batch bef
 
 ### Stacks on and depends on
 
-A part can use `stacks_on` for one earlier issue and `depends_on` for a list, by position in the filing batch starting at 1. Issue bodies can also contain `Stacks on #n` and `Depends on #n`. For workflows with a branch, an open dependency holds the run. With `stacks: true`, a child waits for the parent's pull request and builds on its branch. A parent closed without a merge holds the child. <!-- code: src/tracker.ts#parseIssueLinks src/run/start.ts#createIssues src/run/pull/branch.ts#findHold -->
+A part can use `stacks_on` for one earlier issue and `depends_on` for a list, by position in the filing batch starting at 1. Issue bodies can also contain `Stacks on #n` and `Depends on #n`. For workflows with a branch, an open dependency holds the run. With `stacks: true`, a child waits for the parent's pull request and builds on its branch. A parent closed without a merge holds the child. <!-- code: src/plugins/subjects.ts#parseIssueLinks src/run/start.ts#createIssues src/run/pull/branch.ts#findHold -->
 
 When the parent's head changes, the engine rebases the child from its fork point. After the parent merges, the child follows the parent's base and the engine updates its pull request target. A conflict can require a manual update. [Base and graph changes](workflows.md#base-and-graph-changes) <!-- code: src/run/pull/follow.ts#runFollow -->

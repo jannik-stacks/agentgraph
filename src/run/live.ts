@@ -1,16 +1,17 @@
-import { Effect, Option } from 'effect';
+import { Context, Effect, Option } from 'effect';
 import type { Graph } from '../folder.ts';
 import { readTotal, readTotalTail, writeTotal } from './totals.ts';
 import { findMismatch, type Watch } from '../result.ts';
 import { Store } from '../store.ts';
 import { Tracker } from '../tracker.ts';
+import { Subjects } from '../reads.ts';
 import { SessionStop, type StoreError } from '../types.ts';
 import { runSessionHooks } from './events.ts';
 
-const askHooks = (graph: Graph, id: string, tracker: Tracker['Service']) =>
+const askHooks = (graph: Graph, id: string, services: Context.Context<Tracker | Subjects>) =>
   Effect.gen(function* () {
     const run = yield* (yield* Store).get(id);
-    const result = run ? yield* Effect.provideService(runSessionHooks(graph, run, {}), Tracker, tracker) : undefined;
+    const result = run ? yield* Effect.provide(runSessionHooks(graph, run, {}), services) : undefined;
     if (result?.call) return yield* new SessionStop({ reason: 'budget', detail: result.call.input.why });
     return result?.watches ?? {};
   });
@@ -21,8 +22,10 @@ export const startSessionWatch = (graph: Graph, id: string): Live<Live<unknown>>
   Effect.gen(function* () {
     const runDir = (yield* Store).getRunDir(id);
     const tracker = yield* Effect.serviceOption(Tracker);
-    if (Option.isNone(tracker)) return Effect.void;
-    const watches = yield* askHooks(graph, id, tracker.value);
+    const subjects = yield* Effect.serviceOption(Subjects);
+    if (Option.isNone(tracker) || Option.isNone(subjects)) return Effect.void;
+    const services = Context.make(Tracker, tracker.value).pipe(Context.add(Subjects, subjects.value));
+    const watches = yield* askHooks(graph, id, services);
     const isPassing = (w: Watch, value: Record<string, unknown>) => findMismatch(w.pass, value) === undefined;
     const watched = yield* Effect.forEach(Object.values(watches), w =>
       Effect.map(readTotal(runDir, w.measures), total => ({ ...w, total, passing: isPassing(w, total.value) }))
@@ -33,7 +36,7 @@ export const startSessionWatch = (graph: Graph, id: string): Live<Live<unknown>>
         if (isPassing(w, w.total.value) === w.passing) return;
         w.passing = !w.passing;
         yield* writeTotal(runDir, w.total);
-        yield* askHooks(graph, id, tracker.value);
+        yield* askHooks(graph, id, services);
       })
     );
   });

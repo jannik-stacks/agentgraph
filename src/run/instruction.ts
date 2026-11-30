@@ -1,6 +1,6 @@
 import { join } from 'node:path';
-import { Effect, Stream } from 'effect';
-import { Tracker } from '../tracker.ts';
+import { Effect } from 'effect';
+import { findSubjects, readSubject, Subjects } from '../reads.ts';
 import { type Graph } from '../folder.ts';
 import { type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { Store } from '../store.ts';
@@ -39,7 +39,7 @@ const resumeRun = (graph: Graph, id: string) =>
 const findPullOwner = (graph: Graph, issue: number) =>
   Effect.gen(function* () {
     const runs = yield* Effect.flatMap(Store, s => s.list());
-    const open = yield* Effect.flatMap(Tracker, t => t.issues({ state: 'open' }));
+    const open = yield* findSubjects({ state: 'open' });
     const owner = runs.find(r => {
       const w = graph.workflows[r.workflow];
       return w && findRunPull(w, r, open)?.number === issue;
@@ -97,9 +97,9 @@ const runVerb = (
     const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };
     const queued = yield* pickCallRun(graph, owned);
     if ('why' in queued) return yield* refuse(queued.why);
-    const tracker = yield* Tracker;
+    const subjects = yield* Subjects;
     if (call.input.under !== undefined) {
-      const issue = yield* tracker.issue(call.issue ?? queued.issue);
+      const issue = yield* readSubject(call.issue ?? queued.issue);
       if (!issue.pull || !issue.events.some(m => m.comment?.id === call.input.under && m.comment?.path !== undefined))
         return yield* refuse(`no review comment ${call.input.under} on #${issue.number}`);
     }
@@ -108,7 +108,10 @@ const runVerb = (
     else if (call.verb !== 'answer' && call.verb !== 'restart')
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
     return yield* syncIssue(graph, { issue: queued.issue, marked: true, meta: supplied.meta, calls: [placed] }).pipe(
-      Effect.provideService(Tracker, { ...tracker, readEvents: () => Stream.empty })
+      Effect.provideService(Subjects, {
+        ...subjects,
+        events: () => Effect.succeed([]),
+      })
     );
   });
 

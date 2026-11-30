@@ -87,8 +87,7 @@ export const makePageHost = ({ store, tracker }: Pick<InstanceHost, 'store' | 't
         trace: Effect.map(Stream.runCollect(store.read(run)), lines => [...lines]),
       })
     ),
-  readEvents: since =>
-    Effect.runPromise(Effect.map(Stream.runCollect(tracker.readEvents(since)), events => [...events])),
+  readEvents: since => Effect.runPromise(tracker.readEvents(since)),
 });
 
 const unserved = { views: [{ view: 'text', text: 'No instance with run data is served.', tone: 'muted' }] };

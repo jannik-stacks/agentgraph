@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { Tracker } from '../src/tracker.ts';
+import { readSubject } from '../src/reads.ts';
 import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
@@ -60,7 +60,7 @@ describe('resume', () => {
       expect(specs).toHaveLength(1);
       expect(specs[0]!.resume).toEqual(original.sessions.implement);
       expect(marks).toEqual([]);
-      expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual(['/agent']);
+      expect(bodies(await run(readSubject(7)))).toEqual(['/agent']);
       expect(readFileSync(issuePath(where.tracker, 7), 'utf8')).toContain('labels: []');
     },
     60_000
@@ -84,7 +84,7 @@ describe('resume', () => {
       const { waiting: _waiting, ...working } = parked('retro-7');
       const paused = await run(runSteps(flow, { ...working, status: 'running' }, combined));
       expect(paused.waiting).toMatchObject({ on: 'engine' });
-      expect(bodies(await run(Effect.flatMap(Tracker, f => f.issue(7))))).toEqual(['/agent']);
+      expect(bodies(await run(readSubject(7)))).toEqual(['/agent']);
       expect(findStatus(where.tracker, 7)).toBe('done');
       const next = services(where, [[start('r'), reply()]]);
       if (via === 'cli') await next.run(runInstruction(combined, makeCliCall('resume')));
@@ -92,7 +92,7 @@ describe('resume', () => {
         where.human('/agent retry', new Date(Date.now() + 1).toISOString());
         await next.run(syncIssue(combined, { issue: 7 }));
       }
-      const after = await next.run(Effect.flatMap(Tracker, f => f.issue(7)));
+      const after = await next.run(readSubject(7));
       expect(bodies(after)).toEqual(['/agent', ...(via === 'reply' ? ['/agent retry'] : [])]);
       expect(findStatus(where.tracker, 7)).toBe('done');
       expect(

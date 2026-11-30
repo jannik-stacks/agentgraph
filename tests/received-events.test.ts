@@ -1,8 +1,8 @@
 import { makeCliCall } from './fixtures.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { Effect, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { Store, fileStore } from '../src/store.ts';
-import { folderTracker } from '../src/plugins/folder.ts';
 import { startRun } from '../src/run/start.ts';
 import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/events.ts';
 
@@ -74,7 +74,7 @@ it('adds back only CLI lines to the timeline a run reads, so recorded tracker ev
         call: { ...makeCliCall('answer', { issue: 7, input: { text: 'go' } }), id: 'cli-1', at: run.started },
       });
       return yield* readIssueWithPull(w, run, graph);
-    }).pipe(Effect.provide([fileStore(where.data), folderTracker(where.tracker)]))
+    }).pipe(Effect.provide([fileStore(where.data), makeFolderLayer(where.tracker)]))
   );
   expect(t.issue.events.map(m => [m.source ?? 'tracker', m.comment?.body])).toEqual([
     ['tracker', '/agent'],
@@ -165,7 +165,7 @@ it('sends a changes-requested review back with its line comments when the review
         issue: { ...pull, number: 7, events: [] },
         pull: { ...pull, events },
       });
-    }).pipe(Effect.provide([fileStore(tmp('heard-review')), folderTracker(tmp('heard-review-tracker'))]))
+    }).pipe(Effect.provide([fileStore(tmp('heard-review')), makeFolderLayer(tmp('heard-review-tracker'))]))
   );
   expect(heard?.outcome).toEqual({
     kind: 'back',

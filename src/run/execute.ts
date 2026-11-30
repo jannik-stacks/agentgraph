@@ -3,8 +3,8 @@ import { existsSync } from 'node:fs';
 import { cp, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Context, Deferred, Effect, Exit, Stream, Option, Result } from 'effect';
-import { Tracker } from '../tracker.ts';
-import { Subjects } from '../requests/reads.ts';
+import type { Tracker } from '../tracker.ts';
+import { Subjects } from '../reads.ts';
 import { Store } from '../store.ts';
 import { Session } from '../session.ts';
 import { type SandboxError, Sandbox, sandboxPaths } from '../sandbox.ts';
@@ -244,7 +244,7 @@ const openSession = <A, R>(
                 tools,
                 {
                   repo: graph.repo,
-                  need: (request, payload) => Effect.runPromise(subjects.value.need(request, undefined, payload)),
+                  need: (request, payload) => Effect.runPromise(subjects.value.need(request, payload)),
                   host: host!,
                   key: plugin => readKey(graph.keys, plugin, { workflow, step }),
                 },

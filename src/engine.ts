@@ -10,7 +10,7 @@ import { writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
 import { type Tracker, type TrackerSetup, writeProposal } from './tracker.ts';
-import { findSubjects, readSubject, readSubjectEvents, type Subjects } from './requests/reads.ts';
+import { findSubjects, readSubject, readSubjectEvents, type Subjects } from './reads.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
@@ -39,11 +39,6 @@ export const makeInstanceHost = (
   const missing = new TrackerError({ message: 'this studio serves no tracker' });
   const provided = <A>(effect: Effect.Effect<A, TrackerError, Tracker | Subjects>) =>
     services ? Effect.flatMap(services, context => Effect.provide(effect, context)) : Effect.fail(missing);
-  const reads: InstanceHost['tracker'] = {
-    issues: filter => provided(findSubjects(filter)),
-    issue: n => provided(readSubject(n)),
-    readEvents: (cursor, columns) => provided(readSubjectEvents(cursor, columns)),
-  };
   const fail = (e: unknown) => ActionError.make({ message: e instanceof Error ? e.message : String(e) });
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });
   const refuse = Effect.fail(ActionError.make({ message: 'this host serves no instance' }));
@@ -66,9 +61,9 @@ export const makeInstanceHost = (
         const pull = issue && tracker?.readPull ? yield* attempt(() => tracker.readPull!(data, issue)) : undefined;
         const issues =
           issue === undefined
-            ? yield* reads.issues()
+            ? yield* provided(findSubjects())
             : yield* Effect.forEach([...new Set([issue, pull?.number ?? issue])], n =>
-                Effect.map(reads.issue(n), t => ({ ...t, diff: n === pull?.number ? pull.diff : '' }))
+                Effect.map(provided(readSubject(n)), t => ({ ...t, diff: n === pull?.number ? pull.diff : '' }))
               );
         return { issues, runs, notes: yield* readEngineErrors(store, data, runs) };
       }).pipe(Effect.mapError(fail)),
@@ -105,7 +100,15 @@ export const makeInstanceHost = (
     prune: ({ apply }) => attempt(() => pruneLogs(data, apply)),
     close: ({ issue }) => own(tracker?.close && (i => tracker.close!(i, issue))),
   });
-  return { data, ...(config.checks && { checks: config.checks }), store, tracker: reads, actions };
+  return {
+    data,
+    ...(config.checks && { checks: config.checks }),
+    store,
+    tracker: {
+      readEvents: (cursor: string, columns?: readonly string[]) => provided(readSubjectEvents(cursor, columns)),
+    },
+    actions,
+  };
 };
 
 const userHeader = 'x-agentgraph-user';

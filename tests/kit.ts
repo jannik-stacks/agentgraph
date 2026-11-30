@@ -23,7 +23,6 @@ export const makeTestHookContext = <S = undefined>(
 ): HookContext<S> => ({
   ...makeTestContext(settings),
   repo: 'acme/app',
-  tracker: { searchIssues: async () => [] },
   meta: { read: () => undefined },
   signal: new AbortController().signal,
   key: undefined,

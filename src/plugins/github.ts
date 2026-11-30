@@ -16,7 +16,6 @@ import {
   Semaphore,
 } from 'effect';
 import {
-  parseIssueLinks,
   isBotLogin,
   isAgentBranch,
   isPostedBy,
@@ -24,9 +23,6 @@ import {
   whyUnpushable,
   Tracker,
   makePostableProposal,
-  makeIssueFilter,
-  parseIssueSearch,
-  formatWithheldNote,
   makePushResult,
   writePushTree,
   makeStatusLabel,
@@ -52,7 +48,15 @@ import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import type { SandboxError } from '../sandbox.ts';
 import { type Checkout, TrackerError } from '../types.ts';
-import { joinHandlers, makeReadHandlers, type SubjectFilter } from '../requests/reads.ts';
+import { type SubjectFilter } from '../reads.ts';
+import {
+  formatWithheldNote,
+  makeIssueFilter,
+  makeReadHandlers,
+  mergeHandlers,
+  parseIssueLinks,
+  parseIssueSearch,
+} from './subjects.ts';
 import type { RequestHost } from '../define.ts';
 import { hostGit, mergeTreeOnto, commitPublishedTree, readGit } from '../git.ts';
 
@@ -436,7 +440,6 @@ const asApp = <T>(
 const readAppSlug = (app: { id: string; key: Redacted.Redacted }, request: ReturnType<typeof requester>) =>
   asApp(app, signed => request<{ slug: string }>('GET', '/app', signed)).pipe(Effect.map(({ data }) => data.slug));
 
-/** @internal */
 export const makeGithub = (
   app: { repo: string; id: string; key: Redacted.Redacted },
   options: {
@@ -790,66 +793,64 @@ export const makeGithub = (
     );
 
     const readEvents = (cursor: string, projects?: readonly string[]) =>
-        Effect.gen(function* () {
-          const self = yield* me;
-          const after = (at?: string | null): at is string => !!at && at > cursor;
-          const from = cursor ? `since=${encodeURIComponent(cursor)}&` : '';
-          const window = `${from}sort=updated&direction=asc&per_page=100`;
-          const [comments, lined, events, open, board] = yield* Effect.all(
-            [
-              all<RestComment>(`${repo}/issues/comments?${window}`),
-              all<RestLineComment>(`${repo}/pulls/comments?${window}`),
-              all<RestEvent>(`${repo}/issues/events?per_page=100`, page => after(page.at(-1)?.created_at)),
-              all<RestPull>(`${repo}/pulls?state=open&per_page=100`),
-              projects ? columns : Effect.succeed([]),
-            ],
-            { concurrency: 'unbounded' }
-          );
-          const reviews = yield* Effect.forEach(
-            open,
-            p =>
-              Effect.map(all<RestReview>(`${repo}/pulls/${p.number}/reviews?per_page=100`), rs =>
-                rs.map(r => ({ ...r, issue: p.number }))
-              ),
-            { concurrency: 4 }
-          );
+      Effect.gen(function* () {
+        const self = yield* me;
+        const after = (at?: string | null): at is string => !!at && at > cursor;
+        const from = cursor ? `since=${encodeURIComponent(cursor)}&` : '';
+        const window = `${from}sort=updated&direction=asc&per_page=100`;
+        const [comments, lined, events, open, board] = yield* Effect.all(
+          [
+            all<RestComment>(`${repo}/issues/comments?${window}`),
+            all<RestLineComment>(`${repo}/pulls/comments?${window}`),
+            all<RestEvent>(`${repo}/issues/events?per_page=100`, page => after(page.at(-1)?.created_at)),
+            all<RestPull>(`${repo}/pulls?state=open&per_page=100`),
+            projects ? columns : Effect.succeed([]),
+          ],
+          { concurrency: 'unbounded' }
+        );
+        const reviews = yield* Effect.forEach(
+          open,
+          p =>
+            Effect.map(all<RestReview>(`${repo}/pulls/${p.number}/reviews?per_page=100`), rs =>
+              rs.map(r => ({ ...r, issue: p.number }))
+            ),
+          { concurrency: 4 }
+        );
 
-          const ours = open.filter(p => p.head.repo?.full_name === app.repo && isAgentBranch(p.head.ref));
-          const commits = yield* Effect.forEach(
-            ours,
-            p =>
-              Effect.map(all<RestCommit>(`${repo}/pulls/${p.number}/commits?per_page=100`), cs =>
-                cs.map(c => ({ ...c, issue: p.number }))
-              ),
-            { concurrency: 4 }
-          );
+        const ours = open.filter(p => p.head.repo?.full_name === app.repo && isAgentBranch(p.head.ref));
+        const commits = yield* Effect.forEach(
+          ours,
+          p =>
+            Effect.map(all<RestCommit>(`${repo}/pulls/${p.number}/commits?per_page=100`), cs =>
+              cs.map(c => ({ ...c, issue: p.number }))
+            ),
+          { concurrency: 4 }
+        );
 
-          const found: Event[] = [];
-          for (const c of commits.flat()) {
-            const at = c.commit.committer?.date ?? c.commit.author?.date;
-            if (after(at) && c.author && login(c.author) !== `${self}[bot]`)
-              found.push(toCommitEvent(c.issue, c, at, yield* may(c.author)));
-          }
-          for (const c of comments)
-            if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.issue_url), c, self));
-          for (const c of lined.map(submitted(reviews.flat())))
-            if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.pull_request_url), c, self));
-          for (const r of reviews.flat()) if (after(r.submitted_at)) found.push(...(yield* reviewed(r.issue, r, self)));
-          const merged = new Set(events.filter(e => e.event === 'merged').map(e => e.issue?.number));
-          for (const e of events) {
-            const m =
-              after(e.created_at) && e.issue
-                ? yield* evented(e.issue.number, e, merged.has(e.issue.number))
-                : undefined;
-            if (m) found.push(m);
-          }
-          found.push(
-            ...board
-              .filter(m => after(m.at))
-              .map(m => ({ ...m, trusted: m.trusted || projects!.includes(m.column!.project) }))
-          );
-          return found.sort((a, b) => a.at.localeCompare(b.at));
-        });
+        const found: Event[] = [];
+        for (const c of commits.flat()) {
+          const at = c.commit.committer?.date ?? c.commit.author?.date;
+          if (after(at) && c.author && login(c.author) !== `${self}[bot]`)
+            found.push(toCommitEvent(c.issue, c, at, yield* may(c.author)));
+        }
+        for (const c of comments)
+          if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.issue_url), c, self));
+        for (const c of lined.map(submitted(reviews.flat())))
+          if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.pull_request_url), c, self));
+        for (const r of reviews.flat()) if (after(r.submitted_at)) found.push(...(yield* reviewed(r.issue, r, self)));
+        const merged = new Set(events.filter(e => e.event === 'merged').map(e => e.issue?.number));
+        for (const e of events) {
+          const m =
+            after(e.created_at) && e.issue ? yield* evented(e.issue.number, e, merged.has(e.issue.number)) : undefined;
+          if (m) found.push(m);
+        }
+        found.push(
+          ...board
+            .filter(m => after(m.at))
+            .map(m => ({ ...m, trusted: m.trusted || projects!.includes(m.column!.project) }))
+        );
+        return found.toSorted((a, b) => a.at.localeCompare(b.at));
+      });
 
     const pushed = new Map<string, { sha: string; tree: string }>();
     const held = new Map<string, Set<string>>();
@@ -1346,11 +1347,12 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
     name: 'github',
     data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     triggers: reviewTriggers,
-    ...joinHandlers(
+    ...mergeHandlers(
       makeHandler(SetField, async (field, { subject, write }) => {
         if (!subject) throw new Refused({ reason: `field ${field.field} needs an issue` });
         const applied = await write(Number(subject.id), { kind: 'field', ...field });
-        if (!applied.ok) throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
+        if (!applied.ok)
+          throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
       }),
       makeReadHandlers({
         read: (subject, host) => readGithub(host).issue(readIssueNumber(subject)),

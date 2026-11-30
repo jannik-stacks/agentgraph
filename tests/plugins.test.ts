@@ -235,7 +235,6 @@ exports.cjsTool = require('ai').tool;
           execute: async ({ query }, ctx) => {
             expectTypeOf(query).toEqualTypeOf<string>();
             expectTypeOf(ctx.settings.limit).toEqualTypeOf<number>();
-            expectTypeOf(ctx.tracker.searchIssues).parameter(0).toEqualTypeOf<string>();
             expectTypeOf(ctx.abortSignal).toEqualTypeOf<AbortSignal | undefined>();
             return query;
           },

@@ -24,7 +24,7 @@ import { settings, makeTrackerSetup } from '../src/services.ts';
 import { local } from '../src/runners.ts';
 import { makeServedGraphs } from '../studio/served.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { folderTracker, writeIssueFile } from '../src/plugins/folder.ts';
+import { writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 import { makeTestGraph, seeded, readTestSetup } from './fixtures.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
@@ -101,7 +101,8 @@ export default { ...config, plugins: [...config.plugins, ${names.map((_, i) => `
 const spyTracker = (name: string, layer: string, imports = '') => `import { writeFileSync } from 'node:fs';
 ${imports}
 import { folder } from ${trackers};
-export default { name: '${name}', tracker: host => { const setup = folder().tracker(host); return { ...setup,
+const { hooks, handles, tracker } = folder();
+export default { name: '${name}', hooks, handles, tracker: host => { const setup = tracker(host); return { ...setup,
 layer: (trust, as) => ${layer} }; } };
 `;
 const settingsImports = `import { Effect, Layer, Option, Redacted } from ${JSON.stringify(import.meta.resolve('effect'))};
@@ -274,7 +275,7 @@ export default { harnesses: [{ ...opencode(), name: 'scoped' }, { ...opencode(),
     const setup = await readTestSetup({}, instance);
     const result = await start({ graph: w.graph, issue: 'all', data: instance.data, instance, setup }, s =>
       Layer.mergeAll(
-        folderTracker(instance.tracker, undefined, s.trust),
+        makeFolderLayer(instance.tracker, undefined, s.trust),
         fileStore(s.data),
         hostSandbox(join(instance.tracker, 'origin.git')),
         replaySession([])

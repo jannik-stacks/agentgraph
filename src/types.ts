@@ -1,5 +1,5 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
-import { Applied, PositiveInt, Event, Move, VerbCall, type Issue, Subject } from './event.ts';
+import { Applied, PositiveInt, Event, Move, VerbCall, Subject } from './event.ts';
 import { PluginMetadata, ownerPattern } from './meta.ts';
 import { OptionalText, ProposalKind } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
@@ -405,10 +405,6 @@ export type InstanceHost = {
     readLog: (hash: string) => Effect.Effect<string | undefined, StoreError>;
   };
   readonly tracker: {
-    issues: (
-      filter?: Partial<Pick<Issue, 'state' | 'labels' | 'parent'>> & Partial<Pick<NonNullable<Issue['pull']>, 'branch'>>
-    ) => Effect.Effect<Issue[], TrackerError>;
-    issue: (number: number) => Effect.Effect<Issue & { events: Event[] }, TrackerError>;
     readEvents: (cursor: string, columns?: readonly string[]) => Effect.Effect<Event[], TrackerError>;
   };
 };

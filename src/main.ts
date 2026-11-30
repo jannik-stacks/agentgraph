@@ -9,7 +9,7 @@ import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
 import { findTriggerColumns } from './run/events.ts';
 import { Tracker, isBotLogin } from './tracker.ts';
-import { readSubjectEvents } from './requests/reads.ts';
+import { readSubjectEvents } from './reads.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';

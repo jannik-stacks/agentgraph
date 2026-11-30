@@ -16,7 +16,7 @@ import {
 import { sandboxPaths, SandboxError } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
-import { Tracker } from '../tracker.ts';
+import { readSubject } from '../reads.ts';
 import { Store } from '../store.ts';
 import { writeCheckoutTree, readGit } from '../git.ts';
 import type { Applied, Event } from '../event.ts';
@@ -488,7 +488,7 @@ export const runAttempt = (
       Object.fromEntries(
         merging.map(n => [
           n,
-          Effect.flatMap(Tracker, f => f.issue(n)).pipe(
+          readSubject(n).pipe(
             Effect.catchIf(
               e => e.status === 404,
               () => Effect.succeed(undefined)

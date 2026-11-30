@@ -15,7 +15,6 @@ import type { Proposal } from './proposal.ts';
 import type { JsonValue } from './meta.ts';
 import { readGit } from './git.ts';
 import { type Checkout, TrackerError } from './types.ts';
-import type { SubjectFilter } from './requests/reads.ts';
 import type { Instance } from './settings.ts';
 
 export const currentRunLinkRef = Context.Reference<RunLink | undefined>('agentgraph/currentRunLink', {
@@ -74,11 +73,11 @@ export const makeStatusLabel = (
   remove: Object.values(names).filter(name => name !== names[to]),
 });
 
-export type TrackerSetup = {
-  layer: (trust?: readonly string[]) => Layer.Layer<Tracker>;
+export type TrackerSetup<S = Tracker> = {
+  layer: (trust?: readonly string[]) => Layer.Layer<S>;
   origin: { origin: string; mirror?: string; token?: Effect.Effect<string, TrackerError> };
   debounce?: boolean;
-  writeAs?: (as: string | undefined, trust?: readonly string[]) => Layer.Layer<Tracker>;
+  writeAs?: (as: string | undefined, trust?: readonly string[]) => Layer.Layer<S>;
   ensureBase?: (i: Instance) => Promise<string | undefined>;
   readPull?: (data: string, issue: number) => Promise<{ number: number; diff: string } | undefined>;
   writePullEvent?: (
@@ -95,23 +94,6 @@ export type TrackerSetup = {
   ) => Promise<{ ref: string; base: string; stat: string } | { why: string } | undefined>;
 };
 
-export const parseIssueSearch = (
-  query: string,
-  { state = 'open', limit = 20 }: Pick<SubjectFilter, 'state' | 'limit'> = {}
-) =>
-  Effect.suspend(() => {
-    const terms = (
-      query.replace(/-?[\w-]+:(?:"[^"]*"|[^\s)]+)/g, ' ').match(/[\p{L}\p{N}_]+(?:[./-][\p{L}\p{N}_]+)*/gu) ?? []
-    ).filter(term => !/^(AND|OR|NOT)$/i.test(term));
-    if (!terms.length || query.length > 256)
-      return Effect.fail(new TrackerError({ message: 'searchIssues needs keywords up to 256 characters' }));
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
-      return Effect.fail(new TrackerError({ message: 'searchIssues limit must be an integer from 1 to 100' }));
-    if (!['open', 'closed', 'all'].includes(state))
-      return Effect.fail(new TrackerError({ message: 'searchIssues state must be open, closed or all' }));
-    return Effect.succeed({ terms, state, limit });
-  });
-
 export const writeProposal = (issue: number, proposal: Proposal) =>
   Effect.flatMap(Tracker, tracker => tracker.apply(issue, proposal)).pipe(
     Effect.filterOrFail(
@@ -119,26 +101,6 @@ export const writeProposal = (issue: number, proposal: Proposal) =>
       applied => new TrackerError({ message: applied.reason ?? `${proposal.kind} was refused` })
     )
   );
-
-export const makeIssueFilter =
-  (filter: Omit<SubjectFilter, 'query' | 'limit'> = {}) =>
-  (t: Issue) =>
-    (filter.state === undefined || filter.state === 'all' || t.state === filter.state) &&
-    (filter.parent === undefined || t.parent === filter.parent) &&
-    (filter.branch === undefined || t.pull?.branch === filter.branch) &&
-    (filter.labels ?? []).every(l => t.labels.includes(l));
-
-export const parseIssueLinks = (t: Issue): Issue => {
-  const lines = [...t.body.matchAll(/^[ \t]*(stacks|depends) on #(\d+)\.?[ \t]*$/gim)];
-  const stacks = lines.find(([, how]) => how!.toLowerCase() === 'stacks')?.[2];
-  const depends = lines.flatMap(([, how, n]) => (how!.toLowerCase() === 'depends' ? [Number(n)] : []));
-  const dependsOn = [...new Set([...(t.dependsOn ?? []), ...depends])];
-  return {
-    ...t,
-    ...(t.stacksOn === undefined && stacks !== undefined && { stacksOn: Number(stacks) }),
-    ...(dependsOn.length > 0 && { dependsOn }),
-  };
-};
 
 export const formatIssueLinks = (t: Pick<Issue, 'stacksOn' | 'dependsOn'>) =>
   [
@@ -152,9 +114,6 @@ export const findBranchPull = (issues: Issue[], branch: string | undefined) =>
     .toSorted((a, b) => Number(b.state === 'open') - Number(a.state === 'open') || b.number - a.number)[0];
 
 export const isBotLogin = (login: string) => login.endsWith('[bot]');
-
-export const formatWithheldNote = (author: string, what = 'comment', why = 'not a collaborator') =>
-  `(${what} by @${author} withheld: ${why})`;
 
 export const branchPrefix = 'agentgraph/';
 export const isAgentBranch = (branch: string) => branch.startsWith(branchPrefix);

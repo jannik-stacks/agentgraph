@@ -1,5 +1,5 @@
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../read.ts';
-import { makePlugin, type PluginWatch } from '../plugin.ts';
+import { makePlugin, makePluginFiles, type PluginWatch } from '../plugin.ts';
 import type { RequestHost } from '../define.ts';
 import { reviewTriggers } from './defaults.ts';
 import { ensureBase, runRepoGit, runTrackerGit, isAncestor, readInstance, runGit, writeInstance } from '../instance.ts';
@@ -30,19 +30,23 @@ import { fileStore, Store, writeFileAtomic } from '../store.ts';
 import { splitFrontmatter } from '../workflow.ts';
 import { JsonValue } from '../meta.ts';
 import { type Checkout, TrackerError } from '../types.ts';
-import { makeReadHandlers, type SubjectFilter } from '../requests/reads.ts';
+import { makeSubjectsLayer, routed, type SubjectFilter } from '../reads.ts';
+import {
+  formatWithheldNote,
+  makeIssueFilter,
+  makeReadHandlers,
+  parseIssueLinks,
+  parseIssueSearch,
+} from './subjects.ts';
+import { makeHandlers } from '../dispatch.ts';
 import {
   branchPrefix,
   findBranchPull,
-  formatWithheldNote,
   isAgentBranch,
   isBotLogin,
   isPostedBy,
-  makeIssueFilter,
   makePostableProposal,
   makePushResult,
-  parseIssueLinks,
-  parseIssueSearch,
   Tracker,
   type TrackerSetup,
   whyUnpushable,
@@ -232,11 +236,7 @@ const makeFolderReads = (dir: string, trust?: readonly string[]) => {
           withheld: true,
         };
   const readEvents = async (n: number) =>
-    parseJsonlRows(
-      getIssuePath(dir, n, 'events.jsonl'),
-      (await readIssueFile(dir, n, 'events.jsonl')) ?? '',
-      Event
-    );
+    parseJsonlRows(getIssuePath(dir, n, 'events.jsonl'), (await readIssueFile(dir, n, 'events.jsonl')) ?? '', Event);
   const labelsPath = (n: number) => getIssuePath(dir, n, 'labels.json');
   const adopt = async (n: number) => {
     const [t, file, stored, timeline] = await Promise.all([
@@ -774,3 +774,17 @@ export const folder = () =>
     }),
     tracker: ({ dir }) => makeFolderSetup(dir),
   });
+
+export const makeFolderSubjects = (dir: string, trust?: readonly string[]) => {
+  const { hooks = {}, handles = {} } = folder();
+  const registry = {
+    handlers: makeHandlers([{ name: 'folder', hooks, handles }], routed),
+    contexts: {
+      folder: () => ({ settings: undefined, env: {}, files: makePluginFiles(dir, 'folder'), log: () => {} }),
+    },
+  };
+  return makeSubjectsLayer(registry, 'folder', { repo: dir, dir }, trust);
+};
+
+export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[]) =>
+  Layer.merge(folderTracker(dir, as, trust), makeFolderSubjects(dir, trust));

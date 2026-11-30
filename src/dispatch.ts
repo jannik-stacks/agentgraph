@@ -46,8 +46,7 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
       ...binding,
       handled,
       need: (request, payload, schema) => {
-        const handler =
-          handlers.get(request) ?? (binding.subject && handlers.get(makeRouteKey(binding.subject.plugin, request)));
+        const handler = handlers.get(request);
         if (!handler)
           return Promise.reject(new Error(`plugin ${plugin} needs ${request}, which no listed plugin handles`));
         return runRequest(
