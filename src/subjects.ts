@@ -40,6 +40,7 @@ export const ReadTracker = Rpc.make('tracker.read', {
   success: Schema.Struct({
     origin: Schema.String,
     mirror: Schema.optionalKey(Schema.String),
+    push: Schema.optionalKey(Schema.String),
     links: Schema.optionalKey(Schema.Literal(true)),
     local: Schema.optionalKey(Schema.Literal(true)),
   }),

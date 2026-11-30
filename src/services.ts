@@ -297,13 +297,14 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
     const runner = runners([s.runner, s.config], () => pickRunner(s.runner, s.config));
     return Layer.unwrap(
       Effect.gen(function* () {
-        const { layer: tracker, origin, mirror, token } = yield* Effect.promise(() => current);
+        const { layer: tracker, origin, mirror, push, token } = yield* Effect.promise(() => current);
         const found = yield* Effect.promise(() => runner);
         if ('problem' in found) return yield* Effect.die(new Error(found.problem));
         const sandbox = makeSandbox({
           data: s.data,
           origin,
           ...(mirror && { mirror }),
+          ...(push && { push }),
           ...(token && { token }),
           run: found.run({ data: s.data, env: s.pluginEnv }),
         }).pipe(Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s)))));

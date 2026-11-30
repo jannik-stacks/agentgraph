@@ -221,6 +221,7 @@ const readProjectToken: Effect.Effect<string, TrackerError> = Effect.gen(functio
 const members = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const writers = new Set(['admin', 'maintain', 'write']);
 const refusals = new Set([404, 405, 409, 422]);
+const unsent = new Set<Proposal['kind']>(['comment', 'ask', 'react', 'label', 'field']);
 
 const hidden =
   /<!--[\s\S]*?(?:-->|$)|\u034f|[\u{e0100}-\u{e01ef}]|[\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/gu;
@@ -447,10 +448,11 @@ export const makeGithub = (
     token?: AppToken;
     trust?: readonly string[] | undefined;
     studio?: string;
+    fork?: { repo: string; token: AppToken };
   } = {},
   projectToken = readProjectToken
 ) => {
-  const { trust, studio } = options;
+  const { trust, studio, fork } = options;
   const request = requester(options.fetch);
   const token = options.token ?? appToken(app, request);
   const graphql = <T>(auth: string, query: string, variables: Record<string, unknown>) =>
@@ -468,6 +470,18 @@ export const makeGithub = (
       Effect.map(({ data }) => data.data!)
     );
   const [owner, name] = app.repo.split('/');
+  const heads = fork?.repo ?? app.repo;
+  const [headOwner, headName] = heads.split('/');
+  const ghAs =
+    (as: AppToken) =>
+    <T>(method: string, path: string, body?: unknown, scope: TokenScope = 'read', version?: string) =>
+      authed(as, scope, t => request<T>(method, path, t, body, version)).pipe(Effect.map(r => r.data));
+  let operator: string | undefined;
+  const readOperator = Effect.suspend(() =>
+    !fork || operator !== undefined
+      ? Effect.succeed(operator)
+      : Effect.map(ghAs(token)<{ login: string }>('GET', '/user'), user => (operator = user.login))
+  );
   const roles = Effect.runSync(
     Cache.makeWith(
       (name: string) =>
@@ -480,7 +494,7 @@ export const makeGithub = (
         ).pipe(
           Effect.map(({ data }) => writers.has(data.role_name) || writers.has(data.permission)),
           Effect.catchIf(
-            e => e.status === 404,
+            e => e.status === 404 || (!!fork && e.status === 403),
             () => Effect.succeed(false)
           )
         ),
@@ -488,9 +502,13 @@ export const makeGithub = (
     )
   );
   const may = (user: User, association?: string) =>
-    isBot(user) || !(trust ? trust.includes(login(user)) : association === undefined || members.has(association))
-      ? Effect.succeed(false)
-      : Cache.get(roles, login(user));
+    Effect.flatMap(readOperator, operator =>
+      login(user) === operator && (trust?.includes(operator) ?? true)
+        ? Effect.succeed(true)
+        : isBot(user) || !(trust ? trust.includes(login(user)) : association === undefined || members.has(association))
+          ? Effect.succeed(false)
+          : Cache.get(roles, login(user))
+    );
   const makeCommentEvent = (issue: number, c: RestComment, self: string, kind: Event['kind'] = 'comment') =>
     Effect.map(may(c.user, c.author_association), (trusted): Event => ({
       id: `${c.path === undefined ? 'comment' : 'review-comment'}-${c.id}`,
@@ -515,15 +533,20 @@ export const makeGithub = (
 
   {
     const repo = `/repos/${app.repo}`;
-    const commitUrl = (sha: string) => `https://github.com/${app.repo}/commit/${sha}`;
+    const headRepo = `/repos/${heads}`;
+    const commitUrl = (sha: string) => `https://github.com/${heads}/commit/${sha}`;
+    const isOwnPull = (pull?: RestPull) =>
+      pull?.head.repo?.full_name === heads && (!fork || isAgentBranch(pull.head.ref));
     let slug: string | undefined;
 
     const me = Effect.suspend(() =>
       slug !== undefined ? Effect.succeed(slug) : readAppSlug(app, request).pipe(Effect.map(s => (slug = s)))
     );
 
-    const gh = <T>(method: string, path: string, body?: unknown, scope: TokenScope = 'read', version?: string) =>
-      authed(token, scope, t => request<T>(method, path, t, body, version)).pipe(Effect.map(r => r.data));
+    const gh = ghAs(token);
+    const ghHead = ghAs(fork?.token ?? token);
+    const gitData = <T>(method: string, path: string, body?: unknown) =>
+      ghHead<T>(method, `${headRepo}/git/${path}`, body, method === 'GET' ? 'read' : 'push');
 
     const missing = <A, R>(effect: Effect.Effect<A, TrackerError, R>) =>
       Effect.catchIf(
@@ -533,7 +556,7 @@ export const makeGithub = (
       );
 
     const readTip = (ref: string) =>
-      Effect.map(missing(gh<{ object: { sha: string } }>('GET', `${repo}/git/ref/${ref}`)), r => r?.object.sha);
+      Effect.map(missing(gitData<{ object: { sha: string } }>('GET', `ref/${ref}`)), r => r?.object.sha);
 
     const all = <T>(path: string, more: (page: T[]) => boolean = () => true) =>
       Stream.runCollect(
@@ -546,7 +569,7 @@ export const makeGithub = (
       );
 
     const toIssue = (i: RestIssue, self: string, trusted: boolean, pull?: RestPull, parent?: number): Issue => {
-      const own = pull?.head.repo?.full_name === app.repo;
+      const own = isOwnPull(pull);
       const author = login(i.user);
       const shown = trusted || author === `${self}[bot]`;
       return parseIssueLinks({
@@ -614,7 +637,7 @@ export const makeGithub = (
           const self = yield* me;
           const query = new URLSearchParams({
             state: listState(state),
-            head: `${owner}:${branch}`,
+            head: `${headOwner}:${branch}`,
             per_page: '100',
           });
           const pulls = yield* gh<(RestIssue & RestPull)[]>('GET', `${repo}/pulls?${query}`);
@@ -723,7 +746,7 @@ export const makeGithub = (
         );
         const merged = events.some(e => e.event === 'merged');
         // UNEXPECTED: a fork's commits name their author by email alone, which anyone can claim.
-        const own = pull?.head.repo?.full_name === app.repo;
+        const own = isOwnPull(pull);
         const timeline: Event[] = [
           ...(yield* Effect.forEach([...comments, ...lined.map(submitted(reviews))], c =>
             makeCommentEvent(number, c, self)
@@ -817,7 +840,7 @@ export const makeGithub = (
           { concurrency: 4 }
         );
 
-        const ours = open.filter(p => p.head.repo?.full_name === app.repo && isAgentBranch(p.head.ref));
+        const ours = open.filter(p => isOwnPull(p) && isAgentBranch(p.head.ref));
         const commits = yield* Effect.forEach(
           ours,
           p =>
@@ -830,8 +853,9 @@ export const makeGithub = (
         const found: Event[] = [];
         for (const c of commits.flat()) {
           const at = c.commit.committer?.date ?? c.commit.author?.date;
-          if (after(at) && c.author && login(c.author) !== `${self}[bot]`)
-            found.push(toCommitEvent(c.issue, c, at, yield* may(c.author)));
+          if (!after(at) || !c.author || login(c.author) === `${self}[bot]`) continue;
+          const shown = yield* may(c.author);
+          found.push(toCommitEvent(c.issue, c, at, shown, shown && !fork));
         }
         for (const c of comments)
           if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.issue_url), c, self));
@@ -858,8 +882,8 @@ export const makeGithub = (
     let repositoryId: string | undefined;
     const rewrite = (branch: string, before: string, after: string) =>
       Effect.gen(function* () {
-        repositoryId ??= (yield* gh<{ node_id: string }>('GET', repo)).node_id;
-        const result = yield* gh<{ data?: { updateRefs: unknown }; errors?: { message: string }[] }>(
+        repositoryId ??= (yield* ghHead<{ node_id: string }>('GET', headRepo)).node_id;
+        const result = yield* ghHead<{ data?: { updateRefs: unknown }; errors?: { message: string }[] }>(
           'POST',
           '/graphql',
           {
@@ -903,7 +927,7 @@ export const makeGithub = (
         if (tree !== from || follow) {
           if (tree !== from) yield* upload(work, from, tree);
           const commit = { message, tree, parents };
-          head = (yield* gh<{ sha: string }>('POST', `${repo}/git/commits`, commit, 'push')).sha;
+          head = (yield* gitData<{ sha: string }>('POST', 'commits', commit)).sha;
         }
         if (head === tip) return makePushResult(commitUrl(head), left, reported);
         const force = !!follow && !merge;
@@ -911,8 +935,8 @@ export const makeGithub = (
           return yield* refuse(`${branch} moved while the commit was built`, true);
         if (tip) {
           if (force) yield* rewrite(branch, tip, head);
-          else yield* gh('PATCH', `${repo}/git/refs/${ref}`, { sha: head, force }, 'push');
-        } else yield* gh('POST', `${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: head }, 'push');
+          else yield* gitData('PATCH', `refs/${ref}`, { sha: head, force });
+        } else yield* gitData('POST', 'refs', { ref: `refs/heads/${branch}`, sha: head });
         yield* commitPublishedTree(work, tree, head).pipe(Effect.mapError(toTrackerError));
         return makePushResult(commitUrl(head), left, reported);
       });
@@ -920,7 +944,7 @@ export const makeGithub = (
     const upload = (work: typeof Checkout.Type, from: string, to: string) =>
       Effect.gen(function* () {
         const tree = yield* entries(work, from, to);
-        const made = (yield* gh<{ sha: string }>('POST', `${repo}/git/trees`, { base_tree: from, tree }, 'push')).sha;
+        const made = (yield* gitData<{ sha: string }>('POST', 'trees', { base_tree: from, tree })).sha;
         if (made !== to) return yield* new TrackerError({ message: `GitHub built tree ${made}, expected ${to}` });
       });
 
@@ -953,12 +977,7 @@ export const makeGithub = (
           }
           yield* upload(work, tree, next);
           const message = yield* gitText(work, ['log', '-1', '--format=%B', commit]);
-          head = (yield* gh<{ sha: string }>(
-            'POST',
-            `${repo}/git/commits`,
-            { message, tree: next, parents: [head] },
-            'push'
-          )).sha;
+          head = (yield* gitData<{ sha: string }>('POST', 'commits', { message, tree: next, parents: [head] })).sha;
           tree = next;
         }
         if (local) {
@@ -992,12 +1011,10 @@ export const makeGithub = (
         for (const { path, sha, upload } of changes) {
           if (!upload) continue;
           const content = yield* git(work, ['cat-file', 'blob', sha!]);
-          const stored = yield* gh<{ sha: string }>(
-            'POST',
-            `${repo}/git/blobs`,
-            { content: content.toString('base64'), encoding: 'base64' },
-            'push'
-          ).pipe(
+          const stored = yield* gitData<{ sha: string }>('POST', 'blobs', {
+            content: content.toString('base64'),
+            encoding: 'base64',
+          }).pipe(
             Effect.mapError(
               e => new TrackerError({ ...(e.status && { status: e.status }), message: `${path}: ${e.message}` })
             )
@@ -1010,9 +1027,7 @@ export const makeGithub = (
 
     const stack = (number: number, base: string) =>
       Effect.gen(function* () {
-        const open = (yield* all<RestPull>(`${repo}/pulls?state=open&per_page=100`)).filter(
-          o => o.head.repo?.full_name === app.repo
-        );
+        const open = (yield* all<RestPull>(`${repo}/pulls?state=open&per_page=100`)).filter(isOwnPull);
         const chain = [number];
         for (let below = open.find(o => o.head.ref === base); below && !chain.includes(below.number);) {
           chain.unshift(below.number);
@@ -1137,7 +1152,8 @@ export const makeGithub = (
             const note = left.length
               ? `\n\nNot pushed: ${left.map(f => `\`${f}\``).join(', ')}. agentgraph does not push files under \`.github/\` (GitHub needs the app's Workflows permission for workflow files, and they run with the repo's secrets), so a maintainer pushes them to \`${p.branch}\`.`
               : '';
-            const body = { title: p.title, head: p.branch, base: p.base, body: p.body + note };
+            const head = fork ? { head: `${headOwner}:${p.branch}`, head_repo: headName } : { head: p.branch };
+            const body = { title: p.title, ...head, base: p.base, body: p.body + note };
             const made = yield* gh<Made>('POST', `${repo}/pulls`, body, 'pull_request').pipe(
               Effect.catchIf(
                 e => e.status === 422,
@@ -1145,7 +1161,7 @@ export const makeGithub = (
                   Effect.flatMap(
                     gh<(Made & { body?: string | null })[]>(
                       'GET',
-                      `${repo}/pulls?${new URLSearchParams({ state: 'open', head: `${owner}:${p.branch}` })}`
+                      `${repo}/pulls?${new URLSearchParams({ state: 'open', head: `${headOwner}:${p.branch}` })}`
                     ),
                     ([open]) =>
                       open
@@ -1205,9 +1221,19 @@ export const makeGithub = (
     };
 
     const refused = new Set<number>();
+    const refuseOnFork = (proposal: Proposal): Applied | undefined =>
+      !fork
+        ? undefined
+        : unsent.has(proposal.kind)
+          ? { proposal, ok: true, reason: `not sent: ${app.repo} takes only pull requests` }
+          : proposal.kind === 'merge' || proposal.kind === 'issue'
+            ? { proposal, ok: false, reason: `${app.repo} takes only pull requests, no ${proposal.kind}` }
+            : undefined;
 
     const writes = {
       write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, host: SubjectBinding) => {
+        const refusal = refuseOnFork(proposal);
+        if (refusal) return Effect.succeed(refusal);
         const { posted, at } = makePostableProposal(proposal, link, studio);
         return Effect.map(act(Number(host.subject.id), posted, checkout), (done): Applied => ({
           proposal,
@@ -1238,11 +1264,11 @@ export const makeGithub = (
         return Effect.map(all<Posted>(`${repo}/${thread}/comments?per_page=100`), c => find(c, post => post.id));
       },
       setStatus: ({ to, names }: Rpc.Payload<typeof SetStatus>, { subject }: SubjectBinding) =>
-        Effect.asVoid(act(Number(subject.id), makeStatusLabel(to, names))),
+        fork ? Effect.void : Effect.asVoid(act(Number(subject.id), makeStatusLabel(to, names))),
       setHeader: ({ header }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) => {
         const number = Number(subject.id);
         return Effect.gen(function* () {
-          if (refused.has(number)) return;
+          if (fork || refused.has(number)) return;
           const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
           const next = makeBodyWithStatus(body ?? '', header);
           if (next !== (body ?? '')) yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
@@ -1258,6 +1284,7 @@ export const makeGithub = (
       },
       writeData: ({ owner, value }: Rpc.Payload<typeof SubjectWriteData>, { subject }: SubjectBinding) =>
         Effect.gen(function* () {
+          if (fork) return yield* new TrackerError({ message: `not sent: ${app.repo} takes only pull requests` });
           const number = Number(subject.id);
           const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
           const next = makeBodyWithData(body ?? '', { ...readBodyData(body ?? ''), [owner]: value });
@@ -1303,25 +1330,57 @@ export const readInstallationReach = (app: { repo: string; id: string; key: Reda
     return lines;
   });
 
-const tokens = new Map<string, AppToken>();
+const tokens = new Map<string, { token: AppToken; fork?: { repo: string; token: AppToken } }>();
 const readers = new Map<string, ReturnType<typeof makeGithub>>();
 
+const makeUserToken = (set?: Redacted.Redacted): AppToken => {
+  let kept: string | undefined;
+  return (_, refused) =>
+    set
+      ? Effect.succeed(Redacted.value(set))
+      : kept && kept !== refused
+        ? Effect.succeed(kept)
+        : Effect.map(readProjectToken, t => (kept = t));
+};
+
 const readApp = ({ repo, env }: { repo?: string; env: Readonly<Record<string, Redacted.Redacted>> }) => {
-  const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key } = env;
+  const {
+    AGENTGRAPH_APP_ID: id,
+    AGENTGRAPH_APP_KEY: key,
+    AGENTGRAPH_FORK: forkName,
+    AGENTGRAPH_PROJECT_TOKEN: user,
+  } = env;
   if (!repo) throw new Error('the github tracker needs a repository');
   if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
+  const fork = forkName && Redacted.value(forkName).trim();
+  if (fork && !/^[\w.-]+\/[\w.-]+$/.test(fork)) throw new Error('AGENTGRAPH_FORK names a repository as owner/name');
   const app = { repo, id: Redacted.value(id), key };
-  const named = JSON.stringify([repo, app.id, createHash('sha256').update(Redacted.value(key)).digest('hex')]);
-  const token = tokens.get(named) ?? appToken(app, requester());
-  tokens.set(named, token);
-  return { app, named, token };
+  const hash = (secret?: Redacted.Redacted) =>
+    secret && createHash('sha256').update(Redacted.value(secret)).digest('hex');
+  const named = JSON.stringify([repo, fork, app.id, hash(key), hash(user)]);
+  const made =
+    tokens.get(named) ??
+    (fork
+      ? {
+          token: makeUserToken(user),
+          fork: { repo: fork, token: appToken({ ...app, repo: fork }, requester()) },
+        }
+      : { token: appToken(app, requester()) });
+  tokens.set(named, made);
+  return { app, named, user, ...made };
 };
 
 const readGithub = (host: Pick<RequestHost, 'repo' | 'env' | 'tracker'>) => {
-  const { app, named, token } = readApp(host);
+  const { app, named, user, token, fork } = readApp(host);
   const { trust, studio } = host.tracker ?? {};
   const cached = JSON.stringify([named, trust, studio]);
-  const made = readers.get(cached) ?? makeGithub(app, { token, trust, ...(studio && { studio }) });
+  const made =
+    readers.get(cached) ??
+    makeGithub(
+      app,
+      { token, trust, ...(studio && { studio }), ...(fork && { fork }) },
+      user ? Effect.succeed(Redacted.value(user)) : readProjectToken
+    );
   readers.set(cached, made);
   return made;
 };
@@ -1359,8 +1418,14 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
         setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
         readData: (_, host) => readGithub(host).reads.readData(readIssueNumber(host.subject)),
         writeData: (payload, host) => readGithub(host).writes.writeData(payload, host),
-        tracker: (_, host) =>
-          Effect.succeed({ origin: `https://github.com/${readApp(host).app.repo}.git`, links: true as const }),
+        tracker: (_, host) => {
+          const { app, fork } = readApp(host);
+          return Effect.succeed({
+            origin: `https://github.com/${app.repo}.git`,
+            ...(fork && { push: `https://github.com/${fork.repo}.git` }),
+            links: true as const,
+          });
+        },
         token: (_, host) => readApp(host).token('read'),
       }),
     },
@@ -1385,5 +1450,12 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
         await poll.stop();
       };
     },
-    env: ['AGENTGRAPH_APP_ENV', 'AGENTGRAPH_APP_ID', 'AGENTGRAPH_APP_KEY', 'AGENTGRAPH_APP_WEBHOOK_SECRET'],
+    env: [
+      'AGENTGRAPH_APP_ENV',
+      'AGENTGRAPH_APP_ID',
+      'AGENTGRAPH_APP_KEY',
+      'AGENTGRAPH_APP_WEBHOOK_SECRET',
+      'AGENTGRAPH_FORK',
+      'AGENTGRAPH_PROJECT_TOKEN',
+    ],
   });

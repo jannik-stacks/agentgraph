@@ -57,6 +57,7 @@ Set `--provider`, the instance env file, `instance.yaml` or the shell, in that o
 | Settings | Purpose |
 | --- | --- |
 | `AGENTGRAPH_DATA`, `AGENTGRAPH_TRACKER`, `AGENTGRAPH_TRACKER_DIR`, `AGENTGRAPH_REPO`, `AGENTGRAPH_TRUST`, `AGENTGRAPH_DIR` | [Instance settings](local.md#named-instances-and-settings). |
+| `AGENTGRAPH_FORK` | [Working from a fork](github.md#working-from-a-fork). |
 | `AGENTGRAPH_CONFIG` | File that exports harnesses, providers and the [plugin list](plugins.md). `--config` overrides it. |
 | `AGENTGRAPH_EVERY`, `AGENTGRAPH_STUDIO_URL` | Minutes between sweeps and the [base URL for run links](runs.md#run-links). |
 | `AGENTGRAPH_RUNNER`, `AGENTGRAPH_SANDBOX_URL`, `AGENTGRAPH_IMAGE` | Runner, remote box URL and [command image](sandbox.md#runners). |
