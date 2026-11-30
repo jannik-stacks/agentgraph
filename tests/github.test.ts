@@ -6,7 +6,7 @@ import { ConfigProvider, Deferred, Effect, Fiber, Layer, Logger, Redacted, Resul
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { Proposal } from '../src/proposal.ts';
-import { makeGithub } from '../src/plugins/github.ts';
+import { github, makeGithub } from '../src/plugins/github.ts';
 import { makeSubject, type Subject } from '../src/event.ts';
 import {
   findSubjects,
@@ -135,6 +135,22 @@ const findMutations = (f: ReturnType<typeof fake>) =>
 
 const run = <A, E>(f: ReturnType<typeof fake>, effect: Effect.Effect<A, E, Subjects>) =>
   Effect.runPromise(Effect.provide(effect, githubLayer(app, { fetch: f.fetch })));
+
+const fork = { repo: 'me/r', token: () => Effect.succeed('fork') };
+const asUser = () => Effect.succeed('user');
+const hidden: Route = () => ({ status: 403, body: { message: 'Must have push access' } });
+
+const readForkTracker = (forkName: string) =>
+  github()
+    .handles!['tracker.read']!.hook(undefined, {
+      repo: 'o/r',
+      env: {
+        AGENTGRAPH_APP_ID: Redacted.make(app.id),
+        AGENTGRAPH_APP_KEY: app.key,
+        ...(forkName && { AGENTGRAPH_FORK: Redacted.make(forkName) }),
+      },
+    } as never)
+    .catch((e: Error) => e.message);
 
 const issue = (n: number, more: object = {}) => ({
   id: 1000 + n,
@@ -861,6 +877,79 @@ describe('githubTracker', () => {
       ['label', 'bob', true, undefined],
       ['label', 'stx-agentgraph[bot]', false, undefined],
     ]);
+  });
+
+  it('names the fork as the push remote and refuses a fork that is not owner/name', async () => {
+    expect(await Promise.all(['me/r', '', 'me'].map(readForkTracker))).toEqual([
+      { origin: 'https://github.com/o/r.git', push: 'https://github.com/me/r.git', links: true },
+      { origin: 'https://github.com/o/r.git', links: true },
+      expect.stringContaining('AGENTGRAPH_FORK names a repository as owner/name'),
+    ]);
+  });
+
+  it('reads upstream as the token user, knows its fork pull requests and survives a hidden permission', async () => {
+    const window = 'sort=updated&direction=asc&per_page=100';
+    const mine = pull(8, { head: { ref: 'agentgraph/8', sha: 'head8', repo: { full_name: 'me/r' } } });
+    const byHand = { ref: 'feature', sha: 'head10', repo: { full_name: 'me/r' } };
+    const commit = { message: 'By hand', committer: { date: '2026-10-16T10:00:05Z' } };
+    const f = fake({
+      'GET /user': { login: 'me' },
+      'GET /repos/o/r/issues?state=open&per_page=100': [
+        issue(8, { pull_request: {}, user: { login: 'me' }, author_association: 'NONE' }),
+        issue(9, { pull_request: {}, user: { login: 'mallory' }, author_association: 'NONE' }),
+        issue(10, { pull_request: {} }),
+      ],
+      'GET /repos/o/r/pulls?state=open&per_page=100': [mine, pull(9), { ...mine, number: 10, head: byHand }],
+      [`GET /repos/o/r/issues/comments?${window}`]: [
+        comment(1, 'carol', 'MEMBER', '/agent go'),
+        comment(2, 'me', 'NONE', '/agent go'),
+      ],
+      [`GET /repos/o/r/pulls/comments?${window}`]: [],
+      'GET /repos/o/r/issues/events?per_page=100': [],
+      'GET /repos/o/r/pulls/8/reviews?per_page=100': [],
+      'GET /repos/o/r/pulls/9/reviews?per_page=100': [],
+      'GET /repos/o/r/pulls/10/reviews?per_page=100': [],
+      'GET /repos/o/r/pulls/8/commits?per_page=100': [{ sha: 'c1', author: { login: 'dave' }, commit }],
+      'GET /repos/o/r/collaborators/carol/permission': hidden,
+      'GET /repos/o/r/collaborators/dave/permission': hidden,
+    });
+    const github = makeGithub(app, { fetch: f.fetch, token: asUser, fork });
+    const issues = await Effect.runPromise(github.reads.find({ state: 'open' }));
+    const events = await Effect.runPromise(github.reads.readEvents(''));
+    expect(issues.map(t => [t.title, t.pull?.branch])).toEqual([
+      ['Issue 8', 'agentgraph/8'],
+      ['(title by @mallory withheld: not a collaborator)', 'o/r:agentgraph/9'],
+      ['Issue 10', 'me/r:feature'],
+    ]);
+    expect(events.map(m => [m.kind, m.actor, m.trusted])).toEqual([
+      ['comment', 'carol', false],
+      ['comment', 'me', true],
+      ['commit', 'dave', false],
+    ]);
+    const auths = f.calls.filter(c => c.path !== '/app').map(c => c.headers.get('authorization'));
+    expect(new Set(auths)).toEqual(new Set(['Bearer user']));
+  });
+
+  it('trusts the token user on a trust list without asking upstream for their permission', async () => {
+    const window = 'sort=updated&direction=asc&per_page=100';
+    const f = fake({
+      'GET /user': { login: 'me' },
+      [`GET /repos/o/r/issues/comments?${window}`]: [
+        comment(1, 'me', 'NONE', '/agent go'),
+        comment(2, 'carol', 'NONE', '/agent go'),
+      ],
+      [`GET /repos/o/r/pulls/comments?${window}`]: [],
+      'GET /repos/o/r/issues/events?per_page=100': [],
+      'GET /repos/o/r/pulls?state=open&per_page=100': [],
+      'GET /repos/o/r/collaborators/me/permission': hidden,
+    });
+    const github = makeGithub(app, { fetch: f.fetch, token: asUser, fork, trust: ['me'] });
+    const events = await Effect.runPromise(github.reads.readEvents(''));
+    expect(events.map(m => [m.actor, m.trusted])).toEqual([
+      ['me', true],
+      ['carol', false],
+    ]);
+    expect(f.calls.filter(c => c.path.includes('/collaborators/'))).toEqual([]);
   });
 
   it('shows commit titles on its own branches only from people who may write', async () => {
@@ -1720,7 +1809,7 @@ describe('githubTracker', () => {
       const content = Buffer.from(base64, 'base64');
       return createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
     };
-    const dataApi = (work: Checkout, more: Record<string, Route> = {}) => {
+    const dataApi = (work: Checkout, more: Record<string, Route> = {}, at = 'o/r') => {
       const bare = tmp('bare');
       sh(['init', '-q', '--bare', bare]);
       writeFileSync(join(bare, 'objects', 'info', 'alternates'), `${join(work.git.GIT_DIR, 'objects')}\n`);
@@ -1733,8 +1822,8 @@ describe('githubTracker', () => {
           const sha = tip(/\/git\/ref\/(.+)$/.exec(path)?.[1] ?? 'none');
           return sha ? { body: { object: { sha } } } : { status: 404 };
         },
-        'POST /repos/o/r/git/blobs': (body: { content: string }) => ({ body: { sha: blobSha(body.content) } }),
-        'POST /repos/o/r/git/trees': (body: {
+        [`POST /repos/${at}/git/blobs`]: (body: { content: string }) => ({ body: { sha: blobSha(body.content) } }),
+        [`POST /repos/${at}/git/trees`]: (body: {
           base_tree: string;
           tree: { path: string; mode: string; sha: string | null }[];
         }) => {
@@ -1749,10 +1838,10 @@ describe('githubTracker', () => {
             );
           return { body: { sha: remote(['write-tree'], env) } };
         },
-        'POST /repos/o/r/git/commits': (body: { message: string; tree: string; parents: string[] }) => ({
+        [`POST /repos/${at}/git/commits`]: (body: { message: string; tree: string; parents: string[] }) => ({
           body: { sha: remote(['commit-tree', body.tree, ...body.parents.flatMap(p => ['-p', p])], {}, body.message) },
         }),
-        'POST /repos/o/r/git/refs': (body: { ref: string; sha: string }) => {
+        [`POST /repos/${at}/git/refs`]: (body: { ref: string; sha: string }) => {
           remote(['update-ref', body.ref, body.sha]);
           return { status: 201, body: {} };
         },
@@ -1794,6 +1883,61 @@ describe('githubTracker', () => {
       expect(head.ref).toBe('refs/heads/agentgraph/7');
       expect(applied).toMatchObject({ ok: true, held: [], url: `https://github.com/o/r/commit/${head.sha}` });
       expect(f.calls.filter(c => c.path === '/repos/o/r/git/blobs')).toHaveLength(2);
+    });
+
+    it('pushes the branch to the fork and opens the pull request upstream, and sends upstream nothing else', async () => {
+      const { dir, work } = repo();
+      writeFileSync(join(dir, 'a.txt'), 'two\n');
+      const f = dataApi(
+        work,
+        { 'POST /repos/o/r/pulls': { number: 9, html_url: 'https://github.com/o/r/pull/9' } },
+        'me/r'
+      );
+      const outcome = await Effect.runPromise(
+        Effect.gen(function* () {
+          const applied = yield* Effect.forEach(
+            [
+              { kind: 'push', branch: 'agentgraph/7', message: 'Fix' },
+              { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 'Fix', body: 'Closes #7' },
+              { kind: 'comment', body: 'done' },
+              { kind: 'ask', question: 'Which?' },
+              { kind: 'label', add: ['ready'] },
+              { kind: 'merge', number: 9, head: 'abc' },
+              { kind: 'issue', title: 'More', body: 'later' },
+            ] satisfies Proposal[],
+            p => writeSubject(7, p, p.kind === 'push' ? work : undefined)
+          );
+          yield* runSubjectRequest(SetStatus, 7, { to: 'done' });
+          yield* runSubjectRequest(SetHeader, 7, { header: '※ done' });
+          const data = yield* Effect.result(runSubjectRequest(SubjectWriteData, 7, { owner: 'x', value: 1 }));
+          return { applied, data };
+        }).pipe(Effect.provide(githubLayer(app, { fetch: f.fetch, token: asUser, fork })))
+      );
+      const head = f.calls.find(c => c.path === '/repos/me/r/git/refs')!.body!;
+      expect(outcome.applied.map(a => [a.ok, a.url ?? a.reason])).toEqual([
+        [true, `https://github.com/me/r/commit/${head.sha}`],
+        [true, 'https://github.com/o/r/pull/9'],
+        [true, 'not sent: o/r takes only pull requests'],
+        [true, 'not sent: o/r takes only pull requests'],
+        [true, 'not sent: o/r takes only pull requests'],
+        [false, 'o/r takes only pull requests, no merge'],
+        [false, 'o/r takes only pull requests, no issue'],
+      ]);
+      expect(Result.isFailure(outcome.data) && outcome.data.failure.message).toBe(
+        'not sent: o/r takes only pull requests'
+      );
+      const sent = f.calls.filter(c => c.method !== 'GET');
+      expect(sent.map(c => [c.path.split('/').slice(2, 4).join('/'), c.headers.get('authorization')])).toEqual([
+        ...sent.slice(0, -1).map(() => ['me/r', 'Bearer fork']),
+        ['o/r', 'Bearer user'],
+      ]);
+      expect(sent.at(-1)!.body).toEqual({
+        title: 'Fix',
+        head: 'me:agentgraph/7',
+        head_repo: 'r',
+        base: 'main',
+        body: 'Closes #7',
+      });
     });
 
     it('builds the next push on the last pushed commit, so it is a fast-forward', async () => {
