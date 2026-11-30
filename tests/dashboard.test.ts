@@ -305,6 +305,7 @@ it('serves the example page and refreshes it through the existing change path', 
     expect(await (await fetch(`${base}/@id/__x00__virtual:served`)).text()).not.toContain('"message"');
     const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
     expect(manifest).toContain('"title":"Dashboard","view":"data","href":"/plugins/dashboard"');
+    expect(await (await fetch(`${base}/src/DataPage.tsx`)).text()).toContain('Days use UTC');
     const readPage = async () =>
       Schema.decodeUnknownSync(PageData)(await (await fetch(`${base}/api/plugins/dashboard/data`)).json());
     const before = await readPage();
@@ -315,6 +316,25 @@ it('serves the example page and refreshes it through the existing change path', 
     );
     const after = await readPage();
     expect([before, after].map(readFirstWidgetRows)).toEqual([['waiting'], ['done']]);
+  } finally {
+    await server.close();
+    vi.unstubAllEnvs();
+  }
+});
+
+it('keeps the example page without a data folder and says no run data is served', async () => {
+  const graph = makeData();
+  writeFileSync(join(graph, 'settings.yaml'), 'plugins: {}\n');
+  vi.stubEnv('AGI_STUDIO_DIR', graph);
+  vi.stubEnv('AGI_STUDIO_DATA', undefined);
+  vi.stubEnv('AGENTGRAPH_CONFIG', examplesConfig);
+  const { server, base } = await startStudioServer();
+  try {
+    const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
+    expect(manifest).toContain('"href":"/plugins/dashboard"');
+    expect(await (await fetch(`${base}/api/plugins/dashboard/data`)).json()).toEqual({
+      views: [{ view: 'text', text: 'No instance with run data is served.', tone: 'muted' }],
+    });
   } finally {
     await server.close();
     vi.unstubAllEnvs();

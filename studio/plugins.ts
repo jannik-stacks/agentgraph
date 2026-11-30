@@ -91,11 +91,24 @@ export const makePageHost = ({ store, tracker }: Pick<InstanceHost, 'store' | 't
     Effect.runPromise(Effect.map(Stream.runCollect(tracker.readEvents(since)), events => [...events])),
 });
 
-const readDataPages = async ({ graph, host }: ServedGraph): Promise<StudioPage[]> => {
-  if (!graph || !host) return [];
-  const { readPluginHost, makePluginFiles } = await readModule<typeof PluginModule>('src/plugin.ts');
+const unserved = { views: [{ view: 'text', text: 'No instance with run data is served.', tone: 'muted' }] };
+
+const readPageFolders = async (name: string, data: string, watch: readonly string[] = []) => {
+  const { makePluginFiles } = await readModule<typeof PluginModule>('src/plugin.ts');
   const { findPathUnder } = await readModule<typeof ReadModule>('src/read.ts');
-  const pageHost = {
+  const { dir } = makePluginFiles(data, name);
+  const folders = watch.map(path =>
+    findPathUnder(dir, path).catch((e: Error) => {
+      throw new Error(`plugin ${name}: page watch ${e.message}`);
+    })
+  );
+  return [data, ...(await Promise.all(folders))];
+};
+
+const readDataPages = async ({ graph, host }: ServedGraph): Promise<StudioPage[]> => {
+  if (!graph) return [];
+  const { readPluginHost } = await readModule<typeof PluginModule>('src/plugin.ts');
+  const pageHost = host && {
     ...(await Effect.runPromise(readPluginHost(graph.registry.env))),
     ...makePageHost(host),
     data: host.data,
@@ -106,17 +119,8 @@ const readDataPages = async ({ graph, host }: ServedGraph): Promise<StudioPage[]
       title: page.title,
       view: 'data' as const,
       schema: PageData as Schema.Codec<unknown, unknown>,
-      watch: [
-        host.data,
-        ...(await Promise.all(
-          (page.watch ?? []).map(path =>
-            findPathUnder(makePluginFiles(host.data, name).dir, path).catch((e: Error) => {
-              throw new Error(`plugin ${name}: page watch ${e.message}`);
-            })
-          )
-        )),
-      ],
-      read: () => page.read(pageHost),
+      watch: host ? await readPageFolders(name, host.data, page.watch) : [],
+      read: async () => (pageHost ? page.read(pageHost) : unserved),
     }))
   );
 };
