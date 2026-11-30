@@ -103,7 +103,8 @@ export type { Event, EventCall, Move, Issue };
 export type Syntax = {
   match: (event: Event, context: { workflows: readonly string[] }) => EventCall | undefined;
   format: (call: Pick<EventCall, 'verb'> & Partial<EventCall>) => string;
-  refuse?: (why: string) => string | undefined;
+  verbs?: readonly string[];
+  refuse?: (why: string, event: Event) => string | undefined;
 };
 export type Trigger<W = unknown> = {
   settingsSchema: Schema.Codec<W, unknown>;
@@ -330,6 +331,7 @@ const PluginFile = Schema.Struct({
     Schema.Struct({
       match: Fn<Syntax['match']>(),
       format: Fn<Syntax['format']>(),
+      verbs: Schema.optionalKey(Schema.Array(Schema.String)),
       refuse: Schema.optionalKey(Fn<NonNullable<Syntax['refuse']>>()),
     })
   ),

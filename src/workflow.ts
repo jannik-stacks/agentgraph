@@ -276,6 +276,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     reason: why,
     ...pendingChecks,
     ...(o.kind === 'stop' && o.restarted && { restarted: o.restarted }),
+    ...(run.retried && run.waiting?.on === 'engine' && { retried: true }),
   });
   const ask = (question: string, waiting?: Run['waiting']): Run =>
     isQuiet(w)

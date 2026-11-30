@@ -6,6 +6,11 @@ import { IssueTrigger } from './defaults.ts';
 const marks = ['/agent', '@agent'];
 const mark = new RegExp(`(?<![\\w./-])(?:${marks.map(RegExp.escape).join('|')})(?![\\w/-])`, 'i');
 const texts: Record<string, string> = { answer: 'text', start: 'text', stop: 'why' };
+const natives: Record<string, string> = {
+  start: 'To start a run, add its trigger label.',
+  stop: 'To stop a run, remove its trigger label or close the issue.',
+  resume: 'To go on with a paused run, remove its trigger label and add it again, or answer it with /agent.',
+};
 
 const parseRequest = (body: string) => {
   const command = /^:(\S+)/.exec(body)?.[1];
@@ -54,6 +59,8 @@ export const comments = () =>
           input: { ...(step !== undefined && { step }), ...(text && { [text]: request.text }) },
         } satisfies EventCall;
       },
+      verbs: ['answer', 'cancel', 'restart'],
+      refuse: (why, event) => [why, natives[event.call?.verb ?? '']].filter(Boolean).join(' '),
       format: ({ verb, workflow, input = {} }) => {
         const words = [workflow, verb === 'answer' ? undefined : verb, input.step].filter(w => w !== undefined);
         const text = input.text ?? input.why;

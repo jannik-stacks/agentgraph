@@ -460,8 +460,8 @@ export const statusTip = (
   if (run.status === 'stopped') return `Ended early${run.reason ? `: ${run.reason}` : ''}.`;
   if (run.waiting) return formatReason(run);
   if (run.reason !== undefined)
-    return `Asked on ${at}: ${short(run.reason, 300)}\nWaits for an answer: say /agent and the answer there. /agent:stop ends the run.`;
-  return `Waits at ${run.step} for a human, not the bot.\nMerge or approve the pull request to move on; say /agent or request changes to send it back; /agent:stop ends the run.`;
+    return `Asked on ${at}: ${short(run.reason, 300)}\nWaits for an answer: say /agent and the answer there. Removing the trigger label or closing the issue ends the run.`;
+  return `Waits at ${run.step} for a human, not the bot.\nMerge or approve the pull request to move on; say /agent or request changes to send it back; removing the trigger label or closing the issue ends the run.`;
 };
 
 const Col = ({ className, children }: { className: string; children: ReactNode }) => (

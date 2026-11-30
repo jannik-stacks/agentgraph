@@ -28,6 +28,7 @@ import {
   fresh,
   say,
   comment,
+  closing,
   check,
   pullRequest,
 } from './world.ts';
@@ -250,9 +251,8 @@ describe('coworker', () => {
       reason: 'Cancelled. Answer with how to go on from here, or stop the run.',
       sessions: { implement: { id: 'a' } },
     });
-    const stop = comment(7, 'ana', true, '/agent:stop wrong issue', later(1));
-    const stopped = await during(world(), stop, [], true).go({ ...flow, concurrency: 'queue' });
-    expect(stopped).toMatchObject({ status: 'stopped', reason: 'wrong issue' });
+    const stopped = await during(world(), closing(7, later(1)), [], true).go({ ...flow, concurrency: 'queue' });
+    expect(stopped).toMatchObject({ status: 'stopped', reason: 'closed' });
   });
 
   const assigned = { ...small, workflows: { issue: { ...flow, on: { issues: { label: 'agentgraph' } } } } };
@@ -324,10 +324,74 @@ describe('coworker', () => {
     const [asked] = await run(scanIssuesAndRunningRuns(ready));
     expect(asked).toMatchObject({ subject: { id: '7' }, workflow: 'issue', status: 'waiting' });
     expect(specs).toHaveLength(1);
-    await run(Effect.flatMap(Store, s => s.put({ ...asked!, status: 'done' })));
+    await run(Effect.flatMap(Store, s => s.put({ ...asked!, status: 'done', ended: later(3) })));
     say(where, { ...marked('morgan', true, later(1)), kind: 'unlabel' });
     say(where, marked('morgan', true, later(2)));
     expect(await run(scanIssuesAndRunningRuns(ready))).toEqual([]);
+    expect(specs).toHaveLength(1);
+  });
+
+  it('starts a new run when the ready label comes back after the run ended', async () => {
+    const where = world();
+    writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
+    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    const { specs, run } = services(where, [asks, asks]);
+    say(where, marked('morgan', true, '2026-10-16T00:00:03.000Z'));
+    const [asked] = await run(scanIssuesAndRunningRuns(ready));
+    await run(Effect.flatMap(Store, s => s.put({ ...asked!, status: 'done', ended: later(1) })));
+    say(where, { ...marked('morgan', true, later(2)), kind: 'unlabel' });
+    say(where, marked('morgan', true, later(3)));
+    const [again] = await run(scanIssuesAndRunningRuns(ready));
+    expect(again).toMatchObject({ workflow: 'issue', status: 'waiting' });
+    expect(again!.id).not.toBe(asked!.id);
+    expect(specs).toHaveLength(2);
+  });
+
+  it('starts a run when an issue that still has the ready label is reopened', async () => {
+    const where = world();
+    writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
+    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    const { specs, run } = services(where, [asks, asks]);
+    say(where, marked('morgan', true, '2026-10-16T00:00:03.000Z'));
+    const [asked] = await run(scanIssuesAndRunningRuns(ready));
+    say(where, { issue: 7, kind: 'closed', actor: 'morgan', trusted: true, at: later(1) });
+    expect(await run(syncIssue(ready, { issue: 7, marked: true }))).toMatchObject([
+      { id: asked!.id, status: 'stopped', reason: 'closed' },
+    ]);
+    say(where, { ...marked('mallory', false, later(2)), kind: 'reopened' });
+    expect(await run(syncIssue(ready, { issue: 7, marked: true }))).toEqual([]);
+    say(where, { ...marked('morgan', true, later(3)), kind: 'reopened' });
+    const [again] = await run(syncIssue(ready, { issue: 7, marked: true }));
+    expect(again).toMatchObject({ workflow: 'issue', status: 'waiting' });
+    expect(again!.id).not.toBe(asked!.id);
+    expect(specs).toHaveLength(2);
+  });
+
+  it('goes on with a parked run at its step when the ready label is removed and added again', async () => {
+    const where = world();
+    writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
+    const steps = [flow.steps[0]!, { ...flow.steps[0]!, name: 'polish' }];
+    const two = { ...ready, workflows: { issue: { ...ready.workflows.issue, steps } } };
+    const { specs, run } = services(where, [[start('b'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
+    const answers = [{ question: 'Which greeting?', answer: 'hi' }];
+    const parked = {
+      ...begin(two.workflows.issue, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+      step: 'polish',
+      status: 'waiting' as const,
+      waiting: { on: 'engine' as const, error: 'SessionStop' as const },
+      retried: true as const,
+      answers,
+      eventCursor: '2026-10-16T00:00:01.000Z',
+    };
+    await run(Effect.flatMap(Store, s => s.put(parked)));
+    say(where, { ...marked('morgan', true, later(1)), kind: 'unlabel' });
+    expect(await run(syncIssue(two, { issue: 7, marked: true }))).toMatchObject([
+      { id: 'run-7', status: 'stopped', retried: true },
+    ]);
+    say(where, marked('morgan', true, later(2)));
+    const [resumed] = await run(syncIssue(two, { issue: 7, marked: true }));
+    expect(resumed).toMatchObject({ step: 'polish', status: 'waiting', answers });
+    expect(resumed!.id).not.toBe('run-7');
     expect(specs).toHaveLength(1);
   });
 

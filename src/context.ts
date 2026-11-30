@@ -2,6 +2,7 @@ import { formatSpend } from './trace.ts';
 import { makeStudioRunUrl, type Event, type Issue, type IssueStatus, type Subject } from './event.ts';
 import { formatFailedTryFeedback, formatParagraphs, formatReportedText } from './workflow.ts';
 import { isCommand, unmarkedNote } from './verbs.ts';
+import type { Syntax } from './plugin.ts';
 import { formatReason, type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
 
 export type IssueWithPull = { issue: Issue & { events: Event[] }; pull?: Issue & { events: Event[] } };
@@ -35,7 +36,8 @@ export const formatEventLine = (m: Event): string => {
       return `${who} moved it to ${m.column?.name} on project ${m.column?.project}`;
     case 'closed':
     case 'merged':
-      return `${who} ${m.kind} it`;
+    case 'reopened':
+      return `${who} ${m.kind} it${m.label ? ` with the label ${m.label}` : ''}`;
     case 'trigger':
       return `plugin ${m.plugin} started ${m.trigger?.workflow} by ${m.trigger?.key}`;
   }
@@ -152,7 +154,8 @@ export function proposeQuestion(
   t: IssueWithPull,
   runs: Run[],
   studio?: string,
-  format?: (call: { verb: string }) => string
+  syntax?: Pick<Syntax, 'format' | 'verbs'>,
+  label?: string
 ) {
   const reason = formatReason(run);
   if (
@@ -165,14 +168,16 @@ export function proposeQuestion(
   const events = getEvents(t).filter(m => m.trusted && !m.bot);
   const pull = (t.pull ?? (t.issue.pull ? t.issue : undefined))?.url;
   const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
-  const say = (verb: string) => `\`${format ? format({ verb }) : `agi ${verb} ${run.subject.id}`}\``;
-  const reply = format ? 'Reply' : 'Run';
+  const say = (verb: string) => `\`${syntax ? syntax.format({ verb }) : `agi ${verb} ${run.subject.id}`}\``;
+  const reply = syntax ? 'Reply' : 'Run';
+  const native = syntax?.verbs && !syntax.verbs.includes('stop');
+  const stop = !native ? say('stop') : label ? `remove the \`${label}\` label` : 'close the issue';
   const hint =
     run.waiting && 'why' in run.waiting
-      ? `${reason}\n\n${reply} ${say('stop')} to end the run.`
+      ? `${reason}\n\n${native ? `To end the run, ${stop}.` : `${reply} ${stop} to end the run.`}`
       : run.waiting
         ? `Paused on an agentgraph problem, not this change. ${reply} ${say('answer')} to retry.`
-        : `${reason}\n\n${reply} ${say('answer')} and your answer, or ${say('stop')} to end the run.`;
+        : `${reason}\n\n${reply} ${say('answer')} and your answer, or ${stop} to end the run.`;
   return [{ kind: 'comment' as const, body: formatUpdate(`@${who} ${hint}`, run, pull, studio) }];
 }
 

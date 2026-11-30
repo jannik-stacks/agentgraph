@@ -69,8 +69,9 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
         return r.id !== run.id && of !== undefined && !isQuiet(of);
       });
       const router = findRouter(graph)?.name;
+      const runs = [...others, run];
       const from = findIssueStatus(run.statusUnsynced || !before ? others : [...others, before], pulled, router);
-      const to = findIssueStatus([...others, run], pulled, router)!;
+      const to = findIssueStatus(runs, pulled, router)!;
       if (to !== from && graph.status !== false && subjects.handles(SetStatus))
         shown = yield* subjects.send(SetStatus, { to, ...(graph.status && { names: graph.status }) }, run.subject).pipe(
           Effect.as(true),
@@ -84,7 +85,7 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
         });
       const thread = (t.pull ?? t.issue).number;
       yield* Effect.forEach(
-        proposeQuestion(before, run, t, [...others, run], subjects.tracker.studio, graph.registry.syntaxes[0]?.format),
+        proposeQuestion(before, run, t, runs, subjects.tracker.studio, graph.registry.syntaxes[0], w.on.issues?.label),
         p =>
           writeOnce(
             run,
@@ -95,7 +96,6 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
           )
       );
       if (subjects.handles(SetHeader)) {
-        const runs = [...others, run];
         const spent = new Map(
           yield* Effect.forEach(runs, r => Effect.map(readRunSpend(r.id), spend => [r.id, spend] as const))
         );

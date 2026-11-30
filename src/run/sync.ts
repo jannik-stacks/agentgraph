@@ -401,7 +401,13 @@ const startTriggeredRuns = (s: SyncState) =>
       const sourced = Object.values(graph.workflows).find(w =>
         findTriggerCalls(graph, w, m).some(c => c.verb === 'start' && c.source.trusted)
       );
-      const restart = target?.verb === 'restart' ? (target.input.step ?? '') : undefined;
+      const parked = runs
+        .map(s.current)
+        .filter(r => isRunOn(r, m.issue) && r.workflow === sourced?.name && r.started < m.at)
+        .toSorted((a, b) => a.started.localeCompare(b.started))
+        .at(-1);
+      const resumed = parked?.status === 'stopped' && parked.retried && (parked.eventCursor ?? m.at) < m.at;
+      const restart = target?.verb === 'restart' ? (target.input.step ?? '') : resumed ? parked.step : undefined;
       const routed =
         router !== undefined &&
         m.kind === 'comment' &&
@@ -416,15 +422,10 @@ const startTriggeredRuns = (s: SyncState) =>
             Object.hasOwn(graph.workflows, r.workflow) &&
             pickEventMove(graph, graph.workflows[r.workflow]!, r, m) === 'answer'
         );
-      const w =
-        m.kind === 'label' && relabelled
-          ? undefined
-          : (sourced ??
-            (m.call !== undefined
-              ? (target?.workflow ?? s.triggered[0])
-              : routed
-                ? graph.workflows[router]
-                : undefined));
+      const w = relabelled
+        ? undefined
+        : (sourced ??
+          (m.call !== undefined ? (target?.workflow ?? s.triggered[0]) : routed ? graph.workflows[router] : undefined));
       if (!w || m.comment?.edited || (s.used.has(m) && restart === undefined) || !(sourced || m.trusted)) continue;
       if (s.young(m.issue)) continue;
       if (!open.has(m.issue) && (m.kind !== 'comment' || !isInScope(graph, yield* readSubject(m.issue)))) continue;
@@ -435,7 +436,7 @@ const startTriggeredRuns = (s: SyncState) =>
             isRunOn(r, m.issue) &&
             isDeliveredTo(graph, r.workflow, m) &&
             (m.at <= (r.eventCursor ?? r.started) ||
-              (sourced && !m.trigger && r.workflow === w.name && r.status === 'done'))
+              (sourced && !m.trigger && r.workflow === w.name && r.status === 'done' && m.at <= (r.ended ?? m.at)))
         );
       const held = busy.some(
         r =>
@@ -446,7 +447,7 @@ const startTriggeredRuns = (s: SyncState) =>
       if (!run) continue;
       busy.push(run);
       const mark = w.on.issues?.label;
-      if (mark !== undefined && sourced && m.kind !== 'label')
+      if (mark !== undefined && sourced && m.label === undefined)
         yield* writeSubject(m.issue, { kind: 'label', add: [mark] }).pipe(
           Effect.flatMap(applied => s.store.trace(run.id, { at: new Date().toISOString(), step: run.step, applied })),
           Effect.catchTag('TrackerError', e => Effect.logWarning(`label for run ${run.id}`, e))

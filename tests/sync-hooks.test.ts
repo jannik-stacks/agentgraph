@@ -14,7 +14,7 @@ import { Store } from '../src/store.ts';
 import { mention as mentionPlugin } from './fixtures/triggers/mention.ts';
 import { reply, start } from './fixtures.ts';
 import { git, issuePath, makeTestHookContext, tmp, writeIssueAt, writePlugin, makeIssueSubject } from './kit.ts';
-import { world, services, say, comment, makeTestEvent, readTrace } from './world.ts';
+import { world, services, say, comment, closing, makeTestEvent, readTrace } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
 const issue = merging.workflows.issue;
@@ -234,7 +234,7 @@ describe('syncIssue with an on.event hook', () => {
     await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
     expect([specs.length, await seen(run)]).toEqual([0, ['waiting', undefined]]);
     expect(calls().map(c => c[0])).toEqual(['first']);
-    say(where, comment(8, 'morgan', true, '/agent:stop', at(6)));
+    say(where, closing(8, at(6)));
     await run(syncIssue(graph, { issue: 7 }));
     expect((await seen(run))[0]).toBe('stopped');
   });
@@ -394,7 +394,7 @@ export default makePlugin<typeof settings.Type>({
   settingsSchema: settings,
   on: {
     delivery: ({ run, events }, { settings, meta, subject }) => {
-      appendFileSync(settings.log, JSON.stringify(['${name}', run, subject.id, events.map(e => e.comment?.body)]) + '\\n');
+      appendFileSync(settings.log, JSON.stringify(['${name}', run, subject.id, events.map(e => e.comment?.body ?? e.kind)]) + '\\n');
       ${delivery}
     },
     end: ({ run, status }, { settings, meta }) => {
@@ -408,7 +408,7 @@ export default makePlugin<typeof settings.Type>({
   const tally = (name: string) =>
     plugin(
       name,
-      'return { meta: { delivered: [...(meta.read()?.delivered ?? []), ...events.map(e => e.comment?.body)] } };'
+      'return { meta: { delivered: [...(meta.read()?.delivered ?? []), ...events.map(e => e.comment?.body ?? e.kind)] } };'
     );
 
   const deliverTwice = async (files: Record<string, string>, shipped = [comments(), defaults(), eyes()]) => {
@@ -423,7 +423,7 @@ export default makePlugin<typeof settings.Type>({
     say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
     const { run } = services(where, [[start('f'), reply()]]);
     await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
-    say(where, comment(8, 'morgan', true, '/agent:stop', at(6)));
+    say(where, closing(8, at(6)));
     await run(syncIssue(graph, { issue: 7 }));
     const saved = await run(Effect.flatMap(Store, s => s.get('run-7')));
     const reactions = issuePath(where.tracker, 8, 'reactions');
@@ -447,8 +447,8 @@ export default makePlugin<typeof settings.Type>({
     expect(lines).toEqual([
       ['broken', 'run-7', '7', ['rename hello']],
       ['tally', 'run-7', '7', ['rename hello']],
-      ['broken', 'run-7', '7', ['/agent:stop']],
-      ['tally', 'run-7', '7', ['/agent:stop']],
+      ['broken', 'run-7', '7', ['closed']],
+      ['tally', 'run-7', '7', ['closed']],
       ['broken', 'run-7', 'stopped'],
       ['tally', 'run-7', 'stopped'],
     ]);
@@ -456,15 +456,15 @@ export default makePlugin<typeof settings.Type>({
       'stopped',
       {
         broken: { ended: 'stopped' },
-        tally: { delivered: ['rename hello', '/agent:stop'], ended: 'stopped' },
-        eyes: { reactions: [{ issue: 8, comment: at(6) }] },
+        tally: { delivered: ['rename hello', 'closed'], ended: 'stopped' },
+        eyes: { reactions: [{ issue: 8, comment: at(5) }] },
       },
     ]);
   });
 
   it('stores the meta of a plugin whose name has a hyphen', async () => {
     const { meta } = await deliverTwice({ 'my-plugin': tally('my-plugin') });
-    expect(meta?.['my-plugin']).toEqual({ delivered: ['rename hello', '/agent:stop'], ended: 'stopped' });
+    expect(meta?.['my-plugin']).toEqual({ delivered: ['rename hello', 'closed'], ended: 'stopped' });
   });
 
   it('puts no 👀 without eyes in the list and keeps the shipped triggers and everything else', async () => {
