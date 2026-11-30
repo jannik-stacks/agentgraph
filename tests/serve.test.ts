@@ -224,6 +224,20 @@ describe('a plugin listed with container', () => {
     );
   });
 
+  it('refuses a plugin that needs command.run, served or in process, but not a runner that handles it', async () => {
+    const refused = await Promise.all(
+      [{ './runs.ts': { container: true } }, { './runs.ts': {} }].map(settings =>
+        readPlugins([], settings, { dir, launch: makeProcessArgs }).catch((e: Error) => e.message)
+      )
+    );
+    expect(refused).toEqual(Array(2).fill('plugin runs needs command.run; only the engine runs commands'));
+    await expect(
+      readPlugins([], { './process.ts': { container: true } }, { dir, launch: makeProcessArgs })
+    ).resolves.toMatchObject({
+      offered: { 'command.run': ['process'] },
+    });
+  });
+
   it('keeps container out of the plugin key blocks', () => {
     const keys: GraphKeys = [];
     splitKeys(

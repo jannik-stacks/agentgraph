@@ -321,11 +321,8 @@ const servePlugin = async (specifier: string) => {
   const plugin = (await import(specifier.includes(':') ? specifier : pathToFileURL(specifier).href))
     .default as DefinedPlugin;
   const description = describePlugin(plugin);
-  const decoded = plugin.settingsSchema
-    ? Schema.decodeUnknownSync(plugin.settingsSchema as Schema.Codec<unknown, unknown>, {
-        onExcessProperty: 'error',
-      })(settings)
-    : undefined;
+  const schema = plugin.settingsSchema as Schema.Codec<unknown, unknown> | undefined;
+  const decoded = schema && Schema.decodeUnknownSync(schema)(settings, { onExcessProperty: 'error' });
   const listed = Record.fromEntries(Record.values(plugin.needs).map(need => [need.request, need]));
   const engine = await openWireClient(join(sockets, 'engine.sock'), secret, listed);
   const openHost = (headers: Readonly<Record<string, string>>, signal: AbortSignal): RequestHost => {
