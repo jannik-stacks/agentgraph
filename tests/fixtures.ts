@@ -151,6 +151,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     keys: [],
     registry: {
       handlers: new Map(),
+      needs: new Map(),
       contexts: {},
       tools: {},
       pages: {},

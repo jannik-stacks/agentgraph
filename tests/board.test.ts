@@ -13,14 +13,14 @@ const settings = {
 
 const binding = { caller: 'engine', subject: { plugin: 'tracker', id: '7' }, operation: 'status' };
 
-const fake = async (ok = true, value: unknown = settings, plugins: unknown[] = [github()]) => {
+const fake = async (ok = true, value: unknown = settings, plugins: unknown[] = [servedBoard(), github()]) => {
   const calls: unknown[][] = [];
   const write: HookContext<unknown>['write'] = async (...args) => {
     calls.push(args);
     return { proposal: args[1], ok, ...(!ok && { reason: 'the folder tracker has no project boards' }) };
   };
-  const registry = await readPlugins(plugins, plugins.length > 1 ? { board: value } : {});
-  const host = makeDispatch(registry.handlers, plugin => ({
+  const registry = await readPlugins(plugins, { board: value });
+  const host = makeDispatch(registry, plugin => ({
     ...makeTestHookContext(value, write),
     ...registry.contexts[plugin]?.({ data: tmp('board'), env: {} }),
   }));

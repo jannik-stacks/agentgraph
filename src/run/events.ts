@@ -195,7 +195,7 @@ const readHooks = (graph: Graph) =>
     return graph.registry.hooks.map(hook => ({
       ...hook,
       context: (run: Run, signal: AbortSignal, bound: readonly number[], input: unknown) =>
-        makeDispatch(graph.registry.handlers, open(run, signal, bound, hook))(hook.plugin, {
+        makeDispatch(graph.registry, open(run, signal, bound, hook))(hook.plugin, {
           caller: 'engine',
           subject: run.subject,
           operation: getSha(JSON.stringify([run.id, run.step, run.tries, run.rounds, hook.plugin, input])),

@@ -383,7 +383,7 @@ export const readPlugins = async (
     { name: 'engine', ...makeHandler(ReadInstances, (_, { readInstances }) => readInstances()) },
   ];
   const openWatch = (plugin: string, h: PluginHost & Pick<WatchContext, 'readInstances'>) =>
-    makeDispatch(handlers, other => ({
+    makeDispatch(table, other => ({
       ...contexts[other]!(h),
       readInstances: h.readInstances,
       repo: '',
@@ -482,9 +482,9 @@ export const readPlugins = async (
       tools[tool] = { tool: served as Tool, plugin: name, context };
     }
   }
-  const handlers = makeHandlers(handling);
+  const table = makeHandlers(handling);
   return {
-    handlers,
+    ...table,
     contexts,
     tools,
     pages,
