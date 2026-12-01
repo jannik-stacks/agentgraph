@@ -393,8 +393,10 @@ const findModule = (key: string, dir: string) => {
   return undefined;
 };
 
-const findShipped = (name: string) =>
-  [fileURLToPath(new URL(`./plugins/${name}${extname(import.meta.filename)}`, import.meta.url))].find(existsSync);
+const findShipped = (name: string) => {
+  const path = fileURLToPath(new URL(`./plugins/${name}${extname(import.meta.filename)}`, import.meta.url));
+  return existsSync(path) ? path : undefined;
+};
 
 const isNamed = (value: unknown): value is { name: string } => isRecord(value) && typeof value.name === 'string';
 
@@ -439,7 +441,8 @@ export const readPlugins = async (
   for (const [key, value] of Object.entries(settings ?? {})) {
     const module = findModule(key, dir);
     const name = readPluginName(key);
-    const parsed = parseSettings(Placement, Struct.pick(isRecord(value) ? value : {}, ['container', 'group']), key);
+    const placement = isRecord(value) ? Struct.pick(value, ['container', 'group']) : {};
+    const parsed = parseSettings(Placement, placement, key);
     configured[name] = isRecord(value) ? Struct.omit(value, ['container', 'group']) : value;
     if (!module && parsed.container === undefined && parsed.group === undefined) continue;
     const described = module ? undefined : findDescription(listed.get(name) ?? {});

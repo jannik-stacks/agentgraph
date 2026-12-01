@@ -128,8 +128,11 @@ export const Events = Rpc.make('events', {
 });
 
 const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown));
-const Instance = Schema.Struct({ name: Schema.String, repo: Schema.String, every: Schema.Number, on: OnBlocks });
-export const ReadInstances = Rpc.make('instances.read', { success: Schema.Array(Instance) });
+export const ReadInstances = Rpc.make('instances.read', {
+  success: Schema.Array(
+    Schema.Struct({ name: Schema.String, repo: Schema.String, every: Schema.Number, on: OnBlocks })
+  ),
+});
 export const Deliver = Rpc.make('watch.deliver', {
   payload: { instance: Schema.String, events: Schema.Array(Event), sweep: Schema.optionalKey(Schema.Literal(true)) },
   success: Schema.Union([

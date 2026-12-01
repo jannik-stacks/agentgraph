@@ -110,7 +110,10 @@ export type Settings = Effect.Success<typeof readAllSettings>;
 
 export const readAllSettings = Effect.gen(function* () {
   const s = yield* readSettings;
-  const registry = yield* Effect.tryPromise({ try: () => readConfiguredPlugins(s.config), catch: e => e as Error });
+  const registry = yield* Effect.tryPromise({
+    try: () => readConfiguredPlugins(s.config),
+    catch: e => e as Error,
+  });
   const { env } = registry;
   const pluginEnv = yield* readPluginEnv(Object.values(env).flat());
   const tracker = pickTracker(registry, pluginEnv).plugin ?? '';

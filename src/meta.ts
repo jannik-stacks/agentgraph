@@ -18,7 +18,12 @@ const isPlain = (value: unknown, depth = 0): boolean =>
 export const JsonValue = Schema.declare<JsonValue>(
   (value): value is JsonValue => isPlain(value) && Schema.is(Schema.Json)(value)
 );
-const Origin = Schema.Struct({ plugin: Schema.String, version: Schema.String, job: Schema.String, input: JsonValue });
+const Origin = Schema.Struct({
+  plugin: Schema.String,
+  version: Schema.String,
+  job: Schema.String,
+  input: JsonValue,
+});
 const EngineMetadata = Schema.Struct({
   origin: Schema.optionalKey(Origin),
   continued: Schema.optionalKey(Schema.Struct({ ...Origin.fields, at: Schema.String })),

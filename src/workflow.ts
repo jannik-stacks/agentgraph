@@ -180,7 +180,11 @@ export function compileWorkflow(
       checks,
       tries: s.tries ?? (checks.length > 0 && s.wait === undefined ? 3 : 1),
       ...(s.back !== undefined && {
-        back: { to: s.back, ...(s.until !== undefined && { until: s.until }), ...(rounds !== undefined && { rounds }) },
+        back: {
+          to: s.back,
+          ...(s.until !== undefined && { until: s.until }),
+          ...(rounds !== undefined && { rounds }),
+        },
       }),
       ...(s.needs !== undefined && { reads: s.needs }),
       ...(beside.length > 0 && { beside }),

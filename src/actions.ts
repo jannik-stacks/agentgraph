@@ -50,7 +50,10 @@ export const OpenedRun = Schema.Struct({
 });
 export type OpenedRun = typeof OpenedRun.Type;
 
-export const RunLineCount = Schema.Struct({ trace: NonNegativeInt, checks: NonNegativeInt });
+export const RunLineCount = Schema.Struct({
+  trace: NonNegativeInt,
+  checks: NonNegativeInt,
+});
 
 export const Trail = Schema.mutable(
   Schema.Array(
