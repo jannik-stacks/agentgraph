@@ -106,7 +106,6 @@ export const findMismatch = (type: ResultType, value: unknown, at = 'result'): s
   const describe = (t: ResultType | undefined) => (t?.description ? ` (${t.description})` : '');
   if (type.type && type.type !== kind && !(type.type === 'integer' && Number.isInteger(value)))
     return `${at} must be ${/^[aeiou]/.test(type.type) ? 'an' : 'a'} ${type.type}${describe(type)}`;
-  if (type.type === 'integer' && !Number.isInteger(value)) return `${at} must be an integer${describe(type)}`;
   if (type.enum && !type.enum.some(e => same(e, value)))
     return `${at} must be one of ${JSON.stringify(type.enum)}${describe(type)}`;
   if ('const' in type && !same(type.const, value))
