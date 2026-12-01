@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join } from 'node:path';
-import { Effect, Exit, Layer, Logger, Redacted, type Scope, Stream } from 'effect';
+import { Cause, Effect, Exit, Layer, Logger, Redacted, type Scope, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerArgs, ensureDockerHost, readImage } from '../src/plugins/runners/docker.ts';
 import { makeGitAuth } from '../src/plugins/github.ts';
@@ -22,6 +22,11 @@ import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fakeDocker, faked, harnesses, plant } from './fixtures.ts';
 import { git, tmp, write } from './kit.ts';
+
+const REFUSED_CREDENTIALS = [
+  { ...makeGitAuth('t'), GIT_TRACE: '/tmp/trace' },
+  { url: 'file:///', header: 'AUTHORIZATION: basic x' },
+];
 
 const use = <A, E>(layer: Layer.Layer<Sandbox>, f: (s: Sandbox['Service']) => Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromiseExit(Sandbox.pipe(Effect.flatMap(f), Effect.scoped, Effect.provide(layer)));
@@ -562,6 +567,12 @@ describe('docker checkout', () => {
     expect(config).not.toContain(header.split(' ').at(-1));
     expect(config).not.toContain(token);
     expect(config).not.toContain('extraheader');
+  });
+
+  it.each(REFUSED_CREDENTIALS)('refuses the checkout.token reply %j', async reply => {
+    const layer = dockerSandbox({ data: tmp('data'), origin: origin(), auth: Effect.succeed(reply) });
+    const exit = await use(layer, s => s.checkout('main'));
+    expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toContain('checkout.token');
   });
 
   it('mirrors branches, tags and the default branch head but not pull refs', async () => {

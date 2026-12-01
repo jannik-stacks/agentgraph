@@ -11,7 +11,8 @@ import {
 } from 'node:fs';
 import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { Effect, Layer, Semaphore, Stream } from 'effect';
+import { Effect, Layer, Schema, Semaphore, Stream } from 'effect';
+import { CheckoutCredential } from './subjects.ts';
 import {
   branchPrefix,
   commitCheckout,
@@ -69,6 +70,16 @@ const removeCheckout = (data: string, id: string) =>
         if ((e as NodeJS.ErrnoException).code !== 'ENOTDIR') throw e;
       })
     )
+  );
+
+const readFetchEnv = (auth: Effect.Effect<unknown, TrackerError>) =>
+  Effect.flatMap(auth, Schema.decodeUnknownEffect(CheckoutCredential, { onExcessProperty: 'error' })).pipe(
+    Effect.mapError(e => makeInfraError(`checkout.token: ${e.message}`)),
+    Effect.map(({ url, header }) => ({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `http.${url}.extraheader`,
+      GIT_CONFIG_VALUE_0: header,
+    }))
   );
 
 const fetched = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*', '+HEAD:refs/remotes/origin/HEAD'];
@@ -243,7 +254,7 @@ export const makeSandbox = (o: {
             configured = true;
             return;
           }
-          const env = o.auth ? yield* Effect.mapError(o.auth, e => makeInfraError(e.message)) : {};
+          const env = o.auth ? yield* readFetchEnv(o.auth) : {};
           if (!existsSync(join(mirror, 'HEAD'))) {
             yield* Effect.promise(() => mkdir(dirname(mirror), { recursive: true }));
             const part = `${mirror}.${randomBytes(4).toString('hex')}`;
