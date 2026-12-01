@@ -369,7 +369,9 @@ export const makeSandbox = (o: {
             });
             yield* Effect.tryPromise({
               try: async () => {
-                await Promise.all([dirname(index), input, scratch].map(p => mkdir(p, { recursive: true })));
+                await mkdir(dirname(index), { recursive: true });
+                await mkdir(input, { recursive: true });
+                await mkdir(scratch, { recursive: true });
                 await copyFile(join(admin, 'index'), index);
               },
               catch: e => makeInfraError((e as Error).message),
