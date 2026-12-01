@@ -12,6 +12,7 @@ import {
   ReadEvents,
   ReadSubject,
   ReadTracker,
+  RestoreRuns,
   SetHeader,
   SetStatus,
   SubjectClose,
@@ -40,7 +41,14 @@ const scoped = {
   readData: SubjectReadData,
   writeData: SubjectWriteData,
 };
-const open = { find: FindSubjects, events: ReadEvents, base: ReadBase, token: ReadCheckoutToken, tracker: ReadTracker };
+const open = {
+  find: FindSubjects,
+  events: ReadEvents,
+  base: ReadBase,
+  token: ReadCheckoutToken,
+  tracker: ReadTracker,
+  restore: RestoreRuns,
+};
 
 type Handlers<T, H> = {
   [K in keyof T]?: T[K] extends infer R extends Rpc.AnyWithProps

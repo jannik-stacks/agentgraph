@@ -114,6 +114,7 @@ const readSync = (
     fork?: DriveFork | undefined;
     defer?: (issue: number) => void;
     calls?: readonly VerbCall[];
+    starts?: boolean;
   } = {}
 ) =>
   Effect.gen(function* () {
@@ -127,11 +128,16 @@ const readSync = (
     const waiting = runs.filter(r => !isRunDone(r)).map(r => r.eventCursor ?? r.started);
     const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
     const issues = yield* findSubjects({ state: 'open' });
+    const recorded = yield* Effect.forEach(
+      runs.filter(r => !isRunDone(r) || (r.ended ?? '') >= cursor),
+      r => Effect.map(Stream.runCollect(store.read(r.id)), trace => findCallEvents(trace, 'cli'))
+    );
     const latest = [
       ...(yield* readSubjectEvents(cursor, findTriggerColumns(graph)))
         .map(makeColumnTrust(graph))
         .map(m => makeEventWithCall(graph, m)),
       ...calls.map(c => makeCallEvent(c)),
+      ...recorded.flat().filter(m => m.call?.verb === 'restart' && m.at > cursor && !calls.some(c => c.id === m.id)),
     ];
     const merged = (yield* Effect.forEach(
       latest.filter(m => m.kind === 'merged' && !issues.some(t => t.number === m.issue)),
@@ -662,9 +668,8 @@ export const syncIssue = (
     const s = yield* readSync(graph, options);
     yield* deliverEventsToWaitingRuns(s);
     yield* wakeParentRuns(s);
-    yield* startTriggeredRuns(s);
-    yield* startUnmarkedRun(s);
-    yield* startFeedbackRuns(s);
+    if (options?.starts !== false)
+      yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s), startFeedbackRuns(s)]);
     yield* followMovedBases(s);
     yield* catchUpWaitingRuns(s);
     const { running, driven } = yield* driveRunningRuns(s);

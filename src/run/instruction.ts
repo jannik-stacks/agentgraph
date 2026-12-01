@@ -82,7 +82,8 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
 const runVerb = (
   graph: Graph,
   call: VerbCall,
-  meta?: Run['meta']
+  meta?: Run['meta'],
+  queue?: boolean
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
     const supplied = yield* parseRunMeta(meta);
@@ -107,7 +108,9 @@ const runVerb = (
     if (queued.run) yield* queueVerbCall(queued.run, placed, supplied.meta);
     else if (call.verb !== 'answer' && call.verb !== 'restart')
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
-    return yield* syncIssue(graph, { issue: queued.issue, marked: true, meta: supplied.meta, calls: [placed] }).pipe(
+    if (queue && queued.run) return [queued.run];
+    const sync = { issue: queued.issue, marked: true, meta: supplied.meta, calls: [placed] };
+    return yield* syncIssue(graph, queue ? { ...sync, fork: () => Effect.void } : sync).pipe(
       Effect.provideService(Subjects, { ...subjects, events: () => Effect.succeed([]) })
     );
   });
@@ -115,10 +118,11 @@ const runVerb = (
 export const runInstruction = (
   graph: Graph,
   instruction: Instruction,
-  meta?: Run['meta']
+  meta?: Run['meta'],
+  queue?: boolean
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    if ('verb' in instruction) return yield* runVerb(graph, instruction, meta);
+    if ('verb' in instruction) return yield* runVerb(graph, instruction, meta, queue);
     const { checks, kind: _kind, issue, ...where } = instruction;
     const unknown = checks.filter(name => !(name in graph.checks));
     if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
