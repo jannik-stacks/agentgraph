@@ -12,7 +12,7 @@ import {
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
 import { findSubjects, type Pull, readSubject, writeSubject } from '../../subjects.ts';
-import { findBranchPull, type Issue, type Applied, readIssueNumber } from '../../event.ts';
+import { type Issue, type Applied, readIssueNumber } from '../../event.ts';
 import type { Proposal } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
@@ -21,7 +21,7 @@ import { startProposedRun } from '../start.ts';
 import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
 import type { Checkout, Run } from '../../types.ts';
-import { readRunBranches } from './branch.ts';
+import { pickRunBranch, readRunBranches } from './branch.ts';
 
 const writeSavedWork = (git: Checkout['git'], tree: string, parent: string) =>
   readGit(git, [...gitIdentity, 'commit-tree', tree, '-p', parent, '-m', 'Saved work']);
@@ -65,19 +65,10 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
   Effect.gen(function* () {
     const store = yield* Store;
     const sandbox = yield* Sandbox;
-    const stacked = given.stackBase;
-    const named = stacked && (yield* readRunBranches(graph, [given], issues))[given.id];
-    if (!stacked || !named) return;
-    const on = issues.find(t => t.number === stacked.pull) ?? (yield* readSubject(stacked.pull));
-    const merged = on.state === 'merged';
-    if (!on.pull || (on.state !== 'open' && !merged)) return;
-    const to = merged
-      ? {
-          branch: on.pull.base,
-          sha: yield* sandbox.readHead(on.pull.base),
-          pull: findBranchPull(issues, on.pull.base)?.number,
-        }
-      : { branch: stacked.branch, sha: on.pull.head, pull: stacked.pull };
+    const { base: onto, pull: on, head } = yield* pickRunBranch(graph, given, 'follow', { open: issues });
+    const named = onto !== undefined && (yield* readRunBranches(graph, [given], issues))[given.id];
+    if (onto === undefined || !named) return;
+    const to = { branch: onto, pull: on, sha: head ?? (yield* sandbox.readHead(onto)) };
     const tipSha =
       (yield* sandbox.readHead(named.branch).pipe(Effect.orElseSucceed(() => undefined))) ?? named.pulls[0]?.head ?? '';
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;

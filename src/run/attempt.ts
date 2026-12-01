@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Schema, Result, Effect, Option } from 'effect';
+import { Schema, Result, Effect, Option, Struct } from 'effect';
 import { AgentProposal, type Proposal } from '../proposal.ts';
 import { isRecord } from '../meta.ts';
 import { type IssueWithPull, formatNews, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
@@ -30,7 +30,7 @@ import {
   isDeliveredTo,
   isRetro,
 } from './events.ts';
-import { readEarlierBranch } from './pull/branch.ts';
+import { pickRunBranch } from './pull/branch.ts';
 import {
   isPart,
   readFiledIssues,
@@ -530,13 +530,16 @@ export const runAttempt = (
     tree = yield* writeCheckoutTree(work);
     const diff = yield* readCheckoutDiff(work);
     const published = yield* readGit(work.git, ['rev-parse', `${work.published ?? work.head ?? work.base}^{tree}`]);
-    const earlier =
+    const { closed, own: was } =
       own && w.branch && proposals.some(p => p.kind === 'pull_request')
-        ? yield* readEarlierBranch(w, run, formatTemplate(w.branch, t.issue))
-        : undefined;
+        ? yield* pickRunBranch(graph, Struct.omit(run, ['checkout']), 'place', {
+            issue: Struct.pick(t.issue, ['parent']),
+            runs: yield* store.list(),
+          })
+        : {};
     const verdict = pickTryOutcome({
       w,
-      ...(earlier?.branch !== own && earlier?.pull?.state === 'closed' && { replaces: earlier.pull.number }),
+      ...(closed && was !== own && { replaces: closed }),
       step,
       graph,
       run,

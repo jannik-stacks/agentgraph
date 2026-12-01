@@ -1,15 +1,17 @@
 import { Effect, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { Comment, findBranchPull, type Issue, isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
+import { Comment, type Issue, isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
 import { definePlugin, optional } from '../plugin.ts';
 import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import {
   FindSubjects,
   makePulls,
+  PickBranch,
   makeTrackerError,
   onBranch,
   ReadBranches,
+  ReadSubject,
   readSubject,
   runSubjectRequest,
   SubjectClose,
@@ -54,6 +56,13 @@ export const PullExport = Rpc.make('pull.export', {
   ),
   error: TrackerError,
 });
+
+type Item = Pick<Issue, 'number' | 'state' | 'parent' | 'pull'>;
+
+export const findBranchPull = <T extends Item>(issues: readonly T[], branch: string | undefined) =>
+  issues
+    .filter((t): t is T & Required<Pick<T, 'pull'>> => branch !== undefined && t.pull?.branch === branch)
+    .toSorted((a, b) => Number(b.state === 'open') - Number(a.state === 'open') || b.number - a.number)[0];
 
 export const findPull = (issues: readonly Issue[], n: number, branch: string | undefined) => {
   const own = issues.find(t => t.number === n && t.pull);
@@ -110,10 +119,25 @@ export const writeClosedIssue = (data: string, issue: number) =>
     return [...new Set([...closed, ...moved])];
   });
 
+type Placing = Rpc.Payload<typeof PickBranch>;
+
+const findStackBase = (run: Placing['run'], on: number, open: readonly Item[]) => {
+  const parent = open.find(t => t.number === on);
+  const named = run.template && formatTemplate(run.template, parent ?? { number: on });
+  const pull = parent?.pull ? parent : findBranchPull(open, named);
+  return pull?.pull && { pull: pull.number, branch: pull.pull.branch, sha: pull.pull.head };
+};
+
+const findNewest = (saved: Placing['saved'], keep: (r: Placing['saved'][number]) => boolean) =>
+  saved
+    .filter(keep)
+    .toSorted((a, b) => a.started.localeCompare(b.started))
+    .at(-1);
+
 export default definePlugin({
   name: 'pulls',
-  needs: { find: optional(FindSubjects) },
-  handles: [ReadBranches],
+  needs: { find: optional(FindSubjects), read: optional(ReadSubject) },
+  handles: [ReadBranches, PickBranch],
   hooks: {
     'branches.read': async ({ runs, pulls }, { needs: { find } }) => {
       const named = runs.flatMap(r => {
@@ -127,6 +151,62 @@ export default definePlugin({
       return Object.fromEntries(
         named.map(([id, branch]) => [id, { branch, pulls: ranked.filter(p => p.branch === branch) }])
       );
+    },
+    'branch.pick': async ({ ask, stacks, run, saved, open }, { needs: { find, read }, log }) => {
+      const lookup = async (branch: string) => (find ? await find({ branch }) : []);
+      const listed = async () => open ?? (find ? await find({ state: 'open' }) : []);
+      const named = run.template && formatTemplate(run.template, { number: run.issue, parent: run.parent });
+      if (ask === 'follow') {
+        const base = run.stackBase;
+        const on = base && (open?.find(t => t.number === base.pull) ?? (await read?.()));
+        if (!base || !on?.pull || (on.state !== 'open' && on.state !== 'merged')) return {};
+        if (on.state === 'open') return { base: base.branch, pull: base.pull, head: on.pull.head };
+        const pull = findBranchPull(await listed(), on.pull.base);
+        return { base: on.pull.base, ...(pull && { pull: pull.number }) };
+      }
+      if (ask === 'hold') {
+        const all = await listed();
+        if (named === undefined || !all.some(t => t.number === run.issue)) return {};
+        const closes = (run.dependsOn ?? []).filter(n => all.some(o => o.number === n)).map(n => `#${n}`);
+        const on = stacks && !run.branch ? run.stacksOn : undefined;
+        const parent = all.some(o => o.number === on);
+        const waits = parent && !findStackBase(run, on!, all);
+        const isLanded = async (on: number) => {
+          const parent = await read?.();
+          if (!parent) return true;
+          if (parent.pull) return parent.state === 'merged';
+          const branch =
+            findNewest(saved, r => r.issue === on)?.branch ?? (run.template && formatTemplate(run.template, parent));
+          return branch === undefined || (await lookup(branch)).some(p => p.state === 'merged');
+        };
+        const landed = (on: number) =>
+          isLanded(on).catch(
+            (e: unknown) => (log(`stack parent #${on}: ${e instanceof Error ? e.message : String(e)}`), true)
+          );
+        const dropped = on !== undefined && !parent && !(await landed(on));
+        const until = [
+          closes.length && `${closes.join(', ')} ${closes.length > 1 ? 'close' : 'closes'}`,
+          waits && `#${on} has a pull request`,
+        ].filter(Boolean);
+        const why = [
+          until.length && `until ${until.join(' and ')}`,
+          dropped && `#${on}, which it stacks on, closed without a merged pull request`,
+        ].filter(Boolean);
+        return why.length ? { hold: why.join('; ') } : {};
+      }
+      const stacked =
+        stacks && !run.stackBase && run.stacksOn !== undefined && findStackBase(run, run.stacksOn, await listed());
+      const placed = { ...(stacked && { stackBase: stacked }) };
+      if (run.branch || named === undefined) return { ...placed, ...(run.branch && { own: run.branch }) };
+      const before = findNewest(
+        saved,
+        r => r.issue === run.issue && r.workflow === run.workflow && r.started < run.started
+      );
+      const branch = before?.branch ?? named;
+      const pull = findBranchPull(await lookup(branch), branch);
+      return pull?.state === 'closed'
+        ? { ...placed, own: branch, fresh: named, closed: pull.number, ...(before && { earlier: before.id }) }
+        : { ...placed, own: branch };
     },
   },
 });

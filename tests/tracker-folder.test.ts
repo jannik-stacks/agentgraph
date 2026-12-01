@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { folder, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
-import { findBranchPull } from '../src/event.ts';
+import { findBranchPull } from '../src/plugins/pulls.ts';
 import { waitForLock } from '../src/owner.ts';
 import { findSubjects, readSubject, writeSubject, type Subjects } from '../src/subjects.ts';
 import { makeTestContext, tmp } from './kit.ts';

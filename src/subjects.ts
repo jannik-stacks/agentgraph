@@ -6,7 +6,7 @@ import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject 
 import { JsonValue } from './meta.ts';
 import { Proposal } from './proposal.ts';
 import { type PluginRequest, Status } from './requests.ts';
-import { Checkout, TrackerError } from './types.ts';
+import { Checkout, Run, TrackerError } from './types.ts';
 
 export const ReadSubject = Rpc.make('subject.read', {
   success: Schema.Struct({ ...Issue.fields, events: Schema.mutable(Schema.Array(Event)) }),
@@ -38,6 +38,40 @@ export const ReadBranches = Rpc.make('branches.read', {
     pulls: Schema.optionalKey(Schema.Array(Pull)),
   },
   success: Schema.Record(Schema.String, Schema.Struct({ branch: Schema.String, pulls: Schema.Array(Pull) })),
+  error: TrackerError,
+});
+
+const Ref = { id: Schema.String, issue: PositiveInt, workflow: Schema.String, started: Schema.String };
+export const PickBranch = Rpc.make('branch.pick', {
+  payload: {
+    ask: Schema.Literals(['place', 'hold', 'follow']),
+    stacks: Schema.Boolean,
+    run: Schema.Struct({
+      ...Ref,
+      ...naming,
+      ...Struct.pick({ ...Issue.fields, ...Run.fields }, ['stacksOn', 'dependsOn', 'stackBase']),
+    }),
+    saved: Schema.Array(Schema.Struct({ ...Ref, branch: Schema.String })),
+    open: Schema.optionalKey(
+      Schema.Array(Schema.Struct(Struct.pick(Issue.fields, ['number', 'state', 'parent', 'pull'])))
+    ),
+  },
+  success: Schema.Struct({
+    ...Struct.map(
+      {
+        own: Schema.String,
+        fresh: Schema.String,
+        earlier: Schema.String,
+        closed: PositiveInt,
+        hold: Schema.String,
+        base: Schema.String,
+        pull: PositiveInt,
+        head: Schema.String,
+      },
+      Schema.optionalKey
+    ),
+    stackBase: Run.fields.stackBase,
+  }),
   error: TrackerError,
 });
 
