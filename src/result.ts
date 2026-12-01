@@ -53,8 +53,8 @@ export type Watch = typeof Watch.Type;
 export const spendMeasures = {
   usd: { op: 'sum', of: ['sessionEvent.usd', 'hook.usd', 'usd'] },
   unpriced: { op: 'last', of: ['sessionEvent.unpriced', 'unpriced'] },
-  input: { op: 'sum', of: ['sessionEvent.input'] },
-  output: { op: 'sum', of: ['sessionEvent.output'] },
+  input: { op: 'sum', of: ['sessionEvent.input'], where: { 'sessionEvent.type': 'usage' } },
+  output: { op: 'sum', of: ['sessionEvent.output'], where: { 'sessionEvent.type': 'usage' } },
 } as const satisfies Record<string, Measure>;
 
 const readPath = (line: unknown, path: string) =>

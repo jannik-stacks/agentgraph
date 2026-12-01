@@ -50,6 +50,7 @@ describe('measures', () => {
       { sessionEvent: { type: 'usage', input: 900, output: 40, cacheRead: 800, usd: 0.25 } },
       { sessionEvent: tool('a') },
       { sessionEvent: { ...tool('b'), output: 'done' } },
+      { sessionEvent: { ...tool('c'), input: 10_000, output: 7 } },
       { usd: 1 },
       { sessionEvent: { type: 'usage', input: 100, output: 2 } },
     ];
