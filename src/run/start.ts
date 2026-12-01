@@ -207,21 +207,15 @@ export const startProposedRun = (
     return undefined;
   });
 
-const findRecipient = (graph: Graph, issue: number, call: VerbCall) =>
-  Effect.flatMap(Store, s =>
-    s.list().pipe(
-      Effect.map(rs =>
-        rs.filter(
-          r =>
-            isRunOn(r, issue) &&
-            !isRunDone(r) &&
-            r.id !== call.source.actor &&
-            (call.source.origin === 'run' || isParked(r) || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
-        )
-      ),
-      Effect.map(rs => rs.find(r => !isRetro(graph, r)) ?? rs[0])
-    )
+const findRecipient = (graph: Graph, runs: readonly Run[], issue: number, call: VerbCall) => {
+  const open = runs.filter(
+    r =>
+      isRunOn(r, issue) &&
+      !isRunDone(r) &&
+      (call.source.origin === 'run' || isParked(r) || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
   );
+  return open.find(r => !isRetro(graph, r)) ?? open[0];
+};
 
 export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
   Effect.gen(function* () {
@@ -233,7 +227,7 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
     const event = makeCallEvent(call, issue);
     const target = pickVerbTarget(graph, runs, event, findRouter(graph)?.name, named ?? stored);
     if (target && 'why' in target) return { why: target.why };
-    const run = isCommand(event) ? target?.run : (named ?? stored ?? (yield* findRecipient(graph, issue, call)));
+    const run = isCommand(event) ? target?.run : (named ?? stored ?? findRecipient(graph, runs, issue, call));
     return run && !isRunDone(run) ? { issue, run } : { issue };
   });
 
