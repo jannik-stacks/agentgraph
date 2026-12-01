@@ -74,6 +74,7 @@ const toolTests = [
   'tests/result.test.ts',
   'tests/results.test.ts',
   'tests/restart-fresh.test.ts',
+  'tests/restore.test.ts',
   'tests/resume.test.ts',
   'tests/retro-gate.test.ts',
   'tests/run.test.ts',

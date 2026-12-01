@@ -7,7 +7,7 @@ const run = {
   id: 'r1',
   workflow: 'w',
   step: 's',
-  status: 'running',
+  status: 'running' as const,
   tries: 0,
   rounds: {},
   sessions: {},
@@ -18,15 +18,24 @@ const at = { at: '2026-11-01T00:00:00Z', step: 's' };
 const withStore = <A>(dir: string, f: (store: Store['Service']) => Effect.Effect<A, unknown>) =>
   Effect.runPromise(Effect.flatMap(Store, f).pipe(Effect.provide(fileStore(dir))));
 
-it('decodes a stored run and names the file when it does not decode', async () => {
+it('decodes a stored run, and treats one that does not decode as missing with a warning naming the file', async () => {
   const dir = tmp('store-decode');
   write(dir, {
     'r1/run.json': JSON.stringify(run),
     'r2/run.json': JSON.stringify({ ...run, id: 'r2', status: 'asking' }),
   });
   expect(readRunSync(dir, 'r1')).toEqual(run);
-  await expect(withStore(dir, s => s.getRecord('r2'))).rejects.toThrow(/r2\/run\.json.*status/s);
-  expect(() => readRunSync(dir, 'r2')).toThrow(/r2\/run\.json/);
+  const warnings: string[] = [];
+  const logger = Logger.layer([Logger.make(({ message }) => void warnings.push(String(message)))]);
+  const replaced = { ...run, id: 'r2' };
+  const read = await withStore(dir, s =>
+    Effect.all([s.getRecord('r2'), Effect.andThen(s.put(replaced), s.getRecord('r2'))]).pipe(Effect.provide(logger))
+  );
+  const skipped = expect.stringMatching(/^1 skipped run .*r2\/run\.json: .*status/s);
+  expect([read, warnings]).toEqual([
+    [undefined, replaced],
+    [skipped, skipped],
+  ]);
 });
 
 it('lists the runs that decode and warns about the file and reason of one that does not', async () => {
@@ -40,7 +49,6 @@ it('lists the runs that decode and warns about the file and reason of one that d
   const listed = await withStore(dir, s => s.listRecords().pipe(Effect.provide(logger)));
   expect(listed).toEqual([run]);
   expect(warnings).toEqual([expect.stringMatching(/^1 skipped run .*r2\/run\.json: .*status/s)]);
-  await expect(withStore(dir, s => s.getRecord('r2'))).rejects.toThrow(/r2\/run\.json/);
 });
 
 it('names the file and row of a trace or check line that does not decode, and skips an incomplete last row', async () => {

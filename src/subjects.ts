@@ -6,7 +6,7 @@ import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject 
 import { JsonValue } from './meta.ts';
 import { Proposal } from './proposal.ts';
 import { type PluginRequest, Status } from './requests.ts';
-import { Checkout, TrackerError } from './types.ts';
+import { Checkout, Checkpoint, TrackerError } from './types.ts';
 
 export const ReadSubject = Rpc.make('subject.read', {
   success: Schema.Struct({ ...Issue.fields, events: Schema.mutable(Schema.Array(Event)) }),
@@ -67,7 +67,12 @@ export const SetStatus = Rpc.make('subject.setStatus', {
   error: TrackerError,
 });
 
-export const SetHeader = Rpc.make('subject.setHeader', { payload: { header: Schema.String }, error: TrackerError });
+export const SetHeader = Rpc.make('subject.setHeader', {
+  payload: { header: Schema.String, runs: Schema.optionalKey(Schema.Array(Checkpoint)) },
+  error: TrackerError,
+});
+
+export const RestoreRuns = Rpc.make('runs.restore', { success: Schema.Array(Checkpoint), error: TrackerError });
 
 export const onBranch = { branch: Schema.optionalKey(Schema.String) };
 
@@ -87,7 +92,7 @@ export const SubjectWriteData = Rpc.make('subject.writeData', {
   error: TrackerError,
 });
 
-const trackerSpaces = new Set(['subject', 'subjects', 'checkout', 'tracker', 'pull']);
+const trackerSpaces = new Set(['subject', 'subjects', 'checkout', 'tracker', 'pull', 'runs']);
 export const isRouted = (tag: string) => trackerSpaces.has(tag.split('.')[0]!);
 export type SubjectFilter = Rpc.Payload<typeof FindSubjects>;
 

@@ -36,7 +36,7 @@ export default { ...config, plugins: [...config.plugins, dryRun] };
 
 ## JSON files
 
-[json-files](../examples/plugins/json-files.ts) is a read-only tracker. It keeps one `<n>.json` per issue in the tracker folder, with the title, body, labels, author, state and an optional list of events. It builds its handlers with `makeSubjectHandlers` and answers `subject.read`, `subjects.find`, `subjects.events`, `tracker.read` and `checkout.base`. `subjects.find` keeps the issues whose title or body contains the query. It handles no writes. List it in the host config, since the engine picks the tracker from that list. <!-- code: examples/plugins/json-files.ts tests/example-json-files.test.ts src/services.ts#pickTracker -->
+[json-files](../examples/plugins/json-files.ts) is a read-only tracker. It keeps one `<n>.json` per issue in the tracker folder, with the title, body, labels, author, state and an optional list of events. It builds its handlers with `makeSubjectHandlers` and answers `subject.read`, `subjects.find`, `subjects.events`, `tracker.read` and `checkout.base`. `subjects.find` keeps the issues whose title or body contains the query. It handles no writes and no `runs.restore`, so the engine cannot rebuild a lost data folder from it. The [folder tracker](plugins.md#the-folder-tracker) is the full version, with writes and run checkpoints. List it in the host config, since the engine picks the tracker from that list. <!-- code: examples/plugins/json-files.ts tests/example-json-files.test.ts src/services.ts#pickTracker -->
 
 ## Run count
 
