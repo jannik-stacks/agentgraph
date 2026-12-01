@@ -21,11 +21,9 @@ import {
   type Problem,
   type Workflow,
 } from './workflow.ts';
-import { Agent, Check, CommandLimits, type Run } from './types.ts';
+import { Agent, Check, CommandLimits, Positive, type Run, Strings } from './types.ts';
 import { isVerb } from './verbs.ts';
 import shippedClaims from './shipped.json' with { type: 'json' };
-
-const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const Limits = Schema.Struct({
   ...CommandLimits.fields,
@@ -95,7 +93,7 @@ export const parseGraphSettings = (text: string | undefined, say: (message: stri
 
 const SkillFile = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
-  uses: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  uses: Schema.optionalKey(Strings),
 });
 type SkillFile = typeof SkillFile.Type;
 
