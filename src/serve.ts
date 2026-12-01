@@ -31,6 +31,7 @@ import { Subject } from './event.ts';
 import { keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
+import { ReadPage } from './page.ts';
 import { readDigest, RequestFailure, sent } from './requests.ts';
 import { dockerRunArgs, sandboxImage } from './types.ts';
 
@@ -72,6 +73,9 @@ export const PluginDescription = Schema.Struct({
   handles: Schema.Record(Schema.String, Handle),
   settings: Schema.optionalKey(SchemaDocument),
   env: Schema.optionalKey(Schema.Array(Schema.String)),
+  page: Schema.optionalKey(
+    Schema.Struct({ title: Schema.String, watch: Schema.optionalKey(Schema.Array(Schema.String)) })
+  ),
   claims: Schema.Array(
     Schema.Struct({ at: Schema.Literals([...keyLocations, 'on']), key: Schema.String, schema: SchemaDocument })
   ),
@@ -407,7 +411,7 @@ const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, kno
 type ServedGroup = Awaited<ReturnType<typeof openGroup>>;
 
 const makeServedPlugin = (description: typeof PluginDescription.Type, connect: () => Promise<ServedGroup>) => {
-  const { name, handles, settings, claims } = description;
+  const { name, handles, settings, claims, page } = description;
   const keys = claims.flatMap(claim => (claim.at === 'settings' && claim.key !== name ? [claim.key] : []));
   const send =
     (tag: string): RequestHook =>
@@ -436,6 +440,9 @@ const makeServedPlugin = (description: typeof PluginDescription.Type, connect: (
     ...(settings && { settingsSchema: readSchema(settings) }),
     ...(claims.length > 0 && { claims: claims.map(claim => ({ ...claim, schema: readSchema(claim.schema) })) }),
     ...(!Record.isEmptyRecord(on) && { on }),
+    ...(page && {
+      page: { ...page, schema: Schema.Unknown, read: (host: RequestHost) => send(ReadPage._tag)(undefined, host) },
+    }),
     handles: Record.map(
       Record.filter(handles, (_, tag) => !Object.hasOwn(sent, tag)),
       (handle, tag) => ({ ...handle, hook: send(tag) })

@@ -18,7 +18,7 @@ import { Fail, PairPid } from './fixtures/remote/pair.ts';
 import { makeDockerArgs, makeProcessArgs, startGroup } from '../src/serve.ts';
 import echo, { Echo } from './fixtures/remote/echo.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
-import { makeTestHookContext, makeTestTracker, tmp, write } from './kit.ts';
+import { makeRun, makeTestHookContext, makeTestTracker, tmp, write } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const saved = process.env.AGENTGRAPH_DATA;
@@ -567,6 +567,30 @@ describe('the shared plugin process', () => {
       });
     await expect(check({ AGENTGRAPH_STUDIO_TOKEN: 'placeholder' })).resolves.toEqual({ kind: 'user', user: 'token' });
     await expect(check({ AGENTGRAPH_STUDIO_TOKEN: 'other' })).resolves.toEqual({ kind: 'refuse', why: 'wrong token' });
+  });
+
+  it('serves a ./path page and answers its reads of runs, a run and events through the engine', async () => {
+    const registry = await readPlugins([], { './pager.ts': {} }, { dir });
+    const page = registry.pages.pager!;
+    expect([page.title, page.watch]).toEqual(['Pager', ['notes']]);
+    const event = {
+      id: '1',
+      issue: 7,
+      kind: 'label' as const,
+      label: 'go',
+      actor: 'me',
+      bot: false,
+      trusted: true,
+      at: '',
+    };
+    const read = await page.read({
+      data,
+      env: {},
+      readRuns: async () => [makeRun({ id: 'run-7' })],
+      readRun: async run => ({ checks: [], trace: run === 'run-7' ? [] : ([{ at: '' }] as never) }),
+      readEvents: async () => [event],
+    });
+    expect(read).toEqual({ views: [{ view: 'text', text: `run-7 0 1 ${join(data, 'plugins', 'pager')}` }] });
   });
 
   it('serves a ./path plugin without group or container', async () => {

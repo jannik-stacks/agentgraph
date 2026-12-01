@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { Record, Schema, type SchemaAST, Struct } from 'effect';
 import { type definePlugin, formatNeeds, type RequestHook, type RequestHost } from '../define.ts';
 import { isRecord } from '../meta.ts';
-import type { PluginContext, PluginWatch, Trigger } from '../plugin.ts';
+import { type PageHost, ReadPage, ReadPageEvents, ReadRun, ReadRuns } from '../page.ts';
+import type { makePlugin, PluginContext, PluginWatch, Trigger } from '../plugin.ts';
 import { Deliver, ReadInstances, readDigest, sent } from '../requests.ts';
 import { type PluginDescription, SchemaDocument } from '../serve.ts';
 
@@ -10,11 +11,28 @@ export type DefinedPlugin = ReturnType<typeof definePlugin> & {
   triggers?: Record<string, Pick<Trigger, 'settingsSchema'>>;
   env?: readonly string[];
   watch?: PluginWatch<unknown>;
+  page?: Parameters<typeof makePlugin>[0]['page'];
 };
 
 const watchNeeds = formatNeeds({ readInstances: ReadInstances, deliver: Deliver });
+const pageNeeds = formatNeeds({ readRuns: ReadRuns, readRun: ReadRun, readEvents: ReadPageEvents });
 
-export const readNeeds = (plugin: DefinedPlugin) => ({ ...plugin.needs, ...(plugin.watch && watchNeeds) });
+export const readNeeds = (plugin: DefinedPlugin) => ({
+  ...plugin.needs,
+  ...(plugin.watch && watchNeeds),
+  ...(plugin.page && pageNeeds),
+});
+
+const readPage =
+  (page: NonNullable<DefinedPlugin['page']>) =>
+  async (_: unknown, host: RequestHost & Pick<PluginContext<unknown>, 'files'>) => {
+    const reads: PageHost = {
+      readRuns: () => host.need(ReadRuns._tag, undefined) as never,
+      readRun: run => host.need(ReadRun._tag, { run }) as never,
+      readEvents: since => host.need(ReadPageEvents._tag, { since }) as never,
+    };
+    return Schema.encodeUnknownSync(page.schema)(await page.read({ ...host, ...reads }));
+  };
 
 const watchEvents = (watch: PluginWatch<unknown>) =>
   async function* (_: unknown, host: RequestHost & Pick<PluginContext<unknown>, 'files'>) {
@@ -76,6 +94,7 @@ export const readHooks = (plugin: DefinedPlugin) => {
         hook: run,
       };
   }
+  if (plugin.page) hooks[ReadPage._tag] = { digest: readDigest(ReadPage), hook: readPage(plugin.page) as never };
   return hooks;
 };
 
@@ -83,6 +102,7 @@ export const makeDescription = (plugin: DefinedPlugin): typeof PluginDescription
   name: plugin.name,
   needs: readNeeds(plugin),
   ...(plugin.env && { env: plugin.env }),
+  ...(plugin.page && { page: Struct.pick(plugin.page, ['title', 'watch']) }),
   handles: Record.map(readHooks(plugin), hook => Struct.pick(hook, ['digest', 'stream'])),
   ...(plugin.settingsSchema && {
     settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`),
@@ -101,7 +121,18 @@ export const makeDescription = (plugin: DefinedPlugin): typeof PluginDescription
   })),
 });
 
-const served = new Set(['name', 'settingsSchema', 'claims', 'on', 'needs', 'handles', 'triggers', 'env', 'watch']);
+const served = new Set([
+  'name',
+  'settingsSchema',
+  'claims',
+  'on',
+  'needs',
+  'handles',
+  'triggers',
+  'env',
+  'watch',
+  'page',
+]);
 const shipped = Symbol.for('agentgraph.shipped');
 const hooks = new Set<string>(Record.collect(sent, (_, { hook }) => hook));
 
