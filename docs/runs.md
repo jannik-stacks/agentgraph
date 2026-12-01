@@ -91,7 +91,7 @@ export const Total = Schema.Struct({
 
 The engine keeps one total file per run and measure definition. It reads complete lines after the two saved byte offsets, first from the trace and then from checks. It saves the new offsets and values together. An unfinished line waits for its newline. If a saved total fails to decode or an offset loses its newline boundary, the engine starts again from the beginning. <!-- code: src/run/totals.ts#Total src/run/totals.ts#readTotal src/run/totals.ts#readTotalTail -->
 
-Run spend sums usage events, event hook charges and check entries. The final session summary repeats usage and adds no charge to this total. Session hooks and the status header read stored spend. <!-- code: src/result.ts#spendMeasures src/run/events.ts#readRunSpend src/run/settle.ts#writeStatus -->
+Run spend sums the cost of usage events, event hook charges and check entries, and the input and output tokens of usage events. Check entries carry no token counts. The final session summary repeats usage and adds no charge to this total. Session hooks and the status header read stored spend. <!-- code: src/result.ts#spendMeasures src/run/events.ts#readRunSpend src/run/settle.ts#writeStatus -->
 
 ## The check record
 

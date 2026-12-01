@@ -3,6 +3,7 @@ import { Rpc, RpcSchema } from 'effect/rpc';
 import { Event, issueStatuses, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
+import { OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
 import { CommandLimits, Positive, ResourceUsage, SandboxError } from './types.ts';
 
@@ -106,7 +107,7 @@ export const SessionResult = Schema.UndefinedOr(
       })
     ),
     minutes: Schema.optionalKey(Positive),
-    costNote: Schema.optionalKey(Schema.String),
+    costNote: OptionalText,
     watch: Schema.optionalKey(Watch),
   })
 );
@@ -115,7 +116,7 @@ const SessionChecked = Rpc.make('session.checked', {
   payload: {
     labels: Schema.optionalKey(Schema.Array(Schema.String)),
     events: Schema.optionalKey(Schema.Array(Event)),
-    spend: Schema.Struct({ usd: Schema.Finite, unpriced: Schema.optionalKey(Schema.String) }),
+    spend: Schema.Struct({ usd: Schema.Finite, input: Schema.Finite, output: Schema.Finite, unpriced: OptionalText }),
     minutes: Schema.Finite,
     stop: Schema.optionalKey(Schema.Literal('timeout')),
   },

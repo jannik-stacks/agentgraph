@@ -105,12 +105,14 @@ A failed delivery or status hook logs a warning. A failed session hook requests 
 export const spendMeasures = {
   usd: { op: 'sum', of: ['sessionEvent.usd', 'hook.usd', 'usd'] },
   unpriced: { op: 'last', of: ['sessionEvent.unpriced', 'unpriced'] },
+  input: { op: 'sum', of: ['sessionEvent.input'] },
+  output: { op: 'sum', of: ['sessionEvent.output'] },
 } as const satisfies Record<string, Measure>;
 ```
 
-`limits` returns `watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: next.usdPerRun.value } } } }`. Each measure takes the first present path in `of`. Optional `where` fields require exact matches. The operations are `sum`, `count`, `max`, `min` and `last`. <!-- code: src/result.ts#Measure src/result.ts#makeNextValue src/plugins/limits.ts -->
+`limits` returns `watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: next.usdPerRun.value } } } }`. Each measure takes the first present path in `of`. Optional `where` fields require exact matches. The operations are `sum`, `count`, `max`, `min` and `last`. A `sum` adds only numbers, so the string `output` of a tool event adds nothing. <!-- code: src/result.ts#Measure src/result.ts#makeNextValue src/plugins/limits.ts -->
 
-After each harness event appended to a run trace, the engine folds unread trace and check lines into the run's totals. When a pass condition changes in either direction, the engine calls all session hooks with the run's spend. The hook receives no separate value for a custom measure. Judge sessions buffer their events and have no live watch. See [run storage](runs.md). <!-- code: src/run/execute.ts#openSession src/run/live.ts#startSessionWatch src/run/totals.ts#readTotalTail src/run/events.ts#readRunSpend -->
+After each harness event appended to a run trace, the engine folds unread trace and check lines into the run's totals. When a pass condition changes in either direction, the engine calls all session hooks with the run's spend: `{ usd, input, output, unpriced? }`. `input` and `output` are the token counts of the run's usage events; `input` includes cache reads and writes. The hook receives no separate value for a custom measure. Judge sessions buffer their events and have no live watch. See [run storage](runs.md). <!-- code: src/run/execute.ts#openSession src/run/live.ts#startSessionWatch src/run/totals.ts#readTotalTail src/run/events.ts#readRunSpend -->
 
 The timing of a session’s cost updates depends on its harness. The opencode parser reads each `step-finish`, pi reads assistant `message_end`, Claude reads the final result and Codex reads `turn.completed`. <!-- code: harnesses/opencode.ts#opencode harnesses/pi.ts#pi harnesses/claude.ts#claude harnesses/codex.ts#makeCodexHarness -->
 

@@ -204,7 +204,7 @@ describe('syncIssue with an on.event hook', () => {
     expect(readHookLines(where)).toEqual([
       { event: at(5), plugin: 'priced', move: 'none', why: 'for a person', usd: 0.25 },
     ]);
-    expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.25 });
+    expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.25, input: 0, output: 0 });
   });
 
   it.each([
@@ -250,7 +250,7 @@ describe('syncIssue with an on.event hook', () => {
     await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
     expect([specs.length, await seen(run)]).toEqual([0, ['waiting', undefined]]);
     expect(readHookLines(where)).toEqual([{ event: at(5), plugin: 'paid', move: 'none', usd: 0.25 }]);
-    expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.25 });
+    expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.25, input: 0, output: 0 });
     writeFileSync(`${log}.up`, '');
     await run(syncIssue(graph, { issue: 7 }));
     expect(calls().map(c => c[3])).toEqual([null, 'none', 'none']);
