@@ -1,12 +1,13 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Predicate, type Redacted, Record, Schema, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
-import type { Applied, Event } from './event.ts';
+import type { Applied } from './event.ts';
 import type { KeyLocation } from './keys.ts';
 import type { FieldProposal } from './proposal.ts';
 import {
   type Binding,
   type Events,
+  type Deliver,
   type ReadInstances,
   readDigest,
   readRequest,
@@ -57,6 +58,7 @@ export type RequestHost = Omit<RequestContext<unknown, unknown>, 'keys' | 'needs
     claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
     write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;
     readInstances: () => Promise<Rpc.Success<typeof ReadInstances>>;
+    deliver: (delivery: Rpc.Payload<typeof Deliver>) => Promise<Rpc.Success<typeof Deliver>>;
   }>;
 export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;
 
@@ -86,8 +88,7 @@ export const makeHandler = <R extends PluginRequest>(
 ) => ({ [request._tag]: { ...describeRequest(request), hook: runHook(request, run as RequestHook, run) } });
 
 export const makeWatch =
-  (events: RequestHook) =>
-  async (host: RequestHost & { deliver: (delivery: { instance: string; events: Event[] }) => unknown }) => {
+  (events: RequestHook) => async (host: RequestHost & Required<Pick<RequestHost, 'deliver'>>) => {
     const pumped = (async () => {
       for (let failures = 0; !host.signal.aborted;)
         try {

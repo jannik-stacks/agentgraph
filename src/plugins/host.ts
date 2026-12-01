@@ -4,9 +4,10 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { Record, Redacted, Schema, Struct } from 'effect';
 import type { RequestHost } from '../define.ts';
-import { parseJson } from '../read.ts';
+import type { PluginContext } from '../plugin.ts';
+import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { runRequest } from '../requests.ts';
-import { type DefinedPlugin, makeDescription, readHooks, whyUnserved } from './describe.ts';
+import { type DefinedPlugin, makeDescription, readHooks, readNeeds, whyUnserved } from './describe.ts';
 import {
   CallContext,
   callHeader,
@@ -31,18 +32,25 @@ const serveGroup = async (modules: string[]) => {
   );
   const why = plugins.map(whyUnserved).find(Boolean);
   if (why) throw new Error(why);
-  const needs = plugins.flatMap(plugin => Record.values(plugin.needs ?? {}).map(need => [need.request, need] as const));
+  const needs = plugins.flatMap(plugin => Record.values(readNeeds(plugin)).map(need => [need.request, need] as const));
   const engine = await makeWireClient(join(sockets, 'engine.sock'), secret, Record.fromEntries(needs));
   const requests = plugins.flatMap((plugin, i) => {
     const schema = plugin.settingsSchema as Schema.Codec<unknown, unknown> | undefined;
-    const listed = new Set(Record.values(plugin.needs ?? {}).map(need => need.request));
-    const openHost = (headers: Readonly<Record<string, string>>, signal: AbortSignal): RequestHost => {
+    const listed = new Set(Record.values(readNeeds(plugin)).map(need => need.request));
+    const openHost = (
+      headers: Readonly<Record<string, string>>,
+      signal: AbortSignal
+    ): RequestHost & Pick<PluginContext<unknown>, 'files'> => {
       const context = parseJson(CallContext, headers[contextHeader] ?? '', `plugin ${plugin.name} call`);
       const call = { [callHeader]: headers[callHeader] ?? '' };
       return {
         ...Struct.pick(context, ['caller', 'operation', 'handled', 'key', 'repo', 'tracker']),
         subject: context.subject ?? undefined,
-        files: { dir: files[i]! },
+        files: {
+          dir: files[i]!,
+          read: path => readFileUnder(files[i]!, path),
+          write: (path, text) => writeFileUnder(files[i]!, path, text),
+        },
         log: line => console.error(`${plugin.name}: ${line}`),
         signal,
         settings: schema && context.settings !== undefined ? decode(schema, context.settings) : context.settings,

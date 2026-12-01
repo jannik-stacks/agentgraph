@@ -141,7 +141,7 @@ describe('a plugin listed with container', () => {
       const stop = await registry.watches[name]!({
         data,
         env: {},
-        readInstances: async () => [{ name: 'main', on: {} }] as never,
+        readInstances: async () => [{ name: 'main', repo: 'acme/app', every: 5, on: {} }] as never,
         deliver: async delivery => (delivered.resolve(delivery), { added: 1, dropped: 0 }),
       });
       const { instance } = await delivered.promise;
@@ -150,6 +150,24 @@ describe('a plugin listed with container', () => {
     };
     expect(await watchOnce('lister')).toBe('main');
     expect(await watchOnce('sneak')).toMatch(/^refused: .*instances\.read/);
+  });
+
+  it('runs a custom watch in the plugin process and returns each delivery result to it', async () => {
+    rmSync(join(data, 'plugins', 'looper'), { recursive: true, force: true });
+    const registry = await readPlugins([], { './looper.ts': {} }, { dir });
+    const delivered = Promise.withResolvers<unknown>();
+    const stop = await registry.watches.looper!({
+      data,
+      env: {},
+      readInstances: async () => [{ name: 'main', repo: 'acme/app', every: 5, on: {} }] as never,
+      deliver: async delivery => (delivered.resolve(delivery), { why: 'placeholder' }),
+    });
+    expect(await delivered.promise).toMatchObject({ instance: 'main', sweep: true, events: [{ actor: 'acme/app' }] });
+    expect(await readMarker(join(data, 'plugins', 'looper', 'delivered'), '{"why":"placeholder"}')).toBe(
+      '{"why":"placeholder"}'
+    );
+    await stop();
+    expect(await readMarker(join(data, 'plugins', 'looper', 'stopped'))).toBe('true');
   });
 
   it('gives a served plugin a streaming need it can read and cancel across the wire', async () => {
@@ -634,9 +652,7 @@ describe('the shared plugin process', () => {
     await expect(readPlugins([], { './watcher.ts': {} }, { dir })).rejects.toThrow(
       'plugin watcher defines watch, which a plugin process does not serve'
     );
-    await expect(readPlugins([], { './hidden.ts': {} }, { dir })).rejects.toThrow(
-      'plugin hidden defines watch, which a plugin process does not serve'
-    );
+    expect(Object.keys((await readPlugins([], { './hidden.ts': {} }, { dir })).watches)).toEqual(['hidden']);
   });
 
   it('serves a ./path trigger that is only a settings schema and refuses one with functions', async () => {

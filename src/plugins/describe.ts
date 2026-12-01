@@ -1,12 +1,36 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Record, Schema, type SchemaAST, Struct } from 'effect';
-import type { definePlugin, RequestHook } from '../define.ts';
+import { type definePlugin, formatNeeds, type RequestHook, type RequestHost } from '../define.ts';
 import { isRecord } from '../meta.ts';
-import type { Trigger } from '../plugin.ts';
-import { readDigest, sent } from '../requests.ts';
+import type { PluginContext, PluginWatch, Trigger } from '../plugin.ts';
+import { Deliver, ReadInstances, readDigest, sent } from '../requests.ts';
 import { type PluginDescription, SchemaDocument } from '../serve.ts';
 
-export type DefinedPlugin = ReturnType<typeof definePlugin>;
+export type DefinedPlugin = ReturnType<typeof definePlugin> & {
+  triggers?: Record<string, Pick<Trigger, 'settingsSchema'>>;
+  env?: readonly string[];
+  watch?: PluginWatch<unknown>;
+};
+
+const watchNeeds = formatNeeds({ readInstances: ReadInstances, deliver: Deliver });
+
+export const readNeeds = (plugin: DefinedPlugin) => ({ ...plugin.needs, ...(plugin.watch && watchNeeds) });
+
+const watchEvents = (watch: PluginWatch<unknown>) =>
+  async function* (_: unknown, host: RequestHost & Pick<PluginContext<unknown>, 'files'>) {
+    const stop = await watch({
+      ...host,
+      readInstances: () => host.need(ReadInstances._tag, undefined) as never,
+      deliver: delivery => host.need(Deliver._tag, delivery) as never,
+    });
+    try {
+      yield* await new Promise<never[]>(resolve =>
+        host.signal.addEventListener('abort', () => resolve([]), { once: true })
+      );
+    } finally {
+      await stop();
+    }
+  };
 
 const notNull = { type: ['object', 'array', 'string', 'number', 'boolean'] };
 
@@ -43,7 +67,8 @@ const toDocument = (schema: Schema.Top, where: string) => {
 export const readHooks = (plugin: DefinedPlugin) => {
   const hooks: Record<string, { stream?: true; digest: string; hook: RequestHook }> = { ...plugin.handles };
   for (const [tag, { request, hook }] of Record.toEntries(sent)) {
-    const run = plugin.on?.[hook];
+    const run =
+      plugin.on?.[hook] ?? (tag === 'events' && plugin.watch ? (watchEvents(plugin.watch) as never) : undefined);
     if (run)
       hooks[tag] = {
         digest: readDigest(request),
@@ -54,14 +79,9 @@ export const readHooks = (plugin: DefinedPlugin) => {
   return hooks;
 };
 
-export const makeDescription = (
-  plugin: DefinedPlugin & {
-    triggers?: Record<string, Pick<Trigger, 'settingsSchema'>>;
-    env?: readonly string[];
-  }
-): typeof PluginDescription.Type => ({
+export const makeDescription = (plugin: DefinedPlugin): typeof PluginDescription.Type => ({
   name: plugin.name,
-  needs: plugin.needs ?? {},
+  needs: readNeeds(plugin),
   ...(plugin.env && { env: plugin.env }),
   handles: Record.map(readHooks(plugin), hook => Struct.pick(hook, ['digest', 'stream'])),
   ...(plugin.settingsSchema && {
@@ -81,16 +101,15 @@ export const makeDescription = (
   })),
 });
 
-const served = new Set(['name', 'settingsSchema', 'claims', 'on', 'needs', 'handles', 'triggers', 'env']);
+const served = new Set(['name', 'settingsSchema', 'claims', 'on', 'needs', 'handles', 'triggers', 'env', 'watch']);
 const shipped = Symbol.for('agentgraph.shipped');
 const hooks = new Set<string>(Record.collect(sent, (_, { hook }) => hook));
 
 export const whyUnserved = (plugin: Record<string, unknown>) => {
   const on = isRecord(plugin.on) ? plugin.on : {};
   const parts = [
-    ...new Set([...Object.keys(plugin), ...('watch' in plugin ? ['watch'] : [])])
-      .values()
-      .filter(key => plugin[key] !== undefined && !served.has(key)),
+    ...Object.keys(plugin).filter(key => plugin[key] !== undefined && !served.has(key)),
+    ...(plugin.watch !== undefined && on.events ? ['watch'] : []),
     ...Object.keys(on).flatMap(hook => (hooks.has(hook) ? [] : [`on.${hook}`])),
     ...Object.entries(isRecord(plugin.triggers) ? plugin.triggers : {}).flatMap(([key, trigger]) =>
       Object.keys(Object(trigger)).flatMap(part => (part === 'settingsSchema' ? [] : [`triggers.${key}.${part}`]))

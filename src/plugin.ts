@@ -31,6 +31,7 @@ import { Handle, makeDockerArgs, makeProcessArgs, Placement, PluginDescription, 
 import type { Run, Trace } from './types.ts';
 import {
   type CheckLogin,
+  Deliver,
   ReadCredential,
   ReadInstances,
   type Requests,
@@ -126,11 +127,7 @@ export type WatchInstance = {
 export type WatchContext<S = undefined> = PluginContext<S> & {
   readonly signal?: AbortSignal;
   readInstances: () => Promise<WatchInstance[]>;
-  deliver: (delivery: {
-    instance: string;
-    events: readonly Event[];
-    sweep?: true;
-  }) => Promise<{ added: number; dropped: number } | { why: string }>;
+  deliver: NonNullable<RequestHost['deliver']>;
 };
 export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
 export { PageData, type PageHost, type PageView } from './page.ts';
@@ -487,6 +484,9 @@ export const readPlugins = async (
         ...makeHandler(ReadInstances, (_, { readInstances }) =>
           readInstances ? readInstances() : Promise.reject(new Error('instances.read is open to watches only'))
         ),
+        ...makeHandler(Deliver, (delivery, { deliver }) =>
+          deliver ? deliver(delivery) : Promise.reject(new Error('watch.deliver is open to watches only'))
+        ),
         ...makeHandler(ReadCredential, ({ reference }, host) =>
           readCredential(reference, host, table.handlers.get(RunCommand._tag)?.plugin)
         ),
@@ -495,14 +495,14 @@ export const readPlugins = async (
   ];
   const openRequests = (
     plugin: string,
-    h: PluginHost & Partial<Pick<WatchContext, 'readInstances'> & Pick<RequestHost, 'repo' | 'tracker'>>,
+    h: PluginHost & Partial<Pick<WatchContext, 'readInstances' | 'deliver'> & Pick<RequestHost, 'repo' | 'tracker'>>,
     signal = new AbortController().signal,
     subject?: Subject,
     operation = plugin === 'engine' ? randomUUID() : plugin
   ) =>
     makeDispatch(table, other => ({
       ...contexts[other]!(h),
-      ...Struct.pick(h, ['readInstances', 'repo', 'tracker']),
+      ...Struct.pick(h, ['readInstances', 'deliver', 'repo', 'tracker']),
       signal,
     }))(plugin, { caller: 'engine', subject, operation });
   const pages: Record<
