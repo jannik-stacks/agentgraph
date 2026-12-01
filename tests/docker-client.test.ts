@@ -4,6 +4,7 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { Effect, Exit, Layer, Logger, Redacted, type Scope, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerArgs, ensureDockerHost, readImage } from '../src/plugins/runners/docker.ts';
+import { makeGitAuth } from '../src/plugins/github.ts';
 import { ensureInstance } from '../src/instance.ts';
 import { commitCheckoutOnce } from '../src/git.ts';
 import {
@@ -536,7 +537,7 @@ describe('docker checkout', () => {
     const token = 'ghs_secret_token_value';
     const header = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
     try {
-      const layer = dockerSandbox({ data, origin: origin(), token: Effect.succeed(token) });
+      const layer = dockerSandbox({ data, origin: origin(), auth: Effect.succeed(makeGitAuth(token)) });
       const exit = await use(layer, s => Effect.andThen(s.checkout('main'), s.checkout('main')));
       expect(Exit.isSuccess(exit)).toBe(true);
     } finally {

@@ -255,7 +255,7 @@ export const makeTrackerSetup = async (
     throw new Error(`tracker ${picked.plugin} keeps its issues outside ${dir}; it wraps the folder it is given`);
   return {
     ...read,
-    ...(handles(ReadCheckoutToken) && { token: send(ReadCheckoutToken) }),
+    ...(handles(ReadCheckoutToken) && { auth: send(ReadCheckoutToken) }),
     layer: (trust?: readonly string[], as?: string) =>
       makeLayer(read.links ? s.studio : '', trust, read.local ? as : undefined),
     watches: Object.fromEntries(
@@ -292,7 +292,7 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
     const runner = runners([s.runner, s.config], () => pickRunner(s.runner, s.config));
     return Layer.unwrap(
       Effect.gen(function* () {
-        const { layer: tracker, origin, mirror, push, token } = yield* Effect.promise(() => current);
+        const { layer: tracker, origin, mirror, push, auth } = yield* Effect.promise(() => current);
         const found = yield* Effect.promise(() => runner);
         if ('problem' in found) return yield* Effect.die(new Error(found.problem));
         const sandbox = makeSandbox({
@@ -300,7 +300,7 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
           origin,
           ...(mirror && { mirror }),
           ...(push && { push }),
-          ...(token && { token }),
+          ...(auth && { auth }),
           run: found.run({ data: s.data, env: s.pluginEnv }),
         }).pipe(Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s)))));
         const config = yield* readHarnessFile(s).pipe(

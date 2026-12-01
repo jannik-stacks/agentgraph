@@ -74,12 +74,6 @@ const removeCheckout = (data: string, id: string) =>
 const fetched = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*', '+HEAD:refs/remotes/origin/HEAD'];
 const outputLimit = 64 << 10;
 
-const auth = (token: string) => ({
-  GIT_CONFIG_COUNT: '1',
-  GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
-  GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
-});
-
 export const removeBranch = (
   git: string,
   branch: string,
@@ -219,7 +213,7 @@ export const makeSandbox = (o: {
   origin: string;
   mirror?: string;
   push?: string;
-  token?: Effect.Effect<string, TrackerError>;
+  auth?: Effect.Effect<Readonly<Record<string, string>>, TrackerError>;
   run: RunCommandCall;
 }): Layer.Layer<Sandbox, never, Runner> =>
   Layer.effect(
@@ -249,7 +243,7 @@ export const makeSandbox = (o: {
             configured = true;
             return;
           }
-          const env = o.token ? auth(yield* Effect.mapError(o.token, e => makeInfraError(e.message))) : {};
+          const env = o.auth ? yield* Effect.mapError(o.auth, e => makeInfraError(e.message)) : {};
           if (!existsSync(join(mirror, 'HEAD'))) {
             yield* Effect.promise(() => mkdir(dirname(mirror), { recursive: true }));
             const part = `${mirror}.${randomBytes(4).toString('hex')}`;

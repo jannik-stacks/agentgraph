@@ -34,7 +34,10 @@ export const ReadEvents = Rpc.make('subjects.events', {
 
 export const ReadBase = Rpc.make('checkout.base', { success: Schema.String, error: TrackerError });
 
-export const ReadCheckoutToken = Rpc.make('checkout.token', { success: Schema.String, error: TrackerError });
+export const ReadCheckoutToken = Rpc.make('checkout.token', {
+  success: Schema.Record(Schema.String, Schema.String),
+  error: TrackerError,
+});
 
 export const ReadTracker = Rpc.make('tracker.read', {
   success: Schema.Struct({
