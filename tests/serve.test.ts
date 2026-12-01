@@ -8,16 +8,20 @@ import { Rpc } from 'effect/rpc';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, type HookContext, type PluginHost, readPlugins, Refused } from '../src/plugin.ts';
-import { eyes, limits, schedule } from '../src/plugins/index.ts';
+import { defaults, eyes, limits, schedule } from '../src/plugins/index.ts';
+import { findTriggerCalls } from '../src/verbs.ts';
+import { findTriggerColumns } from '../src/run/events.ts';
+import type { Event } from '../src/event.ts';
 import config from '../agentgraph.config.ts';
 import { Cwd, Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
+import { Say } from './fixtures/remote/greet.ts';
 import { First } from './fixtures/remote/relay.ts';
 import { Fail, PairPid } from './fixtures/remote/pair.ts';
 import { makeDockerArgs, makeProcessArgs, startGroup } from '../src/serve.ts';
 import echo, { Echo } from './fixtures/remote/echo.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
-import { makeTestHookContext, makeTestTracker, tmp, write } from './kit.ts';
+import { makeRun, makeTestHookContext, makeTestTracker, tmp, write } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const saved = process.env.AGENTGRAPH_DATA;
@@ -140,7 +144,7 @@ describe('a plugin listed with container', () => {
       const stop = await registry.watches[name]!({
         data,
         env: {},
-        readInstances: async () => [{ name: 'main', on: {} }] as never,
+        readInstances: async () => [{ name: 'main', repo: 'acme/app', every: 5, on: {} }] as never,
         deliver: async delivery => (delivered.resolve(delivery), { added: 1, dropped: 0 }),
       });
       const { instance } = await delivered.promise;
@@ -149,6 +153,24 @@ describe('a plugin listed with container', () => {
     };
     expect(await watchOnce('lister')).toBe('main');
     expect(await watchOnce('sneak')).toMatch(/^refused: .*instances\.read/);
+  });
+
+  it('runs a custom watch in the plugin process and returns each delivery result to it', async () => {
+    rmSync(join(data, 'plugins', 'looper'), { recursive: true, force: true });
+    const registry = await readPlugins([], { './looper.ts': {} }, { dir });
+    const delivered = Promise.withResolvers<unknown>();
+    const stop = await registry.watches.looper!({
+      data,
+      env: {},
+      readInstances: async () => [{ name: 'main', repo: 'acme/app', every: 5, on: {} }] as never,
+      deliver: async delivery => (delivered.resolve(delivery), { why: 'placeholder' }),
+    });
+    expect(await delivered.promise).toMatchObject({ instance: 'main', sweep: true, events: [{ actor: 'acme/app' }] });
+    expect(await readMarker(join(data, 'plugins', 'looper', 'delivered'), '{"why":"placeholder"}')).toBe(
+      '{"why":"placeholder"}'
+    );
+    await stop();
+    expect(await readMarker(join(data, 'plugins', 'looper', 'stopped'))).toBe('true');
   });
 
   it('gives a served plugin a streaming need it can read and cancel across the wire', async () => {
@@ -517,10 +539,110 @@ describe('a plugin group', () => {
   });
 });
 
+const makeEvent = (more: Partial<Event>): Event => ({
+  id: '1',
+  issue: 7,
+  kind: 'label',
+  actor: 'me',
+  bot: false,
+  trusted: true,
+  at: '',
+  ...more,
+});
+
 describe('the shared plugin process', () => {
   const sockets = join(data, 'sockets');
   const count = () => (mkdirSync(sockets, { recursive: true }), readdirSync(sockets).length);
   const host: PluginHost = { data, env: {} };
+
+  it('sends settings with each call, so registries with other settings share one process', async () => {
+    const before = count();
+    const [hi, ho] = await Promise.all(
+      ['hi', 'ho'].map(greeting => readPlugins([], { './greet.ts': { greeting } }, { dir }))
+    );
+    const say = async (registry: Awaited<ReturnType<typeof readPlugins>> | undefined) =>
+      (await registry!.openRequests('engine', host).need('greet.say', undefined, Say)) as {
+        greeting: string;
+        pid: number;
+      };
+    const [first, second] = [await say(hi), await say(ho)];
+    expect([first.greeting, second.greeting]).toEqual(['hi', 'ho']);
+    expect(first.pid).toBe(second.pid);
+    expect(count()).toBe(before + 1);
+  });
+
+  it('serves a ./path plugin that reads its declared env with each call', async () => {
+    const registry = await readPlugins([], { './token.ts': {} }, { dir });
+    expect(registry.env.token).toEqual(['AGENTGRAPH_STUDIO_TOKEN']);
+    const check = (env: PluginHost['env']) =>
+      registry.openRequests('engine', { data, env }).need('login.check', {
+        url: 'http://studio/auth/login?token=placeholder',
+        headers: {},
+      });
+    await expect(check({ AGENTGRAPH_STUDIO_TOKEN: 'placeholder' })).resolves.toEqual({ kind: 'user', user: 'token' });
+    await expect(check({ AGENTGRAPH_STUDIO_TOKEN: 'other' })).resolves.toEqual({ kind: 'refuse', why: 'wrong token' });
+  });
+
+  it('serves a ./path page and answers its reads of runs, a run and events through the engine', async () => {
+    const registry = await readPlugins([], { './pager.ts': {} }, { dir });
+    const page = registry.pages.pager!;
+    expect([page.title, page.watch]).toEqual(['Pager', ['notes']]);
+    const event = {
+      id: '1',
+      issue: 7,
+      kind: 'label' as const,
+      label: 'go',
+      actor: 'me',
+      bot: false,
+      trusted: true,
+      at: '',
+    };
+    const read = await page.read({
+      data,
+      env: {},
+      readRuns: async () => [makeRun({ id: 'run-7' })],
+      readRun: async run => ({ checks: [], trace: run === 'run-7' ? [] : ([{ at: '' }] as never) }),
+      readEvents: async () => [event],
+    });
+    expect(read).toEqual({ views: [{ view: 'text', text: `run-7 0 1 ${join(data, 'plugins', 'pager')}` }] });
+  });
+
+  it('serves defaults from data, so the engine matches its issues key and reads its columns itself', async () => {
+    const registry = await readPlugins([], { './defaults.ts': {} }, { dir });
+    const issues = { label: 'go', column: 'Ready', project: 'acme/1' };
+    const w = { name: 'w', on: { issues } };
+    const graph = { workflows: { w }, registry } as never;
+    const calls = (more: Partial<Event>) => findTriggerCalls(graph, w, makeEvent(more)).map(c => [c.verb, c.input]);
+    expect([
+      calls({ kind: 'label', label: 'go' }),
+      calls({ kind: 'reopened', label: 'go' }),
+      calls({ kind: 'label', label: 'other' }),
+      calls({ kind: 'unlabel', label: 'go' }),
+      calls({ kind: 'column', column: { name: 'Ready', project: 'acme/1' } }),
+      calls({ kind: 'column', column: { name: 'Ready', project: 'acme/2' } }),
+    ]).toEqual([
+      [['start', {}]],
+      [['start', {}]],
+      [],
+      [['stop', { why: 'the go label was removed' }]],
+      [['start', {}]],
+      [],
+    ]);
+    expect(findTriggerColumns(graph)).toEqual(['acme/1']);
+    expect(
+      findTriggerColumns({ workflows: { w: { ...w, on: { issues: { column: 'Ready' } } } }, registry } as never)
+    ).toEqual([]);
+    expect(
+      findTriggerColumns({ workflows: { w: { ...w, on: { issues: { label: 'go' } } } }, registry } as never)
+    ).toBeUndefined();
+    expect(() =>
+      Schema.decodeUnknownSync(registry.triggers.issues!.settingsSchema)(
+        { project: 'acme/1' },
+        { onExcessProperty: 'error' }
+      )
+    ).toThrow();
+    await expect(readPlugins([defaults()], { defaults: { group: 'x' } })).resolves.toBeDefined();
+  });
 
   it('serves a ./path plugin without group or container', async () => {
     const registry = await readPlugins([], { './crash.ts': {}, './pair.ts': {} }, { dir });
@@ -605,8 +727,17 @@ describe('the shared plugin process', () => {
     await expect(readPlugins([], { './watcher.ts': {} }, { dir })).rejects.toThrow(
       'plugin watcher defines watch, which a plugin process does not serve'
     );
-    await expect(readPlugins([], { './hidden.ts': {} }, { dir })).rejects.toThrow(
-      'plugin hidden defines watch, which a plugin process does not serve'
+    expect(Object.keys((await readPlugins([], { './hidden.ts': {} }, { dir })).watches)).toEqual(['hidden']);
+  });
+
+  it('serves a ./path trigger that is only a settings schema and refuses one with functions', async () => {
+    const registry = await readPlugins([], { './keyed.ts': {} }, { dir });
+    const ready = registry.triggers.ready!;
+    expect(ready.plugin).toBe('keyed');
+    expect(Schema.decodeUnknownSync(ready.settingsSchema)({ label: 'go' })).toEqual({ label: 'go' });
+    expect(() => Schema.decodeUnknownSync(ready.settingsSchema)({ label: 7 })).toThrow();
+    await expect(readPlugins([], { './matcher.ts': {} }, { dir })).rejects.toThrow(
+      'plugin matcher defines triggers.ready.move, which a plugin process does not serve'
     );
   });
 

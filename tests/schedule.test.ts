@@ -70,7 +70,7 @@ const watchHost = (deliver: (delivery: unknown) => unknown, lines: string[] = []
     ...makeTestHookContext(),
     signal: controller.signal,
     log: (line: string) => lines.push(line),
-    deliver: async (delivery: unknown) => deliver(delivery),
+    deliver: async (delivery: unknown) => (deliver(delivery), { added: 1, dropped: 0 }),
   };
   return { host, stop: (watching: () => Promise<unknown>) => (controller.abort(), watching()) };
 };

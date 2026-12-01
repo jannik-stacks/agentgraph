@@ -1,7 +1,6 @@
 import { readIssueNumber } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
-import { defaults } from '../src/plugins/defaults.ts';
-import { eyes } from '../src/plugins/index.ts';
+import { defaults, eyes } from '../src/plugins/index.ts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect } from 'effect';

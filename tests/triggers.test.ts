@@ -93,10 +93,7 @@ const stars = makePlugin({
   triggers: {
     starred: {
       settingsSchema: Schema.Struct({ label: Schema.String }),
-      match: (event, { label }) => {
-        const claimed = { verb: 'start', input: {}, trusted: true, source: { trusted: true } };
-        return event.kind === 'label' && event.label === label ? claimed : undefined;
-      },
+      match: [{ kinds: ['label'], equal: { label: 'label' }, call: { verb: 'start', input: {} } }],
     },
   },
 });

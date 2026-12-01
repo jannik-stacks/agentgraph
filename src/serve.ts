@@ -17,6 +17,7 @@ import {
   type JsonSchema,
   Layer,
   Record,
+  Redacted,
   Schema,
   Scope,
   SchemaRepresentation,
@@ -26,10 +27,11 @@ import {
 import { FetchHttpClient, HttpRouter } from 'effect/http';
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import type { RequestHook, RequestHost } from './define.ts';
-import { Subject } from './event.ts';
+import { Subject, TriggerData } from './event.ts';
 import { keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
+import { ReadPage } from './page.ts';
 import { readDigest, RequestFailure, sent } from './requests.ts';
 import { dockerRunArgs, sandboxImage } from './types.ts';
 
@@ -70,8 +72,15 @@ export const PluginDescription = Schema.Struct({
   ),
   handles: Schema.Record(Schema.String, Handle),
   settings: Schema.optionalKey(SchemaDocument),
+  env: Schema.optionalKey(Schema.Array(Schema.String)),
+  page: Schema.optionalKey(
+    Schema.Struct({ title: Schema.String, watch: Schema.optionalKey(Schema.Array(Schema.String)) })
+  ),
   claims: Schema.Array(
     Schema.Struct({ at: Schema.Literals([...keyLocations, 'on']), key: Schema.String, schema: SchemaDocument })
+  ),
+  triggers: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Struct({ schema: SchemaDocument, ...TriggerData.fields }))
   ),
 });
 
@@ -91,6 +100,8 @@ export const CallContext = Schema.Struct({
     })
   ),
   meta: Schema.optionalKey(Schema.Unknown),
+  settings: Schema.optionalKey(Schema.Unknown),
+  env: Schema.Record(Schema.String, Schema.String),
   key: Schema.optionalKey(Schema.Unknown),
   claims: Schema.Record(Schema.String, Schema.Unknown),
 });
@@ -311,7 +322,7 @@ type Described = readonly (typeof PluginDescription.Type)[];
 
 type GroupSpec = {
   name: string;
-  plugins: { name: string; module: string; settings: unknown; described?: Described[number] }[];
+  plugins: { name: string; module: string; described?: Described[number] }[];
   container: typeof ContainerSettings.Type | undefined;
   data: string;
   startMs?: number;
@@ -338,9 +349,7 @@ const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, kno
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  child.stdin.write(
-    `${JSON.stringify(spec.plugins.map((plugin, i) => ({ files: files[i], settings: plugin.settings ?? {} })))}\n`
-  );
+  child.stdin.write(`${JSON.stringify(files)}\n`);
   const exited = once(child, 'close').catch((error: Error) => [error.message]);
   let tail = '';
   createInterface({ input: child.stderr }).on('line', line => {
@@ -404,10 +413,8 @@ const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, kno
 
 type ServedGroup = Awaited<ReturnType<typeof openGroup>>;
 
-const makeServedPlugin = (
-  { name, needs, handles, settings, claims }: typeof PluginDescription.Type,
-  connect: () => Promise<ServedGroup>
-) => {
+const makeServedPlugin = (description: typeof PluginDescription.Type, connect: () => Promise<ServedGroup>) => {
+  const { name, handles, settings, claims, page, triggers } = description;
   const keys = claims.flatMap(claim => (claim.at === 'settings' && claim.key !== name ? [claim.key] : []));
   const send =
     (tag: string): RequestHook =>
@@ -416,8 +423,9 @@ const makeServedPlugin = (
       const call = randomUUID();
       group.calls.set(call, host);
       const context: typeof CallContext.Encoded = {
-        ...Struct.pick(host, ['caller', 'operation', 'handled', 'repo', 'tracker']),
+        ...Struct.pick(host, ['caller', 'operation', 'handled', 'repo', 'tracker', 'settings']),
         subject: host.subject ?? null,
+        env: Record.map(host.env, Redacted.value),
         meta: host.meta?.read(),
         key: host.key,
         claims: Record.fromEntries(
@@ -431,11 +439,16 @@ const makeServedPlugin = (
     Record.collect(sent, (tag, { hook }) => (Object.hasOwn(handles, tag) ? [[hook, send(tag)] as const] : [])).flat()
   );
   return {
-    name,
+    ...Struct.pick(description, ['name', 'needs', 'env']),
     ...(settings && { settingsSchema: readSchema(settings) }),
     ...(claims.length > 0 && { claims: claims.map(claim => ({ ...claim, schema: readSchema(claim.schema) })) }),
     ...(!Record.isEmptyRecord(on) && { on }),
-    needs,
+    ...(triggers && {
+      triggers: Record.map(triggers, ({ schema, ...data }) => ({ settingsSchema: readSchema(schema), ...data })),
+    }),
+    ...(page && {
+      page: { ...page, schema: Schema.Unknown, read: (host: RequestHost) => send(ReadPage._tag)(undefined, host) },
+    }),
     handles: Record.map(
       Record.filter(handles, (_, tag) => !Object.hasOwn(sent, tag)),
       (handle, tag) => ({ ...handle, hook: send(tag) })

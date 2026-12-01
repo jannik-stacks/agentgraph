@@ -129,7 +129,16 @@ export const Events = Rpc.make('events', {
 
 const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown));
 export const ReadInstances = Rpc.make('instances.read', {
-  success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
+  success: Schema.Array(
+    Schema.Struct({ name: Schema.String, repo: Schema.String, every: Schema.Number, on: OnBlocks })
+  ),
+});
+export const Deliver = Rpc.make('watch.deliver', {
+  payload: { instance: Schema.String, events: Schema.Array(Event), sweep: Schema.optionalKey(Schema.Literal(true)) },
+  success: Schema.Union([
+    Schema.Struct({ added: Schema.Number, dropped: Schema.Number }),
+    Schema.Struct({ why: Schema.String }),
+  ]),
 });
 
 const EnvName = Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/));
