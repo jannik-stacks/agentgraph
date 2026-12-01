@@ -11,8 +11,8 @@ import {
 } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { findSubjects, type Pull, readSubject, writeSubject } from '../../subjects.ts';
-import { type Issue, type Applied, readIssueNumber } from '../../event.ts';
+import { type Pull, ReadFollow, readSubject, writeSubject } from '../../subjects.ts';
+import { type Issue, type Applied, isRunOn, readIssueNumber } from '../../event.ts';
 import type { Proposal } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
@@ -21,7 +21,7 @@ import { startProposedRun } from '../start.ts';
 import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
 import type { Checkout, Run } from '../../types.ts';
-import { pickRunBranch, readRunBranches } from './branch.ts';
+import { readPlacing } from './branch.ts';
 
 const writeSavedWork = (git: Checkout['git'], tree: string, parent: string) =>
   readGit(git, [...gitIdentity, 'commit-tree', tree, '-p', parent, '-m', 'Saved work']);
@@ -65,17 +65,19 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
   Effect.gen(function* () {
     const store = yield* Store;
     const sandbox = yield* Sandbox;
-    const { base: onto, pull: on, head } = yield* pickRunBranch(graph, given, 'follow', { open: issues });
-    const named = onto !== undefined && (yield* readRunBranches(graph, [given], issues))[given.id];
-    if (onto === undefined || !named) return;
-    const to = { branch: onto, pull: on, sha: head ?? (yield* sandbox.readHead(onto)) };
-    const tipSha =
-      (yield* sandbox.readHead(named.branch).pipe(Effect.orElseSucceed(() => undefined))) ?? named.pulls[0]?.head ?? '';
+    const stacked = given.stackBase;
+    if (!stacked) return;
+    const issue = issues.find(t => isRunOn(given, t.number)) ?? (yield* readSubject(given.subject));
+    const { branch, tip, retarget, ...parent } = yield* readPlacing(ReadFollow, graph, given, { issue, open: issues });
+    if (parent.base === undefined || branch === undefined) return;
+    const to = { branch: parent.base, pull: parent.pull, sha: parent.head ?? (yield* sandbox.readHead(parent.base)) };
+    const tipSha = (yield* sandbox.readHead(branch).pipe(Effect.orElseSucceed(() => undefined))) ?? tip ?? '';
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;
     const run = (yield* store.get(given.id)) ?? given;
     const base = run.stackBase;
-    const branch = (yield* readRunBranches(graph, [run], issues))[run.id]?.branch;
-    if (isRunDone(run) || !base || !branch) return;
+    const moved =
+      base?.pull !== stacked.pull || base.branch !== stacked.branch || (run.checkout?.branch ?? branch) !== branch;
+    if (isRunDone(run) || !base || moved) return;
     const landed = to.branch !== base.branch;
     const stuck = `#${base.pull} moved and`;
     const unprompted = base.from !== undefined && run.status === 'waiting' && !run.reason?.includes(stuck);
@@ -94,16 +96,8 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
         : common;
     const clean =
       from && from !== to.sha && !(landed && (yield* mergeTreeOnto(work, to.sha, work.head!, from)).files.length > 0);
-    const pull = landed ? (yield* findSubjects({ branch })).find(p => p.state === 'open') : undefined;
-    const rebase = clean ? [{ kind: 'rebase' as const, branch, from, onto: to.sha }] : [];
-    const retarget = (pull ? [pull] : []).map(p => ({
-      kind: 'pull_request' as const,
-      branch,
-      base: to.branch,
-      title: p.title,
-      body: p.body.replace(/^Stacks on #\d+\.?\s*/gim, to.pull === undefined ? '' : `Stacks on #${to.pull}\n\n`),
-    }));
-    const done = yield* Effect.forEach([...rebase, ...retarget], p =>
+    const rebase: Proposal[] = clean ? [{ kind: 'rebase', branch, from, onto: to.sha }] : [];
+    const done = yield* Effect.forEach([...rebase, ...(landed && retarget ? [retarget] : [])], p =>
       writeSubject(readIssueNumber(run.subject), p, work)
     ).pipe(useRunLink(run));
     yield* writeAppliedTrace(run.id, run.step, done);

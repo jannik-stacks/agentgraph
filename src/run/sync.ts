@@ -3,6 +3,7 @@ import { formatEventLine } from '../context.ts';
 import {
   findSubjects,
   FindWrite,
+  ReadPlan,
   readSubject,
   readSubjectEvents,
   currentRunLinkRef,
@@ -59,7 +60,7 @@ import { writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
 import { formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
-import { pickRunBranch, readRunBranches } from './pull/branch.ts';
+import { readPlacing, readRunBranches } from './pull/branch.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, SessionStop, type StoreError, type Trace, TrackerError } from '../types.ts';
 
@@ -604,7 +605,7 @@ const driveRunningRuns = (s: SyncState) =>
     const live = (yield* store.list({ status: 'running' })).filter(s.mine).filter(r => graph.workflows[r.workflow]);
     const holds = new Map(
       yield* Effect.forEach(live, r =>
-        Effect.map(pickRunBranch(graph, r, 'hold', { open: issues, runs: s.all }), p => [r.id, p.hold] as const)
+        Effect.map(readPlacing(ReadPlan, graph, r, { open: issues, runs: s.all }), p => [r.id, p.hold] as const)
       )
     );
     const hold = (r: Run) => holds.get(r.id);

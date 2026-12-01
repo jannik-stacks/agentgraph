@@ -4,10 +4,12 @@ import { expect, it } from 'vitest';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import pulls from '../src/plugins/pulls.ts';
-import { pickRunBranch, readRunBranches, readWorkedPull } from '../src/run/pull/branch.ts';
+import { readPlacing, readRunBranches, readWorkedPull } from '../src/run/pull/branch.ts';
+import { readOwnBranch } from '../src/run/pull/closed.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { makeSubjectsLayer, PickBranch, ReadBranches, readSubject, Subjects } from '../src/subjects.ts';
+import { makeSubjectsLayer, ReadBranches, ReadFollow, ReadPlan, readSubject, Subjects } from '../src/subjects.ts';
 import { begin } from '../src/workflow.ts';
+import { hostSandbox } from './doubles/sandbox.ts';
 import { makeTestGraph } from './fixtures.ts';
 import { issuePath, makeIssueSubject, tmp, writeIssueAt } from './kit.ts';
 
@@ -37,23 +39,27 @@ const readBranches = (layer: Layer.Layer<Subjects>, payload: Rpc.Payload<typeof 
 
 const started = '2026-10-16T00:00:00.000Z';
 
-type Placing = Rpc.Payload<typeof PickBranch>;
-const pickBranch = (dir: string, ask: Placing['ask'], run: Partial<Placing['run']>, more: Partial<Placing> = {}) =>
-  Effect.runPromise(
-    Effect.flatMap(Subjects, s =>
-      s.send(
-        PickBranch,
-        {
-          ask,
-          stacks: true,
-          saved: [],
-          ...more,
-          run: { id: 'run-7', issue: 7, workflow: 'issue', started, template: 'agentgraph/{issue}', ...run },
-        },
-        makeIssueSubject(run.stackBase?.pull ?? run.stacksOn ?? 7)
-      )
-    ).pipe(Effect.provide(makeFolderLayer(dir)))
-  );
+type Placing = Rpc.Payload<typeof ReadPlan>;
+const ask =
+  <R extends typeof ReadPlan | typeof ReadFollow>(request: R) =>
+  (dir: string, run: Partial<Placing['run']>, more: Partial<Placing> = {}) =>
+    Effect.runPromise(
+      Effect.flatMap(Subjects, s =>
+        s.send(
+          request,
+          {
+            stacks: true,
+            saved: [],
+            ...more,
+            run: { id: 'run-7', issue: 7, workflow: 'issue', started, template: 'agentgraph/{issue}', ...run },
+          } as Rpc.Payload<R>,
+          makeIssueSubject(run.stackBase?.pull ?? run.stacksOn ?? 7)
+        )
+      ).pipe(Effect.provide(makeFolderLayer(dir)))
+    ) as Promise<Rpc.Success<R>>;
+const readPlan = ask(ReadPlan);
+const readFollow = ask(ReadFollow);
+const checkout = (branch?: string) => ({ base: 'main', ...(branch && { branch }) });
 
 it('names each run from its saved branch or its template and ranks the pull requests it is given on that branch', async () => {
   const found = await readBranches(makeFolderLayer(tmp('pulls')), {
@@ -135,9 +141,8 @@ it('places a run on its earlier branch, starts fresh after a closed pull request
   const earlier = '2026-10-15T00:00:00.000Z';
   const later = '2026-10-17T00:00:00.000Z';
   expect(
-    await pickBranch(
+    await readPlan(
       dir,
-      'place',
       { stacksOn: 5 },
       {
         saved: [
@@ -149,16 +154,40 @@ it('places a run on its earlier branch, starts fresh after a closed pull request
     )
   ).toEqual({
     stackBase: { pull: 6, branch: 'agentgraph/5', sha: head('6') },
-    own: 'agentgraph/7-old',
-    fresh: 'agentgraph/7',
-    closed: 8,
-    earlier: 'run-old',
+    branch: 'agentgraph/7',
+    replaces: { pull: 8, run: 'run-old' },
+    lines: ['Replaces #8', 'Stacks on #6'],
+    drop: ['Stacks on', 'Replaces'],
   });
-  expect(await pickBranch(dir, 'place', {}, { saved: [saved('run-kept', 'agentgraph/7-kept', earlier)] })).toEqual({
-    own: 'agentgraph/7-kept',
+  expect(await readPlan(dir, {}, { saved: [saved('run-kept', 'agentgraph/7-kept', earlier)] })).toEqual({
+    branch: 'agentgraph/7-kept',
+    lines: [],
+    drop: ['Stacks on'],
   });
-  expect(await pickBranch(dir, 'place', { branch: 'agentgraph/7-old', stacksOn: 5 }, { stacks: false })).toEqual({
-    own: 'agentgraph/7-old',
+  expect(await readPlan(dir, { checkout: checkout('agentgraph/7-old'), stacksOn: 5 }, { stacks: false })).toEqual({
+    branch: 'agentgraph/7-old',
+    lines: [],
+    drop: ['Stacks on'],
+  });
+});
+
+it('keeps what a run replaces once it saved a checkout, and names a checkout without a branch from the template', async () => {
+  const dir = tmp('pulls');
+  writeIssue(dir, 7, 'open');
+  writeIssue(dir, 5, 'open');
+  writePull(dir, 8, 'closed', 'agentgraph/7');
+  const stackBase = { pull: 6, branch: 'agentgraph/5', sha: head('6') };
+  const plan = { replaces: { pull: 8 } };
+  expect(await readPlan(dir, { checkout: checkout('agentgraph/7-2'), stackBase, plan })).toEqual({
+    branch: 'agentgraph/7-2',
+    replaces: { pull: 8 },
+    lines: ['Replaces #8', 'Stacks on #6'],
+    drop: ['Stacks on', 'Replaces'],
+  });
+  expect(await readPlan(dir, { checkout: checkout(), stacksOn: 5 })).toEqual({
+    branch: 'agentgraph/7',
+    lines: [],
+    drop: ['Stacks on'],
   });
 });
 
@@ -170,15 +199,12 @@ it('holds a run until what it depends on closes and its stack parent has a pull 
   writeIssue(dir, 3, 'closed');
   writeIssue(dir, 2, 'closed');
   writePull(dir, 11, 'merged', 'agentgraph/2');
-  expect(await pickBranch(dir, 'hold', { dependsOn: [4, 6], stacksOn: 5 })).toEqual({
-    hold: 'until #4 closes and #5 has a pull request',
-  });
-  expect(await pickBranch(dir, 'hold', { stacksOn: 3 })).toEqual({
-    hold: '#3, which it stacks on, closed without a merged pull request',
-  });
-  expect(await pickBranch(dir, 'hold', { stacksOn: 2 })).toEqual({});
-  expect(await pickBranch(dir, 'hold', { stacksOn: 3, branch: 'agentgraph/7' })).toEqual({});
-  expect(await pickBranch(dir, 'hold', { stacksOn: 3 }, { stacks: false })).toEqual({});
+  const hold = async (run: Partial<Placing['run']>, more?: Partial<Placing>) => (await readPlan(dir, run, more)).hold;
+  expect(await hold({ dependsOn: [4, 6], stacksOn: 5 })).toBe('until #4 closes and #5 has a pull request');
+  expect(await hold({ stacksOn: 3 })).toBe('#3, which it stacks on, closed without a merged pull request');
+  expect(await hold({ stacksOn: 2 })).toBeUndefined();
+  expect(await hold({ stacksOn: 3, checkout: checkout() })).toBeUndefined();
+  expect(await hold({ stacksOn: 3 }, { stacks: false })).toBeUndefined();
 });
 
 it('follows the head of an open stack parent, and the branch it merged into after a merge', async () => {
@@ -187,17 +213,52 @@ it('follows the head of an open stack parent, and the branch it merged into afte
   writePull(dir, 6, 'open', 'agentgraph/5');
   writePull(dir, 8, 'merged', 'agentgraph/4', 'agentgraph/2');
   writePull(dir, 12, 'open', 'agentgraph/2');
+  writePull(dir, 13, 'open', 'work/3-7', 'agentgraph/4');
+  writeIssueAt(
+    issuePath(dir, 13),
+    '---\ntitle: Item 13\nstate: open\nauthor: morgan\nlabels: []\n---\n\nStacks on #8\n\nBody\n'
+  );
   const stackBase = (pull: number, branch: string) => ({ pull, branch, sha: head('0') });
-  expect(await pickBranch(dir, 'follow', { stackBase: stackBase(6, 'agentgraph/5') })).toEqual({
+  expect(await readFollow(dir, { stackBase: stackBase(6, 'agentgraph/5') })).toEqual({
+    branch: 'agentgraph/7',
     base: 'agentgraph/5',
     pull: 6,
     head: head('6'),
   });
-  expect(await pickBranch(dir, 'follow', { stackBase: stackBase(8, 'agentgraph/4') })).toEqual({
+  expect(
+    await readFollow(dir, { stackBase: stackBase(8, 'agentgraph/4'), parent: 3, template: 'work/{parent}-{issue}' })
+  ).toEqual({
+    branch: 'work/3-7',
     base: 'agentgraph/2',
     pull: 12,
+    retarget: {
+      kind: 'pull_request',
+      branch: 'work/3-7',
+      base: 'agentgraph/2',
+      title: 'Item 13',
+      body: 'Stacks on #12\n\nBody',
+    },
   });
-  expect(await pickBranch(dir, 'follow', {})).toEqual({});
+  const open = [
+    {
+      number: 13,
+      title: '',
+      body: '',
+      state: 'open' as const,
+      labels: [],
+      author: '',
+      url: '',
+      pull: { branch: 'agentgraph/7', base: 'agentgraph/5', head: head('13') },
+    },
+  ];
+  expect(
+    await readFollow(
+      dir,
+      { stackBase: stackBase(6, 'agentgraph/5') },
+      { open: [...open, { ...open[0]!, number: 6, pull: { branch: 'agentgraph/5', base: 'main', head: head('6') } }] }
+    )
+  ).toMatchObject({ tip: head('13'), head: head('6') });
+  expect(await readFollow(dir, {})).toEqual({});
 });
 
 it('keeps a run on its saved branch with nothing else when no plugin places it', async () => {
@@ -208,8 +269,34 @@ it('keeps a run on its saved branch with nothing else when no plugin places it',
     () => ({ need: () => Promise.reject(new Error('no listed plugin handles it')) }),
     () => false
   );
-  const pick = (r: typeof run) =>
-    Effect.runPromise(pickRunBranch(graph, r, 'place', { issue: { stacksOn: 5 } }).pipe(Effect.provide(unanswered)));
-  expect(await pick({ ...run, checkout: { branch: 'agentgraph/7', base: 'main' } })).toEqual({ own: 'agentgraph/7' });
-  expect(await pick(run)).toEqual({});
+  const plan = (r: typeof run) =>
+    Effect.runPromise(readPlacing(ReadPlan, graph, r, { issue: { stacksOn: 5 } }).pipe(Effect.provide(unanswered)));
+  expect(await plan({ ...run, checkout: checkout('agentgraph/7') })).toEqual({ branch: 'agentgraph/7' });
+  expect(await plan(run)).toEqual({});
+  expect(
+    await Effect.runPromise(
+      readPlacing(ReadFollow, graph, { ...run, stackBase: { pull: 6, branch: 'agentgraph/5', sha: head('6') } }).pipe(
+        Effect.provide(unanswered)
+      )
+    )
+  ).toEqual({});
+});
+
+it('starts a replacing run on a free branch with the closed pull request as feedback, and only before it saved a checkout', async () => {
+  const dir = tmp('pulls');
+  writeIssue(dir, 7, 'open');
+  writePull(dir, 8, 'closed', 'agentgraph/7');
+  writePull(dir, 9, 'open', 'agentgraph/7-2');
+  const graph = makeTestGraph('graph');
+  const run = {
+    ...begin(graph.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started }),
+    plan: { branch: 'agentgraph/7', replaces: { pull: 8 } },
+  };
+  const layer = Layer.mergeAll(makeFolderLayer(dir), fileStore(tmp('data')), hostSandbox(tmp('origin')));
+  const own = (r: typeof run) => Effect.runPromise(readOwnBranch(r).pipe(Effect.provide(layer)));
+  const fresh = await own(run);
+  expect(fresh.own).toBe('agentgraph/7-3');
+  expect(fresh.feedback).toContain('Pull request #8 from agentgraph/7 was closed without merging');
+  const saved = { ...run, plan: { ...run.plan, branch: 'agentgraph/7-3' }, checkout: checkout('agentgraph/7-3') };
+  expect(await own(saved)).toEqual({ own: 'agentgraph/7-3' });
 });

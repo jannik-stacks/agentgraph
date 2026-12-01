@@ -124,7 +124,11 @@ describe('pickTryOutcome', () => {
     const verdict = pickTryOutcome({
       ...facts,
       base: 'agent/2',
-      run: { stackBase: { branch: 'agent/2', pull: 3, sha: 'def' }, onto: { sha: 'abc' } },
+      run: {
+        stackBase: { branch: 'agent/2', pull: 3, sha: 'def' },
+        plan: { lines: ['Stacks on #3'], drop: ['Stacks on'] },
+        onto: { sha: 'abc' },
+      },
       proposals: [
         push,
         { kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'Stacks on #9. Body' },
@@ -142,8 +146,10 @@ describe('pickTryOutcome', () => {
   it('names the closed pull request a fresh branch replaces, once, ahead of the stack line', () => {
     const verdict = pickTryOutcome({
       ...facts,
-      replaces: 5,
-      run: { stackBase: { branch: 'agent/2', pull: 3, sha: 'def' } },
+      run: {
+        stackBase: { branch: 'agent/2', pull: 3, sha: 'def' },
+        plan: { lines: ['Replaces #5', 'Stacks on #3'], drop: ['Stacks on', 'Replaces'] },
+      },
       proposals: [{ kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'Replaces #5\nBody' }],
     });
     expect(verdict).toMatchObject({

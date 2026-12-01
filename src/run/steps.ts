@@ -3,7 +3,7 @@ import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, fo
 import { type Event, type Issue } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
-import { readCheckoutBase, readSubject, type Subjects } from '../subjects.ts';
+import { readCheckoutBase, ReadPlan, readSubject, type Subjects } from '../subjects.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { getEvents } from '../context.ts';
@@ -22,7 +22,7 @@ import { type Services, formatFailure, slotRankRef, waitForSlot } from './execut
 import { writeStatus, runEndChecks } from './settle.ts';
 import { readOwnBranch } from './pull/closed.ts';
 import { readBaseGain, moveCheckoutOnto, moveSavedWork } from './pull/follow.ts';
-import { pickRunBranch } from './pull/branch.ts';
+import { readPlacing } from './pull/branch.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
 import {
@@ -82,10 +82,10 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       current = yield* writeStatus(w, { ...current, title: issue.title, body: issue.body, graph: graph.sha }, graph);
       yield* store.put(current);
       const runs = current.checkout ? [] : yield* store.list();
-      const placed = yield* pickRunBranch(graph, current, 'place', { issue, runs });
-      if (placed.stackBase) yield* store.put((current = { ...current, stackBase: placed.stackBase }));
-      const { own, ...closed } = yield* readOwnBranch(current, placed);
-      current = { ...current, ...closed };
+      const { stackBase, hold: _, ...plan } = yield* readPlacing(ReadPlan, graph, current, { issue, runs });
+      if (stackBase) yield* store.put((current = { ...current, stackBase }));
+      const { own, ...closed } = yield* readOwnBranch({ ...current, plan });
+      current = { ...current, ...closed, plan: { ...plan, ...(own && { branch: own }) } };
       const ref =
         (own && issue.pull?.branch === own && issue.pull.base) ||
         ((issue.state === 'open' ? issue.pull?.branch : undefined) ??

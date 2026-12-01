@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Schema, Result, Effect, Option, Struct } from 'effect';
+import { Schema, Result, Effect, Option } from 'effect';
 import { AgentProposal, type Proposal } from '../proposal.ts';
 import { isRecord } from '../meta.ts';
 import { type IssueWithPull, formatNews, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
@@ -30,7 +30,6 @@ import {
   isDeliveredTo,
   isRetro,
 } from './events.ts';
-import { pickRunBranch } from './pull/branch.ts';
 import {
   isPart,
   readFiledIssues,
@@ -184,7 +183,7 @@ export const pickTryOutcome = (o: {
   step: Step;
   w?: Pick<Workflow, 'steps'>;
   graph: Graph;
-  run: Pick<Run, 'onto' | 'stackBase'>;
+  run: Pick<Run, 'onto' | 'stackBase' | 'plan'>;
   own: string | undefined;
   base: string;
   proposals: AgentProposal[];
@@ -196,7 +195,6 @@ export const pickTryOutcome = (o: {
   diff: string;
   untouched: boolean;
   dirty: boolean;
-  replaces?: number;
 }) => {
   const { step, proposals, own, run } = o;
   const returns = getStepReturns(step, o.graph.agents, o.w);
@@ -224,12 +222,10 @@ export const pickTryOutcome = (o: {
     .map((p): Proposal => {
       if (p.kind === 'push' && run.onto) return { ...p, onto: run.onto.sha, ...(run.onto.merge && { merge: true }) };
       if (p.kind !== 'pull_request') return p;
+      const drop = run.plan?.drop?.join('|');
       const body = formatParagraphs([
-        p.body
-          .replace(o.replaces ? /^(Stacks on|Replaces) #\d+\.?[ \t]*/gim : /^Stacks on #\d+\.?[ \t]*/gim, '')
-          .trim(),
-        o.replaces && `Replaces #${o.replaces}`,
-        run.stackBase && `Stacks on #${run.stackBase.pull}`,
+        (drop ? p.body.replace(new RegExp(`^(${drop}) #\\d+\\.?[ \\t]*`, 'gim'), '') : p.body).trim(),
+        ...(run.plan?.lines ?? []),
       ]);
       return { ...p, base: o.base, body };
     });
@@ -284,14 +280,14 @@ export const runAttempt = (
     const t = yield* readIssueWithPull(w, run, graph);
     yield* writeReceivedEvents(run, getEvents(t));
     yield* writeInput(run, join(work.input, 'issue.md'), context(t));
-    const pulled = w.branch === undefined || t.issue.pull !== undefined || t.pull !== undefined;
+    const pulled = own === undefined || t.issue.pull !== undefined || t.pull !== undefined;
     const base = run.stackBase?.branch ?? t.issue.pull?.base ?? formatTemplate(w.base, t.issue);
     if ('wait' in step.does)
       return done({
         kind: 'ask',
         question: pulled
           ? `${step.name} waits for a human`
-          : `No pull request is open for branch ${own ?? formatTemplate(w.branch!, t.issue)}. Open one, or say what to do.`,
+          : `No pull request is open for branch ${own}. Open one, or say what to do.`,
       });
 
     const replies: { step: string; text: string; output?: Result.Result<string, string> | undefined }[] = [];
@@ -381,8 +377,7 @@ export const runAttempt = (
             w.body,
             context(t, request.shown),
             change,
-            w.branch &&
-              `Work on the branch ${own ?? formatTemplate(w.branch, t.issue)}; pull requests go into ${base}.`,
+            own && `Work on the branch ${own}; pull requests go into ${base}.`,
             member.back?.until && `Propose back with a reason while this does not hold: ${member.back.until}`,
             member.checks.length > 0 &&
               `When you stop, the engine checks the change: ${member.checks
@@ -530,16 +525,8 @@ export const runAttempt = (
     tree = yield* writeCheckoutTree(work);
     const diff = yield* readCheckoutDiff(work);
     const published = yield* readGit(work.git, ['rev-parse', `${work.published ?? work.head ?? work.base}^{tree}`]);
-    const { closed, own: was } =
-      own && w.branch && proposals.some(p => p.kind === 'pull_request')
-        ? yield* pickRunBranch(graph, Struct.omit(run, ['checkout']), 'place', {
-            issue: Struct.pick(t.issue, ['parent']),
-            runs: yield* store.list(),
-          })
-        : {};
     const verdict = pickTryOutcome({
       w,
-      ...(closed && was !== own && { replaces: closed }),
       step,
       graph,
       run,

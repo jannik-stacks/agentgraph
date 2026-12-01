@@ -1,8 +1,7 @@
 import { Effect } from 'effect';
-import type { Rpc } from 'effect/rpc';
 import { Sandbox } from '../../sandbox.ts';
 import { Store } from '../../store.ts';
-import { findSubjects, type PickBranch, readSubject } from '../../subjects.ts';
+import { findSubjects, readSubject } from '../../subjects.ts';
 import { formatParagraphs } from '../../workflow.ts';
 import { context } from '../../context.ts';
 import type { Run } from '../../types.ts';
@@ -21,17 +20,20 @@ const findFreeBranch = (named: string) =>
     }
   });
 
-export const readOwnBranch = (run: Run, { own, fresh, closed, earlier }: Rpc.Success<typeof PickBranch>) =>
+export const readOwnBranch = ({ plan, checkout, feedback }: Run) =>
   Effect.gen(function* () {
-    const branch = fresh ? yield* findFreeBranch(fresh) : own;
-    if (!closed) return { own: branch };
-    const pull = yield* readSubject(closed);
-    const before = earlier && (yield* (yield* Store).get(earlier));
-    const feedback = formatParagraphs([
-      `## The earlier attempt\n\nPull request #${pull.number} from ${own} was closed without merging: ${pull.url}. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.`,
-      before && `Its run: ${formatSettled(before)}.`,
-      context({ issue: pull }),
-      run.feedback,
-    ]);
-    return { own: branch, feedback };
+    const replaces = checkout ? undefined : plan?.replaces;
+    const own = replaces && plan?.branch ? yield* findFreeBranch(plan.branch) : plan?.branch;
+    if (!replaces) return { own };
+    const pull = yield* readSubject(replaces.pull);
+    const before = replaces.run && (yield* (yield* Store).get(replaces.run));
+    return {
+      own,
+      feedback: formatParagraphs([
+        `## The earlier attempt\n\nPull request #${pull.number} from ${pull.pull?.branch} was closed without merging: ${pull.url}. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.`,
+        before && `Its run: ${formatSettled(before)}.`,
+        context({ issue: pull }),
+        feedback,
+      ]),
+    };
   });

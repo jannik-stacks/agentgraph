@@ -100,6 +100,12 @@ const SavedSession = Schema.Struct({
   newsCursor: Schema.optionalKey(NewsCursor),
 });
 
+export const Plan = Schema.Struct({
+  branch: OptionalText,
+  replaces: Schema.optionalKey(Schema.Struct({ pull: PositiveInt, run: OptionalText })),
+  ...Struct.map({ lines: Strings, drop: Strings }, Schema.optionalKey),
+});
+
 const RunFields = {
   meta: Schema.optionalKey(PluginMetadata),
   id: Schema.String,
@@ -125,6 +131,7 @@ const RunFields = {
   retried: Flag,
   eventCursor: OptionalText,
   replyTo: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, under: OptionalText })))),
+  plan: Schema.optionalKey(Plan),
   stackBase: Schema.optionalKey(
     Schema.Struct({
       pull: PositiveInt,

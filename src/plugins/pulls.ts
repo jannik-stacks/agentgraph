@@ -7,10 +7,11 @@ import { fileStore, Store } from '../store.ts';
 import {
   FindSubjects,
   makePulls,
-  PickBranch,
   makeTrackerError,
   onBranch,
   ReadBranches,
+  ReadFollow,
+  ReadPlan,
   ReadSubject,
   readSubject,
   runSubjectRequest,
@@ -119,7 +120,7 @@ export const writeClosedIssue = (data: string, issue: number) =>
     return [...new Set([...closed, ...moved])];
   });
 
-type Placing = Rpc.Payload<typeof PickBranch>;
+type Placing = Rpc.Payload<typeof ReadPlan>;
 
 const findStackBase = (run: Placing['run'], on: number, open: readonly Item[]) => {
   const parent = open.find(t => t.number === on);
@@ -134,10 +135,15 @@ const findNewest = (saved: Placing['saved'], keep: (r: Placing['saved'][number])
     .toSorted((a, b) => a.started.localeCompare(b.started))
     .at(-1);
 
+const makeLines = (replaces: number | undefined, stacksOn: number | undefined) => ({
+  lines: [...(replaces ? [`Replaces #${replaces}`] : []), ...(stacksOn ? [`Stacks on #${stacksOn}`] : [])],
+  drop: replaces ? ['Stacks on', 'Replaces'] : ['Stacks on'],
+});
+
 export default definePlugin({
   name: 'pulls',
   needs: { find: optional(FindSubjects), read: optional(ReadSubject) },
-  handles: [ReadBranches, PickBranch],
+  handles: [ReadBranches, ReadPlan, ReadFollow],
   hooks: {
     'branches.read': async ({ runs, pulls }, { needs: { find } }) => {
       const named = runs.flatMap(r => {
@@ -152,37 +158,31 @@ export default definePlugin({
         named.map(([id, branch]) => [id, { branch, pulls: ranked.filter(p => p.branch === branch) }])
       );
     },
-    'branch.pick': async ({ ask, stacks, run, saved, open }, { needs: { find, read }, log }) => {
+    'plan.read': async ({ stacks, run, saved, open }, { needs: { find, read }, log }) => {
       const lookup = async (branch: string) => (find ? await find({ branch }) : []);
-      const listed = async () => open ?? (find ? await find({ state: 'open' }) : []);
+      let listing: Promise<readonly Item[]> | undefined;
+      const listed = () =>
+        (listing ??= open ? Promise.resolve(open) : find ? find({ state: 'open' }) : Promise.resolve([]));
       const named = run.template && formatTemplate(run.template, { number: run.issue, parent: run.parent });
-      if (ask === 'follow') {
-        const base = run.stackBase;
-        const on = base && (open?.find(t => t.number === base.pull) ?? (await read?.()));
-        if (!base || !on?.pull || (on.state !== 'open' && on.state !== 'merged')) return {};
-        if (on.state === 'open') return { base: base.branch, pull: base.pull, head: on.pull.head };
-        const pull = findBranchPull(await listed(), on.pull.base);
-        return { base: on.pull.base, ...(pull && { pull: pull.number }) };
-      }
-      if (ask === 'hold') {
+      const on = stacks && !run.checkout ? run.stacksOn : undefined;
+      const isLanded = async (on: number) => {
+        const parent = await read?.();
+        if (!parent) return true;
+        if (parent.pull) return parent.state === 'merged';
+        const branch =
+          findNewest(saved, r => r.issue === on)?.branch ?? (run.template && formatTemplate(run.template, parent));
+        return branch === undefined || (await lookup(branch)).some(p => p.state === 'merged');
+      };
+      const landed = (on: number) =>
+        isLanded(on).catch(
+          (e: unknown) => (log(`stack parent #${on}: ${e instanceof Error ? e.message : String(e)}`), true)
+        );
+      const findHold = async () => {
         const all = await listed();
-        if (named === undefined || !all.some(t => t.number === run.issue)) return {};
+        if (named === undefined || !all.some(t => t.number === run.issue)) return;
         const closes = (run.dependsOn ?? []).filter(n => all.some(o => o.number === n)).map(n => `#${n}`);
-        const on = stacks && !run.branch ? run.stacksOn : undefined;
         const parent = all.some(o => o.number === on);
         const waits = parent && !findStackBase(run, on!, all);
-        const isLanded = async (on: number) => {
-          const parent = await read?.();
-          if (!parent) return true;
-          if (parent.pull) return parent.state === 'merged';
-          const branch =
-            findNewest(saved, r => r.issue === on)?.branch ?? (run.template && formatTemplate(run.template, parent));
-          return branch === undefined || (await lookup(branch)).some(p => p.state === 'merged');
-        };
-        const landed = (on: number) =>
-          isLanded(on).catch(
-            (e: unknown) => (log(`stack parent #${on}: ${e instanceof Error ? e.message : String(e)}`), true)
-          );
         const dropped = on !== undefined && !parent && !(await landed(on));
         const until = [
           closes.length && `${closes.join(', ')} ${closes.length > 1 ? 'close' : 'closes'}`,
@@ -192,21 +192,56 @@ export default definePlugin({
           until.length && `until ${until.join(' and ')}`,
           dropped && `#${on}, which it stacks on, closed without a merged pull request`,
         ].filter(Boolean);
-        return why.length ? { hold: why.join('; ') } : {};
-      }
+        return why.length ? why.join('; ') : undefined;
+      };
+      const hold = run.dependsOn?.length || on !== undefined ? await findHold() : undefined;
       const stacked =
         stacks && !run.stackBase && run.stacksOn !== undefined && findStackBase(run, run.stacksOn, await listed());
-      const placed = { ...(stacked && { stackBase: stacked }) };
-      if (run.branch || named === undefined) return { ...placed, ...(run.branch && { own: run.branch }) };
+      const stackBase = stacked || run.stackBase;
+      const placed = { ...(hold && { hold }), ...(stacked && { stackBase: stacked }) };
+      const kept = run.plan?.replaces;
+      if (run.checkout || named === undefined) {
+        const branch = run.checkout?.branch ?? named;
+        return {
+          ...placed,
+          ...makeLines(kept?.pull, stackBase?.pull),
+          ...(branch && { branch }),
+          ...(kept && { replaces: kept }),
+        };
+      }
       const before = findNewest(
         saved,
         r => r.issue === run.issue && r.workflow === run.workflow && r.started < run.started
       );
-      const branch = before?.branch ?? named;
-      const pull = findBranchPull(await lookup(branch), branch);
-      return pull?.state === 'closed'
-        ? { ...placed, own: branch, fresh: named, closed: pull.number, ...(before && { earlier: before.id }) }
-        : { ...placed, own: branch };
+      const pull = findBranchPull(await lookup(before?.branch ?? named), before?.branch ?? named);
+      const replaces = pull?.state === 'closed' ? { pull: pull.number, ...(before && { run: before.id }) } : undefined;
+      return {
+        ...placed,
+        ...makeLines(replaces?.pull, stackBase?.pull),
+        branch: replaces ? named : (before?.branch ?? named),
+        ...(replaces && { replaces }),
+      };
+    },
+    'follow.read': async ({ run, open }, { needs: { find, read } }) => {
+      const base = run.stackBase;
+      const branch =
+        run.checkout?.branch ??
+        (run.template && formatTemplate(run.template, { number: run.issue, parent: run.parent }));
+      const on = base && (open?.find(t => t.number === base.pull) ?? (await read?.()));
+      if (!base || !branch || !on?.pull || (on.state !== 'open' && on.state !== 'merged')) return {};
+      const tip = findBranchPull(open ?? [], branch)?.pull.head;
+      const child = { branch, ...(tip && { tip }) };
+      if (on.state === 'open') return { ...child, base: base.branch, pull: base.pull, head: on.pull.head };
+      const parent = findBranchPull(open ?? (find ? await find({ state: 'open' }) : []), on.pull.base);
+      const pull = (find ? await find({ branch }) : []).find(p => p.state === 'open');
+      const retarget = pull && {
+        kind: 'pull_request' as const,
+        branch,
+        base: on.pull.base,
+        title: pull.title,
+        body: pull.body.replace(/^Stacks on #\d+\.?\s*/gim, parent ? `Stacks on #${parent.number}\n\n` : ''),
+      };
+      return { ...child, base: on.pull.base, ...(parent && { pull: parent.number }), ...(retarget && { retarget }) };
     },
   },
 });

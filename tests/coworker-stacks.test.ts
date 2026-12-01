@@ -339,6 +339,40 @@ describe('stacks', () => {
     expect(saved(where).stackBase?.sha).toBe(moved);
   });
 
+  it('leaves a follow to the next pass when the stack base changes between the read and the run lock', async () => {
+    const where = world();
+    const { move } = parent(where);
+    await services(where, [child()]).run(runSteps(flow, run9(), merging));
+    move('more.txt', 'more\n');
+    const file = join(where.data, 'run-9', 'run.json');
+    let first = true;
+    const sandbox = Layer.effect(
+      Sandbox,
+      Effect.map(Sandbox, s => ({
+        ...s,
+        readHead: (ref: string) =>
+          Effect.tap(s.readHead(ref), () =>
+            Effect.sync(() => {
+              if (!first || ref !== 'agentgraph/9') return;
+              first = false;
+              const run = saved(where);
+              writeFileSync(
+                file,
+                JSON.stringify({ ...run, stackBase: { ...run.stackBase!, branch: 'agentgraph/7-moved' } })
+              );
+            })
+          ),
+      }))
+    ).pipe(Layer.provide(hostSandbox(where.origin)));
+    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, replaySession([]));
+    await Effect.runPromise(syncIssue(merging, { issue: 9 }).pipe(Effect.provide(layer)));
+    expect(
+      readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase')
+    ).toHaveLength(0);
+    expect(saved(where).stackBase?.branch).toBe('agentgraph/7-moved');
+    expect(pr10(where).pull.base).toBe('agentgraph/7');
+  });
+
   it('follows a branch moved by hand on the next pass without a tracker edit', async () => {
     const where = world();
     const { move } = parent(where);

@@ -3,7 +3,7 @@ import type { Rpc } from 'effect/rpc';
 import { type Issue, isRunOn, makeSubject, readIssueNumber } from '../../event.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { makePulls, PickBranch, ReadBranches, Subjects } from '../../subjects.ts';
+import { makePulls, ReadBranches, ReadFollow, type ReadPlan, Subjects } from '../../subjects.ts';
 import type { Run } from '../../types.ts';
 
 export const readRunBranches = (graph: Graph, runs: readonly Run[], issues: readonly Issue[], search = false) =>
@@ -35,32 +35,27 @@ export const readWorkedPull = (graph: Graph, issue: Issue) =>
 
 const makeRef = (r: Run) => ({ ...Struct.pick(r, ['id', 'workflow', 'started']), issue: readIssueNumber(r.subject) });
 
-export const pickRunBranch = (
+export const readPlacing = <R extends typeof ReadPlan | typeof ReadFollow>(
+  request: R,
   graph: Graph,
   run: Run,
-  ask: Rpc.Payload<typeof PickBranch>['ask'],
   { open, runs = [], ...o }: { issue?: Partial<Issue>; open?: readonly Issue[]; runs?: readonly Run[] } = {}
 ) =>
   Effect.flatMap(Subjects, s => {
     const issue = o.issue ?? open?.find(t => isRunOn(run, t.number));
-    const on = ask === 'follow' ? run.stackBase?.pull : issue?.stacksOn;
-    return !s.handles(PickBranch)
-      ? Effect.succeed<Rpc.Success<typeof PickBranch>>(run.checkout?.branch ? { own: run.checkout.branch } : {})
-      : s.send(
-          PickBranch,
-          {
-            ask,
-            stacks: !!graph.stacks,
-            run: {
-              ...makeRef(run),
-              ...Struct.pick(issue ?? {}, ['parent', 'stacksOn', 'dependsOn']),
-              ...Struct.pick(run, ['stackBase']),
-              branch: run.checkout?.branch,
-              template: graph.workflows[run.workflow]?.branch,
-            },
-            saved: runs.flatMap(r => (r.checkout?.branch ? [{ ...makeRef(r), branch: r.checkout.branch }] : [])),
-            ...(open && { open: open.map(t => Struct.pick(t, ['number', 'state', 'parent', 'pull'])) }),
-          },
-          on === undefined ? run.subject : makeSubject(s.tracker, on)
-        );
+    const on = request === ReadFollow ? run.stackBase?.pull : issue?.stacksOn;
+    if (!s.handles(request))
+      return Effect.succeed((run.checkout?.branch ? { branch: run.checkout.branch } : {}) as Rpc.Success<R>);
+    const placing: Rpc.Payload<typeof ReadPlan> = {
+      stacks: !!graph.stacks,
+      run: {
+        ...makeRef(run),
+        ...Struct.pick(issue ?? {}, ['parent', 'stacksOn', 'dependsOn']),
+        ...Struct.pick(run, ['stackBase', 'checkout', 'plan']),
+        template: graph.workflows[run.workflow]?.branch,
+      },
+      saved: runs.flatMap(r => (r.checkout?.branch ? [{ ...makeRef(r), branch: r.checkout.branch }] : [])),
+      ...(open && { open: open.map(t => Struct.pick(t, ['number', 'state', 'parent', 'pull'])) }),
+    };
+    return s.send(request, placing as Rpc.Payload<R>, on === undefined ? run.subject : makeSubject(s.tracker, on));
   });
