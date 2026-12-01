@@ -9,8 +9,8 @@ import { readRequestUser } from './auth.ts';
 import { makeServedGraphs, readModule, readQuery, servedIds, writeJson } from './served.ts';
 import { type Fixture, scenarios, simulate } from './src/graph/scenarios.ts';
 import { findTraceLinks, makeRunSummary, mergeLines, pickListedRun } from './src/runs/trace.ts';
+import { findLinkedRun } from './src/runs/locate.ts';
 import type * as ResultsModule from '../bin/results.ts';
-import type * as StoreModule from '../src/store.ts';
 import type * as ActionsModule from '../src/actions.ts';
 import type { RunLineCount } from '../src/actions.ts';
 import type * as EngineModule from '../src/engine.ts';
@@ -133,11 +133,10 @@ export const makeStudioDevApiPlugin = (
         await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), res).catch(() => {});
       });
       use('/api/locate', async (req, res) => {
-        const { locate } = await readModule<typeof StoreModule>('src/store.ts');
         const gh = readQuery(req).get('gh');
         for (const { name, host } of await reader.read()) {
           if (!host) continue;
-          const found = await Effect.runPromise(Effect.result(locate({ gh }, host.store)));
+          const found = await Effect.runPromise(Effect.result(findLinkedRun({ gh }, host.store)));
           if (Result.isFailure(found)) return writeJson(res, { error: found.failure.message }, 400);
           if (found.success) return writeJson(res, { ...found.success, instance: name });
         }

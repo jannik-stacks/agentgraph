@@ -3,7 +3,7 @@ import { parse } from 'yaml';
 import { PositiveInt, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { isRecord } from './meta.ts';
-import { type Agent, CommandLimits, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
+import { type Agent, CommandLimits, Strings, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
 
 export type Doc<T> = T & { name: string; path: string; body: string };
 
@@ -18,28 +18,23 @@ export type Workflow = Doc<{
       > &
         Record<'dispatch' | 'conflict', object> & { feedback: { restarts?: boolean } }
     >;
-  branch?: string;
-  base?: string;
-  concurrency: 'steer' | 'queue' | 'cancel';
+  concurrency: NonNullable<(typeof WorkflowFrontmatter.Type)['concurrency']>;
   steps: Step[];
   checks: string[];
-}>;
+}> &
+  Pick<typeof WorkflowFrontmatter.Type, 'branch' | 'base'>;
 
-export type Step = {
+export type Step = Pick<typeof StepFile.Type, 'limits' | 'follow' | 'conflict' | 'each'> & {
   name: string;
   does:
     | { agent: string; skill?: string }
     | { run: string; returns: NonNullable<(typeof StepFile.Type)['returns']>; reads?: 'traces' }
     | { wait: 'human' };
-  limits?: typeof CommandLimits.Type;
   checks: string[];
-  follow?: 'merge' | 'rebase' | 'none';
-  conflict?: string;
   tries: number;
   reads?: string[];
   beside?: string[];
   back?: { to: string; until?: string; rounds?: number };
-  each?: string;
 };
 
 export const getStepsTogether = (steps: readonly Step[], name: string): Step[] => {
@@ -61,7 +56,6 @@ export const getStepReturns = (
 
 export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status === 'stopped';
 
-const Names = Schema.mutable(Schema.Array(Schema.String));
 export const StepFile = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   run: Schema.optionalKey(Schema.String),
@@ -71,9 +65,9 @@ export const StepFile = Schema.Struct({
   follow: Schema.optionalKey(Schema.Literals(['merge', 'rebase', 'none'])),
   conflict: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())),
   skill: Schema.optionalKey(Schema.String),
-  checks: Schema.optionalKey(Names),
+  checks: Schema.optionalKey(Strings),
   tries: Schema.optionalKey(PositiveInt),
-  needs: Schema.optionalKey(Names),
+  needs: Schema.optionalKey(Strings),
   back: Schema.optionalKey(Schema.String),
   until: Schema.optionalKey(Schema.String),
   rounds: Schema.optionalKey(PositiveInt),
@@ -88,7 +82,7 @@ export const WorkflowFrontmatter = Schema.Struct({
   concurrency: Schema.optionalKey(Schema.Literals(['steer', 'queue', 'cancel'])),
   agent: Schema.optionalKey(Schema.String),
   steps: Schema.optionalKey(Schema.Record(Schema.String, StepFile)),
-  checks: Schema.optionalKey(Names),
+  checks: Schema.optionalKey(Strings),
 });
 
 export const splitFrontmatter = (text: string): { data: unknown; body: string } => {

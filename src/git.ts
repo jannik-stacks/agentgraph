@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Config, Effect, Schema, Semaphore } from 'effect';
 import { getSha } from './hash.ts';
 import { parseJson } from './read.ts';
-import { type Checkout, SandboxError } from './types.ts';
+import { type Checkout, makeInfraError, type SandboxError } from './types.ts';
 
 export const indexLock = Semaphore.makeUnsafe(1);
 
@@ -105,10 +105,9 @@ export const hostGit = (
         resume(
           problem || (code !== 0 && !codes.includes(code ?? -1))
             ? Effect.fail(
-                new SandboxError({
-                  reason: 'infra',
-                  detail: `git ${args.slice(0, 3).join(' ')}: ${(Buffer.concat(errors).toString().trim() || problem || `exited ${code ?? signal}`).slice(-2000)}`,
-                })
+                makeInfraError(
+                  `git ${args.slice(0, 3).join(' ')}: ${(Buffer.concat(errors).toString().trim() || problem || `exited ${code ?? signal}`).slice(-2000)}`
+                )
               )
             : Effect.succeed(Buffer.concat(output))
         );
@@ -126,8 +125,7 @@ export const hostGit = (
   }).pipe(
     Effect.timeoutOrElse({
       duration: '10 minutes',
-      orElse: () =>
-        Effect.fail(new SandboxError({ reason: 'infra', detail: `git ${args.slice(0, 3).join(' ')}: git timed out` })),
+      orElse: () => Effect.fail(makeInfraError(`git ${args.slice(0, 3).join(' ')}: git timed out`)),
     })
   );
 

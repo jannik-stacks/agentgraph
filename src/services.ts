@@ -27,7 +27,7 @@ import {
   type RunnerHost,
 } from './plugin.ts';
 import { Runner } from './sandbox.ts';
-import { SandboxError, sandboxImage } from './types.ts';
+import { makeInfraError, SandboxError, sandboxImage } from './types.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
 import type { Services } from './run/execute.ts';
@@ -139,7 +139,6 @@ const pickRunner = async (name: string, config: string) => {
   const problem = whyUnpicked('runner', name, 'command.run', registry);
   const plugin = registry.runners[name];
   if (problem || !plugin) return { problem: problem ?? `plugin ${name} handles command.run but opens no workspace` };
-  const fail = (detail: string) => new SandboxError({ reason: 'infra', detail });
   return {
     run:
       (h: PluginHost): RunCommandCall =>
@@ -149,9 +148,11 @@ const pickRunner = async (name: string, config: string) => {
       Layer.effect(
         Runner,
         Layer.build(plugin(host)).pipe(
-          Effect.mapError(e => (e instanceof SandboxError ? e : fail(`runner ${name}: ${String(e)}`))),
+          Effect.mapError(e => (e instanceof SandboxError ? e : makeInfraError(`runner ${name}: ${String(e)}`))),
           Effect.flatMap(context =>
-            Effect.fromOption(Context.getOption(context, Runner), () => fail(`runner ${name} provides no Runner`))
+            Effect.fromOption(Context.getOption(context, Runner), () =>
+              makeInfraError(`runner ${name} provides no Runner`)
+            )
           )
         )
       ),

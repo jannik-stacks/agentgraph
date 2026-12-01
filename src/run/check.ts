@@ -30,7 +30,8 @@ import {
   type StoreError,
   type TrackerError,
   type Trace,
-  SandboxError,
+  type SandboxError,
+  makeInfraError,
 } from '../types.ts';
 
 export const getTraceFiles = (dir: string) => ({
@@ -215,10 +216,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
         if (out?.code === 127) {
           const command = check.run?.match(/^[\t ]*([A-Za-z0-9_./][A-Za-z0-9_./-]*)(?:\s|$)/)?.[1];
           if (command && (yield* runShell(`command -v '${command}'`, graph, work.dir, env)).code !== 0)
-            return yield* new SandboxError({
-              reason: 'infra',
-              detail: `${check.name}: command not found: ${formatSqueezed(out.output, 400)}`,
-            });
+            return yield* makeInfraError(`${check.name}: command not found: ${formatSqueezed(out.output, 400)}`);
         }
         if (!check.agent) {
           const output = out?.output ?? '';

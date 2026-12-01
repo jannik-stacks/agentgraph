@@ -17,7 +17,7 @@ import { accent, Button, Combobox, KeyPicker, makeHiddenKeysAtom, Loading, Muted
 import { Rows, runRow } from './rows.tsx';
 import { RunPage } from './RunPage.tsx';
 import { type ServedRun, isGitHubRef, locatedLink, makeRunKey } from './trace.ts';
-import type { Located } from '../../../src/store.ts';
+import type { Located } from './locate.ts';
 
 const issueParam = queryParam('issue');
 const labelParam = queryParam('label');

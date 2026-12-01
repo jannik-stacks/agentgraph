@@ -2,7 +2,7 @@ import { getSha } from './hash.ts';
 import { readOrUndefined } from './read.ts';
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
-import { Data, Effect, Result, Schema, SchemaIssue } from 'effect';
+import { Data, Effect, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { parse } from 'yaml';
 import { PositiveInt, issueStatuses } from './event.ts';
 import { ProposalKind } from './proposal.ts';
@@ -21,11 +21,9 @@ import {
   type Problem,
   type Workflow,
 } from './workflow.ts';
-import { Agent, Check, CommandLimits, type Run } from './types.ts';
+import { Agent, Check, CommandLimits, Positive, type Run, Strings } from './types.ts';
 import { isVerb } from './verbs.ts';
 import shippedClaims from './shipped.json' with { type: 'json' };
-
-const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const Limits = Schema.Struct({
   ...CommandLimits.fields,
@@ -95,7 +93,7 @@ export const parseGraphSettings = (text: string | undefined, say: (message: stri
 
 const SkillFile = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
-  uses: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  uses: Schema.optionalKey(Strings),
 });
 type SkillFile = typeof SkillFile.Type;
 
@@ -125,10 +123,10 @@ const formatLeaf: SchemaIssue.LeafHook = issue =>
     ? `is unexpected, expected: ${issue.ast.propertySignatures.map(p => `"${String(p.name)}"`).join(' | ')}`
     : SchemaIssue.defaultLeafHook(issue);
 
-const formatIssues = (issue: SchemaIssue.Issue) => {
+const formatIssues = (issue: SchemaIssue.Issue, at: string[] = []) => {
   const known = new Set<string>();
   return SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: formatLeaf })(issue)
-    .issues.map(({ path, message }) => ({ key: path?.join('.') || 'frontmatter', message }))
+    .issues.map(({ path, message }) => ({ key: [...at, ...(path ?? [])].join('.') || 'frontmatter', message }))
     .filter(({ key }) => !known.has(key) && known.add(key));
 };
 
@@ -212,10 +210,8 @@ export const compileTriggers = (
       const decoded = Schema.decodeUnknownResult(triggers[key]!.settingsSchema, { onExcessProperty: 'error' })(value);
       if (Result.isSuccess(decoded)) w.on[key] = decoded.success ?? {};
       else
-        for (const { path, message } of SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: formatLeaf })(
-          decoded.failure.issue
-        ).issues)
-          problems.push({ path: w.path, message: `${['on', key, ...(path ?? [])].join('.')}: ${message}` });
+        for (const issue of formatIssues(decoded.failure.issue, ['on', key]))
+          problems.push({ path: w.path, message: `${issue.key}: ${issue.message}` });
     }
 };
 
@@ -237,16 +233,9 @@ const compile = (
       say(`harness: ${agent.harness} is not in the config, which has ${harnesses.map(h => h.name).join(', ')}`);
     return agent;
   });
-  const skills = readDocs(groups.skills, problems, (data, say) => {
-    const { description, uses } = isRecord(data) ? data : {};
-    return decode(
-      SkillFile,
-      isRecord(data)
-        ? { ...(description !== undefined && { description }), ...(uses !== undefined && { uses }) }
-        : data,
-      say
-    );
-  });
+  const skills = readDocs(groups.skills, problems, (data, say) =>
+    decode(SkillFile, isRecord(data) ? Struct.pick(data, ['description', 'uses']) : data, say)
+  );
   const used = new Set(Object.values(skills).flatMap(s => s.uses ?? []));
   for (const skill of Object.values(skills))
     for (const name of skill.uses ?? []) if (!(name in skills)) sayer(skill.path)(`uses: unknown skill ${name}`);

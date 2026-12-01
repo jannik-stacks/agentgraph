@@ -4,7 +4,7 @@ import { Event, issueStatuses, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { Watch } from './result.ts';
-import { CommandLimits, ResourceUsage, SandboxError } from './types.ts';
+import { CommandLimits, Positive, ResourceUsage, SandboxError } from './types.ts';
 
 export const Status = Schema.Literals(issueStatuses);
 
@@ -105,7 +105,7 @@ export const SessionResult = Schema.UndefinedOr(
         input: Schema.Struct({ why: Schema.NonEmptyString }),
       })
     ),
-    minutes: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+    minutes: Schema.optionalKey(Positive),
     costNote: Schema.optionalKey(Schema.String),
     watch: Schema.optionalKey(Watch),
   })
@@ -153,7 +153,7 @@ export const RunCommand = Rpc.make('command.run', {
     }),
     env: Schema.Record(EnvName, Schema.String),
     credentials: Schema.Record(EnvName, Reference),
-    timeoutMs: Schema.Finite.check(Schema.isGreaterThan(0)),
+    timeoutMs: Positive,
   },
   success: Schema.Union([
     Schema.Struct({ type: Schema.Literal('line'), text: Schema.String }),

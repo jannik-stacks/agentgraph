@@ -69,7 +69,6 @@ verb-first src/plugins/runners/disk.ts pin
 verb-first src/plugins/runners/disk.ts unpin
 verb-first src/plugins/runners/docker.ts dockerArgs
 verb-first src/plugins/runners/env.ts dependencyDirs
-verb-first src/store.ts locate
 verb-first src/store.ts pruneLogs
 verb-first src/workflow.ts begin
 verb-first src/workflow.ts transition

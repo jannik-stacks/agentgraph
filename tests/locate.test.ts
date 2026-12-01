@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { fileStore, locate, Store } from '../src/store.ts';
+import { fileStore, Store } from '../src/store.ts';
+import { findLinkedRun } from '../studio/src/runs/locate.ts';
 import { makeRun, tmp, makeIssueSubject } from './kit.ts';
 import { type Trace } from '../src/types.ts';
 
@@ -55,7 +56,7 @@ const find = (gh: string) => {
       const store = yield* Store;
       yield* store.put(run('issue-2-1', 2));
       yield* store.trace('issue-2-1', ...trace);
-      return yield* Effect.result(locate({ gh }, store));
+      return yield* Effect.result(findLinkedRun({ gh }, store));
     }).pipe(Effect.provide(fileStore(dir)))
   );
 };

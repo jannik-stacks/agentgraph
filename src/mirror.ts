@@ -25,7 +25,7 @@ import { isOwnerRunning, startHeartbeat } from './owner.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
 import { type RunnerCheckout, Runner, Sandbox } from './sandbox.ts';
 import { type RunCommandCall, readCommandLines } from './command.ts';
-import { type Checkout, type SandboxCommand, type CommandExit, type TrackerError, SandboxError } from './types.ts';
+import { type Checkout, type SandboxCommand, type CommandExit, type TrackerError, makeInfraError } from './types.ts';
 
 export const writeCheckoutOwner = (dir: string) => {
   mkdirSync(dirname(dir), { recursive: true });
@@ -73,8 +73,6 @@ const removeCheckout = (data: string, id: string) =>
 
 const fetched = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*', '+HEAD:refs/remotes/origin/HEAD'];
 const outputLimit = 64 << 10;
-
-const infra = (detail: string) => new SandboxError({ reason: 'infra', detail });
 
 const auth = (token: string) => ({
   GIT_CONFIG_COUNT: '1',
@@ -251,7 +249,7 @@ export const makeSandbox = (o: {
             configured = true;
             return;
           }
-          const env = o.token ? auth(yield* Effect.mapError(o.token, e => infra(e.message))) : {};
+          const env = o.token ? auth(yield* Effect.mapError(o.token, e => makeInfraError(e.message))) : {};
           if (!existsSync(join(mirror, 'HEAD'))) {
             yield* Effect.promise(() => mkdir(dirname(mirror), { recursive: true }));
             const part = `${mirror}.${randomBytes(4).toString('hex')}`;
@@ -274,7 +272,7 @@ export const makeSandbox = (o: {
       const readHead = (ref: string) =>
         Effect.gen(function* () {
           yield* fetch;
-          return (yield* verifyBranch(ref)) || (yield* infra(`no commit for ${ref}`));
+          return (yield* verifyBranch(ref)) || (yield* makeInfraError(`no commit for ${ref}`));
         });
 
       const checkoutGit = ({ dir, index }: ReturnType<typeof getCheckoutPaths>) => ({
@@ -314,7 +312,7 @@ export const makeSandbox = (o: {
                 writeCheckoutOwner(dir);
                 await Promise.all([dir, input, scratch].map(p => mkdir(p, { recursive: true })));
               },
-              catch: e => infra((e as Error).message),
+              catch: e => makeInfraError((e as Error).message),
             }).pipe(Effect.onError(() => Effect.promise(() => removeCheckout(o.data, id)))),
             () => Effect.promise(() => removeCheckout(o.data, id))
           );
@@ -329,7 +327,7 @@ export const makeSandbox = (o: {
           const own = branch ? yield* verify(`refs/heads/${branch}`) : '';
           const onto = yield* verifyBranch(ref);
           const rev = own || (saved ? yield* verify(`${saved}^`) : onto);
-          if (!rev) return yield* infra(`no commit for ${ref}`);
+          if (!rev) return yield* makeInfraError(`no commit for ${ref}`);
           const base = onto ? yield* inMirror(['merge-base', rev, onto]) : rev;
           const id = randomBytes(6).toString('hex');
           const paths = getCheckoutPaths(o.data, id);
@@ -358,7 +356,7 @@ export const makeSandbox = (o: {
             );
           let admin = '';
           const add = Effect.gen(function* () {
-            yield* Effect.try({ try: () => writeCheckoutOwner(dir), catch: e => infra((e as Error).message) });
+            yield* Effect.try({ try: () => writeCheckoutOwner(dir), catch: e => makeInfraError((e as Error).message) });
             yield* lock.withPermits(1)(inMirror(['worktree', 'add', '--detach', dir, rev]));
             admin = yield* Effect.try({
               try: () => {
@@ -367,7 +365,7 @@ export const makeSandbox = (o: {
                   throw new Error(`worktree admin dir ${found} does not name ${dir}`);
                 return found;
               },
-              catch: e => infra((e as Error).message),
+              catch: e => makeInfraError((e as Error).message),
             });
             yield* Effect.tryPromise({
               try: async () => {
@@ -376,7 +374,7 @@ export const makeSandbox = (o: {
                 await mkdir(scratch, { recursive: true });
                 await copyFile(join(admin, 'index'), index);
               },
-              catch: e => infra((e as Error).message),
+              catch: e => makeInfraError((e as Error).message),
             });
             if (saved) yield* hostGit(work.git, ['read-tree', '-u', '--reset', saved]);
           });
@@ -391,7 +389,7 @@ export const makeSandbox = (o: {
 
       const find = (dir: string) =>
         Effect.suspend(() => Effect.fromNullishOr(opened.get(dir))).pipe(
-          Effect.mapError(() => infra(`${dir} is not a checkout of this sandbox`))
+          Effect.mapError(() => makeInfraError(`${dir} is not a checkout of this sandbox`))
         );
 
       const lines = (c: SandboxCommand) => Stream.unwrap(Effect.as(find(c.dir), readCommandLines(o.run, c)));
@@ -405,7 +403,7 @@ export const makeSandbox = (o: {
         checkout,
         lines,
         tools: dir =>
-          Effect.flatMap(find(dir), box => box.tools?.(dir) ?? infra('this runner cannot serve host tools')),
+          Effect.flatMap(find(dir), box => box.tools?.(dir) ?? makeInfraError('this runner cannot serve host tools')),
         exec: c =>
           Effect.scoped(
             Stream.runFold(
