@@ -1627,6 +1627,26 @@ describe('githubTracker', () => {
     });
   });
 
+  it('links a found child to its parent when the engine stopped between filing and linking it', async () => {
+    let parent: { number: number } | undefined;
+    const f = fake({
+      'GET /repos/o/r/issues': [
+        { id: 555, number: 12, html_url: 'u12', body: 'Part.\n\n<!-- agentgraph run=r step=s operation=cc at=t -->' },
+      ],
+      'GET /repos/o/r/issues/12/parent': () => (parent ? { body: parent } : { status: 404 }),
+      'POST /repos/o/r/issues/7/sub_issues': () => {
+        parent = { number: 7 };
+        return { body: {} };
+      },
+    });
+    const proposal: Proposal = { kind: 'issue', title: 'Part', body: 'Part.', parent: 7 };
+    const replay = () => run(f, runSubjectRequest(FindWrite, 7, { proposal }, 'cc'));
+    expect(await replay()).toMatchObject({ ok: true, id: '12' });
+    expect(await replay()).toMatchObject({ ok: true, id: '12' });
+    const links = f.calls.filter(c => c.method === 'POST' && c.path.endsWith('/sub_issues'));
+    expect(links.map(c => [c.path, c.body])).toEqual([['/repos/o/r/issues/7/sub_issues', { sub_issue_id: 555 }]]);
+  });
+
   it('keeps a plain ⁂ without a studio URL, and nothing extra outside a run', async () => {
     const f = fake({ 'POST /repos/o/r/issues/7/comments': { id: 31, html_url: 'u31' } });
     const hi = writeSubject(7, { kind: 'comment', body: 'Hi.' });
