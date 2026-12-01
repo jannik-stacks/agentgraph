@@ -308,22 +308,6 @@ describe('drive', () => {
     expect(fields.at(-1)).toEqual([7, { kind: 'field', project: 'acme/3', field: 'Status', value: 'Stuck' }]);
   });
 
-  it('calls on.end once when an ended run is shown twice before anything stores it', async () => {
-    const where = world();
-    const ends = await writePlugin(
-      'ends',
-      `import { makePlugin } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: 'ends', on: { end: async ({ run }, ctx) => { await ctx.files.write('ended.txt', ((await ctx.files.read('ended.txt')) ?? '') + run + '\\n'); } } });\n`
-    );
-    const { run } = services(where, []);
-    const { statusUnsynced: _shown, ...running } = fresh();
-    const done = { ...running, status: 'done' as const };
-    const withEnds = { ...graph, registry: await readPlugins([ends]) };
-    await run(Effect.flatMap(Store, s => s.put(running)));
-    await run(writeStatus(w, done, withEnds));
-    await run(writeStatus(w, done, withEnds));
-    expect(readFileSync(join(where.data, 'plugins', 'ends', 'ended.txt'), 'utf8')).toBe(`${running.id}\n`);
-  });
-
   it('stamps the image and the harness versions it holds', async () => {
     const docker = fakeDocker({ 'image inspect': 'sha256:stamped' });
     const where = world();

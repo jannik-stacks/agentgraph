@@ -123,7 +123,6 @@ export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
       }
     }
     const ended = isRunDone(run) && !(before && isRunDone(before));
-    if (ended) next = yield* runHooks(graph, next, 'end', { status: run.status });
     if (shown === !next.statusUnsynced && next === run && !ended) return run;
     const { statusUnsynced: _statusUnsynced, ...rest } = next;
     const saved = { ...rest, ...(!shown && { statusUnsynced: true as const }) };

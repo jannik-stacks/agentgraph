@@ -383,7 +383,7 @@ describe('syncIssue with an on.event hook', () => {
   });
 });
 
-describe('syncIssue with on.delivery and on.end hooks', () => {
+describe('syncIssue with on.delivery hooks', () => {
   const plugin = (name: string, delivery: string) => `
 import { appendFileSync } from 'node:fs';
 import { Schema } from 'effect';
@@ -396,10 +396,6 @@ export default makePlugin<typeof settings.Type>({
     delivery: ({ run, events }, { settings, meta, subject }) => {
       appendFileSync(settings.log, JSON.stringify(['${name}', run, subject.id, events.map(e => e.comment?.body ?? e.kind)]) + '\\n');
       ${delivery}
-    },
-    end: ({ run, status }, { settings, meta }) => {
-      appendFileSync(settings.log, JSON.stringify(['${name}', run, status]) + '\\n');
-      return { meta: { ...meta.read(), ended: status } };
     },
   },
 });
@@ -449,14 +445,11 @@ export default makePlugin<typeof settings.Type>({
       ['tally', 'run-7', '7', ['rename hello']],
       ['broken', 'run-7', '7', ['closed']],
       ['tally', 'run-7', '7', ['closed']],
-      ['broken', 'run-7', 'stopped'],
-      ['tally', 'run-7', 'stopped'],
     ]);
     expect([status, meta]).toEqual([
       'stopped',
       {
-        broken: { ended: 'stopped' },
-        tally: { delivered: ['rename hello', 'closed'], ended: 'stopped' },
+        tally: { delivered: ['rename hello', 'closed'] },
         eyes: { reactions: [{ issue: 8, comment: at(5) }] },
       },
     ]);
@@ -464,7 +457,7 @@ export default makePlugin<typeof settings.Type>({
 
   it('stores the meta of a plugin whose name has a hyphen', async () => {
     const { meta } = await deliverTwice({ 'my-plugin': tally('my-plugin') });
-    expect(meta?.['my-plugin']).toEqual({ delivered: ['rename hello', 'closed'], ended: 'stopped' });
+    expect(meta?.['my-plugin']).toEqual({ delivered: ['rename hello', 'closed'] });
   });
 
   it('puts no 👀 without eyes in the list and keeps the shipped triggers and everything else', async () => {

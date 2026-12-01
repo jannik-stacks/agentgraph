@@ -241,7 +241,7 @@ const EventHookResult = Schema.UndefinedOr(
   ])
 );
 
-export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
+export const runHooks = <K extends 'status' | 'delivery'>(
   graph: Graph,
   run: Run,
   key: K,

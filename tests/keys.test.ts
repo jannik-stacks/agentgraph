@@ -135,7 +135,7 @@ describe('plugin data on a tracker item', () => {
     key: Usd,
     data: { schema: Schema.Struct({ count: Schema.Int }), reads: ['folder'] },
     on: {
-      end: async (_, { key, data, claim, files }) => {
+      status: async (_, { key, data, claim, files }) => {
         const seen = {
           key,
           claim: await claim!('workflow', 'issue', 'probe'),
@@ -187,9 +187,10 @@ describe('plugin data on a tracker item', () => {
     const where = world();
     const { run } = services(where, []);
     await run(
-      runHooks(await readProbed(), { ...fresh(), workflow: 'issue', step: 'triage' }, 'end', {
+      runHooks(await readProbed(), { ...fresh(), workflow: 'issue', step: 'triage' }, 'status', {
         issue: 7,
-        status: 'done',
+        repo: 'acme/kit',
+        to: 'done',
       })
     );
     const seen = JSON.parse(readFileSync(join(where.data, 'plugins/probe/seen.json'), 'utf8'));
