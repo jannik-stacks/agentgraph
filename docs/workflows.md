@@ -28,7 +28,7 @@ The starter workflow accepts a label or a comment. The implementor has three att
 | `dispatch`             | `defaults` | A step proposes a child run.                                                                                                                     |
 | `feedback`, `conflict` | `defaults` | The engine starts a retro or a conflict workflow.                                                                                                |
 
-An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key and `branches` field have no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/shipped.json src/plugins/defaults.ts#defaults src/plugins/comments.ts#comments src/verbs.ts#findTriggerCalls src/run/sync.ts#startTriggeredRuns -->
+An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key and `branches` field have no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/shipped.json src/plugins/defaults.ts src/plugins/comments.ts#comments src/verbs.ts#findTriggerCalls src/run/sync.ts#startTriggeredRuns -->
 
 A watch delivers a trigger event with `kind: "trigger"`, an issue number and `trigger: { workflow, key }`. The engine checks that the sender owns the key. Only the selected tracker may send other event kinds. An ownership error refuses the whole batch. For accepted events the engine sets `plugin` to the sender and marks trigger events trusted. To start a run, the named workflow must list the key. <!-- code: src/run/watch.ts#makeWatchHost src/run/watch.ts#whyRefused src/verbs.ts#findTriggerCalls -->
 
@@ -46,7 +46,7 @@ The clone lists `schedule()`, and the package build ships its service entry. <!-
 
 ### Project boards
 
-Set `issues.column` to a Status column. Set `project` to `owner/number` to select a board. Otherwise the GitHub tracker trusts columns on the repository owner's boards. With both `label` and `column`, either starts work. A column start also adds the label. Leaving the column keeps the run active. [Board credentials](github.md#project-boards) <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/run/events.ts#makeColumnTrust src/run/sync.ts#startTriggeredRuns -->
+Set `issues.column` to a Status column. Set `project` to `owner/number` to select a board. Otherwise the GitHub tracker trusts columns on the repository owner's boards. With both `label` and `column`, either starts work. A column start also adds the label. Leaving the column keeps the run active. [Board credentials](github.md#project-boards) <!-- code: src/plugins/defaults.ts src/plugins/github.ts#makeGithub src/run/events.ts#makeColumnTrust src/run/sync.ts#startTriggeredRuns -->
 
 ## Trust and scope
 
@@ -70,7 +70,7 @@ The GitHub tracker requires write access and excludes bot accounts. An explicit 
 | `/agent:restart[:<step>]`                                       | Start again, optionally from a named step.                      |
 | `/agent:<workflow> [text]`, `/agent:<workflow>:<verb>[:<step>]` | Select a comment workflow and send the answer or command to it. |
 
-Comments offer only the commands that have no native gesture. A comment with `/agent:start`, `/agent:stop` or `/agent:resume` gets a reply that names the gesture to use instead. The CLI keeps all verbs. A label event from before the end of a run starts no other run, so a replayed event does nothing. Any trusted start gesture, an added label or a reopen with the label on, continues a run paused on an engine problem at the step where it stopped, with its earlier answers. The GitHub tracker reads a reopen as one event per label on the issue. The folder tracker has no reopen event; editing its labels works like adding and removing them. <!-- code: src/plugins/comments.ts#comments src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/run/sync.ts#startTriggeredRuns -->
+Comments offer only the commands that have no native gesture. A comment with `/agent:start`, `/agent:stop` or `/agent:resume` gets a reply that names the gesture to use instead. The CLI keeps all verbs. A label event from before the end of a run starts no other run, so a replayed event does nothing. Any trusted start gesture, an added label or a reopen with the label on, continues a run paused on an engine problem at the step where it stopped, with its earlier answers. The GitHub tracker reads a reopen as one event per label on the issue. The folder tracker has no reopen event; editing its labels works like adding and removing them. <!-- code: src/plugins/comments.ts#comments src/plugins/defaults.ts src/plugins/github.ts#makeGithub src/run/sync.ts#startTriggeredRuns -->
 
 The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `restart`, `resume` and the session hook's `wait`. A comment can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows and verbs such as `restart`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/plugins/comments.ts#comments src/run/pull/closed.ts#readOwnBranch src/run/sync.ts#startWorkflowRun -->
 
@@ -86,7 +86,7 @@ on: { issues: { label: ready }, comment: answer, changes_requested: answer, merg
 | `changes_requested`  | `github` and `folder`                         | `back` at a human wait with a return step.                                    |
 | `comment`            | `comments`                                    | `answer` for a marked comment.                                                |
 
-The first claimant owns a shared trigger. The registry accepts a duplicate only when its schema and all three optional functions match by identity. <!-- code: src/plugin.ts#readPlugins -->
+The first claimant owns a shared trigger. The registry accepts a duplicate only when its schema, `match`, `columns` and `move` are the same objects. <!-- code: src/plugin.ts#readPlugins -->
 
 Each value can be `answer`, `back`, `pass`, `stop` or `none`. For a trusted event the engine considers the event hook's move, the configured moves and then the plugin defaults. It accepts `pass` and `back` only at human waits. In the example, any trusted comment can answer the run. A requested change supplies review text and line comments. A merge leaves the run in place. [Event hooks](plugins.md#event-hooks) <!-- code: tests/load.test.ts src/plugins/defaults.ts#reviewTriggers src/plugins/comments.ts#comments src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome -->
 

@@ -3,7 +3,7 @@ import { type Issue, type Event, Move, isSameSubject, readIssueNumber } from '..
 import { type HookContext, Patch, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import { OptionalText, type Proposal } from '../proposal.ts';
-import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
+import { PluginMetadata, makeContinuedMeta, readPath } from '../meta.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import { type Workflow, isRunDone, isQuiet, getStepReturns } from '../workflow.ts';
@@ -34,7 +34,12 @@ export const isInScope = (graph: Graph, issue?: Issue) =>
 export const findTriggerColumns = (graph: Graph) => {
   const columnLists = Object.values(graph.workflows).flatMap(w =>
     Object.entries(w.on)
-      .map(([key, settings]) => graph.registry.triggers[key]?.columns?.(settings))
+      .map(([key, settings]) => {
+        const columns = graph.registry.triggers[key]?.columns;
+        const from = columns && readPath(settings, columns.from);
+        if (!columns || readPath(settings, columns.when) === undefined) return undefined;
+        return from === undefined ? [] : [String(from)];
+      })
       .filter(columns => columns !== undefined)
   );
   return columnLists.length ? columnLists.flat() : undefined;

@@ -8,7 +8,10 @@ import { Rpc } from 'effect/rpc';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, type HookContext, type PluginHost, readPlugins, Refused } from '../src/plugin.ts';
-import { eyes, limits, schedule } from '../src/plugins/index.ts';
+import { defaults, eyes, limits, schedule } from '../src/plugins/index.ts';
+import { findTriggerCalls } from '../src/verbs.ts';
+import { findTriggerColumns } from '../src/run/events.ts';
+import type { Event } from '../src/event.ts';
 import config from '../agentgraph.config.ts';
 import { Cwd, Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
@@ -536,6 +539,17 @@ describe('a plugin group', () => {
   });
 });
 
+const makeEvent = (more: Partial<Event>): Event => ({
+  id: '1',
+  issue: 7,
+  kind: 'label',
+  actor: 'me',
+  bot: false,
+  trusted: true,
+  at: '',
+  ...more,
+});
+
 describe('the shared plugin process', () => {
   const sockets = join(data, 'sockets');
   const count = () => (mkdirSync(sockets, { recursive: true }), readdirSync(sockets).length);
@@ -591,6 +605,43 @@ describe('the shared plugin process', () => {
       readEvents: async () => [event],
     });
     expect(read).toEqual({ views: [{ view: 'text', text: `run-7 0 1 ${join(data, 'plugins', 'pager')}` }] });
+  });
+
+  it('serves defaults from data, so the engine matches its issues key and reads its columns itself', async () => {
+    const registry = await readPlugins([], { './defaults.ts': {} }, { dir });
+    const issues = { label: 'go', column: 'Ready', project: 'acme/1' };
+    const w = { name: 'w', on: { issues } };
+    const graph = { workflows: { w }, registry } as never;
+    const calls = (more: Partial<Event>) => findTriggerCalls(graph, w, makeEvent(more)).map(c => [c.verb, c.input]);
+    expect([
+      calls({ kind: 'label', label: 'go' }),
+      calls({ kind: 'reopened', label: 'go' }),
+      calls({ kind: 'label', label: 'other' }),
+      calls({ kind: 'unlabel', label: 'go' }),
+      calls({ kind: 'column', column: { name: 'Ready', project: 'acme/1' } }),
+      calls({ kind: 'column', column: { name: 'Ready', project: 'acme/2' } }),
+    ]).toEqual([
+      [['start', {}]],
+      [['start', {}]],
+      [],
+      [['stop', { why: 'the go label was removed' }]],
+      [['start', {}]],
+      [],
+    ]);
+    expect(findTriggerColumns(graph)).toEqual(['acme/1']);
+    expect(
+      findTriggerColumns({ workflows: { w: { ...w, on: { issues: { column: 'Ready' } } } }, registry } as never)
+    ).toEqual([]);
+    expect(
+      findTriggerColumns({ workflows: { w: { ...w, on: { issues: { label: 'go' } } } }, registry } as never)
+    ).toBeUndefined();
+    expect(() =>
+      Schema.decodeUnknownSync(registry.triggers.issues!.settingsSchema)(
+        { project: 'acme/1' },
+        { onExcessProperty: 'error' }
+      )
+    ).toThrow();
+    await expect(readPlugins([defaults()], { defaults: { group: 'x' } })).resolves.toBeDefined();
   });
 
   it('serves a ./path plugin without group or container', async () => {
@@ -686,7 +737,7 @@ describe('the shared plugin process', () => {
     expect(Schema.decodeUnknownSync(ready.settingsSchema)({ label: 'go' })).toEqual({ label: 'go' });
     expect(() => Schema.decodeUnknownSync(ready.settingsSchema)({ label: 7 })).toThrow();
     await expect(readPlugins([], { './matcher.ts': {} }, { dir })).rejects.toThrow(
-      'plugin matcher defines triggers.ready.match, which a plugin process does not serve'
+      'plugin matcher defines triggers.ready.move, which a plugin process does not serve'
     );
   });
 

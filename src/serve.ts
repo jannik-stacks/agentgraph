@@ -27,7 +27,7 @@ import {
 import { FetchHttpClient, HttpRouter } from 'effect/http';
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import type { RequestHook, RequestHost } from './define.ts';
-import { Subject } from './event.ts';
+import { Subject, TriggerData } from './event.ts';
 import { keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
@@ -78,6 +78,9 @@ export const PluginDescription = Schema.Struct({
   ),
   claims: Schema.Array(
     Schema.Struct({ at: Schema.Literals([...keyLocations, 'on']), key: Schema.String, schema: SchemaDocument })
+  ),
+  triggers: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Struct({ schema: SchemaDocument, ...TriggerData.fields }))
   ),
 });
 
@@ -411,7 +414,7 @@ const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, kno
 type ServedGroup = Awaited<ReturnType<typeof openGroup>>;
 
 const makeServedPlugin = (description: typeof PluginDescription.Type, connect: () => Promise<ServedGroup>) => {
-  const { name, handles, settings, claims, page } = description;
+  const { name, handles, settings, claims, page, triggers } = description;
   const keys = claims.flatMap(claim => (claim.at === 'settings' && claim.key !== name ? [claim.key] : []));
   const send =
     (tag: string): RequestHook =>
@@ -440,6 +443,9 @@ const makeServedPlugin = (description: typeof PluginDescription.Type, connect: (
     ...(settings && { settingsSchema: readSchema(settings) }),
     ...(claims.length > 0 && { claims: claims.map(claim => ({ ...claim, schema: readSchema(claim.schema) })) }),
     ...(!Record.isEmptyRecord(on) && { on }),
+    ...(triggers && {
+      triggers: Record.map(triggers, ({ schema, ...data }) => ({ settingsSchema: readSchema(schema), ...data })),
+    }),
     ...(page && {
       page: { ...page, schema: Schema.Unknown, read: (host: RequestHost) => send(ReadPage._tag)(undefined, host) },
     }),

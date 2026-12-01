@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
-import { Result, Schema } from 'effect';
+import { Record, Result, Schema } from 'effect';
 import { type Event, type Move, type VerbCall, isRunOn } from './event.ts';
+import { readPath } from './meta.ts';
 import type { Syntax, Trigger } from './plugin.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { Outcome, Run } from './types.ts';
@@ -79,27 +80,24 @@ export const formatRefusal = (graph: Parameters<typeof findSyntax>[0], m: Event,
 
 type Triggers = { registry: { triggers: Record<string, Pick<Trigger, 'match' | 'move'> & { plugin: string }> } };
 
+const matchTrigger = (rules: NonNullable<Trigger['match']>, m: Event, settings: unknown) => {
+  const same = (pairs: Record<string, string> = {}, loose = false) =>
+    Object.entries(pairs).every(([at, key]) => {
+      const want = readPath(settings, key);
+      return want === undefined ? loose : readPath(m, at) === want;
+    });
+  const rule = rules.find(r => r.kinds.includes(m.kind) && same(r.equal) && same(r.within, true));
+  const fill = (text: string) => text.replace(/\{([\w.]+)\}/g, (_, key: string) => String(readPath(settings, key)));
+  return rule && { verb: rule.call.verb, input: Record.map(rule.call.input, fill) };
+};
+
 export const findTriggerCalls = (graph: Triggers, w: Pick<Workflow, 'on' | 'name'>, m: Event) =>
   Object.entries(w.on).flatMap(([key, settings]) => {
     const trigger = graph.registry.triggers[key];
-    try {
-      const named =
-        m.trigger && m.plugin === trigger?.plugin && isDeepStrictEqual(m.trigger, { workflow: w.name, key });
-      const call = named ? { verb: 'start', input: {} } : m.trigger ? undefined : trigger?.match?.(m, settings);
-      return trigger && call
-        ? [
-            {
-              verb: call.verb,
-              ...(call.workflow !== undefined && { workflow: call.workflow }),
-              input: call.input,
-              source: { origin: trigger.plugin, actor: m.actor, trusted: m.trusted },
-            },
-          ]
-        : [];
-    } catch (e) {
-      console.error(`trigger ${key} skipped event ${m.id}: ${String(e)}`);
-      return [];
-    }
+    const named = m.trigger && m.plugin === trigger?.plugin && isDeepStrictEqual(m.trigger, { workflow: w.name, key });
+    const matched = trigger?.match && !m.trigger ? matchTrigger(trigger.match, m, settings) : undefined;
+    const call = named ? { verb: 'start', input: {} } : matched;
+    return trigger && call ? [{ ...call, source: { origin: trigger.plugin, actor: m.actor, trusted: m.trusted } }] : [];
   });
 
 export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event => ({

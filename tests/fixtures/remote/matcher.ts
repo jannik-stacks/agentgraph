@@ -3,5 +3,5 @@ import { makePlugin } from '@jannik-stacks/agi/plugins';
 
 export default makePlugin({
   name: 'matcher',
-  triggers: { ready: { settingsSchema: Schema.Null, match: () => undefined } },
+  triggers: { ready: { settingsSchema: Schema.Null, move: () => undefined } },
 });

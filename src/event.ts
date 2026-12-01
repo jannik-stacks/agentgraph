@@ -136,3 +136,17 @@ export const findBranchPull = (issues: Issue[], branch: string | undefined) =>
   issues
     .filter((t): t is Issue & Required<Pick<Issue, 'pull'>> => branch !== undefined && t.pull?.branch === branch)
     .toSorted((a, b) => Number(b.state === 'open') - Number(a.state === 'open') || b.number - a.number)[0];
+
+const TriggerMatch = Schema.Struct({
+  kinds: Schema.Array(Schema.String),
+  equal: Schema.Record(Schema.String, Schema.String),
+  within: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  call: Schema.Struct({ verb: Schema.String, input: Schema.Record(Schema.String, Schema.String) }),
+});
+
+const TriggerColumns = Schema.Struct({ when: Schema.String, from: Schema.String });
+
+export const TriggerData = Schema.Struct({
+  match: Schema.optionalKey(Schema.Array(TriggerMatch)),
+  columns: Schema.optionalKey(TriggerColumns),
+});

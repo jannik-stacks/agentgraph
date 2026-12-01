@@ -4,13 +4,25 @@ import { makePlugin, type Trigger } from '../plugin.ts';
 
 const Names = Schema.mutable(Schema.Array(Schema.String));
 
+const Project = Schema.String.check(Schema.isPattern(/^[\w.-]+\/\d+$/, { message: 'owner/number' }));
+const Unboarded = {
+  label: Schema.optionalKey(Schema.String),
+  branches: Schema.optionalKey(Names),
+};
+
 export const IssueTrigger = Schema.NullOr(
   Schema.Struct({
-    label: Schema.optionalKey(Schema.String),
+    ...Unboarded,
     column: Schema.optionalKey(Schema.String),
-    project: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]+\/\d+$/, { message: 'owner/number' }))),
-    branches: Schema.optionalKey(Names),
+    project: Schema.optionalKey(Project),
   })
+);
+
+const Issues = Schema.NullOr(
+  Schema.Union([
+    Schema.Struct({ ...Unboarded, column: Schema.optionalKey(Schema.String) }),
+    Schema.Struct({ ...Unboarded, column: Schema.String, project: Project }),
+  ])
 );
 
 const moveOn = (kind: string, usual: Move): Trigger<Move> => ({
@@ -32,36 +44,39 @@ export const reviewTriggers = {
   merged: moveOn('merged', 'pass'),
 };
 
-const Issues = IssueTrigger.check(
-  Schema.makeFilter(t => t?.project === undefined || t.column !== undefined || 'project needs column')
-);
-
-export const defaults = () =>
-  makePlugin({
-    name: 'defaults',
-    triggers: {
-      issues: {
-        settingsSchema: Issues,
-        columns: t => (t?.column === undefined ? undefined : t.project === undefined ? [] : [t.project]),
-        match: (m, t) =>
-          ((m.kind === 'label' || m.kind === 'reopened') && t?.label !== undefined && m.label === t.label) ||
-          (m.kind === 'column' &&
-            t?.column !== undefined &&
-            m.column?.name === t.column &&
-            (t.project === undefined || t.project === m.column.project))
-            ? { verb: 'start', input: {} }
-            : m.kind === 'unlabel' && t?.label !== undefined && m.label === t.label
-              ? {
-                  verb: 'stop',
-                  input: { why: `the ${t.label} label was removed` },
-                }
-              : undefined,
-      },
-      pull_request: { settingsSchema: IssueTrigger },
-      dispatch: { settingsSchema: Schema.Null },
-      feedback: {
-        settingsSchema: Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) })),
-      },
-      conflict: { settingsSchema: Schema.Null },
+export default makePlugin({
+  name: 'defaults',
+  triggers: {
+    issues: {
+      settingsSchema: Issues,
+      columns: { when: 'column', from: 'project' },
+      match: [
+        {
+          kinds: ['label', 'reopened'],
+          equal: { label: 'label' },
+          call: { verb: 'start', input: {} },
+        },
+        {
+          kinds: ['column'],
+          equal: { 'column.name': 'column' },
+          within: { 'column.project': 'project' },
+          call: { verb: 'start', input: {} },
+        },
+        {
+          kinds: ['unlabel'],
+          equal: { label: 'label' },
+          call: {
+            verb: 'stop',
+            input: { why: 'the {label} label was removed' },
+          },
+        },
+      ],
     },
-  });
+    pull_request: { settingsSchema: IssueTrigger },
+    dispatch: { settingsSchema: Schema.Null },
+    feedback: {
+      settingsSchema: Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) })),
+    },
+    conflict: { settingsSchema: Schema.Null },
+  },
+});

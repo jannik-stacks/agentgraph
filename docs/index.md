@@ -45,7 +45,7 @@ The host imports these factories in `agentgraph.config.ts`. A plugin is a named 
 | `command.run` handler | Runs where the plugin runs | `local`, `box` run each command and stream its lines.                                      |
 | `login.check` handler | Runs where the plugin runs | `token`, `password`, `none` decide who can use Studio.                                     |
 | `syntax`              | Runs in engine             | `comments` parses and formats commands.                                                    |
-| `triggers`            | Runs in engine             | `match` returns a call, `move` selects a review response, `columns` requests tracker data. |
+| `triggers`            | Data, `move` in engine     | `match` rules give a call, `columns` requests tracker data, `move` selects a review response. |
 | `watch`               | Runs in engine             | The selected tracker watches for changes.                                                  |
 | `events` hook         | Runs where the plugin runs | `schedule` sends events for a workflow and issue.                                          |
 | `tools`               | Runs in engine             | An agent calls the tools its role selects.                                                 |

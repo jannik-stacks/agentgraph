@@ -20,6 +20,7 @@ import {
   Struct,
 } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus, Subject } from './event.ts';
+import { TriggerData } from './event.ts';
 import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPluginName } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { makePriceUsd, readPricesPath, type TokenCounts } from './prices.ts';
@@ -109,10 +110,8 @@ export type Syntax = {
   gesture?: (verb: string, label?: string) => string | undefined;
   refuse?: (why: string, event: Event) => string | undefined;
 };
-export type Trigger<W = unknown> = {
+export type Trigger<W = unknown> = typeof TriggerData.Type & {
   settingsSchema: Schema.Codec<W, unknown>;
-  columns?: (settings: W) => string[] | undefined;
-  match?: (event: Event, settings: W) => EventCall | undefined;
   move?: (event: Event, settings?: W) => Move | undefined;
 };
 export type WatchInstance = {
@@ -354,8 +353,7 @@ const PluginFile = Schema.Struct({
       Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)),
       Schema.Struct({
         settingsSchema: Codec,
-        columns: Schema.optionalKey(Fn<NonNullable<Trigger['columns']>>()),
-        match: Schema.optionalKey(Fn<NonNullable<Trigger['match']>>()),
+        ...TriggerData.fields,
         move: Schema.optionalKey(Fn<NonNullable<Trigger['move']>>()),
       })
     )

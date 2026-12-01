@@ -8,7 +8,7 @@ import { Deliver, ReadInstances, readDigest, sent } from '../requests.ts';
 import { type PluginDescription, SchemaDocument } from '../serve.ts';
 
 export type DefinedPlugin = ReturnType<typeof definePlugin> & {
-  triggers?: Record<string, Pick<Trigger, 'settingsSchema'>>;
+  triggers?: Record<string, Pick<Trigger, 'settingsSchema' | 'match' | 'columns'>>;
   env?: readonly string[];
   watch?: PluginWatch<unknown>;
   page?: Parameters<typeof makePlugin>[0]['page'];
@@ -107,18 +107,17 @@ export const makeDescription = (plugin: DefinedPlugin): typeof PluginDescription
   ...(plugin.settingsSchema && {
     settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`),
   }),
-  claims: [
-    ...(plugin.claims ?? []),
-    ...Record.collect(plugin.triggers ?? {}, (key, { settingsSchema }) => ({
-      at: 'on' as const,
-      key,
-      schema: settingsSchema,
-    })),
-  ].map(({ at, key, schema }) => ({
+  claims: (plugin.claims ?? []).map(({ at, key, schema }) => ({
     at,
     key,
     schema: toDocument(schema, `plugin ${plugin.name} key ${key} in ${at}`),
   })),
+  ...(plugin.triggers && {
+    triggers: Record.map(plugin.triggers, ({ settingsSchema, ...data }, key) => ({
+      schema: toDocument(settingsSchema, `plugin ${plugin.name} key ${key} in on`),
+      ...data,
+    })),
+  }),
 });
 
 const served = new Set([
@@ -134,6 +133,7 @@ const served = new Set([
   'page',
 ]);
 const shipped = Symbol.for('agentgraph.shipped');
+const dataParts = new Set(['settingsSchema', 'match', 'columns']);
 const hooks = new Set<string>(Record.collect(sent, (_, { hook }) => hook));
 
 export const whyUnserved = (plugin: Record<string, unknown>) => {
@@ -143,7 +143,7 @@ export const whyUnserved = (plugin: Record<string, unknown>) => {
     ...(plugin.watch !== undefined && on.events ? ['watch'] : []),
     ...Object.keys(on).flatMap(hook => (hooks.has(hook) ? [] : [`on.${hook}`])),
     ...Object.entries(isRecord(plugin.triggers) ? plugin.triggers : {}).flatMap(([key, trigger]) =>
-      Object.keys(Object(trigger)).flatMap(part => (part === 'settingsSchema' ? [] : [`triggers.${key}.${part}`]))
+      Object.keys(Object(trigger)).flatMap(part => (dataParts.has(part) ? [] : [`triggers.${key}.${part}`]))
     ),
   ];
   return parts.length
@@ -151,7 +151,7 @@ export const whyUnserved = (plugin: Record<string, unknown>) => {
     : undefined;
 };
 
-export const defineShipped = <T extends Pick<DefinedPlugin, 'on' | 'handles'>>(plugin: T) => {
+export const defineShipped = <T extends { on?: object | undefined; handles?: object | undefined }>(plugin: T) => {
   if (Object.isFrozen(plugin)) return plugin;
   const described = () => (whyUnserved(plugin as never) ? undefined : makeDescription(plugin as never));
   Object.defineProperty(plugin, shipped, { value: described });

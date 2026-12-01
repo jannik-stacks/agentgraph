@@ -31,6 +31,9 @@ const EngineMetadata = Schema.Struct({
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
+export const readPath = (value: unknown, path: string) =>
+  path.split('.').reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), value);
+
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 export const ownerPattern = /^[a-z][a-z0-9_-]*$/;
