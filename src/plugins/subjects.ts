@@ -98,7 +98,11 @@ const makeIssueWriter =
       const findPosted = (k: number, proposal: Proposal, operation: string) =>
         findWrite ? findWrite({ proposal }, on(k, operation)) : Effect.succeed(undefined);
       const post = (k: number, proposal: Proposal, operation: string) =>
-        write({ proposal, ...(link && { link: { ...link, operation } }) }, on(k, operation));
+        Effect.flatMap(findPosted(k, proposal, operation), found =>
+          found
+            ? Effect.succeed(found)
+            : write({ proposal, ...(link && { link: { ...link, operation } }) }, on(k, operation))
+        );
       const issue = yield* read(undefined, host);
       const depth = yield* findDepth(n);
       const open = new Map(
@@ -175,9 +179,9 @@ const makeIssueWriter =
       const parts = numbers.filter((_, i) => isPart(proposals[i]!));
       if (parts.length === 0) return { applied, start: [] };
       const summary = `Split into:\n\n${parts.map(k => `- [ ] #${k}`).join('\n')}`;
-      const listed: Proposal = { kind: 'comment', body: summary };
-      const key = getSha(JSON.stringify([host.operation, 'file-summary']));
-      applied.push((yield* findPosted(n, listed, key)) ?? (yield* post(n, listed, key)));
+      applied.push(
+        yield* post(n, { kind: 'comment', body: summary }, getSha(JSON.stringify([host.operation, 'file-summary'])))
+      );
       const big = (k: number, i: number) => {
         const p = proposals[i]!;
         return isPart(p) && p.size === 'XL' && depth + 1 < deepest ? [k] : [];
