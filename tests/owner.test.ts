@@ -2,8 +2,15 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, uptime } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { isLockedByOtherProcess, isOwnerRunning, waitForLock } from '../src/owner.ts';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  createLoopLock,
+  findLoopLock,
+  isLockedByOtherProcess,
+  isOwnerRunning,
+  readLoopHolder,
+  waitForLock,
+} from '../src/owner.ts';
 import { tmp } from './kit.ts';
 
 const lock = (pid: number, at?: Date) => {
@@ -58,6 +65,21 @@ describe('isOwnerRunning', () => {
   it('trusts a running pid only when its label was written since boot', () => {
     expect(isOwnerRunning(String(process.ppid))).toBe(true);
     expect(isOwnerRunning(String(process.ppid), Date.now() - uptime() * 1000 - 3_600_000)).toBe(false);
+  });
+});
+
+describe('readLoopHolder', () => {
+  it('ignores a loop lock written before boot, even if its pid runs again', async () => {
+    vi.stubEnv('AGENTGRAPH_STATE', tmp('state'));
+    const checkout = tmp('checkout');
+    const path = findLoopLock(checkout);
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, `${process.ppid}:other:${hostname()}:lease`);
+    const beforeBoot = new Date(Date.now() - uptime() * 1000 - 3_600_000);
+    utimesSync(path, beforeBoot, beforeBoot);
+    expect(readLoopHolder(checkout)).toBeUndefined();
+    await (await createLoopLock(checkout)).release();
+    vi.unstubAllEnvs();
   });
 });
 
