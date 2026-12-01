@@ -17,6 +17,7 @@ import {
   type JsonSchema,
   Layer,
   Record,
+  Redacted,
   Schema,
   Scope,
   SchemaRepresentation,
@@ -70,6 +71,7 @@ export const PluginDescription = Schema.Struct({
   ),
   handles: Schema.Record(Schema.String, Handle),
   settings: Schema.optionalKey(SchemaDocument),
+  env: Schema.optionalKey(Schema.Array(Schema.String)),
   claims: Schema.Array(
     Schema.Struct({ at: Schema.Literals([...keyLocations, 'on']), key: Schema.String, schema: SchemaDocument })
   ),
@@ -92,6 +94,7 @@ export const CallContext = Schema.Struct({
   ),
   meta: Schema.optionalKey(Schema.Unknown),
   settings: Schema.optionalKey(Schema.Unknown),
+  env: Schema.Record(Schema.String, Schema.String),
   key: Schema.optionalKey(Schema.Unknown),
   claims: Schema.Record(Schema.String, Schema.Unknown),
 });
@@ -403,10 +406,8 @@ const openGroup = async (spec: GroupSpec, launch: Launch, evict: () => void, kno
 
 type ServedGroup = Awaited<ReturnType<typeof openGroup>>;
 
-const makeServedPlugin = (
-  { name, needs, handles, settings, claims }: typeof PluginDescription.Type,
-  connect: () => Promise<ServedGroup>
-) => {
+const makeServedPlugin = (description: typeof PluginDescription.Type, connect: () => Promise<ServedGroup>) => {
+  const { name, handles, settings, claims } = description;
   const keys = claims.flatMap(claim => (claim.at === 'settings' && claim.key !== name ? [claim.key] : []));
   const send =
     (tag: string): RequestHook =>
@@ -417,6 +418,7 @@ const makeServedPlugin = (
       const context: typeof CallContext.Encoded = {
         ...Struct.pick(host, ['caller', 'operation', 'handled', 'repo', 'tracker', 'settings']),
         subject: host.subject ?? null,
+        env: Record.map(host.env, Redacted.value),
         meta: host.meta?.read(),
         key: host.key,
         claims: Record.fromEntries(
@@ -430,11 +432,10 @@ const makeServedPlugin = (
     Record.collect(sent, (tag, { hook }) => (Object.hasOwn(handles, tag) ? [[hook, send(tag)] as const] : [])).flat()
   );
   return {
-    name,
+    ...Struct.pick(description, ['name', 'needs', 'env']),
     ...(settings && { settingsSchema: readSchema(settings) }),
     ...(claims.length > 0 && { claims: claims.map(claim => ({ ...claim, schema: readSchema(claim.schema) })) }),
     ...(!Record.isEmptyRecord(on) && { on }),
-    needs,
     handles: Record.map(
       Record.filter(handles, (_, tag) => !Object.hasOwn(sent, tag)),
       (handle, tag) => ({ ...handle, hook: send(tag) })

@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { Record, Schema, Struct } from 'effect';
+import { Record, Redacted, Schema, Struct } from 'effect';
 import type { RequestHost } from '../define.ts';
 import { parseJson } from '../read.ts';
 import { runRequest } from '../requests.ts';
@@ -46,7 +46,7 @@ const serveGroup = async (modules: string[]) => {
         log: line => console.error(`${plugin.name}: ${line}`),
         signal,
         settings: schema && context.settings !== undefined ? decode(schema, context.settings) : context.settings,
-        env: {},
+        env: Record.map(context.env, value => Redacted.make(value)),
         meta: { read: () => context.meta },
         claim: async (_at, _name, key) => context.claims[key],
         need: (request, payload, schema) =>

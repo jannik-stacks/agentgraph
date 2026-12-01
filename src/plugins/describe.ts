@@ -57,10 +57,12 @@ export const readHooks = (plugin: DefinedPlugin) => {
 export const makeDescription = (
   plugin: DefinedPlugin & {
     triggers?: Record<string, Pick<Trigger, 'settingsSchema'>>;
+    env?: readonly string[];
   }
 ): typeof PluginDescription.Type => ({
   name: plugin.name,
   needs: plugin.needs ?? {},
+  ...(plugin.env && { env: plugin.env }),
   handles: Record.map(readHooks(plugin), hook => Struct.pick(hook, ['digest', 'stream'])),
   ...(plugin.settingsSchema && {
     settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`),
@@ -79,7 +81,7 @@ export const makeDescription = (
   })),
 });
 
-const served = new Set(['name', 'settingsSchema', 'claims', 'on', 'needs', 'handles', 'triggers']);
+const served = new Set(['name', 'settingsSchema', 'claims', 'on', 'needs', 'handles', 'triggers', 'env']);
 const shipped = Symbol.for('agentgraph.shipped');
 const hooks = new Set<string>(Record.collect(sent, (_, { hook }) => hook));
 

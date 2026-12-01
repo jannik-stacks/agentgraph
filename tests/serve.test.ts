@@ -539,6 +539,18 @@ describe('the shared plugin process', () => {
     expect(count()).toBe(before + 1);
   });
 
+  it('serves a ./path plugin that reads its declared env with each call', async () => {
+    const registry = await readPlugins([], { './token.ts': {} }, { dir });
+    expect(registry.env.token).toEqual(['AGENTGRAPH_STUDIO_TOKEN']);
+    const check = (env: PluginHost['env']) =>
+      registry.openRequests('engine', { data, env }).need('login.check', {
+        url: 'http://studio/auth/login?token=placeholder',
+        headers: {},
+      });
+    await expect(check({ AGENTGRAPH_STUDIO_TOKEN: 'placeholder' })).resolves.toEqual({ kind: 'user', user: 'token' });
+    await expect(check({ AGENTGRAPH_STUDIO_TOKEN: 'other' })).resolves.toEqual({ kind: 'refuse', why: 'wrong token' });
+  });
+
   it('serves a ./path plugin without group or container', async () => {
     const registry = await readPlugins([], { './crash.ts': {}, './pair.ts': {} }, { dir });
     const served = registry.openRequests('engine', host);
