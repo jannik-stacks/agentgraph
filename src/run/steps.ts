@@ -32,7 +32,8 @@ import {
   type StoreError,
   type TrackerError,
   formatCause,
-  SandboxError,
+  makeInfraError,
+  type SandboxError,
 } from '../types.ts';
 
 const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
@@ -181,10 +182,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
     while (current.status === 'running')
       yield* walk.pipe(
         Effect.catchDefect(defect =>
-          Effect.andThen(
-            Effect.logError(`run ${current.id}`, defect),
-            new SandboxError({ reason: 'infra', detail: formatCause(defect) })
-          )
+          Effect.andThen(Effect.logError(`run ${current.id}`, defect), makeInfraError(formatCause(defect)))
         ),
         Effect.scoped,
         Effect.provideService(slotRankRef, rank),

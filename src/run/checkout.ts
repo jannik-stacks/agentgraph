@@ -5,7 +5,7 @@ import { pickUsed } from '../trace.ts';
 import { formatSqueezed } from '../context.ts';
 import { writeCheckoutTree, readGit } from '../git.ts';
 import { runShell } from './execute.ts';
-import { type Checkout, type Run, SandboxError } from '../types.ts';
+import { type Checkout, type Run, makeInfraError } from '../types.ts';
 
 export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'step'>) =>
   Effect.gen(function* () {
@@ -19,11 +19,7 @@ export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'st
     const out = yield* runShell(graph.setup, graph, work.dir, { AGENTGRAPH_BASE: work.base }, 'proxy');
     const setup = { ms: Date.now() - started, exit: out.code, ...pickUsed(out) };
     yield* Effect.flatMap(Store, s => s.trace(run.id, { at: new Date().toISOString(), step: run.step, setup }));
-    if (out.code !== 0)
-      return yield* new SandboxError({
-        reason: 'infra',
-        detail: `setup exited ${out.code}: ${formatSqueezed(out.output)}`,
-      });
+    if (out.code !== 0) return yield* makeInfraError(`setup exited ${out.code}: ${formatSqueezed(out.output)}`);
   });
 
 const readDiff = (work: Checkout, ...args: string[]) =>

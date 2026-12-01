@@ -2,7 +2,7 @@ import { type Context, Effect, Layer, Redacted, Stream } from 'effect';
 import { makeHandler, makePlugin, type PluginContext, type RunnerHost } from '../../plugin.ts';
 import { ReadCredential, RunCommand } from '../../requests.ts';
 import { Runner, type RunnerCheckout } from '../../sandbox.ts';
-import { SandboxError } from '../../types.ts';
+import { makeInfraError } from '../../types.ts';
 
 const opened = new Map<string, { lines: RunnerCheckout['lines']; services: Context.Context<never> }>();
 
@@ -33,7 +33,7 @@ const waitForAbort = (signal: AbortSignal) =>
 const handles = makeHandler(RunCommand, async function* (payload, { need, signal }) {
   const { argv, workspace, profile, env, credentials, timeoutMs } = payload;
   const found = opened.get(workspace.work);
-  if (!found) throw new SandboxError({ reason: 'infra', detail: `${workspace.work} is not an open workspace` });
+  if (!found) throw makeInfraError(`${workspace.work} is not an open workspace`);
   const secrets = Object.fromEntries(
     await Promise.all(
       Object.entries(credentials).map(async ([name, reference]) => [

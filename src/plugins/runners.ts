@@ -3,7 +3,7 @@ import { ensureDockerHost, dockerRunner } from './runners/docker.ts';
 import { boxRunner } from './runners/remote.ts';
 import { makeRunnerPlugin } from './runners/serve.ts';
 import { Runner } from '../sandbox.ts';
-import { SandboxError } from '../types.ts';
+import { makeInfraError } from '../types.ts';
 
 export const local = () =>
   makeRunnerPlugin({
@@ -18,8 +18,5 @@ export const box = () =>
     runner: ({ env, data }) =>
       env.AGENTGRAPH_SANDBOX_URL
         ? boxRunner({ url: Redacted.value(env.AGENTGRAPH_SANDBOX_URL), data })
-        : Layer.effect(
-            Runner,
-            Effect.fail(new SandboxError({ reason: 'infra', detail: 'the box runner needs AGENTGRAPH_SANDBOX_URL' }))
-          ),
+        : Layer.effect(Runner, Effect.fail(makeInfraError('the box runner needs AGENTGRAPH_SANDBOX_URL'))),
   });

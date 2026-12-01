@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Effect, Redacted, Stream, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { Refused, type RunCommand } from './requests.ts';
-import { type CommandExit, type SandboxCommand, SandboxError } from './types.ts';
+import { type CommandExit, type SandboxCommand, makeInfraError, SandboxError } from './types.ts';
 
 type Frame = Rpc.SuccessChunk<typeof RunCommand>;
 export type RunCommandCall = (payload: Rpc.Payload<typeof RunCommand>, signal: AbortSignal) => Promise<unknown>;
@@ -34,8 +34,7 @@ const holdCredentials = (signal: AbortSignal, secrets: SandboxCommand['secrets']
     references => Effect.sync(() => Object.values(references).forEach(reference => held.delete(reference)))
   );
 
-const infra = (e: unknown) =>
-  e instanceof SandboxError ? e : new SandboxError({ reason: 'infra', detail: `command.run: ${String(e)}` });
+const infra = (e: unknown) => (e instanceof SandboxError ? e : makeInfraError(`command.run: ${String(e)}`));
 
 export const readCommandLines = (run: RunCommandCall, c: SandboxCommand) =>
   Stream.unwrap(

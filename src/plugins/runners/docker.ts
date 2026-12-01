@@ -33,6 +33,7 @@ import {
   type CommandExit,
   dockerRunArgs,
   sandboxImage,
+  makeInfraError,
   SandboxError,
 } from '../../types.ts';
 
@@ -46,11 +47,9 @@ const limits = { memory: '4g', cpus: '1.5', pids: '512' };
 
 type Mount = { src: string; dst: string; readonly?: boolean };
 
-const infra = (detail: string) => new SandboxError({ reason: 'infra', detail });
-
 const bind = ({ src, dst, readonly }: Mount) => {
   if (/[,\n"]/.test(src + dst) || ['/', '/run', '/var/run'].includes(src) || src.endsWith('docker.sock'))
-    throw infra(`mount not allowed: ${src}`);
+    throw makeInfraError(`mount not allowed: ${src}`);
   return ['--mount', `type=bind,src=${src},dst=${dst}${readonly ? ',readonly' : ''}`];
 };
 
@@ -61,7 +60,7 @@ const whyRoot = () =>
 
 const user = () => {
   const why = whyRoot();
-  if (why) throw infra(why);
+  if (why) throw makeInfraError(why);
   return `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
 };
 
@@ -73,7 +72,7 @@ export type CheckoutContainerSpec = {
 } & Pick<Graph, 'image' | 'network'>;
 
 const volume = (name: string, dst: string, nocopy = false, readonly = false) => {
-  if (!isVolumeName(name) || /[,\n"]/.test(dst)) throw infra(`volume name not allowed: ${name}`);
+  if (!isVolumeName(name) || /[,\n"]/.test(dst)) throw makeInfraError(`volume name not allowed: ${name}`);
   return [
     '--mount',
     `type=volume,src=${name},dst=${dst}${nocopy ? ',volume-nocopy' : ''}${readonly ? ',readonly' : ''}`,
@@ -164,7 +163,7 @@ const readUsed = (line: string): CommandExit['used'] => {
 };
 
 const docker = (args: string[]) =>
-  Effect.tryPromise({ try: () => runDockerCli(args), catch: e => infra((e as Error).message) });
+  Effect.tryPromise({ try: () => runDockerCli(args), catch: e => makeInfraError((e as Error).message) });
 
 const locked = <A, E>(name: string, e: Effect.Effect<A, E>) =>
   Effect.acquireUseRelease(
@@ -261,7 +260,7 @@ const runImageProbe = (id: string, command: string) =>
     ]).pipe(
       Effect.timeoutOrElse({
         duration: '10 seconds',
-        orElse: () => Effect.fail(infra(`image ${id} did not run the command probe`)),
+        orElse: () => Effect.fail(makeInfraError(`image ${id} did not run the command probe`)),
       }),
       Effect.onError(() =>
         docker(['rm', '-f', name]).pipe(
@@ -321,17 +320,17 @@ export const ensureDockerHost = (o: Pick<RunnerHost, 'image' | 'direct' | 'data'
     const key = JSON.stringify([o.image, o.direct, o.data]);
     if (checked.has(key)) return;
     const root = whyRoot();
-    if (root) return yield* infra(root);
+    if (root) return yield* makeInfraError(root);
     const missing = yield* findMissingModelHosts((o.direct ?? []).filter(host => !host.includes('.')));
     if (missing.length)
-      return yield* infra(
+      return yield* makeInfraError(
         [
           `Nothing answers to ${missing.join(' or ')} on the sandbox network, so sessions cannot reach a model.`,
           'Start the model stack with `npm run up` in the agentgraph checkout (infra/local/README.md), or pick another provider.',
         ].join('\n')
       );
     const version = yield* Effect.mapError(docker(['version', '--format', '{{.Server.Version}}']), () =>
-      infra(
+      makeInfraError(
         "agentgraph runs the repo's code only in a container, and docker is not running.\nStart Docker Desktop, colima or podman (DOCKER_HOST), or pick another runner with --runner."
       )
     );
@@ -431,7 +430,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
       const roomy = (base: string) =>
         Effect.tryPromise({
           try: () => ensureFreeDisk({ dir: o.data, ...(cache && { image: base }) }),
-          catch: e => infra((e as Error).message),
+          catch: e => makeInfraError((e as Error).message),
         });
       const made = new Map<string, CheckoutContainerSpec>();
       const internal = yield* Cache.make({
@@ -440,7 +439,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
           docker(['network', 'inspect', '--format', '{{.Internal}}', network]).pipe(
             Effect.filterOrFail(
               internal => internal === 'true',
-              () => infra(`the ${network} network is not internal`)
+              () => makeInfraError(`the ${network} network is not internal`)
             )
           ),
       });
@@ -459,7 +458,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
                     if (!route) throw new Error('the egress network has no IPv4 host gateway');
                     return { host: route.Gateway, subnet: route.Subnet };
                   },
-                  catch: error => infra(String(error)),
+                  catch: error => makeInfraError(String(error)),
                 })
             )
           : Effect.succeed({ host: '127.0.0.1', subnet: '127.0.0.0/8' })
@@ -473,7 +472,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
           if (c.tools) {
             const endpoint = yield* Effect.try({
               try: () => new URL(c.tools!.url),
-              catch: error => infra(String(error)),
+              catch: error => makeInfraError(String(error)),
             });
             const relay = `agentgraph-tools-${randomBytes(6).toString('hex')}`;
             yield* Effect.acquireRelease(Effect.succeed(relay), name =>
@@ -533,7 +532,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
                 }
               }
             },
-            catch: e => infra((e as Error).message),
+            catch: e => makeInfraError((e as Error).message),
           });
           return { name, args };
         });
@@ -556,7 +555,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
                     return code === 125
                       ? Queue.failCauseUnsafe(
                           queue,
-                          Cause.fail(infra(`docker could not start the container: ${tail.trim()}`))
+                          Cause.fail(makeInfraError(`docker could not start the container: ${tail.trim()}`))
                         )
                       : Queue.endUnsafe(queue);
                   });
@@ -618,7 +617,7 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
                               ...(setup && { setup }),
                               ...(graph.toolchain && { toolchain: graph.toolchain }),
                             }),
-                          catch: e => infra((e as Error).message),
+                          catch: e => makeInfraError((e as Error).message),
                         });
                       })
                     : { cache: '', env: undefined };
@@ -644,14 +643,14 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
                             await dependencyDirs(mirror, rev),
                             repoCache
                           ),
-                        catch: e => infra((e as Error).message),
+                        catch: e => makeInfraError((e as Error).message),
                       }),
                       mounts => Effect.promise(() => removeSharedMounts(mounts))
                     )
                   : [];
                 const admin = yield* Effect.try({
                   try: () => readWorktreeAdmin(mirror, work.dir),
-                  catch: e => infra((e as Error).message),
+                  catch: e => makeInfraError((e as Error).message),
                 });
                 return {
                   image: env?.image ?? box,
