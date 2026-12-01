@@ -9,6 +9,7 @@ import {
   Exit,
   Option,
   Redacted,
+  Result,
   Schedule,
   Schema,
   Stream,
@@ -571,6 +572,17 @@ export const makeGithub = (
         () => Effect.succeed(undefined)
       );
 
+    const readParent = (number: number) =>
+      authed(token, 'read', t => missing(request<RestIssue>('GET', `${repo}/issues/${number}/parent`, t))).pipe(
+        Effect.map(r => r?.data)
+      );
+
+    const linkParent = (parent: number, child: { id: number; number: number }) =>
+      gh('POST', `${repo}/issues/${parent}/sub_issues`, { sub_issue_id: child.id }, 'issue').pipe(
+        Effect.as(undefined),
+        Effect.catch(e => Effect.succeed(`could not link #${child.number} to #${parent}: ${e.message}`))
+      );
+
     const readTip = (ref: string) =>
       Effect.map(missing(gitData<{ object: { sha: string } }>('GET', `ref/${ref}`)), r => r?.object.sha);
 
@@ -751,9 +763,7 @@ export const makeGithub = (
         const [comments, parent, pull, lined, reviews, commits, events] = yield* Effect.all(
           [
             all<RestComment>(`${repo}/issues/${number}/comments?per_page=100`),
-            authed(token, 'read', t => missing(request<RestIssue>('GET', `${repo}/issues/${number}/parent`, t))).pipe(
-              Effect.map(r => r?.data)
-            ),
+            readParent(number),
             isPull ? gh<RestPull>('GET', `${repo}/pulls/${number}`) : Effect.succeed(undefined),
             isPull ? all<RestLineComment>(`${repo}/pulls/${number}/comments?per_page=100`) : none,
             isPull ? all<RestReview>(`${repo}/pulls/${number}/reviews?per_page=100`) : none,
@@ -1224,17 +1234,24 @@ export const makeGithub = (
               fields,
               'issue'
             );
-            const reason =
-              p.parent === undefined
-                ? undefined
-                : yield* gh('POST', `${repo}/issues/${p.parent}/sub_issues`, { sub_issue_id: made.id }, 'issue').pipe(
-                    Effect.as(undefined),
-                    Effect.catch(e => Effect.succeed(`could not link #${made.number} to #${p.parent}: ${e.message}`))
-                  );
+            const reason = p.parent === undefined ? undefined : yield* linkParent(p.parent, made);
             return { url: made.html_url, id: String(made.number), ...(reason && { reason }) };
           });
       }
     };
+
+    const repairParent = (parent: number, child: { id: number; number: number }, refusal?: Applied) =>
+      Effect.gen(function* () {
+        const found = yield* Effect.result(readParent(child.number));
+        if (Result.isFailure(found)) return `could not check the parent of #${child.number}: ${found.failure.message}`;
+        const linked = found.success;
+        const where = linked && linked.repository_url.slice(`${api}/repos/`.length);
+        if (linked)
+          return where === app.repo && linked.number === parent
+            ? undefined
+            : `#${child.number} stays under ${where}#${linked.number}, not #${parent}`;
+        return refusal ? refusal.reason : yield* linkParent(parent, child);
+      });
 
     const refused = new Set<number>();
     const refuseOnFork = (proposal: Proposal): Applied | undefined =>
@@ -1266,18 +1283,22 @@ export const makeGithub = (
       },
       findWrite: ({ proposal: p }: Rpc.Payload<typeof FindWrite>, { subject, operation }: SubjectBinding) => {
         type Posted = { id: number; number: number; html_url: string; body?: string | null };
-        const find = (posts: Posted[], id: (post: Posted) => number) => {
-          const post = posts.find(c => isPostedBy(c.body ?? '', operation));
-          return post && { proposal: p, ok: true, url: post.html_url, id: String(id(post)) };
-        };
+        const find = (posts: Posted[]) => posts.find(c => isPostedBy(c.body ?? '', operation));
         if (p.kind === 'issue')
-          return Effect.map(
-            gh<Posted[]>('GET', `${repo}/issues?state=all&sort=created&direction=desc&per_page=100`),
-            i => find(i, post => post.number)
-          );
+          return Effect.gen(function* () {
+            const post = find(
+              yield* gh<Posted[]>('GET', `${repo}/issues?state=all&sort=created&direction=desc&per_page=100`)
+            );
+            if (!post) return undefined;
+            const reason = p.parent === undefined ? undefined : yield* repairParent(p.parent, post, refuseOnFork(p));
+            return { proposal: p, ok: true, url: post.html_url, id: String(post.number), ...(reason && { reason }) };
+          });
         if (p.kind !== 'comment') return Effect.succeed(undefined);
         const thread = p.under === undefined ? `issues/${subject.id}` : `pulls/${subject.id}`;
-        return Effect.map(all<Posted>(`${repo}/${thread}/comments?per_page=100`), c => find(c, post => post.id));
+        return Effect.map(all<Posted>(`${repo}/${thread}/comments?per_page=100`), c => {
+          const post = find(c);
+          return post && { proposal: p, ok: true, url: post.html_url, id: String(post.id) };
+        });
       },
       setStatus: ({ to, names }: Rpc.Payload<typeof SetStatus>, { subject }: SubjectBinding) =>
         fork ? Effect.void : Effect.asVoid(act(Number(subject.id), makeStatusLabel(to, names))),
