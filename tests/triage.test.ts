@@ -15,10 +15,9 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { findSubjects, readSubject, writeSubject, type Subjects } from '../src/subjects.ts';
-import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubjects } from './fixtures.ts';
-import { folder, makeFolder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
-import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
+import { findSubjects, readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubjects, wrapRequest } from './fixtures.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { type Run, type SessionEvent } from '../src/types.ts';
 import { graph as plain, makeTestEvent } from './world.ts';
@@ -169,24 +168,20 @@ describe('triage', () => {
       Effect.runPromise(
         Effect.gen(function* () {
           const posted = yield* Deferred.make<'posted'>();
-          const stopping = makeFolderLayer(where.tracker, undefined, undefined, {
-            ...folder().handles,
-            ...makeSubjectHandlers({
-              read: (_, { tracker, subject }) => makeFolder(tracker).read(readIssueNumber(subject)),
-              find: (filter, { tracker }) => makeFolder(tracker).find(filter),
-              findWrite: (payload, host) => makeFolder(host.tracker).findWrite(payload, host),
-              write: (payload, host) =>
-                makeFolder(host.tracker)
-                  .write(payload, host)
-                  .pipe(
-                    Effect.tap(() =>
-                      after(payload.proposal)
-                        ? Effect.andThen(Deferred.succeed(posted, 'posted'), Effect.never)
-                        : Effect.void
-                    )
-                  ),
-            }),
-          });
+          const stopping = Layer.effect(
+            Subjects,
+            Effect.map(Subjects, s =>
+              wrapRequest(WriteSubject, (payload, _, send) =>
+                send.pipe(
+                  Effect.tap(() =>
+                    after(payload.proposal)
+                      ? Effect.andThen(Deferred.succeed(posted, 'posted'), Effect.never)
+                      : Effect.void
+                  )
+                )
+              )(s)
+            )
+          ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
           const layer = Layer.mergeAll(
             stopping,
             fileStore(where.data),

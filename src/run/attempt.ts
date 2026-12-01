@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Schema, Result, Effect, Option } from 'effect';
-import { AgentProposal, type IssueProposal, type Proposal } from '../proposal.ts';
+import { AgentProposal, type Proposal } from '../proposal.ts';
 import { isRecord } from '../meta.ts';
 import { type IssueWithPull, formatNews, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
 import {
@@ -32,10 +32,12 @@ import {
 } from './events.ts';
 import { readEarlierBranch } from './pull/branch.ts';
 import {
+  isPart,
   readFiledIssues,
   findUndispatchable,
   pickCallRun,
   queueVerbCall,
+  type IssueProposal,
   createIssues,
   startProposedRun,
 } from './start.ts';
@@ -251,7 +253,7 @@ export const pickTryOutcome = (o: {
     !answered &&
     returns.includes('pull_request') &&
     o.needsPull &&
-    !proposals.some(p => p.kind === 'pull_request' || (p.kind === 'issue' && p.relation === 'part'))
+    !proposals.some(p => p.kind === 'pull_request' || (p.kind === 'issue' && isPart(p)))
   )
     problems.push('a pass needs a pull request or an ask');
   const idle = back || world.some(p => p.kind === 'issue') ? undefined : whyNoChange(returns, o.held);
