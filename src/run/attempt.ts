@@ -62,7 +62,8 @@ import {
   SessionStop,
   type StoreError,
   type TrackerError,
-  SandboxError,
+  makeInfraError,
+  type SandboxError,
 } from '../types.ts';
 
 const decodeProposal = Schema.decodeUnknownResult(AgentProposal, { onExcessProperty: 'error' });
@@ -407,9 +408,7 @@ export const runAttempt = (
       const kept = keeps ? run.sessions[step.name] : undefined;
       const listed: (string | undefined)[] = step.each
         ? yield* findFanOutItems(step.each, graph, work).pipe(
-            Effect.catchTag('EachFailed', e =>
-              Effect.fail(new SandboxError({ reason: 'infra', detail: `each failed: ${e.detail}` }))
-            )
+            Effect.catchTag('EachFailed', e => Effect.fail(makeInfraError(`each failed: ${e.detail}`)))
           )
         : [undefined];
       const items = listed.length > defaultEachMax ? [listed.join('\n\n')] : listed;
@@ -554,7 +553,7 @@ export const runAttempt = (
     });
     if ('runner' in verdict)
       return {
-        failure: new SandboxError({ reason: 'infra', detail: `the agent is blocked: ${verdict.runner}` }),
+        failure: makeInfraError(`the agent is blocked: ${verdict.runner}`),
         run: tried,
         tree,
       };

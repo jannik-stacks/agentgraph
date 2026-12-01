@@ -1365,6 +1365,11 @@ const makeUserToken = (set?: Redacted.Redacted): AppToken => {
         : Effect.map(readProjectToken, t => (kept = t));
 };
 
+export const makeGitAuth = (token: string) => ({
+  url: 'https://github.com/',
+  header: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
+});
+
 const readApp = ({ repo, env }: { repo?: string; env: Readonly<Record<string, Redacted.Redacted>> }) => {
   const {
     AGENTGRAPH_APP_ID: id,
@@ -1474,7 +1479,7 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
             links: true as const,
           });
         },
-        token: (_, host) => readApp(host).token('read'),
+        token: (_, host) => Effect.map(readApp(host).token('read'), makeGitAuth),
       }),
     },
     watch: async context => {

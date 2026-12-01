@@ -10,12 +10,10 @@ import { getCachePath } from '../../mirror.ts';
 import { hostGit, indexLock, makeHostEnv } from '../../git.ts';
 import type { Graph } from '../../folder.ts';
 import { makeSandboxEnv, readSecretValues, sandboxPaths, Runner } from '../../sandbox.ts';
-import { type SandboxCommand, type CommandExit, SandboxError } from '../../types.ts';
+import { type SandboxCommand, type CommandExit, makeInfraError, SandboxError } from '../../types.ts';
 
 const exitFrame = '\u0000agentgraph-exit ';
 const freshHeader = 'agentgraph-box-fresh';
-
-const infra = (detail: string) => new SandboxError({ reason: 'infra', detail });
 
 const whyBoxRefused = (graph: Graph) => {
   if (graph.image) return `a box runs one image; the graph names ${graph.image}`;
@@ -111,7 +109,8 @@ export const makeBoxRunner = (
                 const body = Buffer.from(yield* box.op('pull', [dir.box, known]));
                 const end = body.indexOf(10);
                 const tree = body.subarray(0, end).toString('utf8');
-                if (end < 0 || !/^[0-9a-f]{40,64}$/.test(tree)) return yield* infra(`box pull ${dir.box}: no tree`);
+                if (end < 0 || !/^[0-9a-f]{40,64}$/.test(tree))
+                  return yield* makeInfraError(`box pull ${dir.box}: no tree`);
                 if (tree === known) return;
                 yield* hostGit({ GIT_DIR: dir.git.GIT_DIR! }, ['index-pack', '--stdin', '--strict'], {
                   input: body.subarray(end + 1),
@@ -145,7 +144,7 @@ export const makeBoxRunner = (
                       killSignal: 'SIGKILL',
                       env: makeHostEnv({ COPYFILE_DISABLE: '1' }),
                     }),
-                  catch: e => infra(`tar ${from}: ${(e as Error).message}`),
+                  catch: e => makeInfraError(`tar ${from}: ${(e as Error).message}`),
                 }),
                 tar => box.op('put', [to], tar.stdout)
               );
@@ -171,7 +170,7 @@ export const makeBoxRunner = (
                     graphDir = undefined;
                     ready = false;
                     if (lost)
-                      return yield* infra(
+                      return yield* makeInfraError(
                         `the box restarted before its last work came back; look for kept/${basename(work.dir)}.tgz in the data bucket`
                       );
                   }
@@ -231,7 +230,7 @@ export const makeBoxRunner = (
                         ).pipe(Effect.catchCause(() => Effect.sync(() => unfinished.set(id, home))))
                   );
                   const ended = Effect.gen(function* () {
-                    if (code === undefined) return yield* infra('the box stream ended without an exit code');
+                    if (code === undefined) return yield* makeInfraError('the box stream ended without an exit code');
                     yield* sync.withPermits(1)(pullBack(home));
                     pulled = true;
                     return { code };
@@ -260,7 +259,7 @@ export const makeBoxRunner = (
                         : { ...exit, ...piece }
                   )
                 );
-                if (out.code !== 0) return yield* infra(`toolchain exited ${out.code}: ${out.output.trim()}`);
+                if (out.code !== 0) return yield* makeInfraError(`toolchain exited ${out.code}: ${out.output.trim()}`);
                 ready = true;
               })
             );
@@ -307,11 +306,11 @@ const call = (url: string, init: RequestInit, markFresh: (fresh: boolean) => voi
       if (!response.ok) throw new Error(`${response.status} ${(await response.text()).trim().slice(-2000)}`);
       return response;
     },
-    catch: e => infra(`box ${init.method ?? 'GET'} ${url}: ${(e as Error).message}`),
+    catch: e => makeInfraError(`box ${init.method ?? 'GET'} ${url}: ${(e as Error).message}`),
   }).pipe(
     Effect.timeoutOrElse({
       duration: '5 minutes',
-      orElse: () => Effect.fail(infra(`box ${init.method ?? 'GET'} ${url} timed out`)),
+      orElse: () => Effect.fail(makeInfraError(`box ${init.method ?? 'GET'} ${url} timed out`)),
     })
   );
 
@@ -342,10 +341,10 @@ export const boxRunner = (o: { url: string; data: string }): Layer.Layer<Runner>
               restarted = false;
               return new TextEncoder().encode(fresh ? 'fresh' : '');
             }
-            if (response.headers.has(freshHeader)) return yield* infra(`the box restarted during ${name}`);
+            if (response.headers.has(freshHeader)) return yield* makeInfraError(`the box restarted during ${name}`);
             return yield* Effect.tryPromise({
               try: () => response.arrayBuffer().then(b => new Uint8Array(b)),
-              catch: e => infra(`box ${name} ${url}: ${(e as Error).message}`),
+              catch: e => makeInfraError(`box ${name} ${url}: ${(e as Error).message}`),
             });
           }),
         run: (argv, secrets, network, id) =>
@@ -356,10 +355,11 @@ export const boxRunner = (o: { url: string; data: string }): Layer.Layer<Runner>
                 { method: 'POST', body: JSON.stringify({ argv, secrets }) },
                 markFresh
               );
-              if (response.headers.has(freshHeader)) return yield* infra('the box restarted before the command ran');
+              if (response.headers.has(freshHeader))
+                return yield* makeInfraError('the box restarted before the command ran');
               return Stream.fromReadableStream({
                 evaluate: () => response.body!,
-                onError: e => infra(`box run: ${(e as Error).message}`),
+                onError: e => makeInfraError(`box run: ${(e as Error).message}`),
               }).pipe(
                 Stream.decodeText(),
                 Stream.splitLines,

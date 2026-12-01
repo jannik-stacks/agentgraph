@@ -6,7 +6,7 @@ import { ConfigProvider, Deferred, Effect, Fiber, Layer, Logger, Redacted, Resul
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { Proposal } from '../src/proposal.ts';
-import { github, makeGithub } from '../src/plugins/github.ts';
+import { github, makeGitAuth, makeGithub } from '../src/plugins/github.ts';
 import { makeSubject, type Subject } from '../src/event.ts';
 import {
   findSubjects,
@@ -912,7 +912,10 @@ describe('githubTracker', () => {
   });
 
   it('reads the user token of a fork from the instance env, one per instance', async () => {
-    expect([await readForkToken('alice'), await readForkToken('bob')]).toEqual(['alice', 'bob']);
+    expect([await readForkToken('alice'), await readForkToken('bob')]).toEqual([
+      makeGitAuth('alice'),
+      makeGitAuth('bob'),
+    ]);
     expect(github().env).toContain('AGENTGRAPH_PROJECT_TOKEN');
   });
 
