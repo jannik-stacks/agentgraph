@@ -1,6 +1,7 @@
 import { Cache, Duration, Effect, Option, Schema, Semaphore } from 'effect';
+import type { Rpc } from 'effect/rpc';
 import { readInbox, writeInboxAcks } from './inbox.ts';
-import { findSubjects, RestoreRuns, Subjects } from '../subjects.ts';
+import { findSubjects, RestoreRuns, Subjects, WriteIssues } from '../subjects.ts';
 import { Applied, type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
@@ -72,10 +73,13 @@ const readIssueScan = (
         Effect.provideService(Subjects, {
           ...subjects,
           send: (request, payload, subject, operation) =>
-            Effect.tap(subjects.send(request, payload, subject, operation), a =>
-              Schema.is(Applied)(a) &&
-              a.ok &&
-              ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
+            Effect.tap(subjects.send(request, payload, subject, operation), sent =>
+              (request._tag === WriteIssues._tag ? (sent as Rpc.Success<typeof WriteIssues>).applied : [sent]).some(
+                (a: unknown) =>
+                  Schema.is(Applied)(a) &&
+                  a.ok &&
+                  ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
+              )
                 ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
                 : Effect.void
             ),
