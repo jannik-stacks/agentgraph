@@ -11,7 +11,7 @@ import { makeDispatch, makeHandlers } from '../../../src/dispatch.ts';
 import { type Applied, type Comment, Event, Issue, isBotLogin, readIssueNumber } from '../../../src/event.ts';
 import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, readGit } from '../../../src/git.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
-import { isRecord, JsonValue } from '../../../src/meta.ts';
+import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
 import { makePlugin, makePluginFiles, type PluginWatch } from '../../../src/plugin.ts';
 import type { Proposal } from '../../../src/proposal.ts';
@@ -29,7 +29,7 @@ import {
   type SubjectWriteData,
   type WriteSubject,
 } from '../../../src/subjects.ts';
-import { type Checkout, TrackerError } from '../../../src/types.ts';
+import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
 import {
@@ -544,7 +544,7 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
           Schema.Array(JsonValue),
           (await readIssueFile(dir, n, 'runs.json')) ?? '[]',
           getIssuePath(dir, n, 'runs.json')
-        ).filter(r => isRecord(r) && isRecord(r.subject) && r.subject.id === String(n));
+        ).filter((r): r is typeof Checkpoint.Type => Schema.is(Checkpoint)(r) && r.subject.id === String(n));
       return (await Promise.all(open.map(t => read(t.number)))).flat();
     }),
     readData: ({ subject }: SubjectBinding) =>

@@ -197,10 +197,9 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
   const skip = (e: StoreError) => Effect.as(Effect.logWarning(`1 skipped run ${e.message}`), undefined);
   const readRun = (id: string) => {
     const path = getRecordPath(dir, id, 'run');
-    return io(path, () => readFile(path, 'utf8').then(text => parseJson(RunRecord, text, path), readOrUndefined)).pipe(
-      Effect.catchIf(e => !Predicate.hasProperty(e.cause, 'code'), skip)
-    );
+    return io(path, () => readFile(path, 'utf8').then(text => parseJson(RunRecord, text, path), readOrUndefined));
   };
+  const readKept = (id: string) => Effect.catchIf(readRun(id), e => !Predicate.hasProperty(e.cause, 'code'), skip);
   const listRecords = (filter: Parameters<InstanceHost['store']['list']>[0] = {}) =>
     io(dir, async () => readDirOrEmpty(dir)).pipe(
       Effect.flatMap(ids => Effect.forEach(ids, id => Effect.catch(readRun(id), skip), { concurrency: 8 })),
@@ -244,14 +243,14 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
         if (getSha(bytes) !== hash) throw new Error('file hash mismatch');
         return bytes;
       }),
-    getRecord: readRun,
+    getRecord: readKept,
     getRunDir: id => join(dir, id),
     get: id => readRun(id).pipe(Effect.map(run => (run && isOnSubject(run) ? run : undefined))),
     listRecords,
     list: filter => listRecords(filter).pipe(Effect.map(runs => runs.filter(isOnSubject))),
     put: next =>
       Effect.gen(function* () {
-        const before = yield* readRun(next.id);
+        const before = yield* readKept(next.id);
         const path = getRecordPath(dir, next.id, 'run');
         yield* io(path, async () => {
           if (next.meta !== undefined && !Schema.is(PluginMetadata)(next.meta)) throw new Error('invalid run metadata');

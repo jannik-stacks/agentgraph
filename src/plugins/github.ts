@@ -15,7 +15,15 @@ import {
   Semaphore,
   Struct,
 } from 'effect';
-import { type Applied, type Comment, type Event, type Issue, isBotLogin, readIssueNumber } from '../event.ts';
+import {
+  type Applied,
+  type Comment,
+  type Event,
+  type Issue,
+  isBotLogin,
+  labelPrefix,
+  readIssueNumber,
+} from '../event.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -36,10 +44,10 @@ import { SetField } from './board.ts';
 import { reviewTriggers } from './defaults.ts';
 import { pollEvery } from './poll.ts';
 import { parseJson } from '../read.ts';
-import { isRecord, JsonValue } from '../meta.ts';
+import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
-import { type Checkout, TrackerError, type SandboxError } from '../types.ts';
+import { type Checkout, Checkpoint, TrackerError, type SandboxError } from '../types.ts';
 import {
   type FindWrite,
   type SetHeader,
@@ -1273,12 +1281,15 @@ export const makeGithub = (
       },
       setStatus: ({ to, names }: Rpc.Payload<typeof SetStatus>, { subject }: SubjectBinding) =>
         fork ? Effect.void : Effect.asVoid(act(Number(subject.id), makeStatusLabel(to, names))),
-      setHeader: ({ header, runs = [] }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) => {
+      setHeader: ({ header, runs }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) => {
         const number = Number(subject.id);
         return Effect.gen(function* () {
           if (fork || refused.has(number)) return;
           const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
-          const next = makeBodyWithStatus(body ?? '', formatSealedRuns(header, runs, number, yield* sealer));
+          const kept = runs
+            ? formatSealedRuns(runs, number, yield* sealer)
+            : sealedRuns.exec(getStatusHeader(body ?? ''))?.[0];
+          const next = makeBodyWithStatus(body ?? '', [header, kept].filter(Boolean).join('\n'));
           if (next !== (body ?? '')) yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
         }).pipe(
           Effect.catchIf(
@@ -1307,7 +1318,7 @@ export const makeGithub = (
       issue,
       readEvents,
       restore: Effect.zipWith(all<RestIssue>(`${repo}/issues?state=open&per_page=100`), sealer, (listed, seal) =>
-        listed.flatMap(i => readSealedRuns(i.body ?? '', i.number, seal))
+        listed.flatMap(i => readSealedRuns(i, seal))
       ),
       readData: (number: number) =>
         Effect.map(
@@ -1403,17 +1414,20 @@ const sealRuns = (text: string, key: Redacted.Redacted) =>
 
 type Seal = (n: number, text: string) => string;
 
-const formatSealedRuns = (header: string, runs: readonly JsonValue[], n: number, seal: Seal) => {
-  if (!runs.length) return header;
+const formatSealedRuns = (runs: readonly (typeof Checkpoint.Type)[], n: number, seal: Seal) => {
   const text = JSON.stringify(runs).replaceAll('--', '\\u002d\\u002d');
-  return [header, `<!-- agentgraph runs ${seal(n, text)} ${text} -->`].filter(Boolean).join('\n');
+  return runs.length ? `<!-- agentgraph runs ${seal(n, text)} ${text} -->` : '';
 };
 
-const readSealedRuns = (body: string, n: number, seal: Seal) => {
-  const [, sealed, text] = sealedRuns.exec(getStatusHeader(body)) ?? [];
-  return text && sealed === seal(n, text)
+const isEnded = (status: string) => status === 'done' || status === 'stopped';
+
+const readSealedRuns = ({ number, body, labels }: RestIssue, seal: Seal) => {
+  const [, sealed, text] = sealedRuns.exec(getStatusHeader(body ?? '')) ?? [];
+  const ended = readLabelNames(labels).some(l => l.startsWith(labelPrefix) && isEnded(l.slice(labelPrefix.length)));
+  return text && sealed === seal(number, text)
     ? parseJson(Schema.Array(JsonValue), text, 'the run records in the status block').filter(
-        r => isRecord(r) && isRecord(r.subject) && r.subject.id === String(n)
+        (r): r is typeof Checkpoint.Type =>
+          Schema.is(Checkpoint)(r) && r.subject.id === String(number) && (!ended || isEnded(r.status))
       )
     : [];
 };

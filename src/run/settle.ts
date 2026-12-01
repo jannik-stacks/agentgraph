@@ -8,7 +8,7 @@ import {
   writeSubject,
 } from '../subjects.ts';
 import { randomUUID } from 'node:crypto';
-import { Effect, Schema, Stream, Schedule } from 'effect';
+import { Effect, Stream, Schedule } from 'effect';
 import { type Workflow, isQuiet, isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
@@ -20,8 +20,8 @@ import { getSha } from '../hash.ts';
 import { type Applied, makeSubject, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
-import { findRouter, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
-import { Checkpoint, type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
+import { findRouter, pickNewest, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
+import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
 
 export const useRunLink =
   (run: Run, session = run.sessions[run.step]?.id) =>
@@ -50,8 +50,9 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     return w ? yield* writeStatus(w, run, graph) : run;
   }).pipe(Effect.scoped);
 
-export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
+export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
   Effect.gen(function* () {
+    const run = isRunDone(given) && !given.ended ? { ...given, ended: new Date().toISOString() } : given;
     const store = yield* Store;
     yield* store
       .lock(`status-${run.subject.id}`)
@@ -109,13 +110,10 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
           router
         );
         const on = pull?.number ?? n;
+        const last = pickNewest(...runs.filter(isRunDone).map(r => r.ended));
         const kept = runs
-          .filter(r => !isRunDone(r) || r === runs.findLast(isRunDone))
-          .map(r =>
-            Schema.encodeSync(Checkpoint)(
-              r.waiting && 'why' in r.waiting ? { ...r, waiting: { ...r.waiting, why: '' } } : r
-            )
-          );
+          .filter(r => !isRunDone(r) || r.pendingChecks || r.ended === last)
+          .map(r => (r.waiting && 'why' in r.waiting ? { ...r, waiting: { ...r.waiting, why: '' } } : r));
         const to = (k: number) => ({ header: k === on ? header : '', ...(k === n && { runs: kept }) });
         yield* Effect.forEach(on === n ? [on] : [on, n], k =>
           subjects
@@ -133,8 +131,8 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
     return saved;
   }).pipe(
     Effect.scoped,
-    useRunLink(run),
-    Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of run ${run.id}`, e), run))
+    useRunLink(given),
+    Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of run ${given.id}`, e), given))
   );
 
 export const writeMovedStatus = (w: Workflow, current: Run, moved: Run, graph: Graph) => {

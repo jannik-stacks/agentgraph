@@ -2,13 +2,14 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import type { Event } from '../src/event.ts';
-import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { appendInboxEvents } from '../src/run/inbox.ts';
+import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { Store } from '../src/store.ts';
 import { writeStatus } from '../src/run/settle.ts';
 import { Checkpoint, type Run } from '../src/types.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { issuePath, makeIssueSubject, write, writeIssueAt } from './kit.ts';
-import { comment, fresh, pull, push, say, services, world } from './world.ts';
+import { comment, fresh, makeTestEvent, pull, push, say, services, world } from './world.ts';
 
 const small = makeTestGraph('graph', {
   types: { run: '! grep -q TODO hello.txt' },
@@ -72,25 +73,18 @@ it('skips a given record that does not decode, and replaces a stored one that do
     reason: 'Hello or hi?',
   };
   write(where.tracker, {
-    '7/runs.json': JSON.stringify([{ ...parked, id: 'bad', status: 'asking' }, parked, { ...parked, id: 'kept' }]),
+    '7/runs.json': JSON.stringify([{ ...parked, id: 'bad', status: 'asking' }, parked]),
   });
   write(where.data, {
     [`${parked.id}/run.json`]: JSON.stringify({ ...parked, tries: -1 }),
-    'kept/run.json': JSON.stringify({ ...parked, id: 'kept', tries: 2 }),
   });
   const { specs, run } = services(where, []);
   await run(scanIssuesAndRunningRuns(graph));
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
-  expect([runs.map(r => [r.id, r.status, r.tries]).toSorted(), specs.length]).toEqual([
-    [
-      ['kept', 'waiting', 2],
-      [parked.id, 'waiting', 0],
-    ],
-    0,
-  ]);
+  expect([runs.map(r => [r.id, r.status, r.tries]), specs.length]).toEqual([[[parked.id, 'waiting', 0]], 0]);
 });
 
-it('publishes the newest ended run without free text, so a lost data folder does not start finished work again', async () => {
+it('publishes the newest ended run and ended runs with pending checks, at their real end time', async () => {
   const where = world();
   say(where, {
     issue: 7,
@@ -100,8 +94,9 @@ it('publishes the newest ended run without free text, so a lost data folder does
     trusted: true,
     at: '2026-10-16T00:00:03.000Z',
   });
-  const older = ended('issue-7-1', '2026-10-16T00:00:04.000Z');
-  const newer = ended('issue-7-2', '2026-10-16T00:00:05.000Z');
+  const oldest = ended('issue-7-1', '2026-10-16T00:00:04.000Z');
+  const checking = { ...ended('issue-7-2', '2026-10-16T00:00:05.000Z'), pendingChecks: ['ci'] };
+  const { ended: _, ...newer } = ended('issue-7-3', '2026-10-16T00:00:06.000Z');
   const held = {
     ...fresh(),
     id: 'issue-8-1',
@@ -111,7 +106,7 @@ it('publishes the newest ended run without free text, so a lost data folder does
   };
   writeIssueAt(issuePath(where.tracker, 8), '---\ntitle: Review\nstate: open\nauthor: morgan\nlabels: []\n---\n');
   const first = services(where, []);
-  await first.run(Effect.flatMap(Store, s => s.put(older)));
+  await first.run(Effect.flatMap(Store, s => Effect.andThen(s.put(oldest), s.put(checking))));
   await first.run(Effect.andThen(writeStatus(flow, newer, graph), writeStatus(flow, held, graph)));
   const published = [7, 8].flatMap(
     n => JSON.parse(readFileSync(issuePath(where.tracker, n, 'runs.json'), 'utf8')) as Run[]
@@ -122,22 +117,25 @@ it('publishes the newest ended run without free text, so a lost data folder does
   const { specs, run } = services(where, []);
   await run(scanIssuesAndRunningRuns(graph));
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
-  expect([published.map(r => [r.id, r.waiting]), runs.map(r => [r.id, r.status]).toSorted(), specs.length]).toEqual([
+  expect([
+    published.map(r => [r.id, r.waiting]).toSorted(),
+    runs.map(r => [r.id, r.status, r.ended]).toSorted(),
+    specs.length,
+  ]).toEqual([
     [
+      [checking.id, undefined],
       [newer.id, undefined],
       [held.id, { on: 'review', why: '' }],
     ],
-    [
-      [newer.id, 'done'],
-      [held.id, 'waiting'],
-    ],
+    published.map(r => [r.id, r.status, r.ended]).toSorted(),
     0,
   ]);
+  expect(published.find(r => r.id === newer.id)?.ended).toBeTypeOf('string');
 });
 
 it('does not start runs from triggers while the tracker cannot give back its runs', async () => {
   const where = world();
-  say(where, {
+  const ready = makeTestEvent({
     issue: 7,
     kind: 'label',
     label: 'agent:ready',
@@ -145,8 +143,11 @@ it('does not start runs from triggers while the tracker cannot give back its run
     trusted: true,
     at: '2026-10-16T00:00:03.000Z',
   });
+  say(where, ready);
   write(where.tracker, { '7/runs.json': '[' });
+  await Effect.runPromise(appendInboxEvents(where.data, [ready]));
   const { specs, run } = services(where, []);
+  await run(scanInbox(graph, where.data, undefined, new Map()));
   await run(scanIssuesAndRunningRuns(graph));
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
   expect([runs, specs.length]).toEqual([[], 0]);

@@ -88,7 +88,7 @@ it('serves an imported run in the studio run list and on its own page', async ()
   mkdirSync(join(i.data, 'broken'));
   writeFileSync(join(i.data, 'broken', 'run.json'), '{');
   expect((await runs()).map(listed => listed.run.id)).toEqual([id]);
-  await expect(opened('broken')).rejects.toThrow(/broken\/run\.json/);
+  expect(await opened('broken')).toBeNull();
 }, 30_000);
 
 const run = (id: string, workflow: string, started: string) => ({

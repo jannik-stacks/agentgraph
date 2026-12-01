@@ -238,14 +238,20 @@ const columnPages = (headers: Headers, after?: string | null) => ({
         },
 });
 
-const readRestored = (bodies: Record<number, string>) => {
-  const f = fake({
-    'GET /repos/o/r/issues?state=open&per_page=100': Object.entries(bodies).map(([n, body]) =>
-      issue(Number(n), { body })
-    ),
-  });
+const readRestored = (...listed: ReturnType<typeof issue>[]) => {
+  const f = fake({ 'GET /repos/o/r/issues?state=open&per_page=100': listed });
   return Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.restore);
 };
+const checkpoint = (id: string, issue: number, status: 'running' | 'done') => ({
+  id,
+  subject: { plugin: 'github', id: String(issue) },
+  workflow: 'w',
+  step: 's',
+  status,
+  tries: 0,
+  rounds: {},
+  started: 'a -- b',
+});
 
 describe('githubTracker', () => {
   it('searches only this repository’s issues and reuses search ETags', async () => {
@@ -1651,10 +1657,7 @@ describe('githubTracker', () => {
   });
 
   it('seals the runs to the repository and the issue, and gives back only the runs sealed where they are found', async () => {
-    const runs = [
-      { id: 'r1', subject: { plugin: 'github', id: '7' }, note: 'a -- b' },
-      { id: 'r2', subject: { plugin: 'github', id: '8' } },
-    ];
+    const runs = [checkpoint('r1', 7, 'running'), checkpoint('r2', 8, 'running'), checkpoint('r3', 7, 'done')];
     const seal = async (node_id: string) => {
       let body = 'Human text.';
       const f = fake({
@@ -1666,17 +1669,33 @@ describe('githubTracker', () => {
         },
       });
       await run(f, runSubjectRequest(SetHeader, 7, { header: '※ waiting', runs }));
-      return body;
+      const sealed = body;
+      await run(f, runSubjectRequest(SetHeader, 7, { header: '※ later' }));
+      const kept = body;
+      await run(f, runSubjectRequest(SetHeader, 7, { header: '※ done', runs: [] }));
+      return [sealed, kept, body] as const;
     };
-    const own = await seal('R_test');
-    const other = await seal('R_other');
+    const [own, kept, cleared] = await seal('R_test');
+    const [other] = await seal('R_other');
     expect([
-      await readRestored({ 7: own, 8: own, 9: 'Human text.' }),
-      await readRestored({ 7: other }),
+      await readRestored(issue(7, { body: own }), issue(8, { body: own }), issue(9, { body: 'Human text.' })),
+      await readRestored(issue(7, { body: kept })),
+      await readRestored(issue(7, { body: own, labels: [{ name: 'agent:done' }] })),
+      await readRestored(issue(7, { body: other })),
       own.includes('a -- b'),
       own.startsWith('<!-- agentgraph status -->\n※ waiting\n'),
       own.endsWith('Human text.'),
-    ]).toEqual([[runs[0]], [], false, true, true]);
+      cleared,
+    ]).toEqual([
+      [runs[0], runs[2]],
+      [runs[0], runs[2]],
+      [runs[2]],
+      [],
+      false,
+      true,
+      true,
+      '<!-- agentgraph status -->\n※ done\n<!-- end agentgraph status -->\n\nHuman text.',
+    ]);
   });
 
   it('keeps writing the status block after a body edit fails validation', async () => {

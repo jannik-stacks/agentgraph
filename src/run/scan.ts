@@ -1,4 +1,4 @@
-import { Cache, Duration, Effect, Option, Result, Schema, Semaphore } from 'effect';
+import { Cache, Duration, Effect, Option, Schema, Semaphore } from 'effect';
 import { readInbox, writeInboxAcks } from './inbox.ts';
 import { findSubjects, RestoreRuns, Subjects } from '../subjects.ts';
 import { Applied, type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
@@ -12,7 +12,7 @@ import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { findRunPull } from './pull/branch.ts';
 import { isInScope, findTriggerColumns, findSettledRuns, makeColumnTrust, pickNewest } from './events.ts';
-import { Checkpoint, type Run, type StoreError, type TrackerError } from '../types.ts';
+import type { Run, StoreError, TrackerError } from '../types.ts';
 
 import { issueDebounceMs, syncIssue, type DriveFork } from './sync.ts';
 
@@ -30,6 +30,13 @@ const readIssueScan = (
 ) =>
   Effect.gen(function* () {
     const subjects = yield* Subjects;
+    const given =
+      (yield* Effect.flatMap(Store, s => s.listRecords())).length || !subjects.handles(RestoreRuns)
+        ? []
+        : yield* subjects
+            .send(RestoreRuns, undefined)
+            .pipe(Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning('restore runs', e), undefined)));
+    for (const run of given ?? []) yield* startRun({ ...run, sessions: {} });
     const [listing, invalidate] = yield* Effect.cachedInvalidateWithTTL(
       subjects.find({ state: 'open' }),
       Duration.infinity
@@ -60,6 +67,7 @@ const readIssueScan = (
         meta,
         fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Subjects, subjects))),
         defer: n => deferred.add(n),
+        starts: given !== undefined,
       }).pipe(
         Effect.provideService(Subjects, {
           ...subjects,
@@ -89,12 +97,6 @@ export const scanIssuesAndRunningRuns = (
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const given = yield* Effect.flatMap(Subjects, s =>
-      s.handles(RestoreRuns) ? s.send(RestoreRuns, undefined) : Effect.succeed([])
-    ).pipe(Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning('restore runs', e), undefined)));
-    for (const decoded of (given ?? []).map(g => Schema.decodeUnknownResult(Checkpoint)(g)))
-      if (Result.isFailure(decoded)) yield* Effect.logWarning(`1 skipped restored run: ${decoded.failure.message}`);
-      else yield* startRun({ ...decoded.success, sessions: {} });
     const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, 0, fork);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks);
     const from = pickNewest(...all.map(r => r.started));
@@ -105,7 +107,7 @@ export const scanIssuesAndRunningRuns = (
       .filter(w => w.on.feedback)
       .flatMap(w => findSettledRuns(graph, w, all));
     const held = [...runs, ...ended].map(r => readIssueNumber(r.subject));
-    const issues = [...new Set([...held, ...(given ? [...requested, ...open.map(t => t.number)] : [])])];
+    const issues = [...new Set([...held, ...requested, ...open.map(t => t.number)])];
     const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n, meta)), {
       concurrency: graph.limits.parallel,
     })).flat();
