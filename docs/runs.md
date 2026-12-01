@@ -46,6 +46,7 @@ The loader rejects unknown fields. <!-- code: src/settings.ts#InstanceFile src/i
 | `answers`, `replyTo`, `statusUnsynced` | Questions with answers, reply destinations and pending status write. |
 | `checkout`, `startCommit` | Branch and base reference, and the commit used to measure the change. |
 | `stackBase`, `onto`, `moved`, `blocked` | Stacked parent pull request, target commit, old and new base, and base, head and graph of a failed catch-up. |
+| `plan` | Plan from the `pulls` plugin: the branch the run publishes to, the closed pull request and earlier run it replaces, and the lines it puts under and drops from its pull request body. |
 | `graph`, `graphTree`, `versions` | Last graph hash, starting graph tree, engine version and optional config hash, Docker image ID and harness versions. |
 | `started`, `ended`, `pendingChecks` | Timestamps and remaining [end checks](checks.md#end-checks). |
 | `meta` | Public [metadata](#metadata) by owner. |

@@ -1,96 +1,61 @@
-import { Effect } from 'effect';
-import { findBranchPull, type Issue, isRunOn, readIssueNumber } from '../../event.ts';
+import { Effect, Struct } from 'effect';
+import type { Rpc } from 'effect/rpc';
+import { type Issue, isRunOn, makeSubject, readIssueNumber } from '../../event.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { findSubjects, readSubject } from '../../subjects.ts';
-import { type Workflow, formatTemplate } from '../../workflow.ts';
-import type { Run, RunRecord } from '../../types.ts';
+import { makePulls, ReadBranches, ReadFollow, type ReadPlan, Subjects } from '../../subjects.ts';
+import type { Run } from '../../types.ts';
 
-export const formatRunBranch = (
-  w: Pick<Workflow, 'branch'> | undefined,
-  run: Pick<RunRecord, 'subject' | 'checkout'>,
-  issues: Issue[] = [],
-  n = run.subject && readIssueNumber(run.subject)
-) =>
-  run.checkout?.branch ??
-  (w?.branch === undefined || n === undefined
-    ? undefined
-    : formatTemplate(w.branch, issues.find(t => t.number === n) ?? { number: n }));
+export const readRunBranches = (graph: Graph, runs: readonly Run[], issues: readonly Issue[], search = false) =>
+  Effect.flatMap(Subjects, s =>
+    !s.handles(ReadBranches)
+      ? Effect.succeed<Rpc.Success<typeof ReadBranches>>({})
+      : s.send(ReadBranches, {
+          runs: runs.map(r => ({
+            id: r.id,
+            issue: readIssueNumber(r.subject),
+            parent: issues.find(t => isRunOn(r, t.number))?.parent,
+            branch: r.checkout?.branch,
+            template: graph.workflows[r.workflow]?.branch,
+          })),
+          ...(!search && { pulls: makePulls(issues) }),
+        })
+  );
 
-export const findRunPull = (
-  w: Pick<Workflow, 'branch'> | undefined,
-  run: Pick<RunRecord, 'subject' | 'checkout'>,
-  issues: Issue[],
-  n?: number
-) => findBranchPull(issues, formatRunBranch(w, run, issues, n));
-
-const readNewestBranch = <B extends string | undefined>(
-  issue: number,
-  keep: (r: Run) => boolean,
-  named: (r?: Run) => B
-) =>
+export const readWorkedPull = (graph: Graph, issue: Issue) =>
   Effect.gen(function* () {
     const run = (yield* (yield* Store).list())
-      .filter(r => isRunOn(r, issue) && keep(r))
+      .filter(
+        r => isRunOn(r, issue.number) && (r.checkout?.branch ?? graph.workflows[r.workflow]?.branch) !== undefined
+      )
       .toSorted((a, b) => a.started.localeCompare(b.started))
       .at(-1);
-    const branch = named(run);
-    return { run, branch, pulls: branch === undefined ? [] : yield* findSubjects({ branch }) };
+    return run && (yield* readRunBranches(graph, [run], [issue], true))[run.id]?.pulls[0]?.number;
   });
 
-export const readEarlierBranch = (w: Workflow, run: Run, named: string) =>
-  Effect.map(
-    readNewestBranch(
-      readIssueNumber(run.subject),
-      r => r.workflow === w.name && r.id !== run.id && r.started < run.started && !!r.checkout?.branch,
-      before => before?.checkout?.branch ?? named
-    ),
-    ({ run: before, branch, pulls }) => ({ before, branch, pull: findBranchPull(pulls, branch) })
-  );
+const makeRef = (r: Run) => ({ ...Struct.pick(r, ['id', 'workflow', 'started']), issue: readIssueNumber(r.subject) });
 
-export const readWorkedPull = (graph: Graph, issue: Issue) => {
-  const named = (r?: Run) => r && formatRunBranch(graph.workflows[r.workflow], r, [issue]);
-  return Effect.map(
-    readNewestBranch(issue.number, r => named(r) !== undefined, named),
-    ({ branch, pulls }) => findBranchPull(pulls, branch)?.number
-  );
-};
-
-export const findStackBase = (w: Workflow, stacksOn: number, open: Issue[]): Run['stackBase'] => {
-  const on = open.find(t => t.number === stacksOn);
-  const pull = on?.pull ? on : findRunPull(w, {}, open, stacksOn);
-  return pull?.pull && { pull: pull.number, branch: pull.pull.branch, sha: pull.pull.head };
-};
-
-export const findHold = (graph: Graph, r: Run, open: Issue[]) =>
-  Effect.gen(function* () {
-    const w = graph.workflows[r.workflow]!;
-    const t = open.find(t => isRunOn(r, t.number));
-    if (w.branch === undefined || !t) return undefined;
-    const closes = (t.dependsOn ?? []).filter(n => open.some(o => o.number === n)).map(n => `#${n}`);
-    const on = graph.stacks && !r.checkout ? t.stacksOn : undefined;
-    const parent = open.find(o => o.number === on);
-    const waits = parent && !findStackBase(w, on!, open);
-    const dropped = on !== undefined && !parent && !(yield* isWorkLanded(w, on));
-    const until = [
-      closes.length && `${closes.join(', ')} ${closes.length > 1 ? 'close' : 'closes'}`,
-      waits && `#${on} has a pull request`,
-    ].filter(Boolean);
-    const why = [
-      until.length && `until ${until.join(' and ')}`,
-      dropped && `#${on}, which it stacks on, closed without a merged pull request`,
-    ].filter(Boolean);
-    return why.length ? why.join('; ') : undefined;
+export const readPlacing = <R extends typeof ReadPlan | typeof ReadFollow>(
+  request: R,
+  graph: Graph,
+  run: Run,
+  { open, runs = [], ...o }: { issue?: Partial<Issue>; open?: readonly Issue[]; runs?: readonly Run[] } = {}
+) =>
+  Effect.flatMap(Subjects, s => {
+    const issue = o.issue ?? open?.find(t => isRunOn(run, t.number));
+    const on = request === ReadFollow ? run.stackBase?.pull : issue?.stacksOn;
+    if (!s.handles(request))
+      return Effect.succeed((run.checkout?.branch ? { branch: run.checkout.branch } : {}) as Rpc.Success<R>);
+    const placing: Rpc.Payload<typeof ReadPlan> = {
+      stacks: !!graph.stacks,
+      run: {
+        ...makeRef(run),
+        ...Struct.pick(issue ?? {}, ['parent', 'stacksOn', 'dependsOn']),
+        ...Struct.pick(run, ['stackBase', 'checkout', 'plan']),
+        template: graph.workflows[run.workflow]?.branch,
+      },
+      saved: runs.flatMap(r => (r.checkout?.branch ? [{ ...makeRef(r), branch: r.checkout.branch }] : [])),
+      ...(open && { open: open.map(t => Struct.pick(t, ['number', 'state', 'parent', 'pull'])) }),
+    };
+    return s.send(request, placing as Rpc.Payload<R>, on === undefined ? run.subject : makeSubject(s.tracker, on));
   });
-
-const isWorkLanded = (w: Workflow, n: number) =>
-  Effect.gen(function* () {
-    const parent = yield* readSubject(n);
-    if (parent.pull) return parent.state === 'merged';
-    const { branch, pulls } = yield* readNewestBranch(
-      n,
-      r => !!r.checkout?.branch,
-      r => formatRunBranch(w, r ?? {}, [parent], n)
-    );
-    return branch === undefined || pulls.some(p => p.state === 'merged');
-  }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`stack parent #${n}`, e), true)));

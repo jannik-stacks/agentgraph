@@ -15,6 +15,7 @@ import {
   local,
   none,
   password,
+  pulls,
   schedule,
   token,
 } from './src/plugins/index.ts';
@@ -29,6 +30,7 @@ export default {
     none(),
     token(),
     password(),
+    pulls(),
     comments(),
     defaults(),
     eyes(),

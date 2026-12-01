@@ -4,9 +4,9 @@ import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
 import { JsonValue } from './meta.ts';
-import { Proposal } from './proposal.ts';
+import { OptionalText, Proposal } from './proposal.ts';
 import { type PluginRequest, Status } from './requests.ts';
-import { Checkout, TrackerError } from './types.ts';
+import { Checkout, Plan, Run, TrackerError } from './types.ts';
 
 export const ReadSubject = Rpc.make('subject.read', {
   success: Schema.Struct({ ...Issue.fields, events: Schema.mutable(Schema.Array(Event)) }),
@@ -23,6 +23,51 @@ export const FindSubjects = Rpc.make('subjects.find', {
     limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
   },
   success: Schema.mutable(Schema.Array(Issue)),
+  error: TrackerError,
+});
+
+const Pull = Schema.Struct({ number: PositiveInt, open: Schema.Boolean, ...Issue.fields.pull.schema.fields });
+export type Pull = typeof Pull.Type;
+export const makePulls = (issues: readonly Issue[]): Pull[] =>
+  issues.flatMap(({ number, pull, state }) => (pull ? [{ number, ...pull, open: state === 'open' }] : []));
+
+const naming = Struct.map({ parent: PositiveInt, branch: Schema.String, template: Schema.String }, Schema.optional);
+export const ReadBranches = Rpc.make('branches.read', {
+  payload: {
+    runs: Schema.Array(Schema.Struct({ id: Schema.String, issue: PositiveInt, ...naming })),
+    pulls: Schema.optionalKey(Schema.Array(Pull)),
+  },
+  success: Schema.Record(Schema.String, Schema.Struct({ branch: Schema.String, pulls: Schema.Array(Pull) })),
+  error: TrackerError,
+});
+
+const Ref = { id: Schema.String, issue: PositiveInt, workflow: Schema.String, started: Schema.String };
+const Placing = {
+  stacks: Schema.Boolean,
+  run: Schema.Struct({
+    ...Ref,
+    ...Struct.pick(naming, ['parent', 'template']),
+    ...Struct.pick({ ...Issue.fields, ...Run.fields }, ['stacksOn', 'dependsOn', 'stackBase', 'checkout', 'plan']),
+  }),
+  saved: Schema.Array(Schema.Struct({ ...Ref, branch: Schema.String })),
+  open: Schema.optionalKey(
+    Schema.Array(Schema.Struct(Struct.pick(Issue.fields, ['number', 'state', 'parent', 'pull'])))
+  ),
+};
+export const ReadPlan = Rpc.make('plan.read', {
+  payload: Placing,
+  success: Schema.Struct({ ...Plan.fields, hold: OptionalText, stackBase: Run.fields.stackBase }),
+  error: TrackerError,
+});
+export const ReadFollow = Rpc.make('follow.read', {
+  payload: Placing,
+  success: Schema.Struct({
+    ...Struct.map(
+      { branch: Schema.String, tip: Schema.String, base: Schema.String, head: Schema.String, pull: PositiveInt },
+      Schema.optionalKey
+    ),
+    retarget: Schema.optionalKey(Proposal),
+  }),
   error: TrackerError,
 });
 

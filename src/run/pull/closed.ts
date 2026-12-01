@@ -2,11 +2,10 @@ import { Effect } from 'effect';
 import { Sandbox } from '../../sandbox.ts';
 import { Store } from '../../store.ts';
 import { findSubjects, readSubject } from '../../subjects.ts';
-import { type Workflow, formatParagraphs } from '../../workflow.ts';
+import { formatParagraphs } from '../../workflow.ts';
 import { context } from '../../context.ts';
 import type { Run } from '../../types.ts';
 import { formatSettled } from '../start.ts';
-import { readEarlierBranch } from './branch.ts';
 
 const findFreeBranch = (named: string) =>
   Effect.gen(function* () {
@@ -21,18 +20,20 @@ const findFreeBranch = (named: string) =>
     }
   });
 
-export const readOwnBranch = (w: Workflow, run: Run, named: string | undefined) =>
+export const readOwnBranch = ({ plan, checkout, feedback }: Run) =>
   Effect.gen(function* () {
-    const earlier = !run.checkout && named ? yield* readEarlierBranch(w, run, named) : undefined;
-    const closed = earlier?.pull?.state === 'closed' ? earlier.pull : undefined;
-    const own = run.checkout?.branch ?? (closed && named ? yield* findFreeBranch(named) : earlier?.branch) ?? named;
-    if (!earlier || !closed) return { own };
-    const pull = yield* readSubject(closed.number);
-    const feedback = formatParagraphs([
-      `## The earlier attempt\n\nPull request #${pull.number} from ${earlier.branch} was closed without merging: ${pull.url}. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.`,
-      earlier.before && `Its run: ${formatSettled(earlier.before)}.`,
-      context({ issue: pull }),
-      run.feedback,
-    ]);
-    return { own, feedback };
+    const replaces = checkout ? undefined : plan?.replaces;
+    const own = replaces && plan?.branch ? yield* findFreeBranch(plan.branch) : plan?.branch;
+    if (!replaces) return { own };
+    const pull = yield* readSubject(replaces.pull);
+    const before = replaces.run && (yield* (yield* Store).get(replaces.run));
+    return {
+      own,
+      feedback: formatParagraphs([
+        `## The earlier attempt\n\nPull request #${pull.number} from ${pull.pull?.branch} was closed without merging: ${pull.url}. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.`,
+        before && `Its run: ${formatSettled(before)}.`,
+        context({ issue: pull }),
+        feedback,
+      ]),
+    };
   });

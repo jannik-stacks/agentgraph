@@ -29,7 +29,7 @@ The engine checks grants before it acts. A question skips checks and other write
 
 ## Pushes
 
-Use the run's `agentgraph/` branch and the base in its prompt. A stacked pull request targets its parent's branch. A changed remote head can cause a push refusal. A step granted `pull_request` needs an open or proposed pull request to pass unless it asks, returns, splits the issue or completes an answer-only request. <!-- code: src/run/attempt.ts#pickTryOutcome src/run/pull/branch.ts#findStackBase src/plugins/github.ts#makeGithub -->
+Use the run's `agentgraph/` branch and the base in its prompt. A stacked pull request targets its parent's branch. A changed remote head can cause a push refusal. A step granted `pull_request` needs an open or proposed pull request to pass unless it asks, returns, splits the issue or completes an answer-only request. <!-- code: src/run/attempt.ts#pickTryOutcome src/plugins/pulls.ts#findStackBase src/plugins/github.ts#makeGithub -->
 
 The tracker holds changes under `.github/` or `.git/`, and changes that need nonregular file modes. The first refusal for a path marks the push incomplete even if other files landed. The result lists the paths in `held`. File size limits belong in a graph check. [Size check](../examples/agentgraph/checks/size.md) <!-- code: src/plugins/posts.ts#whyUnpushable src/plugins/posts.ts#makePushResult -->
 
@@ -44,6 +44,6 @@ Each body must contain a `## Done when` heading. The engine checks the batch bef
 
 ### Stacks on and depends on
 
-A part can use `stacks_on` for one earlier issue and `depends_on` for a list, by position in the filing batch starting at 1. Issue bodies can also contain `Stacks on #n` and `Depends on #n`. For workflows with a branch, an open dependency holds the run. With `stacks: true`, a child waits for the parent's pull request and builds on its branch. A parent closed without a merge holds the child. <!-- code: src/plugins/subjects.ts#parseIssueLinks src/run/start.ts#createIssues src/run/pull/branch.ts#findHold -->
+A part can use `stacks_on` for one earlier issue and `depends_on` for a list, by position in the filing batch starting at 1. Issue bodies can also contain `Stacks on #n` and `Depends on #n`. For workflows with a branch, an open dependency holds the run. With `stacks: true`, a child waits for the parent's pull request and builds on its branch. A parent closed without a merge holds the child. <!-- code: src/plugins/subjects.ts#parseIssueLinks src/run/start.ts#createIssues src/plugins/pulls.ts -->
 
 When the parent's head changes, the engine rebases the child from its fork point. After the parent merges, the child follows the parent's base and the engine updates its pull request target. A conflict can require a manual update. [Base and graph changes](workflows.md#base-and-graph-changes) <!-- code: src/run/pull/follow.ts#runFollow -->

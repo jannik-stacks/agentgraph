@@ -1,8 +1,9 @@
-import { Effect, Option, Schema, Stream } from 'effect';
+import { Effect, Schema, Stream } from 'effect';
 import { formatEventLine } from '../context.ts';
 import {
   findSubjects,
   FindWrite,
+  ReadPlan,
   readSubject,
   readSubjectEvents,
   currentRunLinkRef,
@@ -59,7 +60,7 @@ import { writeMovedStatus, writeStatus, runEndChecks } from './settle.ts';
 import { formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
-import { findHold, findRunPull, formatRunBranch } from './pull/branch.ts';
+import { readPlacing, readRunBranches } from './pull/branch.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, SessionStop, type StoreError, type Trace, TrackerError } from '../types.ts';
 
@@ -147,14 +148,14 @@ const readSync = (
       return moved;
     };
     const unmove = (m: Event) => ({ ...m, issue: origin.get(m) ?? m.issue });
+    const branches = yield* readRunBranches(graph, all, [...issues, ...merged]);
     const onRun = (m: Event): Event => {
-      const pulls = m.kind === 'comment' ? issues : [...issues, ...merged];
       const r = all.find(
         r =>
           !isRunOn(r, m.issue) &&
           graph.workflows[r.workflow] &&
           !isRetro(graph, r) &&
-          findRunPull(graph.workflows[r.workflow], r, pulls)?.number === m.issue
+          branches[r.id]?.pulls.find(p => p.open || m.kind !== 'comment')?.number === m.issue
       );
       return r ? moveTo(m, readIssueNumber(r.subject)) : m;
     };
@@ -182,6 +183,8 @@ const readSync = (
       unmove,
       onRun,
       young,
+      published: (r: Run) =>
+        Effect.map(readRunBranches(graph, [r], [...issues, ...merged]), b => b[r.id]?.pulls.find(p => p.open)),
       touched,
       events: latest.map(onRun).filter(m => only === undefined || m.issue === only),
       triggered: Object.values(graph.workflows).filter(w => w.on.issue_comment),
@@ -217,7 +220,7 @@ type SyncState = Effect.Success<ReturnType<typeof readSync>>;
 
 const deliverEventsToWaitingRuns = (s: SyncState) =>
   Effect.gen(function* () {
-    const { graph, store, events, unmove, young, used, issues } = s;
+    const { graph, store, events, unmove, young, used } = s;
     const order = (a: Run, b: Run) => +isRetro(graph, a) - +isRetro(graph, b) || b.started.localeCompare(a.started);
     for (const { id } of s.runs.filter(r => !isRunDone(r)).toSorted(order))
       yield* withLockedRun(id, run =>
@@ -259,13 +262,13 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             replyTo: s.findReplyThreads([m, ...took.filter(a => a !== m)]),
           });
           const step = w.steps.find(s => s.name === run.step);
-          const pr = findRunPull(w, run, issues);
+          const pr = yield* s.published(run);
           const aside: { run: Run; outcome?: Outcome; again?: boolean } | undefined =
             outcome.kind !== 'answer' || !step || !isHumanWaitStep(step)
               ? undefined
               : yield* (
-                  pr?.pull && !(m.source === 'run' && step.back)
-                    ? runAside(w, woken, makeRunGraph(graph, woken), outcome.text, pr.pull, pr.number, unmove(m))
+                  pr && !(m.source === 'run' && step.back)
+                    ? runAside(w, woken, makeRunGraph(graph, woken), outcome.text, pr, unmove(m))
                     : step.back
                       ? Effect.succeed({ run: woken, outcome: { kind: 'back', why: outcome.text } as const })
                       : Effect.fail(
@@ -473,28 +476,25 @@ const startUnmarkedRun = (s: SyncState) =>
 const startFeedbackRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, all, runs, touched, mine } = s;
-    const pulls = new Map<number, number | undefined>();
-    const workedOn = (m: Event) =>
-      Effect.gen(function* () {
-        if (all.some(r => isRunOn(r, m.issue) && !isRetro(graph, r))) return m.issue;
-        if (s.issues.some(t => t.number === m.issue)) return undefined;
-        if (!pulls.has(m.issue)) {
-          const branch = Option.getOrUndefined(yield* Effect.option(readSubject(m.issue)))?.pull?.branch;
-          const by = all.find(r => {
-            const w = graph.workflows[r.workflow];
-            return !isRetro(graph, r) && w?.branch !== undefined && branch === formatRunBranch(w, r);
-          });
-          pulls.set(m.issue, by && readIssueNumber(by.subject));
-        }
-        return pulls.get(m.issue);
-      });
-    for (const w of Object.values(graph.workflows).filter(w => w.on.feedback)) {
+    const flows = Object.values(graph.workflows).filter(w => w.on.feedback);
+    if (!flows.length) return;
+    const remarks = s.latest.map(s.onRun).filter(m => {
+      const t = pickVerbTarget(graph, runs, m, s.router);
+      return feedback(m) && !(t && ('why' in t || (t.verb === 'stop' && t.run)));
+    });
+    const isOwn = (n: number) => all.some(r => isRunOn(r, n) && !isRetro(graph, r));
+    const others = new Set(remarks.map(m => m.issue).filter(n => !isOwn(n) && !s.issues.some(t => t.number === n)));
+    const [read] = yield* Effect.partition(others, readSubject);
+    const named = all.filter(r => !isRetro(graph, r) && graph.workflows[r.workflow]?.branch !== undefined);
+    const branches = yield* readRunBranches(graph, named, read);
+    const workedOn = (n: number) =>
+      isOwn(n)
+        ? n
+        : named.filter(r => branches[r.id]?.pulls.some(p => p.number === n)).map(r => readIssueNumber(r.subject))[0];
+    for (const w of flows) {
       const eventsByIssue = new Map<number, Event[]>();
-      for (const m of s.latest.map(s.onRun).filter(m => {
-        const t = pickVerbTarget(graph, runs, m, s.router);
-        return feedback(m) && !(t && ('why' in t || (t.verb === 'stop' && t.run)));
-      })) {
-        const issue = yield* workedOn(m);
+      for (const m of remarks) {
+        const issue = workedOn(m.issue);
         if (issue !== undefined && (s.only === undefined || issue === s.only))
           eventsByIssue.set(issue, [...(eventsByIssue.get(issue) ?? []), m]);
       }
@@ -545,7 +545,7 @@ const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState)
 
 const catchUpWaitingRuns = (s: SyncState) =>
   Effect.gen(function* () {
-    const { graph, all, touched, issues, store } = s;
+    const { graph, all, touched, store } = s;
     const newest = (r: Run) =>
       ![...all, ...touched].some(o => isSameSubject(o, r) && o.workflow === r.workflow && o.started > r.started);
     for (const before of s.runs.map(s.current).filter(r => r.status === 'waiting' || r.status === 'done'))
@@ -554,7 +554,7 @@ const catchUpWaitingRuns = (s: SyncState) =>
           if ((r.status !== 'waiting' && r.status !== 'done') || r.onto || isParked(r) || !newest(r)) return;
           if (r.waiting && 'why' in r.waiting) return;
           const w = graph.workflows[r.workflow];
-          const pull = w && findRunPull(w, r, issues)?.pull;
+          const pull = w && (yield* s.published(r));
           if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c))) return;
           const sandbox = yield* Sandbox;
           const base = yield* sandbox.readHead(pull.base);
@@ -604,7 +604,9 @@ const driveRunningRuns = (s: SyncState) =>
     const { graph, issues, store } = s;
     const live = (yield* store.list({ status: 'running' })).filter(s.mine).filter(r => graph.workflows[r.workflow]);
     const holds = new Map(
-      yield* Effect.forEach(live, r => Effect.map(findHold(graph, r, issues), why => [r.id, why] as const))
+      yield* Effect.forEach(live, r =>
+        Effect.map(readPlacing(ReadPlan, graph, r, { open: issues, runs: s.all }), p => [r.id, p.hold] as const)
+      )
     );
     const hold = (r: Run) => holds.get(r.id);
     yield* Effect.forEach(

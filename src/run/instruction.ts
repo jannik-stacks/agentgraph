@@ -14,7 +14,7 @@ import { findUndispatchable, pickCallRun, queueVerbCall, startProposedRun } from
 import { formatCause, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
-import { findRunPull } from './pull/branch.ts';
+import { readRunBranches } from './pull/branch.ts';
 import { parseRunMeta, syncIssue } from './sync.ts';
 
 export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
@@ -38,12 +38,9 @@ const resumeRun = (graph: Graph, id: string) =>
 
 const findPullOwner = (graph: Graph, issue: number) =>
   Effect.gen(function* () {
-    const runs = yield* Effect.flatMap(Store, s => s.list());
-    const open = yield* findSubjects({ state: 'open' });
-    const owner = runs.find(r => {
-      const w = graph.workflows[r.workflow];
-      return w && findRunPull(w, r, open)?.number === issue;
-    });
+    const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(r => graph.workflows[r.workflow]);
+    const branches = yield* readRunBranches(graph, runs, yield* findSubjects({ state: 'open' }));
+    const owner = runs.find(r => branches[r.id]?.pulls[0]?.number === issue);
     return owner ? readIssueNumber(owner.subject) : issue;
   });
 

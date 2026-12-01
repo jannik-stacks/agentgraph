@@ -11,8 +11,8 @@ import {
 } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { findSubjects, readSubject, writeSubject } from '../../subjects.ts';
-import { findBranchPull, type Issue, type Applied, readIssueNumber } from '../../event.ts';
+import { type Pull, ReadFollow, readSubject, writeSubject } from '../../subjects.ts';
+import { type Issue, type Applied, isRunOn, readIssueNumber } from '../../event.ts';
 import type { Proposal } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
@@ -21,7 +21,7 @@ import { startProposedRun } from '../start.ts';
 import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
 import type { Checkout, Run } from '../../types.ts';
-import { formatRunBranch } from './branch.ts';
+import { readPlacing } from './branch.ts';
 
 const writeSavedWork = (git: Checkout['git'], tree: string, parent: string) =>
   readGit(git, [...gitIdentity, 'commit-tree', tree, '-p', parent, '-m', 'Saved work']);
@@ -67,30 +67,21 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     const sandbox = yield* Sandbox;
     const stacked = given.stackBase;
     if (!stacked) return;
-    const on = issues.find(t => t.number === stacked.pull) ?? (yield* readSubject(stacked.pull));
-    const merged = on.state === 'merged';
-    if (!on.pull || (on.state !== 'open' && !merged)) return;
-    const to = merged
-      ? {
-          branch: on.pull.base,
-          sha: yield* sandbox.readHead(on.pull.base),
-          pull: findBranchPull(issues, on.pull.base)?.number,
-        }
-      : { branch: stacked.branch, sha: on.pull.head, pull: stacked.pull };
-    const named = formatRunBranch(w, given, issues);
-    const tipSha =
-      (named && (yield* sandbox.readHead(named).pipe(Effect.orElseSucceed(() => undefined)))) ??
-      findBranchPull(issues, named)?.pull.head ??
-      '';
+    const issue = issues.find(t => isRunOn(given, t.number)) ?? (yield* readSubject(given.subject));
+    const { branch, tip, retarget, ...parent } = yield* readPlacing(ReadFollow, graph, given, { issue, open: issues });
+    if (parent.base === undefined || branch === undefined) return;
+    const to = { branch: parent.base, pull: parent.pull, sha: parent.head ?? (yield* sandbox.readHead(parent.base)) };
+    const tipSha = (yield* sandbox.readHead(branch).pipe(Effect.orElseSucceed(() => undefined))) ?? tip ?? '';
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;
     const run = (yield* store.get(given.id)) ?? given;
     const base = run.stackBase;
-    if (isRunDone(run) || !base) return;
+    const moved =
+      base?.pull !== stacked.pull || base.branch !== stacked.branch || (run.checkout?.branch ?? branch) !== branch;
+    if (isRunDone(run) || !base || moved) return;
     const landed = to.branch !== base.branch;
     const stuck = `#${base.pull} moved and`;
     const unprompted = base.from !== undefined && run.status === 'waiting' && !run.reason?.includes(stuck);
     if (!landed && !unprompted && base.sha === to.sha && (base.tip ?? '') === tipSha) return;
-    const branch = formatRunBranch(w, run, [yield* readSubject(run.subject)])!;
     const work = yield* sandbox.checkout(to.branch, branch);
     if ((work.head ?? '') !== tipSha) return;
     const last = base.from ?? base.sha;
@@ -105,16 +96,8 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
         : common;
     const clean =
       from && from !== to.sha && !(landed && (yield* mergeTreeOnto(work, to.sha, work.head!, from)).files.length > 0);
-    const pull = landed ? (yield* findSubjects({ branch })).find(p => p.state === 'open') : undefined;
-    const rebase = clean ? [{ kind: 'rebase' as const, branch, from, onto: to.sha }] : [];
-    const retarget = (pull ? [pull] : []).map(p => ({
-      kind: 'pull_request' as const,
-      branch,
-      base: to.branch,
-      title: p.title,
-      body: p.body.replace(/^Stacks on #\d+\.?\s*/gim, to.pull === undefined ? '' : `Stacks on #${to.pull}\n\n`),
-    }));
-    const done = yield* Effect.forEach([...rebase, ...retarget], p =>
+    const rebase: Proposal[] = clean ? [{ kind: 'rebase', branch, from, onto: to.sha }] : [];
+    const done = yield* Effect.forEach([...rebase, ...(landed && retarget ? [retarget] : [])], p =>
       writeSubject(readIssueNumber(run.subject), p, work)
     ).pipe(useRunLink(run));
     yield* writeAppliedTrace(run.id, run.step, done);
@@ -188,7 +171,7 @@ export const readBaseGain = (git: Checkout['git'], base: string, from: string, o
     ].join('\n\n');
   });
 
-export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>
+export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: Pull) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const at = w.steps.find(s => s.name === run.step)!;
