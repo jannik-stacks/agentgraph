@@ -90,15 +90,14 @@ Host values such as `github({ listen: { port: 5188 } })` are config arguments. T
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `delivery` | A run takes events                                                                                                                          | Optional `meta`. The `eyes` plugin reacts to comments, labels and board moves. |
 | `status`   | The displayed issue status changes                                                                                                          | Optional `meta`. The `board` plugin maps status to project field values.       |
-| `end`      | The run settles as done or stopped                                                                                                          | Optional `meta`.                                                               |
 | `session`  | Before and between attempts, at session start, on a pass condition change, after a timeout or a trusted event for a run waiting on a plugin | Optional `meta`, `minutes`, `costNote`, `call` and `watch`.                    |
 | `event`    | A trusted event has a registered move                                                                                                       | A move, `{ move, why, usd }`, or no decision.                                  |
 
 For example, `plugins: { board: { project: acme/3, fields: { Status: { working: In progress, done: Done } } } }` sets two field values. An unmapped status clears the field. GitHub needs project write access. <!-- code: src/plugins/eyes.ts#eyes src/plugins/board.ts#Settings src/plugins/github.ts#readProjectToken -->
 
-Hooks run one at a time with a 30-second timeout per call. On delivery, status, end or admission, returned `meta` replaces the plugin's entry for that run. Read it with `meta.read()`. For data that follows an issue across runs, declare `data: { schema, reads }`. A hook can write its own entry and read entries whose owners it lists. The folder tracker stores entries in `data.json`. GitHub stores them in a hidden section of the issue body. Both expose their labels. <!-- code: src/run/events.ts#runHooks src/run/events.ts#callHook src/run/item.ts#makeItemData examples/plugins/trackers/folder.ts#readItemData src/plugins/github.ts#readBodyData -->
+Hooks run one at a time with a 30-second timeout per call. On delivery, status or admission, returned `meta` replaces the plugin's entry for that run. Read it with `meta.read()`. For data that follows an issue across runs, declare `data: { schema, reads }`. A hook can write its own entry and read entries whose owners it lists. The folder tracker stores entries in `data.json`. GitHub stores them in a hidden section of the issue body. Both expose their labels. <!-- code: src/run/events.ts#runHooks src/run/events.ts#callHook src/run/item.ts#makeItemData examples/plugins/trackers/folder.ts#readItemData src/plugins/github.ts#readBodyData -->
 
-A failed delivery, status or end hook logs a warning. A failed session hook requests a wait. The lowest returned `minutes` and last returned `call` win. The call takes a nonempty `input.why`. A wait names the plugin and reason. A stop ends the run. A cancel asks how to continue. <!-- code: src/requests.ts#SessionResult src/run/events.ts#runSessionHooks src/verbs.ts#verbTable -->
+A failed delivery or status hook logs a warning. A failed session hook requests a wait. The lowest returned `minutes` and last returned `call` win. The call takes a nonempty `input.why`. A wait names the plugin and reason. A stop ends the run. A cancel asks how to continue. <!-- code: src/requests.ts#SessionResult src/run/events.ts#runSessionHooks src/verbs.ts#verbTable -->
 
 ## Reactive totals
 
@@ -106,12 +105,14 @@ A failed delivery, status or end hook logs a warning. A failed session hook requ
 export const spendMeasures = {
   usd: { op: 'sum', of: ['sessionEvent.usd', 'hook.usd', 'usd'] },
   unpriced: { op: 'last', of: ['sessionEvent.unpriced', 'unpriced'] },
+  input: { op: 'sum', of: ['sessionEvent.input'], where: { 'sessionEvent.type': 'usage' } },
+  output: { op: 'sum', of: ['sessionEvent.output'], where: { 'sessionEvent.type': 'usage' } },
 } as const satisfies Record<string, Measure>;
 ```
 
 `limits` returns `watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: next.usdPerRun.value } } } }`. Each measure takes the first present path in `of`. Optional `where` fields require exact matches. The operations are `sum`, `count`, `max`, `min` and `last`. <!-- code: src/result.ts#Measure src/result.ts#makeNextValue src/plugins/limits.ts -->
 
-After each harness event appended to a run trace, the engine folds unread trace and check lines into the run's totals. When a pass condition changes in either direction, the engine calls all session hooks with the run's spend. The hook receives no separate value for a custom measure. Judge sessions buffer their events and have no live watch. See [run storage](runs.md). <!-- code: src/run/execute.ts#openSession src/run/live.ts#startSessionWatch src/run/totals.ts#readTotalTail src/run/events.ts#readRunSpend -->
+After each harness event appended to a run trace, the engine folds unread trace and check lines into the run's totals. When a pass condition changes in either direction, the engine calls all session hooks with the run's spend: `{ usd, input, output, unpriced? }`. `input` and `output` are the token counts of the run's usage events; `input` includes cache reads and writes. Token totals do not see agent-judged checks: a check entry carries the judge's `usd` but not its tokens, so a USD cap counts judge usage and a token cap does not. The hook receives no separate value for a custom measure. Judge sessions buffer their events and have no live watch. See [run storage](runs.md). <!-- code: src/run/execute.ts#openSession src/run/live.ts#startSessionWatch src/run/totals.ts#readTotalTail src/run/events.ts#readRunSpend -->
 
 The timing of a session’s cost updates depends on its harness. The opencode parser reads each `step-finish`, pi reads assistant `message_end`, Claude reads the final result and Codex reads `turn.completed`. <!-- code: harnesses/opencode.ts#opencode harnesses/pi.ts#pi harnesses/claude.ts#claude harnesses/codex.ts#makeCodexHarness -->
 

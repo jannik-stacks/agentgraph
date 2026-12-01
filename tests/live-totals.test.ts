@@ -18,7 +18,7 @@ import { makeWatchHost } from '../src/run/watch.ts';
 import overrun from './fixtures/remote/overrun.ts';
 import { issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 
-const usage = (usd: number): SessionEvent => ({ type: 'usage', input: 1, output: 1, usd });
+const usage = (usd: number): SessionEvent => ({ type: 'usage', input: 1000, output: 10, usd });
 const tool = (id: string): SessionEvent => ({ type: 'tool', id, name: 'bash', input: {}, ok: true, output: '' });
 
 describe('measures', () => {
@@ -44,6 +44,22 @@ describe('measures', () => {
       model: 'b',
     });
   });
+
+  it('sums the input and output tokens of usage events into the run spend', () => {
+    const lines = [
+      { sessionEvent: { type: 'usage', input: 900, output: 40, cacheRead: 800, usd: 0.25 } },
+      { sessionEvent: tool('a') },
+      { sessionEvent: { ...tool('b'), output: 'done' } },
+      { sessionEvent: { ...tool('c'), input: 10_000, output: 7 } },
+      { usd: 1 },
+      { sessionEvent: { type: 'usage', input: 100, output: 2 } },
+    ];
+    expect(lines.reduce((v, line) => makeNextValue(v, line, spendMeasures), {})).toEqual({
+      usd: 1.25,
+      input: 1000,
+      output: 42,
+    });
+  });
 });
 
 describe('stored totals', () => {
@@ -60,10 +76,10 @@ describe('stored totals', () => {
     const runDir = dir();
     const trace = join(runDir, 'trace.jsonl');
     writeFileSync(trace, line(1));
-    expect((await read(runDir)).value).toEqual({ usd: 1 });
+    expect((await read(runDir)).value).toEqual({ usd: 1, input: 1000, output: 10 });
     appendFileSync(trace, line(2));
-    expect((await read(runDir)).value).toEqual({ usd: 3 });
-    expect((await read(runDir)).value).toEqual({ usd: 3 });
+    expect((await read(runDir)).value).toEqual({ usd: 3, input: 2000, output: 20 });
+    expect((await read(runDir)).value).toEqual({ usd: 3, input: 2000, output: 20 });
   });
 
   it('never rereads lines before the offset and waits for a torn line to end', async () => {
@@ -77,7 +93,7 @@ describe('stored totals', () => {
     appendFileSync(trace, torn.slice(0, 20));
     expect((await read(runDir)).value).toEqual({ usd: 40 });
     appendFileSync(trace, torn.slice(20));
-    expect((await read(runDir)).value).toEqual({ usd: 42 });
+    expect((await read(runDir)).value).toEqual({ usd: 42, input: 1000, output: 10 });
   });
 
   it('refolds the whole trace when the trace was rewritten under the offset', async () => {
@@ -86,9 +102,9 @@ describe('stored totals', () => {
     writeFileSync(trace, line(1) + line(2));
     await read(runDir);
     writeFileSync(trace, line(4));
-    expect((await read(runDir)).value).toEqual({ usd: 4 });
+    expect((await read(runDir)).value).toEqual({ usd: 4, input: 1000, output: 10 });
     writeFileSync(trace, line(10) + line(20) + line(30));
-    expect((await read(runDir)).value).toEqual({ usd: 60 });
+    expect((await read(runDir)).value).toEqual({ usd: 60, input: 3000, output: 30 });
   });
 
   it('refolds the whole trace when the stored total is unreadable', async () => {
@@ -98,7 +114,7 @@ describe('stored totals', () => {
     await read(runDir);
     const path = join(runDir, 'totals', readdirSync(join(runDir, 'totals'))[0]!);
     writeFileSync(path, '{"read":');
-    expect((await read(runDir)).value).toEqual({ usd: 3 });
+    expect((await read(runDir)).value).toEqual({ usd: 3, input: 2000, output: 20 });
   });
 });
 
@@ -125,7 +141,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     const events = trace.flatMap(t => ('sessionEvent' in t ? [t.sessionEvent.type] : []));
     expect(events).toEqual(['start', 'usage', 'tool', 'usage']);
     expect(trace.flatMap(t => ('session' in t ? [[t.session.ended, t.session.usd]] : []))).toEqual([['budget', 0.6]]);
-    expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.6 });
+    expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.6, input: 2000, output: 20 });
     expect(specs).toHaveLength(1);
   });
 
@@ -217,7 +233,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     const totals = join(where.data, 'run-7', 'totals');
     const name = readdirSync(totals)[0]!;
     const saved = JSON.parse(readFileSync(join(totals, name), 'utf8'));
-    expect(saved).toMatchObject({ scope: { run: 'run-7' }, value: { usd: 0.6 } });
+    expect(saved).toMatchObject({ scope: { run: 'run-7' }, value: { usd: 0.6, input: 2000, output: 20 } });
     const size = () => readFileSync(join(where.data, 'run-7', 'trace.jsonl')).length;
     expect(saved.read.trace).toBeLessThan(size());
     appendFileSync(
@@ -225,7 +241,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
       `${JSON.stringify({ at: '2026-11-27T10:00:00Z', step: 'triage', sessionEvent: usage(0.1) })}\n`
     );
     const restarted = Effect.provide(readRunSpend('run-7'), fileStore(where.data));
-    expect(await Effect.runPromise(restarted)).toEqual({ usd: 0.7 });
+    expect(await Effect.runPromise(restarted)).toEqual({ usd: 0.7, input: 3000, output: 30 });
     expect(JSON.parse(readFileSync(join(totals, name), 'utf8')).read.trace).toBe(size());
   });
 });

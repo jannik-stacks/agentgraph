@@ -68,7 +68,9 @@ describe('a plugin listed in the process', () => {
       key: { 'usd-per-run': 20 },
       claim: async () => ({ 'usd-per-run': 10 }),
     };
-    await expect(hook!.session!({ issue: 7, minutes: 30, spend: { usd: 0 } }, context)).resolves.toMatchObject({
+    await expect(
+      hook!.session!({ issue: 7, minutes: 30, spend: { usd: 0, input: 0, output: 0 } }, context)
+    ).resolves.toMatchObject({
       call: { verb: 'wait', input: { why: 'usd-per-run 20 is over limits-max 10.' } },
     });
   });

@@ -201,8 +201,10 @@ const readHooks = (graph: Graph) =>
 
 export const readRunSpend = (id: string) =>
   Effect.flatMap(Store, store =>
-    Effect.map(readTotal(store.getRunDir(id), spendMeasures), ({ value: { usd, unpriced } }) => ({
+    Effect.map(readTotal(store.getRunDir(id), spendMeasures), ({ value: { usd, unpriced, input, output } }) => ({
       usd: Number(usd ?? 0),
+      input: Number(input ?? 0),
+      output: Number(output ?? 0),
       ...(typeof unpriced === 'string' && { unpriced }),
     }))
   );
@@ -241,7 +243,7 @@ const EventHookResult = Schema.UndefinedOr(
   ])
 );
 
-export const runHooks = <K extends 'status' | 'delivery' | 'end'>(
+export const runHooks = <K extends 'status' | 'delivery'>(
   graph: Graph,
   run: Run,
   key: K,

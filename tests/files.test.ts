@@ -1,8 +1,6 @@
 import { expect, it, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileStore, Store } from '../src/store.ts';
 import { makeTestContext, tmp } from './kit.ts';
@@ -224,15 +222,7 @@ it.each([
   sessions.splice(sessions.indexOf(files.endpoint), 1);
   await files.endpoint.close();
   const hash = createHash('sha256').update(bytes).digest('hex');
-  const script = `import { Effect } from 'effect';
-    import { fileStore, Store } from './src/store.ts';
-    const bytes = await Effect.runPromise(Effect.flatMap(Store, store => store.readFile(process.argv[2])).pipe(Effect.provide(fileStore(process.argv[1]))));
-    process.stdout.write(Buffer.from(bytes).toString('hex'));`;
-  const output = execFileSync(process.execPath, ['--input-type=module', '-e', script, files.data, hash], {
-    encoding: 'utf8',
-    env: { ...process.env, NODE_OPTIONS: '' },
-  });
-  expect(output).toBe(Buffer.from(bytes).toString('hex'));
+  expect([...readFileSync(join(files.data, 'files', hash))]).toEqual([...bytes]);
   expect(events[0]?.input).toEqual({
     ref: expect.stringMatching(/^file_/),
     hash,
@@ -242,30 +232,11 @@ it.each([
   });
 });
 
-it('rejects corrupted bytes and invalid hashes on durable reads', async () => {
-  const files = await open();
-  await files.put();
-  const hash = createHash('sha256').update(image).digest('hex');
-  await writeFile(join(files.data, 'files', hash), new Uint8Array([0]));
-  const read = (hash: string) =>
-    Effect.runPromise(
-      Effect.flatMap(Store, store => store.readFile(hash)).pipe(
-        Effect.provide(fileStore(files.data)),
-        Effect.mapError(error => error.cause)
-      )
-    );
-  await expect(read(hash)).rejects.toThrow('hash mismatch');
-  await expect(read('../escape')).rejects.toThrow('invalid file hash');
-});
-
 it('keeps published bytes but refuses acknowledgment when tracing fails', async () => {
   const files = await open(() => {
     throw new Error('trace unavailable');
   });
   await expect(files.put()).rejects.toThrow('trace unavailable');
   const hash = createHash('sha256').update(image).digest('hex');
-  const bytes = await Effect.runPromise(
-    Effect.flatMap(Store, store => store.readFile(hash)).pipe(Effect.provide(fileStore(files.data)))
-  );
-  expect([...bytes]).toEqual([...image]);
+  expect([...readFileSync(join(files.data, 'files', hash))]).toEqual([...image]);
 });

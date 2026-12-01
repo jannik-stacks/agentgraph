@@ -263,11 +263,10 @@ type PluginHooks<S, K> = {
   event?: EventHook<S, K>;
   status?: RunHook<StatusChange, S, K>;
   delivery?: RunHook<{ events: Event[] }, S, K>;
-  end?: RunHook<Pick<Run, 'status'>, S, K>;
   session?: SessionHook<S, K>;
 };
 
-const hookKinds = ['event', 'status', 'delivery', 'end', 'session'] as const;
+const hookKinds = ['event', 'status', 'delivery', 'session'] as const;
 
 const fields = ['needs', 'runner', 'syntax', 'triggers', 'watch', 'key', 'claims', 'data'] as const;
 
@@ -326,7 +325,7 @@ const PluginFile = Schema.Struct({
     )
   ),
   on: Schema.optional(
-    Schema.Struct({ event: onHook, status: onHook, delivery: onHook, end: onHook, session: onHook, events: onHook })
+    Schema.Struct({ event: onHook, status: onHook, delivery: onHook, session: onHook, events: onHook })
   ),
   page: Schema.optional(
     Schema.Struct({
