@@ -26,6 +26,7 @@ import {
   isHumanWaitStep,
   isRunDone,
   formatParagraphs,
+  removeThreads,
 } from '../workflow.ts';
 import {
   findTriggerCalls,
@@ -271,7 +272,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
               ? undefined
               : yield* (
                   pr?.pull && !(m.source === 'run' && step.back)
-                    ? runAside(w, woken, makeRunGraph(graph, woken), outcome.text, pr.pull, pr.number, unmove(m))
+                    ? runAside(w, woken, makeRunGraph(graph, woken), outcome.text, { ...pr, pull: pr.pull }, unmove(m))
                     : step.back
                       ? Effect.succeed({ run: woken, outcome: { kind: 'back', why: outcome.text } as const })
                       : Effect.fail(
@@ -306,6 +307,51 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             took.map(unmove)
           );
           yield* s.record(run, outcome, yield* writeMovedStatus(w, run, moved, graph));
+        })
+      );
+  });
+
+const answerEndedRuns = (s: SyncState) =>
+  Effect.gen(function* () {
+    const { graph, store, used } = s;
+    const worked = s.runs.filter(r => r.workflow !== s.router && !isRetro(graph, r));
+    for (const before of worked.filter(r => !worked.some(o => isSameSubject(o, r) && o.started > r.started)))
+      yield* withLockedRun(before.id, run =>
+        Effect.gen(function* () {
+          const w = graph.workflows[run.workflow];
+          const n = readIssueNumber(run.subject);
+          if (!w || !isRunDone(run) || s.young(n)) return;
+          const fresh = s.latest.filter(
+            m =>
+              m.at > (before.eventCursor ?? before.started) &&
+              feedback(m) &&
+              !m.bot &&
+              !m.call &&
+              m.kind !== 'commit' &&
+              !used.has(m) &&
+              !s.all.some(r => r.id !== run.id && isRunOn(r, n) && r.started === m.at)
+          );
+          const branch = fresh.length ? formatRunBranch(w, run) : undefined;
+          const pr = branch === undefined ? undefined : findRunPull(w, run, yield* findSubjects({ branch }));
+          const comments = fresh.filter(m => m.issue === n || m.issue === pr?.number);
+          if (!comments.length || !pr?.pull) return;
+          const woken = { ...run, replyTo: s.findReplyThreads(comments) };
+          const answered = yield* runAside(
+            w,
+            woken,
+            makeRunGraph(graph, woken),
+            comments.map(formatEventLine).join('\n\n'),
+            { ...pr, pull: pr.pull },
+            comments[0]!
+          ).pipe(
+            Effect.map(a => a.run),
+            Effect.catch(e =>
+              e._tag === 'StoreError'
+                ? Effect.fail(e)
+                : Effect.as(Effect.logError(`aside of ended run ${run.id}`, e), run)
+            )
+          );
+          yield* store.put({ ...removeThreads(answered), eventCursor: pickNewest(...comments.map(m => m.at))! });
         })
       );
   });
@@ -657,6 +703,7 @@ export const syncIssue = (
   Effect.gen(function* () {
     const s = yield* readSync(graph, options);
     yield* deliverEventsToWaitingRuns(s);
+    yield* answerEndedRuns(s);
     yield* wakeParentRuns(s);
     if (options?.starts !== false)
       yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s), startFeedbackRuns(s)]);
