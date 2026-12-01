@@ -1628,14 +1628,14 @@ describe('githubTracker', () => {
   });
 
   it('links a found child to its parent when the engine stopped between filing and linking it', async () => {
-    let parent: { number: number } | undefined;
+    let parent: { number: number; repository_url: string } | undefined;
     const f = fake({
       'GET /repos/o/r/issues': [
         { id: 555, number: 12, html_url: 'u12', body: 'Part.\n\n<!-- agentgraph run=r step=s operation=cc at=t -->' },
       ],
       'GET /repos/o/r/issues/12/parent': () => (parent ? { body: parent } : { status: 404 }),
       'POST /repos/o/r/issues/7/sub_issues': () => {
-        parent = { number: 7 };
+        parent = { number: 7, repository_url: 'https://api.github.com/repos/o/r' };
         return { body: {} };
       },
     });
@@ -1645,6 +1645,38 @@ describe('githubTracker', () => {
     expect(await replay()).toMatchObject({ ok: true, id: '12' });
     const links = f.calls.filter(c => c.method === 'POST' && c.path.endsWith('/sub_issues'));
     expect(links.map(c => [c.path, c.body])).toEqual([['/repos/o/r/issues/7/sub_issues', { sub_issue_id: 555 }]]);
+  });
+
+  it('keeps a found child as written, with a reason, when its parent cannot be checked, differs or is upstream of a fork', async () => {
+    const proposal: Proposal = { kind: 'issue', title: 'Part', body: 'Part.', parent: 7 };
+    const replay = async (parent: Route, forked = false) => {
+      const f = fake({
+        'GET /repos/o/r/issues': [
+          { id: 555, number: 12, html_url: 'u12', body: 'Part.\n\n<!-- agentgraph run=r step=s operation=cc at=t -->' },
+        ],
+        'GET /repos/o/r/issues/12/parent': parent,
+        'POST /repos/o/r/issues/7/sub_issues': {},
+      });
+      const found = await Effect.runPromise(
+        runSubjectRequest(FindWrite, 7, { proposal }, 'cc').pipe(
+          Effect.provide(githubLayer(app, { fetch: f.fetch, ...(forked && { token: asUser, fork }) }))
+        )
+      );
+      expect(found).toMatchObject({ ok: true, id: '12', url: 'u12' });
+      expect(f.calls.filter(c => c.method === 'POST' && c.path.endsWith('/sub_issues'))).toEqual([]);
+      return found?.reason;
+    };
+    expect(await replay(hidden)).toMatch(/could not check the parent of #12.*push access/);
+    expect(await replay(() => ({ status: 500, body: { message: 'Server Error' } }))).toMatch(
+      /could not check the parent of #12/
+    );
+    expect(await replay({ number: 9, repository_url: 'https://api.github.com/repos/o/r' })).toBe(
+      '#12 stays under o/r#9, not #7'
+    );
+    expect(await replay({ number: 7, repository_url: 'https://api.github.com/repos/x/y' })).toBe(
+      '#12 stays under x/y#7, not #7'
+    );
+    expect(await replay(() => ({ status: 404 }), true)).toMatch(/takes only pull requests/);
   });
 
   it('keeps a plain ⁂ without a studio URL, and nothing extra outside a run', async () => {

@@ -9,6 +9,7 @@ import {
   Exit,
   Option,
   Redacted,
+  Result,
   Schedule,
   Schema,
   Stream,
@@ -1239,6 +1240,19 @@ export const makeGithub = (
       }
     };
 
+    const repairParent = (parent: number, child: { id: number; number: number }, refusal?: Applied) =>
+      Effect.gen(function* () {
+        const found = yield* Effect.result(readParent(child.number));
+        if (Result.isFailure(found)) return `could not check the parent of #${child.number}: ${found.failure.message}`;
+        const linked = found.success;
+        const where = linked && linked.repository_url.slice(`${api}/repos/`.length);
+        if (linked)
+          return where === app.repo && linked.number === parent
+            ? undefined
+            : `#${child.number} stays under ${where}#${linked.number}, not #${parent}`;
+        return refusal ? refusal.reason : yield* linkParent(parent, child);
+      });
+
     const refused = new Set<number>();
     const refuseOnFork = (proposal: Proposal): Applied | undefined =>
       !fork
@@ -1276,10 +1290,7 @@ export const makeGithub = (
               yield* gh<Posted[]>('GET', `${repo}/issues?state=all&sort=created&direction=desc&per_page=100`)
             );
             if (!post) return undefined;
-            const reason =
-              p.parent === undefined || (yield* readParent(post.number))
-                ? undefined
-                : yield* linkParent(p.parent, post);
+            const reason = p.parent === undefined ? undefined : yield* repairParent(p.parent, post, refuseOnFork(p));
             return { proposal: p, ok: true, url: post.html_url, id: String(post.number), ...(reason && { reason }) };
           });
         if (p.kind !== 'comment') return Effect.succeed(undefined);
