@@ -1,6 +1,6 @@
 import { Struct } from 'effect';
 import { listedRunFields, type OpenedRun, type RunLineCount, type ServedRun } from '../../../src/actions.ts';
-import type { Located } from '../../../src/store.ts';
+import type { Located } from './locate.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
 import { formatReportedText } from '../../../src/workflow.ts';

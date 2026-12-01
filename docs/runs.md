@@ -103,7 +103,7 @@ Each `checks.jsonl` entry carries its version, result, findings, cost and durati
 
 ## Run links
 
-Tracker posts include a hidden run marker. `AGENTGRAPH_STUDIO_URL` turns the visible ⁂ into a link to its trace entry. Open `/<instance>/runs?gh=<link-or-comment-id>` to locate the run. The engine checks operation IDs before retrying a post. <!-- code: src/plugins/posts.ts#formatBodyWithRunLink src/store.ts#locate src/run/settle.ts#findAppliedBefore studio/src/runs/RunsPage.tsx -->
+Tracker posts include a hidden run marker. `AGENTGRAPH_STUDIO_URL` turns the visible ⁂ into a link to its trace entry. Open `/<instance>/runs?gh=<link-or-comment-id>` to locate the run. The engine checks operation IDs before retrying a post. <!-- code: src/plugins/posts.ts#formatBodyWithRunLink studio/src/runs/locate.ts#findLinkedRun src/run/settle.ts#findAppliedBefore studio/src/runs/RunsPage.tsx -->
 
 ## Checkouts
 
