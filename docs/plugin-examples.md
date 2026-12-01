@@ -1,0 +1,47 @@
+# Plugin examples
+
+Each example is one file in [examples/plugins](../examples/plugins) and shows one part of the [plugin](plugins.md) layer. Its test loads it the way the engine does and drives it through the engine's own dispatch.
+
+A plugin is registered in one of two places. A module key under `plugins` in the graph's `settings.yaml` loads it with the graph, takes its settings from the value and names the plugin after the file:
+
+```yaml
+plugins:
+  ./plugins/notify.ts: { file: /var/log/agentgraph/runs.log }
+```
+
+The host config, `agentgraph.config.ts` or the file `AGENTGRAPH_CONFIG` names, lists the plugins the engine needs before it loads a graph: the tracker, the runner and CLI verbs. Such a plugin must be in that list, as the [folder tracker config](../examples/plugins/trackers/agentgraph.config.ts) does it:
+
+```ts
+import config from './agentgraph.config.ts';
+import dryRun from './plugins/dry-run.ts';
+
+export default { ...config, plugins: [...config.plugins, dryRun] };
+```
+
+## Notify
+
+[notify](../examples/plugins/notify.ts) appends one line per run status change to `file`, or posts it as JSON `{ text }` to `url`. It uses only the `status` hook: a run that starts reports `working`, a run parked on a question reports `needs-answer`, and a run that ends reports `done` or `stopped`. A webhook that answers with an error status fails the hook, and the engine logs a warning. Register it with a settings key. <!-- code: examples/plugins/notify.ts tests/example-notify.test.ts -->
+
+## Heartbeat
+
+[heartbeat](../examples/plugins/heartbeat.ts) starts runs on a fixed interval. A workflow lists `on: { heartbeat: { minutes: 5, issue: 1 } }`, and the plugin delivers a trigger event for that workflow and issue every five minutes. Each beat is due one interval after the last due time, so a late wake does not shift the next beat. It claims the `heartbeat` key under `on`, reads the instances' workflow maps with `readInstances` and yields `{ instance, event }` items from its `events` hook. Register it with a settings key. The shipped `schedule` plugin adds cron expressions on the same seam. <!-- code: examples/plugins/heartbeat.ts tests/example-heartbeat.test.ts src/plugins/schedule.ts -->
+
+## Spend cap
+
+[spend-cap](../examples/plugins/spend-cap.ts) stops a run once its cost passes a cap. Its `spend-cap` key sets `usd` in settings, a workflow or a step. The engine calls `session.checked` before and between attempts, at session start, when a watched total crosses its bound, after a timeout and on a trusted event while the run waits on a plugin. The hook returns a `stop` call with a reason when the spend is over the cap, and otherwise a `watch` on the USD total, so the engine asks again when the live total crosses the cap. Register it with a settings key. The shipped `limits` plugin is the full version, with labels and a time limit. <!-- code: examples/plugins/spend-cap.ts tests/example-spend-cap.test.ts src/plugins/limits.ts -->
+
+## Dry run
+
+[dry-run](../examples/plugins/dry-run.ts) is a runner that runs nothing. `makeRunnerPlugin` turns its `Runner` layer into a plugin that opens a workspace and handles `command.run`. Each command answers with one line that echoes the argv and an exit with code 0 and no usage. List it in the host config and select it with `AGENTGRAPH_RUNNER=dry-run`, since the engine picks the runner before it loads a graph. <!-- code: examples/plugins/dry-run.ts tests/example-dry-run.test.ts src/services.ts#makeRunner -->
+
+## JSON files
+
+[json-files](../examples/plugins/json-files.ts) is a read-only tracker. It keeps one `<n>.json` per issue in the tracker folder, with the title, body, labels, author, state and an optional list of events. It builds its handlers with `makeSubjectHandlers` and answers `subject.read`, `subjects.find`, `subjects.events`, `tracker.read` and `checkout.base`. `subjects.find` keeps the issues whose title or body contains the query. It handles no writes. List it in the host config, since the engine picks the tracker from that list. <!-- code: examples/plugins/json-files.ts tests/example-json-files.test.ts src/services.ts#pickTracker -->
+
+## Run count
+
+[run-count](../examples/plugins/run-count.ts) adds one page to Studio. Its `read` calls `readRuns()`, groups the runs by status and returns one `text` view with a line per status. Register it with a settings key. <!-- code: examples/plugins/run-count.ts tests/example-run-count.test.ts -->
+
+## Open list
+
+[open-list](../examples/plugins/open-list.ts) adds the CLI verb `open-list`, which prints the open issues of the instance's tracker as `#<n> <title>` lines. The plugin has only a name and a `cli` map, and the verb reads issues with `findSubjects` through the layer `host.layer()` returns, so it works with any tracker. List it in the host config, since the CLI reads its verbs from that list. <!-- code: examples/plugins/open-list.ts tests/example-open-list.test.ts -->

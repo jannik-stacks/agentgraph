@@ -87,9 +87,9 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
 } & Pick<RequestHost, 'need'> &
   Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
-export { issueStatuses } from './event.ts';
+export { issueStatuses, PositiveInt } from './event.ts';
 export { type RequestContext, definePlugin, makeHandler, optional } from './define.ts';
-export { FindSubjects, ReadBase, ReadEvents, ReadSubject } from './subjects.ts';
+export { FindSubjects, findSubjects, ReadBase, ReadEvents, ReadSubject } from './subjects.ts';
 export {
   CheckLogin,
   ReadInstances,
@@ -135,6 +135,7 @@ export type WatchContext<S = undefined> = PluginContext<S> & {
 export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
+export { spendMeasures } from './result.ts';
 
 type Written = { why: string } | Record<'ref' | 'base' | 'stat', string>;
 export type CliHost = {
