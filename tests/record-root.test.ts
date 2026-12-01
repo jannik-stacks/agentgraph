@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Effect, Layer, Stream } from 'effect';
@@ -103,7 +103,7 @@ it('restores an instance from a copy of its folder without the cache', async () 
   expect(cli('show', '1').stdout).toContain('Add a greeting');
   const trace = await inStore(j.data, s => Stream.runCollect(s.read(run!.id)));
   expect(trace.length).toBeGreaterThan(0);
-  expect(await inStore(j.data, s => s.readFile(hash))).toEqual(Buffer.from(bytes));
+  expect(readFileSync(join(j.data, 'files', hash))).toEqual(Buffer.from(bytes));
   expect(git(w.root, '--git-dir', join(j.tracker, 'origin.git'), 'rev-parse', ref)).toBe(head);
   const copied = new DatabaseSync(join(j.data, 'homes', 'h1', '.local', 'share', 'sessions.db'));
   expect(copied.prepare('SELECT id FROM s').all()).toEqual([{ id: 'one' }]);

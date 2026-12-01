@@ -83,7 +83,6 @@ export class Store extends Context.Service<
     lock: (name: string) => Effect.Effect<void, StoreError, Scope.Scope>;
     log: (output: string, pass: boolean) => Effect.Effect<StoredLog | undefined, StoreError>;
     putFile: (bytes: Uint8Array, signal: AbortSignal) => Effect.Effect<string, StoreError>;
-    readFile: (hash: string) => Effect.Effect<Uint8Array, StoreError>;
     getRunDir: (id: string) => string;
   }
 >()('agentgraph/Store') {}
@@ -235,13 +234,6 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
         syncDirectory(join(dir, 'files'));
         syncDirectory(dir);
         return hash;
-      }),
-    readFile: hash =>
-      io(join(dir, 'files', hash), async () => {
-        if (!isHash(hash)) throw new Error('invalid file hash');
-        const bytes = await readFile(join(dir, 'files', hash));
-        if (getSha(bytes) !== hash) throw new Error('file hash mismatch');
-        return bytes;
       }),
     getRecord: readKept,
     getRunDir: id => join(dir, id),
