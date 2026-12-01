@@ -1,11 +1,12 @@
 import { Cache, Duration, Effect, Option, Schema, Semaphore } from 'effect';
 import { readInbox, writeInboxAcks } from './inbox.ts';
-import { findSubjects, Subjects } from '../subjects.ts';
+import { findSubjects, RestoreRuns, Subjects } from '../subjects.ts';
 import { Applied, type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { isAgentBranch } from '../git.ts';
 import { Store } from '../store.ts';
+import { startRun } from './start.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
@@ -29,6 +30,13 @@ const readIssueScan = (
 ) =>
   Effect.gen(function* () {
     const subjects = yield* Subjects;
+    const given =
+      (yield* Effect.flatMap(Store, s => s.listRecords())).length || !subjects.handles(RestoreRuns)
+        ? []
+        : yield* subjects
+            .send(RestoreRuns, undefined)
+            .pipe(Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning('restore runs', e), undefined)));
+    for (const run of given ?? []) yield* startRun({ ...run, sessions: {} });
     const [listing, invalidate] = yield* Effect.cachedInvalidateWithTTL(
       subjects.find({ state: 'open' }),
       Duration.infinity
@@ -59,6 +67,7 @@ const readIssueScan = (
         meta,
         fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Subjects, subjects))),
         defer: n => deferred.add(n),
+        starts: given !== undefined,
       }).pipe(
         Effect.provideService(Subjects, {
           ...subjects,

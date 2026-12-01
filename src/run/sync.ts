@@ -114,6 +114,7 @@ const readSync = (
     fork?: DriveFork | undefined;
     defer?: (issue: number) => void;
     calls?: readonly VerbCall[];
+    starts?: boolean;
   } = {}
 ) =>
   Effect.gen(function* () {
@@ -662,9 +663,8 @@ export const syncIssue = (
     const s = yield* readSync(graph, options);
     yield* deliverEventsToWaitingRuns(s);
     yield* wakeParentRuns(s);
-    yield* startTriggeredRuns(s);
-    yield* startUnmarkedRun(s);
-    yield* startFeedbackRuns(s);
+    if (options?.starts !== false)
+      yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s), startFeedbackRuns(s)]);
     yield* followMovedBases(s);
     yield* catchUpWaitingRuns(s);
     const { running, driven } = yield* driveRunningRuns(s);

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash, createPrivateKey, sign } from 'node:crypto';
+import { createHash, createHmac, createPrivateKey, sign } from 'node:crypto';
 import { promisify } from 'node:util';
 import {
   Cache,
@@ -15,7 +15,15 @@ import {
   Semaphore,
   Struct,
 } from 'effect';
-import { type Applied, type Comment, type Event, type Issue, isBotLogin, readIssueNumber } from '../event.ts';
+import {
+  type Applied,
+  type Comment,
+  type Event,
+  type Issue,
+  isBotLogin,
+  labelPrefix,
+  readIssueNumber,
+} from '../event.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -39,7 +47,7 @@ import { parseJson } from '../read.ts';
 import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
-import { type Checkout, TrackerError, type SandboxError } from '../types.ts';
+import { type Checkout, Checkpoint, TrackerError, type SandboxError } from '../types.ts';
 import {
   type FindWrite,
   type SetHeader,
@@ -540,6 +548,12 @@ export const makeGithub = (
     const isOwnPull = (pull?: RestPull) =>
       pull?.head.repo?.full_name === heads && (!fork || isAgentBranch(pull.head.ref));
     let slug: string | undefined;
+    let id: string | undefined;
+    const sealer = Effect.suspend(() =>
+      id !== undefined
+        ? Effect.succeed(id)
+        : gh<{ node_id: string }>('GET', repo).pipe(Effect.map(r => (id = r.node_id)))
+    ).pipe(Effect.map(id => (n: number, text: string) => sealRuns(`${id} ${n} ${text}`, app.key)));
 
     const me = Effect.suspend(() =>
       slug !== undefined ? Effect.succeed(slug) : readAppSlug(app, request).pipe(Effect.map(s => (slug = s)))
@@ -1267,18 +1281,21 @@ export const makeGithub = (
       },
       setStatus: ({ to, names }: Rpc.Payload<typeof SetStatus>, { subject }: SubjectBinding) =>
         fork ? Effect.void : Effect.asVoid(act(Number(subject.id), makeStatusLabel(to, names))),
-      setHeader: ({ header }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) => {
+      setHeader: ({ header, runs }: Rpc.Payload<typeof SetHeader>, { subject }: SubjectBinding) => {
         const number = Number(subject.id);
         return Effect.gen(function* () {
           if (fork || refused.has(number)) return;
           const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
-          const next = makeBodyWithStatus(body ?? '', header);
+          const kept = runs
+            ? formatSealedRuns(runs, number, yield* sealer)
+            : sealedRuns.exec(getStatusHeader(body ?? ''))?.[0];
+          const next = makeBodyWithStatus(body ?? '', [header, kept].filter(Boolean).join('\n'));
           if (next !== (body ?? '')) yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
         }).pipe(
           Effect.catchIf(
             e => e.status === 403 || (e.status !== undefined && refusals.has(e.status)),
             e => {
-              refused.add(number);
+              if (e.status !== 422) refused.add(number);
               return Effect.logWarning(`cannot edit the body of #${number}; its status header stays as it is`, e);
             }
           )
@@ -1300,6 +1317,9 @@ export const makeGithub = (
         query === undefined ? issues(filter) : searchIssues(query, { ...filter, ...(limit && { limit }) }),
       issue,
       readEvents,
+      restore: Effect.zipWith(all<RestIssue>(`${repo}/issues?state=open&per_page=100`), sealer, (listed, seal) =>
+        listed.flatMap(i => readSealedRuns(i, seal))
+      ),
       readData: (number: number) =>
         Effect.map(
           gh<{ body?: string | null; labels: ({ name?: string } | string)[] }>('GET', `${repo}/issues/${number}`),
@@ -1387,6 +1407,31 @@ const readGithub = (host: Pick<RequestHost, 'repo' | 'env' | 'tracker'>) => {
   return made;
 };
 
+const sealedRuns = /^<!-- agentgraph runs (\w+) (\[.*\]) -->$/m;
+
+const sealRuns = (text: string, key: Redacted.Redacted) =>
+  createHmac('sha256', Redacted.value(key)).update(text).digest('hex');
+
+type Seal = (n: number, text: string) => string;
+
+const formatSealedRuns = (runs: readonly (typeof Checkpoint.Type)[], n: number, seal: Seal) => {
+  const text = JSON.stringify(runs).replaceAll('--', '\\u002d\\u002d');
+  return runs.length ? `<!-- agentgraph runs ${seal(n, text)} ${text} -->` : '';
+};
+
+const isEnded = (status: string) => status === 'done' || status === 'stopped';
+
+const readSealedRuns = ({ number, body, labels }: RestIssue, seal: Seal) => {
+  const [, sealed, text] = sealedRuns.exec(getStatusHeader(body ?? '')) ?? [];
+  const ended = readLabelNames(labels).some(l => l.startsWith(labelPrefix) && isEnded(l.slice(labelPrefix.length)));
+  return text && sealed === seal(number, text)
+    ? parseJson(Schema.Array(JsonValue), text, 'the run records in the status block').filter(
+        (r): r is typeof Checkpoint.Type =>
+          Schema.is(Checkpoint)(r) && r.subject.id === String(number) && (!ended || isEnded(r.status))
+      )
+    : [];
+};
+
 const dataSection = /\n*<!-- agentgraph data (\{.*\}) -->\s*$/;
 
 const readBodyData = (body: string): Record<string, JsonValue> => {
@@ -1420,6 +1465,7 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
         setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
         readData: (_, host) => readGithub(host).reads.readData(readIssueNumber(host.subject)),
         writeData: (payload, host) => readGithub(host).writes.writeData(payload, host),
+        restore: (_, host) => readGithub(host).reads.restore,
         tracker: (_, host) => {
           const { app, fork } = readApp(host);
           return Effect.succeed({

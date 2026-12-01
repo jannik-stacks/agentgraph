@@ -100,27 +100,15 @@ const SavedSession = Schema.Struct({
   newsCursor: Schema.optionalKey(NewsCursor),
 });
 
-const RunFields = {
-  meta: Schema.optionalKey(PluginMetadata),
+export const Checkpoint = Schema.Struct({
+  subject: Subject,
   id: Schema.String,
   workflow: Schema.String,
-  title: OptionalText,
-  body: OptionalText,
   step: Schema.String,
   status: Schema.Literals(['running', 'waiting', 'done', 'stopped']),
   tries: NonNegativeInt,
   rounds: Schema.Record(Schema.String, NonNegativeInt),
-  sessions: Schema.Record(Schema.String, SavedSession),
-  judges: Schema.optionalKey(Schema.Record(Schema.String, SavedSession)),
-  feedback: OptionalText,
-  reported: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  answers: Schema.optionalKey(
-    Schema.mutable(Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String })))
-  ),
-  reason: OptionalText,
   waiting: Waiting,
-  minutes: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
-  costNote: OptionalText,
   restarted: Flag,
   retried: Flag,
   eventCursor: OptionalText,
@@ -138,6 +126,30 @@ const RunFields = {
   moved: Schema.optionalKey(Schema.Struct({ from: Schema.String, onto: Schema.String })),
   graph: OptionalText,
   graphTree: OptionalText,
+  blocked: Schema.optionalKey(Schema.Struct({ base: Schema.String, head: Schema.String, graph: Schema.String })),
+  parent: OptionalText,
+  checkout: Schema.optionalKey(Schema.Struct({ branch: OptionalText, base: Schema.String })),
+  startCommit: OptionalText,
+  pendingChecks: Schema.optionalKey(Strings),
+  started: Schema.String,
+  ended: OptionalText,
+});
+
+const RunFields = {
+  ...Checkpoint.fields,
+  meta: Schema.optionalKey(PluginMetadata),
+  title: OptionalText,
+  body: OptionalText,
+  sessions: Schema.Record(Schema.String, SavedSession),
+  judges: Schema.optionalKey(Schema.Record(Schema.String, SavedSession)),
+  feedback: OptionalText,
+  reported: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  answers: Schema.optionalKey(
+    Schema.mutable(Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String })))
+  ),
+  reason: OptionalText,
+  minutes: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+  costNote: OptionalText,
   versions: Schema.optionalKey(
     Schema.Struct({
       engine: Schema.String,
@@ -146,14 +158,7 @@ const RunFields = {
       harnesses: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     })
   ),
-  blocked: Schema.optionalKey(Schema.Struct({ base: Schema.String, head: Schema.String, graph: Schema.String })),
-  parent: OptionalText,
-  checkout: Schema.optionalKey(Schema.Struct({ branch: OptionalText, base: Schema.String })),
-  startCommit: OptionalText,
-  pendingChecks: Schema.optionalKey(Strings),
   statusUnsynced: Flag,
-  started: Schema.String,
-  ended: OptionalText,
 };
 
 export const Run = Schema.Struct({ ...RunFields, subject: Subject });

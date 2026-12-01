@@ -20,7 +20,7 @@ import { getSha } from '../hash.ts';
 import { type Applied, makeSubject, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
-import { findRouter, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
+import { findRouter, pickNewest, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
 import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
 
 export const useRunLink =
@@ -50,8 +50,9 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     return w ? yield* writeStatus(w, run, graph) : run;
   }).pipe(Effect.scoped);
 
-export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
+export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
   Effect.gen(function* () {
+    const run = isRunDone(given) && !given.ended ? { ...given, ended: new Date().toISOString() } : given;
     const store = yield* Store;
     yield* store
       .lock(`status-${run.subject.id}`)
@@ -109,9 +110,14 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
           router
         );
         const on = pull?.number ?? n;
+        const last = pickNewest(...runs.filter(isRunDone).map(r => r.ended));
+        const kept = runs
+          .filter(r => !isRunDone(r) || r.pendingChecks || r.ended === last)
+          .map(r => (r.waiting && 'why' in r.waiting ? { ...r, waiting: { ...r.waiting, why: '' } } : r));
+        const to = (k: number) => ({ header: k === on ? header : '', ...(k === n && { runs: kept }) });
         yield* Effect.forEach(on === n ? [on] : [on, n], k =>
           subjects
-            .send(SetHeader, { header: k === on ? header : '' }, makeSubject(run.subject, k))
+            .send(SetHeader, to(k), makeSubject(run.subject, k))
             .pipe(Effect.catchTag('TrackerError', e => Effect.logWarning(`status header of #${k}`, e)))
         );
       }
@@ -125,8 +131,8 @@ export const writeStatus = (w: Workflow, run: Run, graph: Graph) =>
     return saved;
   }).pipe(
     Effect.scoped,
-    useRunLink(run),
-    Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of run ${run.id}`, e), run))
+    useRunLink(given),
+    Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`status of run ${given.id}`, e), given))
   );
 
 export const writeMovedStatus = (w: Workflow, current: Run, moved: Run, graph: Graph) => {
