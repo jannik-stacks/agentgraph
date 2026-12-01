@@ -207,6 +207,8 @@ export class SandboxError extends makeErrorClass<SandboxError>()('SandboxError',
   }
 }
 
+export const makeInfraError = (detail: string) => new SandboxError({ reason: 'infra', detail });
+
 export type SandboxCommand = {
   limits?: typeof CommandLimits.Type;
   tools?: { url: string; host: string };
