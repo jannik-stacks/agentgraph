@@ -88,12 +88,7 @@ export type Proposal = typeof Proposal.Type;
 
 const { kind, title, body } = Filed.fields;
 
-export const AgentProposal = Schema.Union([
-  Comment,
-  Label,
-  Push.mapFields(Struct.omit(['onto', 'merge'])),
-  PullRequest,
-  Merge,
+export const IssueProposal = Schema.Union([
   Schema.Struct({
     kind,
     relation: Schema.Literal('part'),
@@ -104,6 +99,16 @@ export const AgentProposal = Schema.Union([
     depends_on: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Int))),
   }),
   Schema.Struct({ kind, relation: Schema.Literals(['follow-up', 'graph']), title, body }),
+]);
+export type IssueProposal = typeof IssueProposal.Type;
+
+export const AgentProposal = Schema.Union([
+  Comment,
+  Label,
+  Push.mapFields(Struct.omit(['onto', 'merge'])),
+  PullRequest,
+  Merge,
+  ...IssueProposal.members,
   Ask,
   Stuck,
   Back,

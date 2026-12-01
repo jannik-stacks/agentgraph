@@ -1,23 +1,21 @@
 import { Effect, Stream } from 'effect';
-import type { AgentProposal, Proposal } from '../proposal.ts';
-import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
-import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
+import type { IssueProposal, Proposal } from '../proposal.ts';
+import { currentRunLinkRef, findSubjects, runSubjectRequest, Subjects, WriteIssues } from '../subjects.ts';
+import { type Workflow, begin, isRunDone } from '../workflow.ts';
 import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
-import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
+import { getOperationKey, useRunLink } from './settle.ts';
 import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
-import { type Run, type RunRecord, type TrackerError } from '../types.ts';
+import { type Run, type RunRecord } from '../types.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
   id: `${w.name}-${subject.id}-${at.replace(/\D/g, '')}`,
   subject,
   started: at,
 });
-
-export type IssueProposal = Extract<AgentProposal, { kind: 'issue' }>;
 
 export const startRun = <A extends RunRecord, E = never, R = never>(
   run: A,
@@ -40,93 +38,15 @@ export const startRun = <A extends RunRecord, E = never, R = never>(
     return first;
   }).pipe(Effect.scoped);
 
-export const isPart = (p: IssueProposal): p is Extract<IssueProposal, { relation: 'part' }> => p.relation === 'part';
-
-const deepest = 3;
-
-const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerError, Subjects> =>
-  readSubject(n).pipe(
-    Effect.flatMap(t =>
-      t.parent === undefined || above >= deepest ? Effect.succeed(above) : findIssueDepth(t.parent, above + 1)
-    )
-  );
-
-export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =>
+export const createIssues = (w: Workflow, run: Run, proposals: IssueProposal[]) =>
   Effect.gen(function* () {
-    if (children.length === 0) return [];
-    const { tracker } = yield* Subjects;
+    if (proposals.length === 0) return [];
     const n = readIssueNumber(run.subject);
-    const issue = yield* readSubject(n);
-    const depth = yield* findIssueDepth(n);
-    const open = new Map((yield* findSubjects({ state: 'open' })).map(t => [t.title.trim().toLowerCase(), t.number]));
-    const keys = children.map((p, i) => getOperationKey(run, n, p, `file:${i}`));
-    const cached = yield* Effect.forEach(children, (p, i) =>
-      findAppliedBefore(run, n, keys[i]!, isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined)
-    );
-    const refusal = (p: IssueProposal, i: number) => {
-      if (issue.withheld) return `#${n} is withheld text from an outsider`;
-      if (isPart(p) && open.has(p.title.trim().toLowerCase()) && !cached[i])
-        return `${p.title}: an open issue has this title`;
-      if (!/^## Done when[ \t]*\r?$/im.test(p.body))
-        return `${p.title}: say when it is done under a "## Done when" heading`;
-      if (!isPart(p)) return;
-      if (depth >= deepest) return `#${n} sits ${depth} issues deep; split it by hand`;
-      const named = [...(p.stacks_on === undefined ? [] : [p.stacks_on]), ...(p.depends_on ?? [])];
-      if (named.some(k => k < 1 || k > i))
-        return `${p.title}: stacks_on and depends_on name an earlier issue here by position`;
-      return undefined;
-    };
-    const refused = children.flatMap((p, i): Applied[] => {
-      const reason = refusal(p, i);
-      return reason === undefined ? [] : [{ proposal: p, ok: false, reason }];
-    });
-    if (refused.length > 0) return refused;
-
-    const applied: Applied[] = [];
-    const numbers: number[] = [];
-    for (const [i, p] of children.entries()) {
-      const key = keys[i]!;
-      if (cached[i]) {
-        const a = cached[i]!;
-        applied.push(a);
-        numbers.push(a.proposal.kind === 'issue' ? Number(a.id) : a.issue!);
-        continue;
-      }
-      const links = isPart(p)
-        ? [
-            ...(p.stacks_on === undefined ? [] : [`Stacks on #${numbers[p.stacks_on - 1]}`]),
-            ...(p.depends_on ?? []).map(k => `Depends on #${numbers[k - 1]}`),
-          ].join('\n')
-        : `Found while working on #${n}`;
-      const same = isPart(p) ? undefined : open.get(p.title.trim().toLowerCase());
-      if (same !== undefined) {
-        const comment: Proposal = { kind: 'comment', body: [p.body, links].join('\n\n') };
-        applied.push(yield* writeOnce(run, same, key, writeSubject(same, comment), comment));
-        numbers.push(same);
-        continue;
-      }
-      const filed: Proposal = {
-        kind: 'issue',
-        title: p.title,
-        body: formatParagraphs([p.body, links]),
-        ...(isPart(p) ? { parent: n, labels: [`size/${p.size}`] } : { labels: [p.relation] }),
-      };
-      const a = yield* writeOnce(run, n, key, writeSubject(n, filed), filed);
-      applied.push(a);
-      if (!a.ok) break;
-      numbers.push(Number(a.id));
-    }
-    const parts = numbers.filter((_, i) => isPart(children[i]!));
-    if (parts.length === 0) return applied;
-    const summary: Proposal = { kind: 'comment', body: `Split into:\n\n${parts.map(n => `- [ ] #${n}`).join('\n')}` };
-    applied.push(
-      yield* writeOnce(run, n, getOperationKey(run, n, summary, 'file-summary'), writeSubject(n, summary), summary)
-    );
-    for (const [i, k] of numbers.entries()) {
-      const p = children[i]!;
-      if (!isPart(p) || p.size !== 'XL' || depth + 1 >= deepest) continue;
-      yield* startRun(begin(w, makeRunStart(w, makeSubject(tracker, k), new Date().toISOString())));
-    }
+    const link = yield* currentRunLinkRef;
+    const key = getOperationKey(run, n, proposals[0]!, 'file');
+    const { applied, start } = yield* runSubjectRequest(WriteIssues, n, { proposals, ...(link && { link }) }, key);
+    for (const k of start)
+      yield* startRun(begin(w, makeRunStart(w, makeSubject(run.subject, k), new Date().toISOString())));
     return applied;
   }).pipe(useRunLink(run));
 

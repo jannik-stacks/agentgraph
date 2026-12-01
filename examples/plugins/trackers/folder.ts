@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { Effect, Schema, Semaphore, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { stringify } from 'yaml';
-import type { RequestHost } from '../../../src/define.ts';
+import type { RequestHook, RequestHost } from '../../../src/define.ts';
 import { makeDispatch, makeHandlers } from '../../../src/dispatch.ts';
 import { type Applied, type Comment, Event, Issue, isBotLogin, readIssueNumber } from '../../../src/event.ts';
 import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, readGit } from '../../../src/git.ts';
@@ -206,7 +206,7 @@ export const writeTimelineEvent = async (
 
 const folders = new Map<string, { lock: Semaphore.Semaphore; held: Map<string, Set<string>> }>();
 
-const makeFolder = (tracker: RequestHost['tracker']) => {
+export const makeFolder = (tracker: RequestHost['tracker']) => {
   if (!tracker?.dir) throw new TrackerError({ message: 'the folder tracker needs the folder of an instance' });
   const { dir, trust } = tracker;
   const kept = folders.get(resolve(dir)) ?? { lock: Semaphore.makeUnsafe(1), held: new Map() };
@@ -704,8 +704,12 @@ export const folder = () =>
     }),
   });
 
-export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[]) => {
-  const handles = folder().handles ?? {};
+export const makeFolderLayer = (
+  dir: string,
+  as?: string,
+  trust?: readonly string[],
+  handles: Record<string, { digest: string; hook: RequestHook }> = folder().handles ?? {}
+) => {
   const table = makeHandlers([{ name: 'folder', handles }]);
   const tracker = { plugin: 'folder', dir, ...(trust && { trust }), ...(as && { as }) };
   return makeSubjectsLayer(

@@ -4,7 +4,7 @@ import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
 import { JsonValue } from './meta.ts';
-import { Proposal } from './proposal.ts';
+import { IssueProposal, Proposal } from './proposal.ts';
 import { type PluginRequest, Status } from './requests.ts';
 import { Checkout, Checkpoint, TrackerError } from './types.ts';
 
@@ -53,6 +53,12 @@ export const WriteSubject = Rpc.make('subject.write', {
     ...Applied.fields,
     checkout: Schema.optionalKey(Checkout.mapFields(Struct.pick(['head', 'published']))),
   }),
+  error: TrackerError,
+});
+
+export const WriteIssues = Rpc.make('subject.writeIssues', {
+  payload: { proposals: Schema.Array(IssueProposal), link: Schema.optionalKey(RunLink) },
+  success: Schema.Struct({ applied: Schema.Array(Applied), start: Schema.Array(PositiveInt) }),
   error: TrackerError,
 });
 
