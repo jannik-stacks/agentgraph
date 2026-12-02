@@ -5,11 +5,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { Duration, Effect, Exit, Layer, Schedule, Scope, Semaphore, Stream } from 'effect';
-import { makeToolchainSetupCommands } from './env.ts';
+import { makeSandboxEnv, makeToolchainSetupCommands, readSecretValues } from './env.ts';
 import { getCachePath } from '../../mirror.ts';
 import { hostGit, indexLock, makeHostEnv } from '../../git.ts';
 import type { Graph } from '../../folder.ts';
-import { makeSandboxEnv, readSecretValues, sandboxPaths, Runner } from '../../sandbox.ts';
+import { sandboxPaths, Runner } from '../../sandbox.ts';
 import { type SandboxCommand, type CommandExit, makeInfraError, SandboxError } from '../../types.ts';
 
 const exitFrame = '\u0000agentgraph-exit ';
