@@ -375,7 +375,7 @@ describe('syncIssue', () => {
     say(where, comment(7, 'morgan', true, '/agent:restart', '2026-10-16T00:01:00.000Z'));
     say(where, comment(7, 'morgan', true, '/agent:cancel', '2026-10-16T00:01:01.000Z'));
     say(where, comment(7, 'morgan', true, '/agent:bogus', '2026-10-16T00:01:02.000Z'));
-    say(where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:01:02.500Z'));
+    say(where, comment(7, 'morgan', true, '/agent:wait', '2026-10-16T00:01:02.500Z'));
     say(where, comment(7, 'morgan', true, '/agent:restart:nope', '2026-10-16T00:01:03.000Z'));
     say(where, comment(7, 'mallory', false, '/agent:restart', '2026-10-16T00:01:04.000Z'));
     await run(Effect.all([syncIssue(kept), syncIssue(kept)], { concurrency: 'unbounded' }));
@@ -390,8 +390,8 @@ describe('syncIssue', () => {
     expect(replies).toEqual([
       'Only ana may use restart.',
       'cancel is turned off here.',
-      'bogus is not a verb. Use answer, cancel, restart or a workflow name.',
-      'stop is not a verb. Use answer, cancel, restart or a workflow name. To stop a run, close the issue.',
+      'bogus is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
+      'wait is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
       'issue has no step nope. Its steps are triage, implement, review, merge.',
     ]);
   });

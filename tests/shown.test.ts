@@ -4,7 +4,6 @@ import { formatRunMark, makeBodyWithStatus, makeStatusLabel, removeRunLink } fro
 import { comments } from '../src/plugins/comments.ts';
 import { context, findIssueStatus, formatStatusHeader, proposeQuestion, type IssueWithPull } from '../src/context.ts';
 import { type Issue } from '../src/event.ts';
-import { makeTestEvent } from './world.ts';
 
 import { type Run } from '../src/types.ts';
 
@@ -121,28 +120,17 @@ describe('the question', () => {
     expect(bodies(run, { ...run, status: 'stopped', reason: 'Spent $3.' })).toEqual([]);
   });
 
-  const asking = { issue: 7, kind: 'comment' as const, actor: 'maintainer', trusted: true, at: '2026-10-22T10:00:00Z' };
-
   it('is asked once, mentioning who last spoke', () => {
     const asked = { ...run, status: 'waiting' as const, reason: 'Which one?' };
     expect(bodies(run, asked, on())).toEqual([
-      '@maintainer Which one?\n\nReply `/agent` and your answer, or close the issue to end the run.\n\nRun: http://studio:5492/runs/issue-7',
+      '@maintainer Which one?\n\nTo answer, reply `/agent` and your answer. To end the run, reply `/agent:stop`.\n\nRun: http://studio:5492/runs/issue-7',
     ]);
-    expect(
-      proposeQuestion(run, asked, on(), [], undefined, comments().syntax!, 'agent:ready').map(p => p.body)
-    ).toEqual([
-      '@maintainer Which one?\n\nReply `/agent` and your answer, or remove the `agent:ready` label to end the run.',
+    const labels = { ...comments().syntax!, gesture: (verb: string) => `add the \`agent:${verb}\` label` };
+    expect(proposeQuestion(run, asked, on(), [], undefined, labels, 'agent:ready').map(p => p.body)).toEqual([
+      '@maintainer Which one?\n\nTo answer, add the `agent:answer` label. To end the run, add the `agent:stop` label.',
     ]);
-    expect(
-      comments().syntax!.refuse!(
-        'start is not a verb.',
-        makeTestEvent({ ...asking, call: { verb: 'start', input: {} } })
-      )
-    ).toBe(
-      'start is not a verb. To start a run, add its trigger label, or comment /agent:<workflow> for a workflow without one.'
-    );
     expect(proposeQuestion(run, asked, on(), []).map(p => p.body)).toEqual([
-      '@maintainer Which one?\n\nRun `agi answer 7` and your answer, or `agi stop 7` to end the run.',
+      '@maintainer Which one?\n\nTo answer, run `agi answer 7` and your answer. To end the run, run `agi stop 7`.',
     ]);
     expect(bodies(asked, asked)).toEqual([]);
     expect(bodies(asked, { ...asked, reason: 'Which one?\n\nAnd where?' })[0]).toMatch(
@@ -154,7 +142,7 @@ describe('the question', () => {
   it('says a parked run waits on a retry, and nothing for a run waiting on its own child', () => {
     const parked = { ...run, status: 'waiting' as const, waiting: { on: 'engine' as const }, retried: true as const };
     expect(bodies(run, parked)[0]).toBe(
-      '@maintainer Paused on an agentgraph problem, not this change. Reply `/agent` to retry.\n\nRun: http://studio:5492/runs/issue-7'
+      '@maintainer Paused on an agentgraph problem, not this change. To retry, reply `/agent:resume`.\n\nRun: http://studio:5492/runs/issue-7'
     );
     const child = { ...run, id: 'child', parent: run.id };
     expect(bodies(run, { ...run, status: 'waiting', waiting: { on: 'run', id: 'child' } }, on(), [child])).toEqual([]);
@@ -164,7 +152,7 @@ describe('the question', () => {
     const why = 'Spent $10.00 of the $10 usd-per-run limit, from settings.yaml. Add agent:usd-per-run:15.';
     const over = { ...run, status: 'waiting' as const, waiting: { on: 'limits' as const, why } };
     expect(bodies(run, over)).toEqual([
-      `@maintainer ${why}\n\nTo end the run, close the issue.\n\nRun: http://studio:5492/runs/issue-7`,
+      `@maintainer ${why}\n\nTo end the run, reply \`/agent:stop\`.\n\nRun: http://studio:5492/runs/issue-7`,
     ]);
     expect(bodies(over, over)).toEqual([]);
   });

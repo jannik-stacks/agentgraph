@@ -774,9 +774,9 @@ describe('compound engineering', () => {
     expect(specs[0]!.prompt).toContain('said or pushed\n\n@morgan pushed abcdef0 Document the field');
   });
 
-  it('takes a plain comment as feedback beside a refused stop comment', async () => {
+  it('takes a plain comment as feedback beside a refused command', async () => {
     const where = world();
-    say(where, comment(7, 'morgan', true, '/agent:stop bad change', '2026-10-16T00:00:04.000Z'));
+    say(where, comment(7, 'morgan', true, '/agent:bogus bad change', '2026-10-16T00:00:04.000Z'));
     say(where, comment(7, 'morgan', true, 'you rewrote the whole module', '2026-10-16T00:00:05.000Z'));
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(done());

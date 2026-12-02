@@ -410,7 +410,7 @@ describe('getEventOutcome', () => {
       kind: 'answer',
       text: 'stop wrong issue',
     });
-    expect(heard(asked, comment('/agent:stop wrong issue'))).toBeUndefined();
+    expect(heard(asked, comment('/agent:stop wrong issue'))).toEqual({ kind: 'stop', why: 'wrong issue' });
     expect(heard(asked, comment('/agent:restart'))).toEqual({
       kind: 'stop',
       why: 'a human restarted it',
@@ -511,7 +511,7 @@ describe('getEventOutcome', () => {
       kind: 'ask',
       question: 'Cancelled. Answer with how to go on from here, or stop the run.',
     });
-    expect(heard(running, comment('/agent:stop'))).toBeUndefined();
+    expect(heard(running, comment('/agent:stop'))).toEqual({ kind: 'stop', why: 'a human said stop' });
     expect(getEventOutcome(registry, w, running, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
     expect(heard(running, comment('/agent:restart'))).toEqual({
       kind: 'stop',
@@ -534,8 +534,8 @@ describe('getEventOutcome', () => {
   });
 
   it.each([
-    ['/agent:stop', 'implement', undefined],
-    ['/agent:start', 'implement', undefined],
+    ['/agent:stop', 'implement', { kind: 'stop', why: 'a human said stop' }],
+    ['/agent:start', 'implement', { kind: 'answer', text: '' }],
     ['/agent:resume', 'implement', undefined],
     [
       '/agent:cancel',
@@ -569,12 +569,12 @@ describe('getEventOutcome', () => {
   it.each([
     ['/agent fix it', {}, { verb: 'answer', input: { text: 'fix it' }, run: undefined, workflow: undefined }],
     ['/agent:cancel', { restart: false }, { verb: 'cancel', input: {}, run: 'r1', workflow: 'issue' }],
-    ['/agent:stop', {}, 'stop is not a verb. Use answer, cancel, restart or a workflow name.'],
+    ['/agent:stop', {}, { verb: 'stop', input: { why: '' }, run: 'r1', workflow: 'issue' }],
     ['/agent:restart:review again', {}, { verb: 'restart', input: { step: 'review' }, run: 'r1', workflow: 'issue' }],
     ['/agent:plan fix it', {}, { verb: 'answer', input: { text: 'fix it' }, workflow: 'plan' }],
     ['/agent:issue:restart', {}, { verb: 'restart', input: {}, run: 'r1', workflow: 'issue' }],
-    ['/agent:bogus', {}, 'bogus is not a verb. Use answer, cancel, restart or a workflow name.'],
-    ['/agent:wait:why', {}, 'wait is not a verb. Use answer, cancel, restart or a workflow name.'],
+    ['/agent:bogus', {}, 'bogus is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.'],
+    ['/agent:wait:why', {}, 'wait is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.'],
     ['/agent:restart:nope', {}, 'issue has no step nope. Its steps are triage, implement, review, merge.'],
     ['/agent:restart', { restart: false }, 'restart is turned off here.'],
     ['/agent:restart', { restart: ['ana', 'bob'] }, 'Only ana, bob may use restart.'],
@@ -624,8 +624,8 @@ describe('getEventOutcome', () => {
       ['restart', 'implement', 'issue', undefined],
       ['answer', undefined, 'plan.more', 'go'],
       ['answer', undefined, 'plan', 'go'],
-      'stop is not a verb. Use answer, cancel, restart or a workflow name.',
-      'stop, is not a verb. Use answer, cancel, restart or a workflow name.',
+      'stop takes why.',
+      'stop, is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
       'restart takes step.',
       ['answer', undefined, undefined, 'fix it'],
     ]);

@@ -6,21 +6,6 @@ import { IssueTrigger } from './defaults.ts';
 const marks = ['/agent', '@agent'];
 const mark = new RegExp(`(?<![\\w./-])(?:${marks.map(RegExp.escape).join('|')})(?![\\w/-])`, 'i');
 const texts: Record<string, string> = { answer: 'text', start: 'text', stop: 'why' };
-const goals: Record<string, string> = {
-  start: 'To start a run',
-  stop: 'To stop a run',
-  resume: 'To go on with a paused run',
-};
-const gesture = (verb: string, label?: string) => {
-  const on = label === undefined ? 'its trigger label' : `the \`${label}\` label`;
-  const all: Record<string, string> = {
-    stop: label === undefined ? 'close the issue' : `remove ${on}`,
-    resume: `remove ${on} and add it again, or answer it with /agent`,
-    start: `add ${on}${label === undefined ? ', or comment /agent:<workflow> for a workflow without one' : ''}`,
-  };
-  return all[verb];
-};
-
 const parseRequest = (body: string) => {
   const command = /^:(\S+)/.exec(body)?.[1];
   const text = body.slice(command === undefined ? 0 : command.length + 1).replace(/^[\s,:]+/, '');
@@ -67,11 +52,6 @@ export const comments = () =>
           ...(workflow !== undefined && { workflow }),
           input: { ...(step !== undefined && { step }), ...(text && { [text]: request.text }) },
         } satisfies EventCall;
-      },
-      gesture,
-      refuse: (why, { call }) => {
-        const native = call && gesture(call.verb);
-        return native ? `${why} ${goals[call.verb]}, ${native}.` : why;
       },
       format: ({ verb, workflow, input = {} }) => {
         const words = [workflow, verb === 'answer' ? undefined : verb, input.step].filter(w => w !== undefined);

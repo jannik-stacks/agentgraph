@@ -124,13 +124,13 @@ describe('the stop paths', () => {
     expect(await stopped(where, run)).toEqual(['stopped', ['closed']]);
   });
 
-  it('no longer stops on a comment', async () => {
+  it('stops on a stop comment', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(waiting(where));
     say(where, comment(7, 'morgan', true, '/agent:stop not needed', said));
     await run(syncIssue(merging, { issue: 7 }));
-    expect(await stopped(where, run)).toEqual(['waiting', []]);
+    expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
   });
 
   it('stops on the CLI', async () => {

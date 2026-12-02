@@ -430,7 +430,7 @@ describe('drive', () => {
     expect(readFileSync(issuePath(where.tracker, 8), 'utf8')).toContain(
       '<!-- agentgraph status -->\n> ※ Waiting for an answer at review, step 3 of 4\n'
     );
-    expect(bodies(pr).at(-1)).toMatch(/^@\S+ still not right\n\nReply `\/agent` and your answer/);
+    expect(bodies(pr).at(-1)).toMatch(/^@\S+ still not right\n\nTo answer, reply `\/agent` and your answer/);
     expect(findStatus(where.tracker, 7)).toBe('needs-answer');
     expect(pr.pull).toMatchObject({ branch: 'agentgraph/7', base: 'main' });
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello world');

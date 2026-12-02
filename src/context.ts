@@ -168,15 +168,15 @@ export function proposeQuestion(
   const events = getEvents(t).filter(m => m.trusted && !m.bot);
   const pull = (t.pull ?? (t.issue.pull ? t.issue : undefined))?.url;
   const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
-  const say = (verb: string) => `\`${syntax ? syntax.format({ verb }) : `agi ${verb} ${run.subject.id}`}\``;
-  const reply = syntax ? 'Reply' : 'Run';
-  const stop = syntax?.gesture?.('stop', label);
+  const act = (verb: string, tail = '') =>
+    syntax?.gesture?.(verb, label) ??
+    `${syntax ? 'reply' : 'run'} \`${syntax ? syntax.format({ verb }) : `agi ${verb} ${verb === 'resume' ? run.id : run.subject.id}`}\`${tail}`;
   const hint =
     run.waiting && 'why' in run.waiting
-      ? `${reason}\n\n${stop ? `To end the run, ${stop}.` : `${reply} ${say('stop')} to end the run.`}`
+      ? `${reason}\n\nTo end the run, ${act('stop')}.`
       : run.waiting
-        ? `Paused on an agentgraph problem, not this change. ${reply} ${say('answer')} to retry.`
-        : `${reason}\n\n${reply} ${say('answer')} and your answer, or ${stop ?? say('stop')} to end the run.`;
+        ? `Paused on an agentgraph problem, not this change. To retry, ${act('resume')}.`
+        : `${reason}\n\nTo answer, ${act('answer', ' and your answer')}. To end the run, ${act('stop')}.`;
   return [{ kind: 'comment' as const, body: formatUpdate(`@${who} ${hint}`, run, pull, studio) }];
 }
 
