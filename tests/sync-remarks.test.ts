@@ -1531,4 +1531,29 @@ describe('a plain comment on the pull request of a run', () => {
     await later.run(syncIssue(merging, { issue: 7, marked: true }));
     expect([later.specs.length, readBodies(where, 8), readPendingKeys(where)]).toEqual([1, [answer.body], []]);
   });
+
+  it('answers a comment written before a run without a wait ended and first seen after an edit', async () => {
+    const bare = { ...merging, workflows: { issue: { ...flow, steps: flow.steps.slice(0, -1) } } };
+    const { where, specs, run } = setup([start('g'), reply(answer)]);
+    pullRequest(where);
+    await run(
+      Effect.flatMap(Store, s =>
+        s.put({
+          ...begin(bare.workflows.issue, {
+            id: 'run-7',
+            subject: makeIssueSubject(7),
+            started: '2026-10-16T00:00:01.000Z',
+          }),
+          step: 'implement',
+          status: 'done',
+          ended: '2026-10-16T00:00:20.000Z',
+        })
+      )
+    );
+    const written = comment(7, 'morgan', true, asked, '2026-10-16T00:00:05.000Z');
+    const edited = '2026-10-16T00:05:00.000Z';
+    say(where, { ...written, at: edited, comment: { ...written.comment!, edited } });
+    await run(syncIssue(bare, { issue: 7, marked: true }));
+    expect([specs.map(s => s.prompt.includes(asked)), readBodies(where, 7)]).toEqual([[true], [answer.body]]);
+  });
 });

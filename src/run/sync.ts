@@ -412,7 +412,8 @@ const answerEndedRuns = (s: SyncState) =>
           const w = graph.workflows[run.workflow];
           const n = readIssueNumber(run.subject);
           if (!w || !isRunDone(run)) return;
-          const fresh = (m: Event) => isRemark(m) && m.at >= recent && isAnsweredBy(w, run, m);
+          const fresh = (m: Event) =>
+            isRemark(m) && m.at >= recent && isAnsweredBy(w, run, { at: m.comment?.at ?? m.at });
           if (!run.pendingComments && !s.latest.some(fresh)) return;
           const branch = formatRunBranch(w, run);
           const pulls =
