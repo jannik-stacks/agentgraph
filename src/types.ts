@@ -127,7 +127,9 @@ export const Checkpoint = Schema.Struct({
   moved: Schema.optionalKey(Schema.Struct({ from: Schema.String, onto: Schema.String })),
   graph: OptionalText,
   graphTree: OptionalText,
-  blocked: Schema.optionalKey(Schema.Struct({ base: Schema.String, head: Schema.String, graph: Schema.String })),
+  blocked: Schema.optionalKey(
+    Schema.Struct({ base: Schema.String, head: Schema.String, graph: Schema.String, retry: Flag })
+  ),
   parent: OptionalText,
   checkout: Schema.optionalKey(Schema.Struct({ branch: OptionalText, base: Schema.String })),
   startCommit: OptionalText,

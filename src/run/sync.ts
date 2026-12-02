@@ -566,7 +566,9 @@ const catchUpWaitingRuns = (s: SyncState) =>
           const base = yield* sandbox.readHead(pull.base);
           const readBranch = sandbox.readHead(pull.branch).pipe(Effect.orElseSucceed(() => pull.head));
           const head = yield* readBranch;
-          if (r.blocked?.base === base && r.blocked.head === head && r.blocked.graph === graph.sha) return;
+          const same = r.blocked?.base === base && r.blocked.head === head && r.blocked.graph === graph.sha;
+          if (same && !r.blocked?.retry) return;
+          const fresh = same ? {} : { retry: true as const };
           const { blocked: _, ...ready } = r;
           if (r.blocked) yield* store.put(ready);
           const caught = yield* runCatchUp(w, r, makeRunGraph(graph, r), pull).pipe(
@@ -576,10 +578,8 @@ const catchUpWaitingRuns = (s: SyncState) =>
                 : Effect.gen(function* () {
                     yield* s.traceAsk(r, `Catch-up failed: ${formatFailure(e)}`);
                     const moved = (yield* store.get(r.id))?.moved;
-                    const next = r.retried
-                      ? { ...ready, blocked: { base, head: yield* readBranch, graph: graph.sha } }
-                      : { ...r, retried: true as const };
-                    return { run: { ...next, ...(moved && { moved }) }, outcome: undefined };
+                    const blocked = { base, head: yield* readBranch, graph: graph.sha, ...fresh };
+                    return { run: { ...ready, ...(moved && { moved }), blocked }, outcome: undefined };
                   })
             )
           );
