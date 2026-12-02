@@ -13,7 +13,6 @@ import { createIssues } from './start.ts';
 import type { AgentProposal, Proposal } from '../proposal.ts';
 import { SessionStop, type Run } from '../types.ts';
 import { Store } from '../store.ts';
-import { getSha } from '../hash.ts';
 
 const shapes: Partial<Record<AgentProposal['kind'], string>> = {
   comment: proposalExamples.comment.split('\n')[0]!.replace(/}$/, ',"under":"<id of the comment you answer>"}'),
@@ -41,14 +40,10 @@ export const runAside = (
   run: Run,
   graph: Graph,
   remarks: readonly Event[],
-  pr: (Issue & { pull: NonNullable<Issue['pull']> }) | undefined,
-  keys: readonly string[]
+  pr: (Issue & { pull: NonNullable<Issue['pull']> }) | undefined
 ) =>
   Effect.gen(function* () {
     const step = wait ?? to;
-    yield* Effect.flatMap(Store, s =>
-      s.trace(run.id, { at: new Date().toISOString(), step: run.step, batch: { events: [...keys] } })
-    );
     const open = pr?.state === 'open' && !isRunDone(run);
     const ref = pr ? (pr.state === 'open' ? pr.pull.branch : pr.pull.base) : run.checkout?.base;
     const kinds: AgentProposal['kind'][] = [
@@ -134,28 +129,24 @@ export const runAside = (
       return yield* new SessionStop({ reason: 'provider', detail: checked.problems.join('\n') });
     const { proposals } = checked;
     const back = proposals.find(p => p.kind === 'back');
-    const slot = `aside:${getSha(keys.join('\n'))}`;
     const landed = yield* Effect.gen(function* () {
       const issues = proposals.filter(p => p.kind === 'issue');
-      const filed = yield* createIssues(w, run, issues, slot);
+      const filed = yield* createIssues(w, run, issues, true);
       if (filed.some(a => !a.ok)) return filed;
       const answers = (p: AgentProposal) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
-      const linked = kinds.includes('comment')
-        ? filed.map((a, i) => ({ id: answers(issues[i]!), link: `#${a.proposal.kind === 'issue' ? a.id : a.issue}` }))
+      const links = kinds.includes('comment')
+        ? filed.map((a, i) => ({ id: answers(issues[i]!), body: `#${a.proposal.kind === 'issue' ? a.id : a.issue}` }))
         : [];
-      const links = (id?: string) => linked.flatMap(l => (l.id === id ? [l.link] : [])).join(', ');
-      const comments = proposals.filter(p => p.kind === 'comment');
-      const replies: Proposal[] = [
-        ...comments.map(c =>
-          comments.find(o => answers(o) === answers(c)) === c && links(answers(c))
-            ? { ...c, body: `${c.body}\n\n${links(answers(c))}` }
-            : c
-        ),
-        ...[...new Set(linked.map(l => l.id))]
-          .filter(id => !comments.some(c => answers(c) === id))
-          .map(id => ({ kind: 'comment' as const, body: links(id), ...(id !== undefined && { under: id }) })),
+      const parts = [
+        ...proposals.flatMap(p => (p.kind === 'comment' ? [{ id: answers(p), body: p.body }] : [])),
+        ...links,
       ];
-      return [...filed, ...(yield* writeProposals(run, replies, pr?.number, undefined, slot))];
+      const replies: Proposal[] = [...new Set(parts.map(p => p.id))].map(id => ({
+        kind: 'comment',
+        body: parts.flatMap(p => (p.id === id ? [p.body] : [])).join('\n\n'),
+        ...(id !== undefined && { under: id }),
+      }));
+      return [...filed, ...(yield* writeProposals(run, replies, pr?.number, undefined, true))];
     }).pipe(useRunLink(run, r.id));
     yield* writeAppliedTrace(run.id, step.name, landed);
     const missed = landed.filter(a => !a.ok);

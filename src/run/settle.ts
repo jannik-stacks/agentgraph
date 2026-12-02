@@ -217,7 +217,7 @@ export const writeProposals = (
   proposals: Proposal[],
   to?: number,
   checkout?: { work: Checkout; tree: string },
-  slot?: string
+  aside?: boolean
 ): Effect.Effect<Applied[], TrackerError | StoreError, Subjects | Store> =>
   Effect.gen(function* () {
     const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
@@ -229,7 +229,7 @@ export const writeProposals = (
       .toSorted((a, b) => Number(b.kind === 'push') - Number(a.kind === 'push'))
       .map((p): [number, Proposal, string | undefined] => {
         if (p.kind !== 'comment') return [n, p, undefined];
-        const answered = slot === undefined ? undefined : findAnswered(run, p.under);
+        const answered = aside ? findAnswered(run, p.under) : undefined;
         if (answered) {
           const { under: _under, ...reply } = p;
           return [
@@ -257,11 +257,11 @@ export const writeProposals = (
         issue,
         checkout
           ? getOperationKey(run, issue, proposed, `land:${i}`, p.kind === 'push' ? checkout.tree : undefined)
-          : slot
-            ? getSha(JSON.stringify([run.id, slot, sent[i]![2], proposed]))
+          : aside
+            ? getSha(JSON.stringify([run.id, sent[i]![2], 'answer']))
             : randomUUID(),
         writeSubject(issue, p, checkout?.work),
-        checkout || slot ? p : undefined
+        checkout || aside ? p : undefined
       );
       const a =
         p.kind === 'push'

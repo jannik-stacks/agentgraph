@@ -2,9 +2,9 @@ import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import { findOpenBatch, pickOwnerRun } from '../src/run/events.ts';
+import { pickOwnerRun, readPending } from '../src/run/events.ts';
 import { findRetroFollowUps } from '../src/run/attempt.ts';
-import { type Trace, TrackerError } from '../src/types.ts';
+import { TrackerError } from '../src/types.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { begin } from '../src/workflow.ts';
 import { findSubjects, readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
@@ -92,6 +92,13 @@ const failing = <A, E, R>(effect: Effect.Effect<A, E, R>, fails: (p: Proposal) =
       fails(payload.proposal) ? Effect.fail(new TrackerError({ message: 'down' })) : send
     )
   );
+const moveCursor = (eventCursor: string) =>
+  Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, eventCursor })));
+const readPendingKeys = (where: ReturnType<typeof world>) =>
+  readPending(readTrace(where.data, 'run-7')).map(p => p.key);
+const readBodies = (where: ReturnType<typeof world>, n: number) =>
+  readComments(where, n).map(m => m.comment!.body.split('\n\n⁂')[0]!);
+const failed = [{ type: 'end', final: '', ended: 'error', exit: 1 } as const];
 const readComments = (where: ReturnType<typeof world>, n: number) =>
   readFileSync(issuePath(where.tracker, n, 'events.jsonl'), 'utf8')
     .split('\n')
@@ -256,7 +263,6 @@ describe('a plain comment on the pull request of a run', () => {
   });
 
   it('tries an ended aside again once after it fails', async () => {
-    const failed = [{ type: 'end', final: '', ended: 'error', exit: 1 } as const];
     const { where, specs, run } = setup(failed, failed);
     await run(waiting(where));
     land(where, '2026-10-16T00:00:25.000Z');
@@ -358,16 +364,18 @@ describe('a plain comment on the pull request of a run', () => {
   });
 
   it('picks the run that owns the pull request first and one run for an issue comment', () => {
-    const at = (id: string, started: string, branch: string) => ({
+    const make = (id: string, started: string, branch: string) => ({
       ...begin(flow, { id, subject: makeIssueSubject(7), started }),
       checkout: { branch, base: 'main' },
     });
-    const older = at('run-a', '2026-10-16T00:00:01.000Z', 'agentgraph/7');
-    const newer = at('run-b', '2026-10-16T00:01:00.000Z', 'agentgraph/7-b');
-    const twin = at('run-c', '2026-10-16T00:01:00.000Z', 'agentgraph/7-c');
-    expect(pickOwnerRun(merging, [older, newer], { issue: 8, at: '' }, 'agentgraph/7')?.id).toBe('run-a');
-    expect(pickOwnerRun(merging, [older, newer], { issue: 7, at: '' })?.id).toBe('run-b');
-    expect(pickOwnerRun(merging, [twin, older, newer], { issue: 7, at: '' })?.id).toBe('run-c');
+    const older = make('run-a', '2026-10-16T00:00:01.000Z', 'agentgraph/7');
+    const newer = make('run-b', '2026-10-16T00:01:00.000Z', 'agentgraph/7-b');
+    const twin = make('run-c', '2026-10-16T00:01:00.000Z', 'agentgraph/7-c');
+    const at = '2026-10-16T00:02:00.000Z';
+    expect(pickOwnerRun(merging, [older, newer], { issue: 8, at }, 'agentgraph/7')?.id).toBe('run-a');
+    expect(pickOwnerRun(merging, [older, newer], { issue: 7, at })?.id).toBe('run-b');
+    expect(pickOwnerRun(merging, [twin, older, newer], { issue: 7, at })?.id).toBe('run-c');
+    expect(pickOwnerRun(merging, [older, newer], { issue: 7, at: newer.started })?.id).toBe('run-a');
   });
 
   it('answers through the wait step when the stored step is gone, and traces when nothing can answer', async () => {
@@ -441,7 +449,7 @@ describe('a plain comment on the pull request of a run', () => {
     expect(await readOutcome(run)).toMatchObject({ replies: [], filed: [followUp.title] });
   });
 
-  it('refuses a reply that names a comment outside the batch', async () => {
+  it('refuses a reply that names a comment the aside was not given', async () => {
     const { where, specs, run } = await ended(
       [start('f'), reply({ kind: 'comment', body: 'here', under: 'elsewhere' })],
       [reply(answer)]
@@ -477,41 +485,37 @@ describe('a plain comment on the pull request of a run', () => {
 
   it('answers a plain comment that shares its time with the waiting cursor', async () => {
     const { where, specs, run } = setup();
-    await run(waiting(where));
-    say(where, inline(asked, '2026-10-16T00:00:01.000Z'));
+    await run(Effect.andThen(waiting(where), moveCursor('2026-10-16T00:00:05.000Z')));
+    say(where, inline(asked, '2026-10-16T00:00:05.000Z'));
     await run(syncIssue(merging, { issue: 7, marked: true }));
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
   });
 
-  it('stops after two failed tries and retries the same batch, past a day, when a new comment comes', async () => {
-    const failed = [{ type: 'end', final: '', ended: 'error', exit: 1 } as const];
+  it('refuses a comment after two failed tries and answers a newer comment on its own, past a day', async () => {
     const { where, specs, run } = await ended(failed, failed);
     say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
     await run(syncIssue(merging, { issue: 7, marked: true }));
     await run(syncIssue(merging, { issue: 7, marked: true }));
     await run(syncIssue(merging, { issue: 7, marked: true }));
-    const tried = () => readTrace(where.data, 'run-7').filter(t => 'batch' in t).length;
-    expect([tried(), specs.length]).toEqual([2, 4]);
-    const asks = readTrace(where.data, 'run-7').flatMap(t => ('outcome' in t && t.outcome.kind === 'ask' ? [t] : []));
-    expect(asks.at(-1)).toMatchObject({ outcome: { question: expect.stringContaining('Stopped after two tries') } });
+    const tried = readTrace(where.data, 'run-7').filter(t => 'tried' in t);
+    expect([tried.length, specs.length, readPendingKeys(where)]).toEqual([2, 4, []]);
+    expect(readBodies(where, 8)).toEqual([
+      expect.stringMatching(
+        /^agentgraph did not answer this: SessionStop: .* Stopped after two tries\. A new comment tries again\.$/
+      ),
+    ]);
     vi.setSystemTime(Date.parse('2026-10-17T03:00:00.000Z'));
     say(where, inline('one more thing', '2026-10-17T02:00:00.000Z'));
-    const again = services(where, [
-      [start('f'), reply(answer)],
-      [start('g'), reply(answer)],
-    ]);
-    const polled = Effect.updateService(syncIssue(merging, { issue: 7, marked: true }), Subjects, s => ({
-      ...s,
-      events: (_, columns) => s.events('2026-10-17T01:00:00.000Z', columns),
-    }));
-    await again.run(polled);
-    await again.run(polled);
+    const again = services(where, [[start('f'), reply(answer)]]);
+    await again.run(
+      Effect.updateService(syncIssue(merging, { issue: 7, marked: true }), Subjects, s => ({
+        ...s,
+        events: (_, columns) => s.events('2026-10-17T01:00:00.000Z', columns),
+      }))
+    );
     expect(again.specs.map(s => [s.prompt.includes(asked), s.prompt.includes('one more thing')])).toEqual([
-      [true, false],
       [false, true],
     ]);
-    const batches = readTrace(where.data, 'run-7').flatMap(t => ('batch' in t ? [t.batch.events] : []));
-    expect(batches.map(b => b.join())).toEqual([...Array(3).fill(batches[0]!.join()), batches[3]!.join()]);
   });
 
   it('posts once when the engine stopped after a reply landed but before it was recorded', async () => {
@@ -542,12 +546,8 @@ describe('a plain comment on the pull request of a run', () => {
     say(where, inline(asked, '2026-10-16T00:00:05.000Z'));
     await run(failing(syncIssue(merging, { issue: 7, marked: true }), p => p.kind === 'comment'));
     expect(specs).toHaveLength(1);
-    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
-      step: 'merge',
-      status: 'waiting',
-      retried: true,
-    });
-    expect(readTrace(where.data, 'run-7').filter(t => 'handled' in t)).toEqual([]);
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge', status: 'waiting' });
+    expect(readPendingKeys(where)).toEqual(['8:2026-10-16T00:00:05.000Z']);
   });
 
   it('keeps plain remarks when an approval moves the run to another live step', async () => {
@@ -575,7 +575,7 @@ describe('a plain comment on the pull request of a run', () => {
     });
     await run(syncIssue(twice, { issue: 7, marked: true }));
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect([stored!.step, stored!.eventCursor! < '2026-10-16T00:00:05.000Z']).toEqual(['merge', true]);
+    expect([stored!.step, readPendingKeys(where)]).toEqual(['merge', ['8:2026-10-16T00:00:05.000Z']]);
     await run(syncIssue(twice, { issue: 7, marked: true }));
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
   });
@@ -586,7 +586,7 @@ describe('a plain comment on the pull request of a run', () => {
     say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
     await run(syncIssue(bare, { issue: 7, marked: true }));
     expect(specs).toHaveLength(0);
-    expect(readTrace(where.data, 'run-7').filter(t => 'handled' in t || 'batch' in t)).toEqual([]);
+    expect(readTrace(where.data, 'run-7').filter(t => 'handled' in t || 'owned' in t)).toEqual([]);
   });
 
   it('does not abort a scan on a waiting run whose step is gone', async () => {
@@ -604,23 +604,26 @@ describe('a plain comment on the pull request of a run', () => {
     expect(specs).toHaveLength(0);
   });
 
-  it('posts each reply of a batch once when one reply failed and a new comment came before the retry', async () => {
-    const first = { kind: 'comment', body: 'A' };
-    const second = { kind: 'comment', body: 'B' };
-    const { where, run } = await ended([start('f'), reply(first, second)]);
-    say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
-    let failed = false;
-    await run(
-      failing(syncIssue(merging, { issue: 7, marked: true }), p =>
-        p.kind === 'comment' && p.body === 'B' && !failed ? (failed = true) : false
-      )
+  it('posts a landed reply once when the other comment of a failed aside is deleted before the retry', async () => {
+    const one = '2026-10-16T00:05:00.000Z';
+    const two = '2026-10-16T00:05:01.000Z';
+    const a = { kind: 'comment', body: 'A', under: `8:${one}` };
+    const b = { kind: 'comment', body: 'B', under: `8:${two}` };
+    const { where, run } = await ended([start('f'), reply(a, b)]);
+    say(where, comment(8, 'morgan', true, 'first', one));
+    say(where, comment(8, 'morgan', true, 'second', two));
+    await run(failing(syncIssue(merging, { issue: 7, marked: true }), p => p.kind === 'comment' && p.body === 'B'));
+    const path = issuePath(where.tracker, 8, 'events.jsonl');
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .filter(l => !l.includes('"second"'))
+        .join('\n')
     );
-    say(where, inline('one more thing', '2026-10-16T00:06:00.000Z'));
-    await run(syncIssue(merging, { issue: 7, marked: true }));
-    await run(syncIssue(merging, { issue: 7, marked: true }));
-    const batches = readTrace(where.data, 'run-7').flatMap(t => ('batch' in t ? [t.batch.events.join()] : []));
-    expect(batches).toEqual(['8:2026-10-16T00:05:00.000Z', '8:2026-10-16T00:05:00.000Z', '8:2026-10-16T00:06:00.000Z']);
-    expect((await readOutcome(run)).replies).toEqual(['A', 'B', 'A', 'B']);
+    await services(where, [[start('g'), reply(a)]]).run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(readBodies(where, 8)).toEqual(['A']);
+    expect(readPendingKeys(where)).toEqual([]);
   });
 
   it('answers an issue comment through the waiting run when a newer run on the issue cannot answer', async () => {
@@ -661,7 +664,7 @@ describe('a plain comment on the pull request of a run', () => {
         open: (spec: Parameters<typeof s.open>[0]) => (speak(), s.open(spec)),
       }))
     );
-    expect([done.status, done.eventCursor! < '2026-10-16T00:00:05.000Z']).toEqual(['done', true]);
+    expect([done.status, readPendingKeys(where)]).toEqual(['done', ['8:2026-10-16T00:00:05.000Z']]);
     const later = services(where, [[start('g'), reply(answer)]]);
     await later.run(syncIssue(merging, { issue: 7, marked: true }));
     expect(later.specs.map(s => s.prompt.includes(asked))).toEqual([true]);
@@ -736,7 +739,7 @@ describe('a plain comment on the pull request of a run', () => {
   });
 
   it.each(['ended', 'waiting'])(
-    'closes a batch with the limit text and buys no session once the %s run spent its usd-per-run limit',
+    'refuses the comments with the limit text and buys no session once the %s run spent its usd-per-run limit',
     async state => {
       const turns = [start('f'), { type: 'usage', input: 1, output: 1, usd: 0.5 } as const, reply(answer)];
       const { where, specs, run } = state === 'ended' ? await ended(turns) : setup(turns);
@@ -773,12 +776,7 @@ describe('a plain comment on the pull request of a run', () => {
         expect.stringContaining('Spent $0.50 of the $0.4 usd-per-run limit'),
       ]);
       const after = await run(Effect.flatMap(Store, s => s.get('run-7')));
-      expect([after!.step, after!.status, after!.waiting, after!.eventCursor]).toEqual([
-        before!.step,
-        before!.status,
-        before!.waiting,
-        before!.eventCursor,
-      ]);
+      expect([after!.step, after!.status, after!.waiting]).toEqual([before!.step, before!.status, before!.waiting]);
       const refusals = [...readComments(where, 8), ...readComments(where, 7)].flatMap(m =>
         m.comment!.body.startsWith('agentgraph') ? [[m.issue, m.comment!.under, m.comment!.body]] : []
       );
@@ -795,26 +793,30 @@ describe('a plain comment on the pull request of a run', () => {
     }
   );
 
-  it('parks a waiting run on an engine error once per batch, not on every retry', async () => {
-    const failed = [{ type: 'end', final: '', ended: 'error', exit: 1 } as const];
+  it('refuses a comment at a wait after two failed asides and keeps the run waiting', async () => {
     const { where, specs, run } = setup(failed);
     await run(waiting(where));
     say(where, inline(asked, '2026-10-16T00:00:05.000Z'));
-    for (const minutes of [0, 0, 30, 60, 120, 240])
+    for (const minutes of [0, 0, 30, 60])
       await run(
         Effect.andThen(
           Effect.sync(() => vi.setSystemTime(Date.parse('2026-10-16T00:10:00.000Z') + minutes * 60_000)),
           syncIssue(merging, { issue: 7, marked: true })
         )
       );
-    const parked = readTrace(where.data, 'run-7').filter(
-      t => 'saved' in t && (t.saved as { waiting?: { on?: string } }).waiting?.on === 'engine'
-    );
-    expect([specs.length, parked.length]).toEqual([4, 1]);
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect([specs.length, stored!.status, stored!.waiting, readPendingKeys(where)]).toEqual([
+      4,
+      'waiting',
+      undefined,
+      [],
+    ]);
+    expect(
+      readComments(where, 8).map(m => [m.comment!.under, m.comment!.body.includes('Stopped after two tries')])
+    ).toEqual([['r-2026-10-16T00:00:05.000Z', true]]);
   });
 
-  it('retries a failed batch from its recorded comments and leaves a newer comment to the next batch', async () => {
-    const failed = [{ type: 'end', final: '', ended: 'error', exit: 1 } as const];
+  it('retries the comments of a failed aside and leaves a newer comment to the next aside', async () => {
     const { where, specs, run } = setup(failed, [start('f'), reply()], [start('g'), reply()]);
     await run(waiting(where));
     say(where, inline('first A', '2026-10-16T00:00:05.000Z'));
@@ -869,23 +871,6 @@ describe('a plain comment on the pull request of a run', () => {
     );
     const notices = readComments(where, 7).filter(m => m.comment!.body.includes('Paused on an agentgraph problem'));
     expect([retries.length >= 2, notices.length]).toEqual([true, 1]);
-  });
-
-  it('keeps a run parked by an exhausted batch for an explicit resume instead of the timer', async () => {
-    const failed = [{ type: 'end', final: '', ended: 'error', exit: 1 } as const];
-    const { where, run } = setup(failed);
-    await run(waiting(where));
-    say(where, inline(asked, '2026-10-16T00:00:05.000Z'));
-    await run(syncIssue(merging, { issue: 7, marked: true }));
-    await run(syncIssue(merging, { issue: 7, marked: true }));
-    const batches = () => readTrace(where.data, 'run-7').filter(t => 'batch' in t).length;
-    expect(batches()).toBe(2);
-    vi.setSystemTime(Date.parse('2026-10-16T02:00:00.000Z'));
-    await run(syncIssue(merging, { issue: 7, marked: true }));
-    expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))!.waiting).toMatchObject({ on: 'engine' });
-    say(where, comment(7, 'morgan', true, '/agent', '2026-10-16T01:59:00.000Z'));
-    await run(syncIssue(merging, { issue: 7, marked: true }));
-    expect(batches()).toBe(3);
   });
 
   it('answers a comment said just before its pull request closed without a merge, and ends the run', async () => {
@@ -975,7 +960,7 @@ describe('a plain comment on the pull request of a run', () => {
     );
     expect(await readOutcome(run)).toMatchObject({ filed: [followUp.title], replies: ['#9'] });
   });
-  it('answers only the comments of a failed batch that are still there and closes a deleted one as gone', async () => {
+  it('answers only the comments of a failed aside that are still there and closes a deleted one as gone', async () => {
     const { where, specs, run } = setup([start('f'), reply(answer)]);
     await run(waiting(where));
     say(where, inline('first A', '2026-10-16T00:00:05.000Z'));
@@ -1004,14 +989,24 @@ describe('a plain comment on the pull request of a run', () => {
     ]);
   });
 
-  it('keeps the oldest batch open while a newer batch is handled', () => {
-    const at = '2026-10-16T00:00:05.000Z';
-    const trace = [
-      { at, step: 'merge', batch: { events: ['8:a'] } },
-      { at, step: 'merge', batch: { events: ['8:c'] } },
-      { at, step: 'merge', handled: { events: ['8:c'] } },
-    ] as Trace[];
-    expect(findOpenBatch(trace)).toEqual({ events: ['8:a'], tries: 1 });
+  it('refuses a comment that keeps failing and answers a newer comment without it', async () => {
+    const { where, specs, run } = await ended(failed, failed, [start('h'), reply(answer)]);
+    say(where, inline('first A', '2026-10-16T00:05:00.000Z'));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    say(where, inline('then B', '2026-10-16T00:06:00.000Z'));
+    const sync = syncIssue(merging, { issue: 7, marked: true });
+    await run(Effect.andThen(sync, sync));
+    const said = specs.map(p => p.prompt.split('A person said this')[1]!.split('This checkout is')[0]!);
+    expect([...new Set(said.map(p => ['first A', 'then B'].filter(t => p.includes(t)).join()))]).toEqual([
+      'first A',
+      'first A,then B',
+      'then B',
+    ]);
+    expect(readComments(where, 8).map(m => [m.comment!.under, m.comment!.body.split('\n')[0]])).toEqual([
+      ['r-2026-10-16T00:05:00.000Z', expect.stringContaining('Stopped after two tries')],
+      ['r-2026-10-16T00:06:00.000Z', answer.body],
+    ]);
+    expect(readPendingKeys(where)).toEqual([]);
   });
 
   it('lets one run answer a comment when an older ended run on the issue cannot answer it', async () => {
@@ -1038,11 +1033,10 @@ describe('a plain comment on the pull request of a run', () => {
     await run(syncIssue(both, { issue: 7, marked: true }));
     expect(specs.map(s => s.prompt.includes('on the issue'))).toEqual([true]);
     expect(readComments(where, 7).map(m => m.comment!.body.split('\n')[0])).toEqual([answer.body]);
-    expect(readTrace(where.data, 'run-5').filter(t => 'handled' in t || 'batch' in t)).toEqual([]);
+    expect(readTrace(where.data, 'run-5').filter(t => 'handled' in t || 'owned' in t)).toEqual([]);
   });
 
-  it('posts one refusal per batch when a batch that stopped after two tries is refused later', async () => {
-    const failed = [{ type: 'end', final: '', ended: 'error', exit: 1 } as const];
+  it('posts one refusal for a comment stopped after two tries and one for a newer refused comment', async () => {
     const mute = {
       ...merging,
       workflows: {
@@ -1067,7 +1061,7 @@ describe('a plain comment on the pull request of a run', () => {
     ]);
   });
 
-  it('keeps a refused batch open until its refusal is posted', async () => {
+  it('keeps a refused comment pending until its refusal is posted', async () => {
     const mute = {
       ...merging,
       workflows: {
@@ -1087,15 +1081,18 @@ describe('a plain comment on the pull request of a run', () => {
     expect([handled(), readComments(where, 8).length]).toEqual([1, 1]);
   });
 
-  it('posts two replies to one comment once each when a retry reverses them after one write failed', async () => {
+  it('joins two replies to one comment and posts them once across a retry that reverses them', async () => {
     const one = '2026-10-16T00:05:00.000Z';
     const a = { kind: 'comment', body: 'A', under: `8:${one}` };
     const b = { kind: 'comment', body: 'B', under: `8:${one}` };
     const { where, run } = await ended([start('f'), reply(a, b)]);
     say(where, comment(8, 'morgan', true, 'first', one));
-    await run(failing(syncIssue(merging, { issue: 7, marked: true }), p => p.kind === 'comment' && p.body === 'B'));
+    let down = true;
+    await run(failing(syncIssue(merging, { issue: 7, marked: true }), () => down));
+    down = false;
     await services(where, [[start('g'), reply(b, a)]]).run(syncIssue(merging, { issue: 7, marked: true }));
-    expect(readComments(where, 8).map(m => m.comment!.body.split('\n')[0])).toEqual(['A', 'B']);
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(readBodies(where, 8)).toEqual(['B\n\nA']);
   });
 
   it('posts each reply on its own subject when an issue comment and a pull request comment share an id', async () => {
@@ -1117,8 +1114,8 @@ describe('a plain comment on the pull request of a run', () => {
 
   it('answers a review that requests changes at the time of the waiting cursor', async () => {
     const { where, specs, run } = setup();
-    await run(waiting(where));
-    say(where, { ...comment(8, 'morgan', true, asked, '2026-10-16T00:00:01.000Z'), kind: 'changes_requested' });
+    await run(Effect.andThen(waiting(where), moveCursor('2026-10-16T00:00:05.000Z')));
+    say(where, { ...comment(8, 'morgan', true, asked, '2026-10-16T00:00:05.000Z'), kind: 'changes_requested' });
     await run(syncIssue(merging, { issue: 7, marked: true }));
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
     expect([specs.some(s => s.prompt.includes(asked)), stored!.step]).toEqual([true, 'merge']);
@@ -1147,5 +1144,204 @@ describe('a plain comment on the pull request of a run', () => {
     await later.run(syncIssue(bare, { issue: 7, marked: true }));
     expect(later.specs.map(s => s.prompt.includes(asked))).toEqual([true]);
     expect(readComments(where, 7).map(m => m.comment!.body.split('\n')[0])).toContain(answer.body);
+  });
+
+  it('keeps the follow-up link in the one reply to its comment when a retry reverses the replies', async () => {
+    const one = '2026-10-16T00:05:00.000Z';
+    const two = '2026-10-16T00:05:01.000Z';
+    const filed = { ...followUp, under: `8:${one}` };
+    const a = { kind: 'comment', body: 'A', under: `8:${one}` };
+    const b = { kind: 'comment', body: 'B', under: `8:${two}` };
+    const { where, run } = await ended([start('f'), reply(filed, a, b)]);
+    say(where, comment(8, 'morgan', true, 'first', one));
+    say(where, comment(8, 'morgan', true, 'second', two));
+    await run(failing(syncIssue(merging, { issue: 7, marked: true }), p => p.kind === 'comment' && p.body === 'B'));
+    await services(where, [[start('g'), reply(b, filed, a)]]).run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(readBodies(where, 8)).toEqual(['A\n\n#9', 'B']);
+    expect(await readOutcome(run)).toMatchObject({ filed: [followUp.title] });
+  });
+
+  it('leaves a comment to the older run that owns it when a newer run starts at its time', async () => {
+    const at = '2026-10-16T00:05:00.000Z';
+    const { where, run } = await ended(failed);
+    say(where, comment(7, 'morgan', true, asked, at));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    await run(
+      Effect.flatMap(Store, s =>
+        s.put({
+          ...begin(flow, { id: 'run-9', subject: makeIssueSubject(7), started: at }),
+          step: 'merge',
+          status: 'done',
+          ended: '2026-10-16T00:06:00.000Z',
+        })
+      )
+    );
+    await services(where, [
+      [start('g'), reply(answer)],
+      [start('h'), reply(answer)],
+    ]).run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(readBodies(where, 7)).toEqual([answer.body]);
+    expect(readTrace(where.data, 'run-9').filter(t => 'owned' in t)).toEqual([]);
+  });
+
+  it('answers a comment said while a step ran, when the run stops after it', async () => {
+    const { where, specs, run } = setup([start('g'), reply(answer)]);
+    pullRequest(where);
+    await run(
+      Effect.flatMap(Store, s =>
+        s.put({
+          ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+          step: 'implement',
+          status: 'waiting',
+          waiting: { on: 'engine', error: 'SessionStop' },
+        })
+      )
+    );
+    say(where, comment(7, 'morgan', true, asked, '2026-10-16T00:00:05.000Z'));
+    say(where, { issue: 7, kind: 'closed', actor: 'morgan', trusted: true, at: '2026-10-16T00:00:06.000Z' });
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
+    expect(await readOutcome(run)).toMatchObject({ status: 'stopped' });
+    expect(readBodies(where, 7)).toContain(answer.body);
+  });
+
+  it('moves the waiting cursor past a refused comment to the newest answered one', async () => {
+    const { where, run } = setup(failed);
+    await run(waiting(where));
+    say(where, inline('first A', '2026-10-16T00:00:05.000Z'));
+    for (const minutes of [0, 30, 60])
+      await run(
+        Effect.andThen(
+          Effect.sync(() => vi.setSystemTime(Date.parse('2026-10-16T00:10:00.000Z') + minutes * 60_000)),
+          syncIssue(merging, { issue: 7, marked: true })
+        )
+      );
+    for (const [body, at] of [
+      ['then B', '2026-10-16T01:20:00.000Z'],
+      ['later C', '2026-10-16T01:30:00.000Z'],
+    ] as const) {
+      say(where, inline(body, at));
+      vi.setSystemTime(Date.parse(at) + 600_000);
+      await services(where, [[start('g'), reply(answer)]]).run(syncIssue(merging, { issue: 7, marked: true }));
+    }
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect([stored!.eventCursor, readPendingKeys(where)]).toEqual(['2026-10-16T01:30:00.000Z', []]);
+    expect(readBodies(where, 8).map(b => b.split(':')[0])).toEqual([
+      'agentgraph did not answer this',
+      answer.body,
+      answer.body,
+    ]);
+  }, 30_000);
+
+  it('posts one reply when the engine stopped after a waiting aside was saved but before it was handled', async () => {
+    const { where, run } = setup([start('f'), reply(answer)]);
+    await run(waiting(where));
+    say(where, inline(asked, '2026-10-16T00:00:05.000Z'));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    const path = join(where.data, 'run-7', 'trace.jsonl');
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .filter(l => !l.includes('"handled"'))
+        .join('\n')
+    );
+    await services(where, [[start('g'), reply({ ...answer, body: 'Said again.' })]]).run(
+      syncIssue(merging, { issue: 7, marked: true })
+    );
+    expect(readBodies(where, 8)).toEqual([answer.body]);
+    expect(readPendingKeys(where)).toEqual([]);
+  });
+
+  it('closes a deleted comment as gone when a stale poll still returns it', async () => {
+    const { where, run } = setup(failed);
+    await run(waiting(where));
+    const gone = inline(asked, '2026-10-16T00:00:05.000Z');
+    say(where, gone);
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    const path = issuePath(where.tracker, 8, 'events.jsonl');
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .filter(l => !l.includes(asked))
+        .join('\n')
+    );
+    const again = services(where, [[start('g'), reply(answer)]]);
+    await again.run(
+      Effect.updateService(syncIssue(merging, { issue: 7, marked: true }), Subjects, s => ({
+        ...s,
+        events: (cursor, columns) => Effect.map(s.events(cursor, columns), es => [...es, gone]),
+      }))
+    );
+    expect([again.specs.length, readBodies(where, 8), readPendingKeys(where)]).toEqual([0, [], []]);
+    expect(readTrace(where.data, 'run-7').flatMap(t => ('handled' in t ? [t.handled] : []))).toEqual([
+      { events: ['8:2026-10-16T00:00:05.000Z'], why: 'gone' },
+    ]);
+  });
+
+  it('keeps a comment the parked run does not take and answers it once the run waits again', async () => {
+    const { where, specs, run } = setup([start('f'), reply(answer)]);
+    await run(waiting(where));
+    say(where, inline(asked, '2026-10-16T00:00:05.000Z'));
+    const park = (waiting?: { on: 'engine'; error: 'SessionStop' }) =>
+      Effect.flatMap(Store, s =>
+        Effect.flatMap(s.get('run-7'), r => {
+          const { waiting: _waiting, retried: _retried, ...rest } = r!;
+          return s.put({ ...rest, ...(waiting && { waiting, retried: true }) });
+        })
+      );
+    await run(
+      Effect.andThen(park({ on: 'engine', error: 'SessionStop' }), syncIssue(merging, { issue: 7, marked: true }))
+    );
+    expect([specs.length, readPendingKeys(where)]).toEqual([0, ['8:2026-10-16T00:00:05.000Z']]);
+    await run(Effect.andThen(park(), syncIssue(merging, { issue: 7, marked: true })));
+    expect([specs.length, readBodies(where, 8), readPendingKeys(where)]).toEqual([1, [answer.body], []]);
+  });
+
+  it('posts the refusal after two failed tries once, also when its first write failed', async () => {
+    const { where, specs, run } = await ended(failed);
+    say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    await run(failing(syncIssue(merging, { issue: 7, marked: true }), p => p.kind === 'comment'));
+    expect([readBodies(where, 8), readPendingKeys(where)]).toEqual([[], ['8:2026-10-16T00:05:00.000Z']]);
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(specs).toHaveLength(4);
+    expect(readBodies(where, 8)).toEqual([expect.stringContaining('Stopped after two tries')]);
+    expect(readPendingKeys(where)).toEqual([]);
+  });
+
+  it('posts one refusal under each comment when the engine stopped after the first refusal was posted', async () => {
+    const mute = {
+      ...merging,
+      workflows: {
+        issue: {
+          ...flow,
+          steps: flow.steps.map(s => (s.name === 'merge' ? (({ back: _back, ...rest }) => rest)(s) : s)),
+        },
+      },
+    };
+    const { where, run } = await ended();
+    say(where, inline('first A', '2026-10-16T00:05:00.000Z'));
+    await run(syncIssue(mute, { issue: 7, marked: true }));
+    const path = join(where.data, 'run-7', 'trace.jsonl');
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .filter(l => !l.includes('"handled"') && !l.includes('"applied"'))
+        .join('\n')
+    );
+    say(where, inline('then B', '2026-10-16T00:06:00.000Z'));
+    await run(syncIssue(mute, { issue: 7, marked: true }));
+    await run(syncIssue(mute, { issue: 7, marked: true }));
+    expect(readComments(where, 8).map(m => m.comment!.under)).toEqual([
+      'r-2026-10-16T00:05:00.000Z',
+      'r-2026-10-16T00:06:00.000Z',
+    ]);
+    expect(readPendingKeys(where)).toEqual([]);
   });
 });

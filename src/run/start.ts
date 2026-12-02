@@ -60,7 +60,7 @@ const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerErro
     )
   );
 
-export const createIssues = (w: Workflow, run: Run, children: IssueProposal[], slot?: string) =>
+export const createIssues = (w: Workflow, run: Run, children: IssueProposal[], aside?: boolean) =>
   Effect.gen(function* () {
     if (children.length === 0) return [];
     const { tracker } = yield* Subjects;
@@ -72,9 +72,9 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[], s
     const answers = (p: IssueProposal) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
     const ahead = (p: IssueProposal, i: number) => children.slice(0, i).filter(o => answers(o) === answers(p)).length;
     const keys = children.map((p, i) =>
-      slot === undefined
-        ? getOperationKey(run, n, p, `file:${i}`)
-        : getSha(JSON.stringify([run.id, slot, answers(p), ahead(p, i)]))
+      aside
+        ? getSha(JSON.stringify([run.id, answers(p), 'issue', ahead(p, i)]))
+        : getOperationKey(run, n, p, `file:${i}`)
     );
     const cached = yield* Effect.forEach(children, (p, i) =>
       findAppliedBefore(run, n, keys[i]!, isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined)
