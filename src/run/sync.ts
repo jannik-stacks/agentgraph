@@ -342,7 +342,9 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           yield* writeReceivedEvents(run, events.filter(m => isRunOn(run, m.issue)).map(unmove), undefined, trace);
           if (!w || young(n)) return;
           const step = w.steps.find(s => s.name === run.step);
-          const waits = run.status === 'waiting' && (isParked(run) || (step !== undefined && isHumanWaitStep(step)));
+          const waits =
+            run.status === 'waiting' &&
+            (isParked(run) || !run.waiting || (step !== undefined && isHumanWaitStep(step)));
           const pending = readPending(run, trace);
           const comments = waits ? yield* readBatch(s, run, pending) : [];
           const fresh = [

@@ -494,8 +494,8 @@ describe('getEventOutcome', () => {
     );
   });
 
-  it('ignores comments without the command, untrusted authors, other issues and finished runs', () => {
-    expect(getEventOutcome(registry, w, asked, comment('looks good'))).toBeUndefined();
+  it('takes a plain comment as the answer and ignores untrusted authors, other issues and finished runs', () => {
+    expect(getEventOutcome(registry, w, asked, comment('looks good'))).toMatchObject({ kind: 'answer' });
     expect(getEventOutcome(registry, w, asked, { ...comment('/agent v2'), trusted: false })).toBeUndefined();
     expect(getEventOutcome(registry, w, asked, { ...comment('/agent v2'), issue: 8 })).toBeUndefined();
     expect(getEventOutcome(registry, w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();

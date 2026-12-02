@@ -331,6 +331,7 @@ describe('syncIssue with an on.event hook', () => {
         )
       ))!,
       step: 'implement',
+      status: 'running' as const,
     };
     const m = comment(7, 'morgan', true, 'rename hello', at(5));
     const { run } = services(where, []);

@@ -190,7 +190,8 @@ export function pickEventMove(graph: Triggers, w: Workflow, run: Run, m: Event, 
   const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
   const triggers = Object.entries(graph.registry.triggers);
   const listed = triggers.map(([key, t]) => (!m.bot && Object.hasOwn(w.on, key) ? t.move?.(m, w.on[key]) : undefined));
-  const remark = human && m.kind === 'comment' && isRemark(m) ? ('answer' as const) : undefined;
+  const answerable = human || (run.status === 'waiting' && !run.waiting);
+  const remark = answerable && m.kind === 'comment' && isRemark(m) ? ('answer' as const) : undefined;
   return [hooked, ...listed, ...triggers.map(([, t]) => t.move?.(m)), remark].map(usable).find(Boolean);
 }
 

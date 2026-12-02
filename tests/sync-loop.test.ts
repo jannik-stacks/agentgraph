@@ -180,6 +180,31 @@ describe('syncIssue', () => {
     expect(specs.map(s => s.prompt).join('\n')).toContain('the second one');
   });
 
+  it('answers the question of an agent step with a plain reply when no syntax is loaded', async () => {
+    const where = world();
+    const triage = { ...merging.workflows.issue, name: 'triage', on: { issues: { label: 'triage' } } };
+    const plain = {
+      ...merging,
+      workflows: { ...merging.workflows, triage },
+      registry: { ...merging.registry, syntaxes: [] },
+    };
+    say(where, comment(7, 'morgan', true, 'the second one', '2026-10-16T00:00:05.000Z'));
+    const { specs, run } = services(where, [
+      [start('a'), wrote('hello.txt', 'hello\n'), reply({ kind: 'comment', body: 'Thanks.' })],
+    ]);
+    await run(
+      Effect.flatMap(Store, s =>
+        s.put({
+          ...begin(triage, { id: 'triage-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+          status: 'waiting',
+          reason: 'Which one?',
+        })
+      )
+    );
+    await run(syncIssue(plain, { issue: 7 }));
+    expect(specs[0]?.prompt).toContain('the second one');
+  });
+
   it('takes a burst on a waiting run as one answer, and a label starts nothing while another run holds the issue', async () => {
     const where = world();
     const triage = { ...merging.workflows.issue, name: 'triage', on: { issues: { label: 'triage' } } };
