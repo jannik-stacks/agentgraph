@@ -435,15 +435,17 @@ const answerEndedRuns = (s: SyncState) =>
           const flag = (left: boolean) =>
             Effect.gen(function* () {
               const { pendingComments, ...rest } = (yield* store.get(run.id)) ?? run;
-              if (left !== !!pendingComments) yield* store.put({ ...rest, ...(left && { pendingComments: true }) });
+              const next: Run = { ...rest, ...(left && { pendingComments: true }) };
+              if (left !== !!pendingComments) yield* store.put(next);
+              return next;
             });
-          yield* flag(pending.length > 0);
+          const marked = yield* flag(pending.length > 0);
           if (pending.length && (s.young(n) || pulls.some(t => s.young(t.number)))) return s.defer?.(n);
           const comments = yield* readBatch(s, run, pending);
           const on = comments.findLast(m => m.issue !== n)?.issue;
           const near = pulls.filter(t => t.number === (on ?? t.number));
           const pr = findBranchPull(near, branch);
-          yield* runAsideOn(s, w, run, pending, comments, pr, (r, given) =>
+          yield* runAsideOn(s, w, marked, pending, comments, pr, (r, given) =>
             Effect.succeed({ ...r, replyTo: s.findReplyThreads(given) })
           );
           yield* flag(readPending(run, yield* Stream.runCollect(store.read(run.id))).length > 0);

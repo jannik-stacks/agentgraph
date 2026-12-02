@@ -1556,4 +1556,15 @@ describe('a plain comment on the pull request of a run', () => {
     await run(syncIssue(bare, { issue: 7, marked: true }));
     expect([specs.map(s => s.prompt.includes(asked)), readBodies(where, 7)]).toEqual([[true], [answer.body]]);
   });
+
+  it('keeps an ended run marked as having pending comments while its aside runs', async () => {
+    const { where } = await ended();
+    say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
+    const marks: unknown[] = [];
+    const later = services(where, [[start('g'), reply(answer)]], () =>
+      marks.push(JSON.parse(readFileSync(join(where.data, 'run-7', 'run.json'), 'utf8')).pendingComments)
+    );
+    await later.run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(marks).toEqual([true]);
+  });
 });
