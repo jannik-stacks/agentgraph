@@ -831,12 +831,17 @@ describe('a plain comment on the pull request of a run', () => {
     }
   );
 
-  it('takes no line comment again that the run answered before it kept a ledger', async () => {
+  const first = '2026-10-16T00:00:05.000Z';
+  const edited = { ...inline('the 0x prefix, edited', first), at: '2026-10-16T00:00:08.000Z' };
+  it.each([
+    ['an answered line comment', [], []],
+    ['an edit after the answer', [{ ...edited, comment: { ...edited.comment!, edited: edited.at } }], ['edited']],
+  ] as const)('reads %s on a run that answered before it kept a ledger', async (_, more, given) => {
     const { where, specs, run } = setup();
     await run(waiting(where));
-    const at = '2026-10-16T00:00:05.000Z';
-    say(where, inline(asked, at));
-    const reply = { kind: 'comment', body: 'Made it consistent.', under: `r-${at}` } as const;
+    say(where, inline(asked, first));
+    for (const m of more) say(where, m);
+    const reply = { kind: 'comment', body: 'Made it consistent.', under: `r-${first}` } as const;
     await run(
       Effect.flatMap(Store, s =>
         Effect.andThen(
@@ -845,7 +850,7 @@ describe('a plain comment on the pull request of a run', () => {
             step: 'implement',
             applied: { proposal: reply, ok: true, id: 'bot-1', at: '2026-10-16T00:00:06.000Z' },
           }),
-          moveCursor('2026-10-16T00:00:07.000Z')
+          moveCursor('2026-10-16T00:00:09.000Z')
         )
       )
     );
@@ -855,7 +860,7 @@ describe('a plain comment on the pull request of a run', () => {
         events: (_, columns) => s.events('', columns),
       }))
     );
-    expect([specs.length, readPendingKeys(where)]).toEqual([0, []]);
+    expect(specs.map(p => given.filter(g => p.prompt.includes(g)))).toEqual(given.length ? [given] : []);
   });
 
   it('refuses a comment at a wait after two failed asides and keeps the run waiting', async () => {

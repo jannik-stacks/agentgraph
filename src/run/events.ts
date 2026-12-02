@@ -170,7 +170,7 @@ export const writeOwned = (run: Run, trace: readonly Trace[], events: readonly E
         : []
     );
     const unanswered = events.filter(
-      m => !answers.some(a => a.under === (m.comment?.under ?? m.comment?.id) && a.at > (m.comment?.at ?? m.at))
+      m => !answers.some(a => a.under === (m.comment?.under ?? m.comment?.id) && a.at > m.at)
     );
     let keys = [...new Set(unanswered.map(m => formatEventKey(m.issue, m)))].filter(k => !known.has(k));
     for (const o of keys.length ? yield* store.list({ subject: run.subject }) : []) {
