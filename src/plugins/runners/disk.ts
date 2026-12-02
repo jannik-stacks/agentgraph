@@ -353,26 +353,22 @@ const inDocker = new Map<string, { at: number; free: Promise<number> }>();
 const dockerFree = (image: string) => {
   const hit = inDocker.get(image);
   if (hit && Date.now() - hit.at < 60_000) return hit.free;
+  const name = `agentgraph-disk-${randomBytes(6).toString('hex')}`;
   const free = runDockerCli(
-    [
-      ...dockerRunArgs,
-      '--rm',
-      '--name',
-      `agentgraph-disk-${randomBytes(6).toString('hex')}`,
-      '--network',
-      'none',
-      '--read-only',
-      image,
-      'df',
-      '-Pk',
-      '/',
-    ],
+    [...dockerRunArgs, '--rm', '--name', name, '--network', 'none', '--read-only', image, 'df', '-Pk', '/'],
     60_000
-  ).then(out => {
-    const free = Number(out.trim().split('\n').at(-1)?.trim().split(/\s+/)[3]) * 1024;
-    if (!Number.isFinite(free) || free < 0) throw new Error('docker df did not report free bytes');
-    return free;
-  });
+  )
+    .then(out => {
+      const free = Number(out.trim().split('\n').at(-1)?.trim().split(/\s+/)[3]) * 1024;
+      if (!Number.isFinite(free) || free < 0) throw new Error('docker df did not report free bytes');
+      return free;
+    })
+    .catch(async (e: unknown) => {
+      inDocker.delete(image);
+      await runDockerCli(['rm', '-f', name]).catch(() => '');
+      console.error(`1 skipped docker disk check (${image}): ${String(e)}`);
+      return Infinity;
+    });
   inDocker.set(image, { at: Date.now(), free });
   return free;
 };
