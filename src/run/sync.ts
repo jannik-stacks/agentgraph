@@ -242,7 +242,7 @@ const readSync = (
         Effect.suspend(() => {
           const given = ms.map(unmove).filter(m => !delivered.has(formatEventKey(m.issue, m)));
           for (const m of given) delivered.add(formatEventKey(m.issue, m));
-          return runHooks(graph, run, 'delivery', { events: given });
+          return given.length ? runHooks(graph, run, 'delivery', { events: given }) : Effect.succeed(run);
         }),
       current: (r: Run) => touched.find(t => t.id === r.id) ?? r,
       record: (run: Run, outcome: Outcome, next: Run) =>

@@ -7,7 +7,7 @@ import { ConfigProvider, Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { readHookMoves, readEventOutcome, readIssueWithPull, readRunSpend } from '../src/run/events.ts';
-import { type EventHook, readPlugins } from '../src/plugin.ts';
+import { type EventHook, makePlugin, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { mention as mentionPlugin } from './fixtures/triggers/mention.ts';
@@ -533,7 +533,12 @@ export default makePlugin<typeof settings.Type>({
     ['waiting', 'issue'],
     ['done', 'retro'],
   ] as const)('puts 👀 once on a plain review reply that starts a retro next to a %s run', async (status, holder) => {
-    const registry = await readPlugins([defaults(), eyes()]);
+    const calls: number[] = [];
+    const count = makePlugin({
+      name: 'count',
+      on: { delivery: async ({ events }) => void calls.push(events.length) },
+    });
+    const registry = await readPlugins([defaults(), eyes(), count]);
     const retro = { ...issue, name: 'retro', on: { feedback: {} } };
     const graph = { ...merging, workflows: { ...merging.workflows, retro }, dir: tmp('retro-eyes'), registry };
     const where = open();
@@ -552,7 +557,7 @@ export default makePlugin<typeof settings.Type>({
     const reacted = runs.flatMap(r =>
       readTrace(where.data, r.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')
     );
-    expect(reacted).toHaveLength(1);
+    expect([reacted.length, calls]).toEqual([1, [1]]);
   });
 });
 
