@@ -67,7 +67,8 @@ import {
   formatEventKey,
   findOpenBatch,
   readHandled,
-  findAnswerer,
+  isAnsweredBy,
+  writeHandled,
   engineRetry,
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks, writeOnce, useRunLink } from './settle.ts';
@@ -190,7 +191,7 @@ const readSync = (
       const on = origin.get(m) ?? m.issue;
       if (isRunOn(run, on) && !isRemark(m)) return true;
       const branch = [...issues, ...shut].find(t => t.number === on)?.pull?.branch;
-      const owner = pickOwnerRun(graph, all, { issue: on }, branch);
+      const owner = pickOwnerRun(graph, all, { issue: on, at: m.at }, branch);
       if (owner) return owner.id === run.id;
       const w = graph.workflows[run.workflow];
       return isRunOn(run, on) || (w !== undefined && branch === formatRunBranch(w, run, issues));
@@ -229,23 +230,12 @@ const readSync = (
             ...((c?.path ?? c?.under) !== undefined && { under: c!.under ?? c!.id }),
           };
         });
-        return places.filter((s, i) => places.findIndex(t => t.id === s.id) === i);
+        return places.filter((s, i) => places.findIndex(t => t.id === s.id && t.issue === s.issue) === i);
       },
       writeCallLine: (run: Run, m: Event) => {
         const call = calls.find(c => c.id === m.id);
         return call ? queueVerbCall(run, call, supplied.meta) : Effect.void;
       },
-      runBatchAside: (
-        w: Workflow,
-        run: Run,
-        keys: readonly string[],
-        comments: readonly Event[],
-        pr?: Parameters<typeof runAside>[4]
-      ) =>
-        Effect.andThen(
-          store.trace(run.id, { at: new Date().toISOString(), step: run.step, batch: { events: [...keys] } }),
-          runAside(w, run, makeRunGraph(graph, run), comments, pr, getSha(keys.join('\n')))
-        ),
       deliver: (run: Run, ms: Event[]) => runHooks(graph, run, 'delivery', { events: ms.map(unmove) }),
       current: (r: Run) => touched.find(t => t.id === r.id) ?? r,
       record: (run: Run, outcome: Outcome, next: Run) =>
@@ -259,26 +249,29 @@ const readSync = (
 
 type SyncState = Effect.Success<ReturnType<typeof readSync>>;
 
-const readBatch = ({ graph }: SyncState, keys: readonly string[]) =>
-  Effect.map(
-    Effect.forEach([...new Set(keys.map(k => Number(k.split('#')[0])))], n => readSubject(n)),
-    threads =>
-      threads
-        .flatMap(t => t.events)
-        .map(makeColumnTrust(graph))
-        .map(m => makeEventWithCall(graph, m))
-        .filter(m => keys.includes(formatEventKey(m.issue, m)))
-        .toSorted((a, b) => a.at.localeCompare(b.at))
-  );
-
-const writeRefusal = (s: SyncState, run: Run, comments: readonly Event[], why: string, closes?: readonly string[]) =>
+const readBatch = (s: SyncState, run: Run, keys: readonly string[], keep: (m: Event) => unknown = () => true) =>
   Effect.gen(function* () {
-    if (closes)
-      yield* s.store.trace(run.id, {
-        at: new Date().toISOString(),
-        step: run.step,
-        handled: { events: [...closes], why },
-      });
+    const threads = yield* Effect.forEach([...new Set(keys.map(k => Number(k.split(':')[0])))], n => readSubject(n));
+    const found = threads
+      .flatMap(t => t.events)
+      .map(makeColumnTrust(s.graph))
+      .map(m => makeEventWithCall(s.graph, m))
+      .filter(m => keys.includes(formatEventKey(m.issue, m)) && keep(m))
+      .toSorted((a, b) => a.at.localeCompare(b.at));
+    const gone = keys.filter(k => !found.some(m => formatEventKey(m.issue, m) === k));
+    yield* writeHandled(run, gone, 'gone');
+    return found;
+  });
+
+const writeRefusal = (
+  s: SyncState,
+  run: Run,
+  keys: readonly string[],
+  comments: readonly Event[],
+  why: string,
+  closes = true
+) =>
+  Effect.gen(function* () {
     const m = s.unmove(comments.at(-1)!);
     const c = m.kind === 'comment' ? m.comment : undefined;
     const reply = {
@@ -286,12 +279,12 @@ const writeRefusal = (s: SyncState, run: Run, comments: readonly Event[], why: s
       body: `agentgraph did not answer this: ${why}`,
       ...(c?.path !== undefined && { under: c.under ?? c.id }),
     } as const;
-    const keys = comments.map(a => formatEventKey(s.unmove(a).issue, a));
-    const key = getSha(JSON.stringify([run.id, 'refuse', closes ? 'refused' : 'tries', keys]));
-    yield* writeOnce(run, m.issue, key, writeSubject(m.issue, reply), reply).pipe(
+    const key = getSha(JSON.stringify([run.id, 'refuse', keys]));
+    const posted = yield* writeOnce(run, m.issue, key, writeSubject(m.issue, reply), reply).pipe(
       useRunLink(run),
-      Effect.catchTag('TrackerError', e => Effect.logWarning(`refusal for run ${run.id}`, e))
+      Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`refusal for run ${run.id}`, e), undefined))
     );
+    if (closes && posted?.ok) yield* writeHandled(run, keys, why);
   });
 
 const deliverEventsToWaitingRuns = (s: SyncState) =>
@@ -317,7 +310,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           const fresh = [...events, ...received].filter(
             m =>
               isRunOn(run, m.issue) &&
-              (m.at > at || (m.at === at && m.kind === 'comment' && isRemark(m))) &&
+              (m.at > at || (m.at === at && isRemark(m))) &&
               !handled.has(key(m)) &&
               (received.includes(m) || s.isOwnedBy(run, m)) &&
               (!isParked(run) || m.at > (findLastMove(trace) ?? at)) &&
@@ -332,13 +325,14 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           const first =
             answers.find(m => m.kind === 'merged') ?? answers.find(a => taken(a)!.kind !== 'answer') ?? answers[0];
           if (!first) return;
+          const onRun = (m: Event) => (m.issue === n ? m : s.moveTo(m, n));
           const retry =
             open && taken(first)!.kind === 'answer'
-              ? (yield* readBatch(s, open.events)).map(m => (m.issue === n ? m : s.moveTo(m, n))).filter(a => taken(a))
+              ? (yield* readBatch(s, run, open.events, a => taken(onRun(a)))).map(onRun)
               : [];
           const m = retry[0] ?? first;
           const took = taken(m)!.kind !== 'answer' ? [m] : retry.length ? retry : answers;
-          const tookKeys = took === retry ? open!.events : took.map(key);
+          const tookKeys = took.map(key);
           for (const a of [...took, ...answers.filter(a => tookKeys.includes(key(a)))]) used.add(a);
           const lined = events.filter(l => isRunOn(run, l.issue) && l.at > at && unmove(l).issue === unmove(m).issue);
           const outcome = mergeOutcomes([m, ...took.filter(a => a !== m)].map(a => taken(a, a === m ? lined : [])!))!;
@@ -348,8 +342,8 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           const aside = asking && !(step.back && (!pr || m.source === 'run'));
           const tries = (took === retry ? open!.tries : 0) + 1;
           if (aside && tries > 2 * (1 + answers.filter(a => !open?.events.includes(key(a))).length)) return;
-          const admitted = aside ? yield* runAsideHooks(w, run, makeRunGraph(graph, run)) : { run, why: undefined };
-          if (admitted.why) return yield* writeRefusal(s, run, took, admitted.why, tookKeys);
+          const admitted = aside ? yield* runAsideHooks(w, run, makeRunGraph(graph, run)) : { run };
+          if ('why' in admitted) return yield* writeRefusal(s, run, tookKeys, took, admitted.why);
           const delivered = yield* s.deliver(admitted.run, took);
           yield* s.writeCallLine(run, m);
           const woken = makeRunWithFreshRound(w, {
@@ -359,8 +353,8 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           const settled: { run: Run; outcome?: Outcome; again?: boolean } | undefined = !asking
             ? undefined
             : yield* (
-                aside
-                  ? s.runBatchAside(w, woken, tookKeys, took.map(unmove), pr)
+                'found' in admitted
+                  ? runAside(w, admitted.found, woken, makeRunGraph(graph, woken), took.map(unmove), pr, tookKeys)
                   : Effect.succeed({ run: woken, outcome: { kind: 'back', why: outcome.text } as const })
               ).pipe(
                 Effect.catch(e =>
@@ -377,15 +371,11 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
                   })
                 )
               );
-          if (settled?.again) {
-            yield* store.put(settled.run);
-            return;
-          }
+          if (settled?.again) return yield* store.put(settled.run);
           const next = transition(w, settled?.run ?? woken, settled?.outcome ?? outcome);
           const done = isRunDone(next);
           const consumed = outcome.kind === 'answer' || !done ? tookKeys : [];
           const remarks = [
-            ...answers,
             ...events.filter(e => isRunOn(run, e.issue) && e.at > at),
             ...s.latest.filter(e => e.issue === unmove(m).issue && e.at > at),
           ]
@@ -393,9 +383,8 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             .map(e => e.at);
           const last = pickNewest(at, ...took.map(a => a.at).filter(t => remarks.every(r => t < r)))!;
           const moved = yield* readContinuedRun({ ...next, eventCursor: last, ended: last }, took.map(unmove));
-          if (consumed.length)
-            yield* store.trace(run.id, { at: new Date().toISOString(), step: run.step, handled: { events: consumed } });
           yield* s.record(run, outcome, yield* writeMovedStatus(w, run, moved, graph));
+          yield* writeHandled(run, consumed);
         })
       );
   });
@@ -413,9 +402,8 @@ const answerEndedRuns = (s: SyncState) =>
           const w = graph.workflows[run.workflow];
           const n = readIssueNumber(run.subject);
           if (!w || !isRunDone(run)) return;
-          if (w.steps.some(s => s.name === run.step) && !w.steps.some(isHumanWaitStep)) return;
           const since = pickNewest(run.eventCursor ?? run.started, recent)!;
-          const fresh = (m: Event) => isRemark(m) && m.at >= since;
+          const fresh = (m: Event) => isRemark(m) && m.at >= since && isAnsweredBy(w, run, m);
           if (!run.retried && !s.latest.some(fresh)) return;
           const branch = formatRunBranch(w, run);
           const pulls =
@@ -428,57 +416,38 @@ const answerEndedRuns = (s: SyncState) =>
           const later = woke.filter(m => !open?.events.includes(key(m)) && !handled.has(key(m)));
           const allowed = 2 * (1 + later.length);
           if (open ? open.tries >= allowed : !woke.length) return;
-          const answerer = findAnswerer(w, run.step);
           const comments = open
-            ? yield* readBatch(s, open.events)
-            : (yield* readBatch(s, woke.filter(m => !handled.has(key(m))).map(key))).filter(
-                m =>
-                  !answerer ||
-                  pickOwnerRun(graph, s.all, m, pulls.find(t => t.number === m.issue)?.pull?.branch)?.id === run.id
+            ? yield* readBatch(s, run, open.events)
+            : (yield* readBatch(s, run, later.map(key))).filter(
+                m => pickOwnerRun(graph, s.all, m, pulls.find(t => t.number === m.issue)?.pull?.branch)?.id === run.id
               );
-          const keys = open?.events ?? comments.map(key);
-          const at = new Date().toISOString();
+          const keys = comments.map(key);
           if (!keys.length) return;
-          const gone = { events: [...keys], why: 'its comments are gone' };
-          if (!comments.length) return yield* store.trace(run.id, { at, step: run.step, handled: gone });
-          if (!answerer) {
-            const why = w.steps.some(isHumanWaitStep)
-              ? `no step of ${w.name} answers comments`
-              : `step ${run.step} is no longer in ${w.name}`;
-            return yield* writeRefusal(s, run, comments, why, keys);
-          }
           const on = comments.findLast(m => m.issue !== n)?.issue;
-          const pr =
-            findBranchPull(
-              pulls.filter(t => t.number === on),
-              branch
-            ) ?? findBranchPull(pulls, branch);
+          const pr = findBranchPull(
+            pulls.filter(t => t.number === (on ?? t.number)),
+            branch
+          );
           if (s.young(n) || (pr && s.young(pr.number))) return s.defer?.(n);
           const admitted = yield* runAsideHooks(w, run, makeRunGraph(graph, run));
-          if (admitted.why) return yield* writeRefusal(s, run, comments, admitted.why, keys);
+          if ('why' in admitted) return yield* writeRefusal(s, run, keys, comments, admitted.why);
           const tries = (open?.tries ?? 0) + 1;
           const woken = { ...admitted.run, replyTo: s.findReplyThreads(comments) };
-          const failed = yield* s.runBatchAside(w, woken, keys, comments, pr).pipe(
+          const failed = yield* runAside(w, admitted.found, woken, makeRunGraph(graph, woken), comments, pr, keys).pipe(
             Effect.as(undefined),
             Effect.catch(e =>
               e._tag === 'StoreError'
                 ? Effect.fail(e)
-                : Effect.gen(function* () {
-                    yield* Effect.logError(`aside of ended run ${run.id}`, e);
-                    yield* s.traceAsk(
-                      run,
-                      tries < allowed ? formatFailure(e) : `${formatFailure(e)}\n\n${asideStopped}`
-                    );
-                    return formatFailure(e);
-                  })
+                : Effect.as(Effect.logError(`aside of ended run ${run.id}`, e), formatFailure(e))
             )
           );
           if (failed !== undefined) {
+            yield* s.traceAsk(run, tries < allowed ? failed : `${failed}\n\n${asideStopped}`);
             yield* store.put({ ...admitted.run, retried: true });
             if (tries < allowed) return s.defer?.(n);
-            return yield* writeRefusal(s, run, comments, `${failed.split('\n')[0]} ${asideStopped}`);
+            return yield* writeRefusal(s, run, keys, comments, `${failed.split('\n')[0]} ${asideStopped}`, false);
           }
-          yield* store.trace(run.id, { at, step: run.step, handled: { events: [...keys] } });
+          yield* writeHandled(run, keys);
           const { retried: _retried, ...rest } = admitted.run;
           yield* store.put({ ...rest, eventCursor: pickNewest(run.eventCursor, ...comments.map(m => m.at))! });
           if (later.some(m => !keys.includes(key(m)))) s.defer?.(n);

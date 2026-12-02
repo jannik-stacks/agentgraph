@@ -252,7 +252,7 @@ describe('syncIssue', () => {
     say(where, line('r1', '/agent why hello?', '2026-10-16T00:00:05.000Z'));
     say(where, line('r2', '/agent and CHAT.md?', '2026-10-16T00:00:06.000Z'));
     const { run } = services(where, [
-      [start('f'), reply({ kind: 'comment', body: 'Both asked for.', under: '2026-10-16T00:00:06.000Z' })],
+      [start('f'), reply({ kind: 'comment', body: 'Both asked for.', under: '8:2026-10-16T00:00:06.000Z' })],
     ]);
     const [answered] = await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);

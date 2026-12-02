@@ -5,14 +5,15 @@ import { Sandbox } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import type { Event, Issue } from '../event.ts';
 import { readSubject } from '../subjects.ts';
-import { findAnswerer, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
+import { findAnswerer, formatEventKey, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
 import { makeAgentSessionSpec, runSession } from './execute.ts';
-import { writeAppliedTrace, writeProposals, useRunLink, findAnswered } from './settle.ts';
+import { writeAppliedTrace, writeProposals, useRunLink, findAnswered, findAnsweredKey } from './settle.ts';
 import { parseProposals, proposalExamples } from './attempt.ts';
 import { createIssues } from './start.ts';
 import type { AgentProposal, Proposal } from '../proposal.ts';
 import { SessionStop, type Run } from '../types.ts';
 import { Store } from '../store.ts';
+import { getSha } from '../hash.ts';
 
 const shapes: Partial<Record<AgentProposal['kind'], string>> = {
   comment: proposalExamples.comment.split('\n')[0]!.replace(/}$/, ',"under":"<id of the comment you answer>"}'),
@@ -20,28 +21,34 @@ const shapes: Partial<Record<AgentProposal['kind'], string>> = {
   back: proposalExamples.back,
 };
 
+type Answerer = NonNullable<ReturnType<typeof findAnswerer>>;
+
 export const runAsideHooks = (w: Workflow, run: Run, graph: Graph) =>
   Effect.gen(function* () {
-    if (!findAnswerer(w, run.step)) return { run, why: `no step of ${w.name} answers comments` };
+    const found = findAnswerer(w, run.step);
+    if (!found) return { run, why: `no step of ${w.name} answers comments` };
     const { labels, events } = yield* readSubject(run.subject);
     const hooked = yield* runSessionHooks(graph, run, { labels, events });
     const why = hooked.call?.input.why;
-    if (why === undefined) yield* Effect.flatMap(Store, s => s.put(hooked.run));
-    return { run: hooked.run, why };
+    if (why !== undefined) return { run: hooked.run, why };
+    yield* Effect.flatMap(Store, s => s.put(hooked.run));
+    return { run: hooked.run, found };
   });
 
 export const runAside = (
   w: Workflow,
+  { wait, to, agent }: Answerer,
   run: Run,
   graph: Graph,
   remarks: readonly Event[],
   pr: (Issue & { pull: NonNullable<Issue['pull']> }) | undefined,
-  batch: string
+  keys: readonly string[]
 ) =>
   Effect.gen(function* () {
-    const found = findAnswerer(w, run.step);
-    if (!found) return yield* new SessionStop({ reason: 'provider', detail: `no step of ${w.name} answers comments` });
-    const { wait: step, to, agent } = found;
+    const step = wait ?? to;
+    yield* Effect.flatMap(Store, s =>
+      s.trace(run.id, { at: new Date().toISOString(), step: run.step, batch: { events: [...keys] } })
+    );
     const open = pr?.state === 'open' && !isRunDone(run);
     const ref = pr ? (pr.state === 'open' ? pr.pull.branch : pr.pull.base) : run.checkout?.base;
     const kinds: AgentProposal['kind'][] = [
@@ -55,8 +62,8 @@ export const runAside = (
     const text = remarks
       .map(m =>
         m.comment?.path
-          ? formatEventLine({ ...m, comment: { ...m.comment, under: m.id } })
-          : `id ${m.id}, ${formatEventLine(m)}`
+          ? formatEventLine({ ...m, comment: { ...m.comment, under: formatEventKey(m.issue, m) } })
+          : `id ${formatEventKey(m.issue, m)}, ${formatEventLine(m)}`
       )
       .join('\n\n');
     const ask = (whole: boolean) =>
@@ -127,12 +134,12 @@ export const runAside = (
       return yield* new SessionStop({ reason: 'provider', detail: checked.problems.join('\n') });
     const { proposals } = checked;
     const back = proposals.find(p => p.kind === 'back');
-    const slot = `aside:${batch}`;
+    const slot = `aside:${getSha(keys.join('\n'))}`;
     const landed = yield* Effect.gen(function* () {
       const issues = proposals.filter(p => p.kind === 'issue');
       const filed = yield* createIssues(w, run, issues, slot);
       if (filed.some(a => !a.ok)) return filed;
-      const answers = (p: AgentProposal) => findAnswered(run, 'under' in p ? p.under : undefined)?.id;
+      const answers = (p: AgentProposal) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
       const linked = kinds.includes('comment')
         ? filed.map((a, i) => ({ id: answers(issues[i]!), link: `#${a.proposal.kind === 'issue' ? a.id : a.issue}` }))
         : [];

@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { Effect, Stream, Schedule } from 'effect';
 import { type Workflow, isQuiet, isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
-import { type IssueWithPull, findIssueStatus, formatStatusHeader, getEvents, proposeQuestion } from '../context.ts';
+import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
 import { Store, readLockedRun } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { LockHeldError } from '../owner.ts';
@@ -20,7 +20,15 @@ import { getSha } from '../hash.ts';
 import { type Applied, makeSubject, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
-import { engineRetry, findRouter, pickNewest, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
+import {
+  engineRetry,
+  findRouter,
+  formatEventKey,
+  pickNewest,
+  readIssueWithPull,
+  readRunSpend,
+  runHooks,
+} from './events.ts';
 import { type Checkout, type Run, type StoreError, type TrackerError, formatReason } from '../types.ts';
 
 export const useRunLink =
@@ -85,9 +93,11 @@ export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
           ...(from && { from }),
         });
       const thread = (t.pull ?? t.issue).number;
+      const answered = run.answers?.filter(a => a.answer !== engineRetry).length ?? 0;
+      const key = getSha(JSON.stringify([run.id, run.step, 'question', formatReason(run), answered, run.rounds]));
       yield* Effect.forEach(
         proposeQuestion(before, run, t, runs, subjects.tracker.studio, graph.registry.syntaxes[0], w.on.issues?.label),
-        p => writeOnce(run, thread, formatQuestionKey(run, t), writeSubject(thread, p), p)
+        p => writeOnce(run, thread, key, writeSubject(thread, p), p)
       );
       if (subjects.handles(SetHeader)) {
         const spent = new Map(
@@ -136,30 +146,6 @@ export const writeAppliedTrace = (id: string, step: string, applied: Applied[]) 
   Effect.flatMap(Store, store =>
     store.trace(id, ...applied.filter(a => !a.operation).map(a => ({ at: new Date().toISOString(), step, applied: a })))
   );
-
-const formatQuestionKey = (run: Run, t: IssueWithPull) =>
-  getSha(
-    JSON.stringify([
-      run.id,
-      run.step,
-      'question',
-      formatReason(run),
-      run.answers?.filter(a => a.answer !== engineRetry).length ?? 0,
-      getEvents(t)
-        .filter(m => m.trusted && !m.bot)
-        .toSorted((a, b) => a.at.localeCompare(b.at))
-        .at(-1)?.id,
-    ])
-  );
-
-export const formatSlotKey = <P>(
-  run: Run,
-  slot: string,
-  kind: string,
-  ps: readonly P[],
-  i: number,
-  by: (p: P) => unknown
-) => getSha(JSON.stringify([run.id, slot, kind, by(ps[i]!), ps.slice(0, i).filter(p => by(p) === by(ps[i]!)).length]));
 
 export const getOperationKey = (run: Run, issue: number, proposal: Proposal, slot: string, tree?: string) =>
   getSha(
@@ -218,8 +204,13 @@ export const writeOnce = (
 
 const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
-export const findAnswered = (run: Pick<Run, 'replyTo'>, id?: string) =>
-  id === undefined ? (run.replyTo?.length === 1 ? run.replyTo[0] : undefined) : run.replyTo?.find(s => s.id === id);
+export const findAnswered = ({ replyTo = [] }: Pick<Run, 'replyTo'>, key?: string) =>
+  replyTo.find(s => (key === undefined ? replyTo.length === 1 : formatEventKey(s.issue, s) === key));
+
+export const findAnsweredKey = (run: Pick<Run, 'replyTo'>, key?: string) => {
+  const a = findAnswered(run, key);
+  return a && formatEventKey(a.issue, a);
+};
 
 export const writeProposals = (
   run: Run,
@@ -244,7 +235,7 @@ export const writeProposals = (
           return [
             answered.issue,
             answered.under === undefined ? reply : { ...reply, under: answered.under },
-            answered.id,
+            formatEventKey(answered.issue, answered),
           ];
         }
         return p.under !== undefined
@@ -267,7 +258,7 @@ export const writeProposals = (
         checkout
           ? getOperationKey(run, issue, proposed, `land:${i}`, p.kind === 'push' ? checkout.tree : undefined)
           : slot
-            ? formatSlotKey(run, slot, p.kind, sent, i, ([, , answered]) => answered)
+            ? getSha(JSON.stringify([run.id, slot, sent[i]![2], proposed]))
             : randomUUID(),
         writeSubject(issue, p, checkout?.work),
         checkout || slot ? p : undefined

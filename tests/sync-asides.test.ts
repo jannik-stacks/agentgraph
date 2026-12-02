@@ -313,7 +313,7 @@ describe('syncIssue', () => {
       [
         start('f'),
         reply(
-          { kind: 'comment', body: 'Will drop it.', under: '2026-10-16T00:00:02.000Z' },
+          { kind: 'comment', body: 'Will drop it.', under: '8:2026-10-16T00:00:02.000Z' },
           { kind: 'back', why: 'drop it' }
         ),
       ],

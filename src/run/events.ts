@@ -140,34 +140,51 @@ export const findRouter = (graph: Graph) =>
 export const isDeliveredTo = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>
   m.kind !== 'comment' || !findRouter(graph) || !!graph.workflows[name]?.on.issue_comment;
 
-export const formatEventKey = (issue: number, m: Pick<Event, 'id'>) => `${issue}#${m.id}`;
+export const formatEventKey = (issue: number, m: { readonly id?: string | undefined }) => `${issue}:${m.id}`;
 
 export const readHandled = (trace: readonly Trace[]) =>
   new Set(trace.flatMap(t => ('handled' in t ? t.handled.events : [])));
 
 export const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
 
+export const writeHandled = (run: Pick<Run, 'id' | 'step'>, events: readonly string[], why?: string) =>
+  events.length === 0
+    ? Effect.void
+    : Effect.flatMap(Store, s =>
+        s.trace(run.id, {
+          at: new Date().toISOString(),
+          step: run.step,
+          handled: { events: [...events], ...(why !== undefined && { why }) },
+        })
+      );
+
 export const findOpenBatch = (trace: readonly Trace[]) => {
   const handled = readHandled(trace);
   const resumed = trace.findLastIndex(t => 'outcome' in t && t.outcome.kind === 'answer' && t.outcome.text === '');
   const batches = trace.flatMap((t, i) => ('batch' in t ? [{ events: t.batch.events, i }] : []));
-  const events = batches.at(-1)?.events;
-  if (!events || events.every(k => handled.has(k))) return undefined;
-  const tries = batches.filter(b => b.i > resumed && b.events.join('\n') === events.join('\n')).length;
+  const events = batches.find(b => b.events.some(k => !handled.has(k)))?.events.filter(k => !handled.has(k));
+  if (!events) return undefined;
+  const tries = batches.filter(b => b.i > resumed && events.every(k => b.events.includes(k))).length;
   return { events, tries };
 };
 
 export const findAnswerer = (w: Workflow, step: string) => {
   const wait = [w.steps.find(s => s.name === step), ...w.steps].find(s => s !== undefined && isHumanWaitStep(s));
-  const to = w.steps.find(s => s.name === wait?.back?.to) ?? wait;
-  return wait && to && 'agent' in to.does ? { wait, to, agent: to.does.agent } : undefined;
+  const agents = w.steps.filter(s => 'agent' in s.does);
+  const to = wait
+    ? (w.steps.find(s => s.name === wait.back?.to) ?? wait)
+    : (agents.find(s => s.name === step) ?? agents.at(-1));
+  return to && 'agent' in to.does ? { wait, to, agent: to.does.agent } : undefined;
 };
 
-export const pickOwnerRun = (graph: Graph, runs: readonly Run[], m: Pick<Event, 'issue'>, branch?: string) => {
+export const isAnsweredBy = (w: Workflow, r: Run, m: Pick<Event, 'at'>) =>
+  !isRunDone(r) || w.steps.some(isHumanWaitStep) || m.at <= (r.ended ?? '');
+
+export const pickOwnerRun = (graph: Graph, runs: readonly Run[], m: Pick<Event, 'issue' | 'at'>, branch?: string) => {
   const router = findRouter(graph)?.name;
   const worked = runs.filter(r => {
     const w = graph.workflows[r.workflow];
-    return w && r.workflow !== router && !isRetro(graph, r) && findAnswerer(w, r.step);
+    return w && r.workflow !== router && !isRetro(graph, r) && isAnsweredBy(w, r, m);
   });
   const pulled =
     branch === undefined ? [] : worked.filter(r => formatRunBranch(graph.workflows[r.workflow], r) === branch);
@@ -406,11 +423,11 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
     const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, ...moves }, m, fresh);
     const step = w.steps.find(s => s.name === run.step);
     const waits = step !== undefined && isHumanWaitStep(step);
-    const taken = fresh.filter(m => take(m));
-    const remarks = taken.filter(m => waits && take(m)!.kind === 'answer' && isRemark(m));
-    const kept = taken.filter(m => !remarks.includes(m));
+    const isHeld = (m: Event) => isRemark(m) && (!take(m) || (waits && take(m)!.kind === 'answer'));
+    const kept = fresh.filter(m => take(m) && !isHeld(m));
+    const held = fresh.filter(isHeld);
     const outcome = mergeOutcomes(kept.map(m => take(m)!));
-    const at = pickNewest(since, ...kept.map(m => m.at).filter(a => remarks.every(r => a < r.at)))!;
+    const at = pickNewest(since, ...kept.map(m => m.at).filter(a => held.every(r => a < r.at)))!;
     return outcome && { outcome, at, events: kept };
   });
 

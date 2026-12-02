@@ -13,6 +13,7 @@ import {
   readIssueWithPull,
   readEventOutcome,
   formatEventKey,
+  writeHandled,
   readContinuedRun,
   writeReceivedEvents,
   findRouter,
@@ -56,12 +57,9 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         const queued = Option.isSome(t) ? yield* readEventOutcome(graph, w, current, t.value) : undefined;
         if (queued && (all || queued.outcome.kind !== 'answer' || w.concurrency === 'cancel')) {
           current = yield* runHooks(graph, current, 'delivery', { events: queued.events });
-          if (queued.events.some(m => m.at > queued.at))
-            yield* store.trace(current.id, {
-              at: new Date().toISOString(),
-              step: current.step,
-              handled: { events: queued.events.map(m => formatEventKey(m.issue, m)) },
-            });
+          const handled = queued.events.some(m => m.at > queued.at)
+            ? queued.events.map(m => formatEventKey(m.issue, m))
+            : [];
           yield* settle(
             queued.outcome,
             yield* readContinuedRun(
@@ -69,6 +67,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
               queued.events
             )
           );
+          yield* writeHandled(current, handled);
         }
         if (current.status === 'running') yield* admit(Option.getOrUndefined(t)?.issue);
       });

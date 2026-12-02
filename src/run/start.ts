@@ -14,7 +14,8 @@ import {
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
-import { findAnswered, findAppliedBefore, formatSlotKey, getOperationKey, writeOnce, useRunLink } from './settle.ts';
+import { getSha } from '../hash.ts';
+import { findAnsweredKey, findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
 import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
@@ -68,11 +69,12 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[], s
     const depth = yield* findIssueDepth(n);
     const listed = yield* findSubjects({ state: 'open' });
     const open = new Set(listed.map(t => t.title.trim().toLowerCase()));
-    const answers = (p: IssueProposal) => findAnswered(run, 'under' in p ? p.under : undefined)?.id;
+    const answers = (p: IssueProposal) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
+    const ahead = (p: IssueProposal, i: number) => children.slice(0, i).filter(o => answers(o) === answers(p)).length;
     const keys = children.map((p, i) =>
       slot === undefined
         ? getOperationKey(run, n, p, `file:${i}`)
-        : formatSlotKey(run, slot, 'file', children, i, answers)
+        : getSha(JSON.stringify([run.id, slot, answers(p), ahead(p, i)]))
     );
     const cached = yield* Effect.forEach(children, (p, i) =>
       findAppliedBefore(run, n, keys[i]!, isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined)
