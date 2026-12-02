@@ -180,7 +180,7 @@ export const readPending = (run: Pick<Run, 'id'>, trace: readonly Trace[]) => {
   const landed = new Set(trace.flatMap(t => ('applied' in t && t.applied.ok ? [t.applied.operation] : [])));
   const tried = trace.flatMap(t => ('tried' in t ? [t.tried] : []));
   return [...readOwned(trace)]
-    .filter(k => !handled.has(k) && !landed.has(getReplyKey(run.id, k)))
+    .filter(k => !handled.has(k) && !['answer', 'refuse'].some(kind => landed.has(getReplyKey(run.id, k, kind))))
     .map(key => ({ key, tries: tried.filter(t => t.events.includes(key)) }));
 };
 

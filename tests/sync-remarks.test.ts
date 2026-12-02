@@ -1483,4 +1483,33 @@ describe('a plain comment on the pull request of a run', () => {
     await later.run(syncIssue(merging));
     expect([later.specs.length, readBodies(where, 8)]).toEqual([1, [answer.body]]);
   });
+
+  it('answers no comment whose refusal landed when the engine stopped before it was handled', async () => {
+    const mute = {
+      ...merging,
+      workflows: {
+        issue: {
+          ...flow,
+          steps: flow.steps.map(s => (s.name === 'merge' ? (({ back: _back, ...rest }) => rest)(s) : s)),
+        },
+      },
+    };
+    const { where, specs, run } = await ended();
+    say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
+    await run(syncIssue(mute, { issue: 7, marked: true }));
+    const path = join(where.data, 'run-7', 'trace.jsonl');
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .filter(l => !l.includes('"handled"'))
+        .join('\n')
+    );
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    expect([specs.length, readBodies(where, 8).map(b => b.split(':')[0])]).toEqual([
+      0,
+      ['agentgraph did not answer this'],
+    ]);
+    expect(readPendingKeys(where)).toEqual([]);
+  });
 });
