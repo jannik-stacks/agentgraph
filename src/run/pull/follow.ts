@@ -1,4 +1,4 @@
-import { Effect, Option, Stream } from 'effect';
+import { Effect, Stream } from 'effect';
 import { Sandbox } from '../../sandbox.ts';
 import { readGit, gitIdentity, writeCheckoutTree, hostGit, mergeTreeOnto } from '../../git.ts';
 import {
@@ -166,10 +166,7 @@ export const readBaseGain = (git: Checkout['git'], base: string, from: string, o
     const log = yield* readGit(git, ['log', '--no-decorate', '--format=%h %s%n%b', `${from}..${onto}`]);
     const diff = yield* readGit(git, ['diff', '--no-color', '--no-ext-diff', '--text', from, onto]);
     const read = (numbers: number[]) =>
-      Effect.map(
-        Effect.forEach([...new Set(numbers)].slice(0, 10), n => Effect.option(readSubject(n))),
-        found => found.flatMap(o => (Option.isSome(o) ? [o.value] : []))
-      );
+      Effect.filterMapEffect([...new Set(numbers)].slice(0, 10), n => Effect.result(readSubject(n)));
     const named = yield* read([...log.matchAll(/(?<![\w/])#(\d+)\b/g)].map(m => Number(m[1])));
     const closed = yield* read(
       named
