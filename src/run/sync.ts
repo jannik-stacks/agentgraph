@@ -348,9 +348,9 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           yield* writeReceivedEvents(run, events.filter(m => isRunOn(run, m.issue)).map(unmove), undefined, trace);
           if (!w || young(n)) return;
           const step = w.steps.find(s => s.name === run.step);
-          const waits =
-            run.status === 'waiting' &&
-            (isParked(run) || !run.waiting || (step !== undefined && isHumanWaitStep(step)));
+          const human = step !== undefined && isHumanWaitStep(step);
+          const waits = run.status === 'waiting' && (isParked(run) || !run.waiting || human);
+          const question = trace.findLast(t => 'outcome' in t && t.outcome.kind === 'ask')?.at;
           const pending = readPending(run, trace);
           const comments = waits ? yield* readBatch(s, run, pending) : [];
           const fresh = [
@@ -363,7 +363,11 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
                 !used.has(m)
             ),
             ...comments.map(m => (m.issue === n ? m : s.moveTo(m, n))),
-          ].filter(m => !isParked(run) || m.at > (findLastMove(trace) ?? at));
+          ].filter(m =>
+            isParked(run)
+              ? m.at > (findLastMove(trace) ?? at)
+              : human || !isRemark(m) || (m.comment?.at ?? m.at) > (question ?? at)
+          );
           const moves = yield* readHookMoves(graph, w, run, fresh, trace);
           const taken = (m: Event, lined: Event[] = []) => {
             const o = pickEventOutcome(graph, w, run, { runs: s.runs, ...moves }, m, lined);
