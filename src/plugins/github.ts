@@ -16,15 +16,7 @@ import {
   Semaphore,
   Struct,
 } from 'effect';
-import {
-  type Applied,
-  type Comment,
-  type Event,
-  type Issue,
-  isBotLogin,
-  labelPrefix,
-  readIssueNumber,
-} from '../event.ts';
+import { type Applied, type Comment, type Event, type Issue, labelPrefix, readIssueNumber } from '../event.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -59,6 +51,7 @@ import {
 } from '../subjects.ts';
 import {
   formatWithheldNote,
+  isBotLogin,
   makeIssueFilter,
   makeSubjectHandlers,
   type SubjectBinding,
