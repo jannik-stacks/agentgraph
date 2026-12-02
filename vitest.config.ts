@@ -97,6 +97,7 @@ const toolTests = [
   'tests/sync-hooks.test.ts',
   'tests/sync-asides.test.ts',
   'tests/sync-remarks.test.ts',
+  'tests/sync-ending-comments.test.ts',
   'tests/sync-loop.test.ts',
   'tests/tool-run.test.ts',
   'tests/traces.test.ts',
