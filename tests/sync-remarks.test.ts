@@ -831,6 +831,33 @@ describe('a plain comment on the pull request of a run', () => {
     }
   );
 
+  it('takes no line comment again that the run answered before it kept a ledger', async () => {
+    const { where, specs, run } = setup();
+    await run(waiting(where));
+    const at = '2026-10-16T00:00:05.000Z';
+    say(where, inline(asked, at));
+    const reply = { kind: 'comment', body: 'Made it consistent.', under: `r-${at}` } as const;
+    await run(
+      Effect.flatMap(Store, s =>
+        Effect.andThen(
+          s.trace('run-7', {
+            at: '2026-10-16T00:00:06.000Z',
+            step: 'implement',
+            applied: { proposal: reply, ok: true, id: 'bot-1', at: '2026-10-16T00:00:06.000Z' },
+          }),
+          moveCursor('2026-10-16T00:00:07.000Z')
+        )
+      )
+    );
+    await run(
+      Effect.updateService(syncIssue(merging, { issue: 7, marked: true }), Subjects, s => ({
+        ...s,
+        events: (_, columns) => s.events('', columns),
+      }))
+    );
+    expect([specs.length, readPendingKeys(where)]).toEqual([0, []]);
+  });
+
   it('refuses a comment at a wait after two failed asides and keeps the run waiting', async () => {
     const { where, specs, run } = setup(failed);
     await run(waiting(where));
