@@ -58,6 +58,11 @@ export const defaults = () =>
               : undefined,
       },
       pull_request: { settingsSchema: IssueTrigger },
+      issue_comment: { settingsSchema: IssueTrigger },
+      comment: {
+        settingsSchema: Move,
+        move: (m, move) => (m.kind === 'comment' ? (move ?? (m.call && 'answer')) : undefined),
+      },
       dispatch: { settingsSchema: Schema.Null },
       feedback: {
         settingsSchema: Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) })),

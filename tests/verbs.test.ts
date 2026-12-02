@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { makePlugin, type Syntax } from '../src/plugin.ts';
-import { comments } from '../src/plugins/comments.ts';
+import { comments } from '../examples/plugins/comments.ts';
 import { formatRefusal } from '../src/verbs.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { runSteps } from '../src/run/steps.ts';
@@ -264,9 +264,9 @@ describe('the comment syntax', () => {
     expect(formatRefusal(graph([{ ...bang.syntax!, refuse: () => undefined }]), m('!stop'), 'no run')).toBeUndefined();
   });
 
-  it('lives only in src/plugins', () => {
-    const files = readdirSync(join(import.meta.dirname, '..', 'src'), { recursive: true, encoding: 'utf8' }).filter(
-      f => f.endsWith('.ts') && !f.startsWith('plugins/')
+  it('lives outside src', () => {
+    const files = readdirSync(join(import.meta.dirname, '..', 'src'), { recursive: true, encoding: 'utf8' }).filter(f =>
+      f.endsWith('.ts')
     );
     const mark = /(?<![\w.-])\/agent(?![\w/-])/;
     const hits = files.filter(f => mark.test(readFileSync(join(import.meta.dirname, '..', 'src', f), 'utf8')));

@@ -1,4 +1,4 @@
-import { comments } from '../src/plugins/comments.ts';
+import { comments } from '../examples/plugins/comments.ts';
 import { defaults } from '../src/plugins/defaults.ts';
 import { eyes } from '../src/plugins/index.ts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -217,7 +217,7 @@ const hooked = async (files: Record<string, string>) => {
       ...merging,
       dir,
       registry: await readPlugins(
-        [comments(), ...loaded],
+        [comments(), defaults(), ...loaded],
         Object.fromEntries(Object.keys(files).map(n => [n, { log }]))
       ),
     },
@@ -230,7 +230,7 @@ describe('syncIssue with an on.event hook', () => {
   it('wakes on the mention plugin, stays on none, and asks it once for each event', async () => {
     const graph = {
       ...merging,
-      registry: await readPlugins([comments(), mentionPlugin()], { mention: { words: ['@kit-bot'] } }),
+      registry: await readPlugins([comments(), defaults(), mentionPlugin()], { mention: { words: ['@kit-bot'] } }),
     };
     const where = open();
     say(where, comment(8, 'morgan', true, 'thanks all', at(4)));

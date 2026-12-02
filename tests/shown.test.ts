@@ -1,7 +1,7 @@
 import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
 import { formatRunMark, makeBodyWithStatus, makeStatusLabel, removeRunLink } from '../src/plugins/posts.ts';
-import { comments } from '../src/plugins/comments.ts';
+import { comments } from '../examples/plugins/comments.ts';
 import { context, findIssueStatus, formatStatusHeader, proposeQuestion, type IssueWithPull } from '../src/context.ts';
 import { type Issue } from '../src/event.ts';
 

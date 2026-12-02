@@ -6,7 +6,7 @@ import { Effect, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { loadGraph } from '../src/folder.ts';
 import { makePlugin, readPlugins } from '../src/plugin.ts';
-import { comments, defaults, github, schedule } from '../src/plugins/index.ts';
+import { defaults, github, schedule } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import shippedClaims from '../src/shipped.json' with { type: 'json' };
 import { syncIssue } from '../src/run/sync.ts';
@@ -128,7 +128,6 @@ describe('plugin triggers', () => {
     const shipped: { name: string; triggers?: object; claims?: readonly { at: string; key: string }[] }[] = [
       github(),
       folder(),
-      comments(),
       defaults(),
       schedule(),
     ];

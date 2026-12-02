@@ -11,7 +11,7 @@ import {
   unmarkedNote,
 } from '../src/verbs.ts';
 import { builtinTriggers, fixture } from './fixtures.ts';
-import { comments } from '../src/plugins/comments.ts';
+import { comments } from '../examples/plugins/comments.ts';
 import { type Outcome, type Run } from '../src/types.ts';
 
 const registry = { registry: { triggers: builtinTriggers } };
@@ -520,17 +520,6 @@ describe('getEventOutcome', () => {
     });
     expect(heard(asked, comment('/agent:cancel'))).toBeUndefined();
     expect(getEventOutcome(registry, w, running, comment('/agent:restart'))).toBeUndefined();
-  });
-
-  it.each([
-    ['/agent stop doing X and do Y', 'stop doing X and do Y'],
-    ['/agent restart is fine, just fix the test', 'restart is fine, just fix the test'],
-    ['/agent cancel that, use v2', 'cancel that, use v2'],
-    ['/agent: stop here', 'stop here'],
-    ['/agent :restart', 'restart'],
-    ['@agent stop', 'stop'],
-  ])('text after a space is an answer whatever its first word: %s', (body, text) => {
-    expect(getEventOutcome(registry, w, at('implement'), comment(body))).toEqual({ kind: 'answer', text });
   });
 
   it.each([

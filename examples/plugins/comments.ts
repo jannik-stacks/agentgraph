@@ -1,11 +1,9 @@
-import type { EventCall } from '../event.ts';
-import { makePlugin } from '../plugin.ts';
-import { Move } from '../event.ts';
-import { IssueTrigger } from './defaults.ts';
+import { type EventCall, makePlugin } from '@jannik-stacks/agi/plugins';
 
 const marks = ['/agent', '@agent'];
 const mark = new RegExp(`(?<![\\w./-])(?:${marks.map(RegExp.escape).join('|')})(?![\\w/-])`, 'i');
 const texts: Record<string, string> = { answer: 'text', start: 'text', stop: 'why' };
+
 const parseRequest = (body: string) => {
   const command = /^:(\S+)/.exec(body)?.[1];
   const text = body.slice(command === undefined ? 0 : command.length + 1).replace(/^[\s,:]+/, '');
@@ -32,13 +30,6 @@ const findRequest = (body: string) => {
 export const comments = () =>
   makePlugin({
     name: 'comments',
-    triggers: {
-      issue_comment: { settingsSchema: IssueTrigger },
-      comment: {
-        settingsSchema: Move,
-        move: (m, move) => (m.kind === 'comment' ? (move ?? (m.call && 'answer')) : undefined),
-      },
-    },
     syntax: {
       match: (event, { workflows }) => {
         const request = event.kind === 'comment' && event.comment ? findRequest(event.comment.body) : undefined;
