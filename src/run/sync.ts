@@ -316,6 +316,8 @@ const runAsideOn = (
       Effect.catch(e =>
         Effect.gen(function* () {
           if (e._tag === 'StoreError') return yield* e;
+          if (e._tag === 'SessionStop' && e.reason === 'budget')
+            return yield* Effect.as(writeRefusals(s, run, given, e.detail ?? e.reason), undefined);
           yield* Effect.logError(`aside of run ${run.id}`, e);
           const why = formatFailure(e);
           yield* s.traceAsk(run, why);

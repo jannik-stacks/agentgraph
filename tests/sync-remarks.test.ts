@@ -796,6 +796,41 @@ describe('a plain comment on the pull request of a run', () => {
     }
   );
 
+  it.each(['', '/agent '])(
+    'refuses the comment %j with the limit text when its aside spends past usd-per-run',
+    async prefix => {
+      const turns = [start('f'), { type: 'usage', input: 1, output: 1, usd: 0.5 } as const, reply(answer)];
+      const { where, specs, run } = setup(turns);
+      await run(waiting(where));
+      const limit = 'agent:usd-per-run:0.4';
+      writeIssueAt(
+        issuePath(where.tracker, 7),
+        `---\ntitle: Add a greeting\nstate: open\nauthor: morgan\nlabels: [${limit}]\n---\n\nAdd hello.txt.\n`
+      );
+      say(where, { issue: 7, kind: 'label', label: limit, actor: 'morgan', trusted: true, at: '2026-10-16T00:04:00Z' });
+      say(where, inline(`${prefix}${asked}`, '2026-10-16T00:05:00.000Z'));
+      for (const minutes of [0, 30, 60])
+        await run(
+          Effect.andThen(
+            Effect.sync(() => vi.setSystemTime(Date.parse('2026-10-16T00:10:00.000Z') + minutes * 60_000)),
+            syncIssue(merging, { issue: 7, marked: true })
+          )
+        );
+      const lines = readTrace(where.data, 'run-7');
+      const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+      expect([specs.length, stored!.status, stored!.waiting, readPendingKeys(where)]).toEqual([
+        1,
+        'waiting',
+        undefined,
+        [],
+      ]);
+      expect(lines.filter(t => 'outcome' in t && /SessionStop/.test(JSON.stringify(t.outcome)))).toEqual([]);
+      expect(readBodies(where, 8)).toEqual([
+        expect.stringMatching(/^agentgraph did not answer this: Spent \$0\.50 of the \$0\.4 usd-per-run limit/),
+      ]);
+    }
+  );
+
   it('refuses a comment at a wait after two failed asides and keeps the run waiting', async () => {
     const { where, specs, run } = setup(failed);
     await run(waiting(where));
