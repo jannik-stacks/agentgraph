@@ -167,8 +167,7 @@ const holdHours = () => Number(process.env.AGENTGRAPH_ENV_HOLD_HOURS || 2);
 export const isEnvHeld = (key: string) => {
   const dir = join(holds(), key);
   return readDirOrEmpty(dir).some(
-    o =>
-      o !== ownerId && isOwnerRunning(`0:${o}`) && Date.now() - statSync(join(dir, o)).mtimeMs < holdHours() * 3_600_000
+    o => isOwnerRunning(`0:${o}`) && Date.now() - statSync(join(dir, o)).mtimeMs < holdHours() * 3_600_000
   );
 };
 

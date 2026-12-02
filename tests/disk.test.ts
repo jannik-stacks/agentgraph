@@ -14,7 +14,7 @@ import {
   readEnvRefs,
   writeEnvRefs,
 } from '../src/plugins/runners/disk.ts';
-import { startHeartbeat } from '../src/owner.ts';
+import { ownerId, startHeartbeat } from '../src/owner.ts';
 import { envVersion } from '../src/plugins/runners/env.ts';
 import { faked } from './fixtures.ts';
 import { tmp, write } from './kit.ts';
@@ -302,6 +302,14 @@ describe('toolchain cache volumes', () => {
     await faked(caches(live), async () => {
       const item = (await readDiskCacheEntries()).find(i => i.refs[0] === 'agentgraph-cache-r-new');
       expect(item?.held).toBe('live checkout');
+    });
+  });
+
+  it('keeps an environment this process used within the hold window', async () => {
+    await faked(box, async () => {
+      write(join(process.env.AGENTGRAPH_STATE!, 'holds', 'k1'), { [ownerId]: '' });
+      const item = (await readDiskCacheEntries()).find(i => i.refs[0] === 'agentgraph-env/r:k1');
+      expect(item?.held).toBe('recent use');
     });
   });
 
