@@ -58,13 +58,19 @@ describe('syncIssue on the on: map of a workflow', () => {
     expect(specs).toHaveLength(1);
   });
 
-  it('tries a failing catch-up once until the base, branch or graph moves', async () => {
+  it('retries a failing catch-up once, then waits until the base, branch or graph moves', async () => {
     const where = open();
     const { run } = services(where, []);
     await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     await run(syncIssue(merging, { issue: 7 }));
+    await run(syncIssue(merging, { issue: 7 }));
     const failed = readTrace(where.data, 'run-7').filter(t => JSON.stringify(t).includes('Catch-up failed'));
-    expect(failed).toHaveLength(1);
+    expect(failed).toHaveLength(2);
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
+      status: 'waiting',
+      retried: true,
+      blocked: { graph: merging.sha },
+    });
   });
 
   it.each([

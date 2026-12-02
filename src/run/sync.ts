@@ -574,13 +574,12 @@ const catchUpWaitingRuns = (s: SyncState) =>
               e._tag === 'StoreError'
                 ? Effect.fail(e)
                 : Effect.gen(function* () {
-                    const head = yield* readBranch;
                     yield* s.traceAsk(r, `Catch-up failed: ${formatFailure(e)}`);
                     const moved = (yield* store.get(r.id))?.moved;
-                    return {
-                      run: { ...ready, ...(moved && { moved }), blocked: { base, head, graph: graph.sha } },
-                      outcome: undefined,
-                    };
+                    const next = r.retried
+                      ? { ...ready, blocked: { base, head: yield* readBranch, graph: graph.sha } }
+                      : { ...r, retried: true as const };
+                    return { run: { ...next, ...(moved && { moved }) }, outcome: undefined };
                   })
             )
           );
