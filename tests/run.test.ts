@@ -9,7 +9,7 @@ import { harnessSession } from '../src/harnesses.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
-import { getEventOutcome, makeEventWithCall } from '../src/verbs.ts';
+import { getEventOutcome, isParked, makeEventWithCall } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, readSubjectEvents, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
@@ -760,6 +760,15 @@ describe('drive', () => {
     expect([asked.waiting, asked.retried]).toEqual([undefined, undefined]);
     const said = (await run(readSubject(7))).events.flatMap(m => m.comment?.body ?? []);
     expect(said.filter(b => b.includes('npm registry'))).toHaveLength(1);
+  });
+
+  it('parks a quiet run whose agent says the runner blocks it, so a person can resume it', async () => {
+    const where = world();
+    const quiet = { ...w, on: { ...w.on, feedback: {} } };
+    const stuck = [start('t'), reply({ kind: 'ask', runner: 'the npm registry is blocked' })];
+    const { specs, run } = services(where, [stuck, stuck]);
+    const parked = await run(runSteps(quiet, fresh(), graph));
+    expect([specs.length, isParked(parked)]).toEqual([2, true]);
   });
 
   it('opens one session over all items when a step fans out past 20', async () => {

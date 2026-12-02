@@ -11,6 +11,7 @@ import {
   formatTemplate,
   getStepReturns,
   getStepsTogether,
+  isQuiet,
   removeThreads,
   formatParagraphs,
 } from '../workflow.ts';
@@ -262,7 +263,7 @@ export const runAttempt = (
   work: Checkout,
   own?: string
 ): Effect.Effect<
-  { outcome: Outcome; run: Run; tree?: string } | { failure: TrackerError; run: Run; tree?: string },
+  { outcome: Outcome; run: Run; tree?: string } | { failure: TrackerError | SandboxError; run: Run; tree?: string },
   SandboxError | SessionStop | TrackerError | StoreError,
   Services
 > =>
@@ -545,6 +546,9 @@ export const runAttempt = (
       untouched: tree === before,
       dirty: tree !== published,
     });
+    const blocked = isQuiet(w) && proposals.find(p => p.kind === 'ask' && 'runner' in p);
+    if (blocked && 'runner' in blocked)
+      return { failure: makeInfraError(`the agent is blocked: ${blocked.runner}`), run: tried, tree };
     if ('outcome' in verdict) return done(verdict.outcome, tried);
     const { world, back, problems, answered } = verdict;
     const checked = answered
