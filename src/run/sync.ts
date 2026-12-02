@@ -188,6 +188,7 @@ const readSync = (
       );
     if (only !== undefined && young(only)) defer?.(only);
     const touched: Run[] = [];
+    const delivered = new Set<string>();
     const isOwnedBy = (run: Run, m: Event) => {
       const on = origin.get(m) ?? m.issue;
       if (isRunOn(run, on) && !isRemark(m)) return true;
@@ -237,7 +238,12 @@ const readSync = (
         const call = calls.find(c => c.id === m.id);
         return call ? queueVerbCall(run, call, supplied.meta) : Effect.void;
       },
-      deliver: (run: Run, ms: readonly Event[]) => runHooks(graph, run, 'delivery', { events: ms.map(unmove) }),
+      deliver: (run: Run, ms: readonly Event[]) =>
+        Effect.suspend(() => {
+          const given = ms.map(unmove).filter(m => !delivered.has(formatEventKey(m.issue, m)));
+          for (const m of given) delivered.add(formatEventKey(m.issue, m));
+          return runHooks(graph, run, 'delivery', { events: given });
+        }),
       current: (r: Run) => touched.find(t => t.id === r.id) ?? r,
       record: (run: Run, outcome: Outcome, next: Run) =>
         Effect.gen(function* () {

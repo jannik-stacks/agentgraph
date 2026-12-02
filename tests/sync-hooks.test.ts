@@ -529,7 +529,10 @@ export default makePlugin<typeof settings.Type>({
     expect([off.lines, off.status, off.meta]).toEqual([on.lines, on.status, { tally: on.meta?.tally }]);
   });
 
-  it('puts 👀 on a plain review reply that only starts a retro, and keeps the reaction on the retro', async () => {
+  it.each([
+    ['waiting', 'issue'],
+    ['done', 'retro'],
+  ] as const)('puts 👀 once on a plain review reply that starts a retro next to a %s run', async (status, holder) => {
     const registry = await readPlugins([defaults(), eyes()]);
     const retro = { ...issue, name: 'retro', on: { feedback: {} } };
     const graph = { ...merging, workflows: { ...merging.workflows, retro }, dir: tmp('retro-eyes'), registry };
@@ -537,12 +540,19 @@ export default makePlugin<typeof settings.Type>({
     const m = comment(8, 'morgan', true, 'why this name?', at(5));
     say(where, { ...m, comment: { ...m.comment!, id: 'r5', path: 'hello.txt', line: 1, under: 'r1' } });
     const { run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
+    const settle = Effect.flatMap(Store, s =>
+      Effect.flatMap(s.get('run-7'), r => s.put(status === 'done' ? { ...r!, status, ended: at(3) } : r!))
+    );
+    await run(Effect.andThen(Effect.andThen(waiting(where), settle), syncIssue(graph, { issue: 7 })));
     const runs = await run(Effect.flatMap(Store, s => s.list()));
     expect([
       readFileSync(issuePath(where.tracker, 8, 'reactions'), 'utf8'),
-      runs.find(r => r.workflow === 'retro')?.meta,
+      runs.find(r => r.workflow === holder)?.meta,
     ]).toEqual(['eyes r5\n', { eyes: { reactions: [{ issue: 8, comment: 'r5', review: true }] } }]);
+    const reacted = runs.flatMap(r =>
+      readTrace(where.data, r.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')
+    );
+    expect(reacted).toHaveLength(1);
   });
 });
 
