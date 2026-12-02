@@ -24,7 +24,9 @@ import {
   engineRetry,
   findRouter,
   formatEventKey,
+  getReplyKey,
   pickNewest,
+  readPending,
   readIssueWithPull,
   readRunSpend,
   runHooks,
@@ -128,7 +130,12 @@ export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
     const ended = isRunDone(run) && !(before && isRunDone(before));
     if (shown === !next.statusUnsynced && next === run && !ended) return run;
     const { statusUnsynced: _statusUnsynced, ...rest } = next;
-    const saved = { ...rest, ...(!shown && { statusUnsynced: true as const }) };
+    const pending = ended && readPending(run, yield* Stream.runCollect(store.read(run.id))).length > 0;
+    const saved = {
+      ...rest,
+      ...(!shown && { statusUnsynced: true as const }),
+      ...(pending && { pendingComments: true as const }),
+    };
     yield* store.put(saved);
     return saved;
   }).pipe(
@@ -258,7 +265,7 @@ export const writeProposals = (
         checkout
           ? getOperationKey(run, issue, proposed, `land:${i}`, p.kind === 'push' ? checkout.tree : undefined)
           : aside
-            ? getSha(JSON.stringify([run.id, sent[i]![2], 'answer']))
+            ? getReplyKey(run.id, sent[i]![2])
             : randomUUID(),
         writeSubject(issue, p, checkout?.work),
         checkout || aside ? p : undefined

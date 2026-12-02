@@ -136,6 +136,7 @@ export const Checkpoint = Schema.Struct({
   checkout: Schema.optionalKey(Schema.Struct({ branch: OptionalText, base: Schema.String })),
   startCommit: OptionalText,
   pendingChecks: Schema.optionalKey(Strings),
+  pendingComments: Flag,
   started: Schema.String,
   ended: OptionalText,
 });

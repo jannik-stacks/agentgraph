@@ -98,7 +98,7 @@ export const scanIssuesAndRunningRuns = (
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
     const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, 0, fork);
-    const runs = all.filter(r => !isRunDone(r) || r.pendingChecks);
+    const runs = all.filter(r => !isRunDone(r) || r.pendingChecks || r.pendingComments);
     const from = pickNewest(...all.map(r => r.started));
     const open = listed.filter(t => !t.pull && isInScope(graph, t));
     const recent = from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from));

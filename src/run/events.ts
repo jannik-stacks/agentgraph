@@ -142,6 +142,8 @@ export const isDeliveredTo = (graph: Graph, name: string, m: Pick<Event, 'kind'>
 
 export const formatEventKey = (issue: number, m: { readonly id?: string | undefined }) => `${issue}:${m.id}`;
 
+export const getReplyKey = (id: string, key?: string, kind = 'answer') => getSha(JSON.stringify([id, key, kind]));
+
 const readHandled = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('handled' in t ? t.handled.events : [])));
 const readOwned = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('owned' in t ? t.owned.events : [])));
 
@@ -162,18 +164,23 @@ export const writeOwned = (run: Run, trace: readonly Trace[], events: readonly E
   Effect.gen(function* () {
     const store = yield* Store;
     const known = readOwned(trace);
-    const keys = [...new Set(events.map(m => formatEventKey(m.issue, m)))].filter(k => !known.has(k));
+    let keys = [...new Set(events.map(m => formatEventKey(m.issue, m)))].filter(k => !known.has(k));
+    for (const o of keys.length ? yield* store.list({ subject: run.subject }) : []) {
+      const other = o.id === run.id ? new Set() : readOwned(yield* Stream.runCollect(store.read(o.id)));
+      keys = keys.filter(k => !other.has(k));
+    }
     if (!keys.length) return trace;
     const line = { at: new Date().toISOString(), step: run.step, owned: { events: keys } };
     yield* store.trace(run.id, line);
     return [...trace, line];
   });
 
-export const readPending = (trace: readonly Trace[]) => {
+export const readPending = (run: Pick<Run, 'id'>, trace: readonly Trace[]) => {
   const handled = readHandled(trace);
+  const landed = new Set(trace.flatMap(t => ('applied' in t && t.applied.ok ? [t.applied.operation] : [])));
   const tried = trace.flatMap(t => ('tried' in t ? [t.tried] : []));
   return [...readOwned(trace)]
-    .filter(k => !handled.has(k))
+    .filter(k => !handled.has(k) && !landed.has(getReplyKey(run.id, k)))
     .map(key => ({ key, tries: tried.filter(t => t.events.includes(key)) }));
 };
 
@@ -189,11 +196,12 @@ export const findAnswerer = (w: Workflow, step: string) => {
 export const isAnsweredBy = (w: Workflow, r: Run, m: Pick<Event, 'at'>) =>
   !isRunDone(r) || w.steps.some(isHumanWaitStep) || m.at <= (r.ended ?? '');
 
-export const pickOwnerRun = (graph: Graph, runs: readonly Run[], m: Pick<Event, 'issue' | 'at'>, branch?: string) => {
+export const pickOwnerRun = (graph: Graph, runs: readonly Run[], m: Event, branch?: string) => {
   const router = findRouter(graph)?.name;
+  const at = m.comment?.at ?? m.at;
   const worked = runs.filter(r => {
     const w = graph.workflows[r.workflow];
-    return w && r.workflow !== router && !isRetro(graph, r) && r.started < m.at && isAnsweredBy(w, r, m);
+    return w && r.workflow !== router && !isRetro(graph, r) && r.started < at && isAnsweredBy(w, r, { at });
   });
   const pulled =
     branch === undefined ? [] : worked.filter(r => formatRunBranch(graph.workflows[r.workflow], r) === branch);
