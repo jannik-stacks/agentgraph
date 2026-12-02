@@ -3,7 +3,7 @@ import { listedRunFields, type OpenedRun, type RunLineCount, type ServedRun } fr
 import type { Located } from './locate.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
-import { formatReportedText } from '../../../src/workflow.ts';
+import { formatOutcomeDetail } from '../../../src/workflow.ts';
 import {
   type CheckResult,
   type Outcome,
@@ -43,13 +43,7 @@ export const detail = (o: Outcome) =>
         ...o.proposals.map(a => `${a.proposal.kind} failed`),
         ...o.problems,
       ].join('; ')
-    : 'why' in o
-      ? o.why
-      : 'question' in o
-        ? o.question
-        : 'text' in o
-          ? o.text
-          : formatReportedText(o.reported);
+    : formatOutcomeDetail(o);
 
 export const findTraceLinks = (trace: Trace[]): { pull?: string; branch?: string } => {
   let pull: string | undefined;

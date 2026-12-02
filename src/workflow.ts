@@ -418,7 +418,10 @@ export const CommandSettings = Schema.Record(
 
 export const formatParagraphs = (parts: unknown[]) => parts.filter(Boolean).join('\n\n');
 
-export const formatReportedText = (reported: Run['reported'] = {}) => {
-  const texts = Object.entries(reported);
+export const formatOutcomeDetail = (o: Exclude<Outcome, { kind: 'failed' }>) => {
+  if ('why' in o) return o.why;
+  if ('question' in o) return o.question;
+  if ('text' in o) return o.text;
+  const texts = Object.entries(o.reported ?? {});
   return texts.length === 1 ? texts[0]![1] : texts.map(([step, text]) => `${step}: ${text}`).join('\n');
 };
