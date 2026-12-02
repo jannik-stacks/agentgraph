@@ -232,6 +232,7 @@ describe('the comment syntax', () => {
     syntax: {
       match: event => (event.comment?.body === '!stop' ? { verb: 'stop', input: { why: 'bang' } } : undefined),
       format: ({ verb }) => `!${verb}`,
+      gesture: verb => `say !${verb}`,
     },
   });
 
