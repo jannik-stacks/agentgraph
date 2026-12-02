@@ -254,7 +254,7 @@ export const readSandboxSetup = async (
     );
     building.set(tag, made);
     const forget = () => building.delete(tag);
-    made.then(forget, forget);
+    made.then(env => env && forget(), forget);
     return made;
   };
   if (!existsSync(wide)) {

@@ -333,6 +333,32 @@ describe('docker with a stand-in docker client', () => {
     }
   });
 
+  it('remembers a sandbox setup that made no image for the same tree', async () => {
+    const saved = process.env.AGENTGRAPH_STATE;
+    process.env.AGENTGRAPH_STATE = tmp('state');
+    try {
+      const builds = () =>
+        [
+          ...(existsSync(`${log}.all`) ? readFileSync(`${log}.all`, 'utf8') : '').matchAll(
+            /agentgraph\.envbuild[^]*? skelnone (deps|tree) /g
+          ),
+        ].map(m => m[1]);
+      const before = builds().length;
+      const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
+        Effect.gen(function* () {
+          const first = yield* s.checkout('main', undefined, undefined, { setup: 'skelnone' });
+          const second = yield* s.checkout('main', undefined, undefined, { setup: 'skelnone' });
+          return [first.env, second.env];
+        })
+      );
+      expect(builds().slice(before)).toEqual(['deps', 'tree']);
+      expect(Exit.isSuccess(exit) && exit.value).toEqual([undefined, undefined]);
+    } finally {
+      if (saved === undefined) delete process.env.AGENTGRAPH_STATE;
+      else process.env.AGENTGRAPH_STATE = saved;
+    }
+  });
+
   it('builds on every file when the toolchain fails on the skeleton', async () => {
     const saved = process.env.AGENTGRAPH_STATE;
     process.env.AGENTGRAPH_STATE = tmp('state');
