@@ -165,12 +165,15 @@ export const writeOwned = (run: Run, trace: readonly Trace[], events: readonly E
     const store = yield* Store;
     const known = readOwned(trace);
     const answers = trace.flatMap(t =>
-      'applied' in t && t.applied.ok && t.applied.proposal.kind === 'comment'
-        ? [{ ...t.applied.proposal, at: t.at }]
+      'applied' in t && t.applied.ok && t.applied.proposal.kind === 'comment' && t.applied.at
+        ? [{ ...t.applied.proposal, at: t.applied.at }]
         : []
     );
+    const received = new Set(trace.flatMap(t => ('event' in t ? [getEventKey(t.event)] : [])));
     const unanswered = events.filter(
-      m => !answers.some(a => a.under === (m.comment?.under ?? m.comment?.id) && a.at > m.at)
+      m =>
+        !received.has(getEventKey(m)) ||
+        !answers.some(a => a.under === (m.comment?.under ?? m.comment?.id) && a.at > m.at)
     );
     let keys = [...new Set(unanswered.map(m => formatEventKey(m.issue, m)))].filter(k => !known.has(k));
     for (const o of keys.length ? yield* store.list({ subject: run.subject }) : []) {

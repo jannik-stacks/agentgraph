@@ -833,23 +833,46 @@ describe('a plain comment on the pull request of a run', () => {
 
   const first = '2026-10-16T00:00:05.000Z';
   const edited = { ...inline('the 0x prefix, edited', first), at: '2026-10-16T00:00:08.000Z' };
+  const followed = {
+    ...inline('and the helpers too', '2026-10-16T00:00:06.000Z'),
+    comment: { ...inline('and the helpers too', '2026-10-16T00:00:06.000Z').comment!, under: `r-${first}` },
+  };
   it.each([
-    ['an answered line comment', [], []],
-    ['an edit after the answer', [{ ...edited, comment: { ...edited.comment!, edited: edited.at } }], ['edited']],
-  ] as const)('reads %s on a run that answered before it kept a ledger', async (_, more, given) => {
+    ['an answered line comment', [], '2026-10-16T00:00:06.000Z', '2026-10-16T00:00:06.000Z', []],
+    [
+      'an edit after the answer',
+      [{ ...edited, comment: { ...edited.comment!, edited: edited.at } }],
+      '2026-10-16T00:00:06.000Z',
+      '2026-10-16T00:00:06.000Z',
+      ['edited'],
+    ],
+    [
+      'an unseen reply in the thread and a late trace line',
+      [followed],
+      '2026-10-16T00:00:07.000Z',
+      '2026-10-16T00:00:09.000Z',
+      ['helpers too'],
+    ],
+    ['an answer with no post time', [], undefined, '2026-10-16T00:00:06.000Z', [asked]],
+  ] as const)('reads %s on a run that answered before it kept a ledger', async (_, more, posted, traced, given) => {
     const { where, specs, run } = setup();
     await run(waiting(where));
-    say(where, inline(asked, first));
+    const said = inline(asked, first);
+    say(where, said);
     for (const m of more) say(where, m);
     const reply = { kind: 'comment', body: 'Made it consistent.', under: `r-${first}` } as const;
     await run(
       Effect.flatMap(Store, s =>
         Effect.andThen(
-          s.trace('run-7', {
-            at: '2026-10-16T00:00:06.000Z',
-            step: 'implement',
-            applied: { proposal: reply, ok: true, id: 'bot-1', at: '2026-10-16T00:00:06.000Z' },
-          }),
+          s.trace(
+            'run-7',
+            { at: '2026-10-16T00:00:05.500Z', step: 'implement', event: said },
+            {
+              at: traced,
+              step: 'implement',
+              applied: { proposal: reply, ok: true, id: 'bot-1', ...(posted && { at: posted }) },
+            }
+          ),
           moveCursor('2026-10-16T00:00:09.000Z')
         )
       )
