@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -310,7 +310,13 @@ describe('syncIssue', () => {
     say(where, { ...lined, comment: { ...lined.comment!, id: 'r1', path: 'hello.txt', line: 1 } });
     say(where, comment(7, 'morgan', true, '/agent drop the example', '2026-10-16T00:00:05.000Z'));
     const { specs, run } = services(where, [
-      [start('f'), reply({ kind: 'comment', body: 'Will drop it.', under: 'r1' }, { kind: 'back', why: 'drop it' })],
+      [
+        start('f'),
+        reply(
+          { kind: 'comment', body: 'Will drop it.', under: '8:2026-10-16T00:00:02.000Z' },
+          { kind: 'back', why: 'drop it' }
+        ),
+      ],
       [start('f'), wrote('hello.txt', 'hello\n'), reply(push)],
     ]);
     await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
@@ -352,7 +358,7 @@ describe('syncIssue', () => {
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
   });
 
-  it('goes back when the aside proposes back, even if its reply cannot land', async () => {
+  it('stays at the wait when the reply of an aside cannot land, even when it proposes back', async () => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
     say(where, comment(8, 'morgan', true, '/agent drop the example', '2026-10-16T00:00:05.000Z'));
@@ -382,8 +388,9 @@ describe('syncIssue', () => {
     await Effect.runPromise(
       Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })).pipe(Effect.provide(layer))
     );
-    expect(specs).toHaveLength(2);
-    expect((specs[1] as SessionSpec).prompt).toMatch(/^the merge step sent this back: drop it/);
+    expect(specs).toHaveLength(1);
+    const stored = await Effect.runPromise(Effect.flatMap(Store, s => s.get('run-7')).pipe(Effect.provide(layer)));
+    expect(stored).toMatchObject({ step: 'merge', status: 'waiting' });
   });
 
   it('consumes an approval arriving during an aside on the next tick', async () => {
@@ -404,49 +411,28 @@ describe('syncIssue', () => {
     expect(stored).toMatchObject({ status: 'done', eventCursor: '2026-10-16T00:00:06.000Z' });
   });
 
-  it.each(['error', 'cap', 'missing', 'refused', 'no-back', 'no-pull'])(
-    'does not consume an unanswered aside: %s',
-    async kind => {
-      const where = world();
-      git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
-      const at = '2026-10-16T00:00:05.000Z';
-      const failed: SessionEvent =
-        kind === 'error' || kind === 'cap'
-          ? { type: 'end', final: '', ended: kind, exit: 1 }
-          : kind === 'missing'
-            ? { type: 'end', final: 'No proposal.', ended: 'stop', exit: 0 }
-            : reply({ kind: 'comment', body: 'Answer.', under: 'missing-thread' });
-      const { run } = services(where, [
-        [start('f'), failed],
-        [start('f'), failed],
-      ]);
-      await run(waiting(where));
-      const noBack = kind === 'no-back' || kind === 'no-pull';
-      const flow = noBack
-        ? {
-            ...merging.workflows.issue,
-            steps: merging.workflows.issue.steps.map(step => {
-              if (step.name !== 'merge') return step;
-              const { back: _back, ...rest } = step;
-              return rest;
-            }),
-          }
-        : merging.workflows.issue;
-      const kit = { ...merging, workflows: { issue: flow } };
-      if (kind === 'no-pull') {
-        rmSync(issuePath(where.tracker, 8));
-        rmSync(join(where.tracker, '8'), { recursive: true });
-      }
-      say(where, comment(kind === 'no-pull' ? 7 : 8, 'morgan', true, '/agent why?', at));
-      await run(syncIssue(kit, { issue: 7 }));
-      expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.eventCursor).not.toBe(at);
-      await run(syncIssue(kit, { issue: 7 }));
-      expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.waiting?.on).toBe('engine');
-      expect(readFileSync(issuePath(where.tracker, kind === 'no-pull' ? 7 : 8, 'events.jsonl'), 'utf8')).not.toContain(
-        'Could not answer'
-      );
-    }
-  );
+  it.each(['error', 'cap', 'missing', 'refused'])('does not consume an unanswered aside: %s', async kind => {
+    const where = world();
+    git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
+    const at = '2026-10-16T00:00:05.000Z';
+    const failed: SessionEvent =
+      kind === 'error' || kind === 'cap'
+        ? { type: 'end', final: '', ended: kind, exit: 1 }
+        : kind === 'missing'
+          ? { type: 'end', final: 'No proposal.', ended: 'stop', exit: 0 }
+          : reply({ kind: 'comment', body: 'Answer.', under: 'missing-thread' });
+    const { run } = services(where, [
+      [start('f'), failed],
+      [start('f'), failed],
+    ]);
+    await run(waiting(where));
+    say(where, comment(8, 'morgan', true, '/agent why?', at));
+    await run(syncIssue(merging, { issue: 7 }));
+    expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.eventCursor).not.toBe(at);
+    await run(syncIssue(merging, { issue: 7 }));
+    expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.waiting?.on).toBe('engine');
+    expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
+  });
 
   it('traces a sandbox start error while answering a waiting run', async () => {
     const where = world();
@@ -518,7 +504,7 @@ describe('syncIssue', () => {
       const where = world();
       git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
       say(where, comment(8, 'morgan', true, '/agent what changed?', '2026-10-16T00:00:05.000Z'));
-      const { run } = services(where, [[start('f'), reply(said)]]);
+      const { run } = services(where, [[start('f'), reply(said)], [reply(said)]]);
       await run(Effect.andThen(waiting(where), syncIssue(granting(returns), { issue: 7 })));
       const stored = await run(Effect.flatMap(Store, st => st.get('run-7')));
       const asked = readTrace(where.data, 'run-7').flatMap(t =>
@@ -542,7 +528,7 @@ describe('syncIssue', () => {
       expect([stored.step, stored.status, asked, leaked]).toEqual([
         'merge',
         'waiting',
-        [`SessionStop: implement may not propose ${said.kind}`],
+        [`SessionStop: implement may not propose ${said.kind} here`],
         false,
       ]);
     });

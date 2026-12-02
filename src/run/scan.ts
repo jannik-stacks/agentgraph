@@ -52,7 +52,7 @@ const readIssueScan = (
       poll?.cursor ??
       (all.length
         ? new Date(
-            Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - debounce
+            Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - debounce - 1
           ).toISOString()
         : '');
     const columns = findTriggerColumns(graph);
@@ -83,7 +83,7 @@ const readIssueScan = (
             subject.plugin === subjects.tracker.plugin ? read(readIssueNumber(subject)) : subjects.read(subject),
           find: filter =>
             Object.keys(filter).join() === 'state' && filter.state === 'open' ? listing : subjects.find(filter),
-          events: at => Effect.map(at < cursor ? history : latest, events => events.filter(m => m.at > at)),
+          events: at => Effect.map(at < cursor ? history : latest, events => events.filter(m => m.at >= at)),
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
       );
@@ -98,7 +98,7 @@ export const scanIssuesAndRunningRuns = (
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
     const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, 0, fork);
-    const runs = all.filter(r => !isRunDone(r) || r.pendingChecks);
+    const runs = all.filter(r => !isRunDone(r) || r.pendingChecks || r.pendingComments);
     const from = pickNewest(...all.map(r => r.started));
     const open = listed.filter(t => !t.pull && isInScope(graph, t));
     const recent = from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from));

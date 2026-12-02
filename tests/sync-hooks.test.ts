@@ -1,4 +1,3 @@
-import { readIssueNumber } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
 import { defaults } from '../src/plugins/defaults.ts';
 import { eyes } from '../src/plugins/index.ts';
@@ -8,7 +7,6 @@ import { ConfigProvider, Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { readHookMoves, readEventOutcome, readIssueWithPull, readRunSpend } from '../src/run/events.ts';
-import { unmarkedNote } from '../src/verbs.ts';
 import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -53,7 +51,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('rename hello to greet');
     expect(specs[0]!.prompt).toContain('and keep the tests');
-    expect(specs[0]!.prompt).toContain(unmarkedNote);
+    expect(specs[0]!.prompt).toContain('propose an empty list');
     expect(specs[0]!.prompt).not.toContain('rewrite everything');
     expect(await run(syncIssue(all, { issue: 7 }))).toEqual([]);
     expect(specs).toHaveLength(1);
@@ -128,7 +126,7 @@ describe('syncIssue on the on: map of a workflow', () => {
   });
 
   it.each([
-    ['leaves it as context', {}, 0],
+    ['answers it in an aside', {}, 1],
     ['leaves it as context', { comment: 'none' as const }, 0],
   ])('%s on an unmarked comment when on is %o', async (_, on, sessions) => {
     const where = open();
@@ -149,13 +147,14 @@ describe('syncIssue on the on: map of a workflow', () => {
     const { specs, run } = services(where, [[start('f'), reply()]]);
     await run(Effect.andThen(waiting(where), syncIssue(hears({ changes_requested: 'answer' }), { issue: 7 })));
     expect(specs).toHaveLength(1);
-    expect(specs[0]!.prompt).toContain('changes requested\nhello.txt:1');
+    expect(specs[0]!.prompt).toContain('hello.txt:1');
+    expect(specs[0]!.prompt).toContain('requested changes');
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge', eventCursor: at(5) });
     expect(readTrace(where.data, 'run-7').find(t => 'outcome' in t)).toMatchObject({ outcome: { kind: 'answer' } });
   });
 
-  it('starts the router on an unmarked comment where a work run is live, and nowhere else', async () => {
-    const where = world();
+  it('answers an unmarked comment in an aside of the live work run instead of starting the router, and nowhere else', async () => {
+    const where = open();
     writeIssueAt(
       issuePath(where.tracker, 9),
       '---\ntitle: Other\nstate: open\nauthor: morgan\nlabels: []\n---\n\nOther.\n'
@@ -172,10 +171,10 @@ describe('syncIssue on the on: map of a workflow', () => {
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(waiting(where));
     const touched = await run(syncIssue(kit));
-    expect(touched.map(r => [r.workflow, readIssueNumber(r.subject)])).toEqual([['router', 7]]);
+    expect(touched.map(r => [r.id, r.workflow])).toEqual([['run-7', 'issue']]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('thanks, looks good');
-    expect(specs[0]!.prompt).toContain(unmarkedNote);
+    expect(specs[0]!.prompt).toContain('A person said this on #7');
     expect(await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(9) })))).toEqual([]);
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge', status: 'waiting' });
   });
@@ -313,7 +312,7 @@ describe('syncIssue with an on.event hook', () => {
     expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.25, input: 0, output: 0 });
     writeFileSync(`${log}.up`, '');
     await run(syncIssue(graph, { issue: 7 }));
-    expect(calls().map(c => c[3])).toEqual([null, 'none', 'none']);
+    expect(calls().map(c => c[3])).toEqual(['answer', 'none', 'none']);
     expect(readHookLines(where)).toEqual([
       { event: at(5), plugin: 'paid', move: 'none', usd: 0.25 },
       { event: at(5), plugin: 'flaky', move: 'answer', usd: 0.5 },
@@ -356,7 +355,7 @@ describe('syncIssue with an on.event hook', () => {
     ))!;
     const m = comment(7, 'morgan', true, 'rename hello', at(5));
     const moves = await run(readHookMoves(graph, issue, stored, [m]));
-    expect([calls().map(c => c[3]), [...moves.hooked]]).toEqual([[null, 'stop'], [[m.id, 'stop']]]);
+    expect([calls().map(c => c[3]), [...moves.hooked]]).toEqual([['answer', 'stop'], [[m.id, 'stop']]]);
   });
 
   it.each(['pass', 'back'] as const)('applies a %s said off a human wait once the run waits on a human', async move => {

@@ -20,8 +20,18 @@ import { getSha } from '../hash.ts';
 import { type Applied, makeSubject, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
-import { findRouter, pickNewest, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
-import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
+import {
+  engineRetry,
+  findRouter,
+  formatEventKey,
+  getReplyKey,
+  pickNewest,
+  readPending,
+  readIssueWithPull,
+  readRunSpend,
+  runHooks,
+} from './events.ts';
+import { type Checkout, type Run, type StoreError, type TrackerError, formatReason } from '../types.ts';
 
 export const useRunLink =
   (run: Run, session = run.sessions[run.step]?.id) =>
@@ -85,16 +95,11 @@ export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
           ...(from && { from }),
         });
       const thread = (t.pull ?? t.issue).number;
+      const answered = run.answers?.filter(a => a.answer !== engineRetry).length ?? 0;
+      const key = getSha(JSON.stringify([run.id, run.step, 'question', formatReason(run), answered, run.rounds]));
       yield* Effect.forEach(
         proposeQuestion(before, run, t, runs, subjects.tracker.studio, graph.registry.syntaxes[0], w.on.issues?.label),
-        p =>
-          writeOnce(
-            run,
-            thread,
-            getOperationKey(run, thread, p, JSON.stringify(['question', run.answers?.length, run.feedback])),
-            writeSubject(thread, p),
-            p
-          )
+        p => writeOnce(run, thread, key, writeSubject(thread, p), p)
       );
       if (subjects.handles(SetHeader)) {
         const spent = new Map(
@@ -125,7 +130,12 @@ export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
     const ended = isRunDone(run) && !(before && isRunDone(before));
     if (shown === !next.statusUnsynced && next === run && !ended) return run;
     const { statusUnsynced: _statusUnsynced, ...rest } = next;
-    const saved = { ...rest, ...(!shown && { statusUnsynced: true as const }) };
+    const pending = ended && readPending(run, yield* Stream.runCollect(store.read(run.id))).length > 0;
+    const saved = {
+      ...rest,
+      ...(!shown && { statusUnsynced: true as const }),
+      ...(pending && { pendingComments: true as const }),
+    };
     yield* store.put(saved);
     return saved;
   }).pipe(
@@ -170,7 +180,16 @@ const writeApplied = (run: Run, issue: number, key: string, applied: Applied) =>
 export const findAppliedBefore = (run: Run, issue: number, key: string, proposal?: Proposal) =>
   Effect.gen(function* () {
     const lines = yield* Stream.runCollect((yield* Store).read(run.id));
-    const traced = lines.findLast(t => 'applied' in t && t.applied.operation === key && t.applied.ok);
+    const traced = lines.findLast(
+      t =>
+        'applied' in t &&
+        t.applied.operation === key &&
+        t.applied.ok &&
+        (proposal?.kind !== 'comment' ||
+          (t.applied.issue === issue &&
+            t.applied.proposal.kind === 'comment' &&
+            t.applied.proposal.under === proposal.under))
+    );
     if (traced && 'applied' in traced) return traced.applied;
     const posted = proposal && (yield* runSubjectRequest(FindWrite, issue, { proposal }, key));
     return posted && (yield* writeApplied(run, issue, key, posted));
@@ -192,11 +211,20 @@ export const writeOnce = (
 
 const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
+export const findAnswered = ({ replyTo = [] }: Pick<Run, 'replyTo'>, key?: string) =>
+  replyTo.find(s => (key === undefined ? replyTo.length === 1 : formatEventKey(s.issue, s) === key));
+
+export const findAnsweredKey = (run: Pick<Run, 'replyTo'>, key?: string) => {
+  const a = findAnswered(run, key);
+  return a && formatEventKey(a.issue, a);
+};
+
 export const writeProposals = (
   run: Run,
   proposals: Proposal[],
   to?: number,
-  checkout?: { work: Checkout; tree: string }
+  checkout?: { work: Checkout; tree: string },
+  aside?: boolean
 ): Effect.Effect<Applied[], TrackerError | StoreError, Subjects | Store> =>
   Effect.gen(function* () {
     const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
@@ -206,13 +234,21 @@ export const writeProposals = (
     const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
     const sent = proposals
       .toSorted((a, b) => Number(b.kind === 'push') - Number(a.kind === 'push'))
-      .flatMap((p): [number, Proposal][] =>
-        p.kind !== 'comment'
-          ? [[n, p]]
-          : p.under !== undefined
-            ? [[run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p]]
-            : [[place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }]]
-      );
+      .map((p): [number, Proposal, string | undefined] => {
+        if (p.kind !== 'comment') return [n, p, undefined];
+        const answered = aside ? findAnswered(run, p.under) : undefined;
+        if (answered) {
+          const { under: _under, ...reply } = p;
+          return [
+            answered.issue,
+            answered.under === undefined ? reply : { ...reply, under: answered.under },
+            formatEventKey(answered.issue, answered),
+          ];
+        }
+        return p.under !== undefined
+          ? [run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p, undefined]
+          : [place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }, undefined];
+      });
     const applied: Applied[] = [];
     let refused = false;
     let thrown: TrackerError | undefined;
@@ -228,9 +264,11 @@ export const writeProposals = (
         issue,
         checkout
           ? getOperationKey(run, issue, proposed, `land:${i}`, p.kind === 'push' ? checkout.tree : undefined)
-          : randomUUID(),
+          : aside
+            ? getReplyKey(run.id, sent[i]![2])
+            : randomUUID(),
         writeSubject(issue, p, checkout?.work),
-        checkout && p
+        checkout || aside ? p : undefined
       );
       const a =
         p.kind === 'push'

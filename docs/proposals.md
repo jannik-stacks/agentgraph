@@ -38,7 +38,7 @@ The tracker holds changes under `.github/` or `.git/`, and changes that need non
 | `relation` | Result |
 | --- | --- |
 | `part` | Sub-issue with a required `size` of `XS`, `S`, `M`, `L` or `XL` and a matching `size/<size>` label. |
-| `follow-up`, `graph` | Separate issue with the relation as its label and a link to the source issue. A matching open title gets a comment. |
+| `follow-up`, `graph` | Separate issue with the relation as its label and a link to the source issue. An open issue with the same title and label gets a comment instead; a follow-up also needs the same source issue. Pull requests never do. |
 
 Each body must contain a `## Done when` heading. The engine checks the batch before filing. It refuses withheld source text, a part with an existing open title, a split three levels deep or an invalid reference to an earlier issue. It posts a task list of parts to the parent and starts the workflow on eligible `XL` parts. <!-- code: src/run/start.ts#createIssues src/run/start.ts#deepest -->
 

@@ -165,6 +165,11 @@ const writeNews = (run: Run, input: string, cursor: NewsCursor, t: IssueWithPull
 export const findUngranted = (step: string, proposals: readonly AgentProposal[], granted: readonly string[]) =>
   proposals.filter(p => !granted.includes(p.kind)).map(p => `${step} may not propose ${p.kind}`);
 
+export const findRetroFollowUps = (w: Pick<Workflow, 'on'>, proposals: readonly AgentProposal[]) =>
+  w.on.feedback && proposals.some(p => p.kind === 'issue' && p.relation === 'follow-up')
+    ? ['a retro files graph issues only; follow-ups come from the aside that answers the comment']
+    : [];
+
 const fail = (problems: string[]) => ({
   outcome: { kind: 'failed', checks: [], proposals: [], problems } satisfies Outcome,
 });
@@ -385,7 +390,7 @@ export const runAttempt = (
               'A comment started this run. When it does not ask for work, answer it with comment proposals only; that ends the run. When a later reply already settles it, propose nothing.',
             `Use ${sandboxPaths.scratch} for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.`,
             ...outside,
-            agent.returns.includes('issue') && (yield* readFiledIssues()),
+            agent.returns.includes('issue') && (yield* readFiledIssues(t.issue.number)),
             run.feedback,
             ending,
           ]);
@@ -534,7 +539,7 @@ export const runAttempt = (
       own,
       base,
       proposals,
-      problems: parsed.flatMap(p => p.problems),
+      problems: [...parsed.flatMap(p => p.problems), ...findRetroFollowUps(w, proposals)],
       replying,
       held,
       needsPull: !pulled,

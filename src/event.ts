@@ -130,6 +130,8 @@ export type RunLink = typeof RunLink.Type;
 export const makeStudioRunUrl = (studio: string, run: string) =>
   `${studio.replace(/\/+$/, '')}/runs/${encodeURIComponent(run)}`;
 
+export const settledLookbackMs = 86_400_000;
+
 export const findBranchPull = (issues: Issue[], branch: string | undefined) =>
   issues
     .filter((t): t is Issue & Required<Pick<Issue, 'pull'>> => branch !== undefined && t.pull?.branch === branch)

@@ -633,7 +633,7 @@ describe('compound engineering', () => {
     ]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain(
-      '## What a person said or pushed\n\n@morgan pushed abcdef0 Document the field\n\n@morgan approved: Fine, but the new field needs docs.'
+      '## What a person said or pushed\n\n@morgan pushed abcdef0 Document the field\n\n@morgan: Fine, but the new field needs docs.'
     );
 
     expect(commands.map(c => c.args.join(' ')).join('\n')).not.toContain('setup-ran');
@@ -647,7 +647,7 @@ describe('compound engineering', () => {
     const again = await run(syncIssue(looking));
     expect(again.map(r => [r.workflow, r.started])).toEqual([['retro', '2026-10-16T00:00:08.000Z']]);
     expect(specs.at(-1)!.prompt).toMatch(
-      /## What a person said or pushed\n\n@morgan pushed abcdef0 Document the field\n\n(?!@morgan approved)/
+      /## What a person said or pushed\n\n@morgan pushed abcdef0 Document the field\n\n(?!@morgan: Fine)/
     );
     expect((await run(retros)).map(r => r.workflow)).toEqual(['retro', 'retro']);
   });

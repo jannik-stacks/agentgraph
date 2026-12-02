@@ -3,7 +3,7 @@ import { Schema, Struct } from 'effect';
 export const OptionalText = Schema.optionalKey(Schema.String);
 const Names = Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String)));
 
-export const CommentId = Schema.String.check(Schema.isPattern(/^[\w-]+$/));
+export const CommentId = Schema.String.check(Schema.isPattern(/^[\w-]+([.:][\w-]+)*$/));
 
 const Comment = Schema.Struct({
   kind: Schema.Literal('comment'),
@@ -103,7 +103,13 @@ export const AgentProposal = Schema.Union([
     stacks_on: Schema.optionalKey(Schema.Int),
     depends_on: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Int))),
   }),
-  Schema.Struct({ kind, relation: Schema.Literals(['follow-up', 'graph']), title, body }),
+  Schema.Struct({
+    kind,
+    relation: Schema.Literals(['follow-up', 'graph']),
+    title,
+    body,
+    under: Schema.optionalKey(CommentId),
+  }),
   Ask,
   Stuck,
   Back,

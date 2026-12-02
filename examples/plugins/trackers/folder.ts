@@ -45,7 +45,13 @@ import {
   writeRebasedTree,
   commitPublishedTree,
 } from '../../../src/plugins/posts.ts';
-import { findPull, type PullExport, type PullMerge, type PullReview } from '../../../src/plugins/pulls.ts';
+import {
+  findPull,
+  splitApprovalNote,
+  type PullExport,
+  type PullMerge,
+  type PullReview,
+} from '../../../src/plugins/pulls.ts';
 import {
   formatWithheldNote,
   isBotLogin,
@@ -255,12 +261,14 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
     return readEvents(n);
   };
   const readIssueEvents = async (n: number) =>
-    (await readTimeline(n)).map(m => {
-      const trusted = m.trusted && (!trust || trust.includes(m.actor));
-      if (!m.comment) return { ...m, trusted };
-      const body = trusted || m.actor === me ? removeRunLink(m.comment.body) : formatWithheldNote(m.actor);
-      return { ...m, trusted, comment: { ...m.comment, body } };
-    });
+    (await readTimeline(n))
+      .map(m => {
+        const trusted = m.trusted && (!trust || trust.includes(m.actor));
+        if (!m.comment) return { ...m, trusted };
+        const body = trusted || m.actor === me ? removeRunLink(m.comment.body) : formatWithheldNote(m.actor);
+        return { ...m, trusted, comment: { ...m.comment, body } };
+      })
+      .flatMap(splitApprovalNote);
   const must = async (n: number) => {
     const t = await readIssue(dir, n);
     if (!t) throw new TrackerError({ status: 404, message: `no issue #${n}` });

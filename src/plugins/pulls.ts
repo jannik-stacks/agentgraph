@@ -1,6 +1,6 @@
 import { Effect, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { Comment, findBranchPull, type Issue, isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
+import { Comment, type Event, findBranchPull, type Issue, isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
 import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { makeTrackerError, onBranch, readSubject, runSubjectRequest, SubjectClose } from '../subjects.ts';
@@ -43,6 +43,14 @@ export const PullExport = Rpc.make('pull.export', {
   ),
   error: TrackerError,
 });
+
+export const splitApprovalNote = (m: Event): Event[] =>
+  m.kind === 'approved' && m.trusted && m.comment?.body.trim()
+    ? [
+        { ...m, comment: { ...m.comment, body: '' } },
+        { ...m, id: `${m.id}-note`, kind: 'comment', review: true },
+      ]
+    : [m];
 
 export const findPull = (issues: readonly Issue[], n: number, branch: string | undefined) => {
   const own = issues.find(t => t.number === n && t.pull);

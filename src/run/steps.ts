@@ -5,13 +5,15 @@ import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { findSubjects, readCheckoutBase, readSubject, type Subjects } from '../subjects.ts';
 import { makeOutcomeLine } from '../trace.ts';
-import { verbTable } from '../verbs.ts';
+import { isRemark, verbTable } from '../verbs.ts';
 import { getEvents } from '../context.ts';
 import { Sandbox } from '../sandbox.ts';
 import { ensureGraphRef, readGit, commitCheckout, readEngineVersions } from '../git.ts';
 import {
   readIssueWithPull,
   readEventOutcome,
+  formatEventKey,
+  writeHandled,
   readContinuedRun,
   writeReceivedEvents,
   findRouter,
@@ -55,6 +57,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         const queued = Option.isSome(t) ? yield* readEventOutcome(graph, w, current, t.value) : undefined;
         if (queued && (all || queued.outcome.kind !== 'answer' || w.concurrency === 'cancel')) {
           current = yield* runHooks(graph, current, 'delivery', { events: queued.events });
+          const handled = queued.events.filter(isRemark).map(m => formatEventKey(m.issue, m));
           yield* settle(
             queued.outcome,
             yield* readContinuedRun(
@@ -62,6 +65,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
               queued.events
             )
           );
+          yield* writeHandled(current, handled);
         }
         if (current.status === 'running') yield* admit(Option.getOrUndefined(t)?.issue);
       });
