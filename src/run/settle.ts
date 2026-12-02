@@ -144,7 +144,7 @@ const formatQuestionKey = (run: Run, t: IssueWithPull) =>
       run.step,
       'question',
       formatReason(run),
-      run.answers?.filter(a => a.answer !== engineRetry).length,
+      run.answers?.filter(a => a.answer !== engineRetry).length ?? 0,
       getEvents(t)
         .filter(m => m.trusted && !m.bot)
         .toSorted((a, b) => a.at.localeCompare(b.at))

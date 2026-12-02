@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { Effect } from 'effect';
+import { Effect, Stream } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { pickOwnerRun } from '../src/run/events.ts';
@@ -838,6 +838,26 @@ describe('a plain comment on the pull request of a run', () => {
       ['8#2026-10-16T00:00:05.000Z', '8#2026-10-16T00:00:06.000Z'],
       ['8#2026-10-16T00:00:07.000Z'],
     ]);
+  });
+
+  it('posts the pause notice of a step that keeps failing on the engine once across timer retries', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const dying = (minutes: number) =>
+      Effect.andThen(
+        Effect.sync(() => vi.setSystemTime(Date.parse('2026-10-16T00:10:00.000Z') + minutes * 60_000)),
+        Effect.updateService(syncIssue(merging, { issue: 7, marked: true }), Session, () => ({
+          open: () => Stream.die(new Error('spawn E2BIG')),
+        }))
+      );
+    for (const minutes of [0, 11, 32, 73, 154]) await run(dying(minutes));
+    const id = (await run(Effect.flatMap(Store, s => s.list())))[0]!.id;
+    const trace = readTrace(where.data, id);
+    const retries = trace.filter(
+      t => 'outcome' in t && t.outcome.kind === 'answer' && /engine error/.test(t.outcome.text)
+    );
+    const notices = readComments(where, 7).filter(m => m.comment!.body.includes('Paused on an agentgraph problem'));
+    expect([retries.length >= 2, notices.length]).toEqual([true, 1]);
   });
 
   it('answers a comment said just before its pull request closed without a merge, and ends the run', async () => {
