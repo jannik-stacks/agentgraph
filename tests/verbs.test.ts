@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { makePlugin, type Syntax } from '../src/plugin.ts';
-import { comments } from '../src/plugins/comments.ts';
+import { comments } from '../examples/plugins/comments.ts';
 import { formatRefusal } from '../src/verbs.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { runSteps } from '../src/run/steps.ts';
@@ -124,13 +124,13 @@ describe('the stop paths', () => {
     expect(await stopped(where, run)).toEqual(['stopped', ['closed']]);
   });
 
-  it('no longer stops on a comment', async () => {
+  it('stops on a stop comment', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(waiting(where));
     say(where, comment(7, 'morgan', true, '/agent:stop not needed', said));
     await run(syncIssue(merging, { issue: 7 }));
-    expect(await stopped(where, run)).toEqual(['waiting', []]);
+    expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
   });
 
   it('stops on the CLI', async () => {
@@ -232,6 +232,7 @@ describe('the comment syntax', () => {
     syntax: {
       match: event => (event.comment?.body === '!stop' ? { verb: 'stop', input: { why: 'bang' } } : undefined),
       format: ({ verb }) => `!${verb}`,
+      gesture: verb => `say !${verb}`,
     },
   });
 
@@ -264,9 +265,9 @@ describe('the comment syntax', () => {
     expect(formatRefusal(graph([{ ...bang.syntax!, refuse: () => undefined }]), m('!stop'), 'no run')).toBeUndefined();
   });
 
-  it('lives only in src/plugins', () => {
-    const files = readdirSync(join(import.meta.dirname, '..', 'src'), { recursive: true, encoding: 'utf8' }).filter(
-      f => f.endsWith('.ts') && !f.startsWith('plugins/')
+  it('lives outside src', () => {
+    const files = readdirSync(join(import.meta.dirname, '..', 'src'), { recursive: true, encoding: 'utf8' }).filter(f =>
+      f.endsWith('.ts')
     );
     const mark = /(?<![\w.-])\/agent(?![\w/-])/;
     const hits = files.filter(f => mark.test(readFileSync(join(import.meta.dirname, '..', 'src', f), 'utf8')));

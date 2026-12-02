@@ -180,6 +180,31 @@ describe('syncIssue', () => {
     expect(specs.map(s => s.prompt).join('\n')).toContain('the second one');
   });
 
+  it('answers the question of an agent step with a plain reply when no syntax is loaded', async () => {
+    const where = world();
+    const triage = { ...merging.workflows.issue, name: 'triage', on: { issues: { label: 'triage' } } };
+    const plain = {
+      ...merging,
+      workflows: { ...merging.workflows, triage },
+      registry: { ...merging.registry, syntaxes: [] },
+    };
+    say(where, comment(7, 'morgan', true, 'the second one', '2026-10-16T00:00:05.000Z'));
+    const { specs, run } = services(where, [
+      [start('a'), wrote('hello.txt', 'hello\n'), reply({ kind: 'comment', body: 'Thanks.' })],
+    ]);
+    await run(
+      Effect.flatMap(Store, s =>
+        s.put({
+          ...begin(triage, { id: 'triage-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+          status: 'waiting',
+          reason: 'Which one?',
+        })
+      )
+    );
+    await run(syncIssue(plain, { issue: 7 }));
+    expect(specs[0]?.prompt).toContain('the second one');
+  });
+
   it('takes a burst on a waiting run as one answer, and a label starts nothing while another run holds the issue', async () => {
     const where = world();
     const triage = { ...merging.workflows.issue, name: 'triage', on: { issues: { label: 'triage' } } };
@@ -375,7 +400,7 @@ describe('syncIssue', () => {
     say(where, comment(7, 'morgan', true, '/agent:restart', '2026-10-16T00:01:00.000Z'));
     say(where, comment(7, 'morgan', true, '/agent:cancel', '2026-10-16T00:01:01.000Z'));
     say(where, comment(7, 'morgan', true, '/agent:bogus', '2026-10-16T00:01:02.000Z'));
-    say(where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:01:02.500Z'));
+    say(where, comment(7, 'morgan', true, '/agent:wait', '2026-10-16T00:01:02.500Z'));
     say(where, comment(7, 'morgan', true, '/agent:restart:nope', '2026-10-16T00:01:03.000Z'));
     say(where, comment(7, 'mallory', false, '/agent:restart', '2026-10-16T00:01:04.000Z'));
     await run(Effect.all([syncIssue(kept), syncIssue(kept)], { concurrency: 'unbounded' }));
@@ -390,8 +415,8 @@ describe('syncIssue', () => {
     expect(replies).toEqual([
       'Only ana may use restart.',
       'cancel is turned off here.',
-      'bogus is not a verb. Use answer, cancel, restart or a workflow name.',
-      'stop is not a verb. Use answer, cancel, restart or a workflow name. To stop a run, close the issue.',
+      'bogus is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
+      'wait is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
       'issue has no step nope. Its steps are triage, implement, review, merge.',
     ]);
   });

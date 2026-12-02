@@ -7,7 +7,8 @@
     "paths": {
       "react": ["./node_modules/@types/react/index.d.ts"],
       "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"],
-      "d3-scale": ["./node_modules/@types/d3-scale/index.d.ts"]
+      "d3-scale": ["./node_modules/@types/d3-scale/index.d.ts"],
+      "@jannik-stacks/agi/plugins": ["../src/plugin.ts"]
     },
     "jsx": "react-jsx",
     "strict": true,

@@ -1,4 +1,4 @@
-import { comments } from '../src/plugins/comments.ts';
+import { comments } from '../examples/plugins/comments.ts';
 import { defaults } from '../src/plugins/defaults.ts';
 import { eyes } from '../src/plugins/index.ts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -217,7 +217,7 @@ const hooked = async (files: Record<string, string>) => {
       ...merging,
       dir,
       registry: await readPlugins(
-        [comments(), ...loaded],
+        [comments(), defaults(), ...loaded],
         Object.fromEntries(Object.keys(files).map(n => [n, { log }]))
       ),
     },
@@ -230,7 +230,7 @@ describe('syncIssue with an on.event hook', () => {
   it('wakes on the mention plugin, stays on none, and asks it once for each event', async () => {
     const graph = {
       ...merging,
-      registry: await readPlugins([comments(), mentionPlugin()], { mention: { words: ['@kit-bot'] } }),
+      registry: await readPlugins([comments(), defaults(), mentionPlugin()], { mention: { words: ['@kit-bot'] } }),
     };
     const where = open();
     say(where, comment(8, 'morgan', true, 'thanks all', at(4)));
@@ -331,6 +331,7 @@ describe('syncIssue with an on.event hook', () => {
         )
       ))!,
       step: 'implement',
+      status: 'running' as const,
     };
     const m = comment(7, 'morgan', true, 'rename hello', at(5));
     const { run } = services(where, []);
@@ -526,6 +527,32 @@ export default makePlugin<typeof settings.Type>({
     expect(off.registry.hooks.map(h => h.plugin)).toEqual(['tally']);
     expect(Object.keys(off.registry.triggers)).toEqual(Object.keys(on.registry.triggers));
     expect([off.lines, off.status, off.meta]).toEqual([on.lines, on.status, { tally: on.meta?.tally }]);
+  });
+
+  it.each([
+    ['waiting', 'issue'],
+    ['done', 'retro'],
+  ] as const)('puts 👀 once on a plain review reply that starts a retro next to a %s run', async (status, holder) => {
+    const registry = await readPlugins([defaults(), eyes()]);
+    const retro = { ...issue, name: 'retro', on: { feedback: {} } };
+    const graph = { ...merging, workflows: { ...merging.workflows, retro }, dir: tmp('retro-eyes'), registry };
+    const where = open();
+    const m = comment(8, 'morgan', true, 'why this name?', at(5));
+    say(where, { ...m, comment: { ...m.comment!, id: 'r5', path: 'hello.txt', line: 1, under: 'r1' } });
+    const { run } = services(where, [[start('f'), reply()]]);
+    const settle = Effect.flatMap(Store, s =>
+      Effect.flatMap(s.get('run-7'), r => s.put(status === 'done' ? { ...r!, status, ended: at(3) } : r!))
+    );
+    await run(Effect.andThen(Effect.andThen(waiting(where), settle), syncIssue(graph, { issue: 7 })));
+    const runs = await run(Effect.flatMap(Store, s => s.list()));
+    expect([
+      readFileSync(issuePath(where.tracker, 8, 'reactions'), 'utf8'),
+      runs.find(r => r.workflow === holder)?.meta,
+    ]).toEqual(['eyes r5\n', { eyes: { reactions: [{ issue: 8, comment: 'r5', review: true }] } }]);
+    const reacted = runs.flatMap(r =>
+      readTrace(where.data, r.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')
+    );
+    expect(reacted).toHaveLength(1);
   });
 });
 

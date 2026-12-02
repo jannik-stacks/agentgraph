@@ -1,6 +1,6 @@
 # agentgraph example
 
-This repository's graph starts from `/agent` comments. Its triager writes a brief; the implementor works on `agentgraph/<issue>` for up to four tries, running script checks before judges. A human reviews and merges.
+This repository's graph starts when a maintainer adds the `agent:ready` label to an issue. Its triager writes a brief; the implementor works on `agentgraph/<issue>` for up to four tries, running script checks before judges. A human reviews and merges.
 
 These are this graph's conventions. Other graphs choose their own triggers, checks and proposal grants.
 

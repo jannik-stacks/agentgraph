@@ -7,7 +7,6 @@ import type { HarnessSettings } from './src/harnesses.ts';
 import {
   board,
   box,
-  comments,
   defaults,
   eyes,
   github,
@@ -22,18 +21,5 @@ import {
 export default {
   harnesses: [opencode(), claude(), pi(), makeCodexHarness()],
   providers: makeProviders(),
-  plugins: [
-    github(),
-    local(),
-    box(),
-    none(),
-    token(),
-    password(),
-    comments(),
-    defaults(),
-    eyes(),
-    board(),
-    limits(),
-    schedule(),
-  ],
+  plugins: [github(), local(), box(), none(), token(), password(), defaults(), eyes(), board(), limits(), schedule()],
 } satisfies HarnessSettings;
