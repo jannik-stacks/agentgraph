@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
 import { findSubjects, readSubject } from '../src/subjects.ts';
@@ -32,6 +32,7 @@ const followUp = {
   body: `${asked}\n\n## Done when\nEvery helper takes the same form.`,
 };
 const answer = { kind: 'comment', body: 'Filed "Make 0x prefixing consistent".' };
+const replied = `${answer.body}\n\n#9`;
 
 const land = (where: ReturnType<typeof world>, at: string) => {
   writeIssueAt(
@@ -62,13 +63,16 @@ const setup = () => {
 };
 
 describe('a plain comment on the pull request of a run', () => {
-  it('reaches no session at a human wait when a router exists and the work run does not hear plain comments', async () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-10-16T00:10:00.000Z') }));
+  afterEach(() => void vi.useRealTimers());
+
+  it('reaches the work run at a human wait when a router exists, though the run does not hear plain comments', async () => {
     const { where, specs, run } = setup();
     await run(waiting(where));
     say(where, comment(8, 'morgan', true, asked, '2026-10-16T00:00:05.000Z'));
     await run(syncIssue(routed, { issue: 7, marked: true }));
     await run(syncIssue(routed, { issue: 8, marked: true }));
-    expect([specs.length, (await run(Effect.flatMap(Store, s => s.list()))).map(r => r.id)]).toEqual([0, ['run-7']]);
+    expect([specs.length, (await run(Effect.flatMap(Store, s => s.list()))).map(r => r.id)]).toEqual([1, ['run-7']]);
   });
 
   it('is answered once at a human wait, and a later merge ends the run', async () => {
@@ -79,7 +83,7 @@ describe('a plain comment on the pull request of a run', () => {
     land(where, '2026-10-16T00:08:00.000Z');
     await run(syncIssue(heard, { issue: 7, marked: true }));
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
-    expect(await readOutcome(run)).toEqual({ status: 'done', replies: [answer.body], filed: [followUp.title] });
+    expect(await readOutcome(run)).toEqual({ status: 'done', replies: [replied], filed: [followUp.title] });
   });
 
   it('is handled when the merge lands in the same quiet window', async () => {
@@ -90,7 +94,7 @@ describe('a plain comment on the pull request of a run', () => {
     await run(syncIssue(heard, { issue: 7, marked: true }));
     await run(syncIssue(heard, { issue: 7, marked: true }));
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
-    expect(await readOutcome(run)).toEqual({ status: 'done', replies: [answer.body], filed: [followUp.title] });
+    expect(await readOutcome(run)).toEqual({ status: 'done', replies: [replied], filed: [followUp.title] });
   });
 
   it('wakes the ended run when it comes after the merge', async () => {
@@ -101,7 +105,7 @@ describe('a plain comment on the pull request of a run', () => {
     say(where, comment(8, 'morgan', true, asked, '2026-10-16T00:05:00.000Z'));
     await run(syncIssue(heard, { issue: 7, marked: true }));
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
-    expect(await readOutcome(run)).toEqual({ status: 'done', replies: [answer.body], filed: [followUp.title] });
+    expect(await readOutcome(run)).toEqual({ status: 'done', replies: [replied], filed: [followUp.title] });
   });
 
   it('wakes the ended run of a graph with a router, whatever the comment move', async () => {
@@ -111,7 +115,7 @@ describe('a plain comment on the pull request of a run', () => {
     land(where, '2026-10-16T00:00:25.000Z');
     await run(syncIssue(routed, { issue: 7, marked: true }));
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
-    expect(await readOutcome(run)).toEqual({ status: 'done', replies: [answer.body], filed: [followUp.title] });
+    expect(await readOutcome(run)).toEqual({ status: 'done', replies: [replied], filed: [followUp.title] });
   });
 
   it('stays silent once when the session proposes nothing', async () => {

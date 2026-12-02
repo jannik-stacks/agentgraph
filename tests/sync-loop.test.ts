@@ -242,7 +242,7 @@ describe('syncIssue', () => {
     expect(git(where.origin, 'rev-parse', 'agentgraph/7')).toBe(git(where.origin, 'rev-parse', 'main'));
   });
 
-  it('answers a burst of review comments once, under the newest thread, and holds none of them once answered', async () => {
+  it('answers a burst of review comments once, under the thread the reply names, and holds none of them once answered', async () => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
     const line = (id: string, body: string, at: string): Event => ({
@@ -251,7 +251,9 @@ describe('syncIssue', () => {
     });
     say(where, line('r1', '/agent why hello?', '2026-10-16T00:00:05.000Z'));
     say(where, line('r2', '/agent and CHAT.md?', '2026-10-16T00:00:06.000Z'));
-    const { run } = services(where, [[start('f'), reply({ kind: 'comment', body: 'Both asked for.' })]]);
+    const { run } = services(where, [
+      [start('f'), reply({ kind: 'comment', body: 'Both asked for.', under: '2026-10-16T00:00:06.000Z' })],
+    ]);
     const [answered] = await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([
@@ -691,7 +693,7 @@ describe('scanIssuesAndRunningRuns', () => {
       );
     await Effect.runPromise(scanIssuesAndRunningRuns(unmarked).pipe(Effect.provide(layer)));
     expect(listings).toBe(1);
-    expect(cursors).toEqual(prior ? [started, ''] : ['']);
+    expect(cursors).toEqual(prior ? ['2026-10-15T23:59:59.999Z', ''] : ['']);
   });
 
   it('drives a commanded issue and a parked one with a new answer, and skips an unmarked one and one waiting with nothing new', async () => {

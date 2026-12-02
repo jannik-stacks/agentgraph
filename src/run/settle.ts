@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { Effect, Stream, Schedule } from 'effect';
 import { type Workflow, isQuiet, isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
-import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../context.ts';
+import { type IssueWithPull, findIssueStatus, formatStatusHeader, getEvents, proposeQuestion } from '../context.ts';
 import { Store, readLockedRun } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { LockHeldError } from '../owner.ts';
@@ -20,8 +20,8 @@ import { getSha } from '../hash.ts';
 import { type Applied, makeSubject, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
-import { findRouter, pickNewest, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
-import { type Checkout, type Run, type StoreError, type TrackerError } from '../types.ts';
+import { engineRetry, findRouter, pickNewest, readIssueWithPull, readRunSpend, runHooks } from './events.ts';
+import { type Checkout, type Run, type StoreError, type TrackerError, formatReason } from '../types.ts';
 
 export const useRunLink =
   (run: Run, session = run.sessions[run.step]?.id) =>
@@ -87,14 +87,7 @@ export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
       const thread = (t.pull ?? t.issue).number;
       yield* Effect.forEach(
         proposeQuestion(before, run, t, runs, subjects.tracker.studio, graph.registry.syntaxes[0], w.on.issues?.label),
-        p =>
-          writeOnce(
-            run,
-            thread,
-            getOperationKey(run, thread, p, JSON.stringify(['question', run.answers?.length, run.feedback])),
-            writeSubject(thread, p),
-            p
-          )
+        p => writeOnce(run, thread, formatQuestionKey(run, t), writeSubject(thread, p), p)
       );
       if (subjects.handles(SetHeader)) {
         const spent = new Map(
@@ -144,6 +137,30 @@ export const writeAppliedTrace = (id: string, step: string, applied: Applied[]) 
     store.trace(id, ...applied.filter(a => !a.operation).map(a => ({ at: new Date().toISOString(), step, applied: a })))
   );
 
+const formatQuestionKey = (run: Run, t: IssueWithPull) =>
+  getSha(
+    JSON.stringify([
+      run.id,
+      run.step,
+      'question',
+      formatReason(run),
+      run.answers?.filter(a => a.answer !== engineRetry).length,
+      getEvents(t)
+        .filter(m => m.trusted && !m.bot)
+        .toSorted((a, b) => a.at.localeCompare(b.at))
+        .at(-1)?.id,
+    ])
+  );
+
+export const formatSlotKey = <P>(
+  run: Run,
+  slot: string,
+  kind: string,
+  ps: readonly P[],
+  i: number,
+  by: (p: P) => unknown
+) => getSha(JSON.stringify([run.id, slot, kind, by(ps[i]!), ps.slice(0, i).filter(p => by(p) === by(ps[i]!)).length]));
+
 export const getOperationKey = (run: Run, issue: number, proposal: Proposal, slot: string, tree?: string) =>
   getSha(
     JSON.stringify([
@@ -170,7 +187,16 @@ const writeApplied = (run: Run, issue: number, key: string, applied: Applied) =>
 export const findAppliedBefore = (run: Run, issue: number, key: string, proposal?: Proposal) =>
   Effect.gen(function* () {
     const lines = yield* Stream.runCollect((yield* Store).read(run.id));
-    const traced = lines.findLast(t => 'applied' in t && t.applied.operation === key && t.applied.ok);
+    const traced = lines.findLast(
+      t =>
+        'applied' in t &&
+        t.applied.operation === key &&
+        t.applied.ok &&
+        (proposal?.kind !== 'comment' ||
+          (t.applied.issue === issue &&
+            t.applied.proposal.kind === 'comment' &&
+            t.applied.proposal.under === proposal.under))
+    );
     if (traced && 'applied' in traced) return traced.applied;
     const posted = proposal && (yield* runSubjectRequest(FindWrite, issue, { proposal }, key));
     return posted && (yield* writeApplied(run, issue, key, posted));
@@ -192,11 +218,15 @@ export const writeOnce = (
 
 const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
+export const findAnswered = (run: Pick<Run, 'replyTo'>, id?: string) =>
+  id === undefined ? (run.replyTo?.length === 1 ? run.replyTo[0] : undefined) : run.replyTo?.find(s => s.id === id);
+
 export const writeProposals = (
   run: Run,
   proposals: Proposal[],
   to?: number,
-  checkout?: { work: Checkout; tree: string }
+  checkout?: { work: Checkout; tree: string },
+  slot?: string
 ): Effect.Effect<Applied[], TrackerError | StoreError, Subjects | Store> =>
   Effect.gen(function* () {
     const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
@@ -206,13 +236,21 @@ export const writeProposals = (
     const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
     const sent = proposals
       .toSorted((a, b) => Number(b.kind === 'push') - Number(a.kind === 'push'))
-      .flatMap((p): [number, Proposal][] =>
-        p.kind !== 'comment'
-          ? [[n, p]]
-          : p.under !== undefined
-            ? [[run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p]]
-            : [[place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }]]
-      );
+      .map((p): [number, Proposal, string | undefined] => {
+        if (p.kind !== 'comment') return [n, p, undefined];
+        const answered = slot === undefined ? undefined : findAnswered(run, p.under);
+        if (answered) {
+          const { under: _under, ...reply } = p;
+          return [
+            answered.issue,
+            answered.under === undefined ? reply : { ...reply, under: answered.under },
+            answered.id,
+          ];
+        }
+        return p.under !== undefined
+          ? [run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p, undefined]
+          : [place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }, undefined];
+      });
     const applied: Applied[] = [];
     let refused = false;
     let thrown: TrackerError | undefined;
@@ -228,9 +266,11 @@ export const writeProposals = (
         issue,
         checkout
           ? getOperationKey(run, issue, proposed, `land:${i}`, p.kind === 'push' ? checkout.tree : undefined)
-          : randomUUID(),
+          : slot
+            ? formatSlotKey(run, slot, p.kind, sent, i, ([, , answered]) => answered)
+            : randomUUID(),
         writeSubject(issue, p, checkout?.work),
-        checkout && p
+        checkout || slot ? p : undefined
       );
       const a =
         p.kind === 'push'

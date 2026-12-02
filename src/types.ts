@@ -113,7 +113,9 @@ export const Checkpoint = Schema.Struct({
   restarted: Flag,
   retried: Flag,
   eventCursor: OptionalText,
-  replyTo: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, under: OptionalText })))),
+  replyTo: Schema.optionalKey(
+    Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, id: OptionalText, under: OptionalText })))
+  ),
   stackBase: Schema.optionalKey(
     Schema.Struct({
       pull: PositiveInt,
@@ -389,6 +391,8 @@ export const Trace = Schema.Union([
   Schema.Struct({ ...LineFields, event: Event }),
   Schema.Struct({ ...LineFields, call: VerbCall, meta: RunFields.meta }),
   Schema.Struct({ ...LineFields, inputs: Schema.Struct({ since: Schema.String }) }),
+  Schema.Struct({ ...LineFields, handled: Schema.Struct({ events: Strings, why: OptionalText }) }),
+  Schema.Struct({ ...LineFields, batch: Schema.Struct({ events: Strings }) }),
   Schema.Struct({
     ...LineFields,
     hook: Schema.Struct({

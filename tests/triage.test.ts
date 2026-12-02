@@ -161,7 +161,7 @@ describe('triage', () => {
     ]);
     writeIssueAt(
       issuePath(where.tracker, 2),
-      '---\ntitle: the docs\nstate: open\nauthor: morgan\nlabels: []\n---\n\nDocs.\n'
+      '---\ntitle: the docs\nstate: open\nauthor: agentgraph[bot]\nlabels: [follow-up]\n---\n\nDocs.\n\nFound while working on #1\n'
     );
     where.label(1);
     const crash = (after: (p: Proposal) => boolean) =>

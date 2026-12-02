@@ -1,16 +1,17 @@
 import { Effect, Option, Schema, Stream } from 'effect';
-import { type Issue, type Event, Move, isSameSubject, readIssueNumber } from '../event.ts';
+import { type Issue, type Event, Move, isRunOn, isSameSubject, readIssueNumber, settledLookbackMs } from '../event.ts';
 import { type HookContext, Patch, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import { OptionalText, type Proposal } from '../proposal.ts';
 import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
-import { type Workflow, isRunDone, isQuiet, getStepReturns } from '../workflow.ts';
+import { type Workflow, isRunDone, isQuiet, getStepReturns, isHumanWaitStep } from '../workflow.ts';
 import {
   getEventOutcome,
   isCommand,
   isParked,
+  isRemark,
   makeCallEvent,
   makeEventWithCall,
   mergeOutcomes,
@@ -25,7 +26,7 @@ import { makeDispatch } from '../dispatch.ts';
 import { makeItemData } from './item.ts';
 import { spendMeasures, type Watch } from '../result.ts';
 import { readTotal } from './totals.ts';
-import { findRunPull, readWorkedPull } from './pull/branch.ts';
+import { findRunPull, formatRunBranch, readWorkedPull } from './pull/branch.ts';
 import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
 export const isInScope = (graph: Graph, issue?: Issue) =>
@@ -139,6 +140,42 @@ export const findRouter = (graph: Graph) =>
 export const isDeliveredTo = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>
   m.kind !== 'comment' || !findRouter(graph) || !!graph.workflows[name]?.on.issue_comment;
 
+export const formatEventKey = (issue: number, m: Pick<Event, 'id'>) => `${issue}#${m.id}`;
+
+export const readHandled = (trace: readonly Trace[]) =>
+  new Set(trace.flatMap(t => ('handled' in t ? t.handled.events : [])));
+
+export const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
+
+export const findOpenBatch = (trace: readonly Trace[]) => {
+  const handled = readHandled(trace);
+  const resumed = trace.findLastIndex(t => 'outcome' in t && t.outcome.kind === 'answer' && t.outcome.text === '');
+  const batches = trace.flatMap((t, i) => ('batch' in t ? [{ events: t.batch.events, i }] : []));
+  const events = batches.at(-1)?.events;
+  if (!events || events.every(k => handled.has(k))) return undefined;
+  const tries = batches.filter(b => b.i > resumed && b.events.join('\n') === events.join('\n')).length;
+  return { events, tries };
+};
+
+export const findAnswerer = (w: Workflow, step: string) => {
+  const wait = [w.steps.find(s => s.name === step), ...w.steps].find(s => s !== undefined && isHumanWaitStep(s));
+  const to = w.steps.find(s => s.name === wait?.back?.to) ?? wait;
+  return wait && to && 'agent' in to.does ? { wait, to, agent: to.does.agent } : undefined;
+};
+
+export const pickOwnerRun = (graph: Graph, runs: readonly Run[], m: Pick<Event, 'issue'>, branch?: string) => {
+  const router = findRouter(graph)?.name;
+  const worked = runs.filter(r => {
+    const w = graph.workflows[r.workflow];
+    return w && r.workflow !== router && !isRetro(graph, r) && findAnswerer(w, r.step);
+  });
+  const pulled =
+    branch === undefined ? [] : worked.filter(r => formatRunBranch(graph.workflows[r.workflow], r) === branch);
+  return (pulled.length ? pulled : worked.filter(r => isRunOn(r, m.issue)))
+    .toSorted((a, b) => a.started.localeCompare(b.started) || a.id.localeCompare(b.id))
+    .at(-1);
+};
+
 export const pickEventOutcome = (
   graph: Graph,
   w: Workflow,
@@ -151,7 +188,7 @@ export const pickEventOutcome = (
   const delivered = { ...m, issue: readIssueNumber(run.subject) };
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
   const outcome =
-    tell || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m)
+    tell || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m) || isRemark(m)
       ? (getEventOutcome(graph, w, run, delivered, lined, target, o.hooked?.get(m.id)) ??
         (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
       : undefined;
@@ -367,14 +404,17 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
     const moves = yield* readHookMoves(graph, w, run, events, trace);
     const fresh = [...events, ...findCallEvents(trace, 'run').filter(m => m.at > since)];
     const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, ...moves }, m, fresh);
+    const step = w.steps.find(s => s.name === run.step);
+    const waits = step !== undefined && isHumanWaitStep(step);
     const taken = fresh.filter(m => take(m));
-    const outcome = mergeOutcomes(taken.map(m => take(m)!));
-    return outcome && { outcome, at: pickNewest(...taken.map(m => m.at))!, events: taken };
+    const remarks = taken.filter(m => waits && take(m)!.kind === 'answer' && isRemark(m));
+    const kept = taken.filter(m => !remarks.includes(m));
+    const outcome = mergeOutcomes(kept.map(m => take(m)!));
+    const at = pickNewest(since, ...kept.map(m => m.at).filter(a => remarks.every(r => a < r.at)))!;
+    return outcome && { outcome, at, events: kept };
   });
 
 export const isRetro = (graph: Graph, r: Pick<Run, 'workflow'>) => !!graph.workflows[r.workflow]?.on.feedback;
-
-const settledLookbackMs = 86_400_000;
 
 export const findSettledRuns = (graph: Graph, w: Pick<Workflow, 'name' | 'on'>, all: Run[]) => {
   const router = findRouter(graph)?.name;

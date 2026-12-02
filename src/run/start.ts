@@ -2,11 +2,19 @@ import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
 import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
-import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
+import {
+  type Applied,
+  type Issue,
+  type VerbCall,
+  isRunOn,
+  makeSubject,
+  readIssueNumber,
+  type Subject,
+} from '../event.ts';
 import { Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
-import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
+import { findAnswered, findAppliedBefore, formatSlotKey, getOperationKey, writeOnce, useRunLink } from './settle.ts';
 import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
@@ -51,15 +59,21 @@ const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerErro
     )
   );
 
-export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =>
+export const createIssues = (w: Workflow, run: Run, children: IssueProposal[], slot?: string) =>
   Effect.gen(function* () {
     if (children.length === 0) return [];
     const { tracker } = yield* Subjects;
     const n = readIssueNumber(run.subject);
     const issue = yield* readSubject(n);
     const depth = yield* findIssueDepth(n);
-    const open = new Map((yield* findSubjects({ state: 'open' })).map(t => [t.title.trim().toLowerCase(), t.number]));
-    const keys = children.map((p, i) => getOperationKey(run, n, p, `file:${i}`));
+    const listed = yield* findSubjects({ state: 'open' });
+    const open = new Set(listed.map(t => t.title.trim().toLowerCase()));
+    const answers = (p: IssueProposal) => findAnswered(run, 'under' in p ? p.under : undefined)?.id;
+    const keys = children.map((p, i) =>
+      slot === undefined
+        ? getOperationKey(run, n, p, `file:${i}`)
+        : formatSlotKey(run, slot, 'file', children, i, answers)
+    );
     const cached = yield* Effect.forEach(children, (p, i) =>
       findAppliedBefore(run, n, keys[i]!, isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined)
     );
@@ -98,7 +112,10 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
             ...(p.depends_on ?? []).map(k => `Depends on #${numbers[k - 1]}`),
           ].join('\n')
         : `Found while working on #${n}`;
-      const same = isPart(p) ? undefined : open.get(p.title.trim().toLowerCase());
+      const same = isPart(p)
+        ? undefined
+        : listed.find(t => t.title.trim().toLowerCase() === p.title.trim().toLowerCase() && isAddable(t, p.relation, n))
+            ?.number;
       if (same !== undefined) {
         const comment: Proposal = { kind: 'comment', body: [p.body, links].join('\n\n') };
         applied.push(yield* writeOnce(run, same, key, writeSubject(same, comment), comment));
@@ -130,9 +147,14 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[]) =
     return applied;
   }).pipe(useRunLink(run));
 
-export const readFiledIssues = () =>
+const isAddable = (t: Issue, relation: string, source: number) =>
+  !t.pull &&
+  t.labels.includes(relation) &&
+  (relation === 'graph' || t.body.trimEnd().endsWith(`Found while working on #${source}`));
+
+export const readFiledIssues = (source: number) =>
   Effect.map(findSubjects({ state: 'open' }), open => {
-    const listed = open.filter(t => t.labels.some(l => l === 'follow-up' || l === 'graph'));
+    const listed = open.filter(t => isAddable(t, 'follow-up', source) || isAddable(t, 'graph', source));
     return (
       listed.length > 0 &&
       `Open follow-up and graph issues. To add to one, propose an issue with its exact title:\n${listed.map(t => `- #${t.number} ${t.title}`).join('\n')}`

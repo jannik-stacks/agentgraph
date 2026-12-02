@@ -52,7 +52,7 @@ const readIssueScan = (
       poll?.cursor ??
       (all.length
         ? new Date(
-            Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - debounce
+            Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - debounce - 1
           ).toISOString()
         : '');
     const columns = findTriggerColumns(graph);
@@ -83,7 +83,7 @@ const readIssueScan = (
             subject.plugin === subjects.tracker.plugin ? read(readIssueNumber(subject)) : subjects.read(subject),
           find: filter =>
             Object.keys(filter).join() === 'state' && filter.state === 'open' ? listing : subjects.find(filter),
-          events: at => Effect.map(at < cursor ? history : latest, events => events.filter(m => m.at > at)),
+          events: at => Effect.map(at < cursor ? history : latest, events => events.filter(m => m.at >= at)),
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
       );

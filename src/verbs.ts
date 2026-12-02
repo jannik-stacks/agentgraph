@@ -179,13 +179,20 @@ export function pickVerbTarget(
 export const unmarkedNote =
   'This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.';
 
+const formatLineNote = ({ comment: c, call }: Event) =>
+  `${c!.path}${c!.line ? `:${c!.line}` : ''}, id ${c!.under ?? c!.id}: ${call?.input.text ?? c!.body}`;
+
+export const isRemark = (m: Event) =>
+  m.trusted && !m.bot && ['comment', 'changes_requested'].includes(m.kind) && !!m.comment?.body.trim() && !m.call;
+
 export function pickEventMove(graph: Triggers, w: Workflow, run: Run, m: Event, hooked?: Move): Move | undefined {
   const step = w.steps.find(s => s.name === run.step);
   const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
   const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
   const triggers = Object.entries(graph.registry.triggers);
   const listed = triggers.map(([key, t]) => (!m.bot && Object.hasOwn(w.on, key) ? t.move?.(m, w.on[key]) : undefined));
-  return [hooked, ...listed, ...triggers.map(([, t]) => t.move?.(m))].map(usable).find(Boolean);
+  const remark = human && m.kind === 'comment' && isRemark(m) ? ('answer' as const) : undefined;
+  return [hooked, ...listed, ...triggers.map(([, t]) => t.move?.(m)), remark].map(usable).find(Boolean);
 }
 
 export function getEventOutcome(
@@ -213,12 +220,12 @@ export function getEventOutcome(
   if (move === 'pass') return { kind: 'pass' };
   const notes = lined.flatMap(l =>
     m.kind === 'changes_requested' && l.trusted && l.kind === 'comment' && l.comment?.path && l.at <= m.at
-      ? `${l.comment.path}${l.comment.line ? `:${l.comment.line}` : ''}, id ${l.comment.under ?? l.comment.id}: ${l.call?.input.text ?? l.comment.body}`
+      ? formatLineNote(l)
       : []
   );
   const why = m.call
     ? ((call ?? m.call).input.text ?? '')
-    : [m.comment?.body.trim() || m.kind.replace('_', ' '), ...notes].join('\n');
+    : [(m.comment?.path ? formatLineNote(m) : m.comment?.body.trim()) || m.kind.replace('_', ' '), ...notes].join('\n');
   if (move !== 'answer') return { kind: move, why };
   return { kind: 'answer', text: m.kind === 'comment' && !m.call ? `${why}\n\n${unmarkedNote}` : why };
 }

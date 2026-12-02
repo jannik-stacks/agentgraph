@@ -1,101 +1,163 @@
 import { Effect } from 'effect';
-import { context, getEvents } from '../context.ts';
+import { context, formatEventLine, getEvents } from '../context.ts';
 import { type Workflow, getStepReturns, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { Sandbox } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import type { Event, Issue } from '../event.ts';
-import { readIssueWithPull, writeReceivedEvents } from './events.ts';
+import { readSubject } from '../subjects.ts';
+import { findAnswerer, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
 import { makeAgentSessionSpec, runSession } from './execute.ts';
-import { writeAppliedTrace, writeProposals, useRunLink } from './settle.ts';
-import { findUngranted, parseProposals, proposalExamples } from './attempt.ts';
-import { createIssues, type IssueProposal } from './start.ts';
-import type { Proposal } from '../proposal.ts';
+import { writeAppliedTrace, writeProposals, useRunLink, findAnswered } from './settle.ts';
+import { parseProposals, proposalExamples } from './attempt.ts';
+import { createIssues } from './start.ts';
+import type { AgentProposal, Proposal } from '../proposal.ts';
 import { SessionStop, type Run } from '../types.ts';
+import { Store } from '../store.ts';
+
+const shapes: Partial<Record<AgentProposal['kind'], string>> = {
+  comment: proposalExamples.comment.split('\n')[0]!.replace(/}$/, ',"under":"<id of the comment you answer>"}'),
+  issue: proposalExamples.issue.split('\n')[1]!.replace(/}$/, ',"under":"<id of the comment that asked for it>"}'),
+  back: proposalExamples.back,
+};
+
+export const runAsideHooks = (w: Workflow, run: Run, graph: Graph) =>
+  Effect.gen(function* () {
+    if (!findAnswerer(w, run.step)) return { run, why: `no step of ${w.name} answers comments` };
+    const { labels, events } = yield* readSubject(run.subject);
+    const hooked = yield* runSessionHooks(graph, run, { labels, events });
+    const why = hooked.call?.input.why;
+    if (why === undefined) yield* Effect.flatMap(Store, s => s.put(hooked.run));
+    return { run: hooked.run, why };
+  });
 
 export const runAside = (
   w: Workflow,
   run: Run,
   graph: Graph,
-  text: string,
-  pr: Issue & { pull: NonNullable<Issue['pull']> },
-  m: Event
+  remarks: readonly Event[],
+  pr: (Issue & { pull: NonNullable<Issue['pull']> }) | undefined,
+  batch: string
 ) =>
   Effect.gen(function* () {
-    const step = w.steps.find(s => s.name === run.step)!;
-    const to = w.steps.find(s => s.name === step.back?.to) ?? step;
-    if (!('agent' in to.does))
-      return yield* new SessionStop({ reason: 'provider', detail: 'this wait step has no answering session' });
-    const returns = getStepReturns(to, graph.agents);
-    const head = pr.state === 'open';
-    const open = head && !isRunDone(run);
-    const ref = head ? pr.pull.branch : pr.pull.base;
+    const found = findAnswerer(w, run.step);
+    if (!found) return yield* new SessionStop({ reason: 'provider', detail: `no step of ${w.name} answers comments` });
+    const { wait: step, to, agent } = found;
+    const open = pr?.state === 'open' && !isRunDone(run);
+    const ref = pr ? (pr.state === 'open' ? pr.pull.branch : pr.pull.base) : run.checkout?.base;
+    const kinds: AgentProposal['kind'][] = [
+      ...getStepReturns(to, graph.agents).filter(k => k === 'comment' || k === 'issue'),
+      ...(open ? (['back'] as const) : []),
+    ];
     const kept = run.sessions[to.name];
     const work = yield* Effect.flatMap(Sandbox, s => s.checkout(ref, undefined, undefined, graph));
     const t = yield* readIssueWithPull(w, run, graph);
     if (!kept) yield* writeReceivedEvents(run, getEvents(t));
+    const text = remarks
+      .map(m =>
+        m.comment?.path
+          ? formatEventLine({ ...m, comment: { ...m.comment, under: m.id } })
+          : `id ${m.id}, ${formatEventLine(m)}`
+      )
+      .join('\n\n');
     const ask = (whole: boolean) =>
       formatParagraphs([
         whole && [w.body, context(t)].join('\n\n'),
-        `A human said this on the pull request${open ? ` while it waits at ${step.name}` : ''}:\n\n${text}`,
-        `This checkout is ${head ? 'the pull request head' : ref}; anything you change here is thrown away.`,
-        'Decide from what it says what it needs. Saying nothing is fine: then propose nothing.',
+        `A person said this on #${run.subject.id}${pr ? ` or its pull request #${pr.number}` : ''}${open ? ` while the run waits at ${step.name}` : ''}:\n\n${text}`,
+        `This checkout is ${open ? 'the pull request head' : (ref ?? 'the base branch')}; anything you change here is thrown away.`,
+        'Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then propose an empty list.',
         open
-          ? 'When it asks for a change, or you find one is needed, propose back with why.'
-          : `This run has ended and #${pr.number} is ${pr.state}, so code can no longer change there.`,
-        `End your reply with a fenced agentgraph block holding a JSON array of proposals:\n${[
-          ...returns.flatMap(k => (k === 'back' || k === 'ask' ? [] : [proposalExamples[k]])),
-          ...(open ? [proposalExamples.back] : []),
-        ].join('\n')}`,
+          ? 'When it asks for a change to this code, or you find one is needed, propose back with why.'
+          : pr
+            ? `The run has ended and #${pr.number} is ${pr.state}, so code can no longer change there.`
+            : 'The run has ended, so code can no longer change from here.',
+        kinds.includes('issue') && 'The engine adds a link to each issue you file to your reply.',
+        `End your reply with a fenced agentgraph block holding a JSON array of proposals:\n${kinds.map(k => shapes[k]).join('\n')}`,
       ]);
-    const harness = graph.agents[to.does.agent]!.harness;
-    const r = yield* runSession(
-      graph,
-      run.id,
-      step.name,
-      {
-        ...makeAgentSessionSpec(graph, to.does.agent, { dir: work.dir }),
-        limits: { ...graph.limits, ...to.limits },
-        prompt: ask(!kept),
-        ...(kept && { resume: kept, fork: true as const }),
-      },
-      {
-        aside:
-          m.source === undefined && m.comment?.id
-            ? { issue: m.issue, comment: m.comment.id, ...(m.comment.path !== undefined && { review: true as const }) }
-            : {},
-        fresh: ask(true),
-        from: work.input,
-      }
-    );
-    if (r.ended !== 'stop')
-      return yield* new SessionStop({ reason: 'provider', detail: `aside ended ${r.ended} (exit ${r.exit ?? 0})` });
-    const { proposals, problems } = parseProposals(r.final, true, r.output);
-    const ungranted = findUngranted(to.name, proposals, [...returns, 'ask', 'back']);
-    if (ungranted.length > 0) return yield* new SessionStop({ reason: 'provider', detail: ungranted.join('\n') });
-    const back = open ? proposals.find(p => p.kind === 'back') : undefined;
+    const harness = graph.agents[agent]!.harness;
+    const first = remarks[0];
+    const aside =
+      first?.source === undefined && first?.comment?.id
+        ? {
+            issue: first.issue,
+            comment: first.comment.id,
+            ...(first.comment.path !== undefined && { review: true as const }),
+          }
+        : {};
+    const talk = (prompt: string, fresh: string, resume?: (typeof run.sessions)[string], fork?: boolean) =>
+      Effect.flatMap(
+        runSession(
+          graph,
+          run.id,
+          step.name,
+          {
+            ...makeAgentSessionSpec(graph, agent, { dir: work.dir }),
+            limits: { ...graph.limits, ...to.limits },
+            prompt,
+            ...(resume && { resume }),
+            ...(fork && { fork: true as const }),
+          },
+          { aside, fresh, from: work.input }
+        ),
+        r =>
+          r.ended === 'stop'
+            ? Effect.succeed(r)
+            : new SessionStop({ reason: 'provider', detail: `aside ended ${r.ended} (exit ${r.exit ?? 0})` })
+      );
+    const check = (r: Effect.Success<ReturnType<typeof talk>>) => {
+      const { proposals, problems } = parseProposals(r.final, true, r.output);
+      const refused = proposals.flatMap(p =>
+        !kinds.includes(p.kind)
+          ? [`${to.name} may not propose ${p.kind} here`]
+          : p.kind === 'issue' && p.relation !== 'follow-up'
+            ? [`an aside files follow-up issues, not ${p.relation} issues`]
+            : (p.kind === 'comment' || p.kind === 'issue') && !findAnswered(run, p.under)
+              ? [`${p.kind}: ${p.under ?? 'no under'} is not the id of one of these comments`]
+              : []
+      );
+      return { proposals, problems: [...problems, ...refused] };
+    };
+    let r = yield* talk(ask(!kept), ask(true), kept, !!kept);
+    let checked = check(r);
+    if (checked.problems.length > 0 && r.id !== undefined) {
+      const fix = `The engine refused your proposals and applied none of them:\n${checked.problems.map(p => `- ${p}`).join('\n')}\n\nReply again with the whole corrected agentgraph block.`;
+      r = yield* talk(fix, `${ask(true)}\n\n${fix}`, { id: r.id, home: r.home, ...(harness && { harness }) });
+      checked = check(r);
+    }
+    if (checked.problems.length > 0)
+      return yield* new SessionStop({ reason: 'provider', detail: checked.problems.join('\n') });
+    const { proposals } = checked;
+    const back = proposals.find(p => p.kind === 'back');
+    const slot = `aside:${batch}`;
     const landed = yield* Effect.gen(function* () {
-      const filed = yield* createIssues(
-        w,
-        run,
-        proposals.filter((p): p is IssueProposal => p.kind === 'issue')
-      );
-      const rest = proposals.flatMap((p): Proposal[] =>
-        p.kind === 'issue' || p.kind === 'back' || p.kind === 'ask' ? [] : [p]
-      );
-      return [...filed, ...(yield* writeProposals(run, rest, pr.number))];
-    }).pipe(
-      useRunLink(run, r.id),
-      Effect.catchTag('TrackerError', e =>
-        back ? Effect.as(Effect.logWarning(`aside reply of run ${run.id}`, e), []) : e
-      )
-    );
-    if (!back && (problems.length > 0 || landed.length > 0) && !landed.some(a => a.ok))
-      return yield* new SessionStop({ reason: 'provider', detail: 'no aside reply landed' });
-    const refused = proposals.flatMap(proposal =>
-      proposal.kind === 'back' && !open ? [{ proposal, ok: false, reason: 'the run has ended' }] : []
-    );
-    yield* writeAppliedTrace(run.id, step.name, [...landed, ...refused]);
-    const answered = landed.some(a => a.ok) ? removeThreads(run) : run;
+      const issues = proposals.filter(p => p.kind === 'issue');
+      const filed = yield* createIssues(w, run, issues, slot);
+      if (filed.some(a => !a.ok)) return filed;
+      const answers = (p: AgentProposal) => findAnswered(run, 'under' in p ? p.under : undefined)?.id;
+      const linked = kinds.includes('comment')
+        ? filed.map((a, i) => ({ id: answers(issues[i]!), link: `#${a.proposal.kind === 'issue' ? a.id : a.issue}` }))
+        : [];
+      const links = (id?: string) => linked.flatMap(l => (l.id === id ? [l.link] : [])).join(', ');
+      const comments = proposals.filter(p => p.kind === 'comment');
+      const replies: Proposal[] = [
+        ...comments.map(c =>
+          comments.find(o => answers(o) === answers(c)) === c && links(answers(c))
+            ? { ...c, body: `${c.body}\n\n${links(answers(c))}` }
+            : c
+        ),
+        ...[...new Set(linked.map(l => l.id))]
+          .filter(id => !comments.some(c => answers(c) === id))
+          .map(id => ({ kind: 'comment' as const, body: links(id), ...(id !== undefined && { under: id }) })),
+      ];
+      return [...filed, ...(yield* writeProposals(run, replies, pr?.number, undefined, slot))];
+    }).pipe(useRunLink(run, r.id));
+    yield* writeAppliedTrace(run.id, step.name, landed);
+    const missed = landed.filter(a => !a.ok);
+    if (missed.length > 0)
+      return yield* new SessionStop({
+        reason: 'provider',
+        detail: missed.map(a => `${a.proposal.kind}: ${a.reason ?? 'not applied'}`).join('\n'),
+      });
+    const answered = landed.length > 0 ? removeThreads(run) : run;
     if (!back || r.id === undefined) return { run: answered };
     const sessions = {
       ...run.sessions,
