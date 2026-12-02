@@ -564,8 +564,7 @@ const catchUpWaitingRuns = (s: SyncState) =>
           if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c))) return;
           const sandbox = yield* Sandbox;
           const base = yield* sandbox.readHead(pull.base);
-          const readBranch = sandbox.readHead(pull.branch).pipe(Effect.orElseSucceed(() => pull.head));
-          const head = yield* readBranch;
+          const head = yield* sandbox.readHead(pull.branch).pipe(Effect.orElseSucceed(() => pull.head));
           const same = r.blocked?.base === base && r.blocked.head === head && r.blocked.graph === graph.sha;
           if (same && !r.blocked?.retry) return;
           const fresh = same ? {} : { retry: true as const };
@@ -578,8 +577,8 @@ const catchUpWaitingRuns = (s: SyncState) =>
                 : Effect.gen(function* () {
                     yield* s.traceAsk(r, `Catch-up failed: ${formatFailure(e)}`);
                     const moved = (yield* store.get(r.id))?.moved;
-                    const own = moved && moved.onto !== r.moved?.onto;
-                    const blocked = { base, head: own ? yield* readBranch : head, graph: graph.sha, ...fresh };
+                    const own = moved?.onto !== r.moved?.onto ? moved?.head : undefined;
+                    const blocked = { base, head: own ?? head, graph: graph.sha, ...fresh };
                     return { run: { ...ready, ...(moved && { moved }), blocked }, outcome: undefined };
                   })
             )

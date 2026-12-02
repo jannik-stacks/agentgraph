@@ -114,6 +114,34 @@ describe('a base that moved', () => {
     }
   );
 
+  it('blocks a failed catch-up on its own rebase, not on a push during setup', async () => {
+    const where = await moved('other.txt');
+    const broken = { ...graph, setup: 'exit 1' };
+    const mover = join(where.root, 'mover');
+    const { run } = services(where, []);
+    const pushing = Effect.updateService(syncIssue(broken), Sandbox, sandbox => ({
+      ...sandbox,
+      exec: (c: SandboxCommand) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            if (!c.args.includes('exit 1')) return;
+            git(mover, 'fetch', '-q', 'origin');
+            git(mover, 'checkout', '-q', '-B', 'agentgraph/7', 'origin/agentgraph/7');
+            writeFileSync(join(mover, 'pushed.txt'), 'pushed\n');
+            git(mover, 'add', '-A');
+            git(mover, 'commit', '-qm', 'Pushed');
+            git(mover, 'push', '-q', 'origin', 'agentgraph/7');
+          }),
+          sandbox.exec(c)
+        ),
+    }));
+    await run(pushing);
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect(stored?.moved?.head).toBeDefined();
+    expect(stored?.blocked?.head).toBe(stored?.moved?.head);
+    expect(stored?.blocked?.head).not.toBe(git(where.origin, 'rev-parse', 'agentgraph/7'));
+  });
+
   it('retries a sandbox startup failure once and skips starting it on later passes', async () => {
     const where = await parked();
     let starts = 0;

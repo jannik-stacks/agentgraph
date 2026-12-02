@@ -18,6 +18,7 @@ import { context, getEvents, formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
 import { writeAppliedTrace, writeStatus, useRunLink } from '../settle.ts';
 import { startProposedRun } from '../start.ts';
+import { readPublished } from '../../plugins/posts.ts';
 import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
 import type { Checkout, Run } from '../../types.ts';
@@ -254,7 +255,8 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
         return { run: yield* writeStatus(w, { ...current, reason }, graph) };
       }
       since = run.moved?.from ?? from;
-      yield* store.put({ ...run, moved: { from: since, onto } });
+      const head = (yield* readPublished(work))?.sha;
+      yield* store.put({ ...run, moved: { from: since, onto, ...(head && { head }) } });
       const patch = (diff: Buffer) =>
         Effect.map(
           hostGit(work.git, ['patch-id', '--stable'], { input: diff.toString('utf8') }),

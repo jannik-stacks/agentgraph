@@ -124,7 +124,7 @@ export const Checkpoint = Schema.Struct({
     })
   ),
   onto: Schema.optionalKey(Schema.Struct({ sha: Schema.String, merge: Flag })),
-  moved: Schema.optionalKey(Schema.Struct({ from: Schema.String, onto: Schema.String })),
+  moved: Schema.optionalKey(Schema.Struct({ from: Schema.String, onto: Schema.String, head: OptionalText })),
   graph: OptionalText,
   graphTree: OptionalText,
   blocked: Schema.optionalKey(
