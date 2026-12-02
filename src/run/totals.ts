@@ -1,4 +1,4 @@
-import { open } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { Effect, Schema, Semaphore } from 'effect';
 import { getSha } from '../hash.ts';
@@ -79,10 +79,7 @@ export const readTotal = (runDir: string, measures: Total['measures']) => {
   return reader.withPermits(1)(
     Effect.gen(function* () {
       const text = yield* Effect.tryPromise({
-        try: () =>
-          open(path, 'r')
-            .catch(readOrUndefined)
-            .then(file => file?.readFile('utf8').finally(() => file.close())),
+        try: () => readFile(path, 'utf8').catch(readOrUndefined),
         catch: cause => new StoreError({ path, cause }),
       });
       const saved = text === undefined ? undefined : Schema.decodeUnknownOption(Schema.fromJsonString(Total))(text);
