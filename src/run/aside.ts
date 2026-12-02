@@ -24,7 +24,8 @@ export const runAside = (
     const to = w.steps.find(s => s.name === step.back?.to);
     if (!to || !('agent' in to.does))
       return yield* new SessionStop({ reason: 'provider', detail: 'this wait step has no answering session' });
-    const comments = getStepReturns(to, graph.agents).includes('comment');
+    const returns = getStepReturns(to, graph.agents);
+    const comments = returns.includes('comment');
     const kept = run.sessions[to.name];
     const work = yield* Effect.flatMap(Sandbox, s => s.checkout(pull.branch, undefined, undefined, graph));
     const t = yield* readIssueWithPull(w, run, graph);
@@ -62,7 +63,7 @@ export const runAside = (
     if (r.ended !== 'stop')
       return yield* new SessionStop({ reason: 'provider', detail: `aside ended ${r.ended} (exit ${r.exit ?? 0})` });
     const { proposals, problems } = parseProposals(r.final, true, r.output);
-    const ungranted = findUngranted(to, graph, proposals, true);
+    const ungranted = findUngranted(to.name, proposals, [...returns, 'ask', 'back']);
     if (ungranted.length > 0) return yield* new SessionStop({ reason: 'provider', detail: ungranted.join('\n') });
     const back = proposals.find(p => p.kind === 'back');
     const landed = yield* writeProposals(

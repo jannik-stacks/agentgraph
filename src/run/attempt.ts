@@ -162,19 +162,8 @@ const writeInput = (run: Run, path: string, text: string) =>
 const writeNews = (run: Run, input: string, cursor: NewsCursor, t: IssueWithPull) =>
   writeInput(run, join(input, 'news.md'), `${formatNews(t, cursor).text || 'Nothing new yet.'}\n`);
 
-export const findUngranted = (
-  step: Step,
-  graph: Graph,
-  proposals: readonly AgentProposal[],
-  back = step.back !== undefined,
-  w?: Pick<Workflow, 'steps'>
-) => {
-  const granted = new Set<string>([
-    ...getStepReturns(step, graph.agents, w),
-    ...('agent' in step.does ? ['ask', ...(back ? ['back'] : [])] : []),
-  ]);
-  return proposals.filter(p => !granted.has(p.kind)).map(p => `${step.name} may not propose ${p.kind}`);
-};
+export const findUngranted = (step: string, proposals: readonly AgentProposal[], granted: readonly string[]) =>
+  proposals.filter(p => !granted.includes(p.kind)).map(p => `${step} may not propose ${p.kind}`);
 
 const fail = (problems: string[]) => ({
   outcome: { kind: 'failed', checks: [], proposals: [], problems } satisfies Outcome,
@@ -201,7 +190,10 @@ export const pickTryOutcome = (o: {
 }) => {
   const { step, proposals, own, run } = o;
   const returns = getStepReturns(step, o.graph.agents, o.w);
-  const ungranted = findUngranted(step, o.graph, proposals, step.back !== undefined, o.w);
+  const ungranted = findUngranted(step.name, proposals, [
+    ...returns,
+    ...('agent' in step.does ? ['ask', ...(step.back ? ['back'] : [])] : []),
+  ]);
   if (ungranted.length > 0) return fail([...o.problems, ...ungranted]);
   const problems = [...o.problems];
   for (const p of proposals) {
