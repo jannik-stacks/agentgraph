@@ -253,7 +253,8 @@ export const readSandboxSetup = async (
       createSandboxSetup(spec, { key, tag, mode, inputs, lines, skeleton, cache, untrusted }).finally(release)
     );
     building.set(tag, made);
-    made.catch(() => building.delete(tag));
+    const forget = () => building.delete(tag);
+    made.then(forget, forget);
     return made;
   };
   if (!existsSync(wide)) {

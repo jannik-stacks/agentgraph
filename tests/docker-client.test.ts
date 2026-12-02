@@ -492,7 +492,7 @@ describe('docker with a stand-in docker client', () => {
     const builds = readFileSync(all, 'utf8')
       .split('\n')
       .filter(l => l.includes('agentgraph.envbuild'));
-    expect(builds.map(l => /src=(\S+),dst=\/cache /.exec(l)?.[1])).toEqual(names);
+    expect(builds.map(l => /src=(\S+),dst=\/cache /.exec(l)?.[1])).toEqual([names[0], names[0], names[1]]);
     const text = readFileSync(all, 'utf8');
     const readOverlayLower = (overlay: string) =>
       new RegExp(`volume create .*--label agentgraph\\.lower=(\\S+) .* ${overlay}$`, 'm').exec(text)?.[1];
