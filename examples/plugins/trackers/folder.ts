@@ -8,7 +8,7 @@ import type { Rpc } from 'effect/rpc';
 import { stringify } from 'yaml';
 import type { RequestHost } from '../../../src/define.ts';
 import { makeDispatch, makeHandlers } from '../../../src/dispatch.ts';
-import { type Applied, type Comment, Event, Issue, isBotLogin, readIssueNumber } from '../../../src/event.ts';
+import { type Applied, type Comment, Event, Issue, readIssueNumber } from '../../../src/event.ts';
 import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, readGit } from '../../../src/git.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
 import { JsonValue } from '../../../src/meta.ts';
@@ -48,6 +48,7 @@ import {
 import { findPull, type PullExport, type PullMerge, type PullReview } from '../../../src/plugins/pulls.ts';
 import {
   formatWithheldNote,
+  isBotLogin,
   makeIssueFilter,
   makeSubjectHandlers,
   parseIssueLinks,

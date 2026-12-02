@@ -650,15 +650,6 @@ const writeUnsyncedStatus = ({ graph, store, touched, mine }: SyncState, running
     )
   );
 
-const runPendingEndChecks = (s: SyncState) =>
-  Effect.flatMap(s.store.list(), all =>
-    runEach(
-      s,
-      all.filter(r => r.pendingChecks && s.mine(r)),
-      r => runEndChecks(s.graph, r.id)
-    )
-  );
-
 export const syncIssue = (
   graph: Graph,
   options?: Parameters<typeof readSync>[1]
@@ -673,7 +664,8 @@ export const syncIssue = (
     yield* catchUpWaitingRuns(s);
     const { running, driven } = yield* driveRunningRuns(s);
     yield* writeUnsyncedStatus(s, running);
-    const ended = yield* runPendingEndChecks(s);
+    const pending = (yield* s.store.list()).filter(r => r.pendingChecks && s.mine(r));
+    const ended = yield* runEach(s, pending, r => runEndChecks(s.graph, r.id));
     const moved = [...s.touched.filter(r => !driven.some(d => d.id === r.id)), ...driven];
     return [...moved.filter(r => !ended.some(e => e.id === r.id)), ...ended];
   });

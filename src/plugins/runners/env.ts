@@ -1,12 +1,27 @@
 import { getSha } from '../../hash.ts';
-import { dockerRunArgs } from '../../types.ts';
+import { dockerRunArgs, type SandboxCommand } from '../../types.ts';
 import { parseJson, readDirOrEmpty } from '../../read.ts';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { Effect, Schema } from 'effect';
+import { Effect, Redacted, Schema } from 'effect';
 import { basename, dirname, join } from 'node:path';
 import { makeHostEnv, readGit } from '../../git.ts';
 import { isOwnerRunning, ownerId, readStateDir, startHeartbeat, waitForLock } from '../../owner.ts';
+import { sandboxPaths } from '../../sandbox.ts';
+
+export const makeSandboxEnv = (c: SandboxCommand, home: string, more: Record<string, string> = {}) => ({
+  TMPDIR: sandboxPaths.tmp,
+  HOME: home,
+  GIT_CONFIG_COUNT: '1',
+  GIT_CONFIG_KEY_0: 'safe.directory',
+  GIT_CONFIG_VALUE_0: '*',
+  ...more,
+  ...c.env,
+  ...(c.graph && { AGENTGRAPH_DIR: sandboxPaths.graph }),
+});
+
+export const readSecretValues = (secrets: SandboxCommand['secrets']) =>
+  Object.fromEntries(Object.entries(secrets ?? {}).map(([key, value]) => [key, Redacted.value(value)]));
 
 type SandboxSetup = {
   image: string;

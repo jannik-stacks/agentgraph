@@ -260,8 +260,7 @@ export function begin(
 }
 
 export function transition(w: Workflow, run: Run, o: Outcome): Run {
-  const i = w.steps.findIndex(s => s.name === run.step);
-  const step = w.steps[i];
+  const step = w.steps.find(s => s.name === run.step);
   if (!step) return run;
   const pendingChecks = w.checks.length > 0 && { pendingChecks: w.checks };
   const stop = (why: string): Run => ({
@@ -315,6 +314,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     };
   };
 
+  if (o.kind === 'stop' && (run.status === 'running' || run.status === 'waiting')) return stop(o.why);
   if (run.status === 'running') {
     switch (o.kind) {
       case 'pass':
@@ -351,8 +351,6 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
         });
       case 'ask':
         return ask(o.question, o.waiting);
-      case 'stop':
-        return stop(o.why);
       case 'answer':
         return {
           ...run,
@@ -362,7 +360,6 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     }
   }
   if (run.status === 'waiting' && run.waiting && 'why' in run.waiting) {
-    if (o.kind === 'stop') return stop(o.why);
     if (o.kind !== 'answer') return run;
     const { waiting: _waiting, ...rest } = run;
     const text = o.text.trim();
@@ -375,11 +372,9 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
   if (run.status === 'waiting' && isHumanWaitStep(step)) {
     if (o.kind === 'pass') return forward();
     if (o.kind === 'back') return back(o.why);
-    if (o.kind === 'stop') return stop(o.why);
     return run;
   }
   if (run.status === 'waiting') {
-    if (o.kind === 'stop') return stop(o.why);
     if (o.kind !== 'answer') return run;
     const taken = run.rounds[step.name] ?? 0;
     const tries = run.tries >= step.tries ? step.tries - 1 : run.tries;
@@ -423,7 +418,10 @@ export const CommandSettings = Schema.Record(
 
 export const formatParagraphs = (parts: unknown[]) => parts.filter(Boolean).join('\n\n');
 
-export const formatReportedText = (reported: Run['reported'] = {}) => {
-  const texts = Object.entries(reported);
+export const formatOutcomeDetail = (o: Exclude<Outcome, { kind: 'failed' }>) => {
+  if ('why' in o) return o.why;
+  if ('question' in o) return o.question;
+  if ('text' in o) return o.text;
+  const texts = Object.entries(o.reported ?? {});
   return texts.length === 1 ? texts[0]![1] : texts.map(([step, text]) => `${step}: ${text}`).join('\n');
 };

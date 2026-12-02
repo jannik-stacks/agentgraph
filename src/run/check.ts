@@ -100,14 +100,11 @@ const formatAnswers = (answers: Run['answers'] = []) =>
         ),
       ].join('\n\n');
 
-type CheckItemResult = Pick<CommandExit, 'used'> &
-  Pick<CheckEntry, 'usd' | 'unpriced'> & {
+type CheckItemResult = Partial<Pick<CommandExit, 'used' | 'output'>> &
+  Pick<CheckEntry, 'usd' | 'unpriced' | 'exit'> &
+  Pick<CheckResult, 'pass' | 'value'> & {
     item: string | undefined;
-    pass: boolean;
-    value?: ResultValue;
     findings: string;
-    exit?: number;
-    output?: string;
     unread?: true;
   };
 

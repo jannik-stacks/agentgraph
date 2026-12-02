@@ -1,4 +1,4 @@
-import { Context, Redacted, type Effect, type Stream, type Scope } from 'effect';
+import { Context, type Effect, type Stream, type Scope } from 'effect';
 import type { Graph } from './folder.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, type SandboxError } from './types.ts';
 
@@ -12,20 +12,6 @@ export const sandboxPaths = {
   input: '/input',
   output: '/output',
 };
-
-export const makeSandboxEnv = (c: SandboxCommand, home: string, more: Record<string, string> = {}) => ({
-  TMPDIR: sandboxPaths.tmp,
-  HOME: home,
-  GIT_CONFIG_COUNT: '1',
-  GIT_CONFIG_KEY_0: 'safe.directory',
-  GIT_CONFIG_VALUE_0: '*',
-  ...more,
-  ...c.env,
-  ...(c.graph && { AGENTGRAPH_DIR: sandboxPaths.graph }),
-});
-
-export const readSecretValues = (secrets: SandboxCommand['secrets']) =>
-  Object.fromEntries(Object.entries(secrets ?? {}).map(([key, value]) => [key, Redacted.value(value)]));
 
 export class Sandbox extends Context.Service<
   Sandbox,

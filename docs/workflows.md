@@ -143,7 +143,7 @@ Run states are `running`, `waiting`, `done` and `stopped`. For an issue, the eng
 
 A loop sweeps on its configured interval. Its watches also deliver events into a durable inbox. The engine drives the named issues after a 30-second quiet period and acknowledges processed events. An unavailable issue lock leaves the delivery pending. On startup the engine discards acknowledgments older than a day and asks the tracker for stale pending history. [Loop controls](local.md#loop-controls) <!-- code: src/run/watch.ts#makeWatchHost src/run/scan.ts#scanInbox src/run/inbox.ts#removeOldInboxEvents src/run/sync.ts#issueDebounceMs -->
 
-Commands and sessions take separate slots. Waiting or ended runs doing work have priority, then the latest step, then the earliest start. Routers bypass the slot queue. A failed engine operation usually retries once, then parks the run. A missing image parks immediately. Rejected credentials stop the run. An answer or `resume --parked` can retry parked work. <!-- code: src/run/execute.ts#makeSlots src/run/steps.ts#runSteps src/run/pool.ts#syncTracker src/run/instruction.ts#runVerb -->
+Commands and sessions take separate slots. Waiting or ended runs doing work have priority, then the latest step, then the earliest start. Routers bypass the slot queue. A failed engine operation usually retries once, then parks the run. A missing image parks immediately. Rejected credentials stop the run. An answer or `resume --parked` can retry parked work. <!-- code: src/run/execute.ts#makeSlots src/run/steps.ts#runSteps src/run/pool.ts#syncTracker src/run/instruction.ts#runInstruction -->
 
 ## Retros
 

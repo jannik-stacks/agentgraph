@@ -79,13 +79,25 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     return [child];
   });
 
-const runVerb = (
+export const runInstruction = (
   graph: Graph,
-  call: VerbCall,
+  call: Instruction,
   meta?: Run['meta'],
   queue?: boolean
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
+    if (!('verb' in call)) {
+      const { checks, kind: _kind, issue, ...where } = call;
+      const unknown = checks.filter(name => !(name in graph.checks));
+      if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
+      const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(
+        r => isRunDone(r) && isRunOn(r, issue)
+      );
+      const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
+        concurrency: graph.limits.parallel,
+      });
+      return runs.filter(r => r !== undefined);
+    }
     const supplied = yield* parseRunMeta(meta);
     if (!call.source.trusted) return yield* refuse(`${call.source.actor} may not ${call.verb}`);
     if (call.verb === 'resume' && call.issue === undefined) {
@@ -113,24 +125,4 @@ const runVerb = (
     return yield* syncIssue(graph, queue ? { ...sync, fork: () => Effect.void } : sync).pipe(
       Effect.provideService(Subjects, { ...subjects, events: () => Effect.succeed([]) })
     );
-  });
-
-export const runInstruction = (
-  graph: Graph,
-  instruction: Instruction,
-  meta?: Run['meta'],
-  queue?: boolean
-): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
-  Effect.gen(function* () {
-    if ('verb' in instruction) return yield* runVerb(graph, instruction, meta, queue);
-    const { checks, kind: _kind, issue, ...where } = instruction;
-    const unknown = checks.filter(name => !(name in graph.checks));
-    if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
-    const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(
-      r => isRunDone(r) && isRunOn(r, issue)
-    );
-    const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
-      concurrency: graph.limits.parallel,
-    });
-    return runs.filter(r => r !== undefined);
   });

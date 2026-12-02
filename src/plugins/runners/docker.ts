@@ -20,11 +20,13 @@ import {
   packageManagerCacheEnv,
   readCacheWriteCount,
   runDockerCli,
+  makeSandboxEnv,
+  readSecretValues,
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
 import { waitForLock } from '../../owner.ts';
 import { getCheckoutPaths } from '../../mirror.ts';
-import { makeSandboxEnv, readSecretValues, sandboxPaths, Runner } from '../../sandbox.ts';
+import { sandboxPaths, Runner } from '../../sandbox.ts';
 import { engineRoot, isAgentBranch, makeHostEnv, readGit, readWorktreeAdmin } from '../../git.ts';
 import type { RunnerHost } from '../../plugin.ts';
 import {

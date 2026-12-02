@@ -133,5 +133,7 @@ export const parseIssueLinks = (t: Issue): Issue => {
   };
 };
 
+export const isBotLogin = (login: string) => login.endsWith('[bot]');
+
 export const formatWithheldNote = (author: string, what = 'comment', why = 'not a collaborator') =>
   `(${what} by @${author} withheld: ${why})`;

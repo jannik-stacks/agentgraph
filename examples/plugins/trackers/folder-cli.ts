@@ -1,6 +1,6 @@
 import { basename, dirname } from 'node:path';
 import { Effect, type Layer } from 'effect';
-import { isBotLogin } from '../../../src/event.ts';
+import { isBotLogin } from '../../../src/plugins/subjects.ts';
 import type { Graph } from '../../../src/folder.ts';
 import { parseLabelPatch, parseLabels } from '../../../src/labels.ts';
 import { readLoopHolder } from '../../../src/owner.ts';
