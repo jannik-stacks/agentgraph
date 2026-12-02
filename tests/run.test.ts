@@ -750,16 +750,16 @@ describe('drive', () => {
     expect(specs[0]!.prompt).not.toContain('do not run git');
   });
 
-  it('takes an ask about the runner as an engine error: retried, then parked, with no question posted', async () => {
+  it('takes an ask about the runner as a question for a person, asked once', async () => {
     const where = world();
     const stuck = [start('t'), reply({ kind: 'ask', runner: 'the npm registry is blocked' })];
     const { specs, run } = services(where, [stuck, stuck]);
-    const parked = await run(runSteps(w, fresh(), graph));
-    expect(specs).toHaveLength(2);
-    expect(parked).toMatchObject({ step: 'triage', status: 'waiting', retried: true });
-    expect(parked.waiting).toMatchObject({ on: 'engine' });
+    const asked = await run(runSteps(w, fresh(), graph));
+    expect(specs).toHaveLength(1);
+    expect(asked).toMatchObject({ step: 'triage', status: 'waiting', reason: 'the npm registry is blocked' });
+    expect([asked.waiting, asked.retried]).toEqual([undefined, undefined]);
     const said = (await run(readSubject(7))).events.flatMap(m => m.comment?.body ?? []);
-    expect(said.filter(b => b.includes('npm registry'))).toEqual([]);
+    expect(said.filter(b => b.includes('npm registry'))).toHaveLength(1);
   });
 
   it('opens one session over all items when a step fans out past 20', async () => {

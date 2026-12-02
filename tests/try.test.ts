@@ -161,8 +161,8 @@ describe('pickTryOutcome', () => {
     expect(parseProposals(reply, true).problems).toHaveLength(problems);
   });
 
-  it('turns an ask about the runner into a runner problem, not a question', () => {
+  it('turns an ask about the runner into a question', () => {
     const proposals = [push, { kind: 'ask', runner: 'no network' }] as AgentProposal[];
-    expect(pickTryOutcome({ ...facts, proposals })).toEqual({ runner: 'no network' });
+    expect(pickTryOutcome({ ...facts, proposals })).toEqual({ outcome: { kind: 'ask', question: 'no network' } });
   });
 });

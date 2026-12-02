@@ -164,7 +164,15 @@ export const writeOwned = (run: Run, trace: readonly Trace[], events: readonly E
   Effect.gen(function* () {
     const store = yield* Store;
     const known = readOwned(trace);
-    let keys = [...new Set(events.map(m => formatEventKey(m.issue, m)))].filter(k => !known.has(k));
+    const answers = trace.flatMap(t =>
+      'applied' in t && t.applied.ok && t.applied.proposal.kind === 'comment'
+        ? [{ ...t.applied.proposal, at: t.at }]
+        : []
+    );
+    const unanswered = events.filter(
+      m => !answers.some(a => a.under === (m.comment?.under ?? m.comment?.id) && a.at > (m.comment?.at ?? m.at))
+    );
+    let keys = [...new Set(unanswered.map(m => formatEventKey(m.issue, m)))].filter(k => !known.has(k));
     for (const o of keys.length ? yield* store.list({ subject: run.subject }) : []) {
       const other = o.id === run.id ? new Set() : readOwned(yield* Stream.runCollect(store.read(o.id)));
       keys = keys.filter(k => !other.has(k));
