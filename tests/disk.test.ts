@@ -14,7 +14,7 @@ import {
   readEnvRefs,
   writeEnvRefs,
 } from '../src/plugins/runners/disk.ts';
-import { startHeartbeat } from '../src/owner.ts';
+import { ownerId, startHeartbeat } from '../src/owner.ts';
 import { envVersion } from '../src/plugins/runners/env.ts';
 import { faked } from './fixtures.ts';
 import { tmp, write } from './kit.ts';
@@ -305,6 +305,14 @@ describe('toolchain cache volumes', () => {
     });
   });
 
+  it('keeps an environment this process used within the hold window', async () => {
+    await faked(box, async () => {
+      write(join(process.env.AGENTGRAPH_STATE!, 'holds', 'k1'), { [ownerId]: '' });
+      const item = (await readDiskCacheEntries()).find(i => i.refs[0] === 'agentgraph-env/r:k1');
+      expect(item?.held).toBe('recent use');
+    });
+  });
+
   it('collects only the cache volumes recorded in scope', async () => {
     await faked(caches(), async log => {
       await removeStaleCaches({ eligible: ['agentgraph-cache-r-new'], limit: 0 });
@@ -324,6 +332,19 @@ describe('toolchain cache volumes', () => {
         expect(run).not.toContain('type=volume');
       }
     );
+  });
+
+  it('removes a failed docker disk probe, goes on with the host check when warning and counts it low when blocking', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await faked({ ...box, run: "'; exit 1; '" }, async log => {
+      await expect(ensureFreeDisk({ dir: tmp('disk'), image: 'failing' }, 1e-9, false)).resolves.toBeUndefined();
+      await expect(ensureFreeDisk({ dir: tmp('disk'), image: 'failing' }, 1e-9, true)).rejects.toBeInstanceOf(DiskLow);
+      const names = [...log().matchAll(/--name (agentgraph-disk-\w+)/g)].map(m => m[1]);
+      expect(names.length).toBeGreaterThanOrEqual(2);
+      for (const name of names) expect(log()).toContain(`rm -f ${name}`);
+      expect(errors.mock.calls.flat().join('\n')).toContain('docker disk check of failing failed');
+    });
+    errors.mockRestore();
   });
 });
 

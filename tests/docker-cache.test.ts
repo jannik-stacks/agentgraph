@@ -217,7 +217,7 @@ describe('docker with a stand-in docker client', () => {
     expect(readdirSync(outside)).toEqual([]);
   });
 
-  it("builds a graph's sandbox setup once on the base's files with open network and starts every checkout from it", async () => {
+  it("builds a graph's sandbox setup on the base's files with open network", async () => {
     const repo = origin();
     writeFileSync(join(repo, 'Cargo.toml'), '[workspace]\n');
     git(repo, 'add', '.');
@@ -231,7 +231,6 @@ describe('docker with a stand-in docker client', () => {
       Effect.gen(function* () {
         const graph = { toolchain: 'rustup target add wasm32-unknown-unknown' };
         const work = yield* s.checkout('main', undefined, undefined, graph);
-        yield* s.checkout('main', undefined, undefined, graph);
         yield* s.checkout('main');
         return work.base;
       })
@@ -334,6 +333,32 @@ describe('docker with a stand-in docker client', () => {
     }
   });
 
+  it('remembers a sandbox setup that made no image for the same tree', async () => {
+    const saved = process.env.AGENTGRAPH_STATE;
+    process.env.AGENTGRAPH_STATE = tmp('state');
+    try {
+      const builds = () =>
+        [
+          ...(existsSync(`${log}.all`) ? readFileSync(`${log}.all`, 'utf8') : '').matchAll(
+            /agentgraph\.envbuild[^]*? skelnone (deps|tree) /g
+          ),
+        ].map(m => m[1]);
+      const before = builds().length;
+      const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
+        Effect.gen(function* () {
+          const first = yield* s.checkout('main', undefined, undefined, { setup: 'skelnone' });
+          const second = yield* s.checkout('main', undefined, undefined, { setup: 'skelnone' });
+          return [first.env, second.env];
+        })
+      );
+      expect(builds().slice(before)).toEqual(['deps', 'tree']);
+      expect(Exit.isSuccess(exit) && exit.value).toEqual([undefined, undefined]);
+    } finally {
+      if (saved === undefined) delete process.env.AGENTGRAPH_STATE;
+      else process.env.AGENTGRAPH_STATE = saved;
+    }
+  });
+
   it('builds on every file when the toolchain fails on the skeleton', async () => {
     const saved = process.env.AGENTGRAPH_STATE;
     process.env.AGENTGRAPH_STATE = tmp('state');
@@ -379,7 +404,7 @@ describe('docker images and sandbox setups shared by concurrent callers', () => 
         `case "$1" in rm|volume) exit 0;; commit) touch $s/committed-$t; exit 0;; esac`,
         `[ "$1" = build ] && { echo x >> $s/builds; sleep 0.3; touch $s/sandbox; exit 0; }`,
         `[ "$1" = image ] && case "$*" in`,
-        `  *Labels*) [ -e $s/committed-$t ] || { echo "No such image" >&2; exit 1; }; echo '{"agentgraph.env":"k","agentgraph.mode":"deps","agentgraph.complete":"true"}'; exit 0;;`,
+        `  *Labels*) [ -e $s/committed-$t ] || { echo "No such image" >&2; exit 1; }; echo '{"agentgraph.env":"k","agentgraph.mode":"deps","agentgraph.complete":"true","agentgraph.inputs":"i","agentgraph.layered":"false","agentgraph.outputs":"[]"}'; exit 0;;`,
         `  *agentgraph-sandbox:local*) [ -e $s/sandbox ] || { echo "No such image" >&2; exit 1; }; echo sha256:base; exit 0;;`,
         `  *sha256*|*ghcr.io*) echo "No such image" >&2; exit 1;;`,
         `  *) echo sha256:base; exit 0;;`,
@@ -442,6 +467,20 @@ describe('docker images and sandbox setups shared by concurrent callers', () => 
     expect(others.map(e => e.env?.mode)).toEqual(['deps', 'deps']);
     expect(new Set([envs[0]!.cache, ...others.map(e => e.cache)]).size).toBe(3);
     expect(count(join(state, 'envbuilds'))).toBe(3);
+  });
+
+  it('builds a sandbox setup again once its image is gone', async () => {
+    const repo = origin();
+    const spec = { image: 'base:1', git: join(repo, '.git'), base: 'main', cache: 'c', toolchain: 'true' };
+    const setup = () => readSandboxSetup({ ...spec, repo: 'gone', origin: repo, trusted: ['main'] });
+    const before = count(join(state, 'envbuilds'));
+    await setup();
+    await setup();
+    expect(count(join(state, 'envbuilds')) - before).toBe(1);
+    for (const f of readdirSync(state).filter(f => f.startsWith('committed-agentgraph-env_gone_')))
+      rmSync(join(state, f));
+    expect((await setup()).env?.mode).toBe('deps');
+    expect(count(join(state, 'envbuilds')) - before).toBe(2);
   });
 
   it('refuses a cache prefix docker cannot name', async () => {

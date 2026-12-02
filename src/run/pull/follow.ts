@@ -254,7 +254,8 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
         return { run: yield* writeStatus(w, { ...current, reason }, graph) };
       }
       since = run.moved?.from ?? from;
-      yield* store.put({ ...run, moved: { from: since, onto } });
+      const head = work.published && (yield* readGit(work.git, ['log', '-1', '--format=%b', work.published]));
+      yield* store.put({ ...run, moved: { from: since, onto, ...(head && { head }) } });
       const patch = (diff: Buffer) =>
         Effect.map(
           hostGit(work.git, ['patch-id', '--stable'], { input: diff.toString('utf8') }),

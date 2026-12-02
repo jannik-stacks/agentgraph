@@ -60,7 +60,7 @@ node bin/env.ts sweep
 
 Collection removes the least recently used caches first. It protects pins, live holds and layers that retained environments need. `AGENTGRAPH_ENV_CAP` defaults to 60g and `AGENTGRAPH_ENV_HOLD_HOURS` to two hours. Sweep removes dead processes' orphaned volumes. <!-- code: bin/env.ts src/plugins/runners/disk.ts#removeStaleCaches src/plugins/runners/env.ts#removeOrphanedVolumes -->
 
-When free space falls below `AGENTGRAPH_MIN_FREE_GB` (default 40), local collection uses references from the instance or case and protects the current image. If space stays low, work continues with a warning. `AGENTGRAPH_DISK_LOW=block` waits for space. A minimum of zero disables the check. <!-- code: src/plugins/runners/disk.ts#ensureFreeDisk -->
+When free space falls below `AGENTGRAPH_MIN_FREE_GB` (default 40), local collection uses references from the instance or case and protects the current image. If space stays low, work continues with a warning. `AGENTGRAPH_DISK_LOW=block` waits for space. A minimum of zero disables the check. When the free space probe in the image fails, the check logs it and uses the host's free space, or treats space as low under `block`. <!-- code: src/plugins/runners/disk.ts#ensureFreeDisk -->
 
 ## A graph's own image
 

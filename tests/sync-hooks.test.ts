@@ -11,6 +11,7 @@ import { readHookMoves, readEventOutcome, readIssueWithPull, readRunSpend } from
 import { unmarkedNote } from '../src/verbs.ts';
 import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import { mention as mentionPlugin } from './fixtures/triggers/mention.ts';
 import { reply, start } from './fixtures.ts';
 import { git, issuePath, makeTestHookContext, tmp, writeIssueAt, writePlugin, makeIssueSubject } from './kit.ts';
@@ -58,13 +59,72 @@ describe('syncIssue on the on: map of a workflow', () => {
     expect(specs).toHaveLength(1);
   });
 
-  it('tries a failing catch-up once until the base, branch or graph moves', async () => {
+  const catchUps = (where: ReturnType<typeof world>) =>
+    readTrace(where.data, 'run-7').filter(t => JSON.stringify(t).includes('Catch-up failed')).length;
+  const stored = (run: ReturnType<typeof services>['run']) => run(Effect.flatMap(Store, s => s.get('run-7')));
+
+  it('retries a failing catch-up once, then waits until the base, branch or graph moves', async () => {
     const where = open();
     const { run } = services(where, []);
     await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
+    expect((await stored(run))?.blocked).toMatchObject({ graph: merging.sha, retry: true });
     await run(syncIssue(merging, { issue: 7 }));
-    const failed = readTrace(where.data, 'run-7').filter(t => JSON.stringify(t).includes('Catch-up failed'));
-    expect(failed).toHaveLength(1);
+    await run(syncIssue(merging, { issue: 7 }));
+    expect(catchUps(where)).toBe(2);
+    const after = await stored(run);
+    expect(after).toMatchObject({ status: 'waiting', blocked: { graph: merging.sha } });
+    expect(after?.blocked?.retry).toBeUndefined();
+    expect(after?.retried).toBeUndefined();
+  });
+
+  it('tries a branch pushed during a failing catch-up retry', async () => {
+    const where = open();
+    const { run } = services(where, []);
+    await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
+    const seed = join(where.root, 'seed');
+    let pushed = false;
+    const pushing = Effect.updateService(syncIssue(merging, { issue: 7 }), Sandbox, sandbox => ({
+      ...sandbox,
+      checkout: (...a: Parameters<typeof sandbox.checkout>) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            if (pushed) return;
+            pushed = true;
+            writeFileSync(join(seed, 'pushed.txt'), 'pushed\n');
+            git(seed, 'add', '-A');
+            git(seed, 'commit', '-qm', 'Pushed');
+            git(seed, 'push', '-q', where.origin, 'HEAD:agentgraph/7');
+          }),
+          sandbox.checkout(...a)
+        ),
+    }));
+    await run(pushing);
+    expect(catchUps(where)).toBe(2);
+    await run(syncIssue(merging, { issue: 7 }));
+    expect(catchUps(where)).toBe(3);
+  });
+
+  it('keeps the retry of an aside after a failed catch-up', async () => {
+    const where = open();
+    const { run } = services(where, []);
+    await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
+    expect(catchUps(where)).toBe(1);
+    say(where, comment(8, 'morgan', true, '/agent why the greeting?', at(5)));
+    await run(syncIssue(merging, { issue: 7 }));
+    const after = await stored(run);
+    expect(after).toMatchObject({ status: 'waiting', retried: true });
+    expect(after?.waiting).toBeUndefined();
+  });
+
+  it('keeps the retry of a catch-up after a failed aside', async () => {
+    const where = open();
+    say(where, comment(8, 'morgan', true, '/agent why the greeting?', at(5)));
+    const { run } = services(where, []);
+    await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
+    expect(await stored(run)).toMatchObject({ retried: true, blocked: { retry: true } });
+    const answered = services(where, [[start('f'), reply({ kind: 'comment', body: 'For the example.' })]]);
+    await answered.run(syncIssue(merging, { issue: 7 }));
+    expect(catchUps(where)).toBe(2);
   });
 
   it.each([

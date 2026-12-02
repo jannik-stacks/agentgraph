@@ -348,38 +348,34 @@ export const removeStaleCaches = async (
 
 export type Disk = { dir: string; image?: string; eligible?: string[] };
 
-const inDocker = new Map<string, { at: number; free: Promise<number> }>();
+const inDocker = new Map<string, { at: number; free: Promise<number | undefined> }>();
 
 const dockerFree = (image: string) => {
   const hit = inDocker.get(image);
   if (hit && Date.now() - hit.at < 60_000) return hit.free;
+  const name = `agentgraph-disk-${randomBytes(6).toString('hex')}`;
   const free = runDockerCli(
-    [
-      ...dockerRunArgs,
-      '--rm',
-      '--name',
-      `agentgraph-disk-${randomBytes(6).toString('hex')}`,
-      '--network',
-      'none',
-      '--read-only',
-      image,
-      'df',
-      '-Pk',
-      '/',
-    ],
+    [...dockerRunArgs, '--rm', '--name', name, '--network', 'none', '--read-only', image, 'df', '-Pk', '/'],
     60_000
-  ).then(out => {
-    const free = Number(out.trim().split('\n').at(-1)?.trim().split(/\s+/)[3]) * 1024;
-    if (!Number.isFinite(free) || free < 0) throw new Error('docker df did not report free bytes');
-    return free;
-  });
+  )
+    .then(out => {
+      const free = Number(out.trim().split('\n').at(-1)?.trim().split(/\s+/)[3]) * 1024;
+      if (!Number.isFinite(free) || free < 0) throw new Error('docker df did not report free bytes');
+      return free;
+    })
+    .catch(async (e: unknown) => {
+      inDocker.delete(image);
+      await runDockerCli(['rm', '-f', name], 30_000).catch(() => '');
+      console.error(`docker disk check of ${image} failed: ${String(e)}`);
+      return undefined;
+    });
   inDocker.set(image, { at: Date.now(), free });
   return free;
 };
 
-const getFreeBytes = async ({ dir, image }: Disk) => {
+const getFreeBytes = async ({ dir, image }: Disk, block: boolean) => {
   const s = statfsSync(dir);
-  return Math.min(s.bavail * s.bsize, image ? await dockerFree(image) : Infinity);
+  return Math.min(s.bavail * s.bsize, (image ? await dockerFree(image) : Infinity) ?? (block ? 0 : Infinity));
 };
 
 const gb = (b: number) => (b / 1e9).toFixed(1);
@@ -422,17 +418,17 @@ const readBlocks = () => {
 let warned = false;
 
 export const ensureFreeDisk = async (disk: Disk, floor = readFloor(), block = readBlocks()) => {
-  if (floor === 0 || (await getFreeBytes(disk)) >= floor * 1e9) return;
+  if (floor === 0 || (await getFreeBytes(disk, block)) >= floor * 1e9) return;
   inDocker.clear();
   const { items, removed } = await removeStaleCaches({
     roots: [disk.dir],
     eligible: disk.eligible ?? readEnvRefs(disk.dir),
     ...(disk.image !== undefined && { image: disk.image }),
-    free: await getFreeBytes(disk),
+    free: await getFreeBytes(disk, block),
     floor: floor * 1e9,
   });
   inDocker.clear();
-  const free = await getFreeBytes(disk);
+  const free = await getFreeBytes(disk, block);
   if (free >= floor * 1e9) return;
   const low = new DiskLow(
     free,
