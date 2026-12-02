@@ -1460,4 +1460,27 @@ describe('a plain comment on the pull request of a run', () => {
     expect(readBodies(where, 7)).toContain(answer.body);
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).not.toHaveProperty('pendingComments');
   });
+
+  it('lets one ended run answer a pull request comment when another ended run is on the pull request itself', async () => {
+    const { where, run } = await ended();
+    await run(
+      Effect.flatMap(Store, s =>
+        s.put({
+          ...begin(flow, { id: 'run-9', subject: makeIssueSubject(8), started: '2026-10-16T00:00:02.000Z' }),
+          step: 'merge',
+          status: 'done',
+          ended: '2026-10-16T00:00:30.000Z',
+        })
+      )
+    );
+    say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
+    const later = services(where, [
+      [start('g'), reply(answer)],
+      [start('h'), reply(answer)],
+    ]);
+    await later.run(syncIssue(merging, { issue: 7, marked: true }));
+    await later.run(syncIssue(merging, { issue: 8, marked: true }));
+    await later.run(syncIssue(merging));
+    expect([later.specs.length, readBodies(where, 8)]).toEqual([1, [answer.body]]);
+  });
 });

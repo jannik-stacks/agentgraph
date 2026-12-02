@@ -418,7 +418,9 @@ const answerEndedRuns = (s: SyncState) =>
           const pulls =
             branch === undefined ? [] : (yield* findSubjects({ branch })).filter(t => t.pull?.branch === branch);
           const places = new Set([n, ...pulls.map(t => t.number)]);
-          const owner = (m: Event) => pickOwnerRun(graph, all, m, pulls.find(t => t.number === m.issue)?.pull?.branch);
+          const own = s.latest.some(m => fresh(m) && m.issue === n) ? [yield* readSubject(n)] : [];
+          const owner = (m: Event) =>
+            pickOwnerRun(graph, all, m, [...pulls, ...own].find(t => t.number === m.issue)?.pull?.branch);
           const owned = s.latest.filter(m => fresh(m) && places.has(m.issue) && owner(m)?.id === run.id);
           const pending = readPending(run, yield* writeOwned(run, yield* Stream.runCollect(store.read(run.id)), owned));
           if (pending.length && (s.young(n) || pulls.some(t => s.young(t.number)))) return s.defer?.(n);
