@@ -860,6 +860,23 @@ describe('a plain comment on the pull request of a run', () => {
     expect([retries.length >= 2, notices.length]).toEqual([true, 1]);
   });
 
+  it('keeps a run parked by an exhausted batch for an explicit resume instead of the timer', async () => {
+    const failed = [{ type: 'end', final: '', ended: 'error', exit: 1 } as const];
+    const { where, run } = setup(failed);
+    await run(waiting(where));
+    say(where, inline(asked, '2026-10-16T00:00:05.000Z'));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    const batches = () => readTrace(where.data, 'run-7').filter(t => 'batch' in t).length;
+    expect(batches()).toBe(2);
+    vi.setSystemTime(Date.parse('2026-10-16T02:00:00.000Z'));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))!.waiting).toMatchObject({ on: 'engine' });
+    say(where, comment(7, 'morgan', true, '/agent', '2026-10-16T01:59:00.000Z'));
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(batches()).toBe(3);
+  });
+
   it('answers a comment said just before its pull request closed without a merge, and ends the run', async () => {
     const { where, specs, run } = setup([start('f'), reply(answer)]);
     await run(waiting(where));

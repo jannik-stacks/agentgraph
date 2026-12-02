@@ -105,7 +105,8 @@ const isEngineRetryDue = (id: string) =>
     trace => {
       const tries = trace.filter(t => 'outcome' in t && t.outcome.kind === 'answer' && t.outcome.text === engineRetry);
       const last = findLastMove(trace);
-      return tries.length < 5 && (!last || Date.now() - Date.parse(last) >= 600_000 * 2 ** tries.length);
+      const exhausted = (findOpenBatch(trace)?.tries ?? 0) >= 2;
+      return !exhausted && tries.length < 5 && (!last || Date.now() - Date.parse(last) >= 600_000 * 2 ** tries.length);
     }
   );
 
