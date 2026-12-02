@@ -527,6 +527,22 @@ export default makePlugin<typeof settings.Type>({
     expect(Object.keys(off.registry.triggers)).toEqual(Object.keys(on.registry.triggers));
     expect([off.lines, off.status, off.meta]).toEqual([on.lines, on.status, { tally: on.meta?.tally }]);
   });
+
+  it('puts 👀 on a plain review reply that only starts a retro, and keeps the reaction on the retro', async () => {
+    const registry = await readPlugins([defaults(), eyes()]);
+    const retro = { ...issue, name: 'retro', on: { feedback: {} } };
+    const graph = { ...merging, workflows: { ...merging.workflows, retro }, dir: tmp('retro-eyes'), registry };
+    const where = open();
+    const m = comment(8, 'morgan', true, 'why this name?', at(5));
+    say(where, { ...m, comment: { ...m.comment!, id: 'r5', path: 'hello.txt', line: 1, under: 'r1' } });
+    const { run } = services(where, [[start('f'), reply()]]);
+    await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
+    const runs = await run(Effect.flatMap(Store, s => s.list()));
+    expect([
+      readFileSync(issuePath(where.tracker, 8, 'reactions'), 'utf8'),
+      runs.find(r => r.workflow === 'retro')?.meta,
+    ]).toEqual(['eyes r5\n', { eyes: { reactions: [{ issue: 8, comment: 'r5', review: true }] } }]);
+  });
 });
 
 const makeHookInput = (body: string, more = {}) => ({

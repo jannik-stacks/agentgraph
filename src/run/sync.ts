@@ -645,8 +645,10 @@ const startFeedbackRuns = (s: SyncState) =>
               `## How the runs ended\n\n${ended.map(r => `${r.id}: ${formatSettled(r)}`).join('\n\n')}`,
           ]),
         };
-        if (yield* startRun(begun, r => Effect.as(writeReceivedEvents(r, fresh.map(s.unmove), r.started), r)))
-          touched.push(begun);
+        const run = yield* startRun(begun, r =>
+          Effect.andThen(writeReceivedEvents(r, fresh.map(s.unmove), r.started), s.deliver(r, fresh))
+        );
+        if (run) touched.push(run);
       }
     }
   });
