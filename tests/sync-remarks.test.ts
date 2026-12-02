@@ -10,7 +10,7 @@ import { begin } from '../src/workflow.ts';
 import { findSubjects, readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
 import { Store } from '../src/store.ts';
 import { Session } from '../src/session.ts';
-import type { Event } from '../src/event.ts';
+import { type Event, readIssueNumber } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { reply, start, wrote, wrapRequest } from './fixtures.ts';
 import { runSteps } from '../src/run/steps.ts';
@@ -1511,5 +1511,24 @@ describe('a plain comment on the pull request of a run', () => {
       ['agentgraph did not answer this'],
     ]);
     expect(readPendingKeys(where)).toEqual([]);
+  });
+
+  it('answers a comment an ended run took when reading it back failed, past a day', async () => {
+    const { where, run } = await ended();
+    say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
+    await run(
+      Effect.exit(
+        Effect.updateService(syncIssue(merging, { issue: 7, marked: true }), Subjects, s => ({
+          ...s,
+          read: subject =>
+            readIssueNumber(subject) === 8 ? Effect.fail(new TrackerError({ message: 'down' })) : s.read(subject),
+        }))
+      )
+    );
+    expect(readPendingKeys(where)).toEqual(['8:2026-10-16T00:05:00.000Z']);
+    vi.setSystemTime(Date.parse('2026-10-18T00:00:00.000Z'));
+    const later = services(where, [[start('g'), reply(answer)]]);
+    await later.run(syncIssue(merging, { issue: 7, marked: true }));
+    expect([later.specs.length, readBodies(where, 8), readPendingKeys(where)]).toEqual([1, [answer.body], []]);
   });
 });

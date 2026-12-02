@@ -423,6 +423,12 @@ const answerEndedRuns = (s: SyncState) =>
             pickOwnerRun(graph, all, m, [...pulls, ...own].find(t => t.number === m.issue)?.pull?.branch);
           const owned = s.latest.filter(m => fresh(m) && places.has(m.issue) && owner(m)?.id === run.id);
           const pending = readPending(run, yield* writeOwned(run, yield* Stream.runCollect(store.read(run.id)), owned));
+          const flag = (left: boolean) =>
+            Effect.gen(function* () {
+              const { pendingComments, ...rest } = (yield* store.get(run.id)) ?? run;
+              if (left !== !!pendingComments) yield* store.put({ ...rest, ...(left && { pendingComments: true }) });
+            });
+          yield* flag(pending.length > 0);
           if (pending.length && (s.young(n) || pulls.some(t => s.young(t.number)))) return s.defer?.(n);
           const comments = yield* readBatch(s, run, pending);
           const on = comments.findLast(m => m.issue !== n)?.issue;
@@ -431,9 +437,7 @@ const answerEndedRuns = (s: SyncState) =>
           yield* runAsideOn(s, w, run, pending, comments, pr, (r, given) =>
             Effect.succeed({ ...r, replyTo: s.findReplyThreads(given) })
           );
-          const left = readPending(run, yield* Stream.runCollect(store.read(run.id))).length > 0;
-          const { pendingComments: _pendingComments, ...rest } = (yield* store.get(run.id)) ?? run;
-          if (left !== !!run.pendingComments) yield* store.put({ ...rest, ...(left && { pendingComments: true }) });
+          yield* flag(readPending(run, yield* Stream.runCollect(store.read(run.id))).length > 0);
         })
       );
   });
