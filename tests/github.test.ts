@@ -565,6 +565,7 @@ describe('githubTracker', () => {
     const f = fake({
       'GET /repos/o/r/issues?state=open&per_page=100': [issue(7, { milestone: { title: 'v1' } }), issue(9)],
       'GET /repos/o/r/pulls?state=open&per_page=100': [],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
     });
     const issues = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.find({ state: 'open' }));
     expect(issues.map(t => t.milestone)).toEqual(['v1', undefined]);
@@ -581,6 +582,7 @@ describe('githubTracker', () => {
       ],
       'GET /repos/o/r/issues/7/dependencies/blocked_by?per_page=100': [issue(5), issue(4)],
       'GET /repos/o/r/pulls?state=open&per_page=100': [],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
     });
     const issues = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.find({ state: 'open' }));
     expect(issues.map(t => [t.stacksOn, t.dependsOn])).toEqual([
@@ -598,6 +600,7 @@ describe('githubTracker', () => {
         issue(10, { user: { login: 'mallory' }, author_association: 'CONTRIBUTOR' }),
       ],
       'GET /repos/o/r/pulls?state=open&per_page=100': [pull(8)],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
     });
     const issues = await Effect.runPromise(
       makeGithub(app, { fetch: f.fetch }).reads.find({ state: 'open', labels: ['ready'] })
@@ -928,6 +931,7 @@ describe('githubTracker', () => {
       [`GET /repos/o/r/pulls/comments?${window}`]: [],
       'GET /repos/o/r/issues/events?per_page=100': [],
       'GET /repos/o/r/pulls?state=open&per_page=100': [mine],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
       'GET /repos/o/r/pulls/8/reviews?per_page=100': [],
       'GET /repos/o/r/pulls/8/commits?per_page=100': [restCommit('c1', 'me')],
     });
@@ -953,6 +957,7 @@ describe('githubTracker', () => {
       [`GET /repos/o/r/pulls/comments?${window}`]: [],
       'GET /repos/o/r/issues/events?per_page=100': [],
       'GET /repos/o/r/pulls?state=open&per_page=100': [],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
       'GET /repos/o/r/collaborators/carol/permission': hidden,
     });
     const read = await Effect.runPromise(Effect.result(makeGithub(app, { fetch: f.fetch }).reads.readEvents('')));
@@ -972,6 +977,7 @@ describe('githubTracker', () => {
         issue(10, { pull_request: {} }),
       ],
       'GET /repos/o/r/pulls?state=open&per_page=100': [mine, pull(9), { ...mine, number: 10, head: byHand }],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
       [`GET /repos/o/r/issues/comments?${window}`]: [
         comment(1, 'carol', 'MEMBER', '/agent go'),
         comment(2, 'me', 'NONE', '/agent go'),
@@ -1013,6 +1019,7 @@ describe('githubTracker', () => {
       [`GET /repos/o/r/pulls/comments?${window}`]: [],
       'GET /repos/o/r/issues/events?per_page=100': [],
       'GET /repos/o/r/pulls?state=open&per_page=100': [],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
       'GET /repos/o/r/collaborators/me/permission': hidden,
     });
     const github = makeGithub(app, { fetch: f.fetch, token: asUser, fork, trust: ['me'] });
@@ -1087,12 +1094,13 @@ describe('githubTracker', () => {
 
   it('applies the trust list to commits since a cursor and withholds the titles it does not trust', async () => {
     const cursor = '2026-10-16T09:00:00Z';
-    const window = `since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=100`;
+    const window = `since=${encodeURIComponent(new Date(Date.parse(cursor) - 1000).toISOString())}&sort=updated&direction=asc&per_page=100`;
     const f = fake({
       [`GET /repos/o/r/issues/comments?${window}`]: [],
       [`GET /repos/o/r/pulls/comments?${window}`]: [],
       'GET /repos/o/r/issues/events?per_page=100': [],
       'GET /repos/o/r/pulls?state=open&per_page=100': [pull(8)],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
       'GET /repos/o/r/pulls/8/reviews?per_page=100': [],
       'GET /repos/o/r/pulls/8/commits?per_page=100': [restCommit('c1', 'alice'), restCommit('c2', 'bob')],
       'GET /repos/o/r/collaborators/alice/permission': { permission: 'write' },
@@ -1109,7 +1117,7 @@ describe('githubTracker', () => {
 
   it('hears a comment edited after the cursor though it was written before, dated by its edit in both reads', async () => {
     const cursor = '2026-10-16T09:00:00Z';
-    const window = `since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=100`;
+    const window = `since=${encodeURIComponent(new Date(Date.parse(cursor) - 1000).toISOString())}&sort=updated&direction=asc&per_page=100`;
     const said = [
       comment(1, 'alice', 'OWNER', '/agent go', {
         created_at: '2026-10-16T08:00:00Z',
@@ -1125,6 +1133,7 @@ describe('githubTracker', () => {
       [`GET /repos/o/r/pulls/comments?${window}`]: [],
       'GET /repos/o/r/issues/events?per_page=100': [],
       'GET /repos/o/r/pulls?state=open&per_page=100': [],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
     });
     const { reads } = makeGithub(app, { fetch: f.fetch });
     const [one, events] = await Effect.runPromise(Effect.all([reads.issue(7), reads.readEvents(cursor)]));
@@ -1225,7 +1234,7 @@ describe('githubTracker', () => {
 
   it('reads what was said and done since a cursor, trusting only people who may write', async () => {
     const cursor = '2026-10-16T09:00:00Z';
-    const window = `since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=100`;
+    const window = `since=${encodeURIComponent(new Date(Date.parse(cursor) - 1000).toISOString())}&sort=updated&direction=asc&per_page=100`;
     const f = fake({
       [`GET /repos/o/r/issues/comments?${window}`]: [
         comment(1, 'alice', 'MEMBER', 'thanks /agent: fix the typo'),
@@ -1262,6 +1271,7 @@ describe('githubTracker', () => {
         { event: 'reopened', actor: { login: 'carol' }, created_at: '2026-10-16T11:00:03Z', issue: { number: 10 } },
       ],
       'GET /repos/o/r/pulls?state=open&per_page=100': [pull(8)],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
       'GET /repos/o/r/pulls/8/reviews?per_page=100': [
         {
           id: 7,
@@ -1326,9 +1336,9 @@ describe('githubTracker', () => {
     expect(f.calls.filter(c => c.path === '/repos/o/r/collaborators/carol/permission')).toHaveLength(1);
   });
 
-  it('names each event the same through since and issue, keeps review identity and classifies bots', async () => {
+  it('names each event the same through since and issue, also for a review submitted before the merge and first read after it, keeps review identity and classifies bots', async () => {
     const cursor = '2026-10-16T09:00:00Z';
-    const window = `since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=100`;
+    const window = `since=${encodeURIComponent(new Date(Date.parse(cursor) - 1000).toISOString())}&sort=updated&direction=asc&per_page=100`;
     const said = [comment(1, 'alice', 'OWNER', 'hi', { issue_url: 'https://api.github.com/repos/o/r/issues/8' })];
     const lined = [
       comment(2, 'helper[bot]', 'NONE', 'fixed', {
@@ -1344,7 +1354,7 @@ describe('githubTracker', () => {
         body: 'nit',
         user: { login: 'bob' },
         author_association: 'OWNER',
-        submitted_at: '2026-10-16T10:00:03Z',
+        submitted_at: '2026-10-16T10:00:01Z',
       },
     ];
     const events = [
@@ -1369,23 +1379,33 @@ describe('githubTracker', () => {
       [`GET /repos/o/r/pulls/comments?${window}`]: lined,
       'GET /repos/o/r/issues/events?per_page=100': events,
       'GET /repos/o/r/pulls?state=open&per_page=100': [],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [
+        pull(8, { merged_at: '2026-10-16T10:00:02Z', updated_at: '2026-10-16T10:00:05Z' }),
+        pull(6, { merged_at: '2026-10-16T08:00:00Z', updated_at: '2026-10-16T08:00:00Z' }),
+      ],
       'GET /repos/o/r/collaborators/alice/permission': { permission: 'admin' },
       'GET /repos/o/r/collaborators/bob/permission': { permission: 'admin' },
     });
     const { reads } = makeGithub(app, { fetch: f.fetch });
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-10-16T10:01:00Z') });
     const read = await Effect.runPromise(Effect.all([reads.issue(8), reads.readEvents(cursor)]));
+    vi.setSystemTime(Date.parse('2026-10-17T10:00:06Z'));
+    const late = await Effect.runPromise(reads.readEvents(cursor));
+    vi.useRealTimers();
+    expect(late.map(m => m.id)).toEqual(['comment-1', 'review-comment-2', 'event-4']);
     expect(read[0].events.map(m => [m.id, m.kind, m.bot, m.review ?? false, m.reviewer])).toEqual([
       ['comment-1', 'comment', false, false, undefined],
-      ['review-comment-2', 'comment', true, false, undefined],
       ['review-3', 'comment', false, true, undefined],
+      ['review-comment-2', 'comment', true, false, undefined],
       ['event-4', 'review_requested', false, false, 'bob'],
     ]);
-    expect(read[1].map(m => m.id)).toEqual(['comment-1', 'review-comment-2', 'event-4']);
+    expect(read[1].map(m => m.id)).toEqual(['comment-1', 'review-3', 'review-comment-2', 'event-4']);
+    expect(f.calls.some(c => c.path.startsWith('/repos/o/r/pulls/6/'))).toBe(false);
   });
 
   it('dates line comments by their review, so a pending review drafted before the cursor is still heard', async () => {
     const cursor = '2026-10-16T09:00:00Z';
-    const window = `since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=100`;
+    const window = `since=${encodeURIComponent(new Date(Date.parse(cursor) - 1000).toISOString())}&sort=updated&direction=asc&per_page=100`;
     const sent = '2026-10-16T10:00:09Z';
     const lined = [
       comment(2, 'bob', 'OWNER', 'rename this', {
@@ -1409,6 +1429,7 @@ describe('githubTracker', () => {
       [`GET /repos/o/r/pulls/comments?${window}`]: lined,
       'GET /repos/o/r/issues/events?per_page=100': [],
       'GET /repos/o/r/pulls?state=open&per_page=100': [pull(8)],
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
       'GET /repos/o/r/collaborators/bob/permission': { permission: 'admin' },
     });
     const { reads } = makeGithub(app, { fetch: f.fetch });

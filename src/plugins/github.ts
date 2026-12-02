@@ -16,7 +16,15 @@ import {
   Semaphore,
   Struct,
 } from 'effect';
-import { type Applied, type Comment, type Event, type Issue, labelPrefix, readIssueNumber } from '../event.ts';
+import {
+  type Applied,
+  type Comment,
+  type Event,
+  type Issue,
+  labelPrefix,
+  readIssueNumber,
+  settledLookbackMs,
+} from '../event.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -35,6 +43,7 @@ import { makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { SetField } from './board.ts';
 import { reviewTriggers } from './defaults.ts';
+import { splitApprovalNote } from './pulls.ts';
 import { pollEvery } from './poll.ts';
 import { parseJson } from '../read.ts';
 import { JsonValue } from '../meta.ts';
@@ -80,6 +89,7 @@ type RestIssue = {
 };
 type RestPull = {
   number: number;
+  updated_at?: string;
   merged_at?: string | null;
   head: { ref: string; sha: string; repo?: { full_name: string } | null };
   base: { ref: string; sha?: string };
@@ -529,9 +539,8 @@ export const makeGithub = (
     const kind =
       r.state === 'APPROVED' ? 'approved' : r.state === 'CHANGES_REQUESTED' ? 'changes_requested' : 'comment';
     if (!r.submitted_at || (kind === 'comment' && !visible(r.body).trim())) return Effect.succeed([]);
-    return Effect.map(
-      makeCommentEvent(issue, { ...r, created_at: r.submitted_at, html_url: '' }, self, kind),
-      (m): Event[] => [{ ...m, id: `review-${r.id}`, ...(kind === 'comment' && { review: true }) }]
+    return Effect.map(makeCommentEvent(issue, { ...r, created_at: r.submitted_at, html_url: '' }, self, kind), m =>
+      splitApprovalNote({ ...m, id: `review-${r.id}`, ...(kind === 'comment' && { review: true }) })
     );
   };
 
@@ -840,20 +849,30 @@ export const makeGithub = (
       Effect.gen(function* () {
         const self = yield* me;
         const after = (at?: string | null): at is string => !!at && at > cursor;
-        const from = cursor ? `since=${encodeURIComponent(cursor)}&` : '';
+        const atOrAfter = (at?: string | null): at is string => !!at && at >= cursor;
+        const before = cursor && new Date(Date.parse(cursor) - 1000).toISOString();
+        const recent = new Date(Date.now() - settledLookbackMs).toISOString();
+        const settled = (at?: string | null): at is string => !!at && at >= before && at > recent;
+        const from = before ? `since=${encodeURIComponent(before)}&` : '';
         const window = `${from}sort=updated&direction=asc&per_page=100`;
-        const [comments, lined, events, open, board] = yield* Effect.all(
+        const [comments, lined, events, open, closed, board] = yield* Effect.all(
           [
             all<RestComment>(`${repo}/issues/comments?${window}`),
             all<RestLineComment>(`${repo}/pulls/comments?${window}`),
             all<RestEvent>(`${repo}/issues/events?per_page=100`, page => after(page.at(-1)?.created_at)),
             all<RestPull>(`${repo}/pulls?state=open&per_page=100`),
+            cursor
+              ? all<RestPull>(`${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100`, page =>
+                  settled(page.at(-1)?.updated_at)
+                )
+              : Effect.succeed([]),
             projects ? columns : Effect.succeed([]),
           ],
           { concurrency: 'unbounded' }
         );
+        const ours = (p: RestPull) => isOwnPull(p) && isAgentBranch(p.head.ref);
         const reviews = yield* Effect.forEach(
-          open,
+          [...open, ...closed.filter(p => ours(p) && settled(p.updated_at))],
           p =>
             Effect.map(all<RestReview>(`${repo}/pulls/${p.number}/reviews?per_page=100`), rs =>
               rs.map(r => ({ ...r, issue: p.number }))
@@ -861,9 +880,8 @@ export const makeGithub = (
           { concurrency: 4 }
         );
 
-        const ours = open.filter(p => isOwnPull(p) && isAgentBranch(p.head.ref));
         const commits = yield* Effect.forEach(
-          ours,
+          open.filter(ours),
           p =>
             Effect.map(all<RestCommit>(`${repo}/pulls/${p.number}/commits?per_page=100`), cs =>
               cs.map(c => ({ ...c, issue: p.number }))
@@ -879,10 +897,11 @@ export const makeGithub = (
           found.push(toCommitEvent(c.issue, c, at, shown, shown && !fork));
         }
         for (const c of comments)
-          if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.issue_url), c, self));
+          if (atOrAfter(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.issue_url), c, self));
         for (const c of lined.map(submitted(reviews.flat())))
-          if (after(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.pull_request_url), c, self));
-        for (const r of reviews.flat()) if (after(r.submitted_at)) found.push(...(yield* reviewed(r.issue, r, self)));
+          if (atOrAfter(lastAt(c))) found.push(yield* makeCommentEvent(numberIn(c.pull_request_url), c, self));
+        for (const r of reviews.flat())
+          if (atOrAfter(r.submitted_at)) found.push(...(yield* reviewed(r.issue, r, self)));
         const merged = new Set(events.filter(e => e.event === 'merged').map(e => e.issue?.number));
         for (const e of events) {
           if (after(e.created_at) && e.issue) found.push(...(yield* evented(e.issue, e, merged.has(e.issue.number))));
