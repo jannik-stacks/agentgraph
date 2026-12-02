@@ -334,13 +334,15 @@ describe('toolchain cache volumes', () => {
     );
   });
 
-  it('removes a failed docker disk probe and goes on with the host check', async () => {
+  it('removes a failed docker disk probe, goes on with the host check when warning and counts it low when blocking', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await faked({ ...box, run: "'; exit 1; '" }, async log => {
-      await expect(ensureFreeDisk({ dir: tmp('disk'), image: 'failing' }, 1e-9, true)).resolves.toBeUndefined();
-      const name = /--name (agentgraph-disk-\w+)/.exec(log())?.[1];
-      expect(log()).toContain(`rm -f ${name}`);
-      expect(errors.mock.calls.flat().join('\n')).toContain('1 skipped docker disk check (failing)');
+      await expect(ensureFreeDisk({ dir: tmp('disk'), image: 'failing' }, 1e-9, false)).resolves.toBeUndefined();
+      await expect(ensureFreeDisk({ dir: tmp('disk'), image: 'failing' }, 1e-9, true)).rejects.toBeInstanceOf(DiskLow);
+      const names = [...log().matchAll(/--name (agentgraph-disk-\w+)/g)].map(m => m[1]);
+      expect(names.length).toBeGreaterThanOrEqual(2);
+      for (const name of names) expect(log()).toContain(`rm -f ${name}`);
+      expect(errors.mock.calls.flat().join('\n')).toContain('docker disk check of failing failed');
     });
     errors.mockRestore();
   });

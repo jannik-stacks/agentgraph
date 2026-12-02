@@ -348,7 +348,7 @@ export const removeStaleCaches = async (
 
 export type Disk = { dir: string; image?: string; eligible?: string[] };
 
-const inDocker = new Map<string, { at: number; free: Promise<number> }>();
+const inDocker = new Map<string, { at: number; free: Promise<number | undefined> }>();
 
 const dockerFree = (image: string) => {
   const hit = inDocker.get(image);
@@ -365,17 +365,17 @@ const dockerFree = (image: string) => {
     })
     .catch(async (e: unknown) => {
       inDocker.delete(image);
-      await runDockerCli(['rm', '-f', name]).catch(() => '');
-      console.error(`1 skipped docker disk check (${image}): ${String(e)}`);
-      return Infinity;
+      await runDockerCli(['rm', '-f', name], 30_000).catch(() => '');
+      console.error(`docker disk check of ${image} failed: ${String(e)}`);
+      return undefined;
     });
   inDocker.set(image, { at: Date.now(), free });
   return free;
 };
 
-const getFreeBytes = async ({ dir, image }: Disk) => {
+const getFreeBytes = async ({ dir, image }: Disk, block: boolean) => {
   const s = statfsSync(dir);
-  return Math.min(s.bavail * s.bsize, image ? await dockerFree(image) : Infinity);
+  return Math.min(s.bavail * s.bsize, (image ? await dockerFree(image) : Infinity) ?? (block ? 0 : Infinity));
 };
 
 const gb = (b: number) => (b / 1e9).toFixed(1);
@@ -418,17 +418,17 @@ const readBlocks = () => {
 let warned = false;
 
 export const ensureFreeDisk = async (disk: Disk, floor = readFloor(), block = readBlocks()) => {
-  if (floor === 0 || (await getFreeBytes(disk)) >= floor * 1e9) return;
+  if (floor === 0 || (await getFreeBytes(disk, block)) >= floor * 1e9) return;
   inDocker.clear();
   const { items, removed } = await removeStaleCaches({
     roots: [disk.dir],
     eligible: disk.eligible ?? readEnvRefs(disk.dir),
     ...(disk.image !== undefined && { image: disk.image }),
-    free: await getFreeBytes(disk),
+    free: await getFreeBytes(disk, block),
     floor: floor * 1e9,
   });
   inDocker.clear();
-  const free = await getFreeBytes(disk);
+  const free = await getFreeBytes(disk, block);
   if (free >= floor * 1e9) return;
   const low = new DiskLow(
     free,
