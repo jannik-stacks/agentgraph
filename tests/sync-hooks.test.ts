@@ -11,6 +11,7 @@ import { readHookMoves, readEventOutcome, readIssueWithPull, readRunSpend } from
 import { unmarkedNote } from '../src/verbs.ts';
 import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import { mention as mentionPlugin } from './fixtures/triggers/mention.ts';
 import { reply, start } from './fixtures.ts';
 import { git, issuePath, makeTestHookContext, tmp, writeIssueAt, writePlugin, makeIssueSubject } from './kit.ts';
@@ -74,6 +75,33 @@ describe('syncIssue on the on: map of a workflow', () => {
     expect(after).toMatchObject({ status: 'waiting', blocked: { graph: merging.sha } });
     expect(after?.blocked?.retry).toBeUndefined();
     expect(after?.retried).toBeUndefined();
+  });
+
+  it('tries a branch pushed during a failing catch-up retry', async () => {
+    const where = open();
+    const { run } = services(where, []);
+    await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
+    const seed = join(where.root, 'seed');
+    let pushed = false;
+    const pushing = Effect.updateService(syncIssue(merging, { issue: 7 }), Sandbox, sandbox => ({
+      ...sandbox,
+      checkout: (...a: Parameters<typeof sandbox.checkout>) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            if (pushed) return;
+            pushed = true;
+            writeFileSync(join(seed, 'pushed.txt'), 'pushed\n');
+            git(seed, 'add', '-A');
+            git(seed, 'commit', '-qm', 'Pushed');
+            git(seed, 'push', '-q', where.origin, 'HEAD:agentgraph/7');
+          }),
+          sandbox.checkout(...a)
+        ),
+    }));
+    await run(pushing);
+    expect(catchUps(where)).toBe(2);
+    await run(syncIssue(merging, { issue: 7 }));
+    expect(catchUps(where)).toBe(3);
   });
 
   it('keeps the retry of an aside after a failed catch-up', async () => {

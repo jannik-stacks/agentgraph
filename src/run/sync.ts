@@ -578,7 +578,8 @@ const catchUpWaitingRuns = (s: SyncState) =>
                 : Effect.gen(function* () {
                     yield* s.traceAsk(r, `Catch-up failed: ${formatFailure(e)}`);
                     const moved = (yield* store.get(r.id))?.moved;
-                    const blocked = { base, head: yield* readBranch, graph: graph.sha, ...fresh };
+                    const own = moved && moved.onto !== r.moved?.onto;
+                    const blocked = { base, head: own ? yield* readBranch : head, graph: graph.sha, ...fresh };
                     return { run: { ...ready, ...(moved && { moved }), blocked }, outcome: undefined };
                   })
             )
