@@ -420,15 +420,19 @@ const answerEndedRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, store, all } = s;
     const recent = new Date(Date.now() - settledLookbackMs).toISOString();
-    for (const before of s.runs.filter(r => r.workflow !== s.router && !isRetro(graph, r)))
+    const isFresh = (w: Workflow, run: Run) => (m: Event) =>
+      isRemark(m) && m.at >= recent && isAnsweredBy(w, run, { at: m.comment?.at ?? m.at });
+    const isDue = (run: Run) => {
+      const w = graph.workflows[run.workflow];
+      return !!w && isRunDone(run) && (!!run.pendingComments || s.latest.some(isFresh(w, run)));
+    };
+    for (const before of s.runs.map(s.current).filter(r => r.workflow !== s.router && !isRetro(graph, r) && isDue(r)))
       yield* withLockedRun(before.id, run =>
         Effect.gen(function* () {
           const w = graph.workflows[run.workflow];
           const n = readIssueNumber(run.subject);
-          if (!w || !isRunDone(run)) return;
-          const fresh = (m: Event) =>
-            isRemark(m) && m.at >= recent && isAnsweredBy(w, run, { at: m.comment?.at ?? m.at });
-          if (!run.pendingComments && !s.latest.some(fresh)) return;
+          if (!w || !isDue(run)) return;
+          const fresh = isFresh(w, run);
           const branch = formatRunBranch(w, run);
           const pulls =
             branch === undefined ? [] : (yield* findSubjects({ branch })).filter(t => t.pull?.branch === branch);
@@ -690,14 +694,21 @@ const catchUpWaitingRuns = (s: SyncState) =>
     const { graph, all, touched, issues, store } = s;
     const newest = (r: Run) =>
       ![...all, ...touched].some(o => isSameSubject(o, r) && o.workflow === r.workflow && o.started > r.started);
-    for (const before of s.runs.map(s.current).filter(r => r.status === 'waiting' || r.status === 'done'))
+    const findCatchUp = (r: Run) => {
+      if ((r.status !== 'waiting' && r.status !== 'done') || r.onto || isParked(r) || !newest(r)) return undefined;
+      if (r.waiting && 'why' in r.waiting) return undefined;
+      const w = graph.workflows[r.workflow];
+      const pull = w && findRunPull(w, r, issues)?.pull;
+      if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c)))
+        return undefined;
+      return { w, pull };
+    };
+    for (const before of s.runs.map(s.current).filter(findCatchUp))
       yield* withLockedRun(before.id, r =>
         Effect.gen(function* () {
-          if ((r.status !== 'waiting' && r.status !== 'done') || r.onto || isParked(r) || !newest(r)) return;
-          if (r.waiting && 'why' in r.waiting) return;
-          const w = graph.workflows[r.workflow];
-          const pull = w && findRunPull(w, r, issues)?.pull;
-          if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c))) return;
+          const found = findCatchUp(r);
+          if (!found) return;
+          const { w, pull } = found;
           if (r.status === 'waiting' && !w.steps.some(s => s.name === r.step))
             return yield* Effect.logWarning(`catch up run ${r.id}: step ${r.step} is no longer in ${w.name}`);
           const sandbox = yield* Sandbox;
@@ -742,10 +753,10 @@ const runEach = (
       )
     : Effect.map(Effect.forEach(runs, f, { concurrency: graph.limits.parallel }), rs => rs.filter(r => !!r));
 
-const driveRunningRuns = (s: SyncState) =>
+const driveRunningRuns = (s: SyncState, listed: readonly Run[]) =>
   Effect.gen(function* () {
     const { graph, issues, store } = s;
-    const live = (yield* store.list({ status: 'running' })).filter(s.mine).filter(r => graph.workflows[r.workflow]);
+    const live = listed.filter(r => r.status === 'running' && graph.workflows[r.workflow]);
     const holds = new Map(
       yield* Effect.forEach(live, r => Effect.map(findHold(graph, r, issues), why => [r.id, why] as const))
     );
@@ -771,21 +782,15 @@ const driveRunningRuns = (s: SyncState) =>
     return { running, driven };
   });
 
-const writeUnsyncedStatus = ({ graph, store, touched, mine }: SyncState, running: Run[]) =>
-  Effect.flatMap(store.list(), all =>
-    Effect.forEach(
-      all.filter(
-        r =>
-          r.statusUnsynced &&
-          mine(r) &&
-          graph.workflows[r.workflow] &&
-          ![...touched, ...running].some(l => l.id === r.id)
-      ),
-      before =>
-        withLockedRun(before.id, r =>
-          r.statusUnsynced ? writeStatus(graph.workflows[r.workflow]!, r, graph) : Effect.void
-        )
-    )
+const writeUnsyncedStatus = ({ graph, touched }: SyncState, listed: readonly Run[], running: Run[]) =>
+  Effect.forEach(
+    listed.filter(
+      r => r.statusUnsynced && graph.workflows[r.workflow] && ![...touched, ...running].some(l => l.id === r.id)
+    ),
+    before =>
+      withLockedRun(before.id, r =>
+        r.statusUnsynced ? writeStatus(graph.workflows[r.workflow]!, r, graph) : Effect.void
+      )
   );
 
 export const syncIssue = (
@@ -801,9 +806,10 @@ export const syncIssue = (
       yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s), startFeedbackRuns(s)]);
     yield* followMovedBases(s);
     yield* catchUpWaitingRuns(s);
-    const { running, driven } = yield* driveRunningRuns(s);
-    yield* writeUnsyncedStatus(s, running);
-    const pending = (yield* s.store.list()).filter(r => r.pendingChecks && s.mine(r));
+    const listed = (yield* s.store.list()).filter(s.mine);
+    const { running, driven } = yield* driveRunningRuns(s, listed);
+    yield* writeUnsyncedStatus(s, listed, running);
+    const pending = [...listed.filter(r => !driven.some(d => d.id === r.id)), ...driven].filter(r => r.pendingChecks);
     const ended = yield* runEach(s, pending, r => runEndChecks(s.graph, r.id));
     const moved = [...s.touched.filter(r => !driven.some(d => d.id === r.id)), ...driven];
     return [...moved.filter(r => !ended.some(e => e.id === r.id)), ...ended];

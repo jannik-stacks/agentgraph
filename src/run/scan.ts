@@ -31,7 +31,7 @@ const readIssueScan = (
   Effect.gen(function* () {
     const subjects = yield* Subjects;
     const given =
-      (yield* Effect.flatMap(Store, s => s.listRecords())).length || !subjects.handles(RestoreRuns)
+      !subjects.handles(RestoreRuns) || (yield* Effect.flatMap(Store, s => s.listRecords())).length
         ? []
         : yield* subjects
             .send(RestoreRuns, undefined)
