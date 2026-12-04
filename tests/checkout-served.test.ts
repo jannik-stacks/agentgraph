@@ -7,12 +7,11 @@ import gitPlugin from '../src/plugins/git.ts';
 import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { loadGraph } from '../src/folder.ts';
 import { OpenWorkspace } from '../src/requests.ts';
-import { ReadTracker } from '../src/subjects.ts';
 import { writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import { startHeartbeat } from '../src/owner.ts';
 import { makeProcessArgs } from '../src/serve.ts';
-import { makeSubjectsLayer, type Subjects, writeSubject } from '../src/subjects.ts';
+import { makeSubjectsLayer, ReadTracker, type Subjects, writeSubject } from '../src/subjects.ts';
 import type { Checkout } from '../src/types.ts';
 import { git, isPidRunning, issuePath, runInProcess, tmp } from './kit.ts';
 
