@@ -76,7 +76,7 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Even
             : call(engine.moveRun, { ...id, move, ...(move === 'back' && { why }) })
     ).catch((e: unknown) => {
       if (!(e instanceof Refused)) throw e;
-      taken &&= move === 'stop';
+      taken = false;
     });
     if (moved && m.kind === 'label')
       await write(m.issue, { kind: 'react' })
