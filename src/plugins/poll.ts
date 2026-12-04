@@ -5,6 +5,7 @@ import type { Event } from '../event.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 
 const heldPath = 'held.json';
+const fiveMinutes = 300_000;
 
 type Held = { due?: number; events: Event[] };
 
@@ -74,7 +75,7 @@ export const pickReadyEvents = (
     return ready.toSorted((a, b) => at(a) - at(b));
   });
 
-export const readSince = async (dir: string, read: (since: string) => Promise<unknown>, lookbackMs = 300_000) => {
+export const readSince = async (dir: string, read: (since: string) => Promise<unknown>, lookbackMs = fiveMinutes) => {
   const start = Date.now();
   const cursor = (await readFileUnder(dir, 'cursor'))?.trim() || new Date(start - lookbackMs).toISOString();
   await read(new Date(Date.parse(cursor) - lookbackMs).toISOString());
@@ -89,7 +90,7 @@ export const readSince = async (dir: string, read: (since: string) => Promise<un
 export const pollEvery = (
   dir: string,
   read: (since: string) => Promise<unknown>,
-  { everyMs, lookbackMs = 300_000, gapMs = 1000 }: { everyMs: number; lookbackMs?: number; gapMs?: number }
+  { everyMs, lookbackMs = fiveMinutes, gapMs = 1000 }: { everyMs: number; lookbackMs?: number; gapMs?: number }
 ) => {
   let last = -Infinity;
   const pass = async (signal: AbortSignal) => {
