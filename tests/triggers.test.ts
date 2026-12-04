@@ -9,11 +9,10 @@ import { makePlugin, readPlugins } from '../src/plugin.ts';
 import { defaults, github, schedule } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import shippedClaims from '../src/shipped.json' with { type: 'json' };
-import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
 import type { Event } from '../src/event.ts';
 import { reply, start } from './fixtures.ts';
-import { fresh, graph, makeTestEvent, say, services, world } from './world.ts';
+import { fresh, graph, makeTestEvent, say, services, world, syncWithStarts } from './world.ts';
 
 const edited = (body: string, at: string): Event =>
   makeTestEvent({
@@ -37,7 +36,7 @@ describe('triggers', () => {
     const merge = graph.workflows.merge!;
     expect(merge.on).toEqual({ pull_request: {} });
     const { specs, run } = services(where, []);
-    expect(await run(syncIssue({ ...graph, workflows: { merge } }))).toEqual([]);
+    expect(await syncWithStarts(where, run, { ...graph, workflows: { merge } })).toEqual([]);
     expect(specs).toEqual([]);
   });
 
@@ -52,7 +51,7 @@ describe('triggers', () => {
     };
     await run(Effect.flatMap(Store, s => s.put(waiting)));
     say(where, edited('/agent use hi', '2026-10-16T00:00:05.000Z'));
-    const [answered] = await run(syncIssue(graph, { issue: 7 }));
+    const [answered] = await syncWithStarts(where, run, graph, { issue: 7 });
     expect(answered).toMatchObject({
       id: waiting.id,
       eventCursor: '2026-10-16T00:00:05.000Z',
@@ -72,7 +71,7 @@ describe('triggers', () => {
       )
     );
     say(where, edited(body, '2026-10-16T00:00:05.000Z'));
-    expect(await run(syncIssue(graph, { issue: 7, marked: true }))).toEqual([]);
+    expect(await syncWithStarts(where, run, graph, { issue: 7, marked: true })).toEqual([]);
     expect(await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })))).toHaveLength(1);
     expect(specs).toEqual([]);
   });

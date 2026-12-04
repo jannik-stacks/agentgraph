@@ -231,15 +231,13 @@ export const pickEventOutcome = (
   w: Workflow,
   run: Run,
   o: { runs: Run[]; cleared: string | undefined },
-  m: Event,
-  lined: Event[]
+  m: Event
 ) => {
   const tell = m.source === 'run';
   const delivered = { ...m, issue: readIssueNumber(run.subject) };
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
   return m.source !== undefined || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m) || isRemark(m)
-    ? (getEventOutcome(graph, w, run, delivered, lined, target) ??
-        (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
+    ? (getEventOutcome(w, run, delivered, target) ?? (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
     : undefined;
 };
 
@@ -396,7 +394,7 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t?: IssueW
     const trace = yield* writeOwned(run, yield* Stream.runCollect(store.read(run.id)), owned);
     const fresh = [...events, ...findUntakenCalls(trace)];
     const cleared = yield* readClearingEvent(graph, w, run, fresh);
-    const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, cleared }, m, fresh);
+    const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, cleared }, m);
     const kept = fresh.filter(m => take(m) && !(isRemark(m) && take(m)!.kind === 'answer'));
     const outcome = mergeOutcomes(kept.map(m => take(m)!));
     const at = pickNewest(since, ...kept.flatMap(m => (m.source === undefined ? [m.at] : [])))!;

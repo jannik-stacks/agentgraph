@@ -38,15 +38,32 @@ const findFreePort = () =>
 const startFakeGithub = async () => {
   const now = new Date().toISOString();
   const calls: string[] = [];
+  const pull = {
+    number: 10,
+    user: { login: 'carol' },
+    updated_at: now,
+    labels: [],
+    head: { ref: 'agentgraph/3', sha: 'h', repo: { full_name: 'o/r' } },
+    base: { ref: 'main' },
+  };
   const replies: Record<string, unknown> = {
     'GET /app': { slug: 'helper' },
     'GET /repos/o/r': { node_id: 'R_test' },
     'GET /repos/o/r/installation': { id: 9 },
     'POST /app/installations/9/access_tokens': { token: 'tok', expires_at: '2999-01-01T00:00:00Z' },
     'GET /repos/o/r/collaborators/carol/permission': { permission: 'admin' },
+    'GET /repos/o/r/pulls': [pull],
+    'GET /repos/o/r/pulls/10': pull,
+    'GET /repos/o/r/issues/10': { number: 10, state: 'open', pull_request: {}, user: { login: 'carol' }, labels: [] },
+    'GET /repos/o/r/commits/h/check-runs': { check_runs: [] },
+    'GET /repos/o/r/commits/h/status': { statuses: [] },
+    'GET /repos/o/r/pulls/10/reviews': [
+      { id: 1, state: 'APPROVED', submitted_at: now, user: { login: 'carol' }, body: '' },
+    ],
     'GET /repos/o/r/issues/events': [
       { event: 'labeled', actor: { login: 'carol' }, created_at: now, issue: { number: 7 }, label: { name: 'go' } },
-      { event: 'closed', actor: { login: 'carol' }, created_at: now, issue: { number: 8 } },
+      { id: 1, event: 'closed', actor: { login: 'carol' }, created_at: now, issue: { number: 8 } },
+      { id: 2, event: 'closed', actor: { login: 'carol' }, created_at: now, issue: { number: 3 } },
     ],
     'POST /graphql': {
       data: {
@@ -115,7 +132,7 @@ describe('github starts', () => {
         ),
     ],
   ])(
-    'starts on a label, a column and a close, writes eyes and the label to the trace, and listens for webhooks, %s',
+    'starts on a label, a column and a close, stops a run on a close and passes one on an approval, writes eyes and the label to the trace, and listens for webhooks, %s',
     async (_, load) => {
       const github = await startFakeGithub();
       stops.push(github.stop);
@@ -130,11 +147,19 @@ describe('github starts', () => {
       };
       for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
       const work = { ...makeRun({ id: 'work', subject: makeIssueSubject(8) }), started: '2026-10-16T00:00:00.000Z' };
+      const build = { ...work, id: 'build', subject: makeIssueSubject(3), status: 'waiting', branch: 'agentgraph/3' };
       const started: string[][] = [];
+      const moved: unknown[] = [];
       const traced: unknown[] = [];
       const delivered: number[] = [];
       defineFakeEngine({
-        listRuns: ({ subject }: { subject?: string }) => (subject === '8' ? [work] : []),
+        listRuns: ({ subject }: { subject?: string }) =>
+          subject === undefined ? [work, build] : subject === '8' ? [work] : subject === '3' ? [build] : [],
+        stopRun: ({ at: _, ...input }: { at: string }) => (
+          moved.push(['stopRun', input]),
+          Object.assign(build, { status: 'stopped' })
+        ),
+        moveRun: ({ at: _, ...input }: { at: string }) => (moved.push(['moveRun', input]), build),
         startRun: ({ workflow, subject }: { workflow: string; subject: string }) => (
           started.push([workflow, subject]),
           { ...work, id: `run-${started.length}`, workflow, subject: makeIssueSubject(Number(subject)) }
@@ -156,7 +181,7 @@ describe('github starts', () => {
       const instances = [{ name: 'a', repo: 'o/r', every: 60, on }];
       stops.push(() => registry.instancesChanged.github!({ ...host, instances: [] }));
       await registry.instancesChanged.github!({ ...host, instances });
-      await vi.waitFor(() => expect(started).toHaveLength(3), { timeout: 4000 });
+      await vi.waitFor(() => expect(started).toHaveLength(4), { timeout: 4000 });
       const reads = () => github.calls.filter(c => c === 'GET /repos/o/r/issues/events').length;
       const before = reads();
       const accepted = [await sendWebhook(port, 'O/R'), await sendWebhook(port, 'o/r', 'wrong')];
@@ -167,10 +192,12 @@ describe('github starts', () => {
         github.calls.filter(c => /reactions|labels/.test(c)).toSorted(),
         delivered.length > 0,
         accepted,
+        moved.map(m => JSON.stringify(m)).toSorted(),
       ]).toEqual([
         [
           ['board', '9'],
           ['issue', '7'],
+          ['retro', '3'],
           ['retro', '8'],
         ],
         expect.arrayContaining([
@@ -180,6 +207,10 @@ describe('github starts', () => {
         ['POST /repos/o/r/issues/7/reactions', 'POST /repos/o/r/issues/9/labels', 'POST /repos/o/r/issues/9/reactions'],
         true,
         [202, 401],
+        [
+          ['moveRun', { id: 'build', instance: 'a', subject: '10', move: 'pass' }],
+          ['stopRun', { id: 'build', instance: 'a', subject: '3', why: 'closed' }],
+        ].map(m => JSON.stringify(m)),
       ]);
     }
   );

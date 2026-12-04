@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { Event } from '../src/plugin.ts';
+import { type Event, Refused } from '../src/plugin.ts';
 import { takeStartEvents } from '../src/plugins/starts.ts';
 import { pickReadyEvents, pollEvery, takeEachOnce } from '../src/plugins/poll.ts';
 import { begin } from '../src/workflow.ts';
@@ -76,6 +76,9 @@ describe('a tracker poll that takes what it reads', () => {
       log: () => {},
       instance: { name: 'a', on: { issue: { issues: { label: 'go' } } } },
       write: async () => {},
+      read: async () => {
+        throw new Error('reads no issue');
+      },
       self: async () => 'agentgraph[bot]',
     };
     const poll = pollEvery(
@@ -110,5 +113,126 @@ describe('syncWithStarts', () => {
     const after = shape(await syncWithStarts(taken, services(taken, []).run, small, { issue: 7 }));
     const cursor = readFileSync(join(taken.data, 'plugins', 'folder', basename(dirname(taken.data)), 'cursor'), 'utf8');
     expect([after, Number.isNaN(Date.parse(cursor))]).toEqual([before, false]);
+  });
+});
+
+describe('pull request moves', () => {
+  const event = (kind: Event['kind'], more: Partial<Event> = {}) =>
+    makeTestEvent({ issue: 7, kind, actor: 'morgan', trusted: true, at: ago(1000), ...more });
+  const review = (body: string, id = 'r', more: Partial<NonNullable<Event['comment']>> = {}) => ({
+    comment: { id, author: 'morgan', body, at: ago(1000), ...more },
+  });
+  const line = (path: string, n: number, body: string) =>
+    event('comment', { id: `${path}`, ...review(body, 'l', { path, line: n }), at: ago(2000) });
+  const takeMoves = async (
+    events: Event[],
+    {
+      on = {},
+      live = true,
+      refuse = false,
+      issue,
+    }: { on?: object; live?: boolean; refuse?: boolean; issue?: object } = {}
+  ) => {
+    const run = {
+      ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: ago(60_000) }),
+    };
+    const view = { ...run, status: live ? ('waiting' as const) : ('done' as const), branch: 'agentgraph/7' };
+    const calls: unknown[][] = [];
+    const ats: string[] = [];
+    const record =
+      (name: string) =>
+      async ({ at, ...input }: { at: string }) => {
+        calls.push([name, input]);
+        ats.push(at);
+        if (refuse) throw new Refused({ reason: 'no' });
+        return view;
+      };
+    const call = fakeCall({
+      listRuns: async ({ subject }: { subject?: string }) => (subject === '8' ? [] : [view]),
+      stopRun: record('stopRun'),
+      moveRun: record('moveRun'),
+      tellRun: record('tellRun'),
+      writeTrace: async () => ({ at: ago(0) }),
+    });
+    const written: unknown[] = [];
+    const starts = {
+      call,
+      log: () => {},
+      instance: { name: 'a', on: { issue: on } as Record<string, Record<string, unknown>> },
+      write: async (n: number, p: unknown) => void written.push([n, p]),
+      read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'agentgraph/7' }, ...issue }) as never,
+      self: async () => 'agentgraph[bot]',
+    };
+    const dir = tmp('moves');
+    await takeStartEvents(starts, events, { dir, since: ago(300_000) });
+    return {
+      calls,
+      ats,
+      written,
+      waiting: JSON.parse(readFileSync(join(dir, 'starts', 'taken.json'), 'utf8')).waiting,
+    };
+  };
+  const id = { id: 'run-7', instance: 'a', subject: '7' };
+
+  it('sends a change request back with its body and its line comments, at the time of the review', async () => {
+    const lines = [line('a.ts', 3, 'rename'), line('b.ts', 9, 'drop')];
+    const requested = event('changes_requested', review('fix these'));
+    const { calls, ats } = await takeMoves([...lines, requested]);
+    expect(ats).toEqual([requested.at]);
+    expect(calls).toEqual([
+      ['moveRun', { ...id, move: 'back', why: 'fix these\na.ts:3, id l: rename\nb.ts:9, id l: drop' }],
+    ]);
+    expect((await takeMoves([...lines, event('changes_requested')])).calls).toEqual([
+      ['moveRun', { ...id, move: 'back', why: 'changes requested\na.ts:3, id l: rename\nb.ts:9, id l: drop' }],
+    ]);
+  });
+
+  it('passes on a merge, an approval or the approved label, and reacts to the label', async () => {
+    const { calls, written } = await takeMoves([
+      event('merged'),
+      event('approved'),
+      event('label', { label: 'approved' }),
+    ]);
+    expect(calls).toEqual([1, 2, 3].map(() => ['moveRun', { ...id, move: 'pass' }]));
+    expect(written).toEqual([[7, { kind: 'react' }]]);
+  });
+
+  it('stops on a close, and not on the close of a merged pull request', async () => {
+    expect((await takeMoves([event('closed')])).calls).toEqual([['stopRun', { ...id, why: 'closed' }]]);
+    const merged = await takeMoves([event('closed', { issue: 8 })], { issue: { state: 'merged' } });
+    expect(merged.calls).toEqual([]);
+  });
+
+  it('moves the run whose branch is the head of the pull request', async () => {
+    expect((await takeMoves([event('approved', { issue: 8 })])).calls).toEqual([
+      ['moveRun', { ...id, subject: '8', move: 'pass' }],
+    ]);
+    expect(
+      (await takeMoves([event('approved', { issue: 8 })], { issue: { pull: { branch: 'other' } } })).calls
+    ).toEqual([]);
+  });
+
+  it.each([
+    ['stops on a merge', { merged: 'stop' }, event('merged'), [['stopRun', { ...id, why: 'merged' }]]],
+    [
+      'answers a review',
+      { changes_requested: 'answer' },
+      event('changes_requested'),
+      [['tellRun', { ...id, text: 'changes requested' }]],
+    ],
+    ['ignores an approval', { approved: 'none' }, event('approved'), []],
+    [
+      'uses the usual move for a bot',
+      { approved: 'none' },
+      event('approved', { bot: true }),
+      [['moveRun', { ...id, move: 'pass' }]],
+    ],
+  ] as const)('on map: %s', async (_, on, m, calls) => {
+    expect((await takeMoves([m], { on })).calls).toEqual(calls);
+  });
+
+  it('keeps a refused move for a later pass while the run is live, and drops it once the run ended', async () => {
+    expect((await takeMoves([event('approved')], { refuse: true })).waiting).toHaveLength(1);
+    expect((await takeMoves([event('approved')], { live: false })).calls).toEqual([]);
   });
 });

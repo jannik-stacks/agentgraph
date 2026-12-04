@@ -19,7 +19,6 @@ import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Graph } from '../src/folder.ts';
 import {
-  closing,
   comment,
   fresh,
   readChecks,
@@ -334,8 +333,7 @@ describe('loop drives', () => {
       expect([
         loop.looked.filter(n => n === 8).length,
         loop.drives.gates.has(7),
-        (await loop.read(run.id))?.eventCursor,
-      ]).toEqual([1, true, '2026-10-16T00:01:00.000Z']);
+      ]).toEqual([1, true]);
     } finally {
       loop.release();
       await loop.drives.stop();
@@ -434,7 +432,7 @@ describe('loop drives', () => {
   it('hears a stop posted during a foreground scan before applying the session reply', async () => {
     const where = world();
     const engine = services(where, [[start('foreground'), reply({ kind: 'ask', question: 'Late question' })]], () =>
-      say(where, closing(7, '2026-10-16T00:02:00.000Z'))
+      say(where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:02:00.000Z'))
     );
     const [run] = await engine.run(scanIssuesAndRunningRuns({ ...small, workflows: { issue: flow } }));
     expect(run?.status).toBe('stopped');
@@ -450,7 +448,7 @@ describe('loop drives', () => {
     try {
       const [first] = await loop.pass();
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
-      say(loop.where, closing(7, '2026-10-16T00:02:00.000Z'));
+      say(loop.where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:02:00.000Z'));
       await loop.pass();
       const during = await loop.status(first!.id);
       loop.release();
@@ -473,7 +471,7 @@ describe('loop drives', () => {
       await vi.waitFor(() => expect(readTrace(loop.where.data, second!.id).some(t => 'prompt' in t)).toBe(true), {
         timeout: 20_000,
       });
-      say(loop.where, closing(9, '2026-10-16T00:03:00.000Z'));
+      say(loop.where, comment(9, 'morgan', true, '/agent:stop', '2026-10-16T00:03:00.000Z'));
       loop.release();
       await vi.waitFor(() => expect(Effect.runSync(FiberMap.size(loop.drives.drives))).toBe(0), { timeout: 20_000 });
       expect([await loop.status(second!.id), loop.opened.length]).toEqual(['stopped', 1]);
@@ -506,7 +504,7 @@ describe('loop drives', () => {
       loop.ask();
       const [, second] = await loop.pass();
       await vi.waitFor(() => expect(Effect.runSync(FiberMap.size(loop.drives.drives))).toBe(0), { timeout: 20_000 });
-      say(loop.where, closing(9, '2026-10-16T00:03:00.000Z'));
+      say(loop.where, comment(9, 'morgan', true, '/agent:stop', '2026-10-16T00:03:00.000Z'));
       await loop.pass(later);
       await vi.waitFor(() => expect(Effect.runSync(FiberMap.size(loop.drives.drives))).toBe(0), { timeout: 20_000 });
       expect([

@@ -1,6 +1,6 @@
 import { Result, Schema } from 'effect';
 import { type Event, type Move, type VerbCall, isRunOn } from './event.ts';
-import type { Syntax, Trigger } from './plugin.ts';
+import type { Syntax } from './plugin.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { CommandSettings, Outcome, Run } from './types.ts';
 import { isHumanWaitStep, isRunDone, type Workflow } from './workflow.ts';
@@ -88,8 +88,6 @@ export const formatRefusal = (graph: Parameters<typeof findSyntax>[0], m: Event,
   return refuse ? refuse(why, m) : why;
 };
 
-type Triggers = { registry: { triggers: Record<string, Pick<Trigger, 'move'> & { plugin: string }> } };
-
 export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event => ({
   id: call.id,
   issue,
@@ -166,47 +164,36 @@ const formatLineNote = ({ comment: c, call }: Event) =>
   `${c!.path}${c!.line ? `:${c!.line}` : ''}, id ${c!.under ?? c!.id}: ${call?.input.text ?? c!.body}`;
 
 export const isRemark = (m: Event) =>
-  m.trusted && !m.bot && ['comment', 'changes_requested'].includes(m.kind) && !!m.comment?.body.trim() && !m.call;
+  m.trusted && !m.bot && m.kind === 'comment' && !!m.comment?.body.trim() && !m.call;
 
-export function pickEventMove(graph: Triggers, w: Workflow, run: Run, m: Event): Move | undefined {
+export function pickEventMove(w: Workflow, run: Run, m: Event): Move | undefined {
+  if (m.kind !== 'comment') return undefined;
   const step = w.steps.find(s => s.name === run.step);
   const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
   const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
-  const triggers = Object.entries(graph.registry.triggers);
-  const listed = triggers.map(([key, t]) => (!m.bot && Object.hasOwn(w.on, key) ? t.move?.(m, w.on[key]) : undefined));
   const answerable = human || (run.status === 'waiting' && !run.waiting);
-  const remark = answerable && m.kind === 'comment' && isRemark(m) ? ('answer' as const) : undefined;
-  return [...listed, ...triggers.map(([, t]) => t.move?.(m)), remark].map(usable).find(Boolean);
+  const remark = answerable && isRemark(m) ? ('answer' as const) : undefined;
+  const moves: (Move | undefined)[] = [m.bot ? undefined : (w.on.comment as Move), m.call && 'answer', remark];
+  return moves.map(usable).find(Boolean);
 }
 
 export function getEventOutcome(
-  graph: Triggers,
   w: Workflow,
   run: Run,
   m: Event,
-  lined: Event[] = [],
   target?: ReturnType<typeof pickVerbTarget>
 ): Outcome | undefined {
   if (!m.trusted || !isRunOn(run, m.issue)) return undefined;
-  const implicit =
-    m.kind === 'closed' ? { verb: 'stop', input: { why: 'closed' }, source: { origin: 'engine' } } : undefined;
   const call = target && !('why' in target) && target.run?.id === run.id ? target : undefined;
   if (isCommand(m) && !call) return undefined;
-  const verb = implicit?.verb ?? call?.verb;
-  const handler = verb && isVerb(verb) ? verbTable[verb] : undefined;
-  if (handler && 'apply' in handler)
-    return handler.apply(run, (implicit ?? call)!.input as never, implicit?.source ?? { origin: 'engine' }, w);
-  const move = pickEventMove(graph, w, run, m);
+  const handler = call && isVerb(call.verb) ? verbTable[call.verb] : undefined;
+  if (handler && 'apply' in handler) return handler.apply(run, call!.input as never, { origin: 'engine' }, w);
+  const move = pickEventMove(w, run, m);
   if (move === undefined || move === 'none' || isRunDone(run)) return undefined;
   if (move === 'pass') return { kind: 'pass' };
-  const notes = lined.flatMap(l =>
-    m.kind === 'changes_requested' && l.trusted && l.kind === 'comment' && l.comment?.path && l.at <= m.at
-      ? formatLineNote(l)
-      : []
-  );
   const why = m.call
     ? ((call ?? m.call).input.text ?? '')
-    : [(m.comment?.path ? formatLineNote(m) : m.comment?.body.trim()) || m.kind.replace('_', ' '), ...notes].join('\n');
+    : (m.comment?.path ? formatLineNote(m) : m.comment?.body.trim()) || m.kind;
   if (move !== 'answer') return { kind: move, why };
   return { kind: 'answer', text: m.kind === 'comment' && !m.call ? `${why}\n\n${unmarkedNote}` : why };
 }

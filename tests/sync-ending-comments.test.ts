@@ -2,12 +2,11 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
 import { findSubjects, readSubject } from '../src/subjects.ts';
 import { reply, start } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
-import { world, services, say, comment } from './world.ts';
+import { world, services, say, comment, syncWithStarts } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
 const flow = merging.workflows.issue;
@@ -70,8 +69,8 @@ describe('a plain comment on the pull request of a run', () => {
     const { where, specs, run } = setup();
     await run(waiting(where));
     say(where, comment(8, 'morgan', true, asked, '2026-10-16T00:00:05.000Z'));
-    await run(syncIssue(routed, { issue: 7, marked: true }));
-    await run(syncIssue(routed, { issue: 8, marked: true }));
+    await syncWithStarts(where, run, routed, { issue: 7, marked: true });
+    await syncWithStarts(where, run, routed, { issue: 8, marked: true });
     expect([specs.length, (await run(Effect.flatMap(Store, s => s.list()))).map(r => r.id)]).toEqual([1, ['run-7']]);
   });
 
@@ -79,9 +78,9 @@ describe('a plain comment on the pull request of a run', () => {
     const { where, specs, run } = setup();
     await run(waiting(where));
     say(where, comment(8, 'morgan', true, asked, '2026-10-16T00:00:05.000Z'));
-    await run(syncIssue(heard, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, heard, { issue: 7, marked: true });
     land(where, '2026-10-16T00:08:00.000Z');
-    await run(syncIssue(heard, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, heard, { issue: 7, marked: true });
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
     expect(await readOutcome(run)).toEqual({ status: 'done', replies: [replied], filed: [followUp.title] });
   });
@@ -91,8 +90,8 @@ describe('a plain comment on the pull request of a run', () => {
     await run(waiting(where));
     say(where, comment(8, 'morgan', true, asked, '2026-10-16T00:00:05.000Z'));
     land(where, '2026-10-16T00:00:25.000Z');
-    await run(syncIssue(heard, { issue: 7, marked: true }));
-    await run(syncIssue(heard, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, heard, { issue: 7, marked: true });
+    await syncWithStarts(where, run, heard, { issue: 7, marked: true });
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
     expect(await readOutcome(run)).toEqual({ status: 'done', replies: [replied], filed: [followUp.title] });
   });
@@ -101,9 +100,9 @@ describe('a plain comment on the pull request of a run', () => {
     const { where, specs, run } = setup();
     await run(waiting(where));
     land(where, '2026-10-16T00:00:25.000Z');
-    await run(syncIssue(heard, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, heard, { issue: 7, marked: true });
     say(where, comment(8, 'morgan', true, asked, '2026-10-16T00:05:00.000Z'));
-    await run(syncIssue(heard, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, heard, { issue: 7, marked: true });
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
     expect(await readOutcome(run)).toEqual({ status: 'done', replies: [replied], filed: [followUp.title] });
   });
@@ -113,7 +112,7 @@ describe('a plain comment on the pull request of a run', () => {
     await run(waiting(where));
     say(where, comment(8, 'morgan', true, asked, '2026-10-16T00:00:05.000Z'));
     land(where, '2026-10-16T00:00:25.000Z');
-    await run(syncIssue(routed, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, routed, { issue: 7, marked: true });
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
     expect(await readOutcome(run)).toEqual({ status: 'done', replies: [replied], filed: [followUp.title] });
   });
@@ -125,8 +124,8 @@ describe('a plain comment on the pull request of a run', () => {
     await run(waiting(where));
     land(where, '2026-10-16T00:00:25.000Z');
     say(where, comment(8, 'morgan', true, 'thanks, nice work', '2026-10-16T00:05:00.000Z'));
-    await run(syncIssue(heard, { issue: 7, marked: true }));
-    await run(syncIssue(heard, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, heard, { issue: 7, marked: true });
+    await syncWithStarts(where, run, heard, { issue: 7, marked: true });
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('code can no longer change there');
     expect(await readOutcome(run)).toEqual({ status: 'done', replies: [], filed: [] });
@@ -136,11 +135,11 @@ describe('a plain comment on the pull request of a run', () => {
     const { where, specs, run } = setup();
     await run(waiting(where));
     land(where, '2026-10-16T00:00:25.000Z');
-    await run(syncIssue(heard, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, heard, { issue: 7, marked: true });
     rmSync(join(where.data, 'run-7'), { recursive: true, force: true });
     say(where, comment(8, 'morgan', true, asked, '2026-10-16T00:05:00.000Z'));
-    await run(syncIssue(heard, { issue: 8, marked: true }));
-    await run(syncIssue(heard, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, heard, { issue: 8, marked: true });
+    await syncWithStarts(where, run, heard, { issue: 7, marked: true });
     expect(specs.some(s => s.prompt.includes(asked))).toBe(true);
   });
 });

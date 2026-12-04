@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { Schema } from 'effect';
-import { engine, type Event, Refused, type RequestContext } from '../plugin.ts';
+import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
 import { isRunDone } from '../workflow.ts';
 import { startOnClose } from './closed.ts';
@@ -29,15 +29,63 @@ const isStart = (t: typeof IssueTrigger.Type, m: Event) =>
 type Starts = Pick<RequestContext<unknown>, 'call' | 'log'> & {
   instance: Instance;
   write: Write;
+  read: (issue: number) => Promise<Issue>;
   self: () => Promise<string>;
 };
 
-const takeEvent = async (
-  { call, log, instance: i, write }: Starts,
-  m: Event,
-  events: readonly Event[],
-  tried?: string
-) => {
+const usualMoves: Partial<Record<Event['kind'], Move>> = {
+  approved: 'pass',
+  changes_requested: 'back',
+  merged: 'pass',
+};
+
+const isMove = (m: Event) =>
+  m.kind === 'closed' || m.kind in usualMoves || (m.kind === 'label' && m.label === 'approved');
+
+const formatLineNote = ({ comment: c }: Event) =>
+  `${c!.path}${c!.line ? `:${c!.line}` : ''}, id ${c!.under ?? c!.id}: ${c!.body}`;
+
+const isLineNote = (l: Event, m: Event, since: string) =>
+  l.issue === m.issue && l.trusted && !!l.comment?.path && l.at > since && l.at <= m.at;
+
+const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Event, events: readonly Event[]) => {
+  const own = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
+  const issue = own.length ? undefined : await read(m.issue);
+  if (m.kind === 'closed' && issue?.state === 'merged') return true;
+  const pull = issue?.pull?.branch;
+  const runs = pull ? (await call(engine.listRuns, { instance: i.name })).filter(r => r.branch === pull) : own;
+  let taken = true;
+  for (const r of runs) {
+    const since = r.eventCursor ?? r.started;
+    if (isRunDone(r) || m.at < since) continue;
+    const set = m.bot ? undefined : (i.on[r.workflow]?.[m.kind] as Move | undefined);
+    const move = m.kind === 'closed' ? 'stop' : m.kind === 'label' ? 'pass' : (set ?? usualMoves[m.kind]!);
+    const notes = m.kind === 'changes_requested' ? events.filter(l => isLineNote(l, m, since)) : [];
+    const why = [m.comment?.body.trim() || m.kind.replace('_', ' '), ...notes.map(formatLineNote)].join('\n');
+    const id = { id: r.id, instance: i.name, subject: String(m.issue), at: m.at };
+    const moved = await (
+      move === 'none'
+        ? Promise.resolve(undefined)
+        : move === 'stop'
+          ? call(engine.stopRun, { ...id, why })
+          : move === 'answer'
+            ? call(engine.tellRun, { ...id, text: why })
+            : call(engine.moveRun, { ...id, move, ...(move === 'back' && { why }) })
+    ).catch((e: unknown) => {
+      if (!(e instanceof Refused)) throw e;
+      taken &&= move === 'stop';
+    });
+    if (moved && m.kind === 'label')
+      await write(m.issue, { kind: 'react' })
+        .then(() => call(engine.writeTrace, { ...id, data: { kind: 'react' } }))
+        .catch((e: Error) => log(`${i.name} #${m.issue} react: ${e.message}`));
+  }
+  return taken;
+};
+
+const takeEvent = async (starts: Starts, m: Event, events: readonly Event[], tried?: string) => {
+  const { call, log, instance: i, write } = starts;
+  if (isMove(m) && !(await takeMove(starts, m, events))) return false;
   const workflows = Object.keys(i.on);
   const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
   if (m.kind === 'unlabel') {
@@ -82,15 +130,19 @@ const takeEvent = async (
   return started?.id ?? true;
 };
 
-const isOffered = (m: Event) => m.trusted && ['label', 'unlabel', 'reopened', 'field'].includes(m.kind);
+const isOffered = (m: Event) => m.trusted && (isMove(m) || ['label', 'unlabel', 'reopened', 'field'].includes(m.kind));
 
 export const takeStartEvents = (
   starts: Starts,
   events: readonly Event[],
   { dir, since }: { dir: string; since: string }
 ) =>
-  takeEachOnce(join(dir, 'starts'), events.filter(isOffered), {
-    since,
-    key: formatKey,
-    take: (m, tried) => takeEvent(starts, m, events, tried),
-  }).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));
+  takeEachOnce(
+    join(dir, 'starts'),
+    events.filter(isOffered).toSorted((a, b) => Number(b.kind === 'merged') - Number(a.kind === 'merged')),
+    {
+      since,
+      key: formatKey,
+      take: (m, tried) => takeEvent(starts, m, events, tried),
+    }
+  ).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));

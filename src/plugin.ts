@@ -100,10 +100,7 @@ export type Syntax = {
   gesture?: (verb: string, label?: string) => string | undefined;
   refuse?: (why: string, event: Event) => string | undefined;
 };
-export type Trigger<W = unknown> = {
-  settingsSchema: Schema.Codec<W, unknown>;
-  move?: (event: Event, settings?: W) => Move | undefined;
-};
+export type Trigger<W = unknown> = { settingsSchema: Schema.Codec<W, unknown> };
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
 export { spendMeasures } from './result.ts';
@@ -289,13 +286,7 @@ const PluginFile = Schema.Struct({
   ),
   runner: Schema.optional(Fn<RunnerFactory<unknown>>()),
   triggers: Schema.optional(
-    Schema.Record(
-      Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)),
-      Schema.Struct({
-        settingsSchema: Codec,
-        move: Schema.optionalKey(Fn<NonNullable<Trigger['move']>>()),
-      })
-    )
+    Schema.Record(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)), Schema.Struct({ settingsSchema: Codec }))
   ),
   cli: Schema.optional(
     Schema.Record(
@@ -479,7 +470,7 @@ export const readPlugins = async (
     );
     for (const [key, trigger] of [...Object.entries(plugin.triggers ?? {}), ...placedTriggers]) {
       const known = triggers[key];
-      if (known && !(['settingsSchema', 'move'] as const).every(k => known[k] === trigger[k]))
+      if (known && known.settingsSchema !== trigger.settingsSchema)
         throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${known.plugin}`);
       triggers[key] ??= { ...trigger, plugin: name };
     }

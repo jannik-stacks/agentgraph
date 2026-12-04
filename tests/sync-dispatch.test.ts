@@ -26,7 +26,6 @@ import {
   fresh,
   say,
   comment,
-  closing,
   pullRequest,
 } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
@@ -68,7 +67,8 @@ describe('syncIssue', () => {
                 if (event.type !== 'start' || checked) return Effect.void;
                 checked = true;
                 return Effect.gen(function* () {
-                  if (source === 'event') say(where, closing(7, '2026-10-16T00:00:05.000Z'));
+                  if (source === 'event')
+                    say(where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:00:05.000Z'));
                   const incoming =
                     source === 'cli'
                       ? runInstruction(kit, makeCliCall('stop', { issue: 7 }))

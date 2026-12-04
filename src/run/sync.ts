@@ -332,18 +332,16 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
               : human || !isRemark(m) || (m.comment?.at ?? m.at) > (question ?? at)
           );
           const cleared = yield* readClearingEvent(graph, w, run, fresh);
-          const taken = (m: Event, lined: Event[] = []) => {
-            const o = pickEventOutcome(graph, w, run, { runs: s.runs, cleared }, m, lined);
+          const taken = (m: Event) => {
+            const o = pickEventOutcome(graph, w, run, { runs: s.runs, cleared }, m);
             return o && (o.kind === 'stop' || run.status !== 'running') ? o : undefined;
           };
           const answers = fresh.filter(m => taken(m));
-          const m =
-            answers.find(m => m.kind === 'merged') ?? answers.find(a => taken(a)!.kind !== 'answer') ?? answers[0];
+          const m = answers.find(a => taken(a)!.kind !== 'answer') ?? answers[0];
           if (!m) return;
           const took = taken(m)!.kind !== 'answer' ? [m] : answers;
           for (const a of took) used.add(a);
-          const lined = events.filter(l => isRunOn(run, l.issue) && l.at > at && unmove(l).issue === unmove(m).issue);
-          const outcome = mergeOutcomes([m, ...took.filter(a => a !== m)].map(a => taken(a, a === m ? lined : [])!))!;
+          const outcome = mergeOutcomes([m, ...took.filter(a => a !== m)].map(a => taken(a)!))!;
           const asking = outcome.kind === 'answer' && step !== undefined && isHumanWaitStep(step);
           const pr = findRunPull(w, run, issues);
           const wake = (r: Run, given: readonly Event[]) =>

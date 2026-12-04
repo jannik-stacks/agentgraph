@@ -13,7 +13,7 @@ import { getEventOutcome, isParked, makeEventWithCall } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, readSubjectEvents, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
-import { builtinTriggers, fakeDocker, harnesses, makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
+import { fakeDocker, harnesses, makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
 import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { findStatus, git, issuePath, tmp, writePlugin, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { startTime } from './setup/global.ts';
@@ -38,7 +38,6 @@ import { board, github } from '../src/plugins/index.ts';
 import { writeStatus } from '../src/run/settle.ts';
 import { type Checkout, type SandboxCommand, type Run, type SessionEvent, SandboxError } from '../src/types.ts';
 
-const registry = { registry: { triggers: builtinTriggers } };
 
 const writeStatusHook = (name: string, body: string) =>
   writePlugin(
@@ -500,22 +499,12 @@ describe('drive', () => {
 
     where.human('/agent it is fine, ship it', '2026-10-17T00:00:00.000Z');
     const said = await run(readSubjectEvents('2026-10-16T23:00:00.000Z'));
-    const answer = said.flatMap(m => getEventOutcome(registry, w, asked, makeEventWithCall(graph, m)) ?? [])[0]!;
+    const answer = said.flatMap(m => getEventOutcome(w, asked, makeEventWithCall(graph, m)) ?? [])[0]!;
     expect(answer).toEqual({ kind: 'answer', text: 'it is fine, ship it' });
     const waiting = await run(driveStored(w, transition(w, asked, answer), graph));
     expect(waiting).toMatchObject({ step: 'merge', status: 'waiting', rounds: { review: 1 } });
     expect(specs.at(-1)!.prompt).toContain('it is fine, ship it');
-
-    const merged = {
-      id: 'merged',
-      bot: false,
-      issue: 7,
-      kind: 'merged',
-      actor: 'morgan',
-      trusted: true,
-      at: '2026-10-18T00:00:00.000Z',
-    } as const;
-    expect(transition(w, waiting, getEventOutcome(registry, w, waiting, merged)!)).toMatchObject({ status: 'done' });
+    expect(transition(w, waiting, { kind: 'pass' })).toMatchObject({ status: 'done' });
   });
 
   it('starts a fresh agent anew every try and keeps a same agent and judge in one session per run', async () => {

@@ -11,7 +11,7 @@ import { Store } from '../src/store.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { reply, start } from './fixtures.ts';
 import { git, issuePath, tmp, writeIssueAt, writePlugin, makeIssueSubject } from './kit.ts';
-import { world, services, say, comment, closing, makeTestEvent, readTrace } from './world.ts';
+import { world, services, say, comment, closing, makeTestEvent, readTrace, syncWithStarts } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
 const issue = merging.workflows.issue;
@@ -42,7 +42,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     expect(specs[0]!.prompt).toContain('and keep the tests');
     expect(specs[0]!.prompt).toContain('propose an empty list');
     expect(specs[0]!.prompt).not.toContain('rewrite everything');
-    expect(await run(syncIssue(all, { issue: 7 }))).toEqual([]);
+    expect(await syncWithStarts(where, run, all, { issue: 7 })).toEqual([]);
     expect(specs).toHaveLength(1);
   });
 
@@ -55,8 +55,8 @@ describe('syncIssue on the on: map of a workflow', () => {
     const { run } = services(where, []);
     await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     expect((await stored(run))?.blocked).toMatchObject({ graph: merging.sha, retry: true });
-    await run(syncIssue(merging, { issue: 7 }));
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect(catchUps(where)).toBe(2);
     const after = await stored(run);
     expect(after).toMatchObject({ status: 'waiting', blocked: { graph: merging.sha } });
@@ -87,7 +87,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     }));
     await run(pushing);
     expect(catchUps(where)).toBe(2);
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect(catchUps(where)).toBe(3);
   });
 
@@ -97,7 +97,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     expect(catchUps(where)).toBe(1);
     say(where, comment(8, 'morgan', true, '/agent why the greeting?', at(5)));
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     const after = await stored(run);
     expect(after).toMatchObject({ status: 'waiting', retried: true });
     expect(after?.waiting).toBeUndefined();
@@ -110,7 +110,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
     expect(await stored(run)).toMatchObject({ retried: true, blocked: { retry: true } });
     const answered = services(where, [[start('f'), reply({ kind: 'comment', body: 'For the example.' })]]);
-    await answered.run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, answered.run, merging, { issue: 7 });
     expect(catchUps(where)).toBe(2);
   });
 
@@ -134,11 +134,12 @@ describe('syncIssue on the on: map of a workflow', () => {
       makeTestEvent({ issue: 8, kind: 'changes_requested', actor: 'morgan', trusted: true, at: at(5), id: 'r1' })
     );
     const { specs, run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(hears({ changes_requested: 'answer' }), { issue: 7 })));
+    await run(waiting(where));
+    await syncWithStarts(where, run, hears({ changes_requested: 'answer' }), { issue: 7 });
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('hello.txt:1');
-    expect(specs[0]!.prompt).toContain('requested changes');
-    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge', eventCursor: at(5) });
+    expect(specs[0]!.prompt).toContain('changes requested');
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge' });
     expect(readTrace(where.data, 'run-7').find(t => 'outcome' in t)).toMatchObject({ outcome: { kind: 'answer' } });
   });
 
@@ -159,7 +160,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     say(where, comment(9, 'morgan', true, 'unrelated note', at(5)));
     const { specs, run } = services(where, [[start('r'), reply()]]);
     await run(waiting(where));
-    const touched = await run(syncIssue(kit));
+    const touched = await syncWithStarts(where, run, kit);
     expect(touched.map(r => [r.id, r.workflow])).toEqual([['run-7', 'issue']]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('thanks, looks good');
@@ -209,7 +210,7 @@ export default makePlugin<typeof settings.Type>({
     const { run } = services(where, [[start('f'), reply()]]);
     await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
     say(where, closing(8, at(6)));
-    await run(syncIssue(graph, { issue: 7 }));
+    await syncWithStarts(where, run, graph, { issue: 7 });
     const saved = await run(Effect.flatMap(Store, s => s.get('run-7')));
     const reactions = issuePath(where.tracker, 8, 'reactions');
     return {

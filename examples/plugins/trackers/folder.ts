@@ -105,20 +105,21 @@ const takeStarts = definePlugin({
         if (!tracker) return [];
         const dir = join(files.dir, i.name);
         const folder = makeFolder(tracker);
-        const starts = { call, log, instance: i, write: writeFolder(tracker.dir), self: async () => me };
+        const read = (n: number) => Effect.runPromise(folder.read(n));
+        const starts = { call, log, instance: i, write: writeFolder(tracker.dir), read, self: async () => me };
         const sweep = () =>
           void call(engine.deliverEvents, { instance: i.name, events: [], sweep: true }).catch((e: Error) =>
             log(`${i.name}: ${e.message}`)
           );
         let first = true;
-        const read = async (since: string) => {
+        const poll = async (since: string) => {
           const found = await Effect.runPromise(folder.events(since));
           const events = first ? found : await pickReadyEvents(dir, found, { debounceMs: 1000 });
           first = false;
           await takeStartEvents(starts, events, { dir, since });
         };
         const watch = (poke: () => void) => watchEdits(tracker.dir, () => (poke(), sweep()));
-        return [[dir, () => ({ read, everyMs: 60_000, watch })] as const];
+        return [[dir, () => ({ read: poll, everyMs: 60_000, watch })] as const];
       });
       await pollEach(files.dir, new Map(open));
     },

@@ -10,24 +10,9 @@ export const IssueTrigger = Schema.NullOr(
   })
 );
 
-const moveOn = (kind: string, usual: Move): Trigger<Move> => ({
-  settingsSchema: Move,
-  move: (m, move) => (m.kind === kind ? (move ?? usual) : undefined),
-});
+const moveTrigger: Trigger<Move> = { settingsSchema: Move };
 
-export const reviewTriggers = {
-  approved: {
-    settingsSchema: Move,
-    move: (m, move) =>
-      m.kind === 'approved'
-        ? (move ?? 'pass')
-        : m.label === 'approved' && m.kind === 'label' && !move
-          ? 'pass'
-          : undefined,
-  } satisfies Trigger<Move>,
-  changes_requested: moveOn('changes_requested', 'back'),
-  merged: moveOn('merged', 'pass'),
-};
+export const reviewTriggers = { approved: moveTrigger, changes_requested: moveTrigger, merged: moveTrigger };
 
 export const findTriggerProjects = (on: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {}) => {
   const named = Object.values(on).flatMap(keys =>
@@ -47,10 +32,7 @@ export const defaults = () =>
       issues: { settingsSchema: Issues },
       pull_request: { settingsSchema: IssueTrigger },
       issue_comment: { settingsSchema: IssueTrigger },
-      comment: {
-        settingsSchema: Move,
-        move: (m, move) => (m.kind === 'comment' ? (move ?? (m.call && 'answer')) : undefined),
-      },
+      comment: { settingsSchema: Move },
       dispatch: { settingsSchema: Schema.Null },
       conflict: { settingsSchema: Schema.Null },
     },

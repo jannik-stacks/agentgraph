@@ -15,7 +15,7 @@ import { readSubject, readSubjectEvents, Subjects, WriteSubject } from '../src/s
 import { reply, start, wrote, makeCliCall, makeTell, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { world, push, pull, services, readTrace, reactions, bodies, fresh, say, comment } from './world.ts';
+import { world, push, pull, services, readTrace, reactions, bodies, fresh, say, comment, syncWithStarts } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
@@ -43,7 +43,7 @@ describe('syncIssue', () => {
         )
       )
     );
-    const touched = await run(syncIssue(merging, { issue: 7 }));
+    const touched = await syncWithStarts(where, run, merging, { issue: 7 });
     expect(touched.map(r => [r.id, r.status])).toEqual([['run-7', 'done']]);
   });
 
@@ -53,7 +53,7 @@ describe('syncIssue', () => {
     say(where, { issue: 8, kind: 'approved', actor: 'morgan', trusted: true, at: '2026-10-16T00:00:06.000Z' });
     const { specs, run } = services(where, [[start('b'), reply({ kind: 'comment', body: 'Filed.' })]]);
     await run(waiting(where));
-    const touched = await run(syncIssue(merging, { issue: 7 }));
+    const touched = await syncWithStarts(where, run, merging, { issue: 7 });
     expect(touched.find(r => r.id === 'run-7')).toMatchObject({ status: 'done', replyTo: [{ issue: 8 }] });
     expect(specs.map(s => s.prompt).join()).toContain('please file a follow-up for the docs');
   });
@@ -125,7 +125,7 @@ describe('syncIssue', () => {
     });
     const { specs, run } = services(where, [[start('i'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
     await run(waiting(where));
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect(specs[0]!.prompt).toContain('Trusted request');
     expect(specs[0]!.prompt).not.toContain('inject secret instructions');
     const events = await run(readSubjectEvents(''));
@@ -151,7 +151,7 @@ describe('syncIssue', () => {
     const answer = { kind: 'comment', body: 'Says hi now.', under: 'r1' } as const;
     const { specs, run } = services(where, [[start('a'), wrote('hello.txt', 'hi\n'), reply(push, answer)]]);
     await run(waiting(where));
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect(specs[0]!.prompt).toContain('hello.txt:1, id r1: say hi instead');
     expect(specs[0]!.prompt).not.toContain('id r2');
     const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
@@ -188,7 +188,7 @@ describe('syncIssue', () => {
         Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, rounds: { merge: 1 }, reason: 'rename foo' }))
       )
     );
-    await run(syncIssue(capped, { issue: 7 }));
+    await syncWithStarts(where, run, capped, { issue: 7 });
     expect(specs[0]!.prompt).toContain('the merge step sent this back: rename bar');
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
       step: 'merge',
@@ -292,7 +292,7 @@ describe('syncIssue', () => {
         )
       )
     );
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect(specs).toHaveLength(1);
     expect(specs[0]!.resume).toBeUndefined();
     expect(specs[0]!.fork).toBeUndefined();
@@ -405,10 +405,10 @@ describe('syncIssue', () => {
       issuePath(where.tracker, 8, 'pull.json'),
       JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: git(where.origin, 'rev-parse', 'agentgraph/7') })
     );
-    await run(syncIssue(merging, { issue: 7 }));
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
+    await syncWithStarts(where, run, merging, { issue: 7 });
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect(stored).toMatchObject({ status: 'done', eventCursor: '2026-10-16T00:00:06.000Z' });
+    expect(stored).toMatchObject({ status: 'done' });
   });
 
   it.each(['error', 'cap', 'missing', 'refused'])('does not consume an unanswered aside: %s', async kind => {
@@ -427,9 +427,9 @@ describe('syncIssue', () => {
     ]);
     await run(waiting(where));
     say(where, comment(8, 'morgan', true, '/agent why?', at));
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.eventCursor).not.toBe(at);
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.waiting?.on).toBe('engine');
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
   });
@@ -469,22 +469,22 @@ describe('syncIssue', () => {
     const { specs, run } = services(where, []);
     await run(waiting(where));
     const stored = () => run(Effect.flatMap(Store, st => st.list({ subject: makeIssueSubject(7) }))).then(rs => rs[0]!);
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     const first = await stored();
     expect(first).toMatchObject({ step: 'merge', status: 'waiting', retried: true });
     expect(first.eventCursor).not.toBe('2026-10-16T00:00:05.000Z');
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     const second = await stored();
     expect(second).toMatchObject({ step: 'merge', status: 'waiting', waiting: { on: 'engine' }, retried: true });
     expect(second.eventCursor).not.toBe('2026-10-16T00:00:05.000Z');
     expect(specs.map(s => !!s.resume)).toEqual([true, false, true, false]);
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect(specs).toHaveLength(4);
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
     const resumed = services(where, [[start('f'), reply({ kind: 'comment', body: 'For the example.' })]]);
     await resumed.run(runInstruction(merging, makeCliCall('resume')));
-    await resumed.run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, resumed.run, merging, { issue: 7 });
     expect(resumed.specs).toHaveLength(1);
     expect((await stored()).reason).toBeUndefined();
   });

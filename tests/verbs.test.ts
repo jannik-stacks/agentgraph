@@ -70,7 +70,7 @@ describe('verbs', () => {
       return now;
     });
     await run(syncIssue(small, { issue: 7 }));
-    say(where, closing(7, stopAt));
+    say(where, comment(7, 'morgan', true, '/agent:stop', stopAt));
     await run(syncIssue(small, { issue: 7 }));
     where.human('/agent go again', '2026-10-16T00:00:10.000Z');
     await run(syncIssue(small, { issue: 7 }));
@@ -120,7 +120,7 @@ describe('the stop paths', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     say(where, closing(7, said));
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect(await stopped(where, run)).toEqual(['stopped', ['closed']]);
   });
 

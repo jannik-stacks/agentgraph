@@ -76,15 +76,15 @@ The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `move`, 
 on: { issues: { label: ready }, comment: answer, changes_requested: answer, merged: none }
 ```
 
-| Key                  | Owner                                         | Default move when the workflow omits the key                                  |
-| -------------------- | --------------------------------------------- | ----------------------------------------------------------------------------- |
-| `approved`, `merged` | `github` and `folder` share these definitions | `pass` at a human wait. Adding the `approved` label also passes a human wait. |
-| `changes_requested`  | `github` and `folder`                         | `back` at a human wait with a return step.                                    |
-| `comment`            | `defaults`                                    | `answer` for a comment a syntax plugin reads as a call.                       |
+| Key                  | Owner              | Default move when the workflow omits the key                                  |
+| -------------------- | ------------------ | ----------------------------------------------------------------------------- |
+| `approved`, `merged` | `github`, `folder` | `pass` at a human wait. Adding the `approved` label also passes a human wait. |
+| `changes_requested`  | `github`, `folder` | `back` at a human wait with a return step.                                    |
+| `comment`            | `defaults`         | `answer` for a comment a syntax plugin reads as a call.                       |
 
-The first claimant owns a shared trigger. The registry accepts a duplicate only when its schema and all three optional functions match by identity. <!-- code: src/plugin.ts#readPlugins -->
+The first claimant owns a shared trigger. The registry accepts a duplicate only when its schema matches by identity. <!-- code: src/plugin.ts#readPlugins -->
 
-Each value can be `answer`, `back`, `pass`, `stop` or `none`. For a trusted event the engine considers the configured moves and then the plugin defaults. It accepts `pass` and `back` only at human waits. In the example, any trusted comment can answer the run. A requested change supplies review text and line comments. A merge leaves the run in place. <!-- code: tests/load.test.ts src/plugins/defaults.ts#reviewTriggers src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome -->
+Each value can be `answer`, `back`, `pass`, `stop` or `none`. The tracker plugin reads pull request events and calls the engine: a close of an issue or of an unmerged pull request stops its live runs, the other keys call `engine.moveRun`, `engine.stopRun` or `engine.tellRun` with the configured move or the default, and a bot's event takes the default. A move names the issue or pull request it came from, so replies land there. The engine accepts `pass` and `back` only at human waits; while it refuses, the plugin keeps the event and offers it again on its next pass. A requested change sends the review text and its line comments as the reason. In the example, any trusted comment can answer the run and a merge leaves the run in place. <!-- code: tests/starts.test.ts tests/github-starts.test.ts src/plugins/starts.ts#takeMove src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome -->
 
 ## Dispatch
 

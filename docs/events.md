@@ -177,10 +177,9 @@ The sync reads run state and events, adds calls from trusted syntax, and maps pu
 | `subjects.events`, `subject.read` handlers | Read tracker changes and current item data.                                       |
 | `instances.changed` hook                   | Run the plugin's own loop. It can deliver tracker events or call engine commands. |
 | Old `syntax.match`, `syntax.format`        | Interpret a trusted event as a verb call and format it.                           |
-| Old trigger `move`                         | Select event moves.                                                               |
 | Run hooks                                  | React to deliveries, status and sessions.                                         |
 
-These are mechanisms at this HEAD. `definePlugin` exposes request hooks. The old `makePlugin` form still supplies tracker behavior, syntax and trigger functions. <!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/plugin.ts#Syntax src/plugin.ts#Trigger src/plugin.ts#PluginHooks src/requests.ts#InstancesChanged src/define.ts#definePlugin -->
+These are mechanisms at this HEAD. `definePlugin` exposes request hooks. The old `makePlugin` form still supplies tracker behavior, syntax and trigger schemas. <!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/plugin.ts#Syntax src/plugin.ts#Trigger src/plugin.ts#PluginHooks src/requests.ts#InstancesChanged src/define.ts#definePlugin -->
 
 The engine commands are `startRun`, `tellRun`, `endSession`, `stopRun`, `moveRun`, `restartRun`, `asideRun`, `readRun`, `listRuns` and `deliverEvents`. A plugin calls them with `call(engine.listRuns, input)` from any hook, in process or served. See [engine commands](plugins.md#engine-commands) for inputs and limits, and [planned changes](plugins.md#planned-changes) for what is left to decide. <!-- code: src/requests.ts#engine src/define.ts#RequestContext src/run/watch.ts#makeEngine -->
 

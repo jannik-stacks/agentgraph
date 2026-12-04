@@ -1545,6 +1545,7 @@ export const github = ({
             log,
             instance: i,
             write: writeIssue(host),
+            read: (n: number) => Effect.runPromise(readGithub(host).reads.issue(n)),
             self: async () => `${await readAppLogin(readApp(i.repo).app)}[bot]`,
           };
           const read = async (since: string) => {
