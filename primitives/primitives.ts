@@ -1,9 +1,11 @@
 import { globSync, readdirSync, readFileSync, statSync, writeFileSync, existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse } from 'yaml'
 
-const ROOT = resolve(import.meta.dirname, '..')
+const args = process.argv.slice(2)
+const check = args.includes('--check')
+const ROOT = resolve(args.find((a) => !a.startsWith('--')) ?? join(import.meta.dirname, '..'))
 const SKIP = new Set(['node_modules', '.git', '.claude', 'dist', 'coverage'])
 const problems: string[] = []
 const isFile = (p: string) => existsSync(p) && statSync(p).isFile()
@@ -19,6 +21,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 const all = walk(ROOT)
 
+const KEYS = new Set(['name', 'what', 'under', 'files', 'relies', 'labels'])
 type Rec = { name: string; what: string; under?: string; files?: string[]; relies?: string[]; labels?: string[] }
 const recs: (Rec & { fileList: string[] })[] = []
 for (const sidecar of all.filter((f) => f.endsWith('/primitives.yaml'))) {
@@ -29,9 +32,14 @@ for (const sidecar of all.filter((f) => f.endsWith('/primitives.yaml'))) {
   }
   if (!Array.isArray(list)) { problems.push(`${relative(ROOT, sidecar)}: not a list`); continue }
   for (const r of list) {
+    if (typeof r?.name !== 'string' || typeof r.what !== 'string') { problems.push(`${relative(ROOT, sidecar)}: entry needs name and what: ${JSON.stringify(r?.name ?? r)}`); continue }
+    for (const k of Object.keys(r)) if (!KEYS.has(k)) problems.push(`${r.name}: unknown key: ${k}`)
     const fileList: string[] = []
     for (const g of r.files ?? []) {
-      const hits = globSync(g, { cwd: dir }).map((f) => join(dir, f)).filter((f) => isFile(f) && !f.endsWith('/primitives.yaml'))
+      if (isAbsolute(g) || relative(dir, resolve(dir, g)).startsWith('..')) { problems.push(`${r.name}: file outside its directory: ${g}`); continue }
+      const raw = globSync(g, { cwd: dir }).map((f) => join(dir, f))
+      if (raw.some((f) => !isFile(f))) problems.push(`${r.name}: files entry is a directory: ${g}`)
+      const hits = raw.filter((f) => isFile(f) && !f.endsWith('/primitives.yaml'))
       if (!hits.length) problems.push(`${r.name}: glob matches nothing: ${g}`)
       fileList.push(...hits.map((f) => relative(ROOT, f)))
     }
@@ -53,9 +61,18 @@ for (const r of recs) {
   if (r.under && !byName.has(r.under)) problems.push(`${r.name}: unknown under: ${r.under}`)
   for (const n of r.relies ?? []) if (!byName.has(n)) problems.push(`${r.name}: unknown relies: ${n}`)
 }
+for (const r of recs) {
+  if (!r.fileList.length && !recs.some((c) => c.under === r.name || c.relies?.includes(r.name))) problems.push(`${r.name}: no files and no children`)
+  const chain = [r.name]
+  for (let n = r.under; n && byName.has(n); n = byName.get(n)!.under) {
+    if (chain.includes(n)) { if (n === r.name) problems.push(`under cycle: ${[...chain, n].join(' > ')}`); break }
+    chain.push(n)
+  }
+}
+const mapped = all.filter((f) => f.endsWith('/primitives.yaml')).map((f) => relative(ROOT, dirname(f)))
 for (const f of all) {
   const rel = relative(ROOT, f)
-  const wanted = /\.tsx?$/.test(rel) && (rel.startsWith('src/') || (rel.startsWith('harnesses/') && !rel.slice(10).includes('/') && rel.endsWith('.ts')))
+  const wanted = /\.tsx?$/.test(rel) && mapped.some((d) => rel.startsWith(d ? d + '/' : ''))
   if (wanted && !owner.has(rel)) problems.push(`file in no primitive: ${rel}`)
 }
 
@@ -90,7 +107,8 @@ const parts = (name: string, seen = new Set<string>()): string[] => {
   return [...byName.get(name)!.fileList, ...recs.filter((c) => c.under === name).flatMap((c) => parts(c.name, seen))]
 }
 const deep = new Map(recs.toSorted((a, b) => level(a) - level(b)).flatMap((r) => r.fileList.map((f) => [f, r.name] as const)))
-const out = execFileSync('node', ['bin/refs.mjs', '--pairs'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } })
+const refs = join(ROOT, 'bin/refs.mjs')
+const out = isFile(refs) ? execFileSync('node', [refs, '--pairs'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } }) : ''
 const hits = out.split('\n').filter(Boolean).map((l) => l.split(' ')).map(([page, ref]) => ({ page, ref, name: deep.get(ref.split('#')[0]) }))
 const top = (refs: string[]) => [...new Set(refs)].sort((a, b) => refs.filter((x) => x === b).length - refs.filter((x) => x === a).length).slice(0, 8)
 const primitives = recs.map((r) => {
@@ -103,5 +121,19 @@ const primitives = recs.map((r) => {
   }
 })
 const undocumented = primitives.filter((p) => p.files.length && !p.docs.length).map((p) => p.name)
-writeFileSync(join(ROOT, 'primitives/primitives.json'), JSON.stringify({ primitives, links, problems, undocumented, unplaced: [...new Set(hits.filter((h) => !h.name).map((h) => h.page))] }, null, 2))
-console.log(`${primitives.length} primitives, ${links.length} links, ${problems.length} problems`)
+const next = { primitives, links, problems, undocumented, unplaced: [...new Set(hits.filter((h) => !h.name).map((h) => h.page))] }
+const file = join(ROOT, 'primitives/primitives.json')
+if (!check) {
+  writeFileSync(file, JSON.stringify(next, null, 2))
+  console.log(`${primitives.length} primitives, ${links.length} links, ${problems.length} problems`)
+} else {
+  const old = isFile(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const named = (o: { primitives?: { name: string }[] }) => new Map((o.primitives ?? []).map((p) => [p.name, p]))
+  const [was, now] = [named(old), named(next)]
+  const stale = [...new Set([...was.keys(), ...now.keys()])].filter((n) => !same(was.get(n), now.get(n))).map((n) => `primitive differs: ${n}`)
+  for (const k of ['links', 'problems', 'undocumented', 'unplaced'] as const) if (!same(old[k], next[k])) stale.push(`${k} differ`)
+  const found = [...problems, ...stale.length ? [...stale, 'primitives.json is outdated: run npm run primitives'] : []]
+  for (const p of found) console.log(p)
+  process.exit(found.length ? 1 : 0)
+}
