@@ -1,0 +1,26 @@
+- name: built-in runners
+  what: The ways the engine opens a sandbox workspace for a checkout.
+  under: sandbox
+  files: []
+  relies: ["what a plugin can add: runners"]
+- name: docker runner
+  what: Runs each checkout in a Docker container.
+  under: built-in runners
+  files: [docker.ts]
+- name: remote runner
+  what: Runs checkouts on a remote box over its URL.
+  under: built-in runners
+  files: [remote.ts]
+- name: sandbox environment
+  what: Builds the environment, secrets, toolchain setup and package caches a sandbox starts with.
+  under: built-in runners
+  files: [env.ts]
+- name: disk cache
+  what: Tracks, pins and cleans the cached build and dependency folders on disk.
+  under: built-in runners
+  files: [disk.ts]
+- name: shared runner plugin
+  what: Wraps any runner so it can be served as a plugin.
+  under: built-in runners
+  files: [serve.ts]
+  relies: ["what a plugin can add: runners"]

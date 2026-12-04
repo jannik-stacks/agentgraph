@@ -1,0 +1,43 @@
+- name: command line
+  what: The agentgraph command people type to start, inspect and resume runs.
+  files: [run.ts, cli.ts, env.ts]
+  relies: [engine, instance]
+
+- name: command line reports
+  what: Commands that show instances, status, results and markdown output, and resume stopped runs.
+  under: command line
+  files: [instance.ts, status.ts, results.ts, resume.ts, markdown.ts]
+  relies: [runs]
+
+- name: app setup
+  what: A script that registers the GitHub app for a tracker.
+  under: command line
+  files: [setup-app.ts]
+  relies: [trackers]
+
+- name: bench and tune scripts
+  what: Scripts that replay work, compare variants and tune a graph, with their usage and trace helpers.
+  files: [bench.ts, tune.ts, traces.mjs, usage.mjs, overnight.sh]
+  relies: [runs, graph folder]
+
+- name: repo checks
+  what: Scripts and hooks that keep this repository tidy, such as style, links, pins, ratchets and commit messages.
+  files:
+    - check.sh
+    - precommit.sh
+    - hooks/*
+    - commit-msg.mjs
+    - commands.mjs
+    - diagrams.mjs
+    - fields.mjs
+    - merge-grants.mjs
+    - pins.mjs
+    - ratchets.*
+    - refs.mjs
+    - slow-tests.mjs
+    - style.mjs
+    - style-baseline.txt
+
+- name: code probes
+  what: Scripts that inspect the code itself, such as a language server client and a leak probe.
+  files: [lsp.ts, leak-probe.ts]

@@ -1,0 +1,174 @@
+- name: engine
+  what: The long running process that serves actions, drives runs and talks to plugins.
+  files: [main.ts, engine.ts, actions.ts, services.ts]
+  relies: [graph folder, plugin system, runs]
+
+- name: instance
+  what: One configured setup of a repo, graph folder and data directory, kept in an instance file.
+  files: [instance.ts, settings.ts]
+  relies: [graph folder]
+
+- name: graph folder
+  what: The folder in a repo that holds workflows, steps, agents, checks and skills as plain files.
+  files: [folder.ts]
+
+- name: workflows
+  what: Files that list the steps a run walks through and how it moves between them.
+  under: graph folder
+  files: [workflow.ts]
+
+- name: steps
+  what: One unit of work inside a workflow, such as an agent turn, a check or a wait for a person.
+  under: graph folder
+  relies: [workflows]
+
+- name: agents
+  what: A named prompt plus harness and model choice that a step can run.
+  under: graph folder
+  files: [context.ts]
+  relies: [harnesses]
+
+- name: checks
+  what: Rules that look at a finished step and pass, warn, block or stop the run.
+  under: graph folder
+  files: [result.ts]
+
+- name: skills
+  what: Reusable instruction files that agents can load while they work.
+  under: graph folder
+
+- name: folder settings
+  what: Limits and options the graph folder sets for itself and for its workflows.
+  under: graph folder
+  relies: [workflows]
+
+- name: plugin system
+  what: Code outside the engine that adds tools, trackers, runners and other pieces through one plugin file.
+  files: [plugin.ts, define.ts, serve.ts, dispatch.ts, tools.ts]
+
+- name: "what a plugin can add: tools"
+  what: Functions an agent can call during a step.
+  under: plugin system
+  relies: [agents]
+
+- name: "what a plugin can add: hooks"
+  what: Functions the engine calls on events, status changes, deliveries and sessions.
+  under: plugin system
+
+- name: "what a plugin can add: pages"
+  what: Pages that read data and show it in the studio.
+  under: plugin system
+  files: [page.ts]
+  relies: [studio]
+
+- name: "what a plugin can add: runners"
+  what: Ways to start a sandbox, such as on this machine or on a remote box.
+  under: plugin system
+  files: [runners.ts]
+  relies: [sandbox]
+
+- name: "what a plugin can add: trackers"
+  what: A connection to an issue tracker that supplies subjects and events.
+  under: plugin system
+  relies: [trackers]
+
+- name: "what a plugin can add: syntax"
+  what: How comments in a tracker are read as commands and written back.
+  under: plugin system
+  relies: [verbs]
+
+- name: "what a plugin can add: settings"
+  what: A settings schema and environment names the plugin needs.
+  under: plugin system
+  relies: [instance]
+
+- name: "what a plugin can add: auth"
+  what: A login check that decides who may use the studio or the engine.
+  under: plugin system
+
+- name: "what a plugin can add: keys"
+  what: Extra keys a plugin claims in settings, workflows, steps, agents or checks.
+  under: plugin system
+  files: [keys.ts]
+  relies: [graph folder]
+
+- name: "what a plugin can add: triggers"
+  what: Named ways for a workflow to start from a tracker event.
+  under: plugin system
+  relies: [workflows]
+
+- name: "what a plugin can add: watch"
+  what: A background loop that polls a source and delivers events to the engine.
+  under: plugin system
+  relies: [events]
+
+- name: "what a plugin can add: commands"
+  what: Extra command line verbs a plugin brings with it.
+  under: plugin system
+  relies: [command line]
+
+- name: "what a plugin can add: requests"
+  what: Calls a plugin answers for others, such as reading subjects or checking a login.
+  under: plugin system
+  files: [requests.ts]
+
+- name: sandbox
+  what: The isolated workspace where an agent step runs commands on a checkout.
+  files: [sandbox.ts, command.ts, mirror.ts, git.ts, session.ts]
+  relies: [harnesses]
+
+- name: trackers
+  what: The place where work comes from and results go back, usually an issue tracker with pull requests.
+  files: [trackers.ts, subjects.ts]
+  relies: [events]
+
+- name: verbs
+  what: The short commands people write in comments to steer a run.
+  under: trackers
+  files: [verbs.ts]
+  relies: [runs]
+
+- name: runs
+  what: One walk of a workflow over one subject, with its steps, state and results.
+  relies: [workflows, sandbox]
+
+- name: run store
+  what: The files on disk that hold every run, its trace and its labels.
+  under: runs
+  files: [store.ts, read.ts, labels.ts, owner.ts]
+
+- name: run states
+  what: The statuses a run moves through and the ones that wait on people.
+  under: runs
+  files: [status.ts, types.ts]
+
+- name: proposals
+  what: Changes an agent suggests, such as comments or edits, that a person can accept.
+  under: runs
+  files: [proposal.ts]
+
+- name: events
+  what: Things that happened in a tracker, such as a comment or a label, that can start or steer a run.
+  under: runs
+  files: [event.ts]
+
+- name: traces
+  what: The recorded timeline of a run with spend, timing and tool calls.
+  under: runs
+  files: [trace.ts, stats.ts, prices.ts]
+
+- name: results
+  what: Structured answers from checks and agents, summed up per run.
+  under: runs
+  files: [results.ts]
+  relies: [checks]
+
+- name: shared helpers
+  what: Small pieces used everywhere, such as hashing, JSON types and retired words.
+  files: [hash.ts, meta.ts, retired.ts]
+
+
+- name: harness interface
+  what: The shape every agent harness fills in so the engine can start it and read its output.
+  under: harnesses
+  files: [harnesses.ts]

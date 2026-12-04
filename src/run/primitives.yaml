@@ -1,0 +1,60 @@
+- name: run scheduler
+  what: Finds work in trackers and the inbox, then starts or wakes one run per issue.
+  under: runs
+  files: [scan.ts, pool.ts, sync.ts]
+  relies: [trackers]
+- name: run inbox
+  what: Stores incoming tracker events until a run picks them up and acknowledges them.
+  under: runs
+  files: [inbox.ts, events.ts]
+  relies: [events, trackers]
+- name: starting runs
+  what: Creates a run for an issue, files the issues a run proposes, and builds the data each item carries.
+  under: runs
+  files: [start.ts, item.ts]
+  relies: [run store, workflows]
+- name: step driver
+  what: Walks a run through its workflow one step at a time and picks the next step and status.
+  under: runs
+  files: [steps.ts, instruction.ts, aside.ts]
+  relies: [run states, workflows, steps]
+- name: step execution
+  what: Runs the agent session or shell command of a step and limits how many run at once.
+  under: runs
+  files: [execute.ts]
+  relies: [agents, harnesses, sandbox]
+- name: attempts
+  what: Runs one try of a step, reads the proposals it made and picks the outcome.
+  under: runs
+  files: [attempt.ts]
+  relies: [proposals, agents]
+- name: run checks
+  what: Runs the checks after a step or at the end of a run and writes the traces they read.
+  under: runs
+  files: [check.ts]
+  relies: [checks]
+- name: settling runs
+  what: Applies allowed proposals, writes the final status and makes sure each write happens once.
+  under: runs
+  files: [settle.ts]
+  relies: [proposals, run states, trackers]
+- name: run checkouts
+  what: Prepares the working copy for a run, runs setup, reads the diff and fans work out per item.
+  under: runs
+  files: [checkout.ts]
+  relies: [sandbox]
+- name: live watching
+  what: Streams a running session and serves live instances to watchers.
+  under: runs
+  files: [live.ts, watch.ts]
+  relies: [events]
+- name: pull request follow-up
+  what: Keeps a run's branch and pull request current by catching up, moving work and spotting closed pulls.
+  under: runs
+  files: [pull/*.ts]
+  relies: [trackers]
+- name: run totals
+  what: Reads and writes the token and cost totals of a run.
+  under: runs
+  files: [totals.ts]
+  relies: [run store]
