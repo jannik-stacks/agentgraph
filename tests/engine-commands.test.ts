@@ -226,6 +226,33 @@ describe('engine commands', () => {
     expect([ended.status, ended.ended, ended.eventCursor]).toEqual(['stopped', at, at]);
   });
 
+  it('refuses a change command whose time is not an ISO time', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: merging,
+      tracker: 'folder',
+      readEvents: async () => [],
+      drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
+      lap: () => {},
+      sweep: () => {},
+    });
+    const tell = (at: string) =>
+      callAs('teller')(engine.tellRun, { id: 'run-7', text: 'hi', at }).then(
+        () => 'told',
+        () => 'refused'
+      );
+    const seen = [await tell('not-a-time'), await tell('2026-10-16T02:00:00+02:00')];
+    await watching.stop();
+    expect(seen).toEqual(['refused', 'refused']);
+  });
+
   it('waits for the issue gate before a command starts a run', async () => {
     const where = world();
     const { run } = services(where, []);

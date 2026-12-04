@@ -155,9 +155,10 @@ const SentRun = Run.mapFields(f => ({ ...Struct.omit(f, ['meta']), branch: Schem
 const Why = { why: Schema.NonEmptyString };
 const Step = { step: Schema.optionalKey(Schema.NonEmptyString) };
 const SubjectNumber = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/));
+const Time = Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/));
 const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, input: F) =>
   Rpc.make(tag, {
-    payload: { ...RunId, subject: Schema.optionalKey(SubjectNumber), at: OptionalText, ...input },
+    payload: { ...RunId, subject: Schema.optionalKey(SubjectNumber), at: Schema.optionalKey(Time), ...input },
     success: SentRun,
     error: Refused,
   });
