@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { engine, github } from '../src/index.ts';
+import { engine, github } from '../src/plugins/requests.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const importPattern = /(?:from|import)\s+['"]([^'"]+)['"]/g;
@@ -22,10 +22,10 @@ const readClosure = (entry: string) => {
 
 describe('request files', () => {
   it('load without the code of the plugin that answers them', () => {
-    const loaded = readClosure(join(root, 'src/index.ts'));
+    const loaded = readClosure(join(root, 'src/plugins/requests.ts'));
     expect(loaded).toContain('src/plugins/github/requests.ts');
     expect(
-      loaded.filter(file => /^src\/plugins\/(?!.*\/requests\.ts$)/.test(file) || file === 'src/plugin.ts')
+      loaded.filter(file => /^src\/plugins\/(?!(.*\/)?requests\.ts$)/.test(file) || file === 'src/plugin.ts')
     ).toEqual([]);
   });
 

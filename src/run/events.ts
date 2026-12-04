@@ -356,8 +356,8 @@ export const readClearingEvent = (graph: Graph, w: Workflow, run: Run, events: r
       .at(-1);
     const issue = newest && (yield* Effect.option(readSubject(run.subject)));
     if (!issue || Option.isNone(issue)) return undefined;
-    const { labels, events } = issue.value;
-    const result = yield* runSessionHooks(graph, run, { labels, events });
+    const { labels, events: found } = issue.value;
+    const result = yield* runSessionHooks(graph, run, { labels, events: found });
     return result.call ? undefined : newest.id;
   });
 

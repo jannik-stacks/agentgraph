@@ -33,7 +33,6 @@ const exempt = new Set([
   'box',
   'some',
   'tool',
-  'optional',
   'pollEvery',
 ]);
 const marked = /^\s*UNEXPECTED: /;

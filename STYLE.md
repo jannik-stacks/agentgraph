@@ -176,8 +176,6 @@ one without that check.
   `some(Str, 'type', 'id')`, a list of optional fields. `bin/style.mjs` exempts these names.
 - **The public `tool()` helper keeps the AI SDK name:** plugin files use the same spelling as the
   SDK definition it delegates to. `bin/style.mjs` exempts this helper.
-- **`optional()` marks a need that may have no handler:** it reads as `needs: { setField: optional(SetField) }`,
-  the way `Schema.optional` marks a field. `bin/style.mjs` exempts it.
 
 ## Commits
 
