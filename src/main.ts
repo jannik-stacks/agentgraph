@@ -7,7 +7,7 @@ import { runInstruction, type Instruction } from './run/instruction.ts';
 import { syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
-import { findTriggerColumns } from './run/events.ts';
+import { pickTriggerSettings } from './run/events.ts';
 import { readSubjectEvents } from './subjects.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
@@ -127,7 +127,7 @@ export const readTrackerEvents = (
   since: string
 ) =>
   Effect.runPromise(
-    readSubjectEvents(since, findTriggerColumns(graph)).pipe(
+    readSubjectEvents(since, pickTriggerSettings(graph)).pipe(
       Effect.provide(setup.layer(graph.trust)),
       Effect.provideService(ConfigProvider.ConfigProvider, config)
     )

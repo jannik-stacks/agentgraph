@@ -11,7 +11,7 @@ import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { findRunPull } from './pull/branch.ts';
-import { findTriggerColumns, findSettledRuns, makeColumnTrust, pickNewest } from './events.ts';
+import { findSettledRuns, pickNewest, pickTriggerSettings } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
 import { syncIssue, type DriveFork } from './sync.ts';
@@ -54,9 +54,9 @@ const readIssueScan = (
             Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - 1
           ).toISOString()
         : '');
-    const columns = findTriggerColumns(graph);
-    const latest = yield* Effect.cached(poll?.latest ?? subjects.events(cursor, columns));
-    const history = cursor && !poll ? yield* Effect.cached(subjects.events('', columns)) : latest;
+    const on = pickTriggerSettings(graph);
+    const latest = yield* Effect.cached(poll?.latest ?? subjects.events(cursor, on));
+    const history = cursor && !poll ? yield* Effect.cached(subjects.events('', on)) : latest;
     const look = (n: number, meta?: Run['meta']) =>
       syncIssue(graph, {
         issue: n,
@@ -157,8 +157,7 @@ export const scanInbox = (
 ) =>
   Effect.gen(function* () {
     const { pending } = readInbox(data);
-    const trust = makeColumnTrust(graph);
-    const events = pending.map(p => trust(p.event)).toSorted((a, b) => a.at.localeCompare(b.at));
+    const events = pending.map(p => p.event).toSorted((a, b) => a.at.localeCompare(b.at));
     if (!events.length) return;
     const trusted = events.filter(m => m.trusted);
     const issues = new Set(trusted.map(m => m.issue));
@@ -196,8 +195,7 @@ export const scanInbox = (
       data,
       pending
         .filter(
-          ({ event }) =>
-            !trust(event).trusted || [event.issue, ...(owners.get(event.issue) ?? [])].every(n => done.has(n))
+          ({ event }) => !event.trusted || [event.issue, ...(owners.get(event.issue) ?? [])].every(n => done.has(n))
         )
         .map(p => p.key)
     );

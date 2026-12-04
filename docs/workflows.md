@@ -46,7 +46,7 @@ The clone lists `schedule()`, and the package build ships its service entry. <!-
 
 ### Project boards
 
-Set `issues.column` to a Status column. Set `project` to `owner/number` to select a board. Otherwise the GitHub tracker trusts columns on the repository owner's boards. With both `label` and `column`, either starts work. A column start also adds the label. Leaving the column keeps the run active. [Board credentials](github.md#project-boards) <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/run/events.ts#makeColumnTrust src/run/sync.ts#startTriggeredRuns -->
+Set `issues.column` to a Status column. Set `project` to `owner/number` to select a board. Otherwise the GitHub tracker trusts columns on the repository owner's boards. The tracker reads the workflows' `issues` settings, which the engine passes with each events request, and marks a card on a named board trusted before the engine sees it. With both `label` and `column`, either starts work. A column start also adds the label. Leaving the column keeps the run active. [Board credentials](github.md#project-boards) <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/plugins/defaults.ts#findTriggerProjects src/run/sync.ts#startTriggeredRuns -->
 
 ## Trust and scope
 

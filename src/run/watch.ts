@@ -4,6 +4,7 @@ import type { Event } from '../event.ts';
 import type { Graph } from '../folder.ts';
 import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
 import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
+import { pickTriggerSettings } from './events.ts';
 
 type Watch = (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
 
@@ -56,7 +57,7 @@ export const makeWatchHost = () => {
         .filter(i => Object.hasOwn(i.watches, plugin))
         .map(({ watches: _, tracker: _t, graph, lap: _l, sweep: _s, data, ...i }) => ({
           ...i,
-          on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
+          on: pickTriggerSettings(graph),
           files: makePluginFiles(data, plugin),
         })),
     deliver: deliver(plugin),

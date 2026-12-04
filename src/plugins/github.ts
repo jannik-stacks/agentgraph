@@ -43,7 +43,7 @@ import {
 import { makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { SetField } from './board.ts';
-import { reviewTriggers } from './defaults.ts';
+import { findTriggerProjects, reviewTriggers } from './defaults.ts';
 import { splitApprovalNote } from './pulls.ts';
 import { pollEvery } from './poll.ts';
 import { parseJson } from '../read.ts';
@@ -815,12 +815,12 @@ export const makeGithub = (
                 found.push({
                   id: `column-${by}/${item.project.number}-${t.number}-${v.updatedAt}`,
                   issue: t.number,
-                  kind: 'column',
+                  kind: 'field',
                   actor: by,
                   bot: isBotLogin(by),
                   trusted: by === owner,
                   at: v.updatedAt,
-                  column: { project: `${by}/${item.project.number}`, name: v.name },
+                  field: { project: `${by}/${item.project.number}`, field: 'Status', value: v.name },
                 });
               }
             after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : null;
@@ -903,7 +903,7 @@ export const makeGithub = (
         found.push(
           ...board
             .filter(m => after(m.at))
-            .map(m => ({ ...m, trusted: m.trusted || projects!.includes(m.column!.project) }))
+            .map(m => ({ ...m, trusted: m.trusted || projects!.includes(m.field!.project) }))
         );
         return found.toSorted((a, b) => a.at.localeCompare(b.at));
       });
@@ -1465,7 +1465,7 @@ export const github = ({
       ...makeSubjectHandlers({
         read: (_, host) => readGithub(host).reads.issue(readIssueNumber(host.subject)),
         find: (filter, host) => readGithub(host).reads.find(filter),
-        events: ({ cursor, columns }, host) => readGithub(host).reads.readEvents(cursor, columns),
+        events: ({ cursor, on }, host) => readGithub(host).reads.readEvents(cursor, findTriggerProjects(on)),
         base: (_, host) => readGithub(host).reads.base,
         write: (payload, host) => readGithub(host).writes.write(payload, host),
         findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),

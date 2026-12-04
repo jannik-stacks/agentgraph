@@ -2,7 +2,7 @@ import type { Event } from '../event.ts';
 import { makePlugin } from '../plugin.ts';
 
 const makeReaction = (m: Event) =>
-  m.kind === 'label' || m.kind === 'column' || (m.kind === 'comment' && m.comment?.id)
+  m.kind === 'label' || m.kind === 'field' || (m.kind === 'comment' && m.comment?.id)
     ? {
         kind: 'react' as const,
         ...(m.comment && {

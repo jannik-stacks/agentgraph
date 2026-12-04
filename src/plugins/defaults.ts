@@ -29,6 +29,13 @@ export const reviewTriggers = {
   merged: moveOn('merged', 'pass'),
 };
 
+export const findTriggerProjects = (on: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {}) => {
+  const named = Object.values(on).flatMap(keys =>
+    Schema.is(IssueTrigger)(keys.issues) && keys.issues?.column !== undefined ? [keys.issues.project] : []
+  );
+  return named.length ? named.filter(project => project !== undefined) : undefined;
+};
+
 const Issues = IssueTrigger.check(
   Schema.makeFilter(t => t?.project === undefined || t.column !== undefined || 'project needs column')
 );
@@ -39,13 +46,12 @@ export const defaults = () =>
     triggers: {
       issues: {
         settingsSchema: Issues,
-        columns: t => (t?.column === undefined ? undefined : t.project === undefined ? [] : [t.project]),
         match: (m, t) =>
           ((m.kind === 'label' || m.kind === 'reopened') && t?.label !== undefined && m.label === t.label) ||
-          (m.kind === 'column' &&
+          (m.kind === 'field' &&
             t?.column !== undefined &&
-            m.column?.name === t.column &&
-            (t.project === undefined || t.project === m.column.project))
+            m.field?.value === t.column &&
+            (t.project === undefined || t.project === m.field.project))
             ? { verb: 'start', input: {} }
             : m.kind === 'unlabel' && t?.label !== undefined && m.label === t.label
               ? {

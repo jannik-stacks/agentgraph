@@ -110,7 +110,6 @@ export type Syntax = {
 };
 export type Trigger<W = unknown> = {
   settingsSchema: Schema.Codec<W, unknown>;
-  columns?: (settings: W) => string[] | undefined;
   match?: (event: Event, settings: W) => EventCall | undefined;
   move?: (event: Event, settings?: W) => Move | undefined;
 };
@@ -344,7 +343,6 @@ const PluginFile = Schema.Struct({
       Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)),
       Schema.Struct({
         settingsSchema: Codec,
-        columns: Schema.optionalKey(Fn<NonNullable<Trigger['columns']>>()),
         match: Schema.optionalKey(Fn<NonNullable<Trigger['match']>>()),
         move: Schema.optionalKey(Fn<NonNullable<Trigger['move']>>()),
       })
@@ -536,7 +534,7 @@ export const readPlugins = async (
     );
     for (const [key, trigger] of [...Object.entries(plugin.triggers ?? {}), ...placedTriggers]) {
       const known = triggers[key];
-      if (known && !(['settingsSchema', 'columns', 'match', 'move'] as const).every(k => known[k] === trigger[k]))
+      if (known && !(['settingsSchema', 'match', 'move'] as const).every(k => known[k] === trigger[k]))
         throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${known.plugin}`);
       triggers[key] ??= { ...trigger, plugin: name };
     }

@@ -28,19 +28,8 @@ import { readTotal } from './totals.ts';
 import { findRunPull, formatRunBranch, readWorkedPull } from './pull/branch.ts';
 import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
-export const findTriggerColumns = (graph: Graph) => {
-  const columnLists = Object.values(graph.workflows).flatMap(w =>
-    Object.entries(w.on)
-      .map(([key, settings]) => graph.registry.triggers[key]?.columns?.(settings))
-      .filter(columns => columns !== undefined)
-  );
-  return columnLists.length ? columnLists.flat() : undefined;
-};
-
-export const makeColumnTrust = (graph: Graph) => {
-  const named = new Set(findTriggerColumns(graph));
-  return (m: Event): Event => (m.column && named.has(m.column.project) ? { ...m, trusted: true } : m);
-};
+export const pickTriggerSettings = (graph: Pick<Graph, 'workflows'>) =>
+  Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on]));
 
 export const findCallEvents = (trace: readonly Trace[], origin?: string) =>
   trace
@@ -86,7 +75,7 @@ export const getEventKey = (m: Event) =>
       m.comment?.edited,
       m.label,
       m.reviewer,
-      m.column?.name,
+      m.field?.value,
       m.commit?.title,
       m.check?.conclusion,
     ])

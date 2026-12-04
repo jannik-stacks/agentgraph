@@ -49,8 +49,7 @@ import {
 } from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
 import {
-  findTriggerColumns,
-  makeColumnTrust,
+  pickTriggerSettings,
   isRetro,
   findSettledRuns,
   findRouter,
@@ -144,9 +143,10 @@ const readSync = (
       r => Effect.map(Stream.runCollect(store.read(r.id)), trace => findCallEvents(trace, 'cli'))
     );
     const latest = [
-      ...(yield* readSubjectEvents(cursor && new Date(Date.parse(cursor) - 1).toISOString(), findTriggerColumns(graph)))
-        .map(makeColumnTrust(graph))
-        .map(m => makeEventWithCall(graph, m)),
+      ...(yield* readSubjectEvents(
+        cursor && new Date(Date.parse(cursor) - 1).toISOString(),
+        pickTriggerSettings(graph)
+      )).map(m => makeEventWithCall(graph, m)),
       ...calls.map(c => makeCallEvent(c)),
       ...recorded.flat().filter(m => m.call?.verb === 'restart' && m.at > cursor && !calls.some(c => c.id === m.id)),
     ];
@@ -249,7 +249,6 @@ const readBatch = (s: SyncState, run: Run, pending: ReturnType<typeof readPendin
     const threads = yield* Effect.forEach([...new Set(keys.map(k => Number(k.split(':')[0])))], n => readSubject(n));
     const found = threads
       .flatMap(t => t.events)
-      .map(makeColumnTrust(s.graph))
       .map(m => makeEventWithCall(s.graph, m))
       .filter(m => keys.includes(formatEventKey(m.issue, m)))
       .toSorted((a, b) => a.at.localeCompare(b.at));

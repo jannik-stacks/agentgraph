@@ -453,7 +453,7 @@ export type InstanceHost = {
     readLog: (hash: string) => Effect.Effect<string | undefined, StoreError>;
   };
   readonly tracker: {
-    readEvents: (cursor: string, columns?: readonly string[]) => Effect.Effect<Event[], TrackerError>;
+    readEvents: (cursor: string) => Effect.Effect<Event[], TrackerError>;
   };
 };
 

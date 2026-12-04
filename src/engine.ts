@@ -97,7 +97,7 @@ export const makeInstanceHost = (
     ...(config.checks && { checks: config.checks }),
     store,
     tracker: {
-      readEvents: (cursor: string, columns?: readonly string[]) => provided(readSubjectEvents(cursor, columns)),
+      readEvents: (cursor: string) => provided(readSubjectEvents(cursor)),
     },
     actions,
   };

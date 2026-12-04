@@ -44,18 +44,23 @@ import { type Run, StoreError } from '../src/types.ts';
 const card = (project: string, name: string, trusted: boolean): Event =>
   makeTestEvent({
     issue: 7,
-    kind: 'column',
+    kind: 'field',
     actor: project.split('/')[0]!,
     trusted,
     at: '2026-10-16T00:00:05.000Z',
-    column: { project, name },
+    field: { project, field: 'Status', value: name },
   });
 
 describe('syncIssue', () => {
   it.each([
     ['a card moved on a trusted board', {}, card('acme/1', 'Agent Ready', true), ['board']],
     ['a card on an outside board', {}, card('mallory/2', 'Agent Ready', false), []],
-    ['a card on the named outside board', { project: 'ops/2' }, card('ops/2', 'Agent Ready', false), ['board']],
+    [
+      'a card the tracker trusted on the named outside board',
+      { project: 'ops/2' },
+      card('ops/2', 'Agent Ready', true),
+      ['board'],
+    ],
     ['a card on another board than the named one', { project: 'acme/1' }, card('acme/3', 'Agent Ready', true), []],
     ['a card in another column', {}, card('acme/1', 'Todo', true), []],
   ])('starts a column workflow on %s', async (_, project, moved, started) => {
@@ -68,14 +73,14 @@ describe('syncIssue', () => {
     expect(runs.map(r => r.workflow)).toEqual(started);
   });
 
-  it('starts a column workflow from an inbox card on the named outside board', async () => {
+  it('starts a column workflow from an inbox card the tracker trusted', async () => {
     const where = world();
     const board = {
       ...small.workflows.issue!,
       name: 'board',
       on: { issues: { column: 'Agent Ready', project: 'ops/2' } },
     };
-    const moved = card('ops/2', 'Agent Ready', false);
+    const moved = card('ops/2', 'Agent Ready', true);
     say(where, moved);
     await Effect.runPromise(appendInboxEvents(where.data, [moved]));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);

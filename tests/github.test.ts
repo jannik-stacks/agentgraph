@@ -6,6 +6,7 @@ import { ConfigProvider, Deferred, Effect, Fiber, Layer, Logger, Redacted, Resul
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { Proposal } from '../src/proposal.ts';
+import { findTriggerProjects } from '../src/plugins/defaults.ts';
 import { github, makeGitAuth, makeGithub } from '../src/plugins/github.ts';
 import { makeSubject, type Subject } from '../src/event.ts';
 import {
@@ -769,11 +770,37 @@ describe('githubTracker', () => {
       ).pipe(Effect.provide(logger))
     );
     expect([
-      events.map(m => [m.issue, m.actor, m.trusted, m.column?.project, m.column?.name]),
+      events.map(m => [m.issue, m.actor, m.trusted, m.field?.project, m.field?.value]),
       f.calls.filter(c => c.path === '/graphql').length,
       logs.length,
       said.every(word => logs.join('\n').includes(word)),
     ]).toEqual([expected, queries, said.length, true]);
+  });
+
+  it('trusts a card on an outside board that a workflow names, and reads no board when none is named', async () => {
+    const f = fake({
+      'GET *': [],
+      'POST /graphql': (body: Body, headers: Headers) =>
+        columnPages(headers, (body as { variables?: { after?: string | null } }).variables?.after),
+    });
+    const github = makeGithub(app, { fetch: f.fetch }, Effect.succeed('user-token'));
+    const labelled = { issue: { issues: { label: 'agent:ready' } } };
+    const named = { ...labelled, board: { issues: { column: 'Agent Ready', project: 'mallory/2' } } };
+    const cursor = '2026-10-16T00:00:00Z';
+    const [none, events] = await Effect.runPromise(
+      Effect.all([
+        github.reads.readEvents(cursor, findTriggerProjects(labelled)),
+        github.reads.readEvents(cursor, findTriggerProjects(named)),
+      ])
+    );
+    expect([none, events.map(m => [m.actor, m.trusted])]).toEqual([
+      [],
+      [
+        ['o', true],
+        ['mallory', true],
+        ['o', true],
+      ],
+    ]);
   });
 
   const boardReplies = () =>

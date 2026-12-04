@@ -14,7 +14,7 @@ const kindFields: Partial<Record<Event['kind'], keyof Event>> = {
   comment: 'comment',
   label: 'label',
   unlabel: 'label',
-  column: 'column',
+  field: 'field',
   commit: 'commit',
   check: 'check',
   trigger: 'trigger',
