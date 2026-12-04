@@ -3,11 +3,10 @@ import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { Effect, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { Store, fileStore } from '../src/store.ts';
-import { startRun } from '../src/run/start.ts';
+import { queueVerbCall, startRun } from '../src/run/start.ts';
 import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/events.ts';
 
 import type { Event } from '../src/event.ts';
-import { makeCallEvent } from '../src/verbs.ts';
 import { sumHumanInteractions } from '../src/results.ts';
 import { type Run, type Trace } from '../src/types.ts';
 import { tmp } from './kit.ts';
@@ -178,12 +177,12 @@ it('lets a run on a conflict workflow take a stop call and still ignore comments
   const run = fresh();
   const quiet = { ...w, on: { ...w.on, conflict: {} } };
   const later = new Date(Date.parse(run.started) + 1000).toISOString();
-  const stop = makeCallEvent(makeCliCall('stop', { issue: 7, at: later, input: { why: 'enough' } }));
   const heard = await Effect.runPromise(
     Effect.gen(function* () {
       yield* startRun(run);
+      yield* queueVerbCall(run, makeCliCall('stop', { issue: 7, at: later, input: { why: 'enough' } }));
       const t = { number: 7, title: 't', body: '', state: 'open' as const, labels: [], author: 'm', url: '' };
-      return yield* readEventOutcome(graph, quiet, run, { issue: { ...t, events: [said('c', 'stop it', later), stop] } });
+      return yield* readEventOutcome(graph, quiet, run, { issue: { ...t, events: [said('c', 'stop it', later)] } });
     }).pipe(Effect.provide([fileStore(tmp('quiet-call')), makeFolderLayer(tmp('quiet-call-tracker'))]))
   );
   expect(heard?.outcome).toEqual({ kind: 'stop', why: 'enough' });
