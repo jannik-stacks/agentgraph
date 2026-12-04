@@ -265,7 +265,10 @@ describe('the human verbs on a tracker folder', () => {
       .map(l => JSON.parse(l))
       .at(-1);
     const routed = await w.run(
-      [[start('cli-router'), reply({ kind: 'comment', body: 'Answer in thread.' }, makeTell(1, 'Please revise it'))]],
+      [
+        ...(failures ? [] : [[start('aside'), reply({ kind: 'comment', body: 'It is.' })]]),
+        [start('cli-router'), reply({ kind: 'comment', body: 'Answer in thread.' }, makeTell(1, 'Please revise it'))],
+      ],
       2,
       makeCliCall('answer', { issue: 2, input: { text: 'Please explain this line', under: event.comment.id } }),
       failures

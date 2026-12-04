@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import type { Rpc } from 'effect/rpc';
@@ -23,7 +23,7 @@ import { Sandbox } from '../src/sandbox.ts';
 import type { Settings } from '../src/services.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, loadShippedGraph, seeded, readTestSetup, makeCallLayer } from './fixtures.ts';
+import { harnesses, loadShippedGraph, seeded, readTestSetup, makeCallLayer, markCall } from './fixtures.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { pickTriggerSettings } from '../src/run/events.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
@@ -147,6 +147,9 @@ export const makeTrackerWorld = () => {
         await (line
           ? writeLineComment({ tracker: dir, owner: as, data }, n, body, line)
           : writeComment(dir, as, n, body));
+        const events = issuePath(dir, n, 'events.jsonl');
+        const lines = readFileSync(events, 'utf8').split('\n').filter(Boolean);
+        writeFileSync(events, lines.map(l => `${JSON.stringify(markCall(JSON.parse(l)))}\n`).join(''));
         return '';
       }
       case 'review':
