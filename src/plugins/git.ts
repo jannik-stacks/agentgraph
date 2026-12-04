@@ -381,9 +381,11 @@ export const makeGitWorkspaces = (o: {
         if (!existsSync(join(mirror, 'HEAD'))) {
           yield* Effect.promise(() => mkdir(dirname(mirror), { recursive: true }));
           const part = `${mirror}.${randomBytes(4).toString('hex')}`;
-          yield* Effect.asVoid(hostGit({}, ['init', '--bare', '-q', part]));
-          yield* Effect.asVoid(hostGit({ GIT_DIR: part }, ['config', 'remote.origin.url', o.origin]));
-          yield* Effect.promise(() => rename(part, mirror).catch(() => rm(part, { recursive: true, force: true })));
+          yield* Effect.gen(function* () {
+            yield* hostGit({}, ['init', '--bare', '-q', part]);
+            yield* hostGit({ GIT_DIR: part }, ['config', 'remote.origin.url', o.origin]);
+            yield* Effect.promise(() => rename(part, mirror).catch(() => undefined));
+          }).pipe(Effect.ensuring(Effect.promise(() => rm(part, { recursive: true, force: true }))));
         }
         const heads = `refs/heads/${branchPrefix}*`;
         const skipped = o.push ? [`^${heads}`] : [];
@@ -470,21 +472,21 @@ export const makeGitWorkspaces = (o: {
             Effect.orDie
           );
         let admin = '';
+        let ready = false;
         const remove = Effect.promise(() =>
-          Promise.all([removeCheckout(o.data, id), admin && rm(admin, { recursive: true, force: true })])
+          Promise.all([
+            removeCheckout(o.data, id),
+            rm(admin || join(mirror, 'worktrees', id), { recursive: true, force: true }),
+          ])
         );
         const add = Effect.gen(function* () {
           yield* Effect.try({ try: () => writeCheckoutOwner(dir), catch: e => makeInfraError((e as Error).message) });
           yield* lock.withPermits(1)(inMirror(['worktree', 'add', '--detach', dir, rev]));
           admin = yield* Effect.try({
-            try: () => {
-              const found = readWorktreeAdmin(mirror, dir);
-              if (basename(found) !== basename(dir))
-                throw new Error(`worktree admin dir ${found} does not name ${dir}`);
-              return found;
-            },
+            try: () => readWorktreeAdmin(mirror, dir),
             catch: e => makeInfraError((e as Error).message),
           });
+          if (basename(admin) !== id) return yield* makeInfraError(`worktree admin dir ${admin} does not name ${dir}`);
           yield* Effect.tryPromise({
             try: async () => {
               await mkdir(dirname(index), { recursive: true });
@@ -495,10 +497,10 @@ export const makeGitWorkspaces = (o: {
             catch: e => makeInfraError((e as Error).message),
           });
           if (saved) yield* hostGit(work.git, ['read-tree', '-u', '--reset', saved]);
+          ready = true;
         });
-        yield* Effect.acquireRelease(add.pipe(Effect.onError(() => remove)), () =>
-          Effect.andThen(keep ? save(keep) : Effect.void, remove)
-        );
+        yield* Effect.addFinalizer(() => Effect.andThen(keep && ready ? save(keep) : Effect.void, remove));
+        yield* add.pipe(Effect.onError(() => remove));
         return work;
       });
 
