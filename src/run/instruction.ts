@@ -11,7 +11,15 @@ import { isVerb, makeCallEvent, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeMovedStatus } from './settle.ts';
-import { findUndispatchable, pickCallRun, queueVerbCall, startProposedRun } from './start.ts';
+import {
+  findResumedStart,
+  restoreRuns,
+  findUndispatchable,
+  pickCallRun,
+  queueVerbCall,
+  startProposedRun,
+} from './start.ts';
+import { writeReceivedEvents } from './events.ts';
 import { formatCause, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
@@ -64,14 +72,16 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     if (bad !== undefined) return yield* refuse(`start file ${bad} is not a plain relative path`);
     if (Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > maxPluginFileBytes)
       return yield* refuse(`start files are over ${maxPluginFileBytes} bytes`);
-    const { text, step } = call.input;
+    if (!(yield* restoreRuns)) return yield* refuse('the tracker could not give back its runs');
+    const { text } = call.input;
+    const w = graph.workflows[call.workflow];
+    const runs = yield* Effect.flatMap(Store, s => s.list());
+    const { step, ...kept } = call.input.step || !w ? { step: call.input.step } : findResumedStart(runs, w, call.issue);
     const p = { kind: 'run' as const, workflow: call.workflow, issue: call.issue, ...(step && { step }) };
-    const refused = yield* findUndispatchable(graph, { id: call.source.actor }, [p], true);
+    const refused = yield* findUndispatchable(graph, { id: call.source.actor }, [p], true, call.at);
     if (refused.length) return yield* refuse(refused[0]!.reason!);
-    const child = yield* startProposedRun(graph, { id: call.source.actor }, p, {
-      ...(text && { replyTo: [{ issue: p.issue }] }),
-      ...meta,
-    });
+    const seed = { ...kept, ...(text && { replyTo: [{ issue: p.issue }] }), ...meta };
+    const child = yield* startProposedRun(graph, { id: call.source.actor }, p, seed, call.at);
     if (!child) return yield* refuse(`could not start ${p.workflow} on #${p.issue}: its run id was taken`);
     const store = yield* Store;
     const dir = join(store.getRunDir(child.id), 'files');
@@ -81,6 +91,7 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
         catch: e => new TrackerError({ message: `start file ${path}: ${formatCause(e)}` }),
       })
     );
+    yield* writeReceivedEvents(child, [], child.started);
     if (text) yield* queueVerbCall(child, { ...traced, at: child.started }, meta.meta);
     return [child];
   });

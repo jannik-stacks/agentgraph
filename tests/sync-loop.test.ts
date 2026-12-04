@@ -19,7 +19,17 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
-import { makeTestGraph, reply, start, wrote, readTestSetup, spySubjects, wrapRequest } from './fixtures.ts';
+import {
+  harnesses,
+  loadShippedGraph,
+  makeTestGraph,
+  reply,
+  start,
+  wrote,
+  readTestSetup,
+  spySubjects,
+  wrapRequest,
+} from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
@@ -37,6 +47,8 @@ import {
   comment,
   closing,
   makeTestEvent,
+  syncWithIntake,
+  takeIntake,
 } from './world.ts';
 
 import { small, issue, merging, waiting } from './tick-fixtures.ts';
@@ -74,12 +86,12 @@ describe('syncIssue', () => {
     const board = { ...small.workflows.issue!, name: 'board', on: { issues: { column: 'Agent Ready', ...project } } };
     say(where, moved);
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
-    await run(syncIssue({ ...small, workflows: { board } }, { issue: 7 }));
+    await syncWithIntake(where, run, { ...small, workflows: { board } }, { issue: 7 });
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     expect(runs.map(r => r.workflow)).toEqual(started);
   });
 
-  it('starts a column workflow from an inbox card the tracker trusted', async () => {
+  it('starts a column workflow from a card the tracker trusted and still drains it from the inbox', async () => {
     const where = world();
     const board = {
       ...small.workflows.issue!,
@@ -90,6 +102,7 @@ describe('syncIssue', () => {
     say(where, moved);
     await Effect.runPromise(appendInboxEvents(where.data, [moved]));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
+    await takeIntake(where, run, { ...small, workflows: { board } });
     await run(scanInbox({ ...small, workflows: { board } }, where.data, undefined, new Map()));
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     expect([runs.map(r => r.workflow), readInbox(where.data).pending]).toEqual([['board'], []]);
@@ -159,8 +172,8 @@ describe('syncIssue', () => {
     say(where, card('acme/1', 'Agent Ready', true));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
     const graph = { ...small, workflows: { issue } };
-    await run(syncIssue(graph, { issue: 7 }));
-    await run(syncIssue(graph, { issue: 7 }));
+    await syncWithIntake(where, run, graph, { issue: 7 });
+    await syncWithIntake(where, run, graph, { issue: 7 });
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     const labels = (await run(readSubject(7))).labels;
     expect([runs.map(r => r.workflow), labels.filter(l => l === 'agent:ready')]).toEqual([['issue'], ['agent:ready']]);
@@ -558,6 +571,7 @@ describe('the loop', () => {
     const event = makeTestEvent({ issue: 7, kind: 'label', label: 'triage', actor: 'morgan', trusted: true, at });
     say(where, event);
     await Effect.runPromise(appendInboxEvents(where.data, [event]));
+    await takeIntake(where, services(where, []).run, await Effect.runPromise(loadShippedGraph(sandbox, harnesses)));
     const drives = makeDrivePool();
     try {
       const polled = await main(

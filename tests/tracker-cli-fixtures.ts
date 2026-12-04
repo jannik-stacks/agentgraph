@@ -9,10 +9,11 @@ import {
   runSubjectRequest,
   SubjectClose,
   type Subjects,
+  readSubjectEvents,
   writeSubject,
 } from '../src/subjects.ts';
 import { mergePull as mergeEnginePull, PullExport, PullReview, runPullRequest } from '../src/plugins/pulls.ts';
-import { writeComment, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import { folder, writeComment, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
 import { type Instruction } from '../src/run/instruction.ts';
@@ -22,11 +23,45 @@ import { Sandbox } from '../src/sandbox.ts';
 import type { Settings } from '../src/services.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { seeded, readTestSetup } from './fixtures.ts';
+import { harnesses, loadShippedGraph, seeded, readTestSetup } from './fixtures.ts';
+import { readPlugins } from '../src/plugin.ts';
+import { pickTriggerSettings } from '../src/run/events.ts';
+import { runTrackerIntake } from '../src/run/watch.ts';
 import { git, issuePath } from './kit.ts';
 import { type SessionEvent, SandboxError, type TrackerError } from '../src/types.ts';
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
+
+export const takeFolderIntake = async (
+  dir: string,
+  data: string,
+  setup: Parameters<typeof main>[0]['setup'],
+  services: Parameters<typeof main>[1]
+) => {
+  const loaded = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
+  const { intakes } = await readPlugins([folder()]);
+  await runTrackerIntake(
+    {
+      name: 'seed',
+      repo: 'acme/app',
+      every: 5,
+      dir,
+      data,
+      graph: loaded,
+      tracker: 'folder',
+      watches: {},
+      readEvents: since =>
+        Effect.runPromise(
+          readSubjectEvents(since, pickTriggerSettings(loaded)).pipe(Effect.provide(makeFolderLayer(dir)))
+        ),
+      drive: instruction =>
+        main({ graph: sandboxGraph, issue: 'all', data, instruction, queue: true, setup }, services),
+      lap: () => {},
+      sweep: () => {},
+    },
+    more => intakes.folder!({ data, env: {}, ...more })
+  );
+};
 
 const runOn = <A>(i: Pick<Instance, 'tracker' | 'owner'>, effect: Effect.Effect<A, TrackerError, Subjects>) =>
   Effect.runPromise(effect.pipe(Effect.provide(makeFolderLayer(i.tracker, i.owner))));
@@ -175,6 +210,7 @@ export const makeTrackerWorld = () => {
       );
     };
     const setup = await readTestSetup();
+    await takeFolderIntake(dir, data, setup, services);
     return main(
       { graph: sandboxGraph, issue, data, ...(instruction && { instruction }), ...(marked && { marked }), setup },
       services

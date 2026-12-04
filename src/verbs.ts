@@ -88,28 +88,7 @@ export const formatRefusal = (graph: Parameters<typeof findSyntax>[0], m: Event,
   return refuse ? refuse(why, m) : why;
 };
 
-type Triggers = { registry: { triggers: Record<string, Pick<Trigger, 'match' | 'move'> & { plugin: string }> } };
-
-export const findTriggerCalls = (graph: Triggers, w: Pick<Workflow, 'on' | 'name'>, m: Event) =>
-  Object.entries(w.on).flatMap(([key, settings]) => {
-    const trigger = graph.registry.triggers[key];
-    try {
-      const call = trigger?.match?.(m, settings);
-      return trigger && call
-        ? [
-            {
-              verb: call.verb,
-              ...(call.workflow !== undefined && { workflow: call.workflow }),
-              input: call.input,
-              source: { origin: trigger.plugin, actor: m.actor, trusted: m.trusted },
-            },
-          ]
-        : [];
-    } catch (e) {
-      console.error(`trigger ${key} skipped event ${m.id}: ${String(e)}`);
-      return [];
-    }
-  });
+type Triggers = { registry: { triggers: Record<string, Pick<Trigger, 'move'> & { plugin: string }> } };
 
 export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event => ({
   id: call.id,
@@ -131,7 +110,7 @@ export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event =>
 });
 
 export function pickVerbTarget(
-  graph: Parameters<typeof findSyntax>[0] & { commands?: typeof CommandSettings.Type },
+  graph: Parameters<typeof findSyntax>[0] & { commands?: typeof CommandSettings.Type; registry: { contexts?: object } },
   runs: Run[],
   m: Event,
   router: string | undefined,
@@ -180,7 +159,10 @@ export function pickVerbTarget(
     if (allowed !== true && !allowed.includes(m.actor)) return `Only ${allowed.join(', ')} may use ${name}.`;
     return undefined;
   };
-  const why = [picked?.name, verb === 'answer' ? undefined : verb].map(name => name && whyNot(name)).find(Boolean);
+  const checked = m.source !== 'cli' || !Object.hasOwn(graph.registry.contexts ?? {}, m.actor);
+  const why = [picked?.name, verb === 'answer' ? undefined : verb]
+    .map(name => checked && name && whyNot(name))
+    .find(Boolean);
   return why ? { why } : { verb, input, run, workflow };
 }
 
@@ -215,9 +197,7 @@ export function getEventOutcome(
 ): Outcome | undefined {
   if (!m.trusted || !isRunOn(run, m.issue)) return undefined;
   const implicit =
-    findTriggerCalls(graph, w, m).find(c => c.verb !== 'start') ??
-    (m.kind === 'closed' ? { verb: 'stop', input: { why: 'closed' }, source: { origin: 'engine' } } : undefined);
-  if (implicit?.verb === 'answer') return run.status === 'waiting' ? { kind: 'answer', text: '' } : undefined;
+    m.kind === 'closed' ? { verb: 'stop', input: { why: 'closed' }, source: { origin: 'engine' } } : undefined;
   const call = target && !('why' in target) && target.run?.id === run.id ? target : undefined;
   if (isCommand(m) && !call) return undefined;
   const verb = implicit?.verb ?? call?.verb;

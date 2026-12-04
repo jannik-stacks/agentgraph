@@ -31,7 +31,7 @@ import {
 import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
-import { runIntake } from '../../../src/plugins/intake.ts';
+import { makeIntake } from '../../../src/plugins/intake.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -82,6 +82,12 @@ export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A>
   }
 };
 
+const folderIntake = makeIntake((_, { dir = '' }) => (issue, proposal) =>
+  Effect.runPromise(
+    makeFolder({ plugin: 'folder', dir }).write({ proposal }, { subject: { plugin: 'folder', id: String(issue) }, operation: randomUUID() })
+  )
+);
+
 const watchTrackerEdits: PluginWatch = async context => {
   const watchers = new Map<string, FSWatcher>();
   const edited = new Set<string>();
@@ -107,7 +113,7 @@ const watchTrackerEdits: PluginWatch = async context => {
         );
     const due = taking ? [] : instances.filter(i => edited.delete(i.name));
     if (due.length)
-      taking = runIntake({ ...context, instances: due })
+      taking = folderIntake({ ...context, instances: due })
         .catch((e: Error) => context.log(`intake: ${e.message}`))
         .finally(() => (taking = undefined));
   };
@@ -680,7 +686,7 @@ export const folder = () =>
     env: ['AGENTGRAPH_TRACKER_DIR'],
     triggers: reviewTriggers,
     watch: watchTrackerEdits,
-    intake: runIntake,
+    intake: folderIntake,
     cli: verbs,
     handles: makeSubjectHandlers({
       read: (_, { tracker, subject }) => makeFolder(tracker).read(readIssueNumber(subject)),

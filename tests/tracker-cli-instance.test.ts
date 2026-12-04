@@ -38,11 +38,13 @@ import { findSubjects } from '../src/subjects.ts';
 import { harnesses, reply, start, wrote, makeCliCall, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import type { Services } from '../src/run/execute.ts';
 import { findStatus, git, issuePath, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
+import type { Settings } from '../src/services.ts';
 
 import {
   dirs,
   makeTrackerWorld as world,
   mergePull,
+  takeFolderIntake,
   writeClosed,
   writeLabels,
   writeLineComment,
@@ -915,15 +917,18 @@ export default { ...config, plugins: [...config.plugins.filter(p => p.name !== '
     expect(readFileSync(issuePath(i.tracker, 1), 'utf8')).toContain('urgent');
 
     Object.assign(process.env, { AGENTGRAPH_TRACKER_DIR: i.tracker, AGENTGRAPH_TRUST: i.owner });
-    const run = async (turns: SessionEvent[][], issue: number | 'all' = 1) =>
-      main({ graph: sandboxGraph, issue, data: i.data, marked: true, base: i.base, setup: await readTestSetup() }, s =>
+    const run = async (turns: SessionEvent[][], issue: number | 'all' = 1) => {
+      const setup = await readTestSetup();
+      const services = (s: Settings) =>
         Layer.mergeAll(
           makeFolderLayer(s.trackerDir, undefined, s.trust),
           fileStore(s.data),
           hostSandbox(join(s.trackerDir, 'origin.git')),
           replaySession(turns)
-        )
-      );
+        );
+      await takeFolderIntake(i.tracker, i.data, setup, services);
+      return main({ graph: sandboxGraph, issue, data: i.data, marked: true, base: i.base, setup }, services);
+    };
     const push = (message: string): Proposal => ({ kind: 'push', branch: 'agentgraph/1', message });
     const pull: Proposal = { kind: 'pull_request', branch: 'agentgraph/1', base: 'main', title: 'Add hello', body: '' };
     const first = await run([

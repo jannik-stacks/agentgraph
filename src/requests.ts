@@ -148,6 +148,7 @@ export const engineRequests = {
       workflow: Schema.String,
       subject: Schema.String.check(Schema.isPattern(/^[1-9]\d*$/)),
       text: Schema.optionalKey(Schema.NonEmptyString),
+      at: Schema.optionalKey(Schema.String),
       ...Step,
     },
     success: SentRun,

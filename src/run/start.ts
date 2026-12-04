@@ -1,6 +1,6 @@
 import { Effect, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
-import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
+import { findSubjects, readSubject, RestoreRuns, Subjects, writeSubject } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
 import {
   type Applied,
@@ -48,6 +48,16 @@ export const startRun = <A extends RunRecord, E = never, R = never>(
     if (first !== run) yield* store.put(first);
     return first;
   }).pipe(Effect.scoped);
+
+export const restoreRuns = Effect.gen(function* () {
+  const subjects = yield* Subjects;
+  if (!subjects.handles(RestoreRuns) || (yield* Effect.flatMap(Store, s => s.listRecords())).length) return [];
+  const given = yield* subjects
+    .send(RestoreRuns, undefined)
+    .pipe(Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning('restore runs', e), undefined)));
+  for (const run of given ?? []) yield* startRun({ ...run, sessions: {} });
+  return given;
+});
 
 export const isPart = (p: IssueProposal): p is Extract<IssueProposal, { relation: 'part' }> => p.relation === 'part';
 
@@ -178,7 +188,8 @@ export const findUndispatchable = (
   graph: Graph,
   run: Pick<Run, 'id'>,
   proposed: Extract<Proposal, { kind: 'run' }>[],
-  isHuman = false
+  isHuman = false,
+  at?: string
 ) =>
   Effect.gen(function* () {
     const [p] = proposed;
@@ -186,7 +197,7 @@ export const findUndispatchable = (
     const w = graph.workflows[p.workflow];
     const issue = (yield* findSubjects({ state: 'open' })).find(t => t.number === p.issue);
     const held = (yield* Effect.flatMap(Store, s => s.list())).some(
-      r => isRunOn(r, p.issue) && !isRunDone(r) && !isRetro(graph, r) && r.id !== run.id
+      r => isRunOn(r, p.issue) && !isRunDone(r) && !isRetro(graph, r) && r.id !== run.id && r.started !== at
     );
     const reason =
       proposed.length > 1
@@ -209,16 +220,17 @@ export const startProposedRun = (
   graph: Graph,
   run: Pick<Run, 'id'>,
   p: Extract<Proposal, { kind: 'run' }>,
-  seed?: Pick<Run, 'onto' | 'feedback' | 'replyTo' | 'meta' | 'checkout'>
+  seed?: Pick<Run, 'onto' | 'feedback' | 'replyTo' | 'meta' | 'checkout' | 'reported' | 'answers'>,
+  at?: string
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
     const subject = makeSubject((yield* Subjects).tracker, p.issue);
-    for (let tries = 0; tries < 3; tries++) {
+    for (let tries = 0; tries < (at ? 1 : 3); tries++) {
       const child: Run = {
         ...begin(
           w,
-          makeRunStart(w, subject, new Date().toISOString()),
+          { ...makeRunStart(w, subject, at ?? new Date().toISOString()), ...seed },
           w.steps.find(s => s.name === p.step)
         ),
         parent: run.id,
@@ -230,6 +242,20 @@ export const startProposedRun = (
     }
     return undefined;
   });
+
+export const findResumedStart = (runs: readonly Run[], w: Workflow, issue: number, restart?: string) => {
+  const last = runs
+    .filter(r => isRunOn(r, issue) && r.workflow === w.name)
+    .toSorted((a, b) => a.started.localeCompare(b.started))
+    .at(-1);
+  const from = restart ?? (last?.status === 'stopped' && last.retried ? last.step : undefined);
+  const kept = from !== undefined && last;
+  return {
+    step: from,
+    ...(kept && kept.reported && { reported: kept.reported }),
+    ...(kept && kept.answers && { answers: kept.answers }),
+  };
+};
 
 const findRecipient = (graph: Graph, runs: readonly Run[], issue: number, call: VerbCall) => {
   const open = runs.filter(

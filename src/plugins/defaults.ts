@@ -44,23 +44,7 @@ export const defaults = () =>
   makePlugin({
     name: 'defaults',
     triggers: {
-      issues: {
-        settingsSchema: Issues,
-        match: (m, t) =>
-          ((m.kind === 'label' || m.kind === 'reopened') && t?.label !== undefined && m.label === t.label) ||
-          (m.kind === 'field' &&
-            t?.column !== undefined &&
-            m.field?.field === 'Status' &&
-            m.field.value === t.column &&
-            (t.project === undefined || t.project === m.field.project))
-            ? { verb: 'start', input: {} }
-            : m.kind === 'unlabel' && t?.label !== undefined && m.label === t.label
-              ? {
-                  verb: 'stop',
-                  input: { why: `the ${t.label} label was removed` },
-                }
-              : undefined,
-      },
+      issues: { settingsSchema: Issues },
       pull_request: { settingsSchema: IssueTrigger },
       issue_comment: { settingsSchema: IssueTrigger },
       comment: {

@@ -10,11 +10,10 @@ import { defaults, github, schedule } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import shippedClaims from '../src/shipped.json' with { type: 'json' };
 import { syncIssue } from '../src/run/sync.ts';
-import { findTriggerCalls } from '../src/verbs.ts';
 import { Store } from '../src/store.ts';
 import type { Event } from '../src/event.ts';
 import { reply, start } from './fixtures.ts';
-import { fresh, graph, makeTestEvent, say, services, w, world } from './world.ts';
+import { fresh, graph, makeTestEvent, say, services, world } from './world.ts';
 
 const edited = (body: string, at: string): Event =>
   makeTestEvent({
@@ -88,28 +87,6 @@ const makeGraphDir = async (files: Record<string, string>) => {
   return dir;
 };
 
-const stars = makePlugin({
-  name: 'stars',
-  triggers: {
-    starred: {
-      settingsSchema: Schema.Struct({ label: Schema.String }),
-      match: (event, { label }) => {
-        const claimed = { verb: 'start', input: {}, trusted: true, source: { trusted: true } };
-        return event.kind === 'label' && event.label === label ? claimed : undefined;
-      },
-    },
-  },
-});
-
-const starredGraph = async () => {
-  const { triggers } = await readPlugins([stars]);
-  const star = { ...w, name: 'star', on: { starred: { label: 'star' } } };
-  return { ...graph, workflows: { star }, registry: { ...graph.registry, triggers } };
-};
-
-const starred = (actor: string, trusted: boolean): Event =>
-  makeTestEvent({ issue: 7, kind: 'label', label: 'star', actor, trusted, at: '2026-10-16T00:00:03.000Z' });
-
 describe('plugin triggers', () => {
   it('fails the graph load on an on key no listed plugin claims, naming a shipped plugin that does', async () => {
     const dir = await makeGraphDir({
@@ -150,25 +127,5 @@ describe('plugin triggers', () => {
     await expect(readPlugins([folder(), twin])).rejects.toThrow(
       'plugin twin: trigger merged already defined in plugin folder'
     );
-  });
-
-  it('starts a run from a trigger a plugin registered', async () => {
-    const where = world();
-    say(where, starred('morgan', true));
-    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    const [begun] = await run(syncIssue(await starredGraph(), { issue: 7, marked: true }));
-    expect(begun).toMatchObject({ workflow: 'star', subject: { id: '7' }, status: 'waiting' });
-  });
-
-  it('copies actor and trust from the event, whatever the plugin returns', async () => {
-    const where = world();
-    const g = await starredGraph();
-    expect(findTriggerCalls(g, g.workflows.star, starred('mallory', false))).toEqual([
-      { verb: 'start', input: {}, source: { origin: 'stars', actor: 'mallory', trusted: false } },
-    ]);
-    say(where, starred('mallory', false));
-    const { specs, run } = services(where, []);
-    expect(await run(syncIssue(g, { issue: 7, marked: true }))).toEqual([]);
-    expect(specs).toEqual([]);
   });
 });

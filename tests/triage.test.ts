@@ -20,7 +20,7 @@ import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubject
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { type Run, type SessionEvent } from '../src/types.ts';
-import { graph as plain, makeTestEvent } from './world.ts';
+import { graph as plain, makeTestEvent, services, takeIntake } from './world.ts';
 
 const graph = await Effect.runPromise(
   loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)
@@ -79,7 +79,7 @@ const splitIntoPartsAndDocsFollowUp = () => [
   ),
 ];
 
-const run = <A, E>(
+const run = async <A, E>(
   where: ReturnType<typeof world>,
   turns: SessionEvent[][],
   effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>
@@ -90,6 +90,7 @@ const run = <A, E>(
     hostSandbox(where.origin),
     replaySession(turns)
   );
+  await takeIntake(where, services(where, []).run, graph);
   return Effect.runPromise(effect.pipe(Effect.provide(layer))).then(value => ({ value }));
 };
 
@@ -146,6 +147,7 @@ describe('triage', () => {
       '---\ntitle: the docs\nstate: open\nauthor: agentgraph[bot]\nlabels: [follow-up]\n---\n\nDocs.\n\nFound while working on #1\n'
     );
     where.label(1);
+    await takeIntake(where, services(where, []).run, unbounded);
     const crash = (after: (p: Proposal) => boolean) =>
       Effect.runPromise(
         Effect.gen(function* () {

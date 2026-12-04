@@ -37,7 +37,6 @@ import {
   formatParagraphs,
 } from '../workflow.ts';
 import {
-  findTriggerCalls,
   isCommand,
   isParked,
   makeCallEvent,
@@ -70,7 +69,7 @@ import {
   writeHandled,
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks, writeOnce, useRunLink } from './settle.ts';
-import { formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
+import { findResumedStart, formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
 import { findHold, findRunPull, formatRunBranch } from './pull/branch.ts';
@@ -466,13 +465,7 @@ const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>
 const startWorkflowRun = (s: SyncState, w: Workflow, issue: number, at: string, m?: Event, restart?: string) =>
   Effect.gen(function* () {
     const { graph } = s;
-    const last = s.all
-      .filter(r => isRunOn(r, issue) && r.workflow === w.name)
-      .map(s.current)
-      .sort((a, b) => a.started.localeCompare(b.started))
-      .at(-1);
-    const from = restart ?? (last?.status === 'stopped' && last.retried ? last.step : undefined);
-    const step = w.steps.find(s => s.name === from);
+    const { step, ...kept } = findResumedStart(s.all.map(s.current), w, issue, restart);
     const restarts = s.events.filter(n => {
       const t = n.issue === issue && pickVerbTarget(graph, s.runs, n, s.router);
       return restart !== undefined && !!t && !('why' in t) && t.verb === 'restart';
@@ -481,16 +474,12 @@ const startWorkflowRun = (s: SyncState, w: Workflow, issue: number, at: string, 
     const begun = {
       ...begin(
         w,
-        {
-          ...makeRunStart(w, makeSubject(s.tracker, issue), at),
-          ...(from !== undefined && last?.reported && { reported: last.reported }),
-        },
-        step
+        { ...makeRunStart(w, makeSubject(s.tracker, issue), at), ...kept },
+        w.steps.find(s => s.name === step)
       ),
       ...s.supplied,
       ...(restartedAt && restartedAt > at && { eventCursor: restartedAt }),
       ...(m?.kind === 'comment' && { replyTo: s.findReplyThreads([m]) }),
-      ...(from !== undefined && last?.answers && { answers: last.answers }),
     };
     const run = yield* startRun(begun, run =>
       Effect.andThen(
@@ -527,7 +516,6 @@ const startTriggeredRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, runs, events, router } = s;
     const busy = runs.map(s.current).filter(r => !isRunDone(r) && !isRetro(graph, r));
-    const open = new Set(s.issues.map(t => t.number));
     for (const m of events) {
       const target = pickVerbTarget(graph, runs, m, router);
       if (target && 'why' in target) {
@@ -536,48 +524,22 @@ const startTriggeredRuns = (s: SyncState) =>
       }
       if (target && (['stop', 'cancel', 'resume'].includes(target.verb) || (target.verb === 'answer' && target.run)))
         continue;
-      const relabelled = events.some(
-        n =>
-          n.issue === m.issue &&
-          n.label === m.label &&
-          (n.at > m.at || (m.kind === 'reopened' && n.at === m.at)) &&
-          (n.kind === 'label' || n.kind === 'unlabel')
-      );
-      const sourced = Object.values(graph.workflows).find(w =>
-        findTriggerCalls(graph, w, m).some(c => c.verb === 'start' && c.source.trusted)
-      );
       const restart = target?.verb === 'restart' ? (target.input.step ?? '') : undefined;
-      const w = relabelled
-        ? undefined
-        : (sourced ?? (m.call !== undefined ? (target?.workflow ?? s.triggered[0]) : undefined));
-      if (!w || m.comment?.edited || (s.used.has(m) && restart === undefined) || !(sourced || m.trusted)) continue;
-      if (!open.has(m.issue) && m.kind !== 'comment') continue;
+      const w = m.call !== undefined ? (target?.workflow ?? s.triggered[0]) : undefined;
+      if (!w || m.comment?.edited || (s.used.has(m) && restart === undefined) || !m.trusted) continue;
       const old =
         restart === undefined &&
         runs.some(
-          r =>
-            isRunOn(r, m.issue) &&
-            isDeliveredTo(graph, r.workflow, m) &&
-            (m.at <= (r.eventCursor ?? r.started) ||
-              (sourced && r.workflow === w.name && Date.parse(m.at) <= Date.parse(r.ended ?? '')))
+          r => isRunOn(r, m.issue) && isDeliveredTo(graph, r.workflow, m) && m.at <= (r.eventCursor ?? r.started)
         );
       const held = busy.some(
         r =>
-          isRunOn(r, m.issue) &&
-          (restart === undefined
-            ? isDeliveredTo(graph, r.workflow, m) && !(sourced && r.started === m.at)
-            : r.workflow === w.name)
+          isRunOn(r, m.issue) && (restart === undefined ? isDeliveredTo(graph, r.workflow, m) : r.workflow === w.name)
       );
       if (held || old) continue;
       const run = yield* startWorkflowRun(s, w, m.issue, m.at, m, restart);
       if (!run) continue;
       busy.push(run);
-      const mark = w.on.issues?.label;
-      if (mark !== undefined && sourced && m.label === undefined)
-        yield* writeSubject(m.issue, { kind: 'label', add: [mark] }).pipe(
-          Effect.flatMap(applied => s.store.trace(run.id, { at: new Date().toISOString(), step: run.step, applied })),
-          Effect.catchTag('TrackerError', e => Effect.logWarning(`label for run ${run.id}`, e))
-        );
     }
   });
 
@@ -586,12 +548,15 @@ const startUnmarkedRun = (s: SyncState) =>
     const { graph, only } = s;
     if (only === undefined || s.marked || s.runs.some(r => !isRunDone(r) && !isRetro(graph, r))) return;
     if (s.touched.some(r => isRunOn(r, only))) return;
-    const w =
-      s.triggered[0] ??
-      (yield* Effect.map(readSubject(only), t =>
-        Object.values(graph.workflows).find(w => w.on.issues?.label && findTrustedLabel(t.events, w.on.issues.label))
-      ));
-    if (w) yield* startWorkflowRun(s, w, only, new Date().toISOString());
+    const [w = s.triggered[0], m] = yield* Effect.map(
+      readSubject(only),
+      t =>
+        Object.values(graph.workflows).flatMap(w => {
+          const m = w.on.issues?.label && findTrustedLabel(t.events, w.on.issues.label);
+          return m ? [[w, m] as const] : [];
+        })[0] ?? []
+    );
+    if (w) yield* startWorkflowRun(s, w, only, new Date().toISOString(), m);
   });
 
 const startFeedbackRuns = (s: SyncState) =>

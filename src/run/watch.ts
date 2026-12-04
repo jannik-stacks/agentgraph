@@ -12,6 +12,7 @@ import {
 } from '../plugin.ts';
 import { fileStore, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
+import type { VerbCall } from '../event.ts';
 import { isRunDone } from '../workflow.ts';
 import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
 import { pickTriggerSettings } from './events.ts';
@@ -66,22 +67,19 @@ const makeEngine = (plugin: string, listServed: () => ServedInstance[]): Engine 
     if (run && isOnSubject(run)) return view(i, run);
     throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
   };
-  const call = (i: ServedInstance, c: Omit<Extract<Instruction, { verb: string }>, 'id' | 'at' | 'source'>) =>
-    drive(i, {
-      ...c,
-      id: randomUUID(),
-      at: new Date().toISOString(),
-      source: { origin: 'cli', actor: plugin, trusted: true },
-    });
+  const call = (
+    i: ServedInstance,
+    { at = new Date().toISOString(), ...c }: Omit<VerbCall, 'id' | 'source' | 'at'> & Partial<Pick<VerbCall, 'at'>>
+  ) => drive(i, { ...c, id: randomUUID(), at, source: { origin: 'cli', actor: plugin, trusted: true } });
   const change =
     (verb: string) =>
     async ({ id, instance, ...input }: { id: string; instance?: string } & Record<string, string | undefined>) =>
       call((await findRun({ id, instance })).i, { verb, run: id, input: input as Record<string, string> });
   return {
-    startRun: async ({ instance, workflow, subject, ...input }) => {
+    startRun: async ({ instance, workflow, subject, at, ...input }) => {
       const i = listServed().find(s => s.name === instance);
       if (!i) throw new Refused({ reason: `plugin ${plugin} does not serve ${instance}` });
-      return call(i, { verb: 'start', workflow, issue: Number(subject), input });
+      return call(i, { verb: 'start', workflow, issue: Number(subject), input, ...(at && { at }) });
     },
     tellRun: change('answer'),
     endSession: change('cancel'),

@@ -9,7 +9,7 @@ import { writeStatus } from '../src/run/settle.ts';
 import { Checkpoint, type Run } from '../src/types.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { issuePath, makeIssueSubject, write, writeIssueAt } from './kit.ts';
-import { comment, fresh, makeTestEvent, pull, push, say, services, world } from './world.ts';
+import { comment, fresh, makeTestEvent, pull, push, say, services, takeIntake, world } from './world.ts';
 
 const small = makeTestGraph('graph', {
   types: { run: '! grep -q TODO hello.txt' },
@@ -36,10 +36,12 @@ it('rebuilds a parked run from the tracker after the data folder is lost, and go
     trusted: true,
     at: '2026-10-16T00:00:03.000Z',
   });
-  const [asked] = await services(where, [
+  const first = services(where, [
     [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
     asks('b', 'Hello or hi?'),
-  ]).run(scanIssuesAndRunningRuns(graph));
+  ]);
+  await takeIntake(where, first.run, graph);
+  const [asked] = await first.run(scanIssuesAndRunningRuns(graph));
   expect(asked).toMatchObject({ step: 'implement', status: 'waiting' });
   const published = JSON.parse(readFileSync(issuePath(where.tracker, 7, 'runs.json'), 'utf8')) as object[];
   expect(published.map(r => Object.keys(r).filter(k => !Object.hasOwn(Checkpoint.fields, k)))).toEqual([[]]);
@@ -147,6 +149,7 @@ it('does not start runs from triggers while the tracker cannot give back its run
   write(where.tracker, { '7/runs.json': '[' });
   await Effect.runPromise(appendInboxEvents(where.data, [ready]));
   const { specs, run } = services(where, []);
+  await takeIntake(where, run, graph);
   await run(scanInbox(graph, where.data, undefined, new Map()));
   await run(scanIssuesAndRunningRuns(graph));
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));

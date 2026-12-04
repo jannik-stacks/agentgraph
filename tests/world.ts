@@ -14,7 +14,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, result, seeded, start, wrapRequest } from './fixtures.ts';
 import { readSubjectEvents, SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
-import { readPlugins } from '../src/plugin.ts';
+import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { pickTriggerSettings } from '../src/run/events.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
@@ -80,7 +80,7 @@ export const judged: SessionEvent[] = [
 ];
 
 export const services = (
-  where: ReturnType<typeof world>,
+  where: Pick<ReturnType<typeof world>, 'origin' | 'tracker' | 'data'>,
   turns: SessionEvent[][],
   opened: (spec: SessionSpec) => unknown = () => undefined,
   refuse: (status: IssueStatus) => boolean = () => false
@@ -135,18 +135,19 @@ export const services = (
   return { specs, commands, order, marks, run };
 };
 
-export const syncWithIntake = async (
-  where: ReturnType<typeof world>,
+export const takeIntake = async (
+  where: Pick<ReturnType<typeof world>, 'data' | 'tracker'>,
   run: ReturnType<typeof services>['run'],
-  graph: Graph,
-  options: Parameters<typeof syncIssue>[1] = {}
+  graph: Graph
 ) => {
   const { intakes } = await readPlugins([folder()]);
+  await makePluginFiles(where.data, 'folder').write('intake/cursor', '2000-01-01T00:00:00.000Z');
   await runTrackerIntake(
     {
       name: 'a',
       repo: 'acme/app',
       every: 5,
+      dir: where.tracker,
       data: where.data,
       graph,
       tracker: 'folder',
@@ -158,6 +159,15 @@ export const syncWithIntake = async (
     },
     more => intakes.folder!({ data: where.data, env: {}, ...more })
   );
+};
+
+export const syncWithIntake = async (
+  where: ReturnType<typeof world>,
+  run: ReturnType<typeof services>['run'],
+  graph: Graph,
+  options: Parameters<typeof syncIssue>[1] = {}
+) => {
+  await takeIntake(where, run, graph);
   return run(syncIssue(graph, options));
 };
 

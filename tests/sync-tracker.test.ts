@@ -1,5 +1,5 @@
 import { readIssueNumber } from '../src/event.ts';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, FiberMap, Layer, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
@@ -18,7 +18,18 @@ import { makeTestGraph, reply, start, spySubjects, wrapRequest } from './fixture
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Graph } from '../src/folder.ts';
-import { closing, comment, fresh, readChecks, readTrace, say, services, world, makeTestEvent } from './world.ts';
+import {
+  closing,
+  comment,
+  fresh,
+  readChecks,
+  readTrace,
+  say,
+  services,
+  takeIntake,
+  world,
+  makeTestEvent,
+} from './world.ts';
 import { type SessionSpec } from '../src/types.ts';
 
 const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });
@@ -106,6 +117,7 @@ const setup = (sessions: number, holdSweep = false) => {
   const poll = async () => {
     const events = await Effect.runPromise(readSubjectEvents(cursor).pipe(Effect.provide(layer)));
     await Effect.runPromise(appendInboxEvents(where.data, events));
+    await takeIntake(where, services(where, []).run, graph);
     cursor = pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
     await Effect.runPromise(
       syncTracker(drives, fork => scanInbox(graph, where.data, fork, drives.gates)).pipe(
@@ -198,9 +210,11 @@ describe('loop drives', () => {
         await loop.pass();
         const second = await loop.withStore(s => s.list({ subject: makeIssueSubject(9) }));
         expect(second).toHaveLength(1);
-        expect(
+        expect([
           readTrace(loop.where.data, second[0]!.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')
-        ).toHaveLength(1);
+            .length,
+          readFileSync(issuePath(loop.where.tracker, 9, 'reactions'), 'utf8'),
+        ]).toEqual(kind === 'comment' ? [1, 'eyes 2026-10-16T00:01:00.000Z\n'] : [0, 'eyes #9\n']);
       } finally {
         loop.releaseSweep();
         loop.release();

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash, createHmac, createPrivateKey, sign } from 'node:crypto';
+import { createHash, createHmac, createPrivateKey, randomUUID, sign } from 'node:crypto';
 import { promisify } from 'node:util';
 import {
   Cache,
@@ -45,7 +45,7 @@ import type { Rpc } from 'effect/rpc';
 import { SetField } from './board.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
 import { splitApprovalNote } from './pulls.ts';
-import { runIntake } from './intake.ts';
+import { makeIntake } from './intake.ts';
 import { pickReadyEvents, pollEvery } from './poll.ts';
 import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { JsonValue } from '../meta.ts';
@@ -1424,6 +1424,17 @@ const readGithub = (host: Pick<RequestHost, 'repo' | 'env' | 'tracker'>) => {
   return made;
 };
 
+const githubIntake = makeIntake(
+  ({ env }, { repo }) =>
+    (issue, proposal) =>
+      Effect.runPromise(
+        readGithub({ repo, env }).writes.write(
+          { proposal },
+          { subject: { plugin: 'github', id: String(issue) }, operation: randomUUID() }
+        )
+      )
+);
+
 const sealedRuns = /^<!-- agentgraph runs (\w+) (\[.*\]) -->$/m;
 
 const sealRuns = (text: string, key: Redacted.Redacted) =>
@@ -1516,14 +1527,14 @@ export const github = ({
         },
       }),
     },
-    intake: runIntake,
+    intake: githubIntake,
     watch: async context => {
       const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
       const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
       if (listen && !listening)
         throw new Error('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
       const poll = pollEvery(context, async (i, since) => {
-        await runIntake({ ...context, instances: [i] }).catch((e: Error) =>
+        await githubIntake({ ...context, instances: [i] }).catch((e: Error) =>
           context.log(`intake ${i.name}: ${e.message}`)
         );
         return i.readEvents(since);
