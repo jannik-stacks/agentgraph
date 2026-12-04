@@ -337,8 +337,7 @@ export const readPlugins = async (
   }> = {}
 ) => {
   const loaded = [...list];
-  const opens = (plugin: unknown) =>
-    isRecord(plugin) && isRecord(plugin.handles) && OpenWorkspace._tag in plugin.handles;
+  const opens = (p: unknown) => isRecord(p) && isRecord(p.handles) && OpenWorkspace._tag in p.handles;
   if (!loaded.some(opens)) loaded.push((await import(pathToFileURL(findShipped('git')).href)).default);
   const configured: Record<string, unknown> = {};
   const specs = new Map<string, Parameters<typeof startGroup>[0]>();
