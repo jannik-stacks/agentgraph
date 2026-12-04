@@ -213,6 +213,12 @@ describe('pollEvery', () => {
     await poll.stop();
     expect([scanned, delivered]).toEqual([[], [['m1', 'm2']]]);
   });
+
+  it('counts comments on a pull request and on its issue as one burst', async () => {
+    const found = [said(1, 7, 350), said(2, 9, 100)];
+    const linked = await pickReadyEvents(tmp(), found, 300, n => (n === 9 ? 7 : n));
+    expect([linked, (await pickReadyEvents(tmp(), found, 300)).map(m => m.id)]).toEqual([[], ['m1']]);
+  });
 });
 
 const ESCAPES = ['../secret', 'sub/../../secret', '/etc/passwd', './cursor', 'a//b', 'out/secret', 'sub/link'];

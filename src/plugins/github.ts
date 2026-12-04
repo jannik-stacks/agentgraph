@@ -46,7 +46,7 @@ import { SetField } from './board.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
 import { splitApprovalNote } from './pulls.ts';
 import { pickReadyEvents, pollEvery } from './poll.ts';
-import { parseJson } from '../read.ts';
+import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
@@ -1448,6 +1448,11 @@ const readSealedRuns = ({ number, body, labels }: RestIssue, seal: Seal) => {
     : [];
 };
 
+const pullsPath = 'pulls.json';
+
+const readPulls = async (dir: string): Promise<Record<number, number>> =>
+  JSON.parse((await readFileUnder(dir, pullsPath)) ?? '{}');
+
 export const github = ({
   listen,
   debounce = '30 seconds',
@@ -1468,12 +1473,29 @@ export const github = ({
         events: ({ cursor, on }, host) =>
           Effect.flatMap(readGithub(host).reads.readEvents(cursor, findTriggerProjects(on)), found =>
             Effect.tryPromise({
-              try: () => pickReadyEvents(host.files.dir, found, Duration.toMillis(debounce)),
+              try: async () => {
+                const pulls = await readPulls(host.files.dir);
+                return pickReadyEvents(host.files.dir, found, Duration.toMillis(debounce), n => pulls[n] ?? n);
+              },
               catch: e => new TrackerError({ message: `held events: ${String(e)}` }),
             })
           ),
         base: (_, host) => readGithub(host).reads.base,
-        write: (payload, host) => readGithub(host).writes.write(payload, host),
+        write: (payload, host) =>
+          Effect.tap(readGithub(host).writes.write(payload, host), a =>
+            a.ok && a.url && payload.proposal.kind === 'pull_request'
+              ? Effect.tryPromise(async () =>
+                  writeFileUnder(
+                    host.files.dir,
+                    pullsPath,
+                    JSON.stringify({
+                      ...(await readPulls(host.files.dir)),
+                      [a.url!.split('/').at(-1)!]: Number(host.subject.id),
+                    })
+                  )
+                ).pipe(Effect.catch(e => Effect.logWarning(`pull link for #${host.subject.id}`, e)))
+              : Effect.void
+          ),
         findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
         setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),
         setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
