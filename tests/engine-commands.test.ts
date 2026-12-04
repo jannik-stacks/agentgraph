@@ -13,7 +13,8 @@ import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import { readTrace, services, world } from './world.ts';
 import { reply, start } from './fixtures.ts';
-import { git, issuePath } from './kit.ts';
+import { begin } from '../src/workflow.ts';
+import { git, issuePath, makeIssueSubject } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const data = Effect.runSync(readDataDir);
@@ -246,5 +247,28 @@ describe('engine commands', () => {
       'issue has no step nonexistent',
       0,
     ]);
+  });
+
+  it('starts a run while a retro runs on the issue', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const retro = { ...small.workflows.issue!, name: 'retro', on: { feedback: {} } };
+    const graph = { ...small, workflows: { ...small.workflows, retro } };
+    const started = '2026-10-16T00:00:01.000Z';
+    await run(
+      Effect.flatMap(Store, s => s.put(begin(retro, { id: 'retro-7', subject: makeIssueSubject(7), started })))
+    );
+    const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
+    const call = {
+      verb: 'start',
+      workflow: 'issue',
+      issue: 7,
+      input: {},
+      id: 'c',
+      at: new Date().toISOString(),
+      source,
+    };
+    const [child] = await run(runInstruction(graph, call, undefined, true));
+    expect(child?.workflow).toBe('issue');
   });
 });
