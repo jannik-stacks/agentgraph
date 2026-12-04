@@ -340,7 +340,7 @@ const lines: {
         {'title' in p && <p className="font-medium">{p.title}</p>}
         {'body' in p && <Markdown text={p.body} className="agi-tight" />}
         {'question' in p && <Markdown text={p.question} className="agi-tight" />}
-        {url && p.kind === 'pull_request' && <Url url={`${url}/files`} text="the diff on GitHub" />}
+        {url && p.kind === 'pull_request' && <Url url={`${url}/files`} text="the diff" />}
       </div>
     ),
   }),

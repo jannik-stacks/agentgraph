@@ -21,7 +21,7 @@ export type WorkflowGraph = {
   worst: number;
 };
 
-const github = new Set<Agent['returns'][number]>(['comment', 'push', 'pull_request', 'label', 'issue', 'merge', 'ask']);
+const writes = new Set<Agent['returns'][number]>(['comment', 'push', 'pull_request', 'label', 'issue', 'merge', 'ask']);
 
 const doer = ({ does }: Step) =>
   'agent' in does ? (does.skill ? `${does.agent} / ${does.skill}` : does.agent) : 'run' in does ? 'script' : 'human';
@@ -81,7 +81,7 @@ export function makeWorkflowGraph(
     }),
     ...(getStepReturns(s, agents).includes('run') && { dispatches: true as const }),
     ...('agent' in s.does &&
-      agents[s.does.agent] && { writes: agents[s.does.agent]!.returns.filter(k => github.has(k)) }),
+      agents[s.does.agent] && { writes: agents[s.does.agent]!.returns.filter(k => writes.has(k)) }),
     ...('agent' in s.does && agents[s.does.agent]?.model !== undefined && { model: agents[s.does.agent]!.model }),
     ...('agent' in s.does && agents[s.does.agent]?.reads && { traces: true as const }),
     ...('wait' in s.does && s.back && { asides: true as const }),

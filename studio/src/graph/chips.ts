@@ -44,7 +44,7 @@ export const makeStepChips = (node: WorkflowGraph['nodes'][number], hidden: Read
       kind: 'writes',
       glyph: 'writes',
       label: node.writes.map(k => (k === 'pull_request' ? 'pr' : k)).join(' '),
-      tip: `${agent} can write to GitHub: ${node.writes.join(', ')}. The engine refuses anything else. Set by returns in agents/${agent}.md.`,
+      tip: `${agent} can write to the tracker: ${node.writes.join(', ')}. The engine refuses anything else. Set by returns in agents/${agent}.md.`,
     });
   }
   if (readers.length > 0)

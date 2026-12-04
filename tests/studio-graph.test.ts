@@ -103,7 +103,7 @@ describe('studio graph', () => {
         kind: 'writes',
         glyph: 'writes',
         label: 'comment push pr',
-        tip: 'implementor can write to GitHub: comment, push, pull_request. The engine refuses anything else. Set by returns in agents/implementor.md.',
+        tip: 'implementor can write to the tracker: comment, push, pull_request. The engine refuses anything else. Set by returns in agents/implementor.md.',
       },
     ]);
     expect([...writes('triage'), ...writes('review'), ...writes('merge')]).toEqual([]);

@@ -116,7 +116,7 @@ const chipKinds: Record<ChipKind, { look: string; tip: string }> = {
   },
   writes: {
     look: 'rounded-sm bg-current/[0.04] px-1 opacity-85',
-    tip: 'What its agent may write to GitHub.',
+    tip: 'What its agent may write to the tracker.',
   },
   how: { look: 'opacity-70', tip: 'How it runs: once per item, reading traces, answering asides.' },
 };

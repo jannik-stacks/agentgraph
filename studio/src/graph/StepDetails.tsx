@@ -320,8 +320,8 @@ export const StepDetails = ({
         {'agent' in does && writes && (
           <Field
             name={
-              <Term tip="What this step's agent may write to GitHub; the engine refuses any other kind.">
-                github writes
+              <Term tip="What this step's agent may write to the tracker; the engine refuses any other kind.">
+                tracker writes
               </Term>
             }
           >

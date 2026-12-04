@@ -132,7 +132,9 @@ export const AgentDetails = ({
             {role.model ?? 'the default'}
           </Field>
           <Field
-            name={<Term tip="What the agent may write to GitHub; the engine refuses any other kind.">returns</Term>}
+            name={
+              <Term tip="What the agent may write to the tracker; the engine refuses any other kind.">returns</Term>
+            }
           >
             {role.returns.length ? role.returns.join(', ') : 'nothing'}
           </Field>
