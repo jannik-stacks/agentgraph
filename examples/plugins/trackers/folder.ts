@@ -99,7 +99,8 @@ const watchTrackerEdits: PluginWatch = async context => {
     (i, since) =>
       startClosedRuns(context.engine, i, { since, read: () => i.readEvents(since), self: async () => me }).then(
         () => []
-      )
+      ),
+    { gapMs: 1000 }
   );
   const update = async () => {
     const instances = await context.readInstances();
@@ -114,10 +115,10 @@ const watchTrackerEdits: PluginWatch = async context => {
         watchers.set(
           name,
           watchFolder(dir, { recursive: true }, (_, file) => {
-            if (file !== basename(dir) && !file?.startsWith('.tracker.lock')) {
-              edited.add(name);
-              void context.deliver({ instance: name, events: [], sweep: true });
-            }
+            if (file === basename(dir) || file?.startsWith('.tracker.lock')) return;
+            edited.add(name);
+            poll.poke(name);
+            void context.deliver({ instance: name, events: [], sweep: true });
           })
         );
     const due = taking ? [] : instances.filter(i => edited.delete(i.name));

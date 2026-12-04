@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
@@ -8,8 +8,10 @@ import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
 import { findBranchPull } from '../src/event.ts';
 import { waitForLock } from '../src/owner.ts';
+import { type Engine, makePluginFiles } from '../src/plugin.ts';
 import { findSubjects, readSubject, writeSubject, type Subjects } from '../src/subjects.ts';
 import { makeTestContext, tmp, unusedEngine } from './kit.ts';
+import { makeTestEvent } from './world.ts';
 
 const readOpenNumbers = (dir: string) =>
   Effect.runPromise(findSubjects({ state: 'open' }).pipe(Effect.provide(makeFolderLayer(dir)))).then(issues =>
@@ -129,6 +131,46 @@ describe('folder watch', () => {
       writeFileSync(join(dir, 'edit.md'), 'changed');
       await vi.waitFor(() => expect(sweeps.length).toBeGreaterThan(0));
       expect([afterLocks, sweeps[0]]).toEqual([0, { instance: 'a', events: [], sweep: true }]);
+    } finally {
+      await stop();
+    }
+  });
+
+  it('starts a closed workflow about a second after a close lands in the folder', async () => {
+    const dir = tmp('tracker-watch-close');
+    const work = { workflow: 'issue', subject: { id: '7' }, started: '2026-10-16T00:00:01.000Z', status: 'done' };
+    const close = makeTestEvent({
+      issue: 7,
+      kind: 'closed',
+      actor: 'morgan',
+      trusted: true,
+      at: '2026-10-16T00:00:03Z',
+    });
+    const started: string[] = [];
+    const engine = {
+      listRuns: async () => [work],
+      startRun: async ({ workflow }: { workflow: string }) => void started.push(workflow),
+    } as unknown as Engine;
+    const stop = await folder().watch!({
+      ...makeTestContext(),
+      engine,
+      readInstances: async () => [
+        {
+          name: 'a',
+          repo: 'o/r',
+          every: 5,
+          on: { issue: {}, retro: { closed: {} } },
+          dir,
+          files: makePluginFiles(tmp('tracker-watch-close-files'), 'folder'),
+          readEvents: async () => (existsSync(join(dir, 'closed')) ? [close] : []),
+        },
+      ],
+      deliver: async () => ({ added: 0, dropped: 0 }),
+    });
+    try {
+      await sleep(1500);
+      writeFileSync(join(dir, 'closed'), '');
+      await vi.waitFor(() => expect(started).toEqual(['retro']), { timeout: 3000 });
     } finally {
       await stop();
     }
