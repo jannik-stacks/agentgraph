@@ -43,7 +43,7 @@ const registry = { registry: { triggers: builtinTriggers } };
 const writeStatusHook = (name: string, body: string) =>
   writePlugin(
     name,
-    `import { FindSubjects, makePlugin, optional } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', needs: { find: optional(FindSubjects) }, on: { status: async (change, ctx) => { ${body} } } });\n`
+    `import { FindSubjects, makePlugin } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', on: { status: async (change, ctx) => { ${body} } } });\n`
   );
 
 describe('drive', () => {
@@ -244,7 +244,7 @@ describe('drive', () => {
     const a = await writeStatusHook('a', "throw new Error('board down');");
     const b = await writeStatusHook(
       'b',
-      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.need('subjects.find', { query: 'hello' }) })); await ctx.write(Number(ctx.subject.id), { kind: 'field', project: 'acme/3', field: 'Status', value: change.to }); await ctx.files.write('stray.json', JSON.stringify(await ctx.write(Number(ctx.subject.id) + 1, { kind: 'field', project: 'acme/3', field: 'Status', value: 'stray' })));"
+      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.call(FindSubjects, { query: 'hello' }) })); await ctx.write(Number(ctx.subject.id), { kind: 'field', project: 'acme/3', field: 'Status', value: change.to }); await ctx.files.write('stray.json', JSON.stringify(await ctx.write(Number(ctx.subject.id) + 1, { kind: 'field', project: 'acme/3', field: 'Status', value: 'stray' })));"
     );
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
