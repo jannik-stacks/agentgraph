@@ -482,7 +482,14 @@ it('adds no git plugin when a listed plugin already opens workspaces', async () 
   const other = definePlugin({
     name: 'other',
     handles: [OpenWorkspace],
-    hooks: { 'workspace.open': async () => ({ dir: '/w', base: '', git: { GIT_DIR: '/w/.git' }, input: '/i' }) },
+    hooks: {
+      'workspace.open': async () => ({
+        dir: '/w',
+        base: '',
+        git: { GIT_DIR: '/w/.git', GIT_WORK_TREE: '/w' },
+        input: '/i',
+      }),
+    },
   });
   const registry = await readPlugins([other]);
   expect([registry.handlers.get(OpenWorkspace._tag)?.plugin, Object.keys(registry.env)]).toEqual(['other', ['other']]);
