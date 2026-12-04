@@ -1553,7 +1553,7 @@ export const github = ({
             await takeStartEvents(starts, events, { dir, since });
             if (events.length) await call(engine.deliverEvents, { instance: i.name, events });
           };
-          return [dir, () => ({ read, everyMs: i.every * 60_000, gapMs: 60_000 })] as const;
+          return [dir, () => ({ read, everyMs: i.every * 60_000 })] as const;
         });
         if (instances.length) await openWebhook(log);
         else {

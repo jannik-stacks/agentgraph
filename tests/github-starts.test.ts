@@ -157,7 +157,10 @@ describe('github starts', () => {
       stops.push(() => registry.instancesChanged.github!({ ...host, instances: [] }));
       await registry.instancesChanged.github!({ ...host, instances });
       await vi.waitFor(() => expect(started).toHaveLength(3), { timeout: 4000 });
+      const reads = () => github.calls.filter(c => c === 'GET /repos/o/r/issues/events').length;
+      const before = reads();
       const accepted = [await sendWebhook(port, 'O/R'), await sendWebhook(port, 'o/r', 'wrong')];
+      await vi.waitFor(() => expect(reads()).toBeGreaterThan(before), { timeout: 3000 });
       expect([
         started.toSorted(),
         traced.toSorted((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
