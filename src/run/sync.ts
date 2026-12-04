@@ -72,7 +72,7 @@ import {
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
-import { runAside, runAsideHooks } from './aside.ts';
+import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
 import { findHold, findRunPull, formatRunBranch } from './pull/branch.ts';
 import { runSteps } from './steps.ts';
@@ -284,7 +284,7 @@ const runAsideOn = (
   run: Run,
   pending: ReturnType<typeof readPending>,
   comments: readonly Event[],
-  pr: Parameters<typeof runAside>[5],
+  pr: Parameters<typeof runAside>[4],
   wake: (r: Run, given: readonly Event[]) => Effect.Effect<Run, StoreError, Services>
 ) =>
   Effect.gen(function* () {
@@ -293,25 +293,17 @@ const runAsideOn = (
     for (const m of spent) yield* writeRefusals(s, run, [m], `${tries(m).at(-1)!.why.split('\n')[0]} ${asideStopped}`);
     const given = comments.filter(m => !spent.includes(m));
     if (!given.length) return undefined;
-    const admitted = yield* runAsideHooks(w, run, makeRunGraph(s.graph, run));
-    if ('why' in admitted) return yield* Effect.as(writeRefusals(s, run, given, admitted.why), undefined);
-    const woken = yield* wake(admitted.run, given);
     const events = given.map(m => formatEventKey(s.unmove(m).issue, m));
-    return yield* runAside(w, admitted.found, woken, makeRunGraph(s.graph, woken), given.map(s.unmove), pr).pipe(
-      Effect.tap(() => writeHandled(run, events)),
-      Effect.catch(e =>
-        Effect.gen(function* () {
-          if (e._tag === 'StoreError') return yield* e;
-          if (e._tag === 'SessionStop' && e.reason === 'budget')
-            return yield* Effect.as(writeRefusals(s, run, given, e.detail ?? e.reason), undefined);
-          yield* Effect.logError(`aside of run ${run.id}`, e);
-          const why = formatFailure(e);
-          yield* s.traceAsk(run, why);
-          yield* s.store.trace(run.id, { at: new Date().toISOString(), step: run.step, tried: { events, why } });
-          return { run: woken, failed: why };
-        })
-      )
-    );
+    const settled = yield* runAside(s.graph, w, run, given.map(s.unmove), pr, r => wake(r, given));
+    if ('why' in settled) return yield* Effect.as(writeRefusals(s, run, given, settled.why), undefined);
+    if (!('failed' in settled)) return yield* Effect.as(writeHandled(run, events), settled);
+    yield* s.traceAsk(run, settled.failed);
+    yield* s.store.trace(run.id, {
+      at: new Date().toISOString(),
+      step: run.step,
+      tried: { events, why: settled.failed },
+    });
+    return settled;
   });
 
 const deliverEventsToWaitingRuns = (s: SyncState) =>

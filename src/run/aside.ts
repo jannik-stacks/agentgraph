@@ -2,16 +2,16 @@ import { Effect } from 'effect';
 import { context, formatEventLine, getEvents } from '../context.ts';
 import { type Workflow, getStepReturns, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { Sandbox } from '../sandbox.ts';
-import type { Graph } from '../folder.ts';
+import { type Graph, makeRunGraph } from '../folder.ts';
 import type { Event, Issue } from '../event.ts';
 import { readSubject } from '../subjects.ts';
 import { findAnswerer, formatEventKey, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
-import { makeAgentSessionSpec, runSession } from './execute.ts';
+import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
 import { writeAppliedTrace, writeProposals, useRunLink, findAnswered, findAnsweredKey } from './settle.ts';
 import { parseProposals, proposalExamples } from './attempt.ts';
 import { createIssues } from './start.ts';
 import type { AgentProposal, Proposal } from '../proposal.ts';
-import { SessionStop, type Run } from '../types.ts';
+import { SessionStop, type Run, type StoreError } from '../types.ts';
 import { Store } from '../store.ts';
 
 const shapes: Partial<Record<AgentProposal['kind'], string>> = {
@@ -22,19 +22,7 @@ const shapes: Partial<Record<AgentProposal['kind'], string>> = {
 
 type Answerer = NonNullable<ReturnType<typeof findAnswerer>>;
 
-export const runAsideHooks = (w: Workflow, run: Run, graph: Graph) =>
-  Effect.gen(function* () {
-    const found = findAnswerer(w, run.step);
-    if (!found) return { run, why: `no step of ${w.name} answers comments` };
-    const { labels, events } = yield* readSubject(run.subject);
-    const hooked = yield* runSessionHooks(graph, run, { labels, events });
-    const why = hooked.call?.input.why;
-    if (why !== undefined) return { run: hooked.run, why };
-    yield* Effect.flatMap(Store, s => s.put(hooked.run));
-    return { run: hooked.run, found };
-  });
-
-export const runAside = (
+const runAsideSession = (
   w: Workflow,
   { wait, to, agent }: Answerer,
   run: Run,
@@ -163,3 +151,31 @@ export const runAside = (
     };
     return { run: { ...answered, sessions }, outcome: { kind: 'back', why: back.why } as const };
   }).pipe(Effect.scoped);
+
+export const runAside = (
+  graph: Graph,
+  w: Workflow,
+  run: Run,
+  remarks: readonly Event[],
+  pr: Parameters<typeof runAsideSession>[5],
+  wake: (r: Run) => Effect.Effect<Run, StoreError, Services>
+) =>
+  Effect.gen(function* () {
+    const found = findAnswerer(w, run.step);
+    if (!found) return { run, why: `no step of ${w.name} answers comments` };
+    const { labels, events } = yield* readSubject(run.subject);
+    const hooked = yield* runSessionHooks(makeRunGraph(graph, run), run, { labels, events });
+    const why = hooked.call?.input.why;
+    if (why !== undefined) return { run: hooked.run, why };
+    yield* Effect.flatMap(Store, s => s.put(hooked.run));
+    const woken = yield* wake(hooked.run);
+    return yield* runAsideSession(w, found, woken, makeRunGraph(graph, woken), remarks, pr).pipe(
+      Effect.catch((e): Effect.Effect<{ run: Run; why: string } | { run: Run; failed: string }, StoreError> =>
+        e._tag === 'StoreError'
+          ? Effect.fail(e)
+          : e._tag === 'SessionStop' && e.reason === 'budget'
+            ? Effect.succeed({ run: woken, why: e.detail ?? e.reason })
+            : Effect.as(Effect.logError(`aside of run ${run.id}`, e), { run: woken, failed: formatFailure(e) })
+      )
+    );
+  });

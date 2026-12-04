@@ -135,7 +135,7 @@ export const ReadInstances = Rpc.make('instances.read', {
 });
 
 const RunId = { id: Schema.String };
-const SentRun = Run.mapFields(Struct.omit(['meta']));
+const SentRun = Run.mapFields(f => ({ ...Struct.omit(f, ['meta']), branch: Schema.optionalKey(Schema.String) }));
 const Why = { why: Schema.NonEmptyString };
 const Step = { step: Schema.optionalKey(Schema.NonEmptyString) };
 const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, input: F) =>
@@ -158,6 +158,11 @@ export const engineRequests = {
   stopRun: changeRun('run.stop', Why),
   moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
   restartRun: changeRun('run.restart', Step),
+  asideRun: Rpc.make('run.aside', {
+    payload: { ...RunId, text: Schema.NonEmptyString },
+    success: Schema.Struct({ run: SentRun }),
+    error: Refused,
+  }),
   readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: SentRun }), error: Refused }),
   listRuns: Rpc.make('run.list', {
     payload: {

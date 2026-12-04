@@ -10,7 +10,9 @@ import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
-import { services, world } from './world.ts';
+import { readTrace, services, world } from './world.ts';
+import { reply, start } from './fixtures.ts';
+import { git, issuePath } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const data = Effect.runSync(readDataDir);
@@ -110,5 +112,44 @@ describe('engine commands', () => {
       lines.flatMap(t => ('outcome' in t ? [t.outcome] : [])).at(0),
       `${stored?.step} ${stored?.status}`,
     ]).toEqual(['waiting', outcome, after]);
+  });
+
+  it('asides a run waiting at a human step, sends it back when the aside proposes back, and reads its branch', async () => {
+    const where = world();
+    git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
+    const { specs, run } = services(where, [
+      [start('f'), reply({ kind: 'comment', body: 'Will undo.' }, { kind: 'back', why: 'undo the greeting' })],
+    ]);
+    await run(waiting(where));
+    const watching = makeWatchHost();
+    let seen: unknown;
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: merging,
+      tracker: 'folder',
+      watches: {
+        asker: async ({ engine }) => {
+          const { run } = await engine.asideRun({ id: 'run-7', text: 'please undo the greeting' });
+          const listed = await engine.listRuns({ live: true });
+          seen = [run.branch, (await engine.readRun({ id: 'run-7' })).run.branch, listed.map(r => r.branch)];
+          return async () => {};
+        },
+      },
+      readEvents: async () => [],
+      drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
+      lap: () => {},
+      sweep: () => {},
+    });
+    await watching.stop();
+    const calls = readTrace(where.data, 'run-7').flatMap(t => ('call' in t ? [[t.call.verb, t.call.input]] : []));
+    expect([seen, specs[0]?.prompt, calls]).toEqual([
+      ['agentgraph/7', 'agentgraph/7', ['agentgraph/7']],
+      expect.stringContaining('on #7 or its pull request #8 while the run waits at merge:'),
+      [['move', { move: 'back', why: 'undo the greeting' }]],
+    ]);
+    expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).toContain('Will undo.');
   });
 });

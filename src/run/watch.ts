@@ -8,6 +8,7 @@ import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone } from '../workflow.ts';
 import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
 import { pickTriggerSettings } from './events.ts';
+import { formatRunBranch } from './pull/branch.ts';
 import type { Instruction } from './instruction.ts';
 
 type Watch = (more: Pick<WatchContext, 'readInstances' | 'engine' | 'deliver'>) => Promise<() => Promise<void>>;
@@ -25,45 +26,59 @@ export type ServedInstance = Omit<WatchInstance, 'files' | 'on'> & {
 const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
 
 const makeEngine = (plugin: string, listServed: () => ServedInstance[]): Engine => {
+  const view = <R extends RunRecord>(i: ServedInstance, run: R) => {
+    const branch = formatRunBranch(i.graph.workflows[run.workflow], run);
+    return { ...run, ...(branch !== undefined && { branch }) };
+  };
   const findRun = async (id: string) => {
     for (const i of listServed()) {
       const run = await Effect.runPromise(readStore(i).get(id));
-      if (run) return { i, run };
+      if (run) return { i, run: view(i, run) };
     }
     throw new Refused({ reason: `no run ${id}` });
   };
-  const drive = async (
-    i: ServedInstance,
-    call: Omit<Extract<Instruction, { verb: string }>, 'id' | 'at' | 'source'>
-  ) => {
-    const source = { origin: 'cli', actor: plugin, trusted: true } as const;
-    const [run] = await i
-      .drive({ ...call, id: randomUUID(), at: new Date().toISOString(), source })
-      .catch((e: Error) => {
-        throw new Refused({ reason: e.message });
-      });
+  const drive = async (i: ServedInstance, instruction: Instruction) => {
+    const [run] = await i.drive(instruction).catch((e: Error) => {
+      throw new Refused({ reason: e.message });
+    });
     i.sweep();
-    if (run && isOnSubject(run)) return run;
-    throw new Refused({ reason: `${call.verb} changed no run` });
+    if (run && isOnSubject(run)) return view(i, run);
+    throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
   };
+  const call = (i: ServedInstance, c: Omit<Extract<Instruction, { verb: string }>, 'id' | 'at' | 'source'>) =>
+    drive(i, {
+      ...c,
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      source: { origin: 'cli', actor: plugin, trusted: true },
+    });
   const change =
     (verb: string) =>
     async ({ id, ...input }: { id: string } & Record<string, string | undefined>) =>
-      drive((await findRun(id)).i, { verb, run: id, input: input as Record<string, string> });
+      call((await findRun(id)).i, { verb, run: id, input: input as Record<string, string> });
   return {
     startRun: async ({ instance, workflow, subject, ...input }) => {
       const i = listServed().find(s => s.name === instance);
       if (!i) throw new Refused({ reason: `plugin ${plugin} does not serve ${instance}` });
-      return drive(i, { verb: 'start', workflow, issue: Number(subject), input });
+      return call(i, { verb: 'start', workflow, issue: Number(subject), input });
     },
     tellRun: change('answer'),
     endSession: change('cancel'),
     stopRun: change('stop'),
     moveRun: change('move'),
     restartRun: change('restart'),
+    asideRun: async ({ id, text }) => ({
+      run: await drive((await findRun(id)).i, { kind: 'aside', run: id, text, actor: plugin }),
+    }),
     readRun: async ({ id }) => ({ run: (await findRun(id)).run }),
     listRuns: async ({ subject, workflow, live }) =>
-      (await Promise.all(listServed().map(i => Effect.runPromise(readStore(i).list(workflow ? { workflow } : {})))))
+      (
+        await Promise.all(
+          listServed().map(async i =>
+            (await Effect.runPromise(readStore(i).list(workflow ? { workflow } : {}))).map(r => view(i, r))
+          )
+        )
+      )
         .flat()
         .filter(
           r => (subject === undefined || r.subject.id === subject) && (live === undefined || live !== isRunDone(r))
