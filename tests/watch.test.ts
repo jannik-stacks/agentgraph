@@ -306,6 +306,26 @@ describe('watch', () => {
     await watching.stop();
   });
 
+  it('sends instances.changed in order on serve, unserve and stop, and logs a failed call', async () => {
+    const told: string[][] = [];
+    const tell = async ({ instances }: { instances: readonly { name: string }[] }) => {
+      told.push(instances.map(i => i.name));
+      if (instances.length === 1) throw new Error('busy');
+    };
+    const served = (name: string) => ({ ...makeServed('folder', name), instancesChanged: { teller: tell } });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const watching = makeWatchHost();
+    await watching.serve(served('a'));
+    const unserve = await watching.serve(served('b'));
+    await unserve();
+    await watching.stop();
+    expect([told, errors.mock.calls[0]]).toEqual([
+      [['a'], ['a', 'b'], ['a'], []],
+      ['teller: instances.changed failed: busy'],
+    ]);
+    errors.mockRestore();
+  });
+
   it('stamps each delivered event with its plugin and takes events only from the tracker', async () => {
     const contexts: Record<string, WatchContext> = {};
     const served = makeServed('github', 'a');

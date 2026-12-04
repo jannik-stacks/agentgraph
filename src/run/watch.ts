@@ -19,6 +19,7 @@ type Watch = (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<
 
 export type ServedInstance = Omit<WatchInstance, 'files' | 'on'> & {
   watches: Record<string, Watch>;
+  instancesChanged?: Record<string, (more: { instances: ReturnType<typeof readOn>[] }) => Promise<unknown>>;
   tracker: string;
   graph: Pick<Graph, 'workflows' | 'commands'>;
   data: string;
@@ -30,12 +31,14 @@ type Intake = (more: Pick<IntakeContext, 'instances'>) => Promise<void>;
 
 const makeWatchInstance = (
   plugin: string,
-  { watches: _, tracker: _t, graph, drive: _d, lap: _l, sweep: _s, data, ...i }: ServedInstance
+  { watches: _, instancesChanged: _c, tracker: _t, graph, drive: _d, lap: _l, sweep: _s, data, ...i }: ServedInstance
 ): WatchInstance => ({
   ...i,
   on: pickTriggerSettings(graph),
   files: makePluginFiles(data, plugin),
 });
+
+const readOn = (i: Pick<ServedInstance, 'name' | 'graph'>) => ({ name: i.name, on: pickTriggerSettings(i.graph) });
 
 const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
 
@@ -75,9 +78,7 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       return call((await findRun({ id, instance })).i, caller, { verb, run: id, input }) as never;
     });
   return {
-    ...makeHandler(engine.readInstances, async () =>
-      listServed().map(i => ({ name: i.name, on: pickTriggerSettings(i.graph) }))
-    ),
+    ...makeHandler(engine.readInstances, async () => listServed().map(readOn)),
     ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, ...input }, { caller }) => {
       const i = listServed().find(s => s.name === instance);
       if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
@@ -139,6 +140,19 @@ export const makeWatchHost = () => {
   };
   const stops = new Map<string, () => Promise<void>>();
   const mine = new Set<ServedInstance>();
+  const told = new Map<
+    string,
+    { tell: NonNullable<ServedInstance['instancesChanged']>[string]; last: Promise<unknown> }
+  >();
+  const tellInstances = () =>
+    Promise.all(
+      [...told].map(([plugin, t]) => {
+        const instances = [...mine].filter(i => Object.hasOwn(i.instancesChanged ?? {}, plugin)).map(readOn);
+        return (t.last = t.last
+          .then(() => t.tell({ instances }))
+          .catch((e: Error) => console.error(`${plugin}: instances.changed failed: ${e.message}`)));
+      })
+    );
   const deliver =
     (plugin: string): WatchContext['deliver'] =>
     async ({ instance, events, sweep }) => {
@@ -160,8 +174,11 @@ export const makeWatchHost = () => {
     serve: async (i: ServedInstance) => {
       served.set(i.name, i);
       mine.add(i);
+      for (const [plugin, tell] of Object.entries(i.instancesChanged ?? {}))
+        if (!told.has(plugin)) told.set(plugin, { tell, last: Promise.resolve() });
       for (const [plugin, watch] of Object.entries(i.watches))
         if (!stops.has(plugin)) stops.set(plugin, await watch(makeContext(plugin)));
+      await tellInstances();
       const stale = await Effect.runPromise(removeOldInboxEvents(i.data, i.every * 60_000));
       if (stale)
         await i
@@ -169,15 +186,17 @@ export const makeWatchHost = () => {
           .then(events => appendInboxEvents(i.data, events).pipe(Effect.runPromise))
           .catch((e: Error) => console.error(`${i.name}: the stale inbox was not read again: ${e.message}`));
       lap(i);
-      return () => served.get(i.name) === i && served.delete(i.name);
+      return () => (served.get(i.name) === i && served.delete(i.name), mine.delete(i), tellInstances());
     },
     stop: () => {
       for (const retry of retries.values()) clearTimeout(retry);
       for (const i of mine) if (served.get(i.name) === i) served.delete(i.name);
+      mine.clear();
       return Promise.race([
-        Promise.all(
-          [...stops.values()].map(stop => stop().catch((e: Error) => console.error(`watch stop: ${e.message}`)))
-        ),
+        Promise.all([
+          tellInstances(),
+          ...[...stops.values()].map(stop => stop().catch((e: Error) => console.error(`watch stop: ${e.message}`))),
+        ]),
         sleep(10_000),
       ]);
     },

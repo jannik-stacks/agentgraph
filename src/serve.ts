@@ -25,7 +25,7 @@ import {
 } from 'effect';
 import { FetchHttpClient, HttpRouter } from 'effect/http';
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
-import { makeWatch, type RequestHook, type RequestHost } from './define.ts';
+import type { RequestHook, RequestHost } from './define.ts';
 import { Subject } from './event.ts';
 import { keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
@@ -384,8 +384,9 @@ const openGroup = async (
     const called = makeWireHandler(Record.map(callRoutes, route => ({ ...route, run })));
     const server = await startSocket(join(sockets, 'engine.sock'), secret, request => called.handler(request));
     for (const handle of [child, child.stdin, child.stdout, child.stderr]) (handle as { unref(): void }).unref();
+    const crashed = exited.then(() => running.has(sockets));
     void exited.then(() => (server.close(), close()));
-    return { descriptions, calls, call: plugin.call };
+    return { descriptions, calls, call: plugin.call, crashed };
   } catch (error) {
     await close();
     throw error;
@@ -399,10 +400,15 @@ const makeServedPlugin = (
   connect: () => Promise<ServedGroup>
 ) => {
   const keys = claims.flatMap(claim => (claim.at === 'settings' && claim.key !== name ? [claim.key] : []));
+  let last: { instances: unknown[] } | undefined;
   const send =
     (tag: string): RequestHook =>
     async (payload, host) => {
       const group = await connect();
+      if (tag === 'instances.changed' && (last = payload as { instances: unknown[] }).instances.length)
+        void group.crashed.then(
+          again => again && last === payload && send(tag)(payload, host).catch((e: Error) => host.log(e.message))
+        );
       const call = randomUUID();
       group.calls.set(call, host);
       const context: typeof CallContext.Encoded = {
@@ -425,7 +431,6 @@ const makeServedPlugin = (
     ...(settings && { settingsSchema: readSchema(settings) }),
     ...(claims.length > 0 && { claims: claims.map(claim => ({ ...claim, schema: readSchema(claim.schema) })) }),
     ...(!Record.isEmptyRecord(on) && { on }),
-    ...(on.events && { watch: makeWatch(on.events) }),
     handles: Record.fromEntries(
       Record.collect(handles, (tag, handle) =>
         Object.hasOwn(sent, tag) ? [] : [[tag, { ...handle, hook: send(tag) }] as const]

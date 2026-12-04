@@ -59,8 +59,7 @@ const readHooks = (plugin: DefinedPlugin) => {
   const hooks: Record<string, { stream?: true; digest: string; hook: RequestHook }> = { ...plugin.handles };
   for (const [tag, { request, hook }] of Record.toEntries(sent)) {
     const run = plugin.on?.[hook];
-    if (run)
-      hooks[tag] = { digest: readDigest(request), ...(tag === 'events' && { stream: true as const }), hook: run };
+    if (run) hooks[tag] = { digest: readDigest(request), hook: run };
   }
   return hooks;
 };

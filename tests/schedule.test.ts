@@ -1,9 +1,8 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
-import { Rpc } from 'effect/rpc';
 import { expect, it, vi } from 'vitest';
-import { definePlugin, readDataDir, readPlugins } from '../src/plugin.ts';
+import { definePlugin, readDataDir, readPlugins, Refused, repeatPass } from '../src/plugin.ts';
 import schedule from '../src/plugins/schedule.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { Advance } from './fixtures/clock/advance.ts';
@@ -12,7 +11,7 @@ import { runInstruction } from '../src/run/instruction.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
 import ticker from './fixtures/remote/ticker.ts';
-import { makeRun, makeTestHookContext, tmp, makeIssueSubject, defineFakeEngine } from './kit.ts';
+import { makeRun, tmp, makeIssueSubject, defineFakeEngine } from './kit.ts';
 import { small } from './tick-fixtures.ts';
 import { services, world } from './world.ts';
 
@@ -45,7 +44,8 @@ it('starts a run through startRun when a slot of its own clock comes due and hol
     data: where.data,
     graph,
     tracker: 'folder',
-    watches: { schedule: more => registry.watches.schedule!({ ...host, ...more }) },
+    watches: {},
+    instancesChanged: { schedule: more => registry.instancesChanged.schedule!({ ...host, ...more }) },
     readEvents: async () => [],
     drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
     lap: () => {},
@@ -76,117 +76,45 @@ it('starts a run through startRun when a slot of its own clock comes due and hol
   expect(readInbox(where.data).pending).toEqual([]);
 });
 
-const event = {
-  id: 'tick',
-  issue: 7,
-  kind: 'label' as const,
-  label: 'go',
-  actor: 'ticker',
-  bot: true,
-  trusted: true,
-  at: '',
-};
-const watchHost = (deliver: (delivery: unknown) => unknown, lines: string[] = []) => {
-  const controller = new AbortController();
-  const host = {
-    ...makeTestHookContext(),
-    signal: controller.signal,
-    log: (line: string) => lines.push(line),
-    deliver: async (delivery: unknown) => deliver(delivery),
-  };
-  return { host, stop: (watching: () => Promise<unknown>) => (controller.abort(), watching()) };
-};
-
-it('restarts a stream after an invalid item or a failed delivery, and closes each one', async () => {
-  const lines: string[] = [];
-  const delivered: unknown[] = [];
-  let round = 0;
-  const { host, stop } = watchHost(delivery => {
-    if (delivered.push(delivery) === 1) throw new Error('inbox full');
-  }, lines);
-  const watching = await definePlugin({
-    name: 'ticker',
-    hooks: {
-      async *events(_, { signal }) {
-        const mine = ++round;
-        try {
-          yield { instance: 'a', event: { ...event, issue: mine - 1 } };
-          await new Promise(resolve => signal.addEventListener('abort', resolve));
-        } finally {
-          lines.push(`finally ${mine}`);
-        }
-      },
-    },
-  }).watch!(host);
-  await vi.waitFor(() => expect(delivered).toHaveLength(2));
-  await stop(watching);
-  expect([delivered, lines.map(line => line.replace(/ in \d+ ms: .*/s, ''))]).toEqual([
-    [
-      { instance: 'a', events: [{ ...event, issue: 1 }] },
-      { instance: 'a', events: [{ ...event, issue: 2 }] },
-    ],
-    ['finally 1', 'events failed, restarting', 'finally 2', 'events failed, restarting', 'finally 3'],
-  ]);
-});
-
-it('aborts a request a stream waits on when the watch stops, and opens its settings key', async () => {
-  const Wait = Rpc.make('test.wait', { success: Schema.Boolean });
+it('opens only the settings key of an instances.changed hook', async () => {
   const seen: unknown[] = [];
-  const waiter = definePlugin({
-    name: 'waiter',
-    handles: [Wait],
-    hooks: {
-      'test.wait': async (_, { signal }) => {
-        await new Promise(resolve => signal.addEventListener('abort', resolve));
-        return signal.aborted;
-      },
-    },
-  });
   const waits = definePlugin({
     name: 'waits',
     keys: { waits: Schema.Struct({ every: Schema.String }) },
-    hooks: {
-      async *events(_, { keys, call }) {
-        seen.push(keys.waits.every);
-        seen.push(await call(Wait, undefined));
-        yield* [];
-      },
-    },
+    hooks: { 'instances.changed': async ({ instances }, { keys }) => void seen.push(keys.waits.every, instances) },
   });
-  const registry = await readPlugins([waiter, waits], { waits: { every: '5m' } });
-  const stop = await registry.watches.waits!({
-    data: tmp('waits'),
-    env: {},
-    readInstances: async () => [],
-    deliver: async () => ({ added: 0, dropped: 0 }),
-  });
-  await vi.waitFor(() => expect(seen).toEqual(['5m']));
-  await stop();
-  expect(seen).toEqual(['5m', true]);
+  const registry = await readPlugins([waits], { waits: { every: '5m' } });
+  await registry.instancesChanged.waits!({ data: tmp('waits'), env: {}, instances: [] });
+  expect(seen).toEqual(['5m', []]);
 });
 
-it('sends each item of a stream and closes the stream when the watch stops', async () => {
+it('runs a pass before it returns and stops the loop on an empty list', async () => {
   const registry = await readPlugins([ticker]);
   const data = tmp('ticker');
-  const delivered: unknown[] = [];
-  const stop = await registry.watches.ticker!({
-    data,
-    env: {},
-    readInstances: async () => [],
-    deliver: async delivery => (delivered.push(delivery), { added: 1, dropped: 0 }),
-  });
-  await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 20_000 });
-  await stop();
-  await vi.waitFor(() => expect(readFileSync(join(data, 'plugins/ticker/stopped'), 'utf8')).toBe('true'), {
-    timeout: 20_000,
-  });
-  expect(delivered).toMatchObject([{ instance: 'a', events: [{ id: 'tick', issue: 7, kind: 'label' }] }]);
+  const instances = [{ name: 'a', on: {} }];
+  await registry.instancesChanged.ticker!({ data, env: {}, instances });
+  expect(JSON.parse(readFileSync(join(data, 'plugins/ticker/ticked'), 'utf8')).instances).toEqual(instances);
+  await registry.instancesChanged.ticker!({ data, env: {}, instances: [] });
+  expect(readFileSync(join(data, 'plugins/ticker/stopped'), 'utf8')).toBe('true');
+});
+
+it('stops a loop only after its running pass ended', async () => {
+  const passing = Promise.withResolvers<void>();
+  const order: string[] = [];
+  let passes = 0;
+  await repeatPass('slow', true, async () => (passes++ && (await passing.promise, order.push('pass')), 0));
+  await vi.waitFor(() => expect(passes).toBe(2));
+  const stopped = repeatPass('slow', false, async () => 0).then(() => order.push('stopped'));
+  passing.resolve();
+  await stopped;
+  expect([order, passes]).toEqual([['pass', 'stopped'], 2]);
 });
 
 it.each([
-  ['starts a slot it missed across a restart', [], 1],
-  ['skips a slot a run already took after a lost reply', ['after'], 0],
-] as const)('%s and keeps the slot', async (_, taken, starts) => {
+  ['starts a slot it missed across a restart', [], 1, 0],
+  ['skips a slot a run already took after a lost reply', ['after'], 0, 0],
+  ['keeps a refused slot due', [], 1, -1],
+] as const)('%s', async (_, taken, starts, kept) => {
   const data = tmp('slots');
   const every = 30 * 60_000;
   const due = Math.floor(Date.now() / every) * every;
@@ -194,22 +122,28 @@ it.each([
   writeFileSync(join(data, 'plugins', 'schedule', 'slots.json'), JSON.stringify({ 'a/nightly': due - every }));
   const run = makeRun({ id: 'r', subject: makeIssueSubject(7), started: new Date(due + 1).toISOString() });
   const started: unknown[] = [];
-  const on = { nightly: { schedule: { every: '30m', issue: 7 } } };
   defineFakeEngine({
-    readInstances: () => [{ name: 'a', on }],
-    startRun: (payload: unknown) => (started.push(payload), run),
+    startRun: (payload: unknown) => {
+      started.push(payload);
+      if (kept) throw new Refused({ reason: 'a live run holds #7' });
+      return run;
+    },
     listRuns: () => taken.map(() => run),
   });
-  const stop = await (
-    await readPlugins([schedule])
-  ).watches.schedule!({
-    data,
-    env: {},
-    readInstances: async () => [],
-    deliver: async () => ({ added: 0, dropped: 0 }),
-  });
-  const slots = join(data, 'plugins', 'schedule', 'slots.json');
-  await vi.waitFor(() => expect(JSON.parse(readFileSync(slots, 'utf8'))).toEqual({ 'a/nightly': due }));
-  await stop();
-  expect(started).toHaveLength(starts);
+  const registry = await readPlugins([schedule]);
+  const instances = [{ name: 'a', on: { nightly: { schedule: { every: '30m', issue: 7 } }, other: {} } }];
+  await registry.instancesChanged.schedule!({ data, env: {}, instances });
+  await registry.instancesChanged.schedule!({ data, env: {}, instances: [] });
+  const slots = JSON.parse(readFileSync(join(data, 'plugins', 'schedule', 'slots.json'), 'utf8'));
+  expect([slots, started.length]).toEqual([{ 'a/nightly': due + kept * every }, starts]);
+});
+
+it('keeps a first slot across a restart before any start', async () => {
+  const data = tmp('first');
+  const registry = await readPlugins([schedule]);
+  const instances = [{ name: 'a', on: { nightly: { schedule: { every: '30m', issue: 7 } } } }];
+  await registry.instancesChanged.schedule!({ data, env: {}, instances });
+  await registry.instancesChanged.schedule!({ data, env: {}, instances: [] });
+  const slots = JSON.parse(readFileSync(join(data, 'plugins', 'schedule', 'slots.json'), 'utf8'));
+  expect(slots['a/nightly']).toBeLessThanOrEqual(Date.now());
 });

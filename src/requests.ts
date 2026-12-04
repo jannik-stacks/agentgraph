@@ -130,12 +130,10 @@ const SessionChecked = Rpc.make('session.checked', {
   success: SessionResult,
 });
 
-export const Events = Rpc.make('events', {
-  success: Schema.Struct({ instance: Schema.String, event: Event }),
-  stream: true,
-});
-
 const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown));
+const ServedInstances = Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks }));
+
+const InstancesChanged = Rpc.make('instances.changed', { payload: { instances: ServedInstances }, error: Refused });
 
 const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) };
 const SentRun = Run.mapFields(f => ({ ...Struct.omit(f, ['meta']), branch: Schema.optionalKey(Schema.String) }));
@@ -145,10 +143,7 @@ const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, inp
   Rpc.make(tag, { payload: { ...RunId, ...input }, success: SentRun, error: Refused });
 
 export const engine = {
-  readInstances: Rpc.make('instances.read', {
-    success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
-    error: Refused,
-  }),
+  readInstances: Rpc.make('instances.read', { success: ServedInstances, error: Refused }),
   startRun: Rpc.make('run.start', {
     payload: {
       instance: Schema.String,
@@ -242,7 +237,7 @@ export const CheckLogin = Rpc.make('login.check', {
 export const sent = {
   'status.changed': { request: StatusChanged, hook: 'status' },
   'session.checked': { request: SessionChecked, hook: 'session' },
-  events: { request: Events, hook: 'events' },
+  'instances.changed': { request: InstancesChanged, hook: 'instances' },
 } as const;
 export type Requests = { [R in keyof typeof sent]: (typeof sent)[R]['request'] };
 

@@ -5,7 +5,8 @@ import { definePlugin, engine } from '@jannik-stacks/agi/plugins';
 export default definePlugin({
   name: 'commander',
   hooks: {
-    async *events(_, { call, files }) {
+    'instances.changed': async ({ instances }, { call, files }) => {
+      if (instances.length === 0) return;
       const started = await call(engine.startRun, { instance: 'a', workflow: 'issue', subject: '7', text: 'Say hi.' });
       const read = await call(engine.readRun, { id: started.id });
       const listed = await call(engine.listRuns, { subject: '7', live: true });
@@ -15,7 +16,6 @@ export default definePlugin({
       const result = { started, read: read.run.id, listed: listed.map(r => r.id), told: told.id, missing };
       await mkdir(files.dir, { recursive: true });
       await writeFile(join(files.dir, 'result.json'), JSON.stringify(result));
-      yield* [];
     },
   },
 });

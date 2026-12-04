@@ -1,7 +1,7 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { Cron, Record, Schema } from 'effect';
 import { PositiveInt } from '../event.ts';
 import { definePlugin, engine } from '../plugin.ts';
+import { repeatPass } from './repeat.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 
 const Schedule = Schema.Union([
@@ -24,41 +24,35 @@ export default definePlugin({
   name: 'schedule',
   keys: { schedule: { at: ['on'], schema: Schedule } },
   hooks: {
-    async *events(_, { call, files, log, signal }) {
-      const start = Date.now();
-      const last = new Map<string, number>(
-        Object.entries(JSON.parse((await readFileUnder(files.dir, 'slots.json')) ?? '{}'))
-      );
-      while (!signal.aborted) {
+    'instances.changed': ({ instances }, { call, files, log }) =>
+      repeatPass(files.dir, instances.length > 0, async () => {
         const now = Date.now();
         let wake = now + 60_000;
-        try {
-          for (const { name, on } of await call(engine.readInstances, undefined))
-            for (const [workflow, keys] of Record.toEntries(on)) {
-              if (keys.schedule === undefined) continue;
+        const last = new Map<string, number>(
+          Object.entries(JSON.parse((await readFileUnder(files.dir, 'slots.json')) ?? '{}'))
+        );
+        for (const { name, on } of instances)
+          for (const [workflow, keys] of Record.toEntries(on)) {
+            if (keys.schedule === undefined) continue;
+            const key = `${name}/${workflow}`;
+            try {
               const plan = Schema.decodeUnknownSync(Schedule)(keys.schedule);
-              const key = `${name}/${workflow}`;
-              let [due, slot] = [undefined as number | undefined, findNextSlot(plan, last.get(key) ?? start)];
+              if (!last.has(key)) last.set(key, now);
+              let [due, slot] = [undefined as number | undefined, findNextSlot(plan, last.get(key)!)];
               while (slot <= now) [due, slot] = [slot, findNextSlot(plan, slot)];
               wake = Math.min(wake, slot);
               if (due === undefined) continue;
               const subject = String(plan.issue);
               const at = new Date(due).toISOString();
-              try {
-                if (!(await call(engine.listRuns, { instance: name, workflow, subject })).some(r => r.started >= at))
-                  await call(engine.startRun, { instance: name, workflow, subject });
-                last.set(key, due);
-                await writeFileUnder(files.dir, 'slots.json', JSON.stringify(Object.fromEntries(last)));
-              } catch (error) {
-                log(`${key}: ${(error as Error).message}`);
-              }
+              if (!(await call(engine.listRuns, { instance: name, workflow, subject })).some(r => r.started >= at))
+                await call(engine.startRun, { instance: name, workflow, subject });
+              last.set(key, due);
+            } catch (error) {
+              log(`${key}: ${(error as Error).message}`);
             }
-        } catch (error) {
-          log(`tick failed: ${String(error)}`);
-        }
-        await sleep(Math.max(0, wake - Date.now()), undefined, { signal }).catch(() => undefined);
-      }
-      yield* [];
-    },
+          }
+        await writeFileUnder(files.dir, 'slots.json', JSON.stringify(Object.fromEntries(last)));
+        return wake - Date.now();
+      }),
   },
 });

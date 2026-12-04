@@ -245,6 +245,12 @@ export const makeTrackerSetup = async (
       handles
     );
   };
+  const bindServed = <M, R>(hooks: Record<string, (host: PluginHost & M) => R>) =>
+    Object.fromEntries(
+      Object.entries(hooks)
+        .filter(([plugin]) => plugin === picked.plugin || !readTrackerNames(registry).includes(plugin))
+        .map(([plugin, hook]) => [plugin, (more: M) => hook({ ...host, ...more })])
+    );
   const send = <R extends PluginRequest>(request: R) =>
     Effect.flatMap(Subjects, x => x.send(request, undefined as Rpc.Payload<R>)).pipe(Effect.provide(makeLayer('')));
   const read = await Effect.runPromise(send(ReadTracker));
@@ -255,11 +261,8 @@ export const makeTrackerSetup = async (
     ...(handles(ReadCheckoutToken) && { auth: send(ReadCheckoutToken) }),
     layer: (trust?: readonly string[], as?: string) =>
       makeLayer(read.links ? s.studio : '', trust, read.local ? as : undefined),
-    watches: Object.fromEntries(
-      Object.entries(registry.watches)
-        .filter(([plugin]) => plugin === picked.plugin || !readTrackerNames(registry).includes(plugin))
-        .map(([plugin, watch]) => [plugin, (more: Parameters<typeof watch>[0]) => watch({ ...host, ...more })])
-    ) as ServedInstance['watches'],
+    watches: bindServed(registry.watches) as ServedInstance['watches'],
+    instancesChanged: bindServed(registry.instancesChanged),
     ...(registry.intakes[picked.plugin] && {
       intake: (more: Pick<IntakeContext, 'instances'>) => registry.intakes[picked.plugin]!({ ...host, ...more }),
     }),

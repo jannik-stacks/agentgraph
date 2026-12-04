@@ -1,5 +1,5 @@
 import { registerHooks } from 'node:module';
-import { makeHandler } from '../../../src/plugin.ts';
+import { makeHandler } from '../../../src/define.ts';
 import { Advance } from './advance.ts';
 
 let now = Date.parse('2099-01-01T00:00:00.000Z');
@@ -15,7 +15,7 @@ Date.now = () => now;
   });
 registerHooks({
   resolve: (specifier, context, nextResolve) =>
-    specifier === 'node:timers/promises' && context.parentURL?.endsWith('/plugins/schedule.ts')
+    specifier === 'node:timers/promises' && context.parentURL?.endsWith('/plugins/repeat.ts')
       ? { url: 'fake:timers', shortCircuit: true }
       : nextResolve(specifier, context),
   load: (url, context, nextLoad) =>

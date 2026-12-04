@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Semaphore, Stream } from 'effect';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { readDataDir, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
@@ -39,15 +39,15 @@ describe('engine commands', () => {
         data: where.data,
         graph: small,
         tracker: 'folder',
-        watches: { commander: more => registry.watches.commander!({ ...host, ...more }) },
+        watches: {},
+        instancesChanged: { commander: more => registry.instancesChanged.commander!({ ...host, ...more }) },
         readEvents: async () => [],
         drive: instruction => run(runInstruction(small, instruction, undefined, true)),
         lap: () => {},
         sweep: () => void sweeps++,
       });
-      const path = join(host.data, 'plugins', 'commander', 'result.json');
-      await vi.waitFor(() => readFileSync(path), { timeout: 20_000 });
       await watching.stop();
+      const path = join(host.data, 'plugins', 'commander', 'result.json');
       const result = JSON.parse(readFileSync(path, 'utf8'));
       const { id } = result.started;
       await run(syncIssue(small, { issue: 7, marked: true }));

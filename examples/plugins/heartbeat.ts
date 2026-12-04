@@ -1,34 +1,31 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { Record, Schema } from 'effect';
-import { definePlugin, engine, PositiveInt } from '@jannik-stacks/agi/plugins';
+import { definePlugin, engine, PositiveInt, repeatPass } from '@jannik-stacks/agi/plugins';
 
 const Heartbeat = Schema.Struct({ minutes: Schema.Number.check(Schema.isGreaterThan(0)), issue: PositiveInt });
+
+const last = new Map<string, number>();
 
 export default definePlugin({
   name: 'heartbeat',
   keys: { heartbeat: { at: ['on'], schema: Heartbeat } },
   hooks: {
-    async *events(_, { call, log, signal }) {
-      const start = Date.now();
-      const last = new Map<string, number>();
-      while (!signal.aborted) {
+    'instances.changed': ({ instances }, { call, files, log }) =>
+      repeatPass(files.dir, instances.length > 0, async () => {
         let wake = Date.now() + 60_000;
-        for (const { name, on } of await call(engine.readInstances, undefined))
+        for (const { name, on } of instances)
           for (const [workflow, keys] of Record.toEntries(on)) {
             if (keys.heartbeat === undefined) continue;
             const { minutes, issue } = Schema.decodeUnknownSync(Heartbeat)(keys.heartbeat);
             const id = `${name}/${workflow}`;
             const period = minutes * 60_000;
-            const from = last.get(id) ?? start;
+            const from = last.get(id) ?? Date.now();
             const due = from + Math.floor((Date.now() - from) / period) * period;
             wake = Math.min(wake, due + period);
-            if (due === from) continue;
             last.set(id, due);
+            if (due === from) continue;
             await call(engine.startRun, { instance: name, workflow, subject: String(issue) }).catch((error: Error) => log(`${id}: ${error.message}`));
           }
-        await sleep(Math.max(0, wake - Date.now()), undefined, { signal }).catch(() => undefined);
-      }
-      yield* [];
-    },
+        return wake - Date.now();
+      }),
   },
 });

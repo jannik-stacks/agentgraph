@@ -118,17 +118,18 @@ describe('a plugin listed with container', () => {
     });
   });
 
-  it('pumps a served events stream into deliveries and stops it', async () => {
+  it('runs a served loop from instances.changed, reopens it with the last list after a crash and stops it', async () => {
     const registry = await readPlugins([], { './ticker.ts': { container: true } }, { dir, launch: makeProcessArgs });
-    const delivered = Promise.withResolvers<unknown>();
-    const stop = await registry.watches.ticker!({
-      data,
-      env: {},
-      readInstances: async () => [],
-      deliver: async delivery => (delivered.resolve(delivery), { added: 1, dropped: 0 }),
-    });
-    expect(await delivered.promise).toMatchObject({ instance: 'a', events: [{ id: 'tick', issue: 7 }] });
-    await stop();
+    const ticked = join(data, 'plugins', 'ticker', 'ticked');
+    const readTicked = () => JSON.parse(readFileSync(ticked, 'utf8'));
+    const instances = [{ name: 'a', on: { issue: { issues: {} } } }];
+    rmSync(join(data, 'plugins', 'ticker'), { recursive: true, force: true });
+    await registry.instancesChanged.ticker!({ data, env: {}, instances });
+    const { pid } = readTicked();
+    process.kill(pid, 'SIGKILL');
+    for (let i = 0; i < 100 && readTicked().pid === pid; i++) await sleep(50);
+    expect([readTicked().pid === pid, readTicked().instances]).toEqual([false, instances]);
+    await registry.instancesChanged.ticker!({ data, env: {}, instances: [] });
     expect(await readMarker(join(data, 'plugins', 'ticker', 'stopped'))).toBe('true');
   });
 
@@ -171,7 +172,7 @@ describe('a plugin listed with container', () => {
 
   it('runs a shipped plugin by its bare name', async () => {
     const registry = await readPlugins([schedule()], { schedule: { container: true } }, { launch: makeProcessArgs });
-    expect(Object.keys(registry.watches)).toEqual(['schedule']);
+    expect(Object.keys(registry.instancesChanged)).toEqual(['schedule']);
   });
 
   it('refuses a key that is no listed name, ./path or npm: package', async () => {

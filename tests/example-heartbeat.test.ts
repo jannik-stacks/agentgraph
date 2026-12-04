@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readPlugins } from '../src/plugin.ts';
-import { makeIssueSubject, makeRun, defineFakeEngine } from './kit.ts';
+import { makeIssueSubject, makeRun, defineFakeEngine, tmp } from './kit.ts';
 
 describe('the heartbeat example', () => {
   it('starts a run on each due time of a workflow that lists it', async () => {
@@ -17,19 +17,16 @@ describe('the heartbeat example', () => {
     };
     const started: unknown[] = [];
     defineFakeEngine({
-      readInstances: () => [{ name: 'a', on }],
       startRun: (input: { subject: string }) => (
         started.push(input),
         { ...makeRun({ id: 'r', status: 'running' }), subject: makeIssueSubject(Number(input.subject)) }
       ),
     });
-    const stop = await registry.watches.heartbeat!({
-      data: '',
-      env: {},
-      readInstances: async () => [],
-    } as never);
+    const tell = registry.instancesChanged.heartbeat!;
+    const data = tmp('heartbeat');
+    await tell({ data, env: {}, instances: [{ name: 'a', on }] });
     await expect.poll(() => started.length).toBeGreaterThanOrEqual(2);
-    await stop();
+    await tell({ data, env: {}, instances: [] });
     expect(started.slice(0, 2)).toEqual([
       { instance: 'a', workflow: 'fast', subject: '3' },
       { instance: 'a', workflow: 'fast', subject: '3' },

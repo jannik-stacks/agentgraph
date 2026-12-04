@@ -130,6 +130,7 @@ export type PluginIntake<S = undefined> = (context: IntakeContext<S>) => Promise
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
 export { spendMeasures } from './result.ts';
+export { repeatPass } from './plugins/repeat.ts';
 
 type Written = { why: string } | Record<'ref' | 'base' | 'stat', string>;
 export type CliHost = {
@@ -293,7 +294,7 @@ const PluginFile = Schema.Struct({
       Schema.declare((value): value is Tool => isRecord(value))
     )
   ),
-  on: Schema.optional(Schema.Struct({ status: onHook, delivery: onHook, session: onHook, events: onHook })),
+  on: Schema.optional(Schema.Struct({ status: onHook, delivery: onHook, session: onHook, instances: onHook })),
   page: Schema.optional(
     Schema.Struct({
       title: Schema.String,
@@ -433,6 +434,10 @@ export const readPlugins = async (
     (host: PluginHost & Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>
   > = {};
   const intakes: Record<string, (host: PluginHost & Pick<IntakeContext, 'instances'>) => Promise<void>> = {};
+  const instancesChanged: Record<
+    string,
+    (host: PluginHost & Rpc.Payload<Requests['instances.changed']>) => Promise<unknown>
+  > = {};
   const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
   const offered: Record<string, string[]> = {};
   const verbs: Record<string, CliVerb> = {};
@@ -520,6 +525,8 @@ export const readPlugins = async (
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     contexts[name] = context;
     const on = plugin.on ?? {};
+    const changed = on.instances;
+    if (changed) instancesChanged[name] = ({ instances, ...h }) => changed({ instances }, openRequests(name, h));
     const wrap = (run: RequestHook) => (input: unknown, c: HookContext<unknown, unknown>) =>
       run(input, { ...c, key: readKey(c.key) } as RequestHost);
     const hooked = hookKinds.flatMap(kind => (on[kind] ? [[kind, wrap(on[kind])]] : []));
@@ -566,6 +573,7 @@ export const readPlugins = async (
     triggers,
     keys: makeKeyClaims(claims),
     watches,
+    instancesChanged,
     intakes,
     runners,
     offered,

@@ -1,20 +1,17 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { definePlugin } from '@jannik-stacks/agi/plugins';
-
-const event = { id: 'tick', issue: 7, kind: 'label' as const, label: 'go', actor: 'ticker', bot: true, trusted: true, at: '' };
+import { definePlugin, repeatPass } from '@jannik-stacks/agi/plugins';
 
 export default definePlugin({
   name: 'ticker',
   hooks: {
-    async *events(_, { files, signal }) {
-      try {
-        yield { instance: 'a', event };
-        await new Promise(resolve => signal.addEventListener('abort', resolve));
-      } finally {
-        mkdirSync(files.dir, { recursive: true });
-        writeFileSync(join(files.dir, 'stopped'), String(signal.aborted));
-      }
+    'instances.changed': async ({ instances }, { files }) => {
+      mkdirSync(files.dir, { recursive: true });
+      await repeatPass(files.dir, instances.length > 0, async signal => {
+        writeFileSync(join(files.dir, 'ticked'), JSON.stringify({ pid: process.pid, instances }));
+        signal.addEventListener('abort', () => writeFileSync(join(files.dir, 'stopped'), 'true'));
+        return 60_000;
+      });
     },
   },
 });

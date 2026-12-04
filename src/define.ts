@@ -1,12 +1,10 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { Predicate, type Redacted, Record, Schema, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
-import type { Applied, Event } from './event.ts';
+import type { Applied } from './event.ts';
 import type { KeyLocation } from './keys.ts';
 import type { FieldProposal } from './proposal.ts';
 import {
   type Binding,
-  type Events,
   readDigest,
   readRequest,
   runRequest,
@@ -36,7 +34,9 @@ export type RequestContext<K> = Binding & {
 type RequestHooks<K, T> = {
   [R in keyof T]?: (
     payload: Rpc.Payload<T[R]>,
-    context: RequestContext<R extends 'events' ? { [P in keyof K as K[P] extends Schema.Top ? P : never]: K[P] } : K>
+    context: RequestContext<
+      R extends 'instances.changed' ? { [P in keyof K as K[P] extends Schema.Top ? P : never]: K[P] } : K
+    >
   ) => Answer<T[R]>;
 };
 
@@ -77,29 +77,6 @@ export const makeHandler = <R extends PluginRequest>(
   run: (payload: Rpc.Payload<R>, host: RequestHost) => Answer<R>
 ) => ({ [request._tag]: { ...describeRequest(request), hook: runHook(request, run as RequestHook, run) } });
 
-export const makeWatch =
-  (events: RequestHook) =>
-  async (host: RequestHost & { deliver: (delivery: { instance: string; events: Event[] }) => unknown }) => {
-    const pumped = (async () => {
-      for (let failures = 0; !host.signal.aborted;)
-        try {
-          const items = (await events(undefined, host)) as AsyncIterable<Rpc.SuccessChunk<typeof Events>>;
-          for await (const { instance, event } of items) {
-            if (host.signal.aborted) break;
-            const result = await host.deliver({ instance, events: [event] });
-            if (Predicate.hasProperty(result, 'why')) host.log(String(result.why));
-            failures = 0;
-          }
-          return;
-        } catch (error) {
-          const ms = Math.min(60_000, 100 * 2 ** failures++);
-          host.log(`events failed, restarting in ${ms} ms: ${error instanceof Error ? error.message : String(error)}`);
-          await sleep(ms, undefined, { signal: host.signal }).catch(() => undefined);
-        }
-    })();
-    return () => pumped;
-  };
-
 export const definePlugin = <
   K extends Record.ReadonlyRecord<string, PluginKey>,
   H extends readonly PluginRequest[] = [],
@@ -128,7 +105,7 @@ export const definePlugin = <
     meta: { read: () => host.meta?.read() },
     keys: Record.fromEntries(
       await Promise.all(
-        Record.collect(tag === 'events' ? Record.filter(own, Schema.isSchema) : own, async (key, value) => {
+        Record.collect(tag === 'instances.changed' ? Record.filter(own, Schema.isSchema) : own, async (key, value) => {
           if (Schema.isSchema(value)) return [key, host.settings] as const;
           if (value.at.every(at => at === 'on')) return [key, undefined] as const;
           const found = key === name ? host.key : await host.claim?.('settings', '', key);
@@ -155,7 +132,6 @@ export const definePlugin = <
     ...(Schema.isSchema(own[name]) && { settingsSchema: own[name] }),
     ...(claims.length > 0 && { claims }),
     ...(Object.keys(on).length > 0 && { on }),
-    ...(on.events && { watch: makeWatch(on.events) }),
     ...(!Record.isEmptyRecord(handlers) && { handles: handlers }),
   };
 };
