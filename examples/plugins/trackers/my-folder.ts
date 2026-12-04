@@ -4,8 +4,9 @@ import { folder } from '@jannik-stacks/agi/trackers';
 const shipped = folder();
 const widen = (trust: readonly string[] = []) => [...trust, 'ci-bot'];
 
-export const myFolder = () =>
-  makePlugin({
+export const myFolder = () => ({
+  on: shipped.on,
+  ...makePlugin({
     name: 'my-folder',
     watch: shipped.watch!,
     handles: Object.fromEntries(
@@ -21,4 +22,5 @@ export const myFolder = () =>
         },
       ])
     ),
-  });
+  }),
+});

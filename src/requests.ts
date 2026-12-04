@@ -131,7 +131,16 @@ const SessionChecked = Rpc.make('session.checked', {
 });
 
 const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown));
-const ServedInstances = Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks }));
+export const TrackerBinding = Schema.Struct({
+  plugin: Schema.String,
+  dir: Schema.optionalKey(Schema.String),
+  trust: Schema.optionalKey(Schema.Array(Schema.String)),
+  as: Schema.optionalKey(Schema.String),
+  studio: Schema.optionalKey(Schema.String),
+});
+const ServedInstances = Schema.Array(
+  Schema.Struct({ name: Schema.String, on: OnBlocks, tracker: Schema.optionalKey(TrackerBinding) })
+);
 
 const InstancesChanged = Rpc.make('instances.changed', { payload: { instances: ServedInstances }, error: Refused });
 

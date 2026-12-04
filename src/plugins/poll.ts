@@ -86,6 +86,7 @@ export const readSince = async (dir: string, read: (since: string) => Promise<un
  * Calls `read(since)` every `everyMs`, with `since` at the `cursor` file under `dir` minus `lookbackMs`, then moves
  * the cursor to the start of that read. The first read starts twice `lookbackMs` back. After a poke it reads again
  * once `gapMs` passed since the last read, and it reads when the events `pickReadyEvents` holds in `dir` are due.
+ * `first` settles once the first read ended.
  */
 export const pollEvery = (
   dir: string,
@@ -101,8 +102,11 @@ export const pollEvery = (
     return Math.max(gapMs, Math.min(start + everyMs, due) - Date.now());
   };
   const key = join(dir, 'cursor');
-  void repeatPass(key, true, pass);
-  return { poke: () => void repeatPass(key, true, pass), stop: () => repeatPass(key, false, pass) };
+  return {
+    first: repeatPass(key, true, pass),
+    poke: () => void repeatPass(key, true, pass),
+    stop: () => repeatPass(key, false, pass),
+  };
 };
 
 /**

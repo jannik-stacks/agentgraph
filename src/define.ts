@@ -11,6 +11,7 @@ import {
   type PluginRequest,
   type Requests,
   sent,
+  type TrackerBinding,
 } from './requests.ts';
 
 type PluginKey =
@@ -46,7 +47,7 @@ export type RequestHost = Omit<RequestContext<unknown>, 'keys' | 'meta'> & {
 } & Partial<{
     send: (request: string, digest: string, input: unknown, signal?: AbortSignal) => Promise<unknown>;
     repo: string;
-    tracker: { plugin: string; dir?: string; trust?: readonly string[]; as?: string; studio?: string };
+    tracker: typeof TrackerBinding.Type;
     key: unknown;
     meta: RequestContext<unknown>['meta'];
     claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;

@@ -30,7 +30,7 @@ import { Subject } from './event.ts';
 import { keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
-import { readDigest, Refused, RequestFailure, sent } from './requests.ts';
+import { readDigest, Refused, RequestFailure, sent, TrackerBinding } from './requests.ts';
 import { dockerRunArgs, sandboxImage } from './types.ts';
 
 registerHooks({
@@ -76,15 +76,7 @@ export const CallContext = Schema.Struct({
   subject: Schema.NullOr(Subject),
   operation: Schema.String,
   repo: Schema.optionalKey(Schema.String),
-  tracker: Schema.optionalKey(
-    Schema.Struct({
-      plugin: Schema.String,
-      dir: Schema.optionalKey(Schema.String),
-      trust: Schema.optionalKey(Schema.Array(Schema.String)),
-      as: Schema.optionalKey(Schema.String),
-      studio: Schema.optionalKey(Schema.String),
-    })
-  ),
+  tracker: Schema.optionalKey(TrackerBinding),
   meta: Schema.optionalKey(Schema.Unknown),
   key: Schema.optionalKey(Schema.Unknown),
   claims: Schema.Record(Schema.String, Schema.Unknown),

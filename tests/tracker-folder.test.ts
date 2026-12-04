@@ -1,17 +1,30 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { folder, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import shipped, { folder, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
 import { findBranchPull } from '../src/event.ts';
 import { waitForLock } from '../src/owner.ts';
-import { makePluginFiles } from '../src/plugin.ts';
+import { makePluginFiles, readDataDir, readPlugins } from '../src/plugin.ts';
+import { makeProcessArgs } from '../src/serve.ts';
 import { findSubjects, readSubject, writeSubject, type Subjects } from '../src/subjects.ts';
-import { fakeCall, makeTestContext, tmp, unusedCall } from './kit.ts';
+import {
+  appendIssueAt,
+  defineFakeEngine,
+  issuePath,
+  makeIssueSubject,
+  makeRun,
+  makeTestContext,
+  tmp,
+  unusedCall,
+  writeIssueAt,
+} from './kit.ts';
 import { makeTestEvent } from './world.ts';
+
+const trackers = new URL('../examples/plugins/trackers/', import.meta.url).pathname;
 
 const readOpenNumbers = (dir: string) =>
   Effect.runPromise(findSubjects({ state: 'open' }).pipe(Effect.provide(makeFolderLayer(dir)))).then(issues =>
@@ -136,43 +149,40 @@ describe('folder watch', () => {
     }
   });
 
-  it('starts a closed workflow about a second after a close lands in the folder', async () => {
-    const dir = tmp('tracker-watch-close');
-    const work = { workflow: 'issue', subject: { id: '7' }, started: '2026-10-16T00:00:01.000Z', status: 'done' };
-    const close = makeTestEvent({
-      issue: 7,
-      kind: 'closed',
-      actor: 'morgan',
-      trusted: true,
-      at: '2026-10-16T00:00:03Z',
-    });
-    const started: string[] = [];
-    const call = fakeCall({
-      listRuns: () => [work],
-      startRun: ({ workflow }: { workflow: string }) => (started.push(workflow), { id: `run-${started.length}` }),
-    });
-    const stop = await folder().watch!({
-      ...makeTestContext(),
-      call,
-      readInstances: async () => [
-        {
-          name: 'a',
-          repo: 'o/r',
-          every: 5,
-          on: { issue: {}, retro: { closed: {} } },
-          dir,
-          files: makePluginFiles(tmp('tracker-watch-close-files'), 'folder'),
-          readEvents: async () => (existsSync(join(dir, 'closed')) ? [close] : []),
-        },
-      ],
-      deliver: async () => ({ added: 0, dropped: 0 }),
-    });
-    try {
-      await sleep(1500);
-      writeFileSync(join(dir, 'closed'), '');
-      await vi.waitFor(() => expect(started).toEqual(['retro']), { timeout: 3000 });
-    } finally {
-      await stop();
+  it.each([
+    ['in the engine process', [shipped], undefined],
+    ['served in its own process', [], { './folder.ts': { container: true } }],
+  ] as const)(
+    'starts a closed workflow about a second after a close lands in the folder, %s',
+    async (_, list, settings) => {
+      const dir = tmp('tracker-watch-close');
+      writeIssueAt(issuePath(dir, 7), '---\ntitle: Greet\nstate: open\nauthor: morgan\nlabels: []\n---\nHello\n');
+      const work = makeRun({ id: 'work', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
+      const started: string[] = [];
+      defineFakeEngine({
+        listRuns: () => [work],
+        startRun: ({ workflow }: { workflow: string }) => (
+          started.push(workflow),
+          { ...work, id: `run-${started.length}`, workflow }
+        ),
+      });
+      rmSync(join(Effect.runSync(readDataDir), 'plugins', 'folder'), { recursive: true, force: true });
+      const registry = await readPlugins(list, settings, { dir: trackers, launch: makeProcessArgs });
+      const host = { data: tmp('tracker-watch-close-data'), env: {} };
+      const instances = [{ name: 'a', on: { issue: {}, retro: { closed: {} } }, tracker: { plugin: 'folder', dir } }];
+      try {
+        await registry.instancesChanged.folder!({ ...host, instances });
+        const at = new Date().toISOString();
+        appendIssueAt(
+          issuePath(dir, 7, 'events.jsonl'),
+          `${JSON.stringify(makeTestEvent({ issue: 7, kind: 'closed', actor: 'morgan', trusted: true, at }))}\n`
+        );
+        await sleep(500);
+        expect(started).toEqual([]);
+        await vi.waitFor(() => expect(started).toEqual(['retro']), { timeout: 4000 });
+      } finally {
+        await registry.instancesChanged.folder!({ ...host, instances: [] });
+      }
     }
-  });
+  );
 });

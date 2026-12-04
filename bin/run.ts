@@ -49,7 +49,7 @@ import {
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, readTrackerEvents, start } from '../src/main.ts';
-import { makeWatchHost, runTrackerIntake, type ServedInstance } from '../src/run/watch.ts';
+import { makeWatchHost, makeWatchInstance, type ServedInstance } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
@@ -670,8 +670,9 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string, l
       )
   );
   await watching.serve(served);
-  if (trackerSetup.intake)
-    await runTrackerIntake(served, trackerSetup.intake).catch((e: Error) => console.error(`intake: ${e.message}`));
+  await trackerSetup
+    .intake?.({ instances: [makeWatchInstance(trackerSetup.tracker, served)] })
+    .catch((e: Error) => console.error(`intake: ${e.message}`));
   await watching.stop();
   const stop = watchRuns(i, issue);
   const runs = await start(
@@ -968,8 +969,10 @@ async function serveLocked(
         { ...(pool && { watches: setup.watches, lap }), sweep: () => woken?.abort() }
       );
       if (loaded && !unserve) unserve = await watching.serve(served);
-      if (values.once && loaded && setup.intake)
-        await runTrackerIntake(served, setup.intake).catch((e: Error) => console.error(`${tag}intake: ${e.message}`));
+      if (values.once && loaded)
+        await setup
+          .intake?.({ instances: [makeWatchInstance(setup.tracker, served)] })
+          .catch((e: Error) => console.error(`${tag}intake: ${e.message}`));
       if (why) console.error(tag + why);
       else {
         const decided: RunRecord[] = await sync();

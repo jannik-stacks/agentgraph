@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Event, WatchInstance } from '../src/plugin.ts';
 import { makeIntake } from '../src/plugins/intake.ts';
@@ -120,7 +120,7 @@ describe('syncWithIntake', () => {
     const taken = world();
     const before = shape(await services(plain, []).run(syncIssue(small, { issue: 7 })));
     const after = shape(await syncWithIntake(taken, services(taken, []).run, small, { issue: 7 }));
-    const cursor = readFileSync(join(taken.data, 'plugins', 'folder', 'intake', 'cursor'), 'utf8');
+    const cursor = readFileSync(join(taken.data, 'plugins', 'folder', basename(dirname(taken.data)), 'cursor'), 'utf8');
     expect([after, Number.isNaN(Date.parse(cursor))]).toEqual([before, false]);
   });
 });

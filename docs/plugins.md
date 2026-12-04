@@ -22,7 +22,7 @@ This plugin logs issue status changes and how many runs are live. Its settings a
 
 | Hook or field                | Input                                                             | Result                                                                          |
 | ---------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `hooks['instances.changed']` | `{ instances: { name, on }[] }`, the served instances.            | No result. The hook does one pass and starts or stops the plugin's own loop.    |
+| `hooks['instances.changed']` | `{ instances: { name, on, tracker? }[] }`, the served instances.  | No result. The hook does one pass and starts or stops the plugin's own loop.    |
 | `hooks['session.checked']`   | Labels, events, spend, command timeout and optional timeout stop. | `SessionResult`: optional metadata, timeout, cost note, call and measure watch. |
 | `hooks['status.changed']`    | `{ from?: Status, to: Status }`.                                  | No result.                                                                      |
 | `handles`                    | A list of `Rpc.make` request contracts.                           | Each request has a function under its tag in `hooks`.                           |
@@ -134,7 +134,7 @@ export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<(
 
 A loop starts each non-tracker watch and the selected tracker's watch, once per plugin name across its instances. `readInstances()` lists the instances the plugin serves and their workflow `on` maps. A watch gets a `signal`; stopping the watch aborts it and every request the watch is waiting on. See [run starts](workflows.md#run-starts) for event ownership and schedule slots. <!-- code: src/services.ts#pickTracker src/run/watch.ts#makeWatchHost -->
 
-A `definePlugin` plugin that runs its own loop handles the `instances.changed` hook. The engine sends it `{ instances: { name, on }[] }`, the instances the process serves with only the plugin's settings key in each `on` map, when an instance is served or unserved, and `[]` when the loop stops. The hook does one pass before it returns, so `agi loop --once` and a foreground drive run the pass once and then stop it. `repeatPass(key, running, pass)` in `@jannik-stacks/agi/plugins` aborts the loop under `key` and, while `running`, runs `pass` and runs it again after the milliseconds it returns. When a served plugin's process exits on its own, the engine starts it again and sends the last list. <!-- code: src/requests.ts#InstancesChanged src/run/watch.ts#makeWatchHost src/plugins/poll.ts#repeatPass src/serve.ts#makeServedPlugin src/plugins/schedule.ts -->
+A `definePlugin` plugin that runs its own loop handles the `instances.changed` hook. The engine sends it `{ instances: { name, on, tracker? }[] }`, the instances the process serves with only the plugin's settings key in each `on` map, when an instance is served or unserved, and `[]` when the loop stops. `tracker` is the instance's tracker binding, as `host.tracker` carries it to tracker handlers. The hook does one pass before it returns, so `agi loop --once` and a foreground drive run the pass once and then stop it. `repeatPass(key, running, pass)` in `@jannik-stacks/agi/plugins` aborts the loop under `key` and, while `running`, runs `pass` and runs it again after the milliseconds it returns. When a served plugin's process exits on its own, the engine starts it again and sends the last list. <!-- code: src/requests.ts#InstancesChanged src/run/watch.ts#makeWatchHost src/plugins/poll.ts#repeatPass src/serve.ts#makeServedPlugin src/plugins/schedule.ts -->
 
 `deliver({ instance, events, sweep })` returns `{ added, dropped }` or `{ why }`. The inbox deduplicates events, drops malformed or future-dated entries (over five minutes ahead), and rejects entries with a source or a call. A sweep requests a tracker scan. <!-- code: src/run/watch.ts#makeWatchHost src/run/inbox.ts#appendInboxEvents -->
 
@@ -158,7 +158,7 @@ These helpers need only `call` and a folder, so they work in a plugin's own proc
 
 `startOnClose` starts each workflow with `closed` in its `on` map through `takeEachOnce` under `dir/closed`, keyed by close and workflow. See [run starts](workflows.md#run-starts). <!-- code: src/plugins/closed.ts#startOnClose -->
 
-GitHub and the folder tracker poll each served instance with `pollEvery` in its plugin folder. GitHub delivers what it read into the inbox; the folder tracker requests a sweep when its files change and a file change pokes its poll. Each pass reads the tracker once and runs the [intake](#intake) on the same events. <!-- code: src/plugins/intake.ts#pollServed src/plugins/github.ts#github examples/plugins/trackers/folder.ts#folder -->
+GitHub polls each served instance with `pollEvery` in its plugin folder, delivers what it read into the inbox and runs the [intake](#intake) on the same events. The folder tracker finds its own work from `instances.changed`: for each instance with a tracker folder it polls under `<instance name>/` in its plugin folder, holds an issue's events with `pickReadyEvents` until it was quiet for a second, and passes them to `takeStartEvents`. The first read of a poll holds nothing, since a foreground or `--once` pass stops right after it. A file change pokes the poll, and the folder watch requests a sweep. <!-- code: src/plugins/intake.ts#pollServed src/plugins/github.ts#github examples/plugins/trackers/folder.ts#takeStarts -->
 
 ### Poll files
 
@@ -167,13 +167,14 @@ GitHub and the folder tracker poll each served instance with `pollEvery` in its 
 | `cursor`                                        | Poll read position as an ISO timestamp.                                                                  |
 | `held.json`                                     | `{ due?, events }`: events waiting for debounce and the earliest release time in epoch milliseconds.     |
 | `pulls.json`                                    | GitHub's mapping from pull request numbers to owning issue numbers. It groups their events for debounce. |
-| `intake/cursor`                                 | Read position of the intake when the CLI runs it alone.                                                  |
+| `intake/cursor`                                 | GitHub's intake read position when the CLI runs it alone.                                                |
+| `<instance name>/`                              | The folder tracker's `cursor`, `held.json`, `intake/` and `closed/` for one instance.                    |
 | `intake/taken.json`, `closed/taken.json`        | `{ taken, waiting }` of `takeEachOnce`: key to `{ at, run?, tried? }`, and the items offered again.      |
 
 ## Engine commands
 
 ```ts
-readInstances(): { name, on }[]
+readInstances(): { name, on, tracker? }[]
 startRun({ instance, workflow, subject, text?, step? }): Run
 tellRun({ id, instance?, text }): Run
 endSession({ id, instance?, why }): Run
@@ -190,7 +191,9 @@ A plugin imports `engine` and calls them with `call`, such as `call(engine.listR
 
 ## Intake
 
-A tracker plugin may serve `intake(context)`: read the tracker since its cursor, act through `context.call`, then return. `context.instances` lists the served instances with their `on` blocks. The CLI runs it once before it drives an issue in the foreground and before `agi loop --once`; the GitHub and folder trackers run the same pass on the events each poll reads. `makeIntake` returns both. It offers trusted label, unlabel, reopen and field events to `takeEachOnce` under `intake/`. The shipped trackers build theirs with `makeIntake`, which takes a trusted label, a reopen with the label on, or entry into an `issues` column and calls `startRun` with the event's time as `at`. Then the tracker reacts with eyes on the issue and, for a column start, adds the workflow's label with its own client. An event older than a run on the issue, or followed by another add or removal of the same label, starts nothing. While a live run holds the issue, the event waits in `intake/taken.json` for a later pass. Removing the label stops the live runs of workflows with that label. Each pass then starts the `on: closed` workflows for the closes it read, so the foreground and `--once` start them too. On an empty data folder, `startRun` first [rebuilds it](runs.md#the-data-folder) from the tracker and refuses while the tracker cannot give its runs back. <!-- code: src/plugin.ts#PluginIntake src/plugins/intake.ts#makeIntake src/plugins/poll.ts#takeEachOnce src/plugins/closed.ts#startOnClose src/run/start.ts#restoreRuns src/run/watch.ts#runTrackerIntake -->
+A tracker plugin may serve `intake(context)`: read the tracker since its cursor, act through `context.call`, then return. `context.instances` lists the served instances with their `on` blocks. The CLI runs it once before it drives an issue in the foreground and before `agi loop --once`; GitHub runs the same pass on the events each poll reads, and `makeIntake` returns both. The folder tracker has no intake; it runs the same steps from its `instances.changed` hook.
+
+`takeStartEvents` offers trusted label, unlabel, reopen and field events to `takeEachOnce` under `intake/`. It takes a trusted label, a reopen with the label on, or entry into an `issues` column and calls `startRun`. Then the tracker reacts with eyes on the issue and, for a column start, adds the workflow's label with its own client. An event older than a run of the same workflow on the issue, or followed by another add or removal of the same label, starts nothing. The engine keeps one live run per issue: while one holds it, the event waits in `intake/taken.json` for a later pass, so two workflows started by one reopen run one after the other. Removing the label stops the live runs of workflows with that label. Each pass then starts the `on: closed` workflows for the closes it read, so the foreground and `--once` start them too. On an empty data folder, `startRun` first [rebuilds it](runs.md#the-data-folder) from the tracker and refuses while the tracker cannot give its runs back. <!-- code: src/plugin.ts#PluginIntake src/plugins/intake.ts#makeIntake src/plugins/intake.ts#takeStartEvents src/plugins/poll.ts#takeEachOnce src/plugins/closed.ts#startOnClose src/run/start.ts#restoreRuns src/run/start.ts#startProposedRun bin/run.ts#runIssueInForeground -->
 
 ## Trackers
 

@@ -13,7 +13,7 @@ import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, readGit } from '..
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
 import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
-import { makePlugin, makePluginFiles, type PluginWatch } from '../../../src/plugin.ts';
+import { definePlugin, makePlugin, makePluginFiles, pickReadyEvents, pollEvery, type PluginWatch } from '../../../src/plugin.ts';
 import type { Proposal } from '../../../src/proposal.ts';
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../../../src/read.ts';
 import { formatInstanceFlags } from '../../../src/status.ts';
@@ -31,7 +31,7 @@ import {
 import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
-import { makeIntake, pollServed } from '../../../src/plugins/intake.ts';
+import { takeStartEvents } from '../../../src/plugins/intake.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
 import {
   getStatusHeader,
@@ -83,22 +83,55 @@ export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A>
   }
 };
 
-const folderIntake = makeIntake(
-  (_, { dir = '' }) =>
-    (issue, proposal) =>
-      Effect.runPromise(
-        makeFolder({ plugin: 'folder', dir }).write({ proposal }, { subject: { plugin: 'folder', id: String(issue) }, operation: randomUUID() })
-      ),
-  async () => me
-);
+const writeFolder = (dir: string) => (issue: number, proposal: Proposal) =>
+  Effect.runPromise(
+    makeFolder({ plugin: 'folder', dir }).write({ proposal }, { subject: { plugin: 'folder', id: String(issue) }, operation: randomUUID() })
+  );
+
+const watchEdits = (dir: string, changed: () => void) =>
+  watchFolder(dir, { recursive: true }, (_, file) => {
+    if (file !== basename(dir) && !file?.startsWith('.tracker.lock')) changed();
+  });
+
+const polls = new Map<string, { poll: ReturnType<typeof pollEvery>; watcher: FSWatcher }>();
+
+const takeStarts = definePlugin({
+  name: 'folder',
+  hooks: {
+    'instances.changed': async ({ instances }, { call, files, log }) => {
+      const live = new Map(
+        instances.flatMap(i => (i.tracker?.dir ? [[join(files.dir, i.name), { ...i, tracker: i.tracker }] as const] : []))
+      );
+      for (const [key, { poll, watcher }] of polls)
+        if (key.startsWith(join(files.dir, '/')) && !live.has(key)) {
+          polls.delete(key);
+          watcher.close();
+          await poll.stop();
+        }
+      for (const [dir, i] of live) {
+        if (polls.has(dir)) continue;
+        const folder = makeFolder(i.tracker);
+        const starts = { call, log, instance: i, write: writeFolder(i.tracker.dir!), self: async () => me };
+        let first = true;
+        const poll = pollEvery(
+          dir,
+          async since => {
+            const found = await Effect.runPromise(folder.events(since));
+            const events = first ? found : await pickReadyEvents(dir, found, { debounceMs: 1000 });
+            first = false;
+            await takeStartEvents(starts, events, { dir, since });
+          },
+          { everyMs: 60_000 }
+        );
+        polls.set(dir, { poll, watcher: watchEdits(i.tracker.dir!, poll.poke) });
+        await poll.first;
+      }
+    },
+  },
+});
 
 const watchTrackerEdits: PluginWatch = async context => {
   const watchers = new Map<string, FSWatcher>();
-  const poll = pollServed(
-    context,
-    (i, since) => folderIntake.takeEvents({ ...context, instances: [i] }, i, since).then(() => []),
-    { gapMs: 1000 }
-  );
   const update = async () => {
     const instances = await context.readInstances();
     const live = new Map(instances.flatMap(i => (i.dir ? [[i.name, i.dir] as const] : [])));
@@ -111,18 +144,13 @@ const watchTrackerEdits: PluginWatch = async context => {
       if (!watchers.has(name))
         watchers.set(
           name,
-          watchFolder(dir, { recursive: true }, (_, file) => {
-            if (file === basename(dir) || file?.startsWith('.tracker.lock')) return;
-            poll.poke(name);
-            void context.deliver({ instance: name, events: [], sweep: true });
-          })
+          watchEdits(dir, () => void context.deliver({ instance: name, events: [], sweep: true }))
         );
   };
   await update();
   const timer = setInterval(() => void update(), 1000);
   return async () => {
     clearInterval(timer);
-    await poll.stop();
     for (const watcher of watchers.values()) watcher.close();
   };
 };
@@ -681,13 +709,13 @@ const sendPack = async (dir: string, checkout: string, list: string) => {
   return join(packs, `pack-${id}.keep`);
 };
 
-export const folder = () =>
-  makePlugin({
+export const folder = () => ({
+  ...takeStarts,
+  ...makePlugin({
     name: 'folder',
     env: ['AGENTGRAPH_TRACKER_DIR'],
     triggers: { ...reviewTriggers, closed: closedTrigger },
     watch: watchTrackerEdits,
-    intake: folderIntake.intake,
     cli: verbs,
     handles: makeSubjectHandlers({
       read: (_, { tracker, subject }) => makeFolder(tracker).read(readIssueNumber(subject)),
@@ -709,7 +737,10 @@ export const folder = () =>
         return Effect.succeed({ origin: mirror, mirror, local: true as const });
       },
     }),
-  });
+  }),
+});
+
+export default folder();
 
 export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[]) => {
   const handles = folder().handles ?? {};

@@ -26,7 +26,7 @@ import { replaySession } from './doubles/session.ts';
 import { harnesses, loadShippedGraph, seeded, readTestSetup } from './fixtures.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { pickTriggerSettings } from '../src/run/events.ts';
-import { runTrackerIntake } from '../src/run/watch.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import { git, issuePath } from './kit.ts';
 import { type SessionEvent, SandboxError, type TrackerError } from '../src/types.ts';
 
@@ -39,28 +39,27 @@ export const takeFolderIntake = async (
   services: Parameters<typeof main>[1]
 ) => {
   const loaded = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
-  const { intakes } = await readPlugins([folder()]);
-  await runTrackerIntake(
-    {
-      name: 'seed',
-      repo: 'acme/app',
-      every: 5,
-      dir,
-      data,
-      graph: loaded,
-      tracker: 'folder',
-      watches: {},
-      readEvents: since =>
-        Effect.runPromise(
-          readSubjectEvents(since, pickTriggerSettings(loaded)).pipe(Effect.provide(makeFolderLayer(dir)))
-        ),
-      drive: instruction =>
-        main({ graph: sandboxGraph, issue: 'all', data, instruction, queue: true, setup }, services),
-      lap: () => {},
-      sweep: () => {},
-    },
-    more => intakes.folder!({ data, env: {}, ...more })
-  );
+  const { instancesChanged } = await readPlugins([folder()]);
+  const watching = makeWatchHost();
+  await watching.serve({
+    name: 'seed',
+    repo: 'acme/app',
+    every: Infinity,
+    dir,
+    data,
+    graph: loaded,
+    tracker: 'folder',
+    watches: {},
+    instancesChanged: { folder: more => instancesChanged.folder!({ data, env: {}, ...more }) },
+    readEvents: since =>
+      Effect.runPromise(
+        readSubjectEvents(since, pickTriggerSettings(loaded)).pipe(Effect.provide(makeFolderLayer(dir)))
+      ),
+    drive: instruction => main({ graph: sandboxGraph, issue: 'all', data, instruction, queue: true, setup }, services),
+    lap: () => {},
+    sweep: () => {},
+  });
+  await watching.stop();
 };
 
 const runOn = <A>(i: Pick<Instance, 'tracker' | 'owner'>, effect: Effect.Effect<A, TrackerError, Subjects>) =>

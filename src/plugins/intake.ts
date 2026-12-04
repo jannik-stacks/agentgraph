@@ -19,7 +19,7 @@ type Write = (issue: number, proposal: Proposal) => Promise<unknown>;
 
 const formatKey = (m: Event) => `${m.issue}:${m.kind}:${m.id}`;
 
-const readIssues = (i: WatchInstance, workflow: string) => {
+const readIssues = (i: Pick<WatchInstance, 'on'>, workflow: string) => {
   const t = i.on[workflow]?.issues;
   return Schema.is(IssueTrigger)(t) ? t : null;
 };
@@ -32,10 +32,14 @@ const isStart = (t: typeof IssueTrigger.Type, m: Event) =>
     m.field.value === t.column &&
     (t.project === undefined || t.project === m.field.project));
 
+type Starts = Pick<IntakeContext, 'call' | 'log'> & {
+  instance: Pick<WatchInstance, 'name' | 'on'>;
+  write: Write;
+  self: () => Promise<string>;
+};
+
 const takeEvent = async (
-  { call, log }: Pick<IntakeContext, 'call' | 'log'>,
-  i: WatchInstance,
-  write: Write,
+  { call, log, instance: i, write }: Starts,
   m: Event,
   events: readonly Event[],
   tried?: string
@@ -86,19 +90,27 @@ const takeEvent = async (
 
 const isOffered = (m: Event) => m.trusted && ['label', 'unlabel', 'reopened', 'field'].includes(m.kind);
 
+export const takeStartEvents = (
+  starts: Starts,
+  events: readonly Event[],
+  { dir, since }: { dir: string; since: string }
+) =>
+  takeEachOnce(join(dir, 'intake'), events.filter(isOffered), {
+    since,
+    key: formatKey,
+    take: (m, tried) => takeEvent(starts, m, events, tried),
+  }).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));
+
 export const makeIntake = (
   makeWrite: (context: IntakeContext, i: WatchInstance) => Write,
   self: (context: IntakeContext, i: WatchInstance) => Promise<string>
 ) => {
   const takeEvents = async (context: IntakeContext, i: WatchInstance, since: string) => {
     const events = await i.readEvents(since);
-    await takeEachOnce(join(i.files.dir, 'intake'), events.filter(isOffered), {
-      since,
-      key: formatKey,
-      take: (m, tried) => takeEvent(context, i, makeWrite(context, i), m, events, tried),
-    })
-      .then(() => startOnClose(context.call, i, events, { dir: i.files.dir, since, self: () => self(context, i) }))
-      .catch((e: Error) => context.log(`intake ${i.name}: ${e.message}`));
+    const starts = { ...context, instance: i, write: makeWrite(context, i), self: () => self(context, i) };
+    await takeStartEvents(starts, events, { dir: i.files.dir, since }).catch((e: Error) =>
+      context.log(`intake ${i.name}: ${e.message}`)
+    );
     return events;
   };
   const intake: PluginIntake = async context => {

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { ConfigProvider, Effect, Layer } from 'effect';
 import { onTestFinished } from 'vitest';
 import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
@@ -18,7 +18,7 @@ import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { pickTriggerSettings } from '../src/run/events.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { runTrackerIntake } from '../src/run/watch.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
@@ -140,25 +140,26 @@ export const takeIntake = async (
   run: ReturnType<typeof services>['run'],
   graph: Graph
 ) => {
-  const { intakes } = await readPlugins([folder()]);
-  await makePluginFiles(where.data, 'folder').write('intake/cursor', '2000-01-01T00:00:00.000Z');
-  await runTrackerIntake(
-    {
-      name: where.data,
-      repo: 'acme/app',
-      every: 5,
-      dir: where.tracker,
-      data: where.data,
-      graph,
-      tracker: 'folder',
-      watches: {},
-      readEvents: since => run(readSubjectEvents(since, pickTriggerSettings(graph))),
-      drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
-      lap: () => {},
-      sweep: () => {},
-    },
-    more => intakes.folder!({ data: where.data, env: {}, ...more })
-  );
+  const { instancesChanged } = await readPlugins([folder()]);
+  const name = basename(dirname(where.data));
+  await makePluginFiles(where.data, 'folder').write(`${name}/cursor`, '2000-01-01T00:00:00.000Z');
+  const watching = makeWatchHost();
+  await watching.serve({
+    name,
+    repo: 'acme/app',
+    every: Infinity,
+    dir: where.tracker,
+    data: where.data,
+    graph,
+    tracker: 'folder',
+    watches: {},
+    instancesChanged: { folder: more => instancesChanged.folder!({ data: where.data, env: {}, ...more }) },
+    readEvents: since => run(readSubjectEvents(since, pickTriggerSettings(graph))),
+    drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
+    lap: () => {},
+    sweep: () => {},
+  });
+  await watching.stop();
 };
 
 export const syncWithIntake = async (

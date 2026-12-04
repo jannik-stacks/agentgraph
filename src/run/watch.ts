@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import { makeHandler } from '../define.ts';
 import { defineEngine } from '../dispatch.ts';
 import type { Graph } from '../folder.ts';
-import { type IntakeContext, makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
+import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
 import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
@@ -21,15 +21,14 @@ export type ServedInstance = Omit<WatchInstance, 'files' | 'on'> & {
   watches: Record<string, Watch>;
   instancesChanged?: Record<string, (more: { instances: ReturnType<typeof readOn>[] }) => Promise<unknown>>;
   tracker: string;
-  graph: Pick<Graph, 'workflows' | 'commands'>;
+  graph: Pick<Graph, 'workflows' | 'commands' | 'trust'>;
   data: string;
   drive: (instruction: Instruction) => Promise<RunRecord[]>;
   lap: () => void;
   sweep: () => void;
 };
-type Intake = (more: Pick<IntakeContext, 'instances'>) => Promise<void>;
 
-const makeWatchInstance = (
+export const makeWatchInstance = (
   plugin: string,
   { watches: _, instancesChanged: _c, tracker: _t, graph, drive: _d, lap: _l, sweep: _s, data, ...i }: ServedInstance
 ): WatchInstance => ({
@@ -38,7 +37,11 @@ const makeWatchInstance = (
   files: makePluginFiles(data, plugin),
 });
 
-const readOn = (i: Pick<ServedInstance, 'name' | 'graph'>) => ({ name: i.name, on: pickTriggerSettings(i.graph) });
+const readOn = ({ name, graph, tracker, dir }: ServedInstance) => ({
+  name,
+  on: pickTriggerSettings(graph),
+  tracker: { plugin: tracker, ...(dir !== undefined && { dir }), ...(graph.trust && { trust: graph.trust }) },
+});
 
 const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
 
@@ -115,13 +118,6 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
 };
 
 defineEngine(makeEngine(() => [...served.values()]));
-
-export const runTrackerIntake = async (i: ServedInstance, intake: Intake) => {
-  served.set(i.name, i);
-  await intake({ instances: [makeWatchInstance(i.tracker, i)] }).finally(
-    () => served.get(i.name) === i && served.delete(i.name)
-  );
-};
 
 export const makeWatchHost = () => {
   const retries = new Map<string, NodeJS.Timeout>();
