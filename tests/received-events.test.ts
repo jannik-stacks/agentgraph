@@ -112,7 +112,7 @@ it('counts each human action once across runs, inside each run, and only waits f
       received(31),
       saved(6, { status: 'waiting', reason: 'Done?' }),
       saved(10, { status: 'running' }, ['reason']),
-      saved(11, { status: 'waiting', waiting: { on: 'engine', error: 'SessionStop' } }),
+      saved(11, { status: 'waiting', waiting: { on: 'engine' } }),
       saved(12, { status: 'waiting', waiting: { on: 'run', id: 'child' } }),
       saved(13, { status: 'waiting' }, ['waiting']),
     ],
@@ -183,7 +183,9 @@ it('lets a quiet run take an engine call and still ignore comments', async () =>
     Effect.gen(function* () {
       yield* startRun(run);
       const t = { number: 7, title: 't', body: '', state: 'open' as const, labels: [], author: 'm', url: '' };
-      return yield* readEventOutcome(graph, quiet, run, { issue: { ...t, events: [said('c', 'stop it', later), stop] } });
+      return yield* readEventOutcome(graph, quiet, run, {
+        issue: { ...t, events: [said('c', 'stop it', later), stop] },
+      });
     }).pipe(Effect.provide([fileStore(tmp('quiet-call')), makeFolderLayer(tmp('quiet-call-tracker'))]))
   );
   expect(heard?.outcome).toEqual({ kind: 'stop', why: 'enough' });

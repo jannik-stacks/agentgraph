@@ -421,7 +421,7 @@ describe('coworker', () => {
       ...begin(two.workflows.issue, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
       step: 'polish',
       status: 'waiting' as const,
-      waiting: { on: 'engine' as const, error: 'SessionStop' as const },
+      waiting: { on: 'engine' as const },
       retried: true as const,
       answers,
       eventCursor: '2026-10-16T00:00:01.000Z',

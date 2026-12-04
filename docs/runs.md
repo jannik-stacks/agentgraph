@@ -42,7 +42,7 @@ The loader rejects unknown fields. <!-- code: src/settings.ts#InstanceFile src/i
 | `title`, `body`, `eventCursor` | Last issue text and event intake position. |
 | `step`, `status`, `tries`, `rounds` | Current step, run state, failed tries in the step and returns per step. |
 | `sessions`, `judges`, `reported` | Saved step and judge sessions, and step reports for later steps. |
-| `waiting`, `reason`, `feedback` | Wait target, reason for waiting or stopping, and context for the next try. A wait target holds a child run ID, the cause of an engine error, or a plugin name and reason. |
+| `waiting`, `reason`, `feedback` | Wait target, reason for waiting or stopping, and context for the next try. A wait target holds a child run ID, `engine` for an engine error, or a plugin name and reason. The cause of an engine error stays in the trace, so checkpoints on the tracker never carry it. |
 | `retried`, `restarted` | Engine failure retry used and run stopped for a restart. |
 | `minutes`, `costNote` | Session hook timeout in minutes and cost annotation for status. |
 | `answers`, `replyTo`, `statusUnsynced` | Questions with answers, reply destinations and pending status write. |

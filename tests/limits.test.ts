@@ -328,7 +328,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const late = world();
     const { seen, drive } = timingOut(late);
     const parked = await drive(fresh(), off);
-    expect([parked.waiting, seen.opened]).toEqual([{ on: 'engine', error: 'SessionStop: ' }, 2]);
+    expect([parked.waiting, seen.opened]).toEqual([{ on: 'engine' }, 2]);
   });
 
   it('lets no repo plugin clear a wait made by limits or raise its timeout', async () => {

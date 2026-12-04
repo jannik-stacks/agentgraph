@@ -52,10 +52,7 @@ const Flag = Schema.optionalKey(Schema.Literal(true));
 const Waiting = Schema.optionalKey(
   Schema.Union([
     Schema.Struct({ on: Schema.Literal('run'), id: Schema.String }),
-    Schema.Struct({
-      on: Schema.Literal('engine'),
-      error: Schema.optionalKey(Schema.String),
-    }),
+    Schema.Struct({ on: Schema.Literal('engine') }),
     Schema.Struct({ on: Schema.String.check(Schema.isPattern(ownerPattern)), why: Schema.String }),
   ])
 );
@@ -468,7 +465,7 @@ export const formatReason = ({ reason, waiting }: Pick<Run, 'reason' | 'waiting'
     : waiting && 'why' in waiting
       ? waiting.why
       : waiting
-        ? `Stopped by an engine error${waiting.error ? ` (${waiting.error})` : ''}.`
+        ? 'Stopped by an engine error.'
         : reason;
 
 export const isWaitingOnPeople = (run: Partial<Pick<Run, 'status' | 'waiting'>>) =>

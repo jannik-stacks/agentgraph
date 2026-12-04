@@ -1005,8 +1005,9 @@ describe('drive', () => {
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), missing, replaySession([]));
     const parked = await Effect.runPromise(runSteps(w, fresh(), graph).pipe(Effect.provide(layer)));
-    expect(parked).toMatchObject({ status: 'waiting', waiting: { on: 'engine', error: `SandboxError: ${detail}` } });
-    expect(readTrace(where.data, 'run-7').filter(t => 'outcome' in t)).toHaveLength(1);
+    expect(parked).toMatchObject({ status: 'waiting', waiting: { on: 'engine' } });
+    const outcomes = readTrace(where.data, 'run-7').flatMap(t => ('outcome' in t ? [t.outcome] : []));
+    expect(outcomes).toEqual([{ kind: 'ask', question: `SandboxError: ${detail}` }]);
   });
 
   it('parks the run at its step when a session cannot run, and an answer tries that step again', async () => {
@@ -1014,7 +1015,7 @@ describe('drive', () => {
     const { run } = services(where, []);
     const parked = await run(runSteps(w, { ...fresh(), feedback: 'fix the typo' }, graph));
     expect(parked).toMatchObject({ step: 'triage', status: 'waiting', feedback: 'fix the typo' });
-    expect(parked.waiting).toEqual({ on: 'engine', error: 'SessionStop: no scripted session left' });
+    expect(parked.waiting).toEqual({ on: 'engine' });
     const stops = readTrace(where.data, 'run-7').flatMap(t => ('outcome' in t ? [t.outcome] : []));
     expect(stops).toContainEqual({ kind: 'ask', question: 'SessionStop: no scripted session left' });
     const sessions = readTrace(where.data, 'run-7').flatMap(t => ('session' in t ? [t.session] : []));

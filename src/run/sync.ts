@@ -380,7 +380,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           if (!settled) return yield* store.put({ ...((yield* store.get(run.id)) ?? run), eventCursor: last });
           if ('failed' in settled && took.every(isRemark)) return;
           if ('failed' in settled) {
-            const parked = { ...settled.run, waiting: { on: 'engine', error: settled.failed }, retried: true } as const;
+            const parked = { ...settled.run, waiting: { on: 'engine' }, retried: true } as const;
             return yield* store.put(
               run.retried ? yield* writeStatus(w, parked, graph) : { ...settled.run, retried: true }
             );

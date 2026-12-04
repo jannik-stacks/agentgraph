@@ -855,7 +855,7 @@ describe('a run parked by an engine error', () => {
     await putRun(where, {
       ...begin(graph.workflows.router!, { id: 'router-1', subject: makeIssueSubject(1), started: at(0) }),
       status: 'waiting',
-      waiting: { on: 'engine', error: 'SandboxError' },
+      waiting: { on: 'engine' },
       retried: true,
     });
     const step = 'router';
@@ -885,7 +885,7 @@ describe('a pass', () => {
     await putRun(where, {
       ...begin(graph.workflows.router!, { id: 'router-2', subject: makeIssueSubject(2), started: at(0) }),
       status: 'waiting',
-      waiting: { on: 'engine', error: 'SandboxError' },
+      waiting: { on: 'engine' },
     });
     await Effect.runPromise(
       Effect.flatMap(Store, s => s.trace('router-2', { at: at(9), step: 'router', saved: { status: 'waiting' } })).pipe(

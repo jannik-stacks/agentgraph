@@ -27,7 +27,7 @@ const graph = { ...small, workflows: { retro: flow } };
 const parked = (id: string): Run => ({
   ...begin(flow, { id, subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
   status: 'waiting',
-  waiting: { on: 'engine', error: 'SessionStop' },
+  waiting: { on: 'engine' },
   retried: true,
   feedback: 'Keep the original feedback.',
 });
@@ -99,7 +99,7 @@ describe('resume', () => {
         findRunsWaitingOnPeople([paused])
           .flatMap(r => formatNextSteps(r))
           .join('\n')
-      ).toContain('retro-7 retro #7 is waiting: Stopped by an engine error (');
+      ).toContain('retro-7 retro #7 is waiting: Stopped by an engine error.');
     },
     60_000
   );
@@ -109,7 +109,7 @@ describe('resume', () => {
     const { retried: _retried, ...notRetried } = parked('not-retried');
     const runs: Run[] = [
       parked('retro-1'),
-      { ...parked('retro-2'), waiting: { on: 'engine', error: 'SandboxError' } },
+      { ...parked('retro-2'), waiting: { on: 'engine' } },
       asking('question', 'Which version?'),
       asking('cancelled', 'Cancelled by a person.'),
       { ...parked('done'), status: 'done' },

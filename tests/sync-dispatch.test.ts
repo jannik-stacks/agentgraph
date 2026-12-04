@@ -511,7 +511,7 @@ describe('a tell to a run parked by an engine error', () => {
   const parked: Run = {
     ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: minutesAgo(120) }),
     status: 'waiting',
-    waiting: { on: 'engine', error: 'SessionStop' },
+    waiting: { on: 'engine' },
     retried: true,
   };
   const { on: _on, ...work } = small.workflows.issue!;

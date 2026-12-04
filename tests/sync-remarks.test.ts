@@ -1286,7 +1286,7 @@ describe('a plain comment on the pull request of a run', () => {
           ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
           step: 'implement',
           status: 'waiting',
-          waiting: { on: 'engine', error: 'SessionStop' },
+          waiting: { on: 'engine' },
         })
       )
     );
@@ -1378,16 +1378,14 @@ describe('a plain comment on the pull request of a run', () => {
     const { where, specs, run } = setup([start('f'), reply(answer)]);
     await run(waiting(where));
     say(where, inline(asked, '2026-10-16T00:00:05.000Z'));
-    const park = (waiting?: { on: 'engine'; error: 'SessionStop' }) =>
+    const park = (waiting?: { on: 'engine' }) =>
       Effect.flatMap(Store, s =>
         Effect.flatMap(s.get('run-7'), r => {
           const { waiting: _waiting, retried: _retried, ...rest } = r!;
           return s.put({ ...rest, ...(waiting && { waiting, retried: true }) });
         })
       );
-    await run(
-      Effect.andThen(park({ on: 'engine', error: 'SessionStop' }), syncIssue(merging, { issue: 7, marked: true }))
-    );
+    await run(Effect.andThen(park({ on: 'engine' }), syncIssue(merging, { issue: 7, marked: true })));
     expect([specs.length, readPendingKeys(where)]).toEqual([0, ['8:2026-10-16T00:00:05.000Z']]);
     await run(Effect.andThen(park(), syncIssue(merging, { issue: 7, marked: true })));
     expect([specs.length, readBodies(where, 8), readPendingKeys(where)]).toEqual([1, [answer.body], []]);

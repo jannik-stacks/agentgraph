@@ -8,7 +8,8 @@ import { readInstallationReach } from '../src/plugins/github.ts';
 import { readEngineErrors } from '../src/engine.ts';
 import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { type Run } from '../src/types.ts';
+import { formatReason, type Run } from '../src/types.ts';
+import { makeOutcomeLine } from '../src/trace.ts';
 import { makeRun, makeIssueSubject } from './kit.ts';
 
 const { privateKey } = generateKeyPairSync('rsa', {
@@ -125,10 +126,18 @@ it('lists a run at its limits with what to do', () => {
   expect(findRunsWaitingOnPeople([limited]).flatMap(r => formatNextSteps(r))[0]).toBe(`a issue #3 is waiting: ${why}`);
 });
 
-it('names the cause an engine error recorded and the trace file', () => {
-  const run = makeRun({ id: 'r', status: 'waiting', retried: true });
-  const runs = [
-    { ...run, waiting: { on: 'engine' as const, error: 'SandboxError: root' }, subject: makeIssueSubject(1) },
-  ];
-  expect(readEngineErrors('/d', runs)).toEqual(['cause    SandboxError: root', 'trace    /d/r/trace.jsonl']);
+it('names the cause of an engine error from the trace and keeps it off the run record', async () => {
+  const data = mkdtempSync(join(tmpdir(), 'engine-errors-'));
+  const run = {
+    ...makeRun({ id: 'r', status: 'waiting', retried: true, waiting: { on: 'engine' } }),
+    subject: makeIssueSubject(1),
+  };
+  const store = Effect.runSync(Store.pipe(Effect.provide(fileStore(data))));
+  const question = 'SandboxError: /Users/me/work failed';
+  await Effect.runPromise(store.put(run));
+  await Effect.runPromise(store.trace('r', makeOutcomeLine(run.step, { kind: 'ask', question }, run)));
+  expect([await Effect.runPromise(readEngineErrors(store, data, [run])), formatReason(run)]).toEqual([
+    [`cause    ${question}`, `trace    ${join(data, 'r', 'trace.jsonl')}`],
+    'Stopped by an engine error.',
+  ]);
 });

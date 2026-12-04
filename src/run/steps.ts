@@ -173,7 +173,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       if (!current.retried && !host) return settle({ kind: 'ask', question: why }, { ...current, retried: true });
       return settle(
         { kind: 'ask', question: why },
-        { ...removeThreads(current), status: 'waiting', waiting: { on: 'engine', error: why }, retried: true }
+        { ...removeThreads(current), status: 'waiting', waiting: { on: 'engine' }, retried: true }
       );
     };
     const routes = w.name === findRouter(graph)?.name;

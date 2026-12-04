@@ -351,7 +351,7 @@ await runLocked(dir, async () => {
       }),
       status: 'waiting' as const,
       retried: true as const,
-      waiting: { on: 'engine' as const, error: 'SandboxError' as const },
+      waiting: { on: 'engine' as const },
     };
     await Effect.runPromise(Effect.flatMap(Store, store => store.put(parked)).pipe(Effect.provide(fileStore(data))));
     const flags = ['--dir', sandboxGraph, '--repo', w.seed, '--data', join(w.root, 'instances')];
@@ -407,7 +407,7 @@ await runLocked(dir, async () => {
           ...(status === 'done' && { ended: started }),
           ...(id.endsWith('parked') && {
             retried: true as const,
-            waiting: { on: 'engine' as const, error: 'SandboxError' as const },
+            waiting: { on: 'engine' as const },
           }),
         })
       );
