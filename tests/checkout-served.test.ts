@@ -144,7 +144,14 @@ describe.each(['served', 'in process'] as const)('git %s', form => {
 });
 
 const stopServedGit = async () => {
-  const pid = Number(execFileSync('pgrep', ['-P', String(process.pid), '-f', 'src/plugins/git.ts'], { encoding: 'utf8' }));
+  const pid = Number(
+    execFileSync('ps', ['-ww', '-o', 'pid=,ppid=,command=', '-A'], { encoding: 'utf8' })
+      .split('\n')
+      .map(line => line.trim().split(/\s+/))
+      .find(
+        ([, ppid, ...command]) => ppid === String(process.pid) && command.join(' ').includes('src/plugins/git.ts')
+      )?.[0]
+  );
   process.kill(pid, 'SIGKILL');
   await vi.waitFor(() => expect(isPidRunning(pid)).toBe(false));
 };
