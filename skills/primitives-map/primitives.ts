@@ -5,7 +5,7 @@ import { parse } from 'yaml'
 
 const args = process.argv.slice(2)
 const check = args.includes('--check')
-const ROOT = resolve(args.find((a) => !a.startsWith('--')) ?? join(import.meta.dirname, '..'))
+const ROOT = resolve(args.find((a) => !a.startsWith('--')) ?? '.')
 const SKIP = new Set(['node_modules', '.git', '.claude', 'dist', 'coverage'])
 const problems: string[] = []
 const isFile = (p: string) => existsSync(p) && statSync(p).isFile()

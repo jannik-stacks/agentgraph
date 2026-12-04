@@ -53,13 +53,13 @@ const make = (s: S): Node => {
   return {
     id: p.name, position: { x: (s.x ?? 0) - s.w / 2, y: (s.y ?? 0) - s.h / 2 }, width: s.w, height: s.h,
     data: { label: <div><b>{p.name}</b> <small>({fanIn.get(p.name)} in)</small><br /><small>{p.lines} lines, tests {p.testLines}</small></div> },
-    style: { width: s.w, height: s.h, fontSize: 12, padding: 4, border: `${s.fx != null ? 3 : p.level === 0 ? 2 : 1}px ${p.docs.length || !p.files.length ? 'solid' : 'dashed'} ${p.level === 0 ? '#2563eb' : '#888'}`, background: p.level === 0 ? '#eff6ff' : '#fff' },
+    style: { width: s.w, height: s.h, fontSize: 12, padding: 4, border: `${typeof s.fx === 'number' ? 3 : p.level === 0 ? 2 : 1}px ${p.docs.length || !p.files.length ? 'solid' : 'dashed'} ${p.level === 0 ? '#2563eb' : '#888'}`, background: p.level === 0 ? '#eff6ff' : '#fff' },
   }
 }
 
 const PINS = 'primitives-pins'
 const savePins = () => {
-  try { localStorage.setItem(PINS, JSON.stringify(Object.fromEntries(sn.filter((s) => s.fx != null).map((s) => [s.p.name, [s.fx, s.fy]])))) } catch {}
+  try { localStorage.setItem(PINS, JSON.stringify(Object.fromEntries(sn.filter((s) => typeof s.fx === 'number').map((s) => [s.p.name, [s.fx, s.fy]])))) } catch {}
 }
 const pin = (n: Node, dragging: boolean) => {
   const s = byId.get(n.id)!

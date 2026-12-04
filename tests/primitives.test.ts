@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { tmp, write } from './kit.ts';
 
-const script = resolve(import.meta.dirname, '../primitives/primitives.ts');
+const script = resolve(import.meta.dirname, '../skills/primitives-map/primitives.ts');
 const run = (dir: string, ...args: string[]) =>
   spawnSync(process.execPath, [script, dir, ...args], {
     encoding: 'utf8',
