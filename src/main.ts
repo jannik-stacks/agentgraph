@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { ConfigProvider, Effect, identity, Layer, Struct } from 'effect';
-import { runInstruction, type Instruction } from './run/instruction.ts';
+import { runGatedInstruction, runInstruction, type Instruction } from './run/instruction.ts';
 import { syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
@@ -176,7 +176,9 @@ export const start = (
     const look = (fork?: DriveFork) => {
       const { pool } = one;
       const driven = one.instruction
-        ? runInstruction(graph, one.instruction, one.meta, one.queue)
+        ? pool
+          ? runGatedInstruction(graph, one.instruction, pool.gates, one.meta, one.queue)
+          : runInstruction(graph, one.instruction, one.meta, one.queue)
         : one.poll && pool
           ? Effect.as(scanInbox(graph, one.data, fork, pool.gates), [])
           : one.issue === 'all'

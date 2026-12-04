@@ -16,7 +16,7 @@ import type { Run, StoreError, TrackerError } from '../types.ts';
 
 import { syncIssue, type DriveFork } from './sync.ts';
 
-const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) => {
+export const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) => {
   const gate = gates.get(n) ?? Semaphore.makeUnsafe(1);
   gates.set(n, gate);
   return gate;

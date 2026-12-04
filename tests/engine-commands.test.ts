@@ -1,10 +1,10 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Stream } from 'effect';
+import { Effect, Semaphore, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { readDataDir, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
-import { runInstruction } from '../src/run/instruction.ts';
+import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
@@ -151,5 +151,20 @@ describe('engine commands', () => {
       [['move', { move: 'back', why: 'undo the greeting' }]],
     ]);
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).toContain('Will undo.');
+  });
+
+  it('waits for the issue gate before a command starts a run', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const gate = Semaphore.makeUnsafe(1);
+    await Effect.runPromise(Semaphore.take(gate, 1));
+    const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
+    const call = { verb: 'start', workflow: 'issue', issue: 7, input: {}, id: 'c', at: new Date().toISOString(), source };
+    const started = run(runGatedInstruction(small, call, new Map([[7, gate]]), undefined, true));
+    await new Promise(done => setTimeout(done, 300));
+    const before = await run(Effect.flatMap(Store, s => s.list()));
+    await Effect.runPromise(Semaphore.release(gate, 1));
+    await started;
+    expect([before.length, (await run(Effect.flatMap(Store, s => s.list()))).length]).toEqual([0, 1]);
   });
 });

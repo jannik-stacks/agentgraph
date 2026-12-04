@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { Effect } from 'effect';
+import { Effect, type Semaphore } from 'effect';
 import { findSubjects, readSubject, Subjects } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type VerbCall, findBranchPull, isRunOn, readIssueNumber } from '../event.ts';
@@ -18,6 +18,7 @@ import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 import { runAside } from './aside.ts';
 import { findRunPull, formatRunBranch } from './pull/branch.ts';
 import { parseRunMeta, syncIssue } from './sync.ts';
+import { getGate } from './scan.ts';
 
 export type Instruction =
   | { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number }
@@ -163,4 +164,24 @@ export const runInstruction = (
     return yield* syncIssue(graph, queue ? { ...sync, fork: () => Effect.void } : sync).pipe(
       Effect.provideService(Subjects, { ...subjects, events: () => Effect.succeed([]) })
     );
+  });
+
+export const runGatedInstruction = (
+  graph: Graph,
+  call: Instruction,
+  gates: Map<number, Semaphore.Semaphore>,
+  meta?: Run['meta'],
+  queue?: boolean
+) =>
+  Effect.gen(function* () {
+    const id = 'run' in call ? call.run : undefined;
+    const run = id === undefined ? undefined : yield* Effect.flatMap(Store, s => s.get(id));
+    const given = 'issue' in call ? call.issue : undefined;
+    const issue = run
+      ? readIssueNumber(run.subject)
+      : given !== undefined && 'verb' in call && call.verb !== 'start'
+        ? yield* findPullOwner(graph, given)
+        : given;
+    const driven = runInstruction(graph, call, meta, queue);
+    return yield* issue === undefined ? driven : getGate(gates, issue).withPermits(1)(driven);
   });
