@@ -52,7 +52,7 @@ import {
   readContinuedRun,
   pickEventOutcome,
   findCallEvents,
-  readHookMoves,
+  readClearingEvent,
   writeReceivedEvents,
   runHooks,
   pickOwnerRun,
@@ -331,9 +331,9 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
               ? m.at > (findLastMove(trace) ?? at)
               : human || !isRemark(m) || (m.comment?.at ?? m.at) > (question ?? at)
           );
-          const moves = yield* readHookMoves(graph, w, run, fresh, trace);
+          const cleared = yield* readClearingEvent(graph, w, run, fresh);
           const taken = (m: Event, lined: Event[] = []) => {
-            const o = pickEventOutcome(graph, w, run, { runs: s.runs, ...moves }, m, lined);
+            const o = pickEventOutcome(graph, w, run, { runs: s.runs, cleared }, m, lined);
             return o && (o.kind === 'stop' || run.status !== 'running') ? o : undefined;
           };
           const answers = fresh.filter(m => taken(m));

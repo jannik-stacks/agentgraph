@@ -84,7 +84,7 @@ on: { issues: { label: ready }, comment: answer, changes_requested: answer, merg
 
 The first claimant owns a shared trigger. The registry accepts a duplicate only when its schema and all three optional functions match by identity. <!-- code: src/plugin.ts#readPlugins -->
 
-Each value can be `answer`, `back`, `pass`, `stop` or `none`. For a trusted event the engine considers the event hook's move, the configured moves and then the plugin defaults. It accepts `pass` and `back` only at human waits. In the example, any trusted comment can answer the run. A requested change supplies review text and line comments. A merge leaves the run in place. [Event hooks](plugins.md#event-hooks) <!-- code: tests/load.test.ts src/plugins/defaults.ts#reviewTriggers src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome -->
+Each value can be `answer`, `back`, `pass`, `stop` or `none`. For a trusted event the engine considers the configured moves and then the plugin defaults. It accepts `pass` and `back` only at human waits. In the example, any trusted comment can answer the run. A requested change supplies review text and line comments. A merge leaves the run in place. <!-- code: tests/load.test.ts src/plugins/defaults.ts#reviewTriggers src/verbs.ts#pickEventMove src/verbs.ts#getEventOutcome -->
 
 ## Dispatch
 
@@ -129,7 +129,7 @@ Both reviews name `implement` because they share its checkout and must follow it
 
 The `limits` plugin starts with the nearest `plugins.limits` block. Its default `usd-per-run` is 10. Its `minutes` defaults to the engine command timeout. A trusted label such as `agent:usd-per-run:5` or `agent:minutes:20` replaces that value. The plugin records the value and who set the label. Duplicate or invalid labels and values above `limits-max` in `settings.yaml` make the run wait. Without `limits-max`, any trusted `usd-per-run` label counts, and `minutes` stays at most the engine command timeout. <!-- code: src/plugins/limits.ts#readLimits src/plugins/limits.ts src/keys.ts#readKey -->
 
-Spending above the limit makes the run wait. Spending exactly the limit still passes. A timeout needs a higher minute limit. Change the label or `limits-max` as the recorded reason directs. A trusted event can clear the wait once the new values pass. [Session hooks and totals](plugins.md#reactive-totals) <!-- code: src/plugins/limits.ts#formatRaise src/run/events.ts#readHookMoves src/run/steps.ts#runSteps -->
+Spending above the limit makes the run wait. Spending exactly the limit still passes. A timeout needs a higher minute limit. Change the label or `limits-max` as the recorded reason directs. A trusted event can clear the wait once the new values pass. [Session hooks and totals](plugins.md#reactive-totals) <!-- code: src/plugins/limits.ts#formatRaise src/run/events.ts#readClearingEvent src/run/steps.ts#runSteps -->
 
 ## Base and graph changes
 

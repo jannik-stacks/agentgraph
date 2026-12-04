@@ -61,7 +61,7 @@ const readCheckedPlugins = async (plugins: readonly unknown[], settings: Record<
 };
 
 const hook = (name: string, env?: string[]) =>
-  makePlugin({ name, ...(env && { env }), on: { event: () => undefined, status: () => undefined } });
+  makePlugin({ name, ...(env && { env }), on: { status: () => undefined } });
 
 it('orders hooks by the plugins list', async () => {
   const loaded = await readPlugins([hook('d'), hook('a'), hook('c'), hook('b')]);

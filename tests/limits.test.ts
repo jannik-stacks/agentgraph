@@ -12,7 +12,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { SessionStop } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { transition } from '../src/workflow.ts';
-import { readHookMoves } from '../src/run/events.ts';
+import { readClearingEvent } from '../src/run/events.ts';
 import { fakeDocker, addTestHook, reply, start, withLimits } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { driveStored, fresh, graph, makeTestEvent, readTrace, services, w, world } from './world.ts';
@@ -148,12 +148,12 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const { specs, run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
     const waited = await run(runSteps(w, fresh(), capped));
     const raised = await label(where, 'agent:usd-per-run:3');
-    expect((await run(readHookMoves(capped, w, waited, [raised]))).cleared).toBe(raised.id);
+    expect(await run(readClearingEvent(capped, w, waited, [raised]))).toBe(raised.id);
     for (const other of [
       labelled('agent:needs-answer', 'agentgraph[bot]', false),
       labelled('agent:usd-per-run:3', 'outsider', false),
     ])
-      expect((await run(readHookMoves(capped, w, waited, [other]))).cleared).toBeUndefined();
+      expect(await run(readClearingEvent(capped, w, waited, [other]))).toBeUndefined();
     const resumed = transition(w, waited, { kind: 'answer', text: '' });
     expect(resumed).toMatchObject({ status: 'running', step: 'triage', tries: waited.tries });
     const asked = await run(driveStored(w, resumed, capped));
@@ -346,7 +346,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       at: '2026-11-11T10:00:00.000Z',
       comment: { id: '1', author: 'morgan', body: 'go', at: '2026-11-11T10:00:00.000Z' },
     });
-    const moves = await Effect.runPromise(readHookMoves(timed, w, waited, [said]).pipe(Effect.provide(layer)));
-    expect(moves.cleared).toBeUndefined();
+    const cleared = await Effect.runPromise(readClearingEvent(timed, w, waited, [said]).pipe(Effect.provide(layer)));
+    expect(cleared).toBeUndefined();
   });
 });

@@ -118,10 +118,6 @@ The timing of a session’s cost updates depends on its harness. The opencode pa
 
 A returned `wait`, `stop` or `cancel` interrupts the session. The driver asks the hooks again to apply the decision. To start a second workflow, the hook calls `startRun` from its own watch context and can let the current session continue. This requires the hook and watch to share a process. A grouped plugin's watch and hooks run in the same group process. <!-- code: src/run/steps.ts#runSteps src/plugin.ts#SessionHook src/serve.ts#startGroup tests/fixtures/remote/overrun.ts tests/live-totals.test.ts -->
 
-## Event hooks
-
-An event hook gets the event, issue, run and proposed move. It can use `signal` and `priceUsd(model, tokens)`. The last usable move wins. A hook's `stop` takes precedence. Only a human wait can take `pass` or `back`. The engine records each completed decision in the trace. If a hook fails, the next sync retries it with the later events still pending. Commands, bot events and comments routed elsewhere skip this hook. See [review events](workflows.md#review-events). <!-- code: src/plugin.ts#EventHook src/run/events.ts#readHookMoves src/verbs.ts#pickEventMove tests/fixtures/triggers/mention.ts -->
-
 ## Watch
 
 ```ts

@@ -169,7 +169,7 @@ const formatLineNote = ({ comment: c, call }: Event) =>
 export const isRemark = (m: Event) =>
   m.trusted && !m.bot && ['comment', 'changes_requested'].includes(m.kind) && !!m.comment?.body.trim() && !m.call;
 
-export function pickEventMove(graph: Triggers, w: Workflow, run: Run, m: Event, hooked?: Move): Move | undefined {
+export function pickEventMove(graph: Triggers, w: Workflow, run: Run, m: Event): Move | undefined {
   const step = w.steps.find(s => s.name === run.step);
   const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
   const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
@@ -177,7 +177,7 @@ export function pickEventMove(graph: Triggers, w: Workflow, run: Run, m: Event, 
   const listed = triggers.map(([key, t]) => (!m.bot && Object.hasOwn(w.on, key) ? t.move?.(m, w.on[key]) : undefined));
   const answerable = human || (run.status === 'waiting' && !run.waiting);
   const remark = answerable && m.kind === 'comment' && isRemark(m) ? ('answer' as const) : undefined;
-  return [hooked, ...listed, ...triggers.map(([, t]) => t.move?.(m)), remark].map(usable).find(Boolean);
+  return [...listed, ...triggers.map(([, t]) => t.move?.(m)), remark].map(usable).find(Boolean);
 }
 
 export function getEventOutcome(
@@ -186,8 +186,7 @@ export function getEventOutcome(
   run: Run,
   m: Event,
   lined: Event[] = [],
-  target?: ReturnType<typeof pickVerbTarget>,
-  hooked?: Move
+  target?: ReturnType<typeof pickVerbTarget>
 ): Outcome | undefined {
   if (!m.trusted || !isRunOn(run, m.issue)) return undefined;
   const implicit =
@@ -198,7 +197,7 @@ export function getEventOutcome(
   const handler = verb && isVerb(verb) ? verbTable[verb] : undefined;
   if (handler && 'apply' in handler)
     return handler.apply(run, (implicit ?? call)!.input as never, implicit?.source ?? { origin: 'engine' }, w);
-  const move = pickEventMove(graph, w, run, m, hooked);
+  const move = pickEventMove(graph, w, run, m);
   if (move === undefined || move === 'none' || isRunDone(run)) return undefined;
   if (move === 'pass') return { kind: 'pass' };
   const notes = lined.flatMap(l =>

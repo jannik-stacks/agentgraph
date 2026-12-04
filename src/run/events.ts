@@ -1,8 +1,8 @@
 import { Effect, Option, Schema, Stream } from 'effect';
-import { type Issue, type Event, Move, isRunOn, isSameSubject, readIssueNumber } from '../event.ts';
+import { type Issue, type Event, isRunOn, isSameSubject, readIssueNumber } from '../event.ts';
 import { type HookContext, Patch, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
-import { OptionalText, type Proposal } from '../proposal.ts';
+import type { Proposal } from '../proposal.ts';
 import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
@@ -15,7 +15,6 @@ import {
   makeCallEvent,
   makeEventWithCall,
   mergeOutcomes,
-  pickEventMove,
   pickVerbTarget,
 } from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
@@ -207,19 +206,17 @@ export const pickEventOutcome = (
   graph: Graph,
   w: Workflow,
   run: Run,
-  o: { runs: Run[]; hooked?: Map<string, Move>; held?: string; cleared?: string },
+  o: { runs: Run[]; cleared: string | undefined },
   m: Event,
   lined: Event[]
 ) => {
   const tell = m.source === 'run';
   const delivered = { ...m, issue: readIssueNumber(run.subject) };
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
-  const outcome =
-    m.source !== undefined || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m) || isRemark(m)
-      ? (getEventOutcome(graph, w, run, delivered, lined, target, o.hooked?.get(m.id)) ??
+  return m.source !== undefined || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m) || isRemark(m)
+    ? (getEventOutcome(graph, w, run, delivered, lined, target) ??
         (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
-      : undefined;
-  return outcome && (outcome.kind === 'stop' || o.held === undefined || m.at < o.held) ? outcome : undefined;
+    : undefined;
 };
 
 const readHooks = (graph: Graph) =>
@@ -238,7 +235,6 @@ const readHooks = (graph: Graph) =>
       );
     const open = (run: Run, signal: AbortSignal, bound: readonly number[]) => (plugin: string) => ({
       ...graph.registry.contexts[plugin]!(host),
-      prices: host.prices,
       signal,
       repo: graph.repo,
       tracker: subjects.tracker,
@@ -295,17 +291,6 @@ const applyPatch = (plugin: string, run: Run, patch: Patch | undefined) =>
         meta,
       }));
 
-const EventHookResult = Schema.UndefinedOr(
-  Schema.Union([
-    Move,
-    Schema.Struct({
-      move: Move,
-      why: OptionalText,
-      usd: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
-    }),
-  ])
-);
-
 export const runHooks = <K extends 'status' | 'delivery'>(
   graph: Graph,
   run: Run,
@@ -359,65 +344,18 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
     return { run: current, call, watches };
   });
 
-export const readHookMoves = (
-  graph: Graph,
-  w: Workflow,
-  run: Run,
-  events: readonly Event[],
-  trace?: readonly Trace[]
-) =>
+export const readClearingEvent = (graph: Graph, w: Workflow, run: Run, events: readonly Event[]) =>
   Effect.gen(function* () {
-    const hooked = new Map<string, Move>();
-    const delivered = events
+    if (!run.waiting || !('why' in run.waiting)) return undefined;
+    const newest = events
       .filter(m => m.trusted && !m.bot && m.source !== 'run' && isDeliveredTo(graph, w.name, m))
-      .toSorted((a, b) => a.at.localeCompare(b.at));
-    const hookable = delivered.filter(m => !!graph.registry.triggers[m.kind]?.move && !isCommand(m));
-    if (run.waiting && 'why' in run.waiting) {
-      const newest = delivered.at(-1);
-      const issue = newest && (yield* Effect.option(readSubject(run.subject)));
-      if (!issue || Option.isNone(issue)) return { hooked };
-      const { labels, events } = issue.value;
-      const result = yield* runSessionHooks(graph, run, { labels, events });
-      return result.call ? { hooked } : { hooked, cleared: newest.id };
-    }
-    if (hookable.length === 0) return { hooked };
-    const hooks = (yield* readHooks(graph)).filter(hook => hook.event);
-    if (hooks.length === 0) return { hooked };
-    const store = yield* Store;
-    const lines = (trace ?? (yield* Stream.runCollect(store.read(run.id)))).flatMap(t => ('hook' in t ? [t.hook] : []));
-    let issue: Issue | undefined;
-    for (const m of hookable) {
-      let last: Move | undefined;
-      for (const hook of hooks) {
-        const line =
-          lines.find(l => l.event === m.id && l.plugin === hook.plugin) ??
-          (yield* Effect.gen(function* () {
-            const { number, labels, author } = (issue ??= yield* readSubject(run.subject));
-            const move = pickEventMove(graph, w, run, m, last);
-            const result = yield* callHook(hook, run, EventHookResult, hook.event!, [m.issue], {
-              event: m,
-              issue: { number, labels, author },
-              run: { id: run.id, workflow: run.workflow, step: run.step, status: run.status },
-              ...(move && { move }),
-            });
-            const line = {
-              event: m.id,
-              plugin: hook.plugin,
-              ...(typeof result === 'string' ? { move: result } : result),
-            };
-            yield* store.trace(run.id, { at: new Date().toISOString(), step: run.step, hook: line });
-            return line;
-          }).pipe(
-            Effect.catch(cause =>
-              Effect.as(Effect.logWarning(`event hook ${hook.plugin} for run ${run.id}`, cause), undefined)
-            )
-          ));
-        if (!line) return { hooked, held: m.at };
-        if (line.move && last !== 'stop' && pickEventMove(graph, w, run, m, line.move) === line.move) last = line.move;
-      }
-      if (last) hooked.set(m.id, last);
-    }
-    return { hooked };
+      .toSorted((a, b) => a.at.localeCompare(b.at))
+      .at(-1);
+    const issue = newest && (yield* Effect.option(readSubject(run.subject)));
+    if (!issue || Option.isNone(issue)) return undefined;
+    const { labels, events: said } = issue.value;
+    const result = yield* runSessionHooks(graph, run, { labels, events: said });
+    return result.call ? undefined : newest.id;
   });
 
 export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWithPull) =>
@@ -431,9 +369,9 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
     const branch = (n: number) => [t.issue, t.pull].find(x => x?.number === n)?.pull?.branch;
     const owned = events.filter(m => isRemark(m) && pickOwnerRun(graph, all, m, branch(m.issue))?.id === run.id);
     const trace = yield* writeOwned(run, yield* Stream.runCollect(store.read(run.id)), owned);
-    const moves = yield* readHookMoves(graph, w, run, events, trace);
+    const cleared = yield* readClearingEvent(graph, w, run, events);
     const fresh = [...events, ...findCallEvents(trace, 'run').filter(m => m.at > since)];
-    const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, ...moves }, m, fresh);
+    const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, cleared }, m, fresh);
     const kept = fresh.filter(m => take(m) && !(isRemark(m) && take(m)!.kind === 'answer'));
     const outcome = mergeOutcomes(kept.map(m => take(m)!));
     return outcome && { outcome, at: pickNewest(since, ...kept.map(m => m.at))!, events: kept };

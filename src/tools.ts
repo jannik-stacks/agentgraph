@@ -260,7 +260,6 @@ export const startTools = async (
             abortSignal: controller.signal,
             context: {
               ...entry.context(context.host),
-              prices: context.host.prices,
               key: context.key?.(entry.plugin),
               repo: context.repo,
               need: context.need(entry.plugin),

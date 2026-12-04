@@ -22,13 +22,12 @@ import {
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus, Subject } from './event.ts';
 import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPluginName } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
-import { makePriceUsd, readPricesPath, type TokenCounts } from './prices.ts';
 import { type Engine, formatNeeds, type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
 import { ContainerSettings, Handle, makeDockerArgs, makeProcessArgs, PluginDescription, startGroup } from './serve.ts';
-import type { CommandSettings, Run, Trace } from './types.ts';
+import type { CommandSettings, Run } from './types.ts';
 import {
   type CheckLogin,
   engineRequests,
@@ -56,7 +55,7 @@ export type PluginContext<S = undefined> = {
   readonly log: (message: string) => void;
 };
 
-export type PluginHost = { data: string; env: Readonly<Record<string, string | undefined>>; prices?: string };
+export type PluginHost = { data: string; env: Readonly<Record<string, string | undefined>> };
 
 export const makePluginFiles = (data: string, name: string): PluginFiles => {
   const root = join(data, 'plugins', name);
@@ -80,7 +79,7 @@ export const readPluginEnv = (names: readonly string[]) =>
 export const readDataDir = Config.String('AGENTGRAPH_DATA').pipe(Config.withDefault(join(homedir(), '.agentgraph')));
 
 export const readPluginHost = (env: Record<string, readonly string[]>) =>
-  Config.all({ data: readDataDir, env: readPluginEnv(Object.values(env).flat()), prices: readPricesPath });
+  Config.all({ data: readDataDir, env: readPluginEnv(Object.values(env).flat()) });
 
 export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
   readonly key: K | undefined;
@@ -187,20 +186,6 @@ type RunHook<I, S, K> = (
   context: HookContext<S, K>
 ) => Patch | void | Promise<Patch | void>;
 
-type HookMove = Move | ({ move: Move } & Pick<Extract<Trace, { hook: unknown }>['hook'], 'why' | 'usd'>) | undefined;
-
-export type EventHook<S = undefined, K = undefined> = (
-  input: {
-    event: Event;
-    issue: Pick<Issue, 'number' | 'labels' | 'author'>;
-    run: Pick<Run, 'id' | 'workflow' | 'step' | 'status'>;
-    move?: Move;
-  },
-  context: HookContext<S, K> & {
-    readonly priceUsd: (model: string, tokens: Partial<TokenCounts>) => number | undefined;
-  }
-) => HookMove | Promise<HookMove>;
-
 export type SessionHook<S = undefined, K = undefined> = (
   input: Rpc.Payload<Requests['session.checked']> & {
     run: Pick<Run, 'id' | 'subject' | 'workflow' | 'step' | 'status' | 'tries' | 'rounds' | 'waiting'>;
@@ -259,13 +244,12 @@ export const tool = <A, I, S = undefined>(definition: {
 };
 
 type PluginHooks<S, K> = {
-  event?: EventHook<S, K>;
   status?: RunHook<StatusChange, S, K>;
   delivery?: RunHook<{ events: Event[] }, S, K>;
   session?: SessionHook<S, K>;
 };
 
-const hookKinds = ['event', 'status', 'delivery', 'session'] as const;
+const hookKinds = ['status', 'delivery', 'session'] as const;
 
 const fields = ['needs', 'runner', 'syntax', 'triggers', 'watch', 'intake', 'key', 'claims'] as const;
 
@@ -396,8 +380,6 @@ const findShipped = (name: string) => {
 };
 
 const isNamed = (value: unknown): value is { name: string } => isRecord(value) && typeof value.name === 'string';
-
-const defaultPrices = () => Effect.runSync(Effect.orDie(readPricesPath));
 
 export const readPlugins = async (
   list: readonly unknown[],
@@ -566,8 +548,8 @@ export const readPlugins = async (
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     contexts[name] = context;
     const on = plugin.on ?? {};
-    const wrap = (run: RequestHook) => (input: unknown, c: HookContext<unknown, unknown> & { prices?: string }) =>
-      run(input, { ...c, key: readKey(c.key), priceUsd: makePriceUsd(c.prices ?? defaultPrices()) } as RequestHost);
+    const wrap = (run: RequestHook) => (input: unknown, c: HookContext<unknown, unknown>) =>
+      run(input, { ...c, key: readKey(c.key) } as RequestHost);
     const hooked = hookKinds.flatMap(kind => (on[kind] ? [[kind, wrap(on[kind])]] : []));
     if (hooked.length > 0) hooks.push({ plugin: name, ...Object.fromEntries(hooked) });
     const handles = plugin.handles ?? {};
