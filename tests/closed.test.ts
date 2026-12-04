@@ -15,7 +15,7 @@ import { isOnSubject, type Run } from '../src/types.ts';
 import { begin, type Problem } from '../src/workflow.ts';
 import { makeCliCall, makeTestGraph, reply, start } from './fixtures.ts';
 import { fakeCall, findStatus, issuePath, makeIssueSubject, tmp, writeIssueAt } from './kit.ts';
-import { bodies, closing, say, services, world } from './world.ts';
+import { bodies, closing, say, services, takeIntake, world } from './world.ts';
 
 const small = makeTestGraph('graph');
 const pass = (engine: HookContext['call'], i: WatchInstance, events: Event[], since = '2026-10-16T00:00:00.000Z') =>
@@ -28,6 +28,25 @@ const retro = {
   steps: unbranched.steps.map(s => ({ ...s, checks: [] })),
 };
 const graph = { ...small, workflows: { issue: small.workflows.issue!, retro } };
+
+it('starts a closed workflow from the tracker intake, as loop --once and the foreground run it', async () => {
+  const where = world();
+  writeIssueAt(
+    issuePath(where.tracker, 7),
+    '---\ntitle: Add a greeting\nstate: closed\nauthor: morgan\nlabels: []\n---\n\nAdd hello.txt.\n'
+  );
+  say(where, closing(7, '2026-10-16T00:00:03.000Z'));
+  const { run } = services(where, []);
+  const work = begin(small.workflows.issue!, {
+    id: 'run-7',
+    subject: makeIssueSubject(7),
+    started: '2026-10-16T00:00:01.000Z',
+  });
+  await run(Effect.flatMap(Store, s => s.put({ ...work, status: 'done', ended: '2026-10-16T00:00:02.000Z' })));
+  await takeIntake(where, run, graph);
+  const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
+  expect(runs.map(r => r.workflow).toSorted()).toEqual(['issue', 'retro']);
+});
 
 it('starts a closed workflow once on the issue after its run ends', async () => {
   const where = world();
