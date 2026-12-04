@@ -131,7 +131,13 @@ it.each([
   });
   const registry = await readPlugins([schedule]);
   const instances = [
-    { name: 'a', repo: 'o/r', every: 5, data: 'data', on: { nightly: { schedule: { every: '30m', issue: 7 } }, other: {} } },
+    {
+      name: 'a',
+      repo: 'o/r',
+      every: 5,
+      data: 'data',
+      on: { nightly: { schedule: { every: '30m', issue: 7 } }, other: {} },
+    },
   ];
   await registry.instancesChanged.schedule!({ data, env: {}, instances });
   await registry.instancesChanged.schedule!({ data, env: {}, instances: [] });
@@ -142,7 +148,9 @@ it.each([
 it('keeps a first slot across a restart before any start', async () => {
   const data = tmp('first');
   const registry = await readPlugins([schedule]);
-  const instances = [{ name: 'a', repo: 'o/r', every: 5, data: 'data', on: { nightly: { schedule: { every: '30m', issue: 7 } } } }];
+  const instances = [
+    { name: 'a', repo: 'o/r', every: 5, data: 'data', on: { nightly: { schedule: { every: '30m', issue: 7 } } } },
+  ];
   await registry.instancesChanged.schedule!({ data, env: {}, instances });
   await registry.instancesChanged.schedule!({ data, env: {}, instances: [] });
   const slots = JSON.parse(readFileSync(join(data, 'plugins', 'schedule', 'slots.json'), 'utf8'));
