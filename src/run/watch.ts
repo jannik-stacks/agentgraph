@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
 import type { Graph } from '../folder.ts';
-import { type Engine, makePluginFiles, Refused, type WatchContext, type WatchInstance } from '../plugin.ts';
+import {
+  type Engine,
+  type IntakeContext,
+  makePluginFiles,
+  Refused,
+  type WatchContext,
+  type WatchInstance,
+} from '../plugin.ts';
 import { fileStore, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone } from '../workflow.ts';
@@ -13,15 +20,26 @@ import type { Instruction } from './instruction.ts';
 
 type Watch = (more: Pick<WatchContext, 'readInstances' | 'engine' | 'deliver'>) => Promise<() => Promise<void>>;
 
-export type ServedInstance = Omit<WatchInstance, 'files' | 'on'> & {
+export type ServedInstance = Omit<WatchInstance, 'files' | 'on' | 'commands'> & {
   watches: Record<string, Watch>;
   tracker: string;
-  graph: Pick<Graph, 'workflows'>;
+  graph: Pick<Graph, 'workflows' | 'commands'>;
   data: string;
   drive: (instruction: Instruction) => Promise<RunRecord[]>;
   lap: () => void;
   sweep: () => void;
 };
+type Intake = (more: Pick<IntakeContext, 'instances' | 'engine'>) => Promise<void>;
+
+const makeWatchInstance = (
+  plugin: string,
+  { watches: _, tracker: _t, graph, drive: _d, lap: _l, sweep: _s, data, ...i }: ServedInstance
+): WatchInstance => ({
+  ...i,
+  on: pickTriggerSettings(graph),
+  ...(graph.commands && { commands: graph.commands }),
+  files: makePluginFiles(data, plugin),
+});
 
 const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
 
@@ -86,6 +104,9 @@ const makeEngine = (plugin: string, listServed: () => ServedInstance[]): Engine 
   };
 };
 
+export const runTrackerIntake = (i: ServedInstance, intake: Intake) =>
+  intake({ instances: [makeWatchInstance(i.tracker, i)], engine: makeEngine(i.tracker, () => [i]) });
+
 export const makeWatchHost = () => {
   const retries = new Map<string, NodeJS.Timeout>();
   const lap = (i: ServedInstance) => {
@@ -114,12 +135,7 @@ export const makeWatchHost = () => {
     };
   const listServed = (plugin: string) => [...served.values()].filter(i => Object.hasOwn(i.watches, plugin));
   const makeContext = (plugin: string): Pick<WatchContext, 'readInstances' | 'engine' | 'deliver'> => ({
-    readInstances: async () =>
-      listServed(plugin).map(({ watches: _, tracker: _t, graph, drive: _d, lap: _l, sweep: _s, data, ...i }) => ({
-        ...i,
-        on: pickTriggerSettings(graph),
-        files: makePluginFiles(data, plugin),
-      })),
+    readInstances: async () => listServed(plugin).map(i => makeWatchInstance(plugin, i)),
     engine: makeEngine(plugin, () => listServed(plugin)),
     deliver: deliver(plugin),
   });

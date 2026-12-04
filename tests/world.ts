@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer } from 'effect';
 import { onTestFinished } from 'vitest';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Event, IssueStatus, RunLink } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -13,7 +13,12 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, result, seeded, start, wrapRequest } from './fixtures.ts';
-import { SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
+import { readSubjectEvents, SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
+import { readPlugins } from '../src/plugin.ts';
+import { pickTriggerSettings } from '../src/run/events.ts';
+import { runInstruction } from '../src/run/instruction.ts';
+import { syncIssue } from '../src/run/sync.ts';
+import { runTrackerIntake } from '../src/run/watch.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
@@ -128,6 +133,32 @@ export const services = (
       )
     );
   return { specs, commands, order, marks, run };
+};
+
+export const syncWithIntake = async (
+  where: ReturnType<typeof world>,
+  run: ReturnType<typeof services>['run'],
+  graph: Graph,
+  options: Parameters<typeof syncIssue>[1] = {}
+) => {
+  const { intakes } = await readPlugins([folder()]);
+  await runTrackerIntake(
+    {
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph,
+      tracker: 'folder',
+      watches: {},
+      readEvents: since => run(readSubjectEvents(since, pickTriggerSettings(graph))),
+      drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
+      lap: () => {},
+      sweep: () => {},
+    },
+    more => intakes.folder!({ data: where.data, env: {}, ...more })
+  );
+  return run(syncIssue(graph, options));
 };
 
 const readLines = <A>(path: string) =>

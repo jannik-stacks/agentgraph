@@ -31,6 +31,7 @@ import {
 import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
+import { runIntake } from '../../../src/plugins/intake.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -83,8 +84,11 @@ export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A>
 
 const watchTrackerEdits: PluginWatch = async context => {
   const watchers = new Map<string, FSWatcher>();
+  const edited = new Set<string>();
+  let taking: Promise<void> | undefined;
   const update = async () => {
-    const live = new Map((await context.readInstances()).flatMap(i => (i.dir ? [[i.name, i.dir] as const] : [])));
+    const instances = await context.readInstances();
+    const live = new Map(instances.flatMap(i => (i.dir ? [[i.name, i.dir] as const] : [])));
     for (const [name, watcher] of watchers)
       if (!live.has(name)) {
         watcher.close();
@@ -95,16 +99,24 @@ const watchTrackerEdits: PluginWatch = async context => {
         watchers.set(
           name,
           watchFolder(dir, { recursive: true }, (_, file) => {
-            if (file !== basename(dir) && !file?.startsWith('.tracker.lock'))
+            if (file !== basename(dir) && !file?.startsWith('.tracker.lock')) {
+              edited.add(name);
               void context.deliver({ instance: name, events: [], sweep: true });
+            }
           })
         );
+    const due = taking ? [] : instances.filter(i => edited.delete(i.name));
+    if (due.length)
+      taking = runIntake({ ...context, instances: due })
+        .catch((e: Error) => context.log(`intake: ${e.message}`))
+        .finally(() => (taking = undefined));
   };
   await update();
   const timer = setInterval(() => void update(), 1000);
   return async () => {
     clearInterval(timer);
     for (const watcher of watchers.values()) watcher.close();
+    await taking;
   };
 };
 
@@ -668,6 +680,7 @@ export const folder = () =>
     env: ['AGENTGRAPH_TRACKER_DIR'],
     triggers: reviewTriggers,
     watch: watchTrackerEdits,
+    intake: runIntake,
     cli: verbs,
     handles: makeSubjectHandlers({
       read: (_, { tracker, subject }) => makeFolder(tracker).read(readIssueNumber(subject)),

@@ -45,6 +45,7 @@ import type { Rpc } from 'effect/rpc';
 import { SetField } from './board.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
 import { splitApprovalNote } from './pulls.ts';
+import { runIntake } from './intake.ts';
 import { pickReadyEvents, pollEvery } from './poll.ts';
 import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { JsonValue } from '../meta.ts';
@@ -1515,12 +1516,18 @@ export const github = ({
         },
       }),
     },
+    intake: runIntake,
     watch: async context => {
       const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
       const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
       if (listen && !listening)
         throw new Error('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
-      const poll = pollEvery(context, (i, since) => i.readEvents(since));
+      const poll = pollEvery(context, async (i, since) => {
+        await runIntake({ ...context, instances: [i] }).catch((e: Error) =>
+          context.log(`intake ${i.name}: ${e.message}`)
+        );
+        return i.readEvents(since);
+      });
       if (!listening) return poll.stop;
       const request = requester();
       let slug: string | undefined;

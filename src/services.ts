@@ -19,6 +19,7 @@ import { type Graph } from './folder.ts';
 import {
   type AuthRequest,
   type AuthResult,
+  type IntakeContext,
   type PluginHost,
   readDataDir,
   readPicks,
@@ -263,6 +264,10 @@ export const makeTrackerSetup = async (
         .filter(([plugin]) => plugin === picked.plugin || !readTrackerNames(registry).includes(plugin))
         .map(([plugin, watch]) => [plugin, (more: Parameters<typeof watch>[0]) => watch({ ...host, ...more })])
     ) as ServedInstance['watches'],
+    ...(registry.intakes[picked.plugin] && {
+      intake: (more: Pick<IntakeContext, 'instances' | 'engine'>) =>
+        registry.intakes[picked.plugin]!({ ...host, ...more }),
+    }),
     tracker: picked.plugin,
     ...(dir && { dir }),
   };

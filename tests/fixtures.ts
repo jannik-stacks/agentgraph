@@ -183,6 +183,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       syntaxes: [comments().syntax!],
       triggers: builtinTriggers,
       watches: {},
+      intakes: {},
       runners: {},
       offered: {},
       openRequests: () => {
