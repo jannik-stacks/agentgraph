@@ -143,6 +143,7 @@ const ServedInstances = Schema.Array(
     name: Schema.String,
     repo: Schema.String,
     every: Schema.Number,
+    data: Schema.String,
     on: OnBlocks,
     tracker: Schema.optionalKey(TrackerBinding),
   })

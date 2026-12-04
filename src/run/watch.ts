@@ -30,10 +30,11 @@ export type ServedInstance = {
   sweep: () => void;
 };
 
-const readOn = ({ name, repo, every, graph, tracker, dir }: ServedInstance) => ({
+const readOn = ({ name, repo, every, graph, tracker, dir, data }: ServedInstance) => ({
   name,
   repo,
   every,
+  data,
   on: pickTriggerSettings(graph),
   tracker: { plugin: tracker, ...(dir !== undefined && { dir }), ...(graph.trust && { trust: graph.trust }) },
 });

@@ -779,9 +779,9 @@ export default definePlugin({
   name: 'git',
   handles: [OpenWorkspace, CloseWorkspace, ...Object.values(requests), ...Object.values(push)],
   hooks: {
-    'instances.changed': async (_, { files }) => {
-      const data = readDataDir(files);
-      if (!recovered.has(data) && !(await Effect.runPromise(removeDeadCheckouts(data)))) recovered.add(data);
+    'instances.changed': async ({ instances }, { files }) => {
+      for (const data of new Set([readDataDir(files), ...instances.map(i => i.data)]))
+        if (!recovered.has(data) && !(await Effect.runPromise(removeDeadCheckouts(data)))) recovered.add(data);
     },
     'workspace.open': async (at, context) =>
       openWorkspace((await openMirror(context)).open(at), readDataDir(context.files), context.signal),

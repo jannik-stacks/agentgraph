@@ -219,7 +219,7 @@ describe('github listener', () => {
   const tell = async (plugin: ReturnType<typeof github>, vars: Record<string, string>, names = ['a']) => {
     for (const name of Object.keys(env)) vi.stubEnv(name, vars[name] ?? '');
     const registry = await readPlugins([plugin]);
-    const instances = names.map(name => ({ name, repo: 'acme/app', every: 5, on: {} }));
+    const instances = names.map(name => ({ name, repo: 'acme/app', every: 5, data: 'data', on: {} }));
     try {
       return await registry.instancesChanged.github!({ data: tmp('github-listen'), env: {}, instances });
     } finally {

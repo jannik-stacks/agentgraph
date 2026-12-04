@@ -90,7 +90,7 @@ it('opens only the settings key of an instances.changed hook', async () => {
 it('runs a pass before it returns and stops the loop on an empty list', async () => {
   const registry = await readPlugins([ticker]);
   const data = tmp('ticker');
-  const instances = [{ name: 'a', repo: 'o/r', every: 5, on: {} }];
+  const instances = [{ name: 'a', repo: 'o/r', every: 5, data: 'data', on: {} }];
   await registry.instancesChanged.ticker!({ data, env: {}, instances });
   expect(JSON.parse(readFileSync(join(data, 'plugins/ticker/ticked'), 'utf8')).instances).toEqual(instances);
   await registry.instancesChanged.ticker!({ data, env: {}, instances: [] });
@@ -131,7 +131,7 @@ it.each([
   });
   const registry = await readPlugins([schedule]);
   const instances = [
-    { name: 'a', repo: 'o/r', every: 5, on: { nightly: { schedule: { every: '30m', issue: 7 } }, other: {} } },
+    { name: 'a', repo: 'o/r', every: 5, data: 'data', on: { nightly: { schedule: { every: '30m', issue: 7 } }, other: {} } },
   ];
   await registry.instancesChanged.schedule!({ data, env: {}, instances });
   await registry.instancesChanged.schedule!({ data, env: {}, instances: [] });
@@ -142,7 +142,7 @@ it.each([
 it('keeps a first slot across a restart before any start', async () => {
   const data = tmp('first');
   const registry = await readPlugins([schedule]);
-  const instances = [{ name: 'a', repo: 'o/r', every: 5, on: { nightly: { schedule: { every: '30m', issue: 7 } } } }];
+  const instances = [{ name: 'a', repo: 'o/r', every: 5, data: 'data', on: { nightly: { schedule: { every: '30m', issue: 7 } } } }];
   await registry.instancesChanged.schedule!({ data, env: {}, instances });
   await registry.instancesChanged.schedule!({ data, env: {}, instances: [] });
   const slots = JSON.parse(readFileSync(join(data, 'plugins', 'schedule', 'slots.json'), 'utf8'));

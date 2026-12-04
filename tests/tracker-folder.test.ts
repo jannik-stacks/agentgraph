@@ -116,7 +116,7 @@ describe('folder watch', () => {
     rmSync(join(Effect.runSync(readDataDir), 'plugins', 'folder'), { recursive: true, force: true });
     const registry = await readPlugins([shipped]);
     const host = { data: tmp('tracker-watch-data'), env: {} };
-    const instances = [{ name: 'a', repo: dir, every: 5, on: {}, tracker: { plugin: 'folder', dir } }];
+    const instances = [{ name: 'a', repo: dir, every: 5, data: 'data', on: {}, tracker: { plugin: 'folder', dir } }];
     await registry.instancesChanged.folder!({ ...host, instances });
     const stop = () => registry.instancesChanged.folder!({ ...host, instances: [] });
     try {
@@ -158,6 +158,7 @@ describe('folder watch', () => {
           name: 'a',
           repo: dir,
           every: 5,
+          data: 'data',
           on: { issue: {}, retro: { closed: {} } },
           tracker: { plugin: 'folder', dir },
         },

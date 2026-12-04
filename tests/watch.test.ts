@@ -226,6 +226,18 @@ describe('watch', () => {
     errors.mockRestore();
   });
 
+  it('lists every served instance with its data folder', async () => {
+    let told: string[] = [];
+    const tell = async ({ instances }: { instances: readonly { data: string }[] }) =>
+      void (told = instances.map(i => i.data));
+    const [a, b] = ['a', 'b'].map(name => ({ ...makeServed('folder', name), instancesChanged: { teller: tell } }));
+    const watching = makeWatchHost();
+    await watching.serve(a!);
+    await watching.serve(b!);
+    expect(told).toEqual([a!.data, b!.data]);
+    await watching.stop();
+  });
+
   it('takes delivered events only from the tracker, stamps their plugin and sweeps on ask', async () => {
     let sweeps = 0;
     const served = { ...makeServed('github', 'a'), sweep: () => void sweeps++ };

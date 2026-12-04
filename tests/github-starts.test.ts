@@ -178,7 +178,7 @@ describe('github starts', () => {
         board: { issues: { column: 'Ready', label: 'board' } },
         retro: { closed: {} },
       };
-      const instances = [{ name: 'a', repo: 'o/r', every: 60, on }];
+      const instances = [{ name: 'a', repo: 'o/r', every: 60, data: 'data', on }];
       stops.push(() => registry.instancesChanged.github!({ ...host, instances: [] }));
       await registry.instancesChanged.github!({ ...host, instances });
       await vi.waitFor(() => expect(started).toHaveLength(4), { timeout: 4000 });
