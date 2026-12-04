@@ -183,7 +183,7 @@ describe('pull request moves', () => {
       waiting: JSON.parse(readFileSync(join(dir, 'starts', 'taken.json'), 'utf8')).waiting,
     };
   };
-  const id = { id: 'run-7', instance: 'a', subject: '7' };
+  const id = { id: 'run-7', instance: 'a', subject: '7', actor: 'morgan' };
 
   it('sends a change request back with its body and its line comments, at the time of the review', async () => {
     const lines = [line('a.ts', 3, 'rename'), line('b.ts', 9, 'drop')];
@@ -278,7 +278,7 @@ describe('pull request moves', () => {
   it('tells an ended run the body of a change request as a remark', async () => {
     const requested = event('changes_requested', review('also rename the helper'));
     expect((await takeMoves([requested], { live: false })).calls).toEqual([
-      ['tellRun', { ...id, text: 'also rename the helper', comment: 'r' }],
+      ['tellRun', { id: 'run-7', instance: 'a', subject: '7', text: 'also rename the helper', comment: 'r' }],
     ]);
     expect((await takeMoves([requested])).calls).toEqual([
       ['moveRun', { ...id, move: 'back', why: 'also rename the helper' }],

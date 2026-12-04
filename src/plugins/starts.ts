@@ -70,7 +70,7 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offe
     const move = m.kind === 'closed' ? 'stop' : m.kind === 'label' ? 'pass' : (set ?? usualMoves[m.kind]!);
     const notes = (m.notes ?? []).filter(l => l.at > since);
     const why = [m.comment?.body.trim() || m.kind.replace('_', ' '), ...notes.map(formatLineNote)].join('\n');
-    const id = { id: r.id, instance: i.name, subject: String(m.issue), at: m.at };
+    const id = { id: r.id, instance: i.name, subject: String(m.issue), at: m.at, actor: m.actor };
     const moved = await (
       move === 'none'
         ? Promise.resolve(undefined)
@@ -92,7 +92,11 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offe
 };
 
 const isRemark = (m: Event) =>
-  m.trusted && !m.bot && !m.call && ['comment', 'approved', 'changes_requested'].includes(m.kind) && !!m.comment?.body.trim();
+  m.trusted &&
+  !m.bot &&
+  !m.call &&
+  ['comment', 'approved', 'changes_requested'].includes(m.kind) &&
+  !!m.comment?.body.trim();
 
 const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Event) => {
   const c = m.comment!;
@@ -135,7 +139,12 @@ const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], t
   if (m.kind === 'unlabel') {
     const marked = new Set(workflows.filter(w => m.label !== undefined && readIssues(i, w)?.label === m.label));
     for (const r of runs.filter(r => marked.has(r.workflow) && !isRunDone(r) && m.at > (r.eventCursor ?? r.started)))
-      await call(engine.stopRun, { id: r.id, instance: i.name, why: `the ${m.label} label was removed` });
+      await call(engine.stopRun, {
+        id: r.id,
+        instance: i.name,
+        actor: m.actor,
+        why: `the ${m.label} label was removed`,
+      });
     return true;
   }
   const relabelled = events.some(

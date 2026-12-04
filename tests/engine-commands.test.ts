@@ -253,6 +253,34 @@ describe('engine commands', () => {
     expect(seen).toEqual(['refused', 'refused']);
   });
 
+  it('checks command permission against the person a plugin names, not the plugin', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const guarded = { ...merging, commands: { stop: ['morgan'] } };
+    await run(waiting(where));
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: guarded,
+      tracker: 'folder',
+      readEvents: async () => [],
+      drive: instruction => run(runInstruction(guarded, instruction, undefined, true)),
+      lap: () => {},
+      sweep: () => {},
+    });
+    const stop = (actor: string) =>
+      callAs('github')(engine.stopRun, { id: 'run-7', why: 'closed', actor }).then(
+        () => 'queued',
+        (e: { reason: string }) => e.reason
+      );
+    const seen = [await stop('mallory'), await stop('morgan')];
+    await watching.stop();
+    expect(seen).toEqual(['Only morgan may use stop.', 'queued']);
+  });
+
   it('waits for the issue gate before a command starts a run', async () => {
     const where = world();
     const { run } = services(where, []);
