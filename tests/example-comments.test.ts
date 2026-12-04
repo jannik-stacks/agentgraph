@@ -4,14 +4,18 @@ import { comments, ReadComment } from '../examples/plugins/comments.ts';
 
 const started = (id: string, status: string, at: string) => ({ id, status, started: at });
 
-const read = async (body: string, runs = [started('run-1', 'waiting', '2026-12-01T00:00:00.000Z')]) => {
+const read = async (
+  body: string,
+  runs = [started('run-1', 'waiting', '2026-12-01T00:00:00.000Z')],
+  extra: { actor?: string; commands?: Record<string, boolean | string[]> } = {}
+) => {
   const calls: unknown[][] = [];
   const call = async (request: PluginRequest, input: unknown) => {
     calls.push([request._tag, input]);
     return request._tag === engine.listRuns._tag ? runs : {};
   };
   const hook = comments().handles![ReadComment._tag]!.hook;
-  const result = await hook({ instance: 'a', subject: '7', body }, { call } as never);
+  const result = await hook({ instance: 'a', subject: '7', body, ...extra }, { call } as never);
   return { result, calls: calls.filter(([tag]) => tag !== engine.listRuns._tag) };
 };
 
@@ -93,6 +97,19 @@ describe('the comments example', () => {
       await expect(read(body)).rejects.toMatchObject({ failure: { _tag: 'Refused' } });
     }
   );
+
+  it.each([
+    ['/agent:plan go', { plan: false }, 'plan is turned off here'],
+    ['/agent:stop', { stop: false }, 'stop is turned off here'],
+    ['/agent:stop', { stop: ['ann'] }, 'Only ann may use stop'],
+  ])('refuses a command the settings turn off: %s', async (body, commands, reason) => {
+    await expect(read(body, [], { commands, actor: 'bob' })).rejects.toMatchObject({ failure: { reason } });
+  });
+
+  it('allows a command for a listed actor', async () => {
+    const { calls } = await read('/agent:stop', undefined, { commands: { stop: ['ann'] }, actor: 'ann' });
+    expect(calls).toHaveLength(1);
+  });
 
   it('refuses a command on a subject with no run', async () => {
     await expect(read('/agent:stop', [])).rejects.toMatchObject({

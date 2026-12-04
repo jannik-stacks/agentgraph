@@ -3,7 +3,13 @@ import { Rpc } from 'effect/rpc';
 import { definePlugin, engine, Refused } from '@jannik-stacks/agi/plugins';
 
 export const ReadComment = Rpc.make('comments.readComment', {
-  payload: { instance: Schema.String, subject: Schema.String, body: Schema.String },
+  payload: {
+    instance: Schema.String,
+    subject: Schema.String,
+    body: Schema.String,
+    actor: Schema.optionalKey(Schema.String),
+    commands: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Array(Schema.String)]))),
+  },
   success: Schema.Struct({ command: Schema.optionalKey(Schema.String) }),
   error: Refused,
 });
@@ -35,13 +41,17 @@ export const comments = () =>
     name: 'comments',
     handles: [ReadComment],
     hooks: {
-      'comments.readComment': async ({ instance, subject, body }, { call }) => {
+      'comments.readComment': async ({ instance, subject, body, actor, commands }, { call }) => {
         const command = parseCommand(body);
         if (!command) return {};
         const [name = 'answer', step, ...extra] = command.words;
         const { text } = command;
         if (extra.length > 0 || (step !== undefined && verbs.has(name) && name !== 'restart'))
           throw new Refused({ reason: `${name} takes no more parts than ${name === 'restart' ? 'a step' : 'its text'}` });
+        const allowed = name === 'answer' ? true : (commands?.[name] ?? true);
+        if (allowed === false) throw new Refused({ reason: `${name} is turned off here` });
+        if (allowed !== true && !(actor && allowed.includes(actor)))
+          throw new Refused({ reason: `Only ${allowed.join(', ')} may use ${name}` });
         if (!verbs.has(name)) {
           await call(engine.startRun, { instance, workflow: name, subject, ...(text && { text }) });
           return { command: name };
