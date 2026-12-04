@@ -139,8 +139,8 @@ export const runInstruction = (
     if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
     if (call.files) return yield* refuse(`${call.verb} takes no files`);
     if (call.verb === 'answer' && call.run !== undefined) {
-      const told = yield* tellRun(graph, call, supplied.meta);
-      if (told) return told;
+      const changed = yield* tellRun(graph, call, supplied.meta);
+      if (changed) return changed;
     }
     const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };
     const queued = yield* pickCallRun(graph, owned);

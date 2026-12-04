@@ -112,13 +112,6 @@ const readSync = (
       ...calls.map(c => makeCallEvent(c)),
       ...recorded.flat().filter(m => m.call?.verb === 'restart' && m.at > cursor && !calls.some(c => c.id === m.id)),
     ];
-    const shut = (yield* Effect.forEach(
-      latest.filter(m => (m.kind === 'merged' || m.kind === 'closed') && !issues.some(t => t.number === m.issue)),
-      m =>
-        readSubject(m.issue).pipe(
-          Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`#${m.issue}`, e), []))
-        )
-    )).flat();
     const origin = new Map<Event, number>();
     const moveTo = (m: Event, issue: number) => {
       const moved = { ...m, issue };
@@ -127,13 +120,11 @@ const readSync = (
     };
     const unmove = (m: Event) => ({ ...m, issue: origin.get(m) ?? m.issue });
     const onRun = (m: Event): Event => {
-      const pulls =
-        m.kind === 'comment' ? [...issues, ...shut.filter(t => t.state === 'closed')] : [...issues, ...shut];
       const r = all.find(
         r =>
           !isRunOn(r, m.issue) &&
           graph.workflows[r.workflow] &&
-          findRunPull(graph.workflows[r.workflow], r, pulls)?.number === m.issue
+          findRunPull(graph.workflows[r.workflow], r, issues)?.number === m.issue
       );
       return r ? moveTo(m, readIssueNumber(r.subject)) : m;
     };
@@ -188,7 +179,7 @@ const readSync = (
 type SyncState = Effect.Success<ReturnType<typeof readSync>>;
 
 const isAnswer = (m: Event) => m.call?.verb === 'answer';
-const isTold = (m: Event) => m.source !== undefined && !!m.comment?.id;
+const isCommentCall = (m: Event) => m.source !== undefined && !!m.comment?.id;
 
 const writeRefusals = (s: SyncState, run: Run, comments: readonly Event[], why: string) =>
   Effect.forEach(comments.map(s.unmove), m =>
@@ -223,7 +214,7 @@ const runAsideOn = (
   Effect.gen(function* () {
     const key = (m: Event) => formatEventKey(s.unmove(m).issue, m);
     const tries = (m: Event) =>
-      isTold(m) ? trace.flatMap(t => ('tried' in t && t.tried.events.includes(key(m)) ? [t.tried] : [])) : [];
+      isCommentCall(m) ? trace.flatMap(t => ('tried' in t && t.tried.events.includes(key(m)) ? [t.tried] : [])) : [];
     const spent = comments.filter(m => tries(m).length >= 2);
     for (const m of spent) yield* writeRefusals(s, run, [m], `${tries(m).at(-1)!.why.split('\n')[0]} ${asideStopped}`);
     const given = comments.filter(m => !spent.includes(m));
@@ -241,11 +232,11 @@ const runAsideOn = (
     return settled;
   });
 
-const answerDoneRun = (s: SyncState, w: Workflow, run: Run, trace: readonly Trace[], told: readonly Event[]) =>
+const answerDoneRun = (s: SyncState, w: Workflow, run: Run, trace: readonly Trace[], answers: readonly Event[]) =>
   Effect.gen(function* () {
     const branch = formatRunBranch(w, run);
     const pr = branch === undefined ? undefined : findBranchPull(yield* findSubjects({ branch }), branch);
-    yield* runAsideOn(s, w, run, trace, told, pr, (r, given) =>
+    yield* runAsideOn(s, w, run, trace, answers, pr, (r, given) =>
       Effect.succeed({ ...r, replyTo: s.findReplyThreads(given) })
     );
     const left = findUnansweredCalls(run, yield* Stream.runCollect(s.store.read(run.id)));
@@ -281,7 +272,9 @@ const answerRuns = (s: SyncState) =>
               isRunOn(run, m.issue) &&
               (m.source === undefined ? m.at > at : queued.some(q => q.id === m.id)) &&
               !used.has(m) &&
-              (isParked(run) ? m.at > (findLastMove(trace) ?? at) : human || !isTold(m) || m.at > (question ?? at))
+              (isParked(run)
+                ? m.at > (findLastMove(trace) ?? at)
+                : human || !isCommentCall(m) || m.at > (question ?? at))
           );
           const cleared = yield* readClearingEvent(graph, w, run, fresh);
           const taken = (m: Event) => {
@@ -307,7 +300,7 @@ const answerRuns = (s: SyncState) =>
               };
           const last = pickNewest(at, ...took.map(a => a.at))!;
           if (!settled) return yield* store.put({ ...((yield* store.get(run.id)) ?? run), eventCursor: last });
-          if ('failed' in settled && took.every(isTold)) return;
+          if ('failed' in settled && took.every(isCommentCall)) return;
           if ('failed' in settled) {
             const parked = { ...settled.run, waiting: { on: 'engine' }, retried: true } as const;
             return yield* store.put(

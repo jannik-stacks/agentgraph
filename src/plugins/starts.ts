@@ -101,13 +101,13 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
     if (isRunDone(r) && Date.parse(m.at) < Date.now() - settledLookbackMs) continue;
     const id = { id: r.id, instance: i.name, subject: String(m.issue), at };
     const under = c.path === undefined ? c.under : (c.under ?? c.id);
-    const told = await call(engine.tellRun, { ...id, text: c.body, comment: c.id, ...(under && { under }) }).catch(
+    const sent = await call(engine.tellRun, { ...id, text: c.body, comment: c.id, ...(under && { under }) }).catch(
       (e: unknown) => {
         if (!(e instanceof Refused)) throw e;
       }
     );
-    if (!told && !isRunDone(r)) return false;
-    if (!told) continue;
+    if (!sent && !isRunDone(r)) return false;
+    if (!sent) continue;
     const react = { kind: 'react', comment: c.id, ...(c.path !== undefined && { review: true }) } as const;
     await write(m.issue, react)
       .then(() => call(engine.writeTrace, { ...id, data: react }))

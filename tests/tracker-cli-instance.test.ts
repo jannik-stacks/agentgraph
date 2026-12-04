@@ -35,8 +35,16 @@ import { type RunRecord, type SessionEvent } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { findSubjects } from '../src/subjects.ts';
-import { makeCallLayer } from './fixtures.ts';
-import { harnesses, reply, start, wrote, makeCliCall, readTestSetup, loadShippedGraph } from './fixtures.ts';
+import {
+  harnesses,
+  reply,
+  start,
+  wrote,
+  makeCliCall,
+  readTestSetup,
+  loadShippedGraph,
+  makeCallLayer,
+} from './fixtures.ts';
 import type { Services } from '../src/run/execute.ts';
 import { findStatus, git, issuePath, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Settings } from '../src/services.ts';
