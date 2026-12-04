@@ -1,11 +1,13 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { Deferred, Effect, Exit, Fiber, Layer, Stream } from 'effect';
 import { expect, it, vi } from 'vitest';
 
-import { indexLock } from '../src/plugins/git.ts';
+import gitPlugin, { indexLock, makeGitCalls } from '../src/plugins/git.ts';
+import { readPlugins } from '../src/plugin.ts';
 import { readGit } from '../src/git.ts';
 import { commitPublishedTree } from '../src/plugins/posts.ts';
 import { CloseWorkspace, OpenWorkspace } from '../src/requests.ts';
@@ -240,4 +242,26 @@ it('leaves work that already contains the new base as it was', async () => {
     )
   );
   expect(status).toBe('?? b.txt');
+});
+
+it('recovers abandoned checkouts when instances first change, not at each open', async () => {
+  const origin = makeOrigin();
+  const data = tmp('workspaces-data');
+  const abandon = async () => {
+    const gone = `${spawnSync('true').pid}:0123456789ab`;
+    const work = await Effect.runPromise(makeGitCalls({ data, origin }).open({ run: '1', from: 'main', owner: gone }));
+    writeFileSync(join(work.dir, 'b.txt'), 'b\n');
+    return basename(work.dir);
+  };
+  const first = await abandon();
+  await runSandbox({ data, origin }, Effect.scoped(Effect.flatMap(Sandbox, s => s.checkout({ from: 'main' }))));
+  expect(existsSync(join(data, 'cache', 'work', first))).toBe(true);
+  const { instancesChanged } = await readPlugins([gitPlugin]);
+  await instancesChanged.git!({ data, env: {}, instances: [] });
+  expect(existsSync(join(data, 'cache', 'work', first))).toBe(false);
+  const mirror = join(data, 'mirror.git');
+  expect(git(mirror, 'show', `refs/agentgraph/reaped/${first}:b.txt`)).toBe('b');
+  const second = await abandon();
+  await instancesChanged.git!({ data, env: {}, instances: [] });
+  expect(existsSync(join(data, 'cache', 'work', second))).toBe(true);
 });

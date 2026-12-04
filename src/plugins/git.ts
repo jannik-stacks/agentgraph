@@ -445,6 +445,27 @@ const closeCheckout = (data: string, dir: string) =>
     yield* removeOpened(data, opened);
   }).pipe(Effect.ensuring(Effect.promise(() => rm(`${getOpenedPath(data, basename(dir))}.closing`, { force: true }))));
 
+export const reapCheckouts = (data: string) =>
+  Effect.gen(function* () {
+    const dead = findDeadCheckouts(data);
+    if (dead.length > 0) mkdirSync(getCachePath(data, 'index'), { recursive: true });
+    for (const id of dead) {
+      const paths = getCheckoutPaths(data, id);
+      const opened = readOpened(data, id);
+      const mirror = opened?.mirror ?? join(data, 'mirror.git');
+      yield* lockMirror(mirror).withPermits(1)(
+        commitCheckoutOnce(getCheckoutGit(mirror, paths), `refs/agentgraph/reaped/${id}`, []).pipe(
+          Effect.andThen(removeOpened(data, opened ?? { dir: paths.dir })),
+          Effect.catch(e =>
+            existsSync(paths.dir) ? Effect.logWarning(`kept unsaved checkout ${paths.dir}: ${e.detail}`) : Effect.void
+          )
+        )
+      );
+    }
+  });
+
+const recovered = new Set<string>();
+
 export const makeGitCalls = (o: {
   data: string;
   origin: string;
@@ -496,27 +517,6 @@ export const makeGitCalls = (o: {
     Effect.gen(function* () {
       return (yield* verify(ref)) || (yield* verify(`refs/heads/${ref}`));
     });
-
-  const reap = lock.withPermits(1)(
-    Effect.gen(function* () {
-      const dead = findDeadCheckouts(o.data);
-      if (dead.length > 0) mkdirSync(getCachePath(o.data, 'index'), { recursive: true });
-      for (const id of dead) {
-        const paths = getCheckoutPaths(o.data, id);
-        const opened = readOpened(o.data, id);
-        yield* commitCheckoutOnce(
-          getCheckoutGit(opened?.mirror ?? mirror, paths),
-          `refs/agentgraph/reaped/${id}`,
-          []
-        ).pipe(
-          Effect.andThen(removeOpened(o.data, opened ?? { dir: paths.dir })),
-          Effect.catch(e =>
-            existsSync(paths.dir) ? Effect.logWarning(`kept unsaved checkout ${paths.dir}: ${e.detail}`) : Effect.void
-          )
-        );
-      }
-    })
-  );
 
   const empty = (owner: string) =>
     Effect.gen(function* () {
@@ -593,7 +593,7 @@ export const makeGitCalls = (o: {
 
   return {
     ...workspaceCalls,
-    open: (at: Rpc.Payload<typeof OpenWorkspace>) => Effect.andThen(reap, prepare(at)),
+    open: prepare,
     readHead: ({ ref }) =>
       Effect.gen(function* () {
         yield* fetch;
@@ -640,6 +640,12 @@ export default definePlugin({
   name: 'git',
   handles: [OpenWorkspace, CloseWorkspace, ...Object.values(requests)],
   hooks: {
+    'instances.changed': async (_, { files }) => {
+      const data = readDataDir(files);
+      if (recovered.has(data)) return;
+      recovered.add(data);
+      await Effect.runPromise(reapCheckouts(data));
+    },
     'workspace.open': async (at, context) =>
       openWorkspace((await openMirror(context)).open(at), readDataDir(context.files), context.signal),
     'workspace.close': ({ work }, context) => runGit(closeCheckout(readDataDir(context.files), work), context),
