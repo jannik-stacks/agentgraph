@@ -172,7 +172,7 @@ describe('a plugin listed with container', () => {
 
   it('runs a shipped plugin by its bare name', async () => {
     const registry = await readPlugins([schedule()], { schedule: { container: true } }, { launch: makeProcessArgs });
-    expect(Object.keys(registry.instancesChanged)).toEqual(['schedule']);
+    expect(Object.keys(registry.instancesChanged)).toEqual(['schedule', 'git']);
   });
 
   it('refuses a key that is no listed name, ./path or npm: package', async () => {

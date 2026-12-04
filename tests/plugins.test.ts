@@ -19,7 +19,9 @@ import {
   tool,
 } from '../src/plugin.ts';
 import { Runner } from '../src/sandbox.ts';
-import { github } from '../src/plugins/index.ts';
+import { git, github } from '../src/plugins/index.ts';
+import { OpenWorkspace } from '../src/requests.ts';
+import { makeProcessArgs } from '../src/serve.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
 import { makeRun } from './kit.ts';
@@ -115,7 +117,7 @@ console.log(read.origin, github().name, Object.keys(instancesChanged));
     ],
     { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } }
   );
-  expect(picked.trim()).toBe("/t/origin.git github [ 'my-folder' ]");
+  expect(picked.trim()).toBe("/t/origin.git github [ 'my-folder', 'git' ]");
 });
 
 const readExternalPlugin = (dir: string) =>
@@ -319,7 +321,7 @@ exports.cjsTool = require('ai').tool;
   it('refuses a plugin name that is not lowercase, and the engine name', async () => {
     await expect(readPlugins([hook('Mine')])).rejects.toThrow();
     await expect(readPlugins([hook('engine')])).rejects.toThrow();
-    expect(Object.keys((await readPlugins([hook('my-plugin_2')])).env)).toEqual(['my-plugin_2']);
+    expect(Object.keys((await readPlugins([hook('my-plugin_2')])).env)).toEqual(['my-plugin_2', 'git']);
   });
 
   it('gives each plugin the env it declares, shared or not', async () => {
@@ -328,7 +330,7 @@ exports.cjsTool = require('ai').tool;
     expect(
       loaded.hooks.map(h => Redacted.value(loaded.contexts[h.plugin]!(host).env.AGENTGRAPH_X ?? Redacted.make('')))
     ).toEqual(['secret', 'secret', '']);
-    expect(loaded.env).toEqual({ a: ['AGENTGRAPH_X'], b: ['AGENTGRAPH_X'], c: [] });
+    expect(loaded.env).toEqual({ a: ['AGENTGRAPH_X'], b: ['AGENTGRAPH_X'], c: [], git: [] });
   });
 
   it('reads a declared env name from its _FILE form', async () => {
@@ -466,4 +468,12 @@ it('builds every shipped plugin a settings key can name', async () => {
   const { scripts } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   expect(shipped).toContain('src/plugins/git.ts');
   for (const path of shipped) expect(scripts.build.split(' ')).toContain(path);
+});
+
+it('adds the shipped git plugin when the list has none, also when settings serve it', async () => {
+  const handler = async (...args: Parameters<typeof readPlugins>) =>
+    (await readPlugins(...args)).handlers.get(OpenWorkspace._tag)?.plugin;
+  expect(await handler([])).toBe('git');
+  expect(await handler([git()])).toBe('git');
+  expect(await handler([], { git: { group: 'gitbox' } }, { launch: makeProcessArgs })).toBe('git');
 });

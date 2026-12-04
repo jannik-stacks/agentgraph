@@ -347,6 +347,8 @@ export const readPlugins = async (
   }> = {}
 ) => {
   const loaded = [...list];
+  if (!loaded.some(plugin => isNamed(plugin) && plugin.name === 'git'))
+    loaded.push((await import(pathToFileURL(findShipped('git')).href)).default);
   const configured: Record<string, unknown> = {};
   const specs = new Map<string, Parameters<typeof startGroup>[0]>();
   const dataDir = Effect.runSync(Effect.orDie(readDataDir));

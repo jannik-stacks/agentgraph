@@ -19,7 +19,7 @@ describe('a plugin listed in the process', () => {
     const registry = await readPlugins([peek]);
     expect(Object.keys(registry.tools)).toEqual(['peek']);
     expect(registry.hooks.map(h => [h.plugin, typeof h.status])).toEqual([['peek', 'function']]);
-    expect(registry.env).toEqual({ peek: ['PEEK_KEY'] });
+    expect(registry.env).toEqual({ peek: ['PEEK_KEY'], git: [] });
   });
 
   it('runs the tool with its declared env and its own folder', async () => {
