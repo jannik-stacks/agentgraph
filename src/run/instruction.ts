@@ -18,7 +18,7 @@ import {
   queueVerbCall,
   startProposedRun,
 } from './start.ts';
-import { isAnsweredBy, runCallWaiters, writeReceivedEvents } from './events.ts';
+import { findRouter, isAnsweredBy, runCallWaiters, writeReceivedEvents } from './events.ts';
 import { formatCause, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
@@ -98,6 +98,7 @@ const tellEndedRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
     const run = yield* store.get(call.run!);
     const w = run && graph.workflows[run.workflow];
     if (!run || !w) return undefined;
+    if (run.workflow === findRouter(graph)?.name) return yield* refuse(`the router run ${run.id} takes no answer`);
     const step = w.steps.find(s => s.name === run.step);
     const human = step !== undefined && isHumanWaitStep(step);
     if (!isRunDone(run))

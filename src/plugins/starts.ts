@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { Schema } from 'effect';
+import { settledLookbackMs } from '../event.ts';
 import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
 import { isRunDone } from '../workflow.ts';
@@ -101,6 +102,7 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
     .toSorted((a, b) => b.started.localeCompare(a.started) || b.id.localeCompare(a.id));
   for (const r of owners) {
     if (r.status === 'running') return false;
+    if (r.ended !== undefined && at > r.ended && Date.parse(m.at) < Date.now() - settledLookbackMs) continue;
     const id = { id: r.id, instance: i.name, subject: String(m.issue), at };
     const under = c.path === undefined ? c.under : (c.under ?? c.id);
     const told = await call(engine.tellRun, { ...id, text: c.body, comment: c.id, ...(under && { under }) }).catch(

@@ -264,10 +264,10 @@ const answerRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, store, events, unmove, used, issues } = s;
     const due = (r: Run) => !isRunDone(r) || !!r.pendingComments;
-    for (const { id } of s.runs.filter(due).toSorted((a, b) => b.started.localeCompare(a.started)))
-      yield* withLockedRun(id, run =>
+    const answerRun = (id: string, ended = false) =>
+      withLockedRun(id, run =>
         Effect.gen(function* () {
-          if (!due(run)) return;
+          if (!due(run) || (ended && !isRunDone(run))) return;
           const at = run.eventCursor ?? run.started;
           const n = readIssueNumber(run.subject);
           const w = graph.workflows[run.workflow];
@@ -332,6 +332,9 @@ const answerRuns = (s: SyncState) =>
           );
         })
       );
+    const ids = s.runs.filter(due).toSorted((a, b) => b.started.localeCompare(a.started));
+    for (const { id } of ids) yield* answerRun(id);
+    for (const { id } of ids.filter(r => !isRunDone(r))) yield* answerRun(id, true);
   });
 
 const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>

@@ -553,7 +553,7 @@ describe('a plain comment on the pull request of a run', () => {
     await run(failing(syncIssue(merging, { issue: 7, marked: true }), p => p.kind === 'comment'));
     expect(specs).toHaveLength(1);
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge', status: 'waiting' });
-    expect(readPendingKeys(where)).toEqual(['8:2026-10-16T00:00:05.000Z']);
+    expect(readPendingKeys(where)).toEqual(['8:r-2026-10-16T00:00:05.000Z']);
   });
 
   it('keeps plain remarks when an approval moves the run to another live step', async () => {
@@ -581,7 +581,7 @@ describe('a plain comment on the pull request of a run', () => {
     });
     await syncWithStarts(where, run, twice, { issue: 7, marked: true });
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect([stored!.step, readPendingKeys(where)]).toEqual(['merge', ['8:2026-10-16T00:00:05.000Z']]);
+    expect([stored!.step, readPendingKeys(where)]).toEqual(['merge', ['8:r-2026-10-16T00:00:05.000Z']]);
     await syncWithStarts(where, run, twice, { issue: 7, marked: true });
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
   });
@@ -942,8 +942,8 @@ describe('a plain comment on the pull request of a run', () => {
       'later C',
     ]);
     expect(readTrace(where.data, 'run-7').flatMap(t => ('handled' in t ? [t.handled.events] : []))).toEqual([
-      ['8:2026-10-16T00:00:05.000Z', '8:2026-10-16T00:00:06.000Z'],
-      ['8:2026-10-16T00:00:07.000Z'],
+      ['8:r-2026-10-16T00:00:05.000Z', '8:r-2026-10-16T00:00:06.000Z'],
+      ['8:r-2026-10-16T00:00:07.000Z'],
     ]);
   });
 
@@ -1419,7 +1419,7 @@ describe('a plain comment on the pull request of a run', () => {
       );
     await takeStarts(where, run, merging);
     await run(Effect.andThen(park({ on: 'engine' }), syncIssue(merging, { issue: 7, marked: true })));
-    expect([specs.length, readPendingKeys(where)]).toEqual([0, ['8:2026-10-16T00:00:05.000Z']]);
+    expect([specs.length, readPendingKeys(where)]).toEqual([0, ['8:r-2026-10-16T00:00:05.000Z']]);
     await takeStarts(where, run, merging);
     await run(Effect.andThen(park(), syncIssue(merging, { issue: 7, marked: true })));
     expect([specs.length, readBodies(where, 8), readPendingKeys(where)]).toEqual([1, [answer.body], []]);
@@ -1432,7 +1432,7 @@ describe('a plain comment on the pull request of a run', () => {
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     await takeStarts(where, run, merging);
     await run(failing(syncIssue(merging, { issue: 7, marked: true }), p => p.kind === 'comment'));
-    expect([readBodies(where, 8), readPendingKeys(where)]).toEqual([[], ['8:2026-10-16T00:05:00.000Z']]);
+    expect([readBodies(where, 8), readPendingKeys(where)]).toEqual([[], ['8:r-2026-10-16T00:05:00.000Z']]);
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     expect(specs).toHaveLength(4);
@@ -1486,7 +1486,7 @@ describe('a plain comment on the pull request of a run', () => {
         p => p.kind === 'comment' && p.body.startsWith('agentgraph')
       )
     );
-    expect([readBodies(where, 8), readPendingKeys(where)]).toEqual([[answer.body], [`8:${one}`]]);
+    expect([readBodies(where, 8), readPendingKeys(where)]).toEqual([[answer.body], [`8:r-${one}`]]);
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     expect(readComments(where, 8).map(m => [m.comment!.under, m.comment!.body.includes('Stopped after two')])).toEqual([
       [`r-${two}`, false],
