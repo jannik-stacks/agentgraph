@@ -69,7 +69,7 @@ export type Comment = Types.Mutable<typeof Comment.Type>;
 
 ## Call
 
-`call` is an interpreted instruction: a verb, an optional workflow and string inputs. On a trusted tracker event, the first matching syntax plugin can add it. Delivered events must arrive without it; interpretation happens inside the engine. <!-- code: src/event.ts#EventCall src/verbs.ts#makeEventWithCall src/run/inbox.ts#whyDropped -->
+`call` is an instruction the engine builds from its own commands and the CLI: a verb, an optional workflow and string inputs. The engine reads no commands from comment text. Delivered events must arrive without it. A plugin that reads commands from comments, such as the [comments example](plugin-examples.md#comments), calls an [engine command](plugins.md#engine-commands). <!-- code: src/event.ts#EventCall src/verbs.ts#makeCallEvent src/run/inbox.ts#whyDropped -->
 
 ```ts
 export const VerbCall = Schema.Struct({
@@ -166,7 +166,7 @@ tracker watch > inbox > inbox scan > syncIssue > run starts and wakes > run driv
 
 A full scan lists open issues and stored runs. It considers open issues without a pull, live runs, ended runs with pending work, recent calls and runs eligible for feedback. It reads events from the tracker. An inbox scan supplies pending events as that scan's event batch and considers the trusted events' issues and their owners. Both use a lock per issue and the same `syncIssue`. <!-- code: src/main.ts#start src/run/scan.ts#readIssueScan src/run/scan.ts#scanIssuesAndRunningRuns src/run/scan.ts#scanInbox -->
 
-The sync reads run state and events, adds calls from trusted syntax, and maps pull request events to the issue's run. It first delivers to existing runs, answers ended runs and wakes parents waiting on children. Then it starts triggered, explicitly driven or feedback runs. It follows changed bases, drives running steps and runs pending end checks. [Workflow rules](workflows.md) decide whether an event answers, passes, sends back or stops a run. <!-- code: src/run/sync.ts#readSync src/run/sync.ts#syncIssue src/run/sync.ts#deliverEventsToWaitingRuns src/run/sync.ts#startTriggeredRuns src/run/sync.ts#wakeParentRuns -->
+The sync reads run state and events, adds the calls of the engine commands and the CLI, and maps pull request events to the issue's run. It first delivers to existing runs, answers ended runs and wakes parents waiting on children. Then it starts triggered, explicitly driven or feedback runs. It follows changed bases, drives running steps and runs pending end checks. [Workflow rules](workflows.md) decide whether an event answers, passes, sends back or stops a run. <!-- code: src/run/sync.ts#readSync src/run/sync.ts#syncIssue src/run/sync.ts#deliverEventsToWaitingRuns src/run/sync.ts#startTriggeredRuns src/run/sync.ts#wakeParentRuns -->
 
 `eventCursor` in `run.json` records how far the run has consumed events. Fresh events normally have `at` greater than that cursor or the run's start. The trace records tracker event revisions under `event` and internal instructions under `call`. Comment ownership and replies use `issue:id` keys in `owned`, `tried` and `handled` trace records. An inbox acknowledgment can leave an owned comment pending in the run until its next human wait or its end. Inbox acknowledgments and run comment handling are separate. [Stored runs](runs.md#the-trace) <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#formatEventKey src/run/events.ts#writeOwned src/run/events.ts#readPending src/run/sync.ts#deliverEventsToWaitingRuns src/run/start.ts#queueVerbCall -->
 
@@ -176,10 +176,9 @@ The sync reads run state and events, adds calls from trusted syntax, and maps pu
 | ------------------------------------------ | --------------------------------------------------------------------------------- |
 | `subjects.events`, `subject.read` handlers | Read tracker changes and current item data.                                       |
 | `instances.changed` hook                   | Run the plugin's own loop. It can deliver tracker events or call engine commands. |
-| Old `syntax.match`, `syntax.format`        | Interpret a trusted event as a verb call and format it.                           |
 | Run hooks                                  | React to deliveries, status and sessions.                                         |
 
-These are mechanisms at this HEAD. `definePlugin` exposes request hooks. The old `makePlugin` form still supplies tracker behavior, syntax and trigger schemas. <!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/plugin.ts#Syntax src/plugin.ts#Trigger src/plugin.ts#PluginHooks src/requests.ts#InstancesChanged src/define.ts#definePlugin -->
+These are mechanisms at this HEAD. `definePlugin` exposes request hooks. The old `makePlugin` form still supplies tracker behavior and trigger schemas. <!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/plugin.ts#Trigger src/plugin.ts#PluginHooks src/requests.ts#InstancesChanged src/define.ts#definePlugin -->
 
 The engine commands are `startRun`, `tellRun`, `endSession`, `stopRun`, `moveRun`, `restartRun`, `asideRun`, `readRun`, `listRuns` and `deliverEvents`. A plugin calls them with `call(engine.listRuns, input)` from any hook, in process or served. See [engine commands](plugins.md#engine-commands) for inputs and limits, and [planned changes](plugins.md#planned-changes) for what is left to decide. <!-- code: src/requests.ts#engine src/define.ts#RequestContext src/run/watch.ts#makeEngine -->
 

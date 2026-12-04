@@ -48,12 +48,15 @@ export default { ...config, plugins: [...config.plugins, dryRun] };
 
 ## Comments
 
-[comments](../examples/plugins/comments.ts) reads `/agent` and `@agent` commands in trusted comments, outside quoted lines and fenced code. It has only a `syntax`: `match` turns a comment into a call and `format` writes a call back as a comment for the engine's hints. The [folder tracker config](../examples/plugins/trackers/agentgraph.config.ts) lists it in the host config.
+[comments](../examples/plugins/comments.ts) turns `/agent` and `@agent` commands in a comment into engine calls. The engine reads no commands from comments. The plugin handles one request, `comments.readComment` with `{ instance, subject, body }`, so a tracker plugin or a script that holds a trusted comment asks it with `call(ReadComment, { ... })`. It skips quoted lines and fenced code, makes one call: `startRun` when the first word is a workflow name, else a command on the newest live run of the subject, else its newest run. The answer is `{ command }` with the word it ran, or `{}` when the comment holds no command. A command it cannot run is a `Refused` with the reason, which the caller can post. It is an example, not a default; a real setup controls runs with [labels](workflows.md#commands-and-gestures). The [folder tracker config](../examples/plugins/trackers/agentgraph.config.ts) lists it in the host config.
 
-| Comment                                                         | Call                                                         |
-| --------------------------------------------------------------- | ------------------------------------------------------------ |
-| `/agent <text>`                                                 | `answer` with the text, or start the first comment workflow. |
-| `/agent:<verb>[:<step>] [text]`                                 | The verb, such as `stop`, `cancel`, `restart` or `resume`.   |
-| `/agent:<workflow> [text]`, `/agent:<workflow>:<verb>[:<step>]` | The answer or verb for a comment workflow.                   |
+| Comment                        | Call                               |
+| ------------------------------ | ---------------------------------- |
+| `/agent <text>`                | `tellRun` with the text.           |
+| `/agent:stop [why]`            | `stopRun`.                         |
+| `/agent:cancel [why]`          | `endSession`.                      |
+| `/agent:restart[:<step>]`      | `restartRun`.                      |
+| `/agent:move pass\|back [why]` | `moveRun`.                         |
+| `/agent:<workflow> [text]`     | `startRun` for the named workflow. |
 
 <!-- code: examples/plugins/comments.ts#comments examples/plugins/trackers/agentgraph.config.ts tests/example-comments.test.ts -->

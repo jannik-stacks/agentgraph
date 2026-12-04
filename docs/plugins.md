@@ -250,9 +250,9 @@ A runner factory takes `RunnerHost` (data folder, image, cache and direct hosts)
 
 The engine runs every command through the `command.run` request. The payload holds the argv, workspace references, a profile (network, read-only root, limits, tool relay), environment values, credential references and a timeout. The handler streams `line` frames and then one `exit` frame with the code and usage. An aborted signal stops the command. Credentials travel as references, and the handler reads each value with `credential.read` while the command runs. `makeRunnerPlugin` turns a runner factory into a plugin that handles `command.run` in the opened workspace. `AGENTGRAPH_RUNNER` picks the one handler when several plugins offer it. <!-- code: src/requests.ts#RunCommand src/command.ts#readCommandLines src/plugins/runners/serve.ts#makeRunnerPlugin src/plugin.ts#readPicks -->
 
-## Syntax
+## Triggers
 
-A syntax plugin supplies `match(event, { workflows })` and `format(call)`. It sees every trusted event, labels as well as comments. The first match in config order wins. The optional `gesture(verb, label)` names how a person does a verb, such as adding a label, and the engine's hints use it in place of the formatted call. The [comments example](plugin-examples.md#comments) parses `/agent` commands. The optional `refuse(why, event)` can reword or suppress a refusal. A trigger's optional `move` function runs in the engine. The engine passes every workflow's `on` settings with the tracker's events request, and the tracker sets `trusted` on each event before the engine reads it. A served plugin registers an `on` key by schema and starts runs with `startRun`. <!-- code: src/plugin.ts#Syntax src/plugin.ts#Trigger src/verbs.ts#makeEventWithCall src/verbs.ts#formatRefusal src/run/events.ts#pickTriggerSettings -->
+A trigger's optional `move` function runs in the engine. The engine passes every workflow's `on` settings with the tracker's events request, and the tracker sets `trusted` on each event before the engine reads it. A served plugin registers an `on` key by schema and starts runs with `startRun`. <!-- code: src/plugin.ts#Trigger src/run/events.ts#pickTriggerSettings -->
 
 ## Auth
 

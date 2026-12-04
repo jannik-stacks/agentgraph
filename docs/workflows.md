@@ -23,7 +23,7 @@ At this HEAD, the starter workflow accepts a label or a comment. The implementor
 | Key in `on`     | Plugin             | What starts work                                                                                                              |
 | --------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | `issues`        | `defaults`         | A trusted label addition, a reopen with the label on, or entry into a board column. Removing the trigger label stops the run. |
-| `issue_comment` | `defaults`         | A trusted comment that a syntax plugin reads as a call. An edited comment can answer a run but cannot start one.              |
+| `issue_comment` | `defaults`         | A trusted comment that carries a call. An edited comment can answer a run but cannot start one.                               |
 | `schedule`      | `schedule`         | The plugin starts a named workflow on an issue at each due time.                                                              |
 | `dispatch`      | `defaults`         | A step proposes a child run.                                                                                                  |
 | `closed`        | `github`, `folder` | An issue a run worked on closes, also through a merged pull request. The tracker starts the workflow on that issue.           |
@@ -64,7 +64,7 @@ The GitHub tracker requires write access and excludes bot accounts. An explicit 
 | Reopen the issue                          | Start a run for each workflow whose trigger label was on the issue before the reopen.        |
 | Approve or merge, request changes         | Pass a human wait, or send the change back. See [review events](#review-events).             |
 
-Plain trusted comments answer the run. Other verbs reach the engine as calls from the CLI or a syntax plugin. A syntax plugin reads its calls from tracker events: a labels plugin turns an `agent:stop` label into `stop`, and the [comments example](plugin-examples.md#comments) turns `/agent:restart` into `restart`. Hints name the plugin's gesture for a verb, else its formatted call, else the `agi` command. <!-- code: src/verbs.ts#makeEventWithCall src/context.ts#proposeQuestion examples/plugins/comments.ts#comments -->
+Plain trusted comments answer the run. Other verbs reach the engine as calls from the CLI or from a plugin that calls an [engine command](plugins.md#engine-commands). The [comments example](plugin-examples.md#comments) turns `/agent:restart` into `restartRun`. Hints name the `agi` command. <!-- code: src/context.ts#proposeQuestion examples/plugins/comments.ts#comments -->
 
 A label event from before the end of a run starts no other run, so a replayed event does nothing. Any trusted start gesture, an added label or a reopen with the label on, continues a run paused on an engine problem at the step where it stopped, with its earlier answers. The GitHub tracker reads a reopen as one event per label on the issue. The folder tracker has no reopen event; editing its labels works like adding and removing them. <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/plugins/starts.ts#takeStartEvents -->
 
@@ -80,7 +80,7 @@ on: { issues: { label: ready }, comment: answer, changes_requested: answer, merg
 | -------------------- | ------------------ | ----------------------------------------------------------------------------- |
 | `approved`, `merged` | `github`, `folder` | `pass` at a human wait. Adding the `approved` label also passes a human wait. |
 | `changes_requested`  | `github`, `folder` | `back` at a human wait with a return step.                                    |
-| `comment`            | `defaults`         | `answer` for a comment a syntax plugin reads as a call.                       |
+| `comment`            | `defaults`         | `answer` for a comment that carries a call.                                   |
 
 The first claimant owns a shared trigger. The registry accepts a duplicate only when its schema matches by identity. <!-- code: src/plugin.ts#readPlugins -->
 
