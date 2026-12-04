@@ -1,9 +1,8 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Deferred, Effect, Fiber, Layer, Stream } from 'effect';
 import { expect, it } from 'vitest';
-import { indexLock } from '../src/git.ts';
-import { makeGitWorkspaces } from '../src/plugins/git.ts';
+import { indexLock, makeGitWorkspaces } from '../src/plugins/git.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import { git, runInProcess, tmp } from './kit.ts';
 
@@ -96,4 +95,30 @@ it('creates one graph ref when several runs save the same graph at once', async 
   );
   expect(new Set(trees).size).toBe(1);
   expect(readRef(origin, `refs/agentgraph/graphs/${trees[0]}`)).toBe(trees[0]);
+});
+
+it('opens the retained work of a run without saving it again', async () => {
+  const origin = makeOrigin();
+  const data = tmp('workspaces-data');
+  const opened = await runSandbox(
+    { data, origin, mirror: origin },
+    Effect.gen(function* () {
+      const sandbox = yield* Sandbox;
+      yield* Effect.scoped(
+        Effect.tap(sandbox.checkout('main', undefined, '1'), work =>
+          Effect.sync(() => writeFileSync(join(work.dir, 'b.txt'), 'b\n'))
+        )
+      );
+      const kept = readRef(origin, 'refs/agentgraph/runs/1');
+      const found = yield* Effect.scoped(
+        Effect.map(sandbox.checkout(undefined, undefined, '1'), work => {
+          writeFileSync(join(work.dir, 'c.txt'), 'c\n');
+          return existsSync(join(work.dir, 'b.txt'));
+        })
+      );
+      return { kept, found };
+    })
+  );
+  expect(opened.found).toBe(true);
+  expect(readRef(origin, 'refs/agentgraph/runs/1')).toBe(opened.kept);
 });
