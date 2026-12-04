@@ -67,11 +67,8 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     if (run && isOnSubject(run)) return view(i, run);
     throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
   };
-  const call = (
-    i: ServedInstance,
-    actor: string,
-    { at = new Date().toISOString(), ...c }: Omit<VerbCall, 'id' | 'source' | 'at'> & Partial<Pick<VerbCall, 'at'>>
-  ) => drive(i, { ...c, id: randomUUID(), at, source: { origin: actor, actor, trusted: true } });
+  const call = (i: ServedInstance, actor: string, c: Omit<VerbCall, 'id' | 'source' | 'at'>) =>
+    drive(i, { ...c, id: randomUUID(), at: new Date().toISOString(), source: { origin: actor, actor, trusted: true } });
   const change = (request: PluginRequest, verb: string) =>
     makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
       const { id, instance, ...input } = payload as typeof payload & Record<string, string>;
@@ -79,10 +76,10 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     });
   return {
     ...makeHandler(engine.readInstances, async () => listServed().map(readOn)),
-    ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, ...input }, { caller }) => {
+    ...makeHandler(engine.startRun, async ({ instance, workflow, subject, ...input }, { caller }) => {
       const i = listServed().find(s => s.name === instance);
       if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
-      return call(i, caller, { verb: 'start', workflow, issue: Number(subject), input, ...(at && { at }) });
+      return call(i, caller, { verb: 'start', workflow, issue: Number(subject), input });
     }),
     ...change(engine.tellRun, 'answer'),
     ...change(engine.endSession, 'cancel'),

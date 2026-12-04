@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
+import { startProposedRun } from '../src/run/start.ts';
 import { runStepChecks } from '../src/run/check.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { readFileUnder } from '../src/read.ts';
@@ -195,6 +196,18 @@ describe('session input and output', () => {
       [false, 'from the file'],
       [false, 'unreadable: result.json: not a JSON object'],
     ]);
+  });
+
+  it('starts one run when two starts on one issue check and create at once', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const p = { kind: 'run', workflow: 'issue', issue: 7 } as const;
+    const started = await run(
+      Effect.all([startProposedRun(graph, { id: 'a' }, p), startProposedRun(graph, { id: 'b' }, p)], {
+        concurrency: 'unbounded',
+      })
+    );
+    expect(started.filter(r => r !== undefined)).toHaveLength(1);
   });
 
   it('puts start files under the run, refusing paths that leave it', async () => {

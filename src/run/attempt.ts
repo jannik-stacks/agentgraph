@@ -656,7 +656,7 @@ export const runAttempt = (
       ? []
       : child
         ? [{ proposal: proposed, ok: true, id: child.id }]
-        : [{ proposal: proposed, ok: false, reason: 'its run id was taken' }];
+        : [{ proposal: proposed, ok: false, reason: 'a live run holds its issue or its run id was taken' }];
     const applied = [...landed, ...delivered, ...dispatched];
     const failed = [...landed, ...dispatched].filter(a => !a.ok);
     const waiting = child && { on: 'run' as const, id: child.id };

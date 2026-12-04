@@ -1,4 +1,4 @@
-import { Effect, Option, Stream } from 'effect';
+import { Effect, Option, Schedule, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
 import { findSubjects, readSubject, RestoreRuns, Subjects, writeSubject } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
@@ -188,8 +188,7 @@ export const findUndispatchable = (
   graph: Graph,
   run: Pick<Run, 'id'>,
   proposed: Extract<Proposal, { kind: 'run' }>[],
-  isHuman = false,
-  at?: string
+  isHuman = false
 ) =>
   Effect.gen(function* () {
     const [p] = proposed;
@@ -197,7 +196,7 @@ export const findUndispatchable = (
     const w = graph.workflows[p.workflow];
     const issue = Option.getOrUndefined(yield* Effect.option(readSubject(p.issue)));
     const held = (yield* Effect.flatMap(Store, s => s.list())).some(
-      r => isRunOn(r, p.issue) && !isRunDone(r) && r.id !== run.id && r.started !== at
+      r => isRunOn(r, p.issue) && !isRunDone(r) && r.id !== run.id
     );
     const reason =
       proposed.length > 1
@@ -220,17 +219,21 @@ export const startProposedRun = (
   graph: Graph,
   run: Pick<Run, 'id'>,
   p: Extract<Proposal, { kind: 'run' }>,
-  seed?: Pick<Run, 'onto' | 'feedback' | 'replyTo' | 'meta' | 'checkout' | 'reported' | 'answers'>,
-  at?: string
+  seed?: Pick<Run, 'onto' | 'feedback' | 'replyTo' | 'meta' | 'checkout' | 'reported' | 'answers'>
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
     const subject = makeSubject((yield* Subjects).tracker, p.issue);
-    for (let tries = 0; tries < (at ? 1 : 3); tries++) {
+    const store = yield* Store;
+    yield* store
+      .lock(`issue-${p.issue}`)
+      .pipe(Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('20 millis') }));
+    if ((yield* store.list()).some(r => isRunOn(r, p.issue) && !isRunDone(r) && r.id !== run.id)) return undefined;
+    for (let tries = 0; tries < 3; tries++) {
       const child: Run = {
         ...begin(
           w,
-          { ...makeRunStart(w, subject, at ?? new Date().toISOString()), ...seed },
+          { ...makeRunStart(w, subject, new Date().toISOString()), ...seed },
           w.steps.find(s => s.name === p.step)
         ),
         parent: run.id,
@@ -241,7 +244,7 @@ export const startProposedRun = (
       yield* Effect.sleep('1 millis');
     }
     return undefined;
-  });
+  }).pipe(Effect.scoped);
 
 export const findResumedStart = (runs: readonly Run[], w: Workflow, issue: number, restart?: string) => {
   const last = runs

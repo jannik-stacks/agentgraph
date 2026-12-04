@@ -424,13 +424,15 @@ describe('coworker', () => {
     const { specs, run } = services(where, [asks, asks]);
     say(where, marked('morgan', true, '2026-10-16T00:00:03.000Z'));
     const [asked] = await scanWithIntake(where, run, ready);
-    say(where, { issue: 7, kind: 'closed', actor: 'morgan', trusted: true, at: later(1) });
+    const now = () => new Date().toISOString();
+    say(where, { issue: 7, kind: 'closed', actor: 'morgan', trusted: true, at: now() });
     expect(await syncWithIntake(where, run, ready, { issue: 7, marked: true })).toMatchObject([
       { id: asked!.id, status: 'stopped', reason: 'closed' },
     ]);
-    say(where, { ...marked('mallory', false, later(2)), kind: 'reopened' });
+    say(where, { ...marked('mallory', false, now()), kind: 'reopened' });
     expect(await syncWithIntake(where, run, ready, { issue: 7, marked: true })).toEqual([]);
-    say(where, { ...marked('morgan', true, later(3)), kind: 'reopened' });
+    await new Promise(r => setTimeout(r, 1000));
+    say(where, { ...marked('morgan', true, now()), kind: 'reopened' });
     const [again] = await syncWithIntake(where, run, ready, { issue: 7, marked: true });
     expect(again).toMatchObject({ workflow: 'issue', status: 'waiting' });
     expect(again!.id).not.toBe(asked!.id);
@@ -464,7 +466,7 @@ describe('coworker', () => {
     expect(specs).toEqual([]);
   });
 
-  it('starts every workflow whose trigger label is on a reopened issue', async () => {
+  it('starts every workflow whose trigger label is on a reopened issue, one live run at a time', async () => {
     const where = world();
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
@@ -475,8 +477,10 @@ describe('coworker', () => {
     for (const label of ['build', 'review'])
       say(where, { ...marked('morgan', true, later(1)), id: `reopen-${label}`, kind: 'reopened', label });
     const both = { ...small, workflows };
-    const started = await syncWithIntake(where, run, both, { issue: 7, marked: true });
-    expect(started.map(r => r.workflow).toSorted()).toEqual(['build', 'review']);
+    const [first] = await syncWithIntake(where, run, both, { issue: 7, marked: true });
+    await run(Effect.flatMap(Store, s => s.put({ ...first!, status: 'done', ended: new Date().toISOString() })));
+    const [second] = await syncWithIntake(where, run, both, { issue: 7, marked: true });
+    expect([first!.workflow, second!.workflow].toSorted()).toEqual(['build', 'review']);
     expect(specs).toHaveLength(2);
   });
 

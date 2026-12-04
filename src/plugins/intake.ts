@@ -37,7 +37,8 @@ const takeEvent = async (
   i: WatchInstance,
   write: Write,
   m: Event,
-  events: readonly Event[]
+  events: readonly Event[],
+  tried?: string
 ) => {
   const workflows = Object.keys(i.on);
   const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
@@ -49,6 +50,8 @@ const takeEvent = async (
   }
   const workflow = workflows.find(w => isStart(readIssues(i, w), m));
   if (workflow === undefined) return true;
+  const taken = tried && runs.find(r => r.workflow === workflow && Date.parse(r.started) >= Date.parse(tried));
+  if (taken) return taken.id;
   const relabelled = events.some(
     n =>
       n.issue === m.issue &&
@@ -58,12 +61,11 @@ const takeEvent = async (
   );
   const old = runs.some(
     r =>
-      (r.started !== m.at && m.at <= (r.eventCursor ?? r.started)) ||
-      (r.workflow === workflow && Date.parse(m.at) <= Date.parse(r.ended ?? ''))
+      r.workflow === workflow && (m.at <= (r.eventCursor ?? r.started) || Date.parse(m.at) <= Date.parse(r.ended ?? ''))
   );
   if (relabelled || old) return true;
-  if (runs.some(r => !isRunDone(r) && r.started !== m.at)) return false;
-  const started = await call(engine.startRun, { instance: i.name, workflow, subject: String(m.issue), at: m.at }).catch(
+  if (runs.some(r => !isRunDone(r))) return false;
+  const started = await call(engine.startRun, { instance: i.name, workflow, subject: String(m.issue) }).catch(
     (e: unknown) => {
       if (!(e instanceof Refused)) throw e;
       log(`${i.name} #${m.issue}: ${e.reason}`);
@@ -93,7 +95,7 @@ export const makeIntake = (
     await takeEachOnce(join(i.files.dir, 'intake'), events.filter(isOffered), {
       since,
       key: formatKey,
-      take: m => takeEvent(context, i, makeWrite(context, i), m, events),
+      take: (m, tried) => takeEvent(context, i, makeWrite(context, i), m, events, tried),
     })
       .then(() => startOnClose(context.call, i, events, { dir: i.files.dir, since, self: () => self(context, i) }))
       .catch((e: Error) => context.log(`intake ${i.name}: ${e.message}`));
