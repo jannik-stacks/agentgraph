@@ -40,7 +40,6 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | --- | --- |
 | `on` | Required plugin key or map of keys and settings. [Run starts](workflows.md#run-starts) and [review events](workflows.md#review-events) |
 | `branch`, `base` | Branch templates can use `{issue}` and `{parent}`. Omit `branch` for a detached checkout. Omit `base` for the instance or repository base. |
-| `concurrency` | How to deliver comments during work. One of `steer` (default), `queue` or `cancel`. |
 | `steps` | Ordered step map. Without it, the workflow body prompts one step named after the file, run by the graph's only agent. |
 | `checks` | End checks. Each uses mode `info` or `warn`. |
 | `plugins` | Plugin values for this workflow. |

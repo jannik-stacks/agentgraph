@@ -1,6 +1,5 @@
 ---
 on: { issue_comment: {} }
-concurrency: queue
 steps:
   router: { agent: router }
 ---

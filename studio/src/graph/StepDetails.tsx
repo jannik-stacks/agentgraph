@@ -164,12 +164,6 @@ const CheckItem = ({
   );
 };
 
-const concurrency = {
-  steer: 'A trusted comment reaches the working session, which gets one more turn with it before the checks.',
-  queue: 'A trusted comment waits until the try ends, then applies as an answer would.',
-  cancel: 'A trusted comment stops the session, and the step starts again at once with it as feedback.',
-};
-
 const startsOn = (event: string, t: unknown) => {
   const { label }: { label?: string } = typeof t === 'object' && t !== null ? t : {};
   return typeof t === 'string'
@@ -211,13 +205,6 @@ export const WorkflowDetails = ({ workflow }: { workflow: Workflow }) => (
       {workflow.base && (
         <Field name={<Term tip="The branch its pull requests go into.">base</Term>}>{workflow.base}</Field>
       )}
-      <Field
-        name={
-          <Term tip="What a trusted comment does to a working run; it never starts a second run.">concurrency</Term>
-        }
-      >
-        <Term tip={concurrency[workflow.concurrency]}>{workflow.concurrency}</Term>
-      </Field>
     </Fields>
     {workflow.body && <Markdown text={workflow.body} />}
   </div>

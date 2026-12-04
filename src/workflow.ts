@@ -11,7 +11,6 @@ export type Problem = { path: string; message: string };
 
 export type Workflow = Doc<{
   on: Record<string, unknown> & { issues?: Record<string, unknown> & { label?: string } };
-  concurrency: NonNullable<(typeof WorkflowFrontmatter.Type)['concurrency']>;
   steps: Step[];
   checks: string[];
 }> &
@@ -71,7 +70,6 @@ export const WorkflowFrontmatter = Schema.Struct({
   on: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown)]),
   branch: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.String),
-  concurrency: Schema.optionalKey(Schema.Literals(['steer', 'queue', 'cancel'])),
   steps: Schema.optionalKey(Schema.Record(Schema.String, StepFile)),
   checks: Schema.optionalKey(Strings),
 });
@@ -181,7 +179,6 @@ export function compileWorkflow(
     on,
     ...(front.branch !== undefined && { branch: front.branch }),
     ...(front.base !== undefined && { base: front.base }),
-    concurrency: front.concurrency ?? 'steer',
     steps,
     checks: front.checks ?? [],
   };

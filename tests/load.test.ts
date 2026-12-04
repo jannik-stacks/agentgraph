@@ -29,7 +29,7 @@ describe('compileWorkflow', () => {
       names
     );
     expect(problems).toEqual([]);
-    expect(workflow).toMatchObject({ name: 'issue', on: { issue_comment: {} }, concurrency: 'steer', checks: [] });
+    expect(workflow).toMatchObject({ name: 'issue', on: { issue_comment: {} }, checks: [] });
     expect(workflow!.branch).toBeUndefined();
     expect(workflow!.steps).toEqual([
       { name: 'triage', does: { agent: 'implementor' }, checks: [], tries: 1 },
