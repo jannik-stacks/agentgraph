@@ -1516,6 +1516,10 @@ export const github = ({
   let served: readonly { name: string; repo: string }[] = [];
   let poke = (_: string) => {};
   let webhook: Awaited<ReturnType<typeof startGithubWebhook>> | undefined;
+  const pickHeld = async (dir: string, found: readonly Event[], pullsDir = dir) => {
+    const pulls = await readPulls(pullsDir);
+    return pickReadyEvents(dir, found, { debounceMs: Duration.toMillis(debounce), group: n => pulls[n] ?? n });
+  };
   const openWebhook = async (log: (line: string) => void) => {
     const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = readOwnEnv();
     if (!listen || webhook) return;
@@ -1545,11 +1549,7 @@ export const github = ({
           };
           const read = async (since: string) => {
             const found = await Effect.runPromise(readGithub(host).reads.readEvents(since, findTriggerProjects(i.on)));
-            const pulls = await readPulls(files.dir);
-            const events = await pickReadyEvents(dir, found, {
-              debounceMs: Duration.toMillis(debounce),
-              group: n => pulls[n] ?? n,
-            });
+            const events = await pickHeld(dir, found, files.dir);
             await takeStartEvents(starts, events, { dir, since });
             if (events.length) await call(engine.deliverEvents, { instance: i.name, events });
           };
@@ -1583,13 +1583,7 @@ export const github = ({
           events: ({ cursor, on }, host) =>
             Effect.flatMap(readGithub(host).reads.readEvents(cursor, findTriggerProjects(on)), found =>
               Effect.tryPromise({
-                try: async () => {
-                  const pulls = await readPulls(host.files.dir);
-                  return pickReadyEvents(host.files.dir, found, {
-                    debounceMs: Duration.toMillis(debounce),
-                    group: n => pulls[n] ?? n,
-                  });
-                },
+                try: () => pickHeld(host.files.dir, found),
                 catch: e => new TrackerError({ message: `held events: ${String(e)}` }),
               })
             ),
