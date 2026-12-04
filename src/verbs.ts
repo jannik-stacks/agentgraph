@@ -41,6 +41,15 @@ export const verbTable = {
     input: Schema.Struct({}),
     apply: (run: Run): Outcome | undefined => (isParked(run) ? { kind: 'answer', text: '' } : undefined),
   },
+  move: {
+    input: Schema.Struct({ move: Schema.Literals(['pass', 'back']), why: OptionalText }),
+    apply: (run: Run, { move, why }: { move: 'pass' | 'back'; why?: string }, _: unknown, w: Workflow) =>
+      run.status === 'waiting' && w.steps.some(s => s.name === run.step && isHumanWaitStep(s))
+        ? move === 'pass'
+          ? ({ kind: 'pass' } as const)
+          : ({ kind: 'back', why: why || 'a human sent it back' } as const)
+        : undefined,
+  },
   wait: {
     input: Schema.Struct({ why: Schema.NonEmptyString }),
     apply: (run: Run, { why }: { why: string }, { origin }: { origin: string }): Outcome | undefined =>
@@ -134,7 +143,7 @@ export function pickVerbTarget(
   const picked = picks.find(w => w.name === call.workflow);
   if (call.workflow !== undefined && !picked)
     return { why: `${call.workflow} is not a comment workflow. Use one of ${picks.map(w => w.name).join(', ')}.` };
-  const offered = Object.keys(verbTable).filter(v => v !== 'wait');
+  const offered = Object.keys(verbTable).filter(v => v !== 'wait' && (v !== 'move' || m.source === 'cli'));
   if (!isVerb(call.verb) || !offered.includes(call.verb))
     return { why: `${call.verb} is not a verb. Use ${offered.join(', ')} or a workflow name.` };
   const verb = call.verb;
@@ -214,7 +223,7 @@ export function getEventOutcome(
   const verb = implicit?.verb ?? call?.verb;
   const handler = verb && isVerb(verb) ? verbTable[verb] : undefined;
   if (handler && 'apply' in handler)
-    return handler.apply(run, (implicit ?? call)!.input as never, implicit?.source ?? { origin: 'engine' });
+    return handler.apply(run, (implicit ?? call)!.input as never, implicit?.source ?? { origin: 'engine' }, w);
   const move = pickEventMove(graph, w, run, m, hooked);
   if (move === undefined || move === 'none' || isRunDone(run)) return undefined;
   if (move === 'pass') return { kind: 'pass' };

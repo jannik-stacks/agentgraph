@@ -59,6 +59,7 @@ const makeEngine = (plugin: string, listServed: () => ServedInstance[]): Engine 
     tellRun: change('answer'),
     endSession: change('cancel'),
     stopRun: change('stop'),
+    moveRun: change('move'),
     restartRun: change('restart'),
     readRun: async ({ id }) => ({ run: (await findRun(id)).run }),
     listRuns: async ({ subject, workflow, live }) =>

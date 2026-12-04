@@ -556,6 +556,18 @@ describe('getEventOutcome', () => {
   });
 
   it.each([
+    ['pass', 'merge', 'waiting', undefined, { kind: 'pass' }],
+    ['back', 'merge', 'waiting', 'add tests', { kind: 'back', why: 'add tests' }],
+    ['back', 'merge', 'waiting', undefined, { kind: 'back', why: 'a human sent it back' }],
+    ['pass', 'implement', 'waiting', undefined, undefined],
+    ['pass', 'merge', 'running', undefined, undefined],
+  ] as const)('moves a run %s at %s while %s only at a human wait', (move, step, status, why, outcome) => {
+    const call = { verb: 'move', input: { move, ...(why && { why }) } };
+    expect(heard(at(step, { status }), { ...comment(''), source: 'cli', call })).toEqual(outcome);
+  });
+
+  it.each([
+    ['/agent:move', {}, 'move is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.'],
     ['/agent fix it', {}, { verb: 'answer', input: { text: 'fix it' }, run: undefined, workflow: undefined }],
     ['/agent:cancel', { restart: false }, { verb: 'cancel', input: {}, run: 'r1', workflow: 'issue' }],
     ['/agent:stop', {}, { verb: 'stop', input: { why: '' }, run: 'r1', workflow: 'issue' }],

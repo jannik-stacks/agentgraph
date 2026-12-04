@@ -156,6 +156,7 @@ export const engineRequests = {
   tellRun: changeRun('run.tell', { text: Schema.NonEmptyString }),
   endSession: changeRun('session.end', Why),
   stopRun: changeRun('run.stop', Why),
+  moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
   restartRun: changeRun('run.restart', Step),
   readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: SentRun }), error: Refused }),
   listRuns: Rpc.make('run.list', {

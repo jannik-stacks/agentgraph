@@ -9,7 +9,7 @@ import { syncIssue } from '../src/run/sync.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
 import commander from './fixtures/remote/commander.ts';
-import { small } from './tick-fixtures.ts';
+import { merging, small, waiting } from './tick-fixtures.ts';
 import { services, world } from './world.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
@@ -73,4 +73,42 @@ describe('engine commands', () => {
     },
     30_000
   );
+
+  it.each([
+    [{ move: 'pass' }, { kind: 'pass' }, 'merge done'],
+    [{ move: 'back', why: 'add a test' }, { kind: 'back', why: 'add a test' }, 'implement waiting'],
+  ] as const)('moves a run waiting at a human step: %j', async (move, outcome, after) => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const watching = makeWatchHost();
+    let moved: unknown;
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: merging,
+      tracker: 'folder',
+      watches: {
+        mover: async ({ engine }) => {
+          moved = await engine.moveRun({ id: 'run-7', ...move }).then(r => r.status);
+          return async () => {};
+        },
+      },
+      readEvents: async () => [],
+      drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
+      lap: () => {},
+      sweep: () => {},
+    });
+    await watching.stop();
+    await run(syncIssue(merging, { issue: 7, marked: true }).pipe(Effect.ignore));
+    const lines = await run(Effect.flatMap(Store, s => Stream.runCollect(s.read('run-7'))));
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect([
+      moved,
+      lines.flatMap(t => ('outcome' in t ? [t.outcome] : [])).at(0),
+      `${stored?.step} ${stored?.status}`,
+    ]).toEqual(['waiting', outcome, after]);
+  });
 });
