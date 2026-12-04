@@ -197,7 +197,7 @@ export const findUndispatchable = (
     const w = graph.workflows[p.workflow];
     const issue = (yield* findSubjects({ state: 'open' })).find(t => t.number === p.issue);
     const held = (yield* Effect.flatMap(Store, s => s.list())).some(
-      r => isRunOn(r, p.issue) && !isRunDone(r) && !isRetro(graph, r) && r.id !== run.id && r.started !== at
+      r => isRunOn(r, p.issue) && !isRunDone(r) && r.id !== run.id && r.started !== at
     );
     const reason =
       proposed.length > 1
