@@ -174,7 +174,7 @@ export const runInstruction = (
 export const runGatedInstruction = (
   graph: Graph,
   call: Instruction,
-  gates: Map<number, Semaphore.Semaphore>,
+  gates = new Map<number, Semaphore.Semaphore>(),
   meta?: Run['meta'],
   queue?: boolean
 ) =>

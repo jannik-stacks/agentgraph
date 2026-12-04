@@ -50,16 +50,13 @@ const makeEngine = (plugin: string, listServed: () => ServedInstance[]): Engine 
   };
   const listNamed = (instance?: string) => listServed().filter(i => (instance ?? i.name) === i.name);
   const findRun = async ({ id, instance }: { id: string; instance?: string | undefined }) => {
-    const found = await Promise.all(
-      listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).get(id)) }))
-    );
-    const [hit, ...more] = found.filter(f => f.run);
-    if (more.length)
-      throw new Refused({
-        reason: `run ${id} is in ${[hit, ...more].map(f => f!.i.name).join(' and ')}; name the instance`,
-      });
-    if (!hit?.run) throw new Refused({ reason: `no run ${id}` });
-    return { i: hit.i, run: view(hit.i, hit.run) };
+    const found = (
+      await Promise.all(listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).get(id)) })))
+    ).flatMap(({ i, run }) => (run ? [{ i, run: view(i, run) }] : []));
+    if (found.length > 1)
+      throw new Refused({ reason: `run ${id} is in ${found.map(f => f.i.name).join(' and ')}; name the instance` });
+    if (!found[0]) throw new Refused({ reason: `no run ${id}` });
+    return found[0];
   };
   const drive = async (i: ServedInstance, instruction: Instruction) => {
     const [run] = await i.drive(instruction).catch((e: Error) => {
