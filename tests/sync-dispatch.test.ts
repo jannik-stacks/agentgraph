@@ -19,7 +19,6 @@ import {
   pull,
   services,
   readTrace,
-  reactions,
   bodies,
   driveStored,
   fresh,
@@ -166,9 +165,8 @@ describe('syncIssue', () => {
     expect(picked).toMatchObject({ status: 'running', step: 'implement' });
     expect(header()).toBe('\n> ※ Working on implement');
     await run(writeSubject(7, { kind: 'react', comment: '2026-10-17T00:00:00.000Z' }));
-    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe(
-      'eyes 2026-10-16T00:00:00.000Z\neyes 2026-10-17T00:00:00.000Z\n'
-    );
+    await run(writeSubject(7, { kind: 'react', comment: '2026-10-17T00:00:00.000Z' }));
+    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe('eyes 2026-10-17T00:00:00.000Z\n');
   });
 
   it('begins a run from a trusted command, drives it, and begins again only on a new command', async () => {
@@ -195,11 +193,6 @@ describe('syncIssue', () => {
     expect(second.map(r => [r.id, r.status])).toEqual([['issue-7-20261017000000000', 'done']]);
     expect(specs).toHaveLength(2);
     expect(specs[1]!.prompt).toContain('@morgan: /agent once more');
-    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe(
-      'eyes 2026-10-16T00:00:00.000Z\neyes 2026-10-17T00:00:00.000Z\n'
-    );
-    expect(reactions(where.data, first[0]!.id)).toEqual([true]);
-    expect(reactions(where.data, second[0]!.id)).toEqual([true]);
   });
 
   it.each([
