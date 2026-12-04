@@ -152,6 +152,15 @@ const readChangeId = (work: Checkout, from: string, to: string) =>
 const isAncestor = (work: Checkout, a: string, b: string) =>
   Effect.isSuccess(hostGit(work.git, ['merge-base', '--is-ancestor', a, b]));
 
+export const publishedRef = 'refs/worktree/published';
+export const readWorktreeGit = (work: Pick<Checkout, 'dir' | 'git'>) => {
+  const admin = join(work.git.GIT_DIR, 'worktrees', basename(work.dir));
+  return existsSync(admin) ? { ...work.git, GIT_DIR: admin } : work.git;
+};
+
+export const readPublishedCommit = (work: Pick<Checkout, 'dir' | 'git'>) =>
+  readGit(readWorktreeGit(work), ['rev-parse', '--verify', '-q', publishedRef]).pipe(Effect.orElseSucceed(() => ''));
+
 const commitCheckout = (
   work: Pick<Checkout, 'git'> & { tree?: string },
   name: string,
@@ -476,12 +485,8 @@ export const makeGitWorkspaces = (o: {
           input,
         };
         const save = (name: string) =>
-          commitCheckout(
-            work,
-            name,
-            saved,
-            [rev, saved, work.published],
-            name + (work.published ? `\n\nbaseline ${work.published}` : '')
+          Effect.flatMap(readPublishedCommit(work), baseline =>
+            commitCheckout(work, name, saved, [rev, saved, baseline], name + (baseline && `\n\nbaseline ${baseline}`))
           ).pipe(
             Effect.tapError(() => Effect.promise(() => rename(`${dir}.owner`, `${dir}.failed`))),
             Effect.mapError(

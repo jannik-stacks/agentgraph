@@ -4,6 +4,7 @@ import { Deferred, Effect, Exit, Fiber, Layer, Stream } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { indexLock, makeGitWorkspaces } from '../src/plugins/git.ts';
 import { readGit } from '../src/git.ts';
+import { commitPublishedTree } from '../src/plugins/posts.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import { git, runInProcess, tmp } from './kit.ts';
 
@@ -84,6 +85,26 @@ it('closes a checkout that finished opening after its caller was stopped', async
       }))
   );
   await vi.waitFor(() => expect(existsSync(dir)).toBe(false));
+});
+
+it('saves work on top of what a copy of the checkout published', async () => {
+  const origin = makeOrigin();
+  const published = await runSandbox(
+    { data: tmp('workspaces-data'), origin, mirror: origin },
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sandbox = yield* Sandbox;
+        const work = yield* sandbox.checkout({ run: '1', from: 'main' });
+        writeFileSync(join(work.dir, 'b.txt'), 'b\n');
+        const copy = { ...work };
+        yield* commitPublishedTree(copy, yield* sandbox.readSnapshot(work), work.base);
+        return copy.published;
+      })
+    )
+  );
+  expect(published).toBeTruthy();
+  expect(git(origin, 'log', '-1', '--format=%B', 'refs/agentgraph/runs/1')).toContain(`baseline ${published}`);
+  expect(git(origin, 'log', '-1', '--format=%P', 'refs/agentgraph/runs/1')).toContain(published);
 });
 
 it('writes no attempt after its save was interrupted', async () => {
