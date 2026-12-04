@@ -197,7 +197,8 @@ Each rule here names the check that enforces it. A `bin/ratchets.mjs` count fail
 `bin/ratchets.json` and below it until `node bin/ratchets.mjs --write` lowers the number, so the limit follows the tree down.
 
 60. Tracker words (GitHub, pull request, Octokit) belong in tracker plugins; their count in the engine, `src/`
-    outside `src/plugins/`, only goes down (`tracker-words`).
+    outside `src/plugins/`, only goes down (`tracker-words`). The same count in `studio/src` and `bin/`, which also
+    counts `pull_request` and `issue_comment`, only goes down too (`studio-cli-tracker-words`).
 61. The engine does not grow: its line count stays at or under the committed number (`engine-lines`).
 62. Exports serve production code and tests go through them; knip's `@internal` tag, which keeps a test-only
     export alive, only goes down (`internal-tags`).

@@ -33,6 +33,10 @@ const ratchets = {
     count: () => findHits(readPaths(['src']).filter(engine), /github|pull request|octokit/i),
     fix: 'move tracker words into the tracker plugin under src/plugins',
   },
+  'studio-cli-tracker-words': {
+    count: () => findHits(readPaths(['studio/src', 'bin']), /github|pull request|octokit|pull_request|issue_comment/i),
+    fix: 'move tracker words into the tracker plugin under src/plugins',
+  },
   'engine-lines': {
     count: () => {
       const files = readPaths(['src'])
