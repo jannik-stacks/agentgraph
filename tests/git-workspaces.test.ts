@@ -1,24 +1,10 @@
 import { existsSync, writeFileSync } from 'node:fs';
+import fsp from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { Deferred, Effect, Exit, Fiber, Layer, Stream } from 'effect';
 import { expect, it, vi } from 'vitest';
 
-const blocked = vi.hoisted(() => ({
-  path: '',
-  reached: Promise.withResolvers<string>(),
-  gate: Promise.withResolvers<void>(),
-}));
-vi.mock('node:fs/promises', async original => {
-  const fs = await original<typeof import('node:fs/promises')>();
-  const mkdir: typeof fs.mkdir = async (path, options) => {
-    if (blocked.path && String(path).includes(blocked.path)) {
-      blocked.reached.resolve(String(path));
-      await blocked.gate.promise;
-    }
-    return fs.mkdir(path, options);
-  };
-  return { ...fs, mkdir, default: { ...fs, mkdir } };
-});
 import { indexLock, makeGitWorkspaces } from '../src/plugins/git.ts';
 import { readGit } from '../src/git.ts';
 import { commitPublishedTree } from '../src/plugins/posts.ts';
@@ -131,20 +117,32 @@ it('refuses to close a checkout it did not open', async () => {
 
 it('leaves no checkout paths behind when stopped while making them', async () => {
   const origin = makeOrigin();
-  blocked.path = '/cache/input/';
+  const reached = Promise.withResolvers<string>();
+  const gate = Promise.withResolvers<void>();
+  const { mkdir } = fsp;
+  const spy = vi.spyOn(fsp, 'mkdir').mockImplementation(async (path, options) => {
+    if (String(path).includes('/cache/input/')) {
+      reached.resolve(String(path));
+      await gate.promise;
+    }
+    return mkdir(path, options);
+  });
+  syncBuiltinESMExports();
   const input = await runSandbox(
     { data: tmp('workspaces-data'), origin, mirror: origin },
     Effect.gen(function* () {
       const sandbox = yield* Sandbox;
       const fiber = yield* Effect.forkChild(Effect.scoped(sandbox.checkout({ run: '1', from: 'main' })));
-      const input = yield* Effect.promise(() => blocked.reached.promise);
+      const input = yield* Effect.promise(() => reached.promise);
       yield* Fiber.interrupt(fiber);
       return input;
     })
-  );
-  blocked.path = '';
+  ).finally(() => {
+    spy.mockRestore();
+    syncBuiltinESMExports();
+  });
   await new Promise(resolve => setTimeout(resolve, 300));
-  blocked.gate.resolve();
+  gate.resolve();
   await new Promise(resolve => setTimeout(resolve, 300));
   await vi.waitFor(() => expect(existsSync(input)).toBe(false));
 });
