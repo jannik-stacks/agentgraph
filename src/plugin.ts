@@ -34,6 +34,7 @@ import {
   engineRequests,
   ReadCredential,
   ReadInstances,
+  Refused,
   type Requests,
   RunCommand,
   type SessionResult,
@@ -485,7 +486,7 @@ export const readPlugins = async (
             makeHandler(request, (payload, { engine }) =>
               engine
                 ? (engine[name as keyof Engine] as (payload: unknown) => Promise<never>)(payload)
-                : Promise.reject(new Error(`${request._tag} is open to watches only`))
+                : Promise.reject(new Refused({ reason: `${request._tag} is open to watches only` }))
             )
           )
         ),

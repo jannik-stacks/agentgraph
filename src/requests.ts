@@ -172,6 +172,7 @@ export const engineRequests = {
       live: Schema.optionalKey(Schema.Boolean),
     },
     success: Schema.Array(SentRun),
+    error: Refused,
   }),
 };
 

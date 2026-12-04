@@ -2,7 +2,7 @@ import { Record, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
-import { definePlugin, makeHandler, optional, readPlugins, Refused } from '../src/plugin.ts';
+import { definePlugin, engineRequests, makeHandler, optional, readPlugins, Refused } from '../src/plugin.ts';
 import echoPlugin, { Echo, Fail } from './fixtures/remote/echo.ts';
 import { makeTestHookContext, tmp } from './kit.ts';
 
@@ -136,6 +136,15 @@ describe('needs across plugins', () => {
   it('keeps the subject a hook changed out of the next request', async () => {
     const answer = (await ask('mutate', [asker, looker()])) as { text: string };
     expect(JSON.parse(answer.text).subject).toEqual({ plugin: 'tracker', id: '7' });
+  });
+
+  it('refuses an engine command outside a watch', async () => {
+    const registry = await readPlugins([looker()], { looker: { mark: 'own' } });
+    const refused = await registry
+      .openRequests('engine', { data, env: {} })
+      .need('run.read', { id: 'run-7' }, engineRequests.readRun)
+      .catch((e: unknown) => e);
+    expect(refused).toMatchObject({ _tag: 'Refused', reason: 'run.read is open to watches only' });
   });
 
   it('gives each engine call that names no operation a distinct one', async () => {
