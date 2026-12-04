@@ -303,8 +303,8 @@ describe('stacks', () => {
       Sandbox,
       Effect.map(Sandbox, s => ({
         ...s,
-        readHead: (ref: string) =>
-          Effect.tap(s.readHead(ref), () =>
+        readHead: ({ ref }: { ref: string }) =>
+          Effect.tap(s.readHead({ ref }), () =>
             Effect.sync(() => {
               if (!first || ref !== 'agentgraph/9') return;
               first = false;

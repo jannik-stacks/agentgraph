@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect, Logger, Semaphore } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { getCheckoutPaths, readBranches, removeBranch } from '../src/plugins/git.ts';
+import { getCheckoutPaths, readMirrorBranches, removeMirrorBranch } from '../src/plugins/git.ts';
 import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
@@ -23,7 +23,7 @@ const setup = () => {
   git(where.origin, 'update-ref', 'refs/agentgraph/attempts/run-7/1', head, '');
   git(where.origin, 'update-ref', 'refs/agentgraph/runs/run-7', head, '');
   const clean = (merged = true) =>
-    Effect.runPromise(removeBranch(where.origin, 'agentgraph/7', 'main', merged ? head : undefined, where.data));
+    Effect.runPromise(removeMirrorBranch(where.origin, 'agentgraph/7', 'main', merged ? head : undefined, where.data));
   return { ...where, path, head, clean, checkout: { branch: 'agentgraph/7', base: 'main' } };
 };
 
@@ -189,7 +189,7 @@ describe('landed checkout cleanup', () => {
       write(shared, { 'dependency.js': 'keep' });
       if (kind === 'symlink') symlinkSync(shared, join(run.path, 'node_modules'));
       else write(run.path, { 'node_modules/dependency.js': 'local dependency' });
-      await Effect.runPromise(removeBranch(run.origin, 'agentgraph/7', 'main', head, run.data));
+      await Effect.runPromise(removeMirrorBranch(run.origin, 'agentgraph/7', 'main', head, run.data));
       expect(existsSync(run.path)).toBe(false);
       expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
       expect(readFileSync(join(shared, 'dependency.js'), 'utf8')).toBe('keep');
@@ -215,7 +215,7 @@ describe('landed checkout cleanup', () => {
     const messages: { level: string; text: string }[] = [];
     try {
       await Effect.runPromise(
-        removeBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
+        removeMirrorBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
           Effect.provide(
             Logger.layer([
               Logger.make(({ logLevel, message }) => messages.push({ level: logLevel, text: String(message) })),
@@ -251,7 +251,7 @@ describe('landed checkout cleanup', () => {
     const messages: string[] = [];
     try {
       await Effect.runPromise(
-        removeBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
+        removeMirrorBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
           Effect.provide(Logger.layer([Logger.make(({ message }) => messages.push(String(message)))]))
         )
       );
@@ -272,7 +272,7 @@ describe('landed checkout cleanup', () => {
     write(path, { 'target/notes.txt': 'unique ignored notes' });
     const messages: string[] = [];
     await Effect.runPromise(
-      removeBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
+      removeMirrorBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
         Effect.provide(Logger.layer([Logger.make(({ message }) => messages.push(String(message)))]))
       )
     );
@@ -288,7 +288,7 @@ describe('landed checkout cleanup', () => {
     git(run.origin, 'symbolic-ref', 'refs/heads/agentgraph/7', 'refs/heads/main');
     const messages: string[] = [];
     await Effect.runPromise(
-      removeBranch(run.origin, 'agentgraph/7', 'main', undefined, run.data).pipe(
+      removeMirrorBranch(run.origin, 'agentgraph/7', 'main', undefined, run.data).pipe(
         Effect.provide(Logger.layer([Logger.make(({ message }) => messages.push(String(message)))]))
       )
     );
@@ -470,7 +470,7 @@ describe('landed checkout cleanup', () => {
     git(run.origin, 'config', 'filter.planted.clean', `touch ${marker}; cat`);
     git(run.origin, 'config', 'filter.planted.required', 'true');
     write(run.path, { 'landed.txt': 'change' });
-    await Effect.runPromise(removeBranch(run.origin, 'agentgraph/7', 'main', head, run.data));
+    await Effect.runPromise(removeMirrorBranch(run.origin, 'agentgraph/7', 'main', head, run.data));
     expect(existsSync(marker)).toBe(false);
     expect(readFileSync(join(run.path, 'landed.txt'), 'utf8')).toBe('change');
     expect(git(run.origin, 'rev-parse', 'agentgraph/7')).toBe(head);
@@ -559,7 +559,8 @@ describe('landed checkout cleanup', () => {
     fetch();
     const path = getCheckoutPaths(run.data, 'mirrored').dir;
     git(mirror, 'worktree', 'add', '-q', path, 'agentgraph/7');
-    const listed = () => Effect.runPromise(readBranches(mirror, '%(if)%(worktreepath)%(then)%(refname:strip=2)%(end)'));
+    const listed = () =>
+      Effect.runPromise(readMirrorBranches(mirror, '%(if)%(worktreepath)%(then)%(refname:strip=2)%(end)'));
     expect(await listed()).toContain('agentgraph/7');
     writeIssueAt(issuePath(run.tracker, 7), '---\ntitle: Done\nstate: closed\nauthor: morgan\nlabels: []\n---\n');
     writeIssueAt(issuePath(run.tracker, 8), '---\ntitle: Landed\nstate: merged\nauthor: morgan\nlabels: []\n---\n');
@@ -573,9 +574,9 @@ describe('landed checkout cleanup', () => {
       Sandbox,
       sandbox => ({
         ...sandbox,
-        removeBranch: (...args) => {
-          removed.push(args[0]);
-          return sandbox.removeBranch(...args);
+        removeBranch: input => {
+          removed.push(input.branch);
+          return sandbox.removeBranch(input);
         },
       })
     ).pipe(Effect.provide(dockerSandbox({ data: run.data, origin: run.origin, cache: '' })));

@@ -25,7 +25,7 @@ import { formatRunBranch } from './branch.ts';
 
 export const moveSavedWork = (made: Checkout, own: string, run: Run) =>
   Effect.gen(function* () {
-    const saved = yield* (yield* Sandbox).readSavedWork(made);
+    const saved = yield* (yield* Sandbox).readSavedWork({ work: made });
     if (!saved) return run;
     const n = readIssueNumber(run.subject);
     const applied = yield* writeSubject(
@@ -57,13 +57,13 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     const to = merged
       ? {
           branch: on.pull.base,
-          sha: yield* sandbox.readHead(on.pull.base),
+          sha: yield* sandbox.readHead({ ref: on.pull.base }),
           pull: findBranchPull(issues, on.pull.base)?.number,
         }
       : { branch: stacked.branch, sha: on.pull.head, pull: stacked.pull };
     const named = formatRunBranch(w, given, issues);
     const tipSha =
-      (named && (yield* sandbox.readHead(named).pipe(Effect.orElseSucceed(() => undefined)))) ??
+      (named && (yield* sandbox.readHead({ ref: named }).pipe(Effect.orElseSucceed(() => undefined)))) ??
       findBranchPull(issues, named)?.pull.head ??
       '';
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;
@@ -77,7 +77,9 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     const branch = formatRunBranch(w, run, [yield* readSubject(run.subject)])!;
     const work = yield* sandbox.checkout({ from: to.branch, branch });
     if ((work.head ?? '') !== tipSha) return;
-    const moved = work.head ? yield* sandbox.moveWorkspace(work, to.sha, work.head, base.from ?? base.sha) : undefined;
+    const moved = work.head
+      ? yield* sandbox.moveWorkspace({ work, onto: to.sha, head: work.head, since: base.from ?? base.sha })
+      : undefined;
     const from = moved?.from;
     const clean = moved !== undefined && moved.from !== to.sha && !(landed && moved.files.length > 0);
     const pull = landed ? (yield* findSubjects({ branch })).find(p => p.state === 'open') : undefined;
@@ -139,8 +141,8 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
 export const readBaseGain = (work: Checkout, base: string, from: string, onto: string) =>
   Effect.gen(function* () {
     const sandbox = yield* Sandbox;
-    const log = yield* sandbox.readLog(work, from, onto);
-    const diff = yield* sandbox.readDiff(work, from, onto);
+    const log = yield* sandbox.readLog({ work, from, to: onto });
+    const diff = yield* sandbox.readDiff({ work, from, to: onto });
     const read = (numbers: number[]) =>
       Effect.filterMapEffect([...new Set(numbers)].slice(0, 10), n => Effect.result(readSubject(n)));
     const named = yield* read([...log.matchAll(/(?<![\w/])#(\d+)\b/g)].map(m => Number(m[1])));
@@ -174,7 +176,11 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
     const work = { ...made, head: pull.head };
     const onto = work.base;
     const follows = step.follow !== 'none' && !run.stackBase;
-    const { from, files, same } = yield* sandbox.moveWorkspace(work, follows ? onto : pull.head, pull.head);
+    const { from, files, same } = yield* sandbox.moveWorkspace({
+      work,
+      onto: follows ? onto : pull.head,
+      head: pull.head,
+    });
     const behind = follows && from !== onto;
     const pending = checked && run.moved?.onto === onto ? run.moved : undefined;
     const renewed = waits && (run.blocked !== undefined || (run.graph ?? graph.sha) !== graph.sha);
@@ -226,7 +232,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       since = run.moved?.from ?? from;
       const head = work.published && (yield* readGit(work.git, ['log', '-1', '--format=%b', work.published]));
       yield* store.put({ ...run, moved: { from: since, onto, ...(head && { head }) } });
-    } else yield* sandbox.restoreWorkspace(work, pull.head);
+    } else yield* sandbox.restoreWorkspace({ work, to: pull.head });
     if (!checked) return { run: { ...current, ...(since !== undefined && { moved: { from: since, onto } }) } };
     if (!to) return { run: current };
     yield* runSetup(graph, work, run);

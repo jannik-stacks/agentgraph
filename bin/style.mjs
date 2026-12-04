@@ -28,6 +28,7 @@ const exempt = new Set([
   'eyes',
   'folder',
   'github',
+  'git',
   'limits',
   'schedule',
   'local',

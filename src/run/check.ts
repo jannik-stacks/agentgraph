@@ -405,7 +405,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
     const made = yield* sandbox.checkout(traces ? {} : { run: run.id }, graph);
     const work = { ...made, base: run.startCommit ?? made.base };
     if (!traces) yield* runSetup(graph, work, run);
-    const ready = traces ? '' : yield* sandbox.readSnapshot(work);
+    const ready = traces ? '' : yield* sandbox.readSnapshot({ work });
     const left: AttemptOutput = {
       ...work,
       run: run.id,
@@ -416,7 +416,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
       ...(run.answers && { answers: run.answers }),
     };
     yield* writeCheckFiles(left, true);
-    const restore = traces ? Effect.void : sandbox.restoreWorkspace(work, ready);
+    const restore = traces ? Effect.void : sandbox.restoreWorkspace({ work, to: ready });
     return { left, restore };
   });
 

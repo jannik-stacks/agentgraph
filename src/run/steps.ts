@@ -109,7 +109,9 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
             ),
           }),
         };
-        yield* store.put((current = { ...current, graphTree: yield* sandbox.writeGraph(graph.dir), versions }));
+        yield* store.put(
+          (current = { ...current, graphTree: yield* sandbox.writeGraph({ dir: graph.dir }), versions })
+        );
       }
       if (own) current = yield* moveSavedWork(made, own, current);
       if (current.moved) {
@@ -119,12 +121,12 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       }
       if (!readonly) yield* runSetup(makeRunGraph(graph, current), made, current);
       const onto = current.onto?.sha ?? (made.saved && !made.head ? current.stackBase?.sha : undefined);
-      if (onto && (!current.onto || current.tries === 0)) yield* sandbox.moveWorkspace(made, onto);
+      if (onto && (!current.onto || current.tries === 0)) yield* sandbox.moveWorkspace({ work: made, onto });
       const work = onto ? Object.assign(made, { base: onto }) : made;
       current = { ...current, startCommit: work.base };
       while (current.status === 'running') {
         const tried = yield* runAttempt({ ...w, base }, current, makeRunGraph(graph, current), work, own);
-        yield* sandbox.saveWorkspace({ run: run.id, workspace: work, ...(tried.tree && { tree: tried.tree }) });
+        yield* sandbox.saveWorkspace({ run: run.id, work, ...(tried.tree && { tree: tried.tree }) });
         if ('failure' in tried) {
           current = tried.run;
           return yield* tried.failure;

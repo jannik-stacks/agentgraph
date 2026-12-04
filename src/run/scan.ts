@@ -120,13 +120,13 @@ export const scanIssuesAndRunningRuns = (
           )).find(isLanded)
         )?.pull;
         yield* sandbox
-          .removeBranch(
+          .removeBranch({
             branch,
-            using.some(r => !r.checkout)
+            base: using.some(r => !r.checkout)
               ? undefined
               : (pull?.base ?? using.reduce((a, b) => (a.started > b.started ? a : b)).checkout!.base),
-            pull?.head
-          )
+            head: pull?.head,
+          })
           .pipe(Effect.catch(e => Effect.logWarning(`checkout cleanup ${branch}`, e)));
       });
     for (const branch of branches.filter(isAgentBranch)) {

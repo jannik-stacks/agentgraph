@@ -1,10 +1,9 @@
 import { dirname, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
-import { makeSubjectsLayer, ReadCheckoutToken, ReadSubject, ReadTracker, Subjects } from './subjects.ts';
+import { makeSubjectsLayer, ReadSubject, ReadTracker, Subjects } from './subjects.ts';
 import type { Rpc } from 'effect/rpc';
 import type { RunCommandCall } from './command.ts';
 import { CheckLogin, type PluginRequest, RunCommand } from './requests.ts';
-import { makeGitWorkspaces } from './plugins/git.ts';
 import {
   type HarnessSettings,
   harnessChoice,
@@ -258,7 +257,12 @@ export const makeTrackerSetup = async (
     throw new Error(`tracker ${picked.plugin} keeps its issues outside ${dir}; it wraps the folder it is given`);
   return {
     ...read,
-    ...(handles(ReadCheckoutToken) && { auth: send(ReadCheckoutToken) }),
+    openRequests: (signal?: AbortSignal) =>
+      registry.openRequests(
+        'engine',
+        { ...host, repo: s.repo, tracker: { plugin: picked.plugin, ...(dir && { dir }) } },
+        signal
+      ),
     layer: (trust?: readonly string[], as?: string) =>
       makeLayer(read.links ? s.studio : '', trust, read.local ? as : undefined),
     watches: bindServed(registry.watches) as ServedInstance['watches'],
@@ -299,10 +303,7 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
         const found = yield* Effect.promise(() => runner);
         if ('problem' in found) return yield* Effect.die(new Error(found.problem));
         const sandbox = makeSandbox({
-          workspaces: makeGitWorkspaces({
-            data: s.data,
-            ...Struct.pick(tracker, ['origin', 'mirror', 'push', 'auth']),
-          }),
+          openRequests: tracker.openRequests,
           run: found.run({ data: s.data, env: s.pluginEnv }),
         }).pipe(Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s)))));
         const config = yield* readHarnessFile(s).pipe(

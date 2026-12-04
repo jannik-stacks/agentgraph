@@ -5,12 +5,11 @@ import { type Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { readCommandLines, readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeDispatch } from '../src/dispatch.ts';
-import { makeGitWorkspaces } from '../src/plugins/git.ts';
 import { makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
 import { ReadCredential, RunCommand } from '../src/requests.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import processPlugin from './fixtures/remote/process.ts';
-import { git, makeTestHookContext, tmp } from './kit.ts';
+import { git, makeTestHookContext, openGitRequests, tmp } from './kit.ts';
 
 type Frame = Rpc.SuccessChunk<typeof RunCommand>;
 
@@ -150,7 +149,7 @@ describe('a cancelled session', () => {
     const pidFile = join(tmp('pid'), 'pid');
     const runner = Layer.succeed(Runner, { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) });
     const sandbox = makeSandbox({
-      workspaces: makeGitWorkspaces({ data: tmp('data'), origin }),
+      openRequests: openGitRequests({ data: tmp('data'), origin }),
       run: await makeRun(processPlugin),
     }).pipe(Layer.provide(runner));
     let dir = '';

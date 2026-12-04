@@ -23,7 +23,7 @@ export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'st
   });
 
 export const readCheckoutDiff = (work: Checkout, names?: boolean, from = work.base, to?: string) =>
-  Effect.flatMap(Sandbox, s => s.readDiff(work, from, to, names));
+  Effect.flatMap(Sandbox, s => s.readDiff({ work, from, to, names }));
 
 export const defaultEachMax = 20;
 

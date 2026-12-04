@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import type { Graph } from '../src/folder.ts';
-import { makeGitWorkspaces } from '../src/plugins/git.ts';
+import { makeGitCalls } from '../src/plugins/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore } from '../src/store.ts';
@@ -55,29 +55,27 @@ const measureChecks = async (sessions: number, judged = false) => {
     ),
     Effect.andThen(Deferred.await(full))
   );
-  const sandbox = Layer.effect(
-    Sandbox,
-    Effect.map(makeGitWorkspaces({ data: join(root, 'git'), origin: root }), ({ open: _, close: __, ...calls }) => ({
-      ...calls,
-      readBranches: () => Effect.die('unexpected branch listing'),
-      readHead: () => Effect.die('unexpected readHead'),
-      removeBranch: () => Effect.die('unexpected cleanup'),
-      writeGraph: () => Effect.die('unexpected graph save'),
-      saveWorkspace: () => Effect.die('unexpected workspace save'),
-      checkout: () => Effect.die('unexpected checkout'),
-      lines: () => Stream.die('unexpected lines'),
-      exec: command =>
-        Effect.gen(function* () {
-          yield* occupy;
-          scripts++;
-          const name = command.args[1]!;
-          return {
-            code: !judged && name === 'second' ? 1 : 0,
-            output: `${name} finding`,
-          };
-        }),
-    }))
-  );
+  const { open: _, ...calls } = makeGitCalls({ data: join(root, 'git'), origin: root });
+  const sandbox = Layer.succeed(Sandbox, {
+    ...calls,
+    readBranches: () => Effect.die('unexpected branch listing'),
+    readHead: () => Effect.die('unexpected readHead'),
+    removeBranch: () => Effect.die('unexpected cleanup'),
+    writeGraph: () => Effect.die('unexpected graph save'),
+    saveWorkspace: () => Effect.die('unexpected workspace save'),
+    checkout: () => Effect.die('unexpected checkout'),
+    lines: () => Stream.die('unexpected lines'),
+    exec: command =>
+      Effect.gen(function* () {
+        yield* occupy;
+        scripts++;
+        const name = command.args[1]!;
+        return {
+          code: !judged && name === 'second' ? 1 : 0,
+          output: `${name} finding`,
+        };
+      }),
+  });
 
   const session = Layer.succeed(Session, {
     open: () =>

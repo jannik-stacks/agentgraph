@@ -518,7 +518,7 @@ describe('docker checkout', () => {
     try {
       const exit = await use(
         dockerSandbox({ data: tmp('data'), origin: join(repo, '.git'), mirror: join(repo, '.git'), cache: '' }),
-        s => s.readHead(ref)
+        s => s.readHead({ ref })
       );
       expect(exit).toEqual(Exit.succeed(git(repo, 'rev-parse', 'main')));
       expect(existsSync(log)).toBe(false);
@@ -542,7 +542,7 @@ describe('docker checkout', () => {
     const token = 'ghs_secret_token_value';
     const header = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
     try {
-      const layer = dockerSandbox({ data, origin: origin(), auth: Effect.succeed(makeGitAuth(token)) });
+      const layer = dockerSandbox({ data, origin: origin(), token: async () => makeGitAuth(token) });
       const exit = await use(layer, s => Effect.andThen(s.checkout({ from: 'main' }), s.checkout({ from: 'main' })));
       expect(Exit.isSuccess(exit)).toBe(true);
     } finally {
@@ -570,7 +570,7 @@ describe('docker checkout', () => {
   });
 
   it.each(REFUSED_CREDENTIALS)('refuses the checkout.token reply %j', async reply => {
-    const layer = dockerSandbox({ data: tmp('data'), origin: origin(), auth: Effect.succeed(reply) });
+    const layer = dockerSandbox({ data: tmp('data'), origin: origin(), token: async () => reply as never });
     const exit = await use(layer, s => s.checkout({ from: 'main' }));
     expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toContain('checkout.token');
   });
@@ -647,7 +647,7 @@ describe('docker checkout', () => {
     expect(git(join(data, 'mirror.git'), 'rev-list', '--count', keep)).toBe('4');
   });
 
-  it('saves a checkout whose engine died before it saved, on the next start', async () => {
+  it('saves a checkout whose engine died before it saved, on the next open', async () => {
     const data = tmp('data');
     const repo = origin();
     let id = '';
@@ -657,7 +657,7 @@ describe('docker checkout', () => {
           id = basename(c.dir);
           writeFileSync(join(c.dir, 'b.txt'), 'unfinished\n');
           writeFileSync(`${c.dir}.owner`, `${spawnSync('true').pid}:0123456789ab`);
-          return use(dockerSandbox({ data, origin: repo }), () => Effect.void);
+          return use(dockerSandbox({ data, origin: repo }), next => Effect.asVoid(next.checkout({})));
         })
       )
     );
@@ -1049,7 +1049,9 @@ describe('disk lifecycle', () => {
       const mirror = join(data, 'mirror.git');
       git(data, 'init', '-q', '--bare', mirror);
       writeFileSync(join(data, 'cache', 'work', 'gone', 'left.txt'), 'unfinished\n');
-      expect(Exit.isSuccess(await use(dockerSandbox({ data, origin: '/nowhere' }), () => Effect.void))).toBe(true);
+      expect(
+        Exit.isSuccess(await use(dockerSandbox({ data, origin: '/nowhere' }), s => Effect.asVoid(s.checkout({}))))
+      ).toBe(true);
       expect(readdirSync(join(data, 'cache', 'work')).toSorted()).toEqual(['mine', 'mine.owner']);
       expect(readdirSync(join(data, 'cache', 'scratch'))).toEqual(['mine']);
       expect(git(mirror, 'show', 'refs/agentgraph/reaped/gone:left.txt')).toBe('unfinished');
@@ -1057,7 +1059,7 @@ describe('disk lifecycle', () => {
     });
   });
 
-  it('reaps a dead checkout once when two sandboxes start together', async () => {
+  it('reaps a dead checkout once when two sandboxes open together', async () => {
     await faked({}, async () => {
       const data = tmp('data');
       mkdirSync(join(data, 'cache', 'work', 'gone'), { recursive: true });
@@ -1068,7 +1070,10 @@ describe('disk lifecycle', () => {
       const logger = Logger.layer([Logger.make(({ message }) => void warnings.push(String(message)))]);
       const start = () =>
         Effect.runPromiseExit(
-          Effect.void.pipe(Effect.provide(dockerSandbox({ data, origin: '/nowhere' })), Effect.provide(logger))
+          Effect.scoped(Effect.flatMap(Sandbox, s => s.checkout({}))).pipe(
+            Effect.provide(dockerSandbox({ data, origin: '/nowhere' })),
+            Effect.provide(logger)
+          )
         );
       expect((await Promise.all([start(), start()])).every(Exit.isSuccess)).toBe(true);
       expect(warnings).toEqual([]);

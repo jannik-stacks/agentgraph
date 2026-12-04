@@ -287,7 +287,7 @@ export const runAttempt = (
     const done = (outcome: Outcome, next = run) => ({ outcome, run: next, ...(tree !== undefined && { tree }) });
     const returns = getStepReturns(step, graph.agents, w);
     const replying = returns.includes('comment') && run.replyTo !== undefined && Object.keys(run.sessions).length === 0;
-    const before = replying ? yield* sandbox.readSnapshot(work) : undefined;
+    const before = replying ? yield* sandbox.readSnapshot({ work }) : undefined;
     const t = yield* readIssueWithPull(w, run, graph);
     yield* writeReceivedEvents(run, getEvents(t));
     yield* writeInput(run, join(work.input, 'issue.md'), context(t));
@@ -528,9 +528,9 @@ export const runAttempt = (
         ])
       )
     );
-    tree = yield* sandbox.readSnapshot(work);
+    tree = yield* sandbox.readSnapshot({ work });
     const diff = yield* readCheckoutDiff(work);
-    const published = yield* sandbox.readSnapshot(work, work.published ?? work.head ?? work.base);
+    const published = yield* sandbox.readSnapshot({ work, at: work.published ?? work.head ?? work.base });
     const earlier =
       own && w.branch && proposals.some(p => p.kind === 'pull_request')
         ? yield* readEarlierBranch(w, run, formatTemplate(w.branch, t.issue))
@@ -578,7 +578,7 @@ export const runAttempt = (
           ),
           Effect.map(watch(tried, { at: tried.eventCursor ?? run.started }, work.input), cut => ({ cut }))
         );
-    if (!answered && step.checks.length > 0) tree = yield* sandbox.readSnapshot(work);
+    if (!answered && step.checks.length > 0) tree = yield* sandbox.readSnapshot({ work });
     if ('cut' in checked) return yield* takeCut(checked.cut);
     const { outcome: gated } = checked;
     if ('judges' in checked && checked.judges) tried = { ...tried, judges: { ...tried.judges, ...checked.judges } };

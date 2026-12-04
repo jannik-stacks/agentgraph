@@ -1,9 +1,8 @@
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
-import { makeGitWorkspaces } from '../src/plugins/git.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
-import { git, runInProcess, tmp } from './kit.ts';
+import { git, openGitRequests, runInProcess, tmp } from './kit.ts';
 
 const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
@@ -22,14 +21,14 @@ const makeRemotes = () => {
   git(fork, 'init', '-q', '--bare', '-b', 'main');
   git(fork, 'fetch', '-q', upstream, 'main:main');
   const layer = makeSandbox({
-    workspaces: makeGitWorkspaces({ data, origin: upstream, push: fork }),
+    openRequests: openGitRequests({ data, origin: upstream, push: fork }),
     run: runInProcess,
   }).pipe(Layer.provide(Layer.succeed(Runner, { open: () => Effect.die('unused') } as never)));
   const read = (refs: string[]) =>
     Effect.runPromise(
-      Effect.flatMap(Sandbox, s => Effect.forEach(refs, ref => Effect.orElseSucceed(s.readHead(ref), () => ''))).pipe(
-        Effect.provide(layer)
-      )
+      Effect.flatMap(Sandbox, s =>
+        Effect.forEach(refs, ref => Effect.orElseSucceed(s.readHead({ ref }), () => ''))
+      ).pipe(Effect.provide(layer))
     );
   const inMirror = (ref: string) => {
     try {

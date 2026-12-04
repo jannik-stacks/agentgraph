@@ -7,15 +7,16 @@ import { pathToFileURL } from 'node:url';
 import { findIssueDir } from '../examples/plugins/trackers/folder.ts';
 import { Effect, Layer } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
-import { makeGitWorkspaces } from '../src/plugins/git.ts';
-import { makeHandler } from '../src/define.ts';
+import gitPlugin from '../src/plugins/git.ts';
+import { definePlugin, makeHandler, type RequestHost } from '../src/define.ts';
 import { makeDispatch, makeHandlers, defineEngine } from '../src/dispatch.ts';
 import { engine, type PluginRequest, RunCommand, runRequest } from '../src/requests.ts';
-import type { HookContext, PluginContext } from '../src/plugin.ts';
+import { type HookContext, type PluginContext, readPlugins } from '../src/plugin.ts';
 import { local } from '../src/plugins/runners.ts';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import { makeSandbox, type Runner } from '../src/sandbox.ts';
+import { ReadCheckoutToken, ReadTracker } from '../src/subjects.ts';
 import type { RunRecord } from '../src/types.ts';
 
 export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> => ({
@@ -63,8 +64,31 @@ export const runInProcess: RunCommandCall = (payload, signal) =>
     })
   );
 
-export const serveSandbox = (o: Parameters<typeof makeGitWorkspaces>[0], runner: Layer.Layer<Runner>) =>
-  makeSandbox({ workspaces: makeGitWorkspaces(o), run: runInProcess }).pipe(Layer.provide(makeSharedRunner(runner)));
+export type GitOrigin = {
+  data: string;
+  origin: string;
+  mirror?: string;
+  push?: string;
+  token?: () => Promise<Readonly<Record<string, string>>>;
+};
+
+export const openGitRequests = ({ data, token, ...read }: GitOrigin) => {
+  const origin = definePlugin({
+    name: 'origin',
+    handles: [ReadTracker, ...(token ? [ReadCheckoutToken] : [])],
+    hooks: { 'tracker.read': async () => read, ...(token && { 'checkout.token': token }) },
+  });
+  const registry = readPlugins([gitPlugin, origin]);
+  return (signal?: AbortSignal): Pick<RequestHost, 'call'> => ({
+    call: (async (request, input) =>
+      (await registry)
+        .openRequests('engine', { data, env: {}, tracker: { plugin: 'origin' } }, signal)
+        .call(request, input)) as RequestHost['call'],
+  });
+};
+
+export const serveSandbox = (o: GitOrigin, runner: Layer.Layer<Runner>) =>
+  makeSandbox({ openRequests: openGitRequests(o), run: runInProcess }).pipe(Layer.provide(makeSharedRunner(runner)));
 
 export const makeTestHookContext = <S = undefined>(
   settings?: S,

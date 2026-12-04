@@ -587,8 +587,8 @@ const catchUpWaitingRuns = (s: SyncState) =>
           if (r.status === 'waiting' && !w.steps.some(s => s.name === r.step))
             return yield* Effect.logWarning(`catch up run ${r.id}: step ${r.step} is no longer in ${w.name}`);
           const sandbox = yield* Sandbox;
-          const base = yield* sandbox.readHead(pull.base);
-          const head = yield* sandbox.readHead(pull.branch).pipe(Effect.orElseSucceed(() => pull.head));
+          const base = yield* sandbox.readHead({ ref: pull.base });
+          const head = yield* sandbox.readHead({ ref: pull.branch }).pipe(Effect.orElseSucceed(() => pull.head));
           const same = r.blocked?.base === base && r.blocked.head === head && r.blocked.graph === graph.sha;
           if (same && !r.blocked?.retry) return;
           const fresh = same ? {} : { retry: true as const };

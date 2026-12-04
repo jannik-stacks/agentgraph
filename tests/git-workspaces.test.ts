@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { Deferred, Effect, Exit, Fiber, Layer, Stream } from 'effect';
 import { expect, it, vi } from 'vitest';
 
-import { indexLock, makeGitWorkspaces } from '../src/plugins/git.ts';
+import { indexLock } from '../src/plugins/git.ts';
 import { readGit } from '../src/git.ts';
 import { commitPublishedTree } from '../src/plugins/posts.ts';
+import { CloseWorkspace, OpenWorkspace } from '../src/requests.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
-import { git, runInProcess, tmp } from './kit.ts';
+import { type GitOrigin, git, openGitRequests, runInProcess, tmp } from './kit.ts';
 
 const makeOrigin = () => {
   const seed = tmp('workspaces-seed');
@@ -23,17 +24,13 @@ const makeOrigin = () => {
   return origin;
 };
 
-type Workspaces = ReturnType<typeof makeGitWorkspaces>;
+type Requests = ReturnType<typeof openGitRequests>;
 
-const runSandbox = <A, E>(
-  workspaces: Parameters<typeof makeGitWorkspaces>[0],
-  effect: Effect.Effect<A, E, Sandbox>,
-  wrap = (w: Workspaces) => w
-) =>
+const runSandbox = <A, E>(origin: GitOrigin, effect: Effect.Effect<A, E, Sandbox>, wrap = (r: Requests) => r) =>
   Effect.runPromise(
     effect.pipe(
       Effect.provide(
-        makeSandbox({ workspaces: wrap(makeGitWorkspaces(workspaces)), run: runInProcess }).pipe(
+        makeSandbox({ openRequests: wrap(openGitRequests(origin)), run: runInProcess }).pipe(
           Layer.provide(Layer.succeed(Runner, { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) }))
         )
       )
@@ -49,7 +46,7 @@ it('stops a checkout promptly while it still prepares', async () => {
     {
       data: tmp('workspaces-data'),
       origin,
-      auth: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never),
+      token: () => Effect.runPromise(Effect.andThen(Deferred.succeed(reached, undefined), Effect.never)),
     },
     Effect.gen(function* () {
       const sandbox = yield* Sandbox;
@@ -76,16 +73,15 @@ it('closes a checkout that finished opening after its caller was stopped', async
       gate.resolve();
       return dir;
     }),
-    workspaces =>
-      Effect.map(workspaces, w => ({
-        ...w,
-        open: (at, signal) =>
-          w.open(at, signal).then(async work => {
-            opened.resolve(work.dir);
-            await gate.promise;
-            return work;
-          }),
-      }))
+    requests => signal => ({
+      call: (async (request, input) => {
+        const answer = await requests(signal).call(request, input as never);
+        if (request._tag !== OpenWorkspace._tag) return answer;
+        opened.resolve((answer as { dir: string }).dir);
+        await gate.promise;
+        return answer;
+      }) as ReturnType<Requests>['call'],
+    })
   );
   await vi.waitFor(() => expect(existsSync(dir)).toBe(false));
 });
@@ -100,7 +96,7 @@ it('saves work on top of what a copy of the checkout published', async () => {
         const work = yield* sandbox.checkout({ run: '1', from: 'main' });
         writeFileSync(join(work.dir, 'b.txt'), 'b\n');
         const copy = { ...work };
-        yield* commitPublishedTree(copy, yield* sandbox.readSnapshot(work), work.base);
+        yield* commitPublishedTree(copy, yield* sandbox.readSnapshot({ work }), work.base);
         return copy.published;
       })
     )
@@ -111,8 +107,8 @@ it('saves work on top of what a copy of the checkout published', async () => {
 });
 
 it('refuses to close a checkout it did not open', async () => {
-  const workspaces = await Effect.runPromise(makeGitWorkspaces({ data: tmp('workspaces-data'), origin: makeOrigin() }));
-  await expect(workspaces.close({ work: '/no/such/checkout' })).rejects.toThrow('/no/such/checkout');
+  const requests = openGitRequests({ data: tmp('workspaces-data'), origin: makeOrigin() });
+  await expect(requests().call(CloseWorkspace, { work: '/no/such/checkout' })).rejects.toThrow('/no/such/checkout');
 });
 
 it('leaves no checkout paths behind when stopped while making them', async () => {
@@ -157,7 +153,7 @@ it('writes no attempt after its save was interrupted', async () => {
         const sandbox = yield* Sandbox;
         const work = yield* sandbox.checkout({ run: '1', from: 'main' });
         writeFileSync(join(work.dir, 'b.txt'), 'b\n');
-        yield* sandbox.saveWorkspace({ run: '1', workspace: work });
+        yield* sandbox.saveWorkspace({ run: '1', work });
         const held = yield* Deferred.make<void>();
         const gate = yield* Deferred.make<void>();
         const reached = yield* Deferred.make<void>();
@@ -170,7 +166,7 @@ it('writes no attempt after its save was interrupted', async () => {
           .mockImplementation(
             n => self => Effect.andThen(Deferred.succeed(reached, undefined), withPermits.call(indexLock, n)(self))
           );
-        const save = yield* Effect.forkChild(sandbox.saveWorkspace({ run: '1', workspace: work }));
+        const save = yield* Effect.forkChild(sandbox.saveWorkspace({ run: '1', work }));
         yield* Deferred.await(reached);
         spy.mockRestore();
         yield* Fiber.interrupt(save);
@@ -194,7 +190,7 @@ it('creates one graph ref when several runs save the same graph at once', async 
     { data: tmp('workspaces-data'), origin, mirror: origin },
     Effect.flatMap(Sandbox, s =>
       Effect.all(
-        Array.from({ length: 8 }, () => s.writeGraph(graph)),
+        Array.from({ length: 8 }, () => s.writeGraph({ dir: graph })),
         { concurrency: 8 }
       )
     )
@@ -238,7 +234,7 @@ it('leaves work that already contains the new base as it was', async () => {
         const sandbox = yield* Sandbox;
         const work = yield* sandbox.checkout({ from: 'main' });
         writeFileSync(join(work.dir, 'b.txt'), 'b\n');
-        yield* sandbox.moveWorkspace(work, work.base);
+        yield* sandbox.moveWorkspace({ work, onto: work.base });
         return yield* readGit(work.git, ['status', '--porcelain']);
       })
     )

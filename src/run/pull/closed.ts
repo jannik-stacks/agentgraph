@@ -16,7 +16,7 @@ const findFreeBranch = (named: string) =>
       const branch = `${named}-${n}`;
       if (runs.some(r => r.checkout?.branch === branch)) continue;
       if ((yield* findSubjects({ branch })).length > 0) continue;
-      if (yield* Effect.isSuccess(sandbox.readHead(branch))) continue;
+      if (yield* Effect.isSuccess(sandbox.readHead({ ref: branch }))) continue;
       return branch;
     }
   });

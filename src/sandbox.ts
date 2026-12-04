@@ -1,8 +1,10 @@
-import { Context, Effect, Layer, Stream, type Scope } from 'effect';
+import { Context, Effect, Layer, Record, Stream, type Scope } from 'effect';
 import type { Rpc } from 'effect/rpc';
+import type { RequestHost } from './define.ts';
 import type { Graph } from './folder.ts';
 import { type RunCommandCall, readCommandLines, makeRequestError } from './command.ts';
-import type { CloseWorkspace, OpenWorkspace } from './requests.ts';
+import * as git from './plugins/git/requests.ts';
+import { CloseWorkspace, OpenWorkspace, type PluginRequest } from './requests.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, type SandboxError, makeInfraError } from './types.ts';
 
 export const sandboxPaths = {
@@ -16,28 +18,18 @@ export const sandboxPaths = {
   output: '/output',
 };
 
+type GitCalls = {
+  [K in keyof typeof git]: (
+    input: Rpc.Payload<(typeof git)[K]>
+  ) => Effect.Effect<Rpc.Success<(typeof git)[K]>, SandboxError>;
+};
+
 export class Sandbox extends Context.Service<
   Sandbox,
-  {
+  GitCalls & {
     tools?: (
       dir: string
     ) => Effect.Effect<{ subnet: string } & Pick<NonNullable<SandboxCommand['tools']>, 'host'>, SandboxError>;
-    readBranches: () => Effect.Effect<string[], SandboxError>;
-    readHead: (ref: string) => Effect.Effect<string, SandboxError>;
-    removeBranch: (branch: string, base: string | undefined, head?: string) => Effect.Effect<void, SandboxError>;
-    writeGraph: (dir: string) => Effect.Effect<string, SandboxError>;
-    saveWorkspace: (at: { run: string; workspace: Checkout; tree?: string }) => Effect.Effect<void, SandboxError>;
-    readSnapshot: (work: Checkout, at?: string) => Effect.Effect<string, SandboxError>;
-    restoreWorkspace: (work: Checkout, to: string) => Effect.Effect<void, SandboxError>;
-    moveWorkspace: (
-      work: Checkout,
-      onto: string,
-      head?: string,
-      since?: string
-    ) => Effect.Effect<{ from: string; files: string[]; same: boolean }, SandboxError>;
-    readDiff: (work: Checkout, from: string, to?: string, names?: boolean) => Effect.Effect<string, SandboxError>;
-    readLog: (work: Checkout, from: string, to: string) => Effect.Effect<string, SandboxError>;
-    readSavedWork: (work: Checkout) => Effect.Effect<{ from: string; head: string } | undefined, SandboxError>;
     checkout: (
       at: Rpc.Payload<typeof OpenWorkspace>,
       graph?: Pick<Graph, 'image' | 'network' | 'toolchain' | 'setup'> &
@@ -64,26 +56,25 @@ export class Runner extends Context.Service<
 >()('agentgraph/Runner') {}
 
 export const makeSandbox = (o: {
-  workspaces: Effect.Effect<
-    Omit<Sandbox['Service'], 'tools' | 'checkout' | 'exec' | 'lines'> & {
-      open: (at: Rpc.Payload<typeof OpenWorkspace>, signal: AbortSignal) => Promise<typeof Checkout.Type>;
-      close: (at: Rpc.Payload<typeof CloseWorkspace>) => Promise<void>;
-    }
-  >;
+  openRequests: (signal?: AbortSignal) => Pick<RequestHost, 'call'>;
   run: RunCommandCall;
 }): Layer.Layer<Sandbox, never, Runner> =>
   Layer.effect(
     Sandbox,
     Effect.gen(function* () {
       const runner = yield* Runner;
-      const { open, close, ...workspaces } = yield* o.workspaces;
+      const send = <R extends PluginRequest>(request: R, input: Rpc.Payload<R>) =>
+        Effect.tryPromise({
+          try: signal => o.openRequests(signal).call(request, input) as Promise<Rpc.Success<R>>,
+          catch: makeRequestError(request._tag),
+        });
       const opened = new Map<string, Pick<RunnerCheckout, 'tools'>>();
 
       const checkout: Sandbox['Service']['checkout'] = (at, graph) =>
         Effect.gen(function* () {
           const work = yield* Effect.acquireRelease(
-            Effect.tryPromise({ try: signal => open(at, signal), catch: makeRequestError('workspace.open') }),
-            work => Effect.promise(() => close({ work: work.dir })),
+            send(OpenWorkspace, at),
+            work => Effect.orDie(send(CloseWorkspace, { work: work.dir })),
             { interruptible: true }
           );
           const { lines: _, tools, ...found } = yield* runner.open(work, graph);
@@ -100,7 +91,7 @@ export const makeSandbox = (o: {
       const lines = (c: SandboxCommand) => Stream.unwrap(Effect.as(find(c.dir), readCommandLines(o.run, c)));
 
       return {
-        ...workspaces,
+        ...(Record.map(git, request => (input: never) => send(request, input)) as GitCalls),
         checkout,
         lines,
         tools: dir =>

@@ -3,11 +3,10 @@ import { join } from 'node:path';
 import { ConfigProvider, Effect, Exit, Layer, type Scope } from 'effect';
 import { afterAll, describe, expect, it } from 'vitest';
 import { modal, makeModalRunner, whyModalRefuses } from '../examples/plugins/modal/modal.ts';
-import { makeGitWorkspaces } from '../src/plugins/git.ts';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import { makeFakeModal } from './doubles/modal.ts';
 import { makeTestGraph } from './fixtures.ts';
-import { git, makeTestContext, runInProcess, serveSandbox, tmp } from './kit.ts';
+import { git, makeTestContext, openGitRequests, runInProcess, serveSandbox, tmp } from './kit.ts';
 import { type SandboxCommand } from '../src/types.ts';
 
 const fake = makeFakeModal(tmp('modal'));
@@ -165,7 +164,7 @@ describe('the Modal runner', () => {
     'runs a command in a live Modal box',
     async () => {
       const data = tmp('data');
-      const layer = makeSandbox({ workspaces: makeGitWorkspaces({ data, origin: origin() }), run: runInProcess }).pipe(
+      const layer = makeSandbox({ openRequests: openGitRequests({ data, origin: origin() }), run: runInProcess }).pipe(
         Layer.provide(
           Layer.orDie(
             modal({ image: process.env.MODAL_IMAGE ?? 'buildpack-deps:bookworm-scm', app: 'agentgraph-smoke' }).runner!(
