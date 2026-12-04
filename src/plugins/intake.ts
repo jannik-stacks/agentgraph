@@ -3,6 +3,7 @@ import { waitForLock } from '../owner.ts';
 import { engine, type Event, type IntakeContext, type PluginIntake, Refused, type WatchInstance } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
 import { isRunDone } from '../workflow.ts';
+import { startClosedRuns } from './closed.ts';
 import { IssueTrigger } from './defaults.ts';
 
 const lookbackMs = 300_000;
@@ -16,7 +17,8 @@ const formatKey = (m: Event) => `${m.issue}:${m.kind}:${m.id}`;
 
 export const runInstanceIntake = async (
   i: WatchInstance,
-  take: (m: Event, events: readonly Event[]) => Promise<boolean>
+  take: (m: Event, events: readonly Event[]) => Promise<boolean>,
+  finish?: (since: string, events: readonly Event[]) => Promise<unknown>
 ) => {
   const release = await waitForLock('intake', i.files.dir);
   try {
@@ -38,6 +40,7 @@ export const runInstanceIntake = async (
     const kept = handled.filter(h => h.at >= since);
     if (kept.length < handled.length)
       await i.files.write(handledPath, kept.map(h => `${JSON.stringify(h)}\n`).join(''));
+    await finish?.(since, events);
     await i.files.write(cursorPath, new Date(start).toISOString());
   } finally {
     await release();
@@ -111,8 +114,16 @@ const takeEvent = async (
 };
 
 export const makeIntake =
-  (makeWrite: (context: IntakeContext, i: WatchInstance) => Write): PluginIntake =>
+  (
+    makeWrite: (context: IntakeContext, i: WatchInstance) => Write,
+    self: (context: IntakeContext, i: WatchInstance) => Promise<string>
+  ): PluginIntake =>
   async context => {
     for (const i of context.instances)
-      await runInstanceIntake(i, (m, events) => takeEvent(context, i, makeWrite(context, i), m, events));
+      await runInstanceIntake(
+        i,
+        (m, events) => takeEvent(context, i, makeWrite(context, i), m, events),
+        (since, events) =>
+          startClosedRuns(context.call, i, { since, read: async () => events, self: () => self(context, i) })
+      );
   };

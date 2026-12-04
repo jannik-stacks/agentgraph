@@ -44,7 +44,7 @@ import { makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { setField } from './github/requests.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
-import { closedTrigger, startClosedRuns } from './closed.ts';
+import { closedTrigger } from './closed.ts';
 import { splitApprovalNote } from './pulls.ts';
 import { makeIntake } from './intake.ts';
 import { pickReadyEvents, pollEvery } from './poll.ts';
@@ -1425,6 +1425,18 @@ const readGithub = (host: Pick<RequestHost, 'repo' | 'env' | 'tracker'>) => {
   return made;
 };
 
+const slugs = new Map<string, Promise<string>>();
+const readAppLogin = (app: Parameters<typeof readAppSlug>[0]) => {
+  const slug =
+    slugs.get(app.id) ??
+    Effect.runPromise(readAppSlug(app, requester())).catch((e: unknown) => {
+      slugs.delete(app.id);
+      throw e;
+    });
+  slugs.set(app.id, slug);
+  return slug;
+};
+
 const githubIntake = makeIntake(
   ({ env }, { repo }) =>
     (issue, proposal) =>
@@ -1433,7 +1445,8 @@ const githubIntake = makeIntake(
           { proposal },
           { subject: { plugin: 'github', id: String(issue) }, operation: randomUUID() }
         )
-      )
+      ),
+  async ({ env }, { repo }) => `${await readAppLogin(readApp({ repo, env }).app)}[bot]`
 );
 
 const sealedRuns = /^<!-- agentgraph runs (\w+) (\[.*\]) -->$/m;
@@ -1534,20 +1547,11 @@ export const github = ({
       const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
       if (listen && !listening)
         throw new Error('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
-      const request = requester();
-      let slug: string | undefined;
-      const readAppLogin = async (app: Parameters<typeof readAppSlug>[0]) =>
-        (slug ??= await Effect.runPromise(readAppSlug(app, request)));
       const poll = pollEvery(context, async (i, since) => {
         await githubIntake({ ...context, instances: [i] }).catch((e: Error) =>
           context.log(`intake ${i.name}: ${e.message}`)
         );
-        const events = await i.readEvents(since);
-        const self = async () => `${await readAppLogin(readApp({ repo: i.repo, env: context.env }).app)}[bot]`;
-        await startClosedRuns(context.call, i, { since, read: async () => events, self }).catch((e: Error) =>
-          context.log(e.message)
-        );
-        return events;
+        return i.readEvents(since);
       });
       if (!listening) return poll.stop;
       const webhook = await startGithubWebhook(listening, context, {

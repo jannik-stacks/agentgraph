@@ -116,7 +116,7 @@ describe('folder watch', () => {
           every: 5,
           on: {},
           dir,
-          files: { dir, read: async () => undefined, write: async () => {} },
+          files: makePluginFiles(tmp('tracker-watch-files'), 'folder'),
           readEvents: async () => [],
         },
       ],

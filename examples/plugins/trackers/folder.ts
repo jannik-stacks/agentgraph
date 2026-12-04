@@ -32,7 +32,7 @@ import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
 import { makeIntake } from '../../../src/plugins/intake.ts';
-import { closedTrigger, startClosedRuns } from '../../../src/plugins/closed.ts';
+import { closedTrigger } from '../../../src/plugins/closed.ts';
 import { pollEvery } from '../../../src/plugins/poll.ts';
 import {
   getStatusHeader,
@@ -84,21 +84,23 @@ export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A>
   }
 };
 
-const folderIntake = makeIntake((_, { dir = '' }) => (issue, proposal) =>
-  Effect.runPromise(
-    makeFolder({ plugin: 'folder', dir }).write({ proposal }, { subject: { plugin: 'folder', id: String(issue) }, operation: randomUUID() })
-  )
+const folderIntake = makeIntake(
+  (_, { dir = '' }) =>
+    (issue, proposal) =>
+      Effect.runPromise(
+        makeFolder({ plugin: 'folder', dir }).write({ proposal }, { subject: { plugin: 'folder', id: String(issue) }, operation: randomUUID() })
+      ),
+  async () => me
 );
 
 const watchTrackerEdits: PluginWatch = async context => {
   const watchers = new Map<string, FSWatcher>();
-  const edited = new Set<string>();
-  let taking: Promise<void> | undefined;
   const poll = pollEvery(
     context,
-    (i, since) =>
-      startClosedRuns(context.call, i, { since, read: () => i.readEvents(since), self: async () => me }).then(
-        () => []
+    i =>
+      folderIntake({ ...context, instances: [i] }).then(
+        () => [],
+        (e: Error) => (context.log(`intake ${i.name}: ${e.message}`), [])
       ),
     { gapMs: 1000 }
   );
@@ -116,16 +118,10 @@ const watchTrackerEdits: PluginWatch = async context => {
           name,
           watchFolder(dir, { recursive: true }, (_, file) => {
             if (file === basename(dir) || file?.startsWith('.tracker.lock')) return;
-            edited.add(name);
             poll.poke(name);
             void context.deliver({ instance: name, events: [], sweep: true });
           })
         );
-    const due = taking ? [] : instances.filter(i => edited.delete(i.name));
-    if (due.length)
-      taking = folderIntake({ ...context, instances: due })
-        .catch((e: Error) => context.log(`intake: ${e.message}`))
-        .finally(() => (taking = undefined));
   };
   await update();
   const timer = setInterval(() => void update(), 1000);
@@ -133,7 +129,6 @@ const watchTrackerEdits: PluginWatch = async context => {
     clearInterval(timer);
     await poll.stop();
     for (const watcher of watchers.values()) watcher.close();
-    await taking;
   };
 };
 
