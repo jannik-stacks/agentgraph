@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
-import { Effect, Record } from 'effect';
-import type { Rpc } from 'effect/rpc';
+import { Effect, Record, Schema } from 'effect';
+import { Rpc } from 'effect/rpc';
 import { makeHandler, type RequestHost } from '../define.ts';
 import type { Issue, Subject } from '../event.ts';
 import {
@@ -23,6 +23,11 @@ import { TrackerError } from '../types.ts';
 import { PullExport, PullMerge, PullRead, PullReview } from './pulls.ts';
 import type { Binding } from '../requests.ts';
 
+export const ReadTrackerNotes = Rpc.make('tracker.notes', {
+  success: Schema.Array(Schema.String),
+  error: TrackerError,
+});
+
 export type SubjectBinding = Pick<Binding, 'operation'> & { subject: Subject };
 
 const scoped = {
@@ -43,6 +48,7 @@ const open = {
   base: ReadBase,
   token: ReadCheckoutToken,
   tracker: ReadTracker,
+  notes: ReadTrackerNotes,
   restore: RestoreRuns,
 };
 

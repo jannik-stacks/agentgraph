@@ -2,7 +2,6 @@
 import { isRunOn, readIssueNumber } from '../src/event.ts';
 import { randomUUID } from 'node:crypto';
 import type { Instance } from '../src/settings.ts';
-import { readInstallationReach } from '../src/plugins/github.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
@@ -18,7 +17,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ConfigProvider, Effect, Fiber, type Layer, Redacted, Schedule, Schema, Stream } from 'effect';
+import { ConfigProvider, Effect, Fiber, type Layer, Schedule, Schema, Stream } from 'effect';
 import { readArgs } from './cli.ts';
 import { makeInstanceHost, readEngineErrors, runLocalActions } from '../src/engine.ts';
 import { PullExport, runPullRequest } from '../src/plugins/pulls.ts';
@@ -27,6 +26,7 @@ import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
 import type { PluginRequest } from '../src/requests.ts';
+import { ReadTrackerNotes } from '../src/plugins/subjects.ts';
 import { Subjects } from '../src/subjects.ts';
 import { readHarnessFile, readConfiguredGraph, splitNames, type Provider } from '../src/harnesses.ts';
 import {
@@ -529,15 +529,11 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         return;
       }
       const lines = [
-        ...(scope.settings.tracker === 'github'
-          ? await Effect.runPromise(
-              readInstallationReach({
-                repo: scope.env.AGENTGRAPH_FORK || scope.settings.repo,
-                id: scope.env.AGENTGRAPH_APP_ID!,
-                key: Redacted.make(scope.env.AGENTGRAPH_APP_KEY!),
-              })
-            )
-          : []),
+        ...(await Effect.runPromise(
+          Effect.flatMap(Subjects, s =>
+            s.handles(ReadTrackerNotes) ? s.send(ReadTrackerNotes, undefined) : Effect.succeed([])
+          ).pipe(Effect.provide(writer), Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
+        )),
         ...findRunsWaitingOnPeople(runs).flatMap(run =>
           formatNextSteps(
             run,

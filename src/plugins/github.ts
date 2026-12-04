@@ -1477,6 +1477,10 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
           });
         },
         token: (_, host) => Effect.map(readApp(host).token('read'), makeGitAuth),
+        notes: (_, host) => {
+          const { app, fork } = readApp(host);
+          return readInstallationReach({ ...app, repo: fork?.repo ?? app.repo });
+        },
       }),
     },
     watch: async context => {
