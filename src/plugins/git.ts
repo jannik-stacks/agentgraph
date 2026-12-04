@@ -528,26 +528,26 @@ export const makeGitWorkspaces = (o: {
       });
 
     const opened = new Map<string, Scope.Closeable>();
+    const close = (work: string) =>
+      Effect.suspend(() => {
+        const scope = opened.get(work);
+        opened.delete(work);
+        return scope ? Scope.close(scope, Exit.void) : Effect.void;
+      });
 
     return {
       open: async (at, signal) => {
         const scope = Effect.runSync(Scope.make());
         const exit = await Effect.runPromiseExit(Scope.provide(prepare(at), scope), { signal });
-        if (Exit.isSuccess(exit) && !signal.aborted) {
-          opened.set(exit.value.dir, scope);
-          return exit.value;
+        if (Exit.isFailure(exit) || signal.aborted) {
+          await Effect.runPromise(Scope.close(scope, exit));
+          throw Exit.isFailure(exit) ? Cause.squash(exit.cause) : signal.reason;
         }
-        await Effect.runPromise(Scope.close(scope, exit));
-        throw Exit.isFailure(exit) ? Cause.squash(exit.cause) : signal.reason;
+        opened.set(exit.value.dir, scope);
+        signal.addEventListener('abort', () => Effect.runFork(close(exit.value.dir)), { once: true });
+        return exit.value;
       },
-      close: ({ work }) =>
-        Effect.runPromise(
-          Effect.suspend(() => {
-            const scope = opened.get(work);
-            opened.delete(work);
-            return scope ? Scope.close(scope, Exit.void) : Effect.void;
-          })
-        ),
+      close: ({ work }) => Effect.runPromise(close(work)),
       ...workspaceCalls,
       readHead: ref =>
         Effect.gen(function* () {

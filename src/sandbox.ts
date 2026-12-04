@@ -83,12 +83,11 @@ export const makeSandbox = (o: {
 
       const checkout: Sandbox['Service']['checkout'] = (at, graph) =>
         Effect.gen(function* () {
-          let opening: Promise<typeof Checkout.Type> | undefined;
           const work = yield* Effect.acquireRelease(
-            Effect.tryPromise({ try: signal => (opening = open(at, signal)), catch: makeRequestError('workspace.open') }),
+            Effect.tryPromise({ try: signal => open(at, signal), catch: makeRequestError('workspace.open') }),
             work => Effect.promise(() => close({ work: work.dir })),
             { interruptible: true }
-          ).pipe(Effect.onInterrupt(() => Effect.sync(() => opening?.then(w => close({ work: w.dir }), () => {}))));
+          );
           const { lines: _, tools, ...found } = yield* runner.open(work, graph);
           yield* Effect.acquireRelease(
             Effect.sync(() => opened.set(work.dir, { ...(tools && { tools }) })),
