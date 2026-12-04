@@ -299,7 +299,10 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
         const found = yield* Effect.promise(() => runner);
         if ('problem' in found) return yield* Effect.die(new Error(found.problem));
         const sandbox = makeSandbox({
-          workspaces: makeGitWorkspaces({ data: s.data, ...Struct.pick(tracker, ['origin', 'mirror', 'push', 'auth']) }),
+          workspaces: makeGitWorkspaces({
+            data: s.data,
+            ...Struct.pick(tracker, ['origin', 'mirror', 'push', 'auth']),
+          }),
           run: found.run({ data: s.data, env: s.pluginEnv }),
         }).pipe(Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s)))));
         const config = yield* readHarnessFile(s).pipe(
