@@ -76,12 +76,13 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     if (run && isOnSubject(run)) return view(i, run);
     throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
   };
-  const call = (i: ServedInstance, actor: string, c: Omit<VerbCall, 'id' | 'source' | 'at'>) =>
-    drive(i, { ...c, id: randomUUID(), at: new Date().toISOString(), source: { origin: actor, actor, trusted: true } });
+  const call = (i: ServedInstance, actor: string, c: Omit<VerbCall, 'id' | 'source' | 'at'> & { at?: string }) =>
+    drive(i, { id: randomUUID(), at: new Date().toISOString(), ...c, source: { origin: actor, actor, trusted: true } });
   const change = (request: PluginRequest, verb: string) =>
     makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
-      const { id, instance, ...input } = payload as typeof payload & Record<string, string>;
-      return call((await findRun({ id, instance })).i, caller, { verb, run: id, input }) as never;
+      const { id, instance, subject, at, ...input } = payload as typeof payload & Record<string, string>;
+      const said = { ...(subject && { issue: Number(subject) }), ...(at && { at }) };
+      return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...said, input }) as never;
     });
   return {
     ...makeHandler(engine.readInstances, async () => listServed().map(readOn)),

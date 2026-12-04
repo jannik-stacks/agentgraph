@@ -154,8 +154,13 @@ const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) }
 const SentRun = Run.mapFields(f => ({ ...Struct.omit(f, ['meta']), branch: Schema.optionalKey(Schema.String) }));
 const Why = { why: Schema.NonEmptyString };
 const Step = { step: Schema.optionalKey(Schema.NonEmptyString) };
+const SubjectNumber = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/));
 const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, input: F) =>
-  Rpc.make(tag, { payload: { ...RunId, ...input }, success: SentRun, error: Refused });
+  Rpc.make(tag, {
+    payload: { ...RunId, subject: Schema.optionalKey(SubjectNumber), at: OptionalText, ...input },
+    success: SentRun,
+    error: Refused,
+  });
 
 export const engine = {
   readInstances: Rpc.make('instances.read', { success: ServedInstances, error: Refused }),
@@ -163,7 +168,7 @@ export const engine = {
     payload: {
       instance: Schema.String,
       workflow: Schema.String,
-      subject: Schema.String.check(Schema.isPattern(/^[1-9]\d*$/)),
+      subject: SubjectNumber,
       text: Schema.optionalKey(Schema.NonEmptyString),
       ...Step,
     },
