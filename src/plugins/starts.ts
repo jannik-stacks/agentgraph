@@ -89,7 +89,7 @@ export const takeStartEvents = (
   events: readonly Event[],
   { dir, since }: { dir: string; since: string }
 ) =>
-  takeEachOnce(join(dir, 'intake'), events.filter(isOffered), {
+  takeEachOnce(join(dir, 'starts'), events.filter(isOffered), {
     since,
     key: formatKey,
     take: (m, tried) => takeEvent(starts, m, events, tried),

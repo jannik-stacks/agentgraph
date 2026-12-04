@@ -14,7 +14,7 @@ import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git } from './kit.ts';
-import { takeFolderIntake } from './tracker-cli-fixtures.ts';
+import { takeFolderStarts } from './tracker-cli-fixtures.ts';
 
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
@@ -62,7 +62,7 @@ it('restores an instance from a copy of its folder without the cache', async () 
         [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
       ])
     );
-  await takeFolderIntake(i.tracker, i.data, setup, services);
+  await takeFolderStarts(i.tracker, i.data, setup, services);
   const [run] = await main({ graph: dir, issue: 1, data: i.data, marked: true, base: i.base, setup }, services);
   const ref = `refs/agentgraph/runs/${run!.id}`;
   const head = git(w.root, '--git-dir', join(i.tracker, 'origin.git'), 'rev-parse', ref);

@@ -11,7 +11,7 @@ import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, loadShippedGraph } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, issuePath, writeIssueAt } from './kit.ts';
-import { services, takeIntake } from './world.ts';
+import { services, takeStarts } from './world.ts';
 import { formatReason, type Agent, type SessionEvent } from '../src/types.ts';
 
 const graph = await Effect.runPromise(loadShippedGraph(join(import.meta.dirname, 'fixtures', 'retro-gate'), harnesses));
@@ -61,7 +61,7 @@ const ticks = async (where: ReturnType<typeof world>, turns: SessionEvent[][][],
       replaySession(sessions)
     );
   for (const sessions of turns) {
-    await takeIntake(where, services(where, []).run, g);
+    await takeStarts(where, services(where, []).run, g);
     await Effect.runPromise(syncIssue(g).pipe(Effect.provide(layer(sessions))));
   }
   return Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));

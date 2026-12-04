@@ -44,7 +44,7 @@ import {
   dirs,
   makeTrackerWorld as world,
   mergePull,
-  takeFolderIntake,
+  takeFolderStarts,
   writeClosed,
   writeLabels,
   writeLineComment,
@@ -921,7 +921,7 @@ export default { ...config, plugins: [...config.plugins.filter(p => p.name !== '
           hostSandbox(join(s.trackerDir, 'origin.git')),
           replaySession(turns)
         );
-      await takeFolderIntake(i.tracker, i.data, setup, services);
+      await takeFolderStarts(i.tracker, i.data, setup, services);
       return main({ graph: sandboxGraph, issue, data: i.data, marked: true, base: i.base, setup }, services);
     };
     const push = (message: string): Proposal => ({ kind: 'push', branch: 'agentgraph/1', message });

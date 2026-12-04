@@ -49,7 +49,7 @@ import { setField } from './github/requests.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
 import { closedTrigger } from './closed.ts';
 import { splitApprovalNote } from './pulls.ts';
-import { takeStartEvents } from './intake.ts';
+import { takeStartEvents } from './starts.ts';
 import { pickReadyEvents, pollEach } from './poll.ts';
 import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { JsonValue } from '../meta.ts';

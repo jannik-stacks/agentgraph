@@ -26,7 +26,7 @@ import {
   readTrace,
   say,
   services,
-  takeIntake,
+  takeStarts,
   world,
   makeTestEvent,
 } from './world.ts';
@@ -117,7 +117,7 @@ const setup = (sessions: number, holdSweep = false) => {
   const poll = async () => {
     const events = await Effect.runPromise(readSubjectEvents(cursor).pipe(Effect.provide(layer)));
     await Effect.runPromise(appendInboxEvents(where.data, events));
-    await takeIntake(where, services(where, []).run, graph);
+    await takeStarts(where, services(where, []).run, graph);
     cursor = pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
     await Effect.runPromise(
       syncTracker(drives, fork => scanInbox(graph, where.data, fork, drives.gates)).pipe(

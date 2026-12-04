@@ -2,14 +2,14 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Event } from '../src/plugin.ts';
-import { takeStartEvents } from '../src/plugins/intake.ts';
+import { takeStartEvents } from '../src/plugins/starts.ts';
 import { pickReadyEvents, pollEvery, takeEachOnce } from '../src/plugins/poll.ts';
 import { begin } from '../src/workflow.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { fakeCall, makeIssueSubject, tmp } from './kit.ts';
 import type { Run } from '../src/types.ts';
 import { small } from './tick-fixtures.ts';
-import { makeTestEvent, services, syncWithIntake, world } from './world.ts';
+import { makeTestEvent, services, syncWithStarts, world } from './world.ts';
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const said = (n: number, ms: number) =>
@@ -102,12 +102,12 @@ describe('a tracker poll that takes what it reads', () => {
 
 const shape = (runs: Run[]) => runs.map(r => [r.workflow, r.step, r.status]);
 
-describe('syncWithIntake', () => {
-  it('runs the folder tracker intake, keeps its cursor in the plugin folder, then syncs as a plain sync does', async () => {
+describe('syncWithStarts', () => {
+  it('runs the folder tracker start pass, keeps its cursor in the plugin folder, then syncs as a plain sync does', async () => {
     const plain = world();
     const taken = world();
     const before = shape(await services(plain, []).run(syncIssue(small, { issue: 7 })));
-    const after = shape(await syncWithIntake(taken, services(taken, []).run, small, { issue: 7 }));
+    const after = shape(await syncWithStarts(taken, services(taken, []).run, small, { issue: 7 }));
     const cursor = readFileSync(join(taken.data, 'plugins', 'folder', basename(dirname(taken.data)), 'cursor'), 'utf8');
     expect([after, Number.isNaN(Date.parse(cursor))]).toEqual([before, false]);
   });

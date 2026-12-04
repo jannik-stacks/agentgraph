@@ -16,7 +16,7 @@ import { isOnSubject, type Run } from '../src/types.ts';
 import { begin, type Problem } from '../src/workflow.ts';
 import { makeCliCall, makeTestGraph, reply, start } from './fixtures.ts';
 import { fakeCall, findStatus, issuePath, makeIssueSubject, tmp, writeIssueAt } from './kit.ts';
-import { bodies, closing, say, services, takeIntake, world } from './world.ts';
+import { bodies, closing, say, services, takeStarts, world } from './world.ts';
 
 const small = makeTestGraph('graph');
 type Watched = { name: string; on: Record<string, Record<string, unknown>>; dir: string };
@@ -32,7 +32,7 @@ const retro = {
 };
 const graph = { ...small, workflows: { issue: small.workflows.issue!, retro } };
 
-it('starts a closed workflow from the tracker intake, as loop --once and the foreground run it', async () => {
+it('starts a closed workflow from the tracker's start pass, as loop --once and the foreground run it', async () => {
   const where = world();
   writeIssueAt(
     issuePath(where.tracker, 7),
@@ -46,7 +46,7 @@ it('starts a closed workflow from the tracker intake, as loop --once and the for
     started: '2026-10-16T00:00:01.000Z',
   });
   await run(Effect.flatMap(Store, s => s.put({ ...work, status: 'done', ended: '2026-10-16T00:00:02.000Z' })));
-  await takeIntake(where, run, graph);
+  await takeStarts(where, run, graph);
   const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
   expect(runs.map(r => r.workflow).toSorted()).toEqual(['issue', 'retro']);
 });

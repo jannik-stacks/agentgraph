@@ -32,7 +32,7 @@ import { type SessionEvent, SandboxError, type TrackerError } from '../src/types
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 
-export const takeFolderIntake = async (
+export const takeFolderStarts = async (
   dir: string,
   data: string,
   setup: Parameters<typeof main>[0]['setup'],
@@ -208,7 +208,7 @@ export const makeTrackerWorld = () => {
       );
     };
     const setup = await readTestSetup();
-    await takeFolderIntake(dir, data, setup, services);
+    await takeFolderStarts(dir, data, setup, services);
     return main(
       { graph: sandboxGraph, issue, data, ...(instruction && { instruction }), ...(marked && { marked }), setup },
       services

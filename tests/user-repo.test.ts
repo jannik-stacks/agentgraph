@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { findDeadCheckouts } from '../src/plugins/git.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
-import { mergePull, takeFolderIntake, writePullToRepo, writeReview } from './tracker-cli-fixtures.ts';
+import { mergePull, takeFolderStarts, writePullToRepo, writeReview } from './tracker-cli-fixtures.ts';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted } from '../bin/instance.ts';
 
@@ -137,7 +137,7 @@ const drive = async (i: { tracker: string; data: string; base: string }, turns: 
       }),
       replaySession(turns)
     );
-  await takeFolderIntake(i.tracker, i.data, setup, services);
+  await takeFolderStarts(i.tracker, i.data, setup, services);
   return main({ graph: sandboxGraph, issue: 1, data: i.data, marked: true, base: i.base, setup }, services);
 };
 

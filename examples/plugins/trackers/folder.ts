@@ -32,7 +32,7 @@ import {
 import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
-import { takeStartEvents } from '../../../src/plugins/intake.ts';
+import { takeStartEvents } from '../../../src/plugins/starts.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
 import {
   getStatusHeader,

@@ -19,7 +19,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeCliCall, makeTell, reply, start } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
-import { closing, comment, fresh, readTrace, say, services, syncWithIntake, world } from './world.ts';
+import { closing, comment, fresh, readTrace, say, services, syncWithStarts, world } from './world.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import type { SessionSpec } from '../src/types.ts';
 
@@ -111,7 +111,7 @@ describe('the stop paths', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     say(where, { issue: 7, kind: 'unlabel', label: 'agent', actor: 'morgan', trusted: true, at: said });
-    await syncWithIntake(where, run, labelled, { issue: 7 });
+    await syncWithStarts(where, run, labelled, { issue: 7 });
     expect(await stopped(where, run)).toEqual(['stopped', ['the agent label was removed']]);
   });
 

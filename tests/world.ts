@@ -135,7 +135,7 @@ export const services = (
   return { specs, commands, order, marks, run };
 };
 
-export const takeIntake = async (
+export const takeStarts = async (
   where: Pick<ReturnType<typeof world>, 'data' | 'tracker'>,
   run: ReturnType<typeof services>['run'],
   graph: Graph
@@ -161,13 +161,13 @@ export const takeIntake = async (
   await watching.stop();
 };
 
-export const syncWithIntake = async (
+export const syncWithStarts = async (
   where: ReturnType<typeof world>,
   run: ReturnType<typeof services>['run'],
   graph: Graph,
   options: Parameters<typeof syncIssue>[1] = {}
 ) => {
-  await takeIntake(where, run, graph);
+  await takeStarts(where, run, graph);
   return run(syncIssue(graph, options));
 };
 
