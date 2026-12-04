@@ -257,15 +257,13 @@ export const findResumedStart = (runs: readonly Run[], w: Workflow, issue: numbe
   };
 };
 
-const findRecipient = (graph: Graph, runs: readonly Run[], issue: number, call: VerbCall) => {
-  const open = runs.filter(
+const findRecipient = (graph: Graph, runs: readonly Run[], issue: number, call: VerbCall) =>
+  runs.find(
     r =>
       isRunOn(r, issue) &&
       !isRunDone(r) &&
       (call.source.origin === 'run' || isParked(r) || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
   );
-  return open[0];
-};
 
 export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
   Effect.gen(function* () {
