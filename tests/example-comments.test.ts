@@ -10,7 +10,7 @@ const instances = [
 const read = async (
   body: string,
   runs = [started('run-1', 'waiting', '2026-12-01T00:00:00.000Z')],
-  extra: { actor?: string; commands?: Record<string, boolean | string[]> } = {}
+  extra: { actor?: string; router?: string; commands?: Record<string, boolean | string[]> } = {}
 ) => {
   const calls: unknown[][] = [];
   const call = async (request: PluginRequest, input: unknown) => {
@@ -118,6 +118,16 @@ describe('the comments example', () => {
     expect((await read(body, [])).calls).toEqual([
       [engine.startRun._tag, { instance: 'a', workflow: 'issue', subject: '7', ...input }],
     ]);
+  });
+
+  it('prefers the work run over a newer router run', async () => {
+    const runs = [
+      started('run-1', 'waiting', '2026-12-01T00:00:00.000Z', 'issue'),
+      started('run-2', 'running', '2026-12-02T00:00:00.000Z', 'triage'),
+    ];
+    expect((await read('/agent:stop', runs, { router: 'triage' })).calls[0]![1]).toMatchObject({ id: 'run-1' });
+    expect((await read('/agent:stop', runs)).calls[0]![1]).toMatchObject({ id: 'run-2' });
+    expect((await read('/agent:stop', runs.slice(1), { router: 'triage' })).calls[0]![1]).toMatchObject({ id: 'run-2' });
   });
 
   it('refuses a name that is neither a verb nor a comment workflow', async () => {
