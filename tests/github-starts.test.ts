@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readDataDir, readPlugins } from '../src/plugin.ts';
+import { github } from '../src/plugins/github.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { defineFakeEngine, makeIssueSubject, makeRun, tmp } from './kit.ts';
 
@@ -178,4 +180,50 @@ describe('github starts', () => {
       ]);
     }
   );
+
+  it.each([
+    ['without its secret, in the engine process', '', /AGENTGRAPH_APP_WEBHOOK_SECRET/, false],
+    ['on a taken port, in the engine process', secret, /EADDRINUSE/, false],
+    ['on a taken port, served in its own process', secret, /EADDRINUSE/, true],
+  ])('refuses to serve when its webhook cannot start %s', async (_, key, why, own) => {
+    const taken = createServer();
+    await new Promise<void>(resolve => taken.listen(0, '127.0.0.1', resolve));
+    stops.push(() => new Promise(resolve => taken.close(resolve)));
+    const port = (taken.address() as AddressInfo).port;
+    for (const [name, value] of Object.entries({
+      AGENTGRAPH_APP_ID: '42',
+      AGENTGRAPH_APP_KEY: privateKey,
+      AGENTGRAPH_APP_WEBHOOK_SECRET: key,
+      AGENTGRAPH_TEST_GITHUB: 'http://127.0.0.1:1',
+      AGENTGRAPH_TEST_LISTEN: String(port),
+    }))
+      vi.stubEnv(name, value);
+    rmSync(join(Effect.runSync(readDataDir), 'plugins', 'github'), { recursive: true, force: true });
+    const registry = await (own
+      ? readPlugins(
+          [],
+          { './github.ts': { container: { environment: names.filter(n => n !== 'AGENTGRAPH_PROJECT_TOKEN') } } },
+          { dir: fixtures, launch: makeProcessArgs }
+        )
+      : readPlugins([github({ listen: { port } })]));
+    const host = { data: tmp('github-loud-data'), env: {} };
+    stops.push(() => registry.instancesChanged.github!({ ...host, instances: [] }));
+    const watching = makeWatchHost();
+    const served = watching.serve({
+      name: 'loud',
+      repo: 'o/r',
+      every: 60,
+      data: tmp('github-loud-instance'),
+      graph: { workflows: {}, commands: {} } as never,
+      tracker: 'github',
+      instancesChanged: { github: more => registry.instancesChanged.github!({ ...host, ...more }) },
+      readEvents: async () => [],
+      drive: async () => [],
+      lap: () => {},
+      sweep: () => {},
+    });
+    await expect(served).rejects.toThrow(/^github: instances.changed failed: /);
+    await expect(served).rejects.toThrow(why);
+    await watching.stop();
+  });
 });

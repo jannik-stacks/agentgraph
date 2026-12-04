@@ -963,7 +963,7 @@ async function serveLocked(
         instruction => startHere({ instruction, queue: true }),
         { ...(pool && { lap }), sweep: () => woken?.abort() }
       );
-      if (loaded && !unserve) unserve = await watching.serve(served);
+      if (loaded && !unserve) unserve = await watching.serve(served).catch((e: Error) => fail(tag + e.message, 1));
       if (why) console.error(tag + why);
       else {
         const decided: RunRecord[] = await sync();

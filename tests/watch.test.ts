@@ -206,22 +206,22 @@ const makeServed = (plugin: string, name: string) => ({
 });
 
 describe('watch', () => {
-  it('sends instances.changed in order on serve, unserve and stop, and logs a failed call', async () => {
+  it('sends instances.changed in order, refuses a serve the call fails and logs a failed stop', async () => {
     const told: string[][] = [];
     const tell = async ({ instances }: { instances: readonly { name: string }[] }) => {
       told.push(instances.map(i => i.name));
-      if (instances.length === 1) throw new Error('busy');
+      if (instances.length !== 1) throw new Error('busy');
     };
     const served = (name: string) => ({ ...makeServed('folder', name), instancesChanged: { teller: tell } });
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const watching = makeWatchHost();
     await watching.serve(served('a'));
-    const unserve = await watching.serve(served('b'));
-    await unserve();
+    const refused = await watching.serve(served('b')).catch((e: Error) => e.message);
     await watching.stop();
-    expect([told, errors.mock.calls[0]]).toEqual([
+    expect([told, refused, errors.mock.calls]).toEqual([
       [['a'], ['a', 'b'], ['a'], []],
-      ['teller: instances.changed failed: busy'],
+      'teller: instances.changed failed: busy',
+      [['teller: instances.changed failed: busy']],
     ]);
     errors.mockRestore();
   });

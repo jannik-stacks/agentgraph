@@ -145,18 +145,26 @@ export const makeWatchHost = () => {
     Promise.all(
       [...listeners].map(([plugin, t]) => {
         const instances = [...mine].filter(i => Object.hasOwn(i.instancesChanged ?? {}, plugin)).map(readOn);
-        return (t.last = t.last
+        const told = t.last
           .then(() => t.tell({ instances }))
-          .catch((e: Error) => console.error(`${plugin}: instances.changed failed: ${e.message}`)));
+          .catch((e: Error) => Promise.reject(new Error(`${plugin}: instances.changed failed: ${e.message}`)));
+        t.last = told.catch(() => {});
+        return told;
       })
     );
+  const tellLogged = () => tellInstances().catch((e: Error) => console.error(e.message));
+  const unserve = (i: ServedInstance) => (served.get(i.name) === i && served.delete(i.name), mine.delete(i));
   return {
     serve: async (i: ServedInstance) => {
       served.set(i.name, i);
       mine.add(i);
       for (const [plugin, tell] of Object.entries(i.instancesChanged ?? {}))
         if (!listeners.has(plugin)) listeners.set(plugin, { tell, last: Promise.resolve() });
-      await tellInstances();
+      await tellInstances().catch(async (e: unknown) => {
+        unserve(i);
+        await tellLogged();
+        throw e;
+      });
       const stale = await Effect.runPromise(removeOldInboxEvents(i.data, i.every * 60_000));
       if (stale)
         await i
@@ -164,7 +172,7 @@ export const makeWatchHost = () => {
           .then(events => appendInboxEvents(i.data, events).pipe(Effect.runPromise))
           .catch((e: Error) => console.error(`${i.name}: the stale inbox was not read again: ${e.message}`));
       lap(i);
-      return () => (served.get(i.name) === i && served.delete(i.name), mine.delete(i), tellInstances());
+      return () => (unserve(i), tellLogged());
     },
     stop: () => {
       for (const i of mine) {
@@ -173,7 +181,7 @@ export const makeWatchHost = () => {
         if (served.get(i.name) === i) served.delete(i.name);
       }
       mine.clear();
-      return Promise.race([tellInstances(), sleep(10_000)]);
+      return Promise.race([tellLogged(), sleep(10_000)]);
     },
   };
 };
