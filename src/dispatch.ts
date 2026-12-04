@@ -2,7 +2,7 @@ import { Predicate, Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
 import type { PluginDescription } from './serve.ts';
-import { isRouted, SubjectReadData, SubjectWriteData, WriteSubject } from './subjects.ts';
+import { isRouted, WriteSubject } from './subjects.ts';
 import { type Binding, RunCommand, runRequest } from './requests.ts';
 
 type RequestHandler = { plugin: string; request: string; digest: string; handle: RequestHook };
@@ -28,8 +28,7 @@ export const makeHandlers = (
   for (const { name, needs: wanted = {} } of plugins) {
     const handled: string[] = [];
     for (const { request, optional, digest } of Record.values(wanted)) {
-      if ([RunCommand, SubjectReadData, SubjectWriteData].some(engine => engine._tag === request))
-        throw new Error(`plugin ${name} needs ${request}; only the engine sends it`);
+      if (request === RunCommand._tag) throw new Error(`plugin ${name} needs ${request}; only the engine sends it`);
       const found = [...handlers.values()].filter(handler => handler.request === request);
       if (!found.length && !optional)
         throw new Error(`plugin ${name} needs ${request}, which no listed plugin handles`);

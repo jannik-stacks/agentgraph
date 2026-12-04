@@ -23,7 +23,6 @@ import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.t
 import { Store } from '../store.ts';
 import { type KeyLocation, readClaim, readKey } from '../keys.ts';
 import { makeDispatch } from '../dispatch.ts';
-import { makeItemData } from './item.ts';
 import { spendMeasures, type Watch } from '../result.ts';
 import { readTotal } from './totals.ts';
 import { findRunPull, formatRunBranch, readWorkedPull } from './pull/branch.ts';
@@ -259,7 +258,6 @@ const readHooks = (graph: Graph) =>
       tracker: subjects.tracker,
       meta: { read: () => run.meta?.[plugin] },
       key: readKey(graph.keys, plugin, run),
-      data: makeItemData(graph, plugin, readIssueNumber(run.subject), runPromise),
       claim: async (at: KeyLocation, name: string, key: string, step?: string) =>
         graph.registry.keys[at]?.[key]?.plugin === plugin ? readClaim(graph.keys, at, name, key, step) : undefined,
       write: async (issue: number, proposal: Proposal) =>

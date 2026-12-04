@@ -17,8 +17,6 @@ import {
   SetStatus,
   SubjectClose,
   type SubjectFilter,
-  SubjectReadData,
-  SubjectWriteData,
   WriteSubject,
 } from '../subjects.ts';
 import { TrackerError } from '../types.ts';
@@ -38,8 +36,6 @@ const scoped = {
   mergePull: PullMerge,
   exportPull: PullExport,
   close: SubjectClose,
-  readData: SubjectReadData,
-  writeData: SubjectWriteData,
 };
 const open = {
   find: FindSubjects,

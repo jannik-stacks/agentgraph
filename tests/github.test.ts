@@ -17,8 +17,6 @@ import {
   FindWrite,
   SetHeader,
   SetStatus,
-  SubjectReadData,
-  SubjectWriteData,
 } from '../src/subjects.ts';
 import type { SubjectBinding } from '../src/plugins/subjects.ts';
 import { makeProductionLayers, settings } from '../src/services.ts';
@@ -85,8 +83,6 @@ const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
     'subject.findWrite': github.writes.findWrite,
     'subject.setStatus': github.writes.setStatus,
     'subject.setHeader': github.writes.setHeader,
-    'subject.readData': (_, { subject }) => github.reads.readData(Number(subject.id)),
-    'subject.writeData': github.writes.writeData,
   };
   const send = (request: { _tag: string }, payload: unknown, subject?: Subject, operation?: string) =>
     Effect.flatMap(currentRunLinkRef, link =>
@@ -1803,33 +1799,6 @@ describe('githubTracker', () => {
     expect(f.calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
   });
 
-  it('keeps item data in a hidden section at the end of the body and shows the labels as the github entry', async () => {
-    let body = 'Human text.';
-    const f = fake({
-      'GET /repos/o/r/issues/7': () => ({ body: { ...issue(7, { body }), labels: [{ name: 'agent:usd-per-run:3' }] } }),
-      'GET /repos/o/r/issues/7/comments': [],
-      'GET /repos/o/r/issues/7/events': [],
-      'PATCH /repos/o/r/issues/7': (next: Body) => {
-        body = next.body ?? '';
-        return { body: {} };
-      },
-    });
-    await run(f, runSubjectRequest(SubjectWriteData, 7, { owner: 'bench', value: { case: 'c1', note: 'a -- b' } }));
-    await run(f, runSubjectRequest(SetHeader, 7, { header: '※ done' }));
-    await run(f, runSubjectRequest(SubjectWriteData, 7, { owner: 'budget', value: { usd: 1 } }));
-    const data = await run(f, runSubjectRequest(SubjectReadData, 7, undefined));
-    const shown = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.issue(7));
-    expect(data).toEqual({
-      bench: { case: 'c1', note: 'a -- b' },
-      budget: { usd: 1 },
-      github: { labels: ['agent:usd-per-run:3'] },
-    });
-    expect(body).toMatch(
-      /^<!-- agentgraph status -->\n※ done\n<!-- end agentgraph status -->\n\nHuman text\.\n\n<!-- agentgraph data \{.*\} -->$/
-    );
-    expect([body.includes('a -- b'), shown.body]).toEqual([false, 'Human text.']);
-  });
-
   describe('stacks', () => {
     const chained = {
       'POST /repos/o/r/pulls': { number: 12, html_url: 'https://github.com/o/r/pull/12' },
@@ -2122,8 +2091,7 @@ describe('githubTracker', () => {
           );
           yield* runSubjectRequest(SetStatus, 7, { to: 'done' });
           yield* runSubjectRequest(SetHeader, 7, { header: '※ done' });
-          const data = yield* Effect.result(runSubjectRequest(SubjectWriteData, 7, { owner: 'x', value: 1 }));
-          return { applied, data };
+          return { applied };
         }).pipe(Effect.provide(githubLayer(app, { fetch: f.fetch, token: asUser, fork })))
       );
       const head = f.calls.find(c => c.path === '/repos/me/r/git/refs')!.body!;
@@ -2136,9 +2104,6 @@ describe('githubTracker', () => {
         [false, 'o/r takes only pull requests, no merge'],
         [false, 'o/r takes only pull requests, no issue'],
       ]);
-      expect(Result.isFailure(outcome.data) && outcome.data.failure.message).toBe(
-        'not sent: o/r takes only pull requests'
-      );
       const sent = f.calls.filter(c => c.method !== 'GET');
       expect(sent.map(c => [c.path.split('/').slice(2, 4).join('/'), c.headers.get('authorization')])).toEqual([
         ...sent.slice(0, -1).map(() => ['me/r', 'Bearer fork']),

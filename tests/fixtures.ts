@@ -1,7 +1,6 @@
 import type { Subject, VerbCall } from '../src/event.ts';
 import { comments } from '../examples/plugins/comments.ts';
-import { eyes, github, limits } from '../src/plugins/index.ts';
-import { folder } from '../examples/plugins/trackers/folder.ts';
+import { eyes, limits } from '../src/plugins/index.ts';
 import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';
 import { Subjects } from '../src/subjects.ts';
 import type { Rpc } from 'effect/rpc';
@@ -181,7 +180,6 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       verbs: {},
       hooks: shared.hooks,
       keys: shared.keys,
-      data: { folder: folder().data!, github: github().data! },
       syntaxes: [comments().syntax!],
       triggers: builtinTriggers,
       watches: {},

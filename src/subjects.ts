@@ -3,7 +3,6 @@ import { Context, Effect, Layer, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
-import { JsonValue } from './meta.ts';
 import { Proposal } from './proposal.ts';
 import { type PluginRequest, Status } from './requests.ts';
 import { Checkout, Checkpoint, TrackerError } from './types.ts';
@@ -87,16 +86,6 @@ export const onBranch = { branch: Schema.optionalKey(Schema.String) };
 export const SubjectClose = Rpc.make('subject.close', {
   payload: onBranch,
   success: Schema.mutable(Schema.Array(PositiveInt)),
-  error: TrackerError,
-});
-
-export const SubjectReadData = Rpc.make('subject.readData', {
-  success: Schema.Record(Schema.String, JsonValue),
-  error: TrackerError,
-});
-
-export const SubjectWriteData = Rpc.make('subject.writeData', {
-  payload: { owner: Schema.String, value: JsonValue },
   error: TrackerError,
 });
 

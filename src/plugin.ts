@@ -165,15 +165,9 @@ export const readPicks = (env: Readonly<Record<string, string | undefined>>) => 
 
 export type StatusChange = { repo: string; from?: IssueStatus; to: IssueStatus };
 
-export type ItemData = {
-  readonly read: (owner?: string) => Promise<unknown>;
-  readonly write: (value: unknown) => Promise<void>;
-};
-
 export type HookContext<S = undefined, K = undefined> = Omit<ToolContext<S, K>, 'readFile' | 'abortSignal'> &
   Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'meta' | 'write'> & {
     readonly meta: { readonly read: () => JsonValue | undefined };
-    readonly data: ItemData;
     readonly write: (
       issue: number,
       proposal: Extract<Proposal, { kind: 'comment' | 'label' | 'react' | 'field' }>
@@ -268,7 +262,7 @@ type PluginHooks<S, K> = {
 
 const hookKinds = ['event', 'status', 'delivery', 'session'] as const;
 
-const fields = ['needs', 'runner', 'syntax', 'triggers', 'watch', 'key', 'claims', 'data'] as const;
+const fields = ['needs', 'runner', 'syntax', 'triggers', 'watch', 'key', 'claims'] as const;
 
 export const makePlugin = <
   S = undefined,
@@ -281,7 +275,6 @@ export const makePlugin = <
   definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'tools' | 'on' | 'page' | (typeof fields)[number]> & {
     key?: Schema.Codec<K, unknown>;
     claims?: readonly { at: KeyLocation | 'on'; key: string; schema: Schema.Top }[];
-    data?: typeof PluginFile.Type.data;
     needs?: Parameters<typeof formatNeeds>[0];
     syntax?: Syntax;
     runner?: RunnerFactory<S, L>;
@@ -333,12 +326,6 @@ const PluginFile = Schema.Struct({
       schema: Codec,
       read: Fn<(context: PluginContext<unknown> & PageHost) => Promise<unknown>>(),
       watch: Schema.optionalKey(Schema.Array(Schema.String)),
-    })
-  ),
-  data: Schema.optional(
-    Schema.Struct({
-      schema: Codec,
-      reads: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(ownerPattern)))),
     })
   ),
   env: Schema.optional(Schema.Array(Schema.String)),
@@ -467,7 +454,6 @@ export const readPlugins = async (
   const syntaxes: Syntax[] = [];
   const triggers: Record<string, Trigger & { plugin: string }> = {};
   const claims: KeyClaim[] = [];
-  const data: Record<string, NonNullable<typeof PluginFile.Type.data>> = {};
   const watches: Record<
     string,
     (host: PluginHost & Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>
@@ -541,7 +527,6 @@ export const readPlugins = async (
       : [];
     const listed = [...own, ...(plugin.claims ?? [])];
     claims.push(...listed.flatMap(c => (c.at === 'on' ? [] : [{ ...c, at: c.at, plugin: name }])));
-    if (plugin.data) data[name] = plugin.data;
     for (const [verb, cli] of Object.entries(plugin.cli ?? {})) {
       if (Object.hasOwn(verbs, verb)) throw new Error(`plugin ${name}: verb ${verb} is listed twice`);
       verbs[verb] = cli;
@@ -610,7 +595,6 @@ export const readPlugins = async (
     syntaxes,
     triggers,
     keys: makeKeyClaims(claims),
-    data,
     watches,
     runners,
     offered,

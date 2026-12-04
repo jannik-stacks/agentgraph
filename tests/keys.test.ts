@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import { loadGraph, type Graph } from '../src/folder.ts';
 import settings from '../examples/plugins/trackers/agentgraph.config.ts';
 import { type GraphKeys, readKey } from '../src/keys.ts';
-import { findIssueDir } from '../examples/plugins/trackers/folder.ts';
 import { limits } from '../src/plugins/index.ts';
 import { runHooks } from '../src/run/events.ts';
 import { claimKey, harnesses } from './fixtures.ts';
@@ -128,25 +127,19 @@ describe('plugin keys', () => {
   });
 });
 
-describe('plugin data on a tracker item', () => {
+describe('plugin data in its own folder', () => {
   const Usd = Schema.Struct({ usd: Schema.Finite });
   const probe = makePlugin({
     name: 'probe',
     key: Usd,
-    data: { schema: Schema.Struct({ count: Schema.Int }), reads: ['folder'] },
     on: {
-      status: async (_, { key, data, claim, files }) => {
+      status: async (_, { key, claim, files, subject }) => {
         const seen = {
           key,
           claim: await claim!('workflow', 'issue', 'probe'),
           foreign: await claim!('settings', '', 'limits'),
         };
-        await data.write({ count: 2 });
-        const mine = await data.read();
-        const folder = await data.read('folder');
-        const refused = await data.read('limits').catch((e: Error) => e.message);
-        const invalid = await data.write({ count: 'two' }).catch((e: Error) => e.message.split('\n')[0]);
-        await files.write('seen.json', JSON.stringify({ ...seen, mine, folder, refused, invalid }));
+        await files.write(`${subject!.plugin}-${subject!.id}.json`, JSON.stringify(seen));
       },
     },
   });
@@ -178,12 +171,11 @@ describe('plugin data on a tracker item', () => {
             ])
           ),
         },
-        data: { ...graph.registry.data, probe: probe.data! },
       },
     };
   };
 
-  it('hands the hook its key for the run step and lets it read and write only its declared entries', async () => {
+  it('hands the hook its key for the run step and its files folder for data that follows the subject', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(
@@ -193,18 +185,11 @@ describe('plugin data on a tracker item', () => {
         to: 'done',
       })
     );
-    const seen = JSON.parse(readFileSync(join(where.data, 'plugins/probe/seen.json'), 'utf8'));
+    const seen = JSON.parse(readFileSync(join(where.data, 'plugins/probe/folder-7.json'), 'utf8'));
     expect(seen).toEqual({
       key: { usd: 2 },
       claim: { usd: 9 },
       foreign: undefined,
-      mine: { count: 2 },
-      folder: { labels: [] },
-      refused: 'plugin probe reads only its own data and the owners it lists in data.reads',
-      invalid: expect.stringContaining('Expected'),
-    });
-    expect(JSON.parse(readFileSync(join(findIssueDir(where.tracker, 7), 'data.json'), 'utf8'))).toEqual({
-      probe: { count: 2 },
     });
   });
 });

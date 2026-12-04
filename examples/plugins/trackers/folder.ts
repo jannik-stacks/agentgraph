@@ -26,7 +26,6 @@ import {
   type SetStatus,
   type SubjectClose,
   type SubjectFilter,
-  type SubjectWriteData,
   type WriteSubject,
 } from '../../../src/subjects.ts';
 import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
@@ -191,13 +190,6 @@ const writeIssue = (dir: string, { number, body, url: _url, pull, ...front }: Is
   writeFileAtomic(getIssuePath(dir, number), formatIssueFile(front, body));
   writePull(dir, number, pull);
 };
-
-const readItemData = async (dir: string, n: number) =>
-  parseJson(
-    Schema.Record(Schema.String, JsonValue),
-    (await readIssueFile(dir, n, 'data.json')) ?? '{}',
-    getIssuePath(dir, n, 'data.json')
-  );
 
 export const writeTimelineEvent = async (
   dir: string,
@@ -556,17 +548,6 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
         ).filter((r): r is typeof Checkpoint.Type => Schema.is(Checkpoint)(r) && r.subject.id === String(n));
       return (await Promise.all(open.map(t => read(t.number)))).flat();
     }),
-    readData: ({ subject }: SubjectBinding) =>
-      locked(async () => {
-        const n = Number(subject.id);
-        return { ...(await readItemData(dir, n)), folder: { labels: (await must(n)).labels } };
-      }),
-    writeData: ({ owner, value }: Rpc.Payload<typeof SubjectWriteData>, { subject }: SubjectBinding) =>
-      locked(async () => {
-        const n = Number(subject.id);
-        await must(n);
-        writeFileAtomic(getIssuePath(dir, n, 'data.json'), { ...(await readItemData(dir, n)), [owner]: value });
-      }),
     reviewPull: ({ branch, kind, comment }: Rpc.Payload<typeof PullReview>, { subject }: SubjectBinding) =>
       locked(async () => {
         const n = Number(subject.id);
@@ -685,7 +666,6 @@ export const folder = () =>
   makePlugin({
     name: 'folder',
     env: ['AGENTGRAPH_TRACKER_DIR'],
-    data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     triggers: reviewTriggers,
     watch: watchTrackerEdits,
     cli: verbs,
@@ -704,8 +684,6 @@ export const folder = () =>
       mergePull: (payload, host) => makeFolder(host.tracker).mergePull(payload, host),
       exportPull: (payload, host) => makeFolder(host.tracker).exportPull(payload, host),
       close: (payload, host) => makeFolder(host.tracker).close(payload, host),
-      readData: (_, host) => makeFolder(host.tracker).readData(host),
-      writeData: (payload, host) => makeFolder(host.tracker).writeData(payload, host),
       tracker: (_, { tracker }) => {
         const mirror = join(makeFolder(tracker).dir, 'origin.git');
         return Effect.succeed({ origin: mirror, mirror, local: true as const });

@@ -50,7 +50,7 @@ To work on a repository the App is not installed on, install the App on your for
 
 The App pushes `agentgraph/` branches to the fork. Each pull request opens upstream from the fork's branch. Checkouts fetch base branches and tags from upstream and `agentgraph/` branches from the fork, both with your user token, so the token must also read the fork. A fine-grained token needs both repositories. `agi show` checks the App installation on the fork. <!-- code: src/plugins/github.ts#makeGithub src/mirror.ts#makeSandbox -->
 
-Upstream gets pull requests and nothing else. Comments, questions, reactions, labels and project fields are not sent, and the trace says so. A question still waits: read it in `agi show` or the studio and answer with a comment upstream. Merges and new issues are refused. Status labels, status headers and item data are not written. <!-- code: src/plugins/github.ts#makeGithub -->
+Upstream gets pull requests and nothing else. Comments, questions, reactions, labels and project fields are not sent, and the trace says so. A question still waits: read it in `agi show` or the studio and answer with a comment upstream. Merges and new issues are refused. Status labels and status headers are not written. <!-- code: src/plugins/github.ts#makeGithub -->
 
 Your own comments are trusted when `AGENTGRAPH_TRUST` is unset or lists you, without a permission check upstream. Anyone else still needs write access upstream. A person whose permission your token may not read stays untrusted. Commits on the fork's branches are never trusted events, since their author is only an email. Leave `stacks` off: a stacked pull request needs its base branch upstream. <!-- code: src/plugins/github.ts#makeGithub -->
 

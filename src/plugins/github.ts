@@ -50,14 +50,7 @@ import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Checkout, Checkpoint, TrackerError, type SandboxError } from '../types.ts';
-import {
-  type FindWrite,
-  type SetHeader,
-  type SetStatus,
-  type SubjectFilter,
-  type SubjectWriteData,
-  type WriteSubject,
-} from '../subjects.ts';
+import { type FindWrite, type SetHeader, type SetStatus, type SubjectFilter, type WriteSubject } from '../subjects.ts';
 import {
   formatWithheldNote,
   isBotLogin,
@@ -1334,14 +1327,6 @@ export const makeGithub = (
           )
         );
       },
-      writeData: ({ owner, value }: Rpc.Payload<typeof SubjectWriteData>, { subject }: SubjectBinding) =>
-        Effect.gen(function* () {
-          if (fork) return yield* new TrackerError({ message: `not sent: ${app.repo} takes only pull requests` });
-          const number = Number(subject.id);
-          const { body } = yield* gh<{ body?: string | null }>('GET', `${repo}/issues/${number}`);
-          const next = makeBodyWithData(body ?? '', { ...readBodyData(body ?? ''), [owner]: value });
-          yield* gh('PATCH', `${repo}/issues/${number}`, { body: next }, 'comment');
-        }),
     };
 
     const reads = {
@@ -1353,14 +1338,6 @@ export const makeGithub = (
       restore: Effect.zipWith(all<RestIssue>(`${repo}/issues?state=open&per_page=100`), sealer, (listed, seal) =>
         listed.flatMap(i => readSealedRuns(i, seal))
       ),
-      readData: (number: number) =>
-        Effect.map(
-          gh<{ body?: string | null; labels: ({ name?: string } | string)[] }>('GET', `${repo}/issues/${number}`),
-          issue => ({
-            ...readBodyData(issue.body ?? ''),
-            github: { labels: issue.labels.map(l => (typeof l === 'string' ? l : (l.name ?? ''))) },
-          })
-        ),
     };
     return { reads, writes };
   }
@@ -1470,20 +1447,9 @@ const readSealedRuns = ({ number, body, labels }: RestIssue, seal: Seal) => {
     : [];
 };
 
-const dataSection = /\n*<!-- agentgraph data (\{.*\}) -->\s*$/;
-
-const readBodyData = (body: string): Record<string, JsonValue> => {
-  const text = dataSection.exec(body)?.[1];
-  return text ? parseJson(Schema.Record(Schema.String, JsonValue), text, 'the data section of the issue body') : {};
-};
-
-const makeBodyWithData = (body: string, data: Record<string, JsonValue>) =>
-  `${body.replace(dataSection, '')}\n\n<!-- agentgraph data ${JSON.stringify(data).replaceAll('--', '\\u002d\\u002d')} -->`;
-
 export const github = ({ listen }: { listen?: { port: number; host?: string } } = {}) =>
   makePlugin({
     name: 'github',
-    data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
     triggers: reviewTriggers,
     handles: {
       ...makeHandler(SetField, async (field, { subject, write }) => {
@@ -1501,8 +1467,6 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
         findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
         setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),
         setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
-        readData: (_, host) => readGithub(host).reads.readData(readIssueNumber(host.subject)),
-        writeData: (payload, host) => readGithub(host).writes.writeData(payload, host),
         restore: (_, host) => readGithub(host).reads.restore,
         tracker: (_, host) => {
           const { app, fork } = readApp(host);
