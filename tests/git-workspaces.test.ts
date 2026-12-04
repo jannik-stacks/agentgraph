@@ -107,6 +107,11 @@ it('saves work on top of what a copy of the checkout published', async () => {
   expect(git(origin, 'log', '-1', '--format=%P', 'refs/agentgraph/runs/1')).toContain(published);
 });
 
+it('refuses to close a checkout it did not open', async () => {
+  const workspaces = await Effect.runPromise(makeGitWorkspaces({ data: tmp('workspaces-data'), origin: makeOrigin() }));
+  await expect(workspaces.close({ work: '/no/such/checkout' })).rejects.toThrow('/no/such/checkout');
+});
+
 it('writes no attempt after its save was interrupted', async () => {
   const origin = makeOrigin();
   const { withPermits } = indexLock;

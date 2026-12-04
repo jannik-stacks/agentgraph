@@ -532,7 +532,7 @@ export const makeGitWorkspaces = (o: {
       Effect.suspend(() => {
         const scope = opened.get(work);
         opened.delete(work);
-        return scope ? Scope.close(scope, Exit.void) : Effect.void;
+        return scope ? Scope.close(scope, Exit.void) : makeInfraError(`${work} is not an open checkout`);
       });
 
     return {
