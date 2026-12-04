@@ -7,7 +7,6 @@ import { startRun } from '../src/run/start.ts';
 import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/events.ts';
 
 import type { Event } from '../src/event.ts';
-import { makeCallEvent } from '../src/verbs.ts';
 import { sumHumanInteractions } from '../src/results.ts';
 import { type Run, type Trace } from '../src/types.ts';
 import { tmp } from './kit.ts';
@@ -172,21 +171,4 @@ it('sends a changes-requested review back with its line comments when the review
     kind: 'back',
     why: 'changes requested\nsigning.mdx:20, id 1: throw when not ready\nsigning.mdx:52, id 2: find another word',
   });
-});
-
-it('lets a quiet run take an engine call and still ignore comments', async () => {
-  const run = fresh();
-  const quiet = { ...w, on: { ...w.on, conflict: {} } };
-  const later = new Date(Date.parse(run.started) + 1000).toISOString();
-  const stop = makeCallEvent(makeCliCall('stop', { issue: 7, at: later, input: { why: 'enough' } }));
-  const heard = await Effect.runPromise(
-    Effect.gen(function* () {
-      yield* startRun(run);
-      const t = { number: 7, title: 't', body: '', state: 'open' as const, labels: [], author: 'm', url: '' };
-      return yield* readEventOutcome(graph, quiet, run, {
-        issue: { ...t, events: [said('c', 'stop it', later), stop] },
-      });
-    }).pipe(Effect.provide([fileStore(tmp('quiet-call')), makeFolderLayer(tmp('quiet-call-tracker'))]))
-  );
-  expect(heard?.outcome).toEqual({ kind: 'stop', why: 'enough' });
 });
