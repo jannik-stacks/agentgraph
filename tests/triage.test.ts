@@ -26,6 +26,7 @@ import {
   spySubjects,
   wrapRequest,
   makeCallLayer,
+  markCall,
 } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -525,7 +526,7 @@ describe('dispatch', () => {
   const mention = (where: ReturnType<typeof world>, body: string) =>
     appendIssueAt(
       issuePath(where.tracker, 1, 'events.jsonl'),
-      `${JSON.stringify(makeTestEvent({ issue: 1, kind: 'comment', actor: 'morgan', trusted: true, at: at(1), comment: { id: 'c1', author: 'morgan', body, at: at(1) } }))}\n`
+      `${JSON.stringify(markCall(makeTestEvent({ issue: 1, kind: 'comment', actor: 'morgan', trusted: true, at: at(1), comment: { id: 'c1', author: 'morgan', body, at: at(1) } })))}\n`
     );
 
   it('starts triage from the router, which waits on it quietly and decides once it is done', async () => {
@@ -732,7 +733,7 @@ const openPull = (where: ReturnType<typeof world>, n: number, branch: string) =>
   );
 };
 const sayOn = (where: ReturnType<typeof world>, m: Parameters<typeof makeTestEvent>[0]) =>
-  appendIssueAt(issuePath(where.tracker, m.issue, 'events.jsonl'), `${JSON.stringify(makeTestEvent(m))}\n`);
+  appendIssueAt(issuePath(where.tracker, m.issue, 'events.jsonl'), `${JSON.stringify(markCall(makeTestEvent(m)))}\n`);
 const command = (issue: number, body: string, s: number): Event =>
   makeTestEvent({
     issue,
