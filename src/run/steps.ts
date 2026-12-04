@@ -51,10 +51,11 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         const { t, queued } = yield* readQueuedOutcome(graph, w, current, true);
         if (queued && (all || queued.outcome.kind !== 'answer' || queued.events.every(m => m.source !== undefined))) {
           current = yield* runHooks(graph, current, 'delivery', { events: queued.events });
+          const next = transition(w, current, queued.outcome);
           yield* settle(
             queued.outcome,
             yield* readContinuedRun(
-              { ...transition(w, current, queued.outcome), eventCursor: queued.at, ended: queued.at },
+              { ...next, eventCursor: queued.at, ...(isRunDone(next) && { ended: queued.at }) },
               queued.events
             )
           );

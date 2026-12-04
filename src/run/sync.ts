@@ -369,7 +369,10 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             );
           }
           const next = transition(w, settled.run, settled.outcome ?? outcome);
-          const moved = yield* readContinuedRun({ ...next, eventCursor: last, ended: last }, took.map(unmove));
+          const moved = yield* readContinuedRun(
+            { ...next, eventCursor: last, ...(isRunDone(next) && { ended: last }) },
+            took.map(unmove)
+          );
           yield* s.record(run, outcome, yield* writeMovedStatus(w, run, moved, graph));
           const closed = (aside ? [] : took).filter(isRemark).map(key);
           if (outcome.kind === 'answer' || !isRunDone(next)) yield* writeHandled(run, closed);

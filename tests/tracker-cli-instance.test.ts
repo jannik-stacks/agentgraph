@@ -268,11 +268,7 @@ await runLocked(dir, async () => {
       makeCliCall('answer', { issue: 1, input: { text: 'Remember the original request' } }),
       2
     );
-    const {
-      waiting: _waiting,
-      ended: _ended,
-      ...running
-    } = { ...parked!, status: 'running' as const, retried: true as const };
+    const { waiting: _waiting, ...running } = { ...parked!, status: 'running' as const, retried: true as const };
     await Effect.runPromise(Effect.flatMap(Store, store => store.put(running)).pipe(Effect.provide(fileStore(w.data))));
     const lock = join(w.data, '.locks', `${running.id}.lock`);
     writeFileSync(lock, String(process.pid));
