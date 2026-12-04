@@ -24,7 +24,7 @@ Run lists skip an invalid `run.json` with a warning that names the file. `getRec
 
 ## Backup and restore
 
-Stop drives and loops before copying the instance folder. Include harness SQLite write-ahead logs. You can omit the working cache. Restore the folder under the data root and update `checkout` in `instance.yaml` if the repository moved. <!-- code: src/instance.ts#readInstance src/plugins/git.ts#getCachePath src/plugins/git.ts#makeGitWorkspaces -->
+Stop drives and loops before copying the instance folder. Include harness SQLite write-ahead logs. You can omit the working cache. Restore the folder under the data root and update `checkout` in `instance.yaml` if the repository moved. <!-- code: src/instance.ts#readInstance src/plugins/git.ts#getCachePath src/plugins/git.ts#makeGitCalls -->
 
 ## instance.yaml
 
@@ -113,6 +113,6 @@ Tracker posts include a hidden run marker. `AGENTGRAPH_STUDIO_URL` turns the vis
 
 ## Checkouts
 
-The engine asks for a worktree with a `workspace.open` request and ends it with `workspace.close`. The git module answers both: it prepares the worktree under `data/cache/work/`, saves it on close and removes it. The engine runs the step in that folder. Git refs retain the run files under `refs/agentgraph/runs/<id>`, attempts under `refs/agentgraph/attempts/<id>/`, and the starting graph under `refs/agentgraph/graphs/<tree>`. Startup saves abandoned checkouts under `refs/agentgraph/reaped/<id>` before removal. A failed save keeps the checkout. <!-- code: src/requests.ts#OpenWorkspace src/sandbox.ts#makeSandbox src/plugins/git.ts#makeGitWorkspaces src/run/steps.ts#runSteps src/plugins/git.ts#ensureGraphRef -->
+The engine asks for a worktree with a `workspace.open` request and ends it with `workspace.close`. The git plugin answers both, along with the `git.*` requests for snapshots, diffs and branches: it prepares the worktree under `data/cache/work/`, saves it on close and removes it. The engine runs the step in that folder. Git refs retain the run files under `refs/agentgraph/runs/<id>`, attempts under `refs/agentgraph/attempts/<id>/`, and the starting graph under `refs/agentgraph/graphs/<tree>`. Each open first saves abandoned checkouts under `refs/agentgraph/reaped/<id>` and removes them. A failed save keeps the checkout. <!-- code: src/requests.ts#OpenWorkspace src/sandbox.ts#makeSandbox src/plugins/git.ts#openMirror src/plugins/git/requests.ts#saveWorkspace src/run/steps.ts#runSteps src/plugins/git.ts#ensureGraphRef -->
 
-Cleanup keeps branches for live runs or pending checks. It reports skipped worktrees with dirty files, unmerged commits, unsafe metadata or paths outside the engine root. Landed worktrees lose ignored files during cleanup. Keep manual work in the user's checkout. <!-- code: src/plugins/git.ts#removeBranch src/run/scan.ts#scanIssuesAndRunningRuns -->
+Cleanup keeps branches for live runs or pending checks. It reports skipped worktrees with dirty files, unmerged commits, unsafe metadata or paths outside the engine root. Landed worktrees lose ignored files during cleanup. Keep manual work in the user's checkout. <!-- code: src/plugins/git.ts#removeMirrorBranch src/run/scan.ts#scanIssuesAndRunningRuns -->

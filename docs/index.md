@@ -6,6 +6,7 @@ export default {
   providers: makeProviders(),
   plugins: [
     github(),
+    git(),
     folder(),
     local(),
     box(),
@@ -21,7 +22,7 @@ export default {
 } satisfies HarnessSettings;
 ```
 
-The host imports these factories in `agentgraph.config.ts`. At this HEAD, the list contains both `definePlugin` plugins and the old `makePlugin` form. The engine builds a registry from this list and calls hooks in list order. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
+The host imports these factories in `agentgraph.config.ts`. At this HEAD, the list contains both `definePlugin` plugins and the old `makePlugin` form. The engine builds a registry from this list and calls hooks in list order. Runs need `git()`: it answers every workspace request. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
 
 ## Run
 
