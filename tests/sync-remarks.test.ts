@@ -2,7 +2,6 @@ import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import { pickOwnerRun } from '../src/run/events.ts';
 import { TrackerError } from '../src/types.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { begin } from '../src/workflow.ts';
@@ -365,21 +364,6 @@ describe('a plain comment on the pull request of a run', () => {
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('A person said this on #7:');
     expect(specs[0]!.prompt).toContain('The run has ended, so code can no longer change from here.');
-  });
-
-  it('picks the run that owns the pull request first and one run for an issue comment', () => {
-    const make = (id: string, started: string, branch: string) => ({
-      ...begin(flow, { id, subject: makeIssueSubject(7), started }),
-      checkout: { branch, base: 'main' },
-    });
-    const older = make('run-a', '2026-10-16T00:00:01.000Z', 'agentgraph/7');
-    const newer = make('run-b', '2026-10-16T00:01:00.000Z', 'agentgraph/7-b');
-    const twin = make('run-c', '2026-10-16T00:01:00.000Z', 'agentgraph/7-c');
-    const said = (issue: number, at = '2026-10-16T00:02:00.000Z') => comment(issue, 'morgan', true, 'hi', at);
-    expect(pickOwnerRun(merging, [older, newer], said(8), 'agentgraph/7')?.id).toBe('run-a');
-    expect(pickOwnerRun(merging, [older, newer], said(7))?.id).toBe('run-b');
-    expect(pickOwnerRun(merging, [twin, older, newer], said(7))?.id).toBe('run-c');
-    expect(pickOwnerRun(merging, [older, newer], said(7, newer.started))?.id).toBe('run-a');
   });
 
   it('answers through the wait step when the stored step is gone, and traces when nothing can answer', async () => {

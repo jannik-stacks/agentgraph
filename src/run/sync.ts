@@ -35,7 +35,6 @@ import {
   findCallEvents,
   readClearingEvent,
   writeReceivedEvents,
-  pickOwnerRun,
   formatEventKey,
   getReplyKey,
   writeHandled,
@@ -139,15 +138,6 @@ const readSync = (
       return r ? moveTo(m, readIssueNumber(r.subject)) : m;
     };
     const touched: Run[] = [];
-    const isOwnedBy = (run: Run, m: Event) => {
-      const on = origin.get(m) ?? m.issue;
-      if (isRunOn(run, on)) return true;
-      const branch = [...issues, ...shut].find(t => t.number === on)?.pull?.branch;
-      const owner = pickOwnerRun(graph, all, { ...m, issue: on }, branch);
-      if (owner) return owner.id === run.id;
-      const w = graph.workflows[run.workflow];
-      return isRunOn(run, on) || (w !== undefined && branch === formatRunBranch(w, run, issues));
-    };
     return {
       graph,
       only,
@@ -164,7 +154,6 @@ const readSync = (
       moveTo,
       unmove,
       onRun,
-      isOwnedBy,
       touched,
       events: latest.map(onRun).filter(m => only === undefined || m.issue === only),
       triggered: Object.values(graph.workflows).filter(w => w.on.issue_comment),
@@ -290,7 +279,7 @@ const answerRuns = (s: SyncState) =>
           const fresh = [...events, ...received].filter(
             m =>
               isRunOn(run, m.issue) &&
-              (m.source === undefined ? m.at > at && s.isOwnedBy(run, m) : queued.some(q => q.id === m.id)) &&
+              (m.source === undefined ? m.at > at : queued.some(q => q.id === m.id)) &&
               !used.has(m) &&
               (isParked(run) ? m.at > (findLastMove(trace) ?? at) : human || !isTold(m) || m.at > (question ?? at))
           );

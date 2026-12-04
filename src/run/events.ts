@@ -1,5 +1,5 @@
 import { Effect, Option, Schema, Stream } from 'effect';
-import { type Issue, type Event, isRunOn, isSameSubject, readIssueNumber } from '../event.ts';
+import { type Issue, type Event, isSameSubject, readIssueNumber } from '../event.ts';
 import { type HookContext, Patch, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import type { Proposal } from '../proposal.ts';
@@ -15,7 +15,7 @@ import { type KeyLocation, readClaim, readKey } from '../keys.ts';
 import { makeDispatch } from '../dispatch.ts';
 import { spendMeasures, type Watch } from '../result.ts';
 import { readTotal } from './totals.ts';
-import { findRunPull, formatRunBranch } from './pull/branch.ts';
+import { findRunPull } from './pull/branch.ts';
 import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
 export const pickTriggerSettings = (graph: Pick<Graph, 'workflows'>) =>
@@ -172,20 +172,6 @@ export const findAnswerer = (w: Workflow, step: string) => {
 
 export const isAnsweredBy = (w: Workflow, r: Run, m: Pick<Event, 'at'>) =>
   !isRunDone(r) || w.steps.some(isHumanWaitStep) || m.at <= (r.ended ?? '');
-
-export const pickOwnerRun = (graph: Graph, runs: readonly Run[], m: Event, branch?: string) => {
-  const router = findRouter(graph)?.name;
-  const at = m.comment?.at ?? m.at;
-  const worked = runs.filter(r => {
-    const w = graph.workflows[r.workflow];
-    return w && r.workflow !== router && r.started < at && isAnsweredBy(w, r, { at });
-  });
-  const pulled =
-    branch === undefined ? [] : worked.filter(r => formatRunBranch(graph.workflows[r.workflow], r) === branch);
-  return (pulled.length ? pulled : worked.filter(r => isRunOn(r, m.issue)))
-    .toSorted((a, b) => a.started.localeCompare(b.started) || a.id.localeCompare(b.id))
-    .at(-1);
-};
 
 export const pickEventOutcome = (
   graph: Graph,
