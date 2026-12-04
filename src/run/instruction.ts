@@ -92,7 +92,7 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     return [child];
   });
 
-const tellEndedRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
+const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const run = yield* store.get(call.run!);
@@ -101,10 +101,8 @@ const tellEndedRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
     if (run.workflow === findRouter(graph)?.name) return yield* refuse(`the router run ${run.id} takes no answer`);
     const step = w.steps.find(s => s.name === run.step);
     const human = step !== undefined && isHumanWaitStep(step);
-    if (!isRunDone(run))
-      return run.status === 'waiting' && (!run.waiting || human)
-        ? undefined
-        : yield* refuse(`run ${run.id} takes no answer now`);
+    if (run.status === 'waiting' && run.waiting && !human) return yield* refuse(`run ${run.id} takes no answer now`);
+    if (!isRunDone(run)) return undefined;
     if (!isAnsweredBy(w, run, call)) return yield* refuse(`nothing can answer run ${run.id}`);
     yield* queueVerbCall(run, { ...call, issue: call.issue ?? readIssueNumber(run.subject) }, meta);
     const marked = { ...run, pendingComments: true as const };
@@ -141,7 +139,7 @@ export const runInstruction = (
     if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
     if (call.files) return yield* refuse(`${call.verb} takes no files`);
     if (call.verb === 'answer' && call.run !== undefined) {
-      const told = yield* tellEndedRun(graph, call, supplied.meta);
+      const told = yield* tellRun(graph, call, supplied.meta);
       if (told) return told;
     }
     const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };

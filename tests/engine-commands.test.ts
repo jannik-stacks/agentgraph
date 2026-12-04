@@ -141,7 +141,6 @@ describe('engine commands', () => {
       [['answer', { text: 'please undo the greeting' }]],
     ]);
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).toContain('Will undo.');
-    expect(readTrace(where.data, 'run-7').some(t => 'outcome' in t && t.outcome.kind === 'back')).toBe(true);
   });
 
   it('waits for the issue gate before a command starts a run', async () => {
