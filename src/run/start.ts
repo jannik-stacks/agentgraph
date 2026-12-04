@@ -196,7 +196,7 @@ export const findUndispatchable = (
     const w = graph.workflows[p.workflow];
     const issue = Option.getOrUndefined(yield* Effect.option(readSubject(p.issue)));
     const held = (yield* Effect.flatMap(Store, s => s.list())).some(
-      r => isRunOn(r, p.issue) && !isRunDone(r) && r.id !== run.id
+      r => isRunOn(r, p.issue) && r.workflow === p.workflow && !isRunDone(r) && r.id !== run.id
     );
     const reason =
       proposed.length > 1
@@ -228,7 +228,12 @@ export const startProposedRun = (
     yield* store
       .lock(`issue-${p.issue}`)
       .pipe(Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('20 millis') }));
-    if ((yield* store.list()).some(r => isRunOn(r, p.issue) && !isRunDone(r) && r.id !== run.id)) return undefined;
+    if (
+      (yield* store.list()).some(
+        r => isRunOn(r, p.issue) && r.workflow === p.workflow && !isRunDone(r) && r.id !== run.id
+      )
+    )
+      return undefined;
     for (let tries = 0; tries < 3; tries++) {
       const child: Run = {
         ...begin(

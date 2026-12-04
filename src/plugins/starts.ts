@@ -62,7 +62,7 @@ const takeEvent = async (
       r.workflow === workflow && (m.at <= (r.eventCursor ?? r.started) || Date.parse(m.at) <= Date.parse(r.ended ?? ''))
   );
   if (relabelled || old) return true;
-  if (runs.some(r => !isRunDone(r))) return false;
+  if (runs.some(r => r.workflow === workflow && !isRunDone(r))) return false;
   const started = await call(engine.startRun, { instance: i.name, workflow, subject: String(m.issue) }).catch(
     (e: unknown) => {
       if (!(e instanceof Refused)) throw e;

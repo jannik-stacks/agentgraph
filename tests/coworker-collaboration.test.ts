@@ -465,7 +465,7 @@ describe('coworker', () => {
     expect(specs).toEqual([]);
   });
 
-  it('starts every workflow whose trigger label is on a reopened issue, one live run at a time', async () => {
+  it('starts every workflow whose trigger label is on a reopened issue', async () => {
     const where = world();
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
@@ -476,10 +476,8 @@ describe('coworker', () => {
     for (const label of ['build', 'review'])
       say(where, { ...marked('morgan', true, later(1)), id: `reopen-${label}`, kind: 'reopened', label });
     const both = { ...small, workflows };
-    const [first] = await syncWithStarts(where, run, both, { issue: 7, marked: true });
-    await run(Effect.flatMap(Store, s => s.put({ ...first!, status: 'done', ended: new Date().toISOString() })));
-    const [second] = await syncWithStarts(where, run, both, { issue: 7, marked: true });
-    expect([first!.workflow, second!.workflow].toSorted()).toEqual(['build', 'review']);
+    const started = await syncWithStarts(where, run, both, { issue: 7, marked: true });
+    expect(started.map(r => r.workflow).toSorted()).toEqual(['build', 'review']);
     expect(specs).toHaveLength(2);
   });
 
