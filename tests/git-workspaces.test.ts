@@ -1,12 +1,14 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import fsp from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, join } from 'node:path';
 import { Deferred, Effect, Exit, Fiber, Layer, Stream } from 'effect';
 import { expect, it, vi } from 'vitest';
 
-import gitPlugin, { indexLock, makeGitCalls } from '../src/plugins/git.ts';
+import gitPlugin, { makeGitCalls } from '../src/plugins/git.ts';
+import { createLock } from '../src/owner.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { readGit } from '../src/git.ts';
 import { commitPublishedTree } from '../src/plugins/posts.ts';
@@ -147,7 +149,6 @@ it('leaves no checkout paths behind when stopped while making them', async () =>
 
 it('writes no attempt after its save was interrupted', async () => {
   const origin = makeOrigin();
-  const { withPermits } = indexLock;
   const exit = await runSandbox(
     { data: tmp('workspaces-data'), origin, mirror: origin },
     Effect.scoped(
@@ -156,24 +157,11 @@ it('writes no attempt after its save was interrupted', async () => {
         const work = yield* sandbox.checkout({ run: '1', from: 'main' });
         writeFileSync(join(work.dir, 'b.txt'), 'b\n');
         yield* sandbox.saveWorkspace({ run: '1', work });
-        const held = yield* Deferred.make<void>();
-        const gate = yield* Deferred.make<void>();
-        const reached = yield* Deferred.make<void>();
-        yield* Effect.forkChild(
-          indexLock.withPermits(1)(Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(gate)))
-        );
-        yield* Deferred.await(held);
-        const spy = vi
-          .spyOn(indexLock, 'withPermits')
-          .mockImplementation(
-            n => self => Effect.andThen(Deferred.succeed(reached, undefined), withPermits.call(indexLock, n)(self))
-          );
+        const release = yield* Effect.promise(() => createLock(`${work.git.GIT_INDEX_FILE}.write.lock`));
         const save = yield* Effect.forkChild(sandbox.saveWorkspace({ run: '1', work }));
-        yield* Deferred.await(reached);
-        spy.mockRestore();
+        yield* Effect.sleep('300 millis');
         yield* Fiber.interrupt(save);
-        yield* Deferred.succeed(gate, undefined);
-        yield* indexLock.withPermits(1)(Effect.void);
+        yield* Effect.promise(release);
         return yield* Fiber.await(save);
       })
     )
@@ -182,6 +170,33 @@ it('writes no attempt after its save was interrupted', async () => {
   expect(readRef(origin, 'refs/agentgraph/attempts/1/1')).not.toBe('');
   expect(readRef(origin, 'refs/agentgraph/attempts/1/2')).toBe('');
   expect(git(origin, 'ls-tree', '--name-only', 'refs/agentgraph/runs/1')).toBe('a.txt\nb.txt');
+});
+
+it('stages a snapshot only once another process left the checkout index', async () => {
+  const origin = makeOrigin();
+  const other = spawn('sleep', ['30']);
+  try {
+    const tree = await runSandbox(
+      { data: tmp('workspaces-data'), origin, mirror: origin },
+      Effect.scoped(
+        Effect.gen(function* () {
+          const sandbox = yield* Sandbox;
+          const work = yield* sandbox.checkout({ run: '1', from: 'main' });
+          writeFileSync(join(work.dir, 'b.txt'), 'b\n');
+          const lock = `${work.git.GIT_INDEX_FILE}.write.lock`;
+          writeFileSync(lock, `${other.pid}:0123456789ab:${hostname()}`);
+          const snapshot = yield* Effect.forkChild(sandbox.readSnapshot({ work }));
+          yield* Effect.sleep('300 millis');
+          expect(snapshot.pollUnsafe()).toBeUndefined();
+          rmSync(lock);
+          return yield* Fiber.join(snapshot);
+        })
+      )
+    );
+    expect(tree).toMatch(/^[0-9a-f]{40}$/);
+  } finally {
+    other.kill();
+  }
 });
 
 it('creates one graph ref when several runs save the same graph at once', async () => {

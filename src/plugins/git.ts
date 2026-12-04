@@ -13,12 +13,12 @@ import {
 import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { Cause, Effect, Exit, Schema, Semaphore } from 'effect';
+import { Cause, Effect, Exit, Schema, type Scope, Semaphore } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { definePlugin, type RequestContext } from '../define.ts';
 import { CheckoutCredential, ReadCheckoutToken, ReadTracker } from '../subjects.ts';
 import { branchPrefix, gitIdentity, hostGit, readGit } from '../git.ts';
-import { isOwnerRunning } from '../owner.ts';
+import { createLock, isOwnerRunning, LockHeldError } from '../owner.ts';
 import { makePluginFiles } from '../plugin.ts';
 import { readDirOrEmpty, readOrUndefined, readSyncOrUndefined } from '../read.ts';
 import type { Sandbox } from '../sandbox.ts';
@@ -125,10 +125,23 @@ export const ensureGraphRef = (git: string, dir: string) => {
   }).pipe(Effect.ensuring(Effect.promise(() => rm(env.GIT_INDEX_FILE, { force: true }))));
 };
 
-export const indexLock = Semaphore.makeUnsafe(1);
+const takeLock = (path: string): Effect.Effect<void, SandboxError, Scope.Scope> =>
+  Effect.flatMap(
+    Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () => createLock(path).catch(e => (e instanceof LockHeldError ? undefined : Promise.reject(e))),
+        catch: e => makeInfraError(`${path}: ${String(e)}`),
+      }),
+      release => Effect.promise(async () => release?.())
+    ),
+    release => (release ? Effect.void : Effect.andThen(Effect.sleep('50 millis'), takeLock(path)))
+  );
+
+export const lockIndex = <A, E, R>(git: { GIT_DIR?: string; GIT_INDEX_FILE?: string }, effect: Effect.Effect<A, E, R>) =>
+  Effect.scoped(Effect.andThen(takeLock(`${git.GIT_INDEX_FILE ?? join(git.GIT_DIR ?? '.', 'index')}.write.lock`), effect));
 
 const writeCheckoutTree = ({ git }: Pick<Checkout, 'git'>) =>
-  indexLock.withPermits(1)(Effect.andThen(hostGit(git, ['add', '-A']), readGit(git, ['write-tree'])));
+  lockIndex(git, Effect.andThen(hostGit(git, ['add', '-A']), readGit(git, ['write-tree'])));
 
 export const mergeTreeOnto = (work: Pick<Checkout, 'git'>, onto: string, head: string, base?: string) =>
   Effect.map(
