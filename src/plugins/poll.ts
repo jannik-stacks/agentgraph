@@ -140,7 +140,7 @@ export const pollEach = async (root: string, open: ReadonlyMap<string, PollOpen>
 
 /**
  * Offers each item to `take` in time order until one call takes it. `take` returns a run ID or `true` when it took
- * the item, or `false` to get it again on a later call, even when a later read no longer returns it. Each offer is
+ * the item, or `false` to get it again, as first read, on a later call, even when a later read no longer returns it. Each offer is
  * written as tried first; after a crash `take` gets the time of that try, so it can find the run it started
  * instead of starting another. A taken key older than `since` is forgotten once no call offers it.
  */
@@ -158,7 +158,7 @@ export const takeEachOnce = <T extends { at: string }>(
       (await readFileUnder(dir, 'taken.json')) ?? '{"taken":{},"waiting":[]}'
     );
     const save = () => writeFileUnder(dir, 'taken.json', JSON.stringify(state));
-    const offered = [...new Map([...state.waiting, ...items].map(m => [key(m), m])).values()].toSorted(
+    const offered = [...new Map([...items, ...state.waiting].map(m => [key(m), m])).values()].toSorted(
       (a, b) => Date.parse(a.at) - Date.parse(b.at)
     );
     const keys = new Set(offered.map(key));

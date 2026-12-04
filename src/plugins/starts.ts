@@ -49,7 +49,9 @@ const formatLineNote = ({ comment: c }: Event) =>
 const isLineNote = (l: Event, m: Event, since: string) =>
   l.issue === m.issue && l.trusted && !!l.comment?.path && l.at > since && l.at <= m.at;
 
-const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Event, events: readonly Event[]) => {
+type Offered = Event & { notes?: readonly Event[] };
+
+const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offered, events: readonly Event[]) => {
   const all = await call(engine.listRuns, { instance: i.name });
   if (!all.length) return false;
   const own = all.filter(r => r.subject.id === String(m.issue));
@@ -65,7 +67,7 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Even
     if (isRunDone(r) || m.at < since || merged.includes(r.branch)) continue;
     const set = m.bot ? undefined : (i.on[r.workflow]?.[m.kind] as Move | undefined);
     const move = m.kind === 'closed' ? 'stop' : m.kind === 'label' ? 'pass' : (set ?? usualMoves[m.kind]!);
-    const notes = m.kind === 'changes_requested' ? events.filter(l => isLineNote(l, m, since)) : [];
+    const notes = (m.notes ?? []).filter(l => l.at > since);
     const why = [m.comment?.body.trim() || m.kind.replace('_', ' '), ...notes.map(formatLineNote)].join('\n');
     const id = { id: r.id, instance: i.name, subject: String(m.issue), at: m.at };
     const moved = await (
@@ -121,7 +123,7 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
   return true;
 };
 
-const takeEvent = async (starts: Starts, m: Event, events: readonly Event[], tried?: string) => {
+const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], tried?: string) => {
   const { call, log, instance: i, write } = starts;
   if (isMove(m) && !(await takeMove(starts, m, events))) return false;
   if (isRemark(m))
@@ -180,7 +182,9 @@ export const takeStartEvents = (
 ) =>
   takeEachOnce(
     join(dir, 'starts'),
-    events.filter(isOffered),
+    events
+      .filter(isOffered)
+      .map(m => (m.kind === 'changes_requested' ? { ...m, notes: events.filter(l => isLineNote(l, m, '')) } : m)),
     {
       since,
       key: formatKey,

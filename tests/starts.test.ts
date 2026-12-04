@@ -133,7 +133,16 @@ describe('pull request moves', () => {
       issue,
       others = [],
       bare = false,
-    }: { on?: object; live?: boolean; refuse?: boolean; issue?: object; others?: Run[]; bare?: boolean } = {}
+      dir = tmp('moves'),
+    }: {
+      on?: object;
+      live?: boolean;
+      refuse?: boolean;
+      issue?: object;
+      others?: Run[];
+      bare?: boolean;
+      dir?: string;
+    } = {}
   ) => {
     const run = {
       ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: ago(60_000) }),
@@ -166,7 +175,6 @@ describe('pull request moves', () => {
       read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'agentgraph/7' }, ...issue }) as never,
       self: async () => 'agentgraph[bot]',
     };
-    const dir = tmp('moves');
     await takeStartEvents(starts, events, { dir, since: ago(300_000) });
     return {
       calls,
@@ -187,6 +195,15 @@ describe('pull request moves', () => {
     ]);
     expect((await takeMoves([...lines, event('changes_requested')])).calls).toEqual([
       ['moveRun', { ...id, move: 'back', why: 'changes requested\na.ts:3, id l: rename\nb.ts:9, id l: drop' }],
+    ]);
+  });
+
+  it('keeps the line comments of a refused change request for the later pass that reads only the review', async () => {
+    const dir = tmp('moves');
+    const requested = event('changes_requested', review('fix these'));
+    await takeMoves([line('a.ts', 3, 'rename'), requested], { refuse: true, dir });
+    expect((await takeMoves([requested], { dir })).calls).toEqual([
+      ['moveRun', { ...id, move: 'back', why: 'fix these\na.ts:3, id l: rename' }],
     ]);
   });
 
