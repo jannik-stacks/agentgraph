@@ -203,6 +203,12 @@ describe('pull request moves', () => {
     expect(merged.calls).toEqual([]);
   });
 
+  it('passes a run whose pull request merged just after its issue closed, and does not stop it', async () => {
+    const closed = event('closed', { at: ago(2000) });
+    const merged = event('merged', { issue: 8, at: ago(1000) });
+    expect((await takeMoves([closed, merged])).calls).toEqual([['moveRun', { ...id, subject: '8', move: 'pass' }]]);
+  });
+
   it('moves the run whose branch is the head of the pull request', async () => {
     expect((await takeMoves([event('approved', { issue: 8 })])).calls).toEqual([
       ['moveRun', { ...id, subject: '8', move: 'pass' }],

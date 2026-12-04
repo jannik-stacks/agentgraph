@@ -55,10 +55,12 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Even
   if (m.kind === 'closed' && issue?.state === 'merged') return true;
   const pull = issue?.pull?.branch;
   const runs = pull ? (await call(engine.listRuns, { instance: i.name })).filter(r => r.branch === pull) : own;
+  const merges = m.kind === 'closed' ? events.filter(n => n.kind === 'merged' && n.trusted && n.at >= m.at) : [];
+  const merged = await Promise.all(merges.map(async n => (await read(n.issue)).pull?.branch));
   let taken = true;
   for (const r of runs) {
     const since = r.eventCursor ?? r.started;
-    if (isRunDone(r) || m.at < since) continue;
+    if (isRunDone(r) || m.at < since || merged.includes(r.branch)) continue;
     const set = m.bot ? undefined : (i.on[r.workflow]?.[m.kind] as Move | undefined);
     const move = m.kind === 'closed' ? 'stop' : m.kind === 'label' ? 'pass' : (set ?? usualMoves[m.kind]!);
     const notes = m.kind === 'changes_requested' ? events.filter(l => isLineNote(l, m, since)) : [];
@@ -176,7 +178,7 @@ export const takeStartEvents = (
 ) =>
   takeEachOnce(
     join(dir, 'starts'),
-    events.filter(isOffered).toSorted((a, b) => Number(b.kind === 'merged') - Number(a.kind === 'merged')),
+    events.filter(isOffered),
     {
       since,
       key: formatKey,
