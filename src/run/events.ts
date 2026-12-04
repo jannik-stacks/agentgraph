@@ -180,9 +180,9 @@ export const pickEventOutcome = (
   o: { runs: Run[]; cleared: string | undefined },
   m: Event
 ) => {
-  const tell = m.source === 'run';
   const delivered = { ...m, issue: readIssueNumber(run.subject) };
-  const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
+  const own = m.source === undefined ? undefined : run;
+  const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, own);
   return m.source !== undefined || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m)
     ? (getEventOutcome(w, run, delivered, target) ?? (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
     : undefined;

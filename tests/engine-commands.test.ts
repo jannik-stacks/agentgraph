@@ -143,6 +143,42 @@ describe('engine commands', () => {
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).toContain('Will undo.');
   });
 
+  it('stops the named run when two live runs of different workflows share the subject', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const other = { ...merging.workflows.issue, name: 'other' };
+    const both = { ...merging, workflows: { ...merging.workflows, other } };
+    await run(waiting(where));
+    await run(
+      Effect.flatMap(Store, s =>
+        Effect.flatMap(s.get('run-7'), r =>
+          s.put({ ...r!, id: 'run-8', workflow: 'other', started: '2026-10-16T00:00:02.000Z' })
+        )
+      )
+    );
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: both,
+      tracker: 'folder',
+      readEvents: async () => [],
+      drive: instruction => run(runInstruction(both, instruction, undefined, true)),
+      lap: () => {},
+      sweep: () => {},
+    });
+    await callAs('github')(engine.stopRun, { id: 'run-7', subject: '7', why: 'closed' });
+    await watching.stop();
+    await run(syncIssue(both, { issue: 7, marked: true }).pipe(Effect.ignore));
+    const stored = await run(Effect.flatMap(Store, s => s.list()));
+    expect(stored.map(r => [r.id, r.status]).toSorted()).toEqual([
+      ['run-7', 'stopped'],
+      ['run-8', 'waiting'],
+    ]);
+  });
+
   it('waits for the issue gate before a command starts a run', async () => {
     const where = world();
     const { run } = services(where, []);
