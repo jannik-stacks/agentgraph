@@ -746,7 +746,7 @@ describe('drive', () => {
     await run(
       runSteps(w, begin(w, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }), graph)
     );
-    expect(specs[0]!.prompt).toContain('so do not commit, push or run gh yourself');
+    expect(specs[0]!.prompt).toContain('so do not commit, push or post to the tracker yourself');
     expect(specs[0]!.prompt).not.toContain('do not run git');
   });
 
