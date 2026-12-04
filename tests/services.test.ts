@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Result, Redacted } from 'effect';
@@ -259,4 +260,40 @@ import { Runner } from ${JSON.stringify(join(import.meta.dirname, '../src/sandbo
     )
   );
   expect([work.dir.startsWith(engine), work.dir.includes('/cache/work/')]).toEqual([false, true]);
+});
+
+const countServedGit = () =>
+  execFileSync('ps', ['-ww', '-o', 'ppid=,command=', '-A'], { encoding: 'utf8' })
+    .split('\n')
+    .map(line => line.trim().split(/\s+/))
+    .filter(([ppid, ...command]) => ppid === String(process.pid) && command.join(' ').includes('src/plugins/git.ts'))
+    .length;
+
+it('sends tracker writes and instances.changed to the git group settings.yaml names', async () => {
+  const trackerDir = tmp('instance');
+  const seed = tmp('seed');
+  git(seed, 'init', '-q', '-b', 'main');
+  git(seed, 'commit', '-q', '--allow-empty', '-m', 'a');
+  git(trackerDir, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+  git(seed, 'push', '-q', join(trackerDir, 'origin.git'), 'main');
+  const dir = tmp('graph');
+  writeFileSync(join(dir, 'settings.yaml'), 'plugins: { git: { group: trackerbox } }\n');
+  const s = await Effect.runPromise(
+    settings.pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        makeEnvProvider({
+          AGENTGRAPH_REPO: 'o/r',
+          AGENTGRAPH_CONFIG: writeConfig('folder()'),
+          AGENTGRAPH_TRACKER_DIR: trackerDir,
+          AGENTGRAPH_DATA: tmp('engine-data'),
+          AGENTGRAPH_DIR: dir,
+        })
+      )
+    )
+  );
+  const before = countServedGit();
+  const setup = await makeTrackerSetup(s);
+  expect(countServedGit()).toBe(before + 1);
+  await setup.instancesChanged.git!({ instances: [] });
 });

@@ -8,6 +8,7 @@ import {
   harnessChoice,
   harnessSession,
   readConfigFile,
+  readConfiguredGraph,
   readHarnessFile,
   makeEnvProvider,
   parseModelUrls,
@@ -216,9 +217,12 @@ export const pickTracker = (registry: Registry) => {
 };
 
 export const makeTrackerSetup = async (
-  s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'config' | 'trackerDir'>
+  s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'config' | 'trackerDir'> &
+    Partial<Pick<Settings, 'graph' | 'harness' | 'provider'>>
 ) => {
-  const registry = await readConfiguredPlugins(s.config);
+  const registry = s.graph
+    ? (await Effect.runPromise(readConfiguredGraph(s.graph, { harness: '', provider: '', ...s }))).registry
+    : await readConfiguredPlugins(s.config);
   const picked = pickTracker(registry);
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = s.trackerDir;
@@ -282,7 +286,7 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
     s: Settings & { passed: Effect.Success<typeof passed> },
     registry: Pick<Registry, 'openRequests'>
   ): Layer.Layer<Services> => {
-    const current = places([s.repo, s.studio, s.config, s.trackerDir, s.pluginEnv], () =>
+    const current = places([s.repo, s.studio, s.config, s.graph, s.trackerDir, s.pluginEnv], () =>
       setup ? Promise.resolve(setup) : makeTrackerSetup(s)
     );
     const runner = runners([s.runner, s.config], () => pickRunner(s.runner, s.config));
