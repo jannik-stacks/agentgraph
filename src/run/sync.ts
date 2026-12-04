@@ -321,7 +321,8 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           const owned = events.filter(m => isRunOn(run, m.issue) && isRemark(m) && s.isOwnedBy(run, m));
           for (const m of owned) used.add(m);
           const trace = yield* writeOwned(run, yield* Stream.runCollect(store.read(run.id)), owned.map(unmove));
-          const received = findCallEvents(trace)
+          const queued = findCallEvents(trace);
+          const received = queued
             .filter(m => !events.some(e => e.source === m.source && e.id === m.id))
             .map(m => s.moveTo(m, n));
           yield* writeReceivedEvents(run, events.filter(m => isRunOn(run, m.issue)).map(unmove), undefined, trace);
@@ -338,7 +339,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
                 isRunOn(run, m.issue) &&
                 m.at > at &&
                 !isRemark(m) &&
-                (received.includes(m) || s.isOwnedBy(run, m)) &&
+                (m.source === undefined ? s.isOwnedBy(run, m) : queued.some(q => q.id === m.id)) &&
                 !used.has(m)
             ),
             ...comments.map(m => (m.issue === n ? m : s.moveTo(m, n))),

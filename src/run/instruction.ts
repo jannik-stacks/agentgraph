@@ -157,7 +157,7 @@ export const runInstruction = (
     }
     const placed = { ...call, issue: call.issue ?? queued.issue };
     if (queued.run) yield* queueVerbCall(queued.run, placed, supplied.meta);
-    else if (call.verb !== 'answer' && call.verb !== 'restart')
+    else if (call.verb !== 'restart' && (call.verb !== 'answer' || call.run !== undefined))
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
     if (queue && queued.run) return [queued.run];
     const sync = { issue: queued.issue, marked: true, meta: supplied.meta, calls: [placed] };

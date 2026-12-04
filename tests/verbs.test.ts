@@ -207,6 +207,30 @@ describe('a tell queued twice', () => {
     expect([tells(where.data).length, answers(where.data)]).toEqual([1, ['merge it']]);
   });
 
+  it('takes a CLI answer queued on a run that comments do not reach', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    await run(Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, step: 'implement' }))));
+    const { issue_comment: _, ...on } = merging.workflows.issue.on;
+    const unrouted = { ...kit, workflows: { ...kit.workflows, issue: { ...kit.workflows.issue, on } } };
+    const told = makeCliCall('answer', { run: 'run-7', input: { text: 'merge it' } });
+    await run(runInstruction(unrouted, told, undefined, true));
+    await run(syncIssue(unrouted, { issue: 7 }).pipe(Effect.ignore));
+    expect(answers(where.data)).toEqual(['merge it']);
+  });
+
+  it('refuses a CLI answer to an ended run', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    await run(Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, status: 'stopped' }))));
+    const told = makeCliCall('answer', { run: 'run-7', input: { text: 'merge it' } });
+    const refused = await run(Effect.flip(runInstruction(kit, told, undefined, true)));
+    const runs = await run(Effect.flatMap(Store, s => s.list()));
+    expect([refused.message, runs.length]).toEqual(['no live run on #7 to answer', 1]);
+  });
+
   it('still takes a waiting CLI call before a tell queued earlier', async () => {
     const where = world();
     const { run } = services(where, []);
