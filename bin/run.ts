@@ -49,7 +49,7 @@ import {
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, readTrackerEvents, start } from '../src/main.ts';
-import { makeWatchHost, runTrackerIntake } from '../src/run/watch.ts';
+import { makeWatchHost, runTrackerIntake, type ServedInstance } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
@@ -610,46 +610,69 @@ function watchRuns(i: Instance, issue: number) {
   };
 }
 
+function makeServedInstance(
+  i: Instance,
+  setup: Awaited<ReturnType<typeof makeTrackerSetup>>,
+  scope: () => InstanceEnv,
+  graph: () => Graph,
+  drive: ServedInstance['drive'],
+  more: Partial<Pick<ServedInstance, 'watches' | 'lap' | 'sweep'>> = {}
+): ServedInstance {
+  return {
+    name: basename(i.dir),
+    repo: scope().settings.repo,
+    get every() {
+      return scope().settings.every;
+    },
+    get graph() {
+      return graph();
+    },
+    tracker: setup.tracker,
+    data: i.data,
+    ...(setup.dir !== undefined && { dir: setup.dir }),
+    instancesChanged: setup.instancesChanged,
+    readEvents: since => readTrackerEvents(setup, graph(), scope().config, since),
+    drive,
+    watches: {},
+    lap: () => {},
+    sweep: () => {},
+    ...more,
+  };
+}
+
 async function runIssueInForeground(i: Instance, issue: number, graph: string, labels: Record<string, string> = {}) {
   trapInterrupt();
   if (readLoopHolder(i.checkout)) {
     console.log(`a loop drives this repo and takes #${issue} on its next sync; agi show ${issue}${selected}`);
     return;
   }
-  if (trackerSetup.intake) {
-    const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides));
-    await runTrackerIntake(
-      {
-        name: basename(i.dir),
-        repo: scope.settings.repo,
-        every: scope.settings.every,
-        ...(trackerSetup.dir !== undefined && { dir: trackerSetup.dir }),
-        watches: {},
-        tracker: trackerSetup.tracker,
-        graph: loaded,
-        data: i.data,
-        readEvents: since => readTrackerEvents(trackerSetup, loaded, scope.config, since),
-        drive: instruction =>
-          start(
-            {
-              graph,
-              issue: 'all',
-              data: i.data,
-              instance: i,
-              ...overrides,
-              setup: { ...scope, tracker: trackerSetup },
-              instruction,
-              queue: true,
-            },
-            undefined,
-            stopping.signal
-          ),
-        lap: () => {},
-        sweep: () => {},
-      },
-      trackerSetup.intake
-    ).catch((e: Error) => console.error(`intake: ${e.message}`));
-  }
+  const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides));
+  const watching = makeWatchHost();
+  const served = makeServedInstance(
+    i,
+    trackerSetup,
+    () => scope,
+    () => loaded,
+    instruction =>
+      start(
+        {
+          graph,
+          issue: 'all',
+          data: i.data,
+          instance: i,
+          ...overrides,
+          setup: { ...scope, tracker: trackerSetup },
+          instruction,
+          queue: true,
+        },
+        undefined,
+        stopping.signal
+      )
+  );
+  await watching.serve(served);
+  if (trackerSetup.intake)
+    await runTrackerIntake(served, trackerSetup.intake).catch((e: Error) => console.error(`intake: ${e.message}`));
+  await watching.stop();
   const stop = watchRuns(i, issue);
   const runs = await start(
     {
@@ -765,7 +788,7 @@ async function loop(instances: Instance[]) {
   trapInterrupt(() => (stopping.abort(), Promise.allSettled(served).then(() => {})));
   const several = instances.length > 1;
   removeShellSettings(instances.length);
-  const watching = values.once ? undefined : makeWatchHost();
+  const watching = makeWatchHost();
   let failed = 0;
   try {
     await Promise.all(
@@ -778,7 +801,7 @@ async function loop(instances: Instance[]) {
       )
     );
   } finally {
-    await watching?.stop();
+    await watching.stop();
   }
   if (failed) process.exit(1);
 }
@@ -840,7 +863,7 @@ async function serve(
   tag: string,
   shared: ReturnType<typeof makeSlots> | undefined,
   served: Promise<void>[],
-  watching?: ReturnType<typeof makeWatchHost>
+  watching: ReturnType<typeof makeWatchHost>
 ) {
   const lock = await createLoopLock(
     instance.checkout,
@@ -873,7 +896,7 @@ async function serveLocked(
   i: Instance,
   tag: string,
   shared: ReturnType<typeof makeSlots> | undefined,
-  watching?: ReturnType<typeof makeWatchHost>
+  watching: ReturnType<typeof makeWatchHost>
 ) {
   let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), {}, commandEnv);
   scope.settings.graph = await ensureInstanceGraph(i, values.dir ?? scope.settings.graph);
@@ -936,25 +959,15 @@ async function serveLocked(
         g => ((loaded = g), ''),
         (e: Error) => e.message
       );
-      const served = {
-        name: basename(i.dir),
-        repo: current.repo,
-        watches: setup.watches ?? {},
-        tracker: setup.tracker ?? '',
-        get graph() {
-          return loaded!;
-        },
-        data: i.data,
-        get every() {
-          return current.every;
-        },
-        ...(setup.dir !== undefined && { dir: setup.dir }),
-        readEvents: (since: string) => readTrackerEvents(setup, loaded!, scope.config, since),
-        drive: (instruction: Instruction) => startHere({ instruction, queue: true }),
-        lap,
-        sweep: () => woken?.abort(),
-      };
-      if (pool && loaded && !unserve) unserve = await watching?.serve(served);
+      const served = makeServedInstance(
+        i,
+        setup,
+        () => scope,
+        () => loaded!,
+        instruction => startHere({ instruction, queue: true }),
+        { ...(pool && { watches: setup.watches, lap }), sweep: () => woken?.abort() }
+      );
+      if (loaded && !unserve) unserve = await watching.serve(served);
       if (values.once && loaded && setup.intake)
         await runTrackerIntake(served, setup.intake).catch((e: Error) => console.error(`${tag}intake: ${e.message}`));
       if (why) console.error(tag + why);
@@ -1007,7 +1020,7 @@ async function serveLocked(
       }
     }
   } finally {
-    unserve?.();
+    await unserve?.();
     done.abort();
     await lapping;
     await pool?.stop();
