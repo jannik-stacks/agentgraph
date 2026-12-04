@@ -25,6 +25,19 @@ export class Sandbox extends Context.Service<
     removeBranch: (branch: string, base: string | undefined, head?: string) => Effect.Effect<void, SandboxError>;
     writeGraph: (dir: string) => Effect.Effect<string, SandboxError>;
     saveWorkspace: (at: { run: string; workspace: Workspace; tree?: string }) => Effect.Effect<void, SandboxError>;
+    readSnapshot: (work: Workspace, at?: string) => Effect.Effect<string, SandboxError>;
+    restoreWorkspace: (work: Workspace, to: string) => Effect.Effect<void, SandboxError>;
+    mergeWorkspace: (
+      work: Workspace,
+      onto: string,
+      head?: string,
+      from?: string
+    ) => Effect.Effect<{ to: string; files: string[] }, SandboxError>;
+    readFork: (work: Workspace, a: string, b: string) => Effect.Effect<string, SandboxError>;
+    readDiff: (work: Workspace, from: string, to?: string, names?: boolean) => Effect.Effect<string, SandboxError>;
+    readLog: (work: Workspace, from: string, to: string) => Effect.Effect<string, SandboxError>;
+    readChangeId: (work: Workspace, from: string, to?: string) => Effect.Effect<string, SandboxError>;
+    readSavedWork: (work: Workspace) => Effect.Effect<{ from: string; head: string } | undefined, SandboxError>;
     checkout: (
       ref: string | undefined,
       branch?: string,
@@ -49,7 +62,7 @@ export type Workspaces = {
     branch?: string,
     run?: string
   ) => Effect.Effect<Workspace, SandboxError, Scope.Scope>;
-} & Pick<Sandbox['Service'], 'saveWorkspace' | 'readBranches' | 'readHead' | 'removeBranch' | 'writeGraph'>;
+} & Omit<Sandbox['Service'], 'tools' | 'checkout' | 'exec' | 'lines'>;
 
 export class Runner extends Context.Service<
   Runner,
@@ -72,7 +85,7 @@ export const makeSandbox = (o: {
     Sandbox,
     Effect.gen(function* () {
       const runner = yield* Runner;
-      const { prepareWorkspace, ...git } = yield* o.workspaces;
+      const { prepareWorkspace, ...workspaces } = yield* o.workspaces;
       const opened = new Map<string, Pick<RunnerCheckout, 'tools'>>();
 
       const checkout: Sandbox['Service']['checkout'] = (ref, branch, run, graph) =>
@@ -94,7 +107,7 @@ export const makeSandbox = (o: {
       const lines = (c: SandboxCommand) => Stream.unwrap(Effect.as(find(c.dir), readCommandLines(o.run, c)));
 
       return {
-        ...git,
+        ...workspaces,
         checkout,
         lines,
         tools: dir =>

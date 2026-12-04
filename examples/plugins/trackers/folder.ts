@@ -9,7 +9,8 @@ import { stringify } from 'yaml';
 import type { RequestHost } from '../../../src/define.ts';
 import { makeDispatch, makeHandlers } from '../../../src/dispatch.ts';
 import { type Applied, type Comment, Event, Issue, readIssueNumber } from '../../../src/event.ts';
-import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, readGit } from '../../../src/git.ts';
+import { branchPrefix, hostGit, isAgentBranch, readGit } from '../../../src/git.ts';
+import { mergeTreeOnto } from '../../../src/plugins/git.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
 import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
@@ -440,7 +441,7 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
         for (const commit of (await git(work, 'rev-list', '--reverse', '--no-merges', `${p.from}..${p.head ?? was}`))
           .split('\n')
           .filter(Boolean)) {
-          const { tree: next, files } = await Effect.runPromise(
+          const { to: next, files } = await Effect.runPromise(
             mergeTreeOnto(work, tree, `${commit}^{tree}`, `${commit}~1^{tree}`)
           );
           if (files.length > 0) {

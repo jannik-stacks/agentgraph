@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import type { Graph } from '../src/folder.ts';
+import { workspaceCalls } from '../src/plugins/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore } from '../src/store.ts';
@@ -55,6 +56,7 @@ const measureChecks = async (sessions: number, judged = false) => {
     Effect.andThen(Deferred.await(full))
   );
   const sandbox = Layer.succeed(Sandbox, {
+    ...workspaceCalls,
     readBranches: () => Effect.die('unexpected branch listing'),
     readHead: () => Effect.die('unexpected readHead'),
     removeBranch: () => Effect.die('unexpected cleanup'),

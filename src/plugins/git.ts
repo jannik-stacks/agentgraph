@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Effect, Schema, Semaphore } from 'effect';
 import { CheckoutCredential } from '../subjects.ts';
-import { branchPrefix, gitIdentity, hostGit, readGit, writeCheckoutTree } from '../git.ts';
+import { branchPrefix, gitIdentity, hostGit, readGit } from '../git.ts';
 import { isOwnerRunning, startHeartbeat } from '../owner.ts';
 import { readDirOrEmpty, readOrUndefined } from '../read.ts';
 import type { Workspace, Workspaces } from '../sandbox.ts';
@@ -98,6 +98,49 @@ export const ensureGraphRef = (git: string, dir: string) => {
   }).pipe(Effect.ensuring(Effect.promise(() => rm(env.GIT_INDEX_FILE, { force: true }))));
 };
 
+export const indexLock = Semaphore.makeUnsafe(1);
+
+const writeCheckoutTree = ({ git }: Pick<Checkout, 'git'>) =>
+  indexLock.withPermits(1)(Effect.andThen(hostGit(git, ['add', '-A']), readGit(git, ['write-tree'])));
+
+export const mergeTreeOnto = (work: Pick<Checkout, 'git'>, onto: string, head: string, base?: string) =>
+  Effect.map(
+    readGit(
+      work.git,
+      [
+        'merge-tree',
+        '--write-tree',
+        '--name-only',
+        '--no-messages',
+        ...(base ? [`--merge-base=${base}`] : []),
+        onto,
+        head,
+      ],
+      { codes: [1] }
+    ),
+    out => {
+      const [to = '', ...files] = out.split('\n');
+      return { to, files: files.filter(Boolean) };
+    }
+  );
+
+const writeCommit = (git: Checkout['git'], tree: string, parents: (string | undefined)[], message: string) =>
+  readGit(git, [...gitIdentity, 'commit-tree', tree, ...parents.flatMap(p => (p ? ['-p', p] : [])), '-m', message]);
+
+const readDiff = (work: Workspace, from: string, to?: string, names?: boolean) =>
+  Effect.flatMap(to ? Effect.succeed(to) : writeCheckoutTree(work), to =>
+    readGit(work.git, [
+      'diff',
+      '--no-color',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--text',
+      ...(names ? ['--name-only'] : []),
+      from,
+      to,
+    ])
+  );
+
 const commitCheckout = (
   work: Pick<Checkout, 'git'> & { tree?: string },
   name: string,
@@ -106,15 +149,7 @@ const commitCheckout = (
   message = name
 ) =>
   Effect.gen(function* () {
-    const tree = work.tree ?? (yield* writeCheckoutTree(work));
-    const commit = yield* readGit(work.git, [
-      ...gitIdentity,
-      'commit-tree',
-      tree,
-      ...parents.flatMap(p => (p ? ['-p', p] : [])),
-      '-m',
-      message,
-    ]);
+    const commit = yield* writeCommit(work.git, work.tree ?? (yield* writeCheckoutTree(work)), parents, message);
     yield* hostGit(work.git, ['update-ref', name, commit, old]);
   });
 
@@ -124,16 +159,47 @@ export const commitCheckoutOnce = (git: Checkout['git'], name: string, parents: 
     yield* commitCheckout({ git }, name, '', parents);
   });
 
-export const commitAttempt = ({ run, workspace: work, tree }: Parameters<Workspaces['saveWorkspace']>[0]) =>
-  Effect.gen(function* () {
-    const attempts = `refs/agentgraph/attempts/${run}/`;
-    const count = (yield* readGit(work.git, ['rev-parse', `--glob=${attempts}*`])).split('\n').filter(Boolean).length;
-    yield* commitCheckout({ ...work, ...(tree && { tree }) }, `${attempts}${count + 1}`, '', [
-      work.head ?? work.base,
-      work.saved,
-      work.published,
-    ]);
-  });
+export const workspaceCalls = {
+  saveWorkspace: ({ run, workspace: work, tree }) =>
+    Effect.gen(function* () {
+      const attempts = `refs/agentgraph/attempts/${run}/`;
+      const count = (yield* readGit(work.git, ['rev-parse', `--glob=${attempts}*`])).split('\n').filter(Boolean).length;
+      yield* commitCheckout({ ...work, ...(tree && { tree }) }, `${attempts}${count + 1}`, '', [
+        work.head ?? work.base,
+        work.saved,
+        work.published,
+      ]);
+    }),
+  readSnapshot: (work, at) => (at ? readGit(work.git, ['rev-parse', `${at}^{tree}`]) : writeCheckoutTree(work)),
+  restoreWorkspace: (work, to) =>
+    Effect.andThen(hostGit(work.git, ['read-tree', '-u', '--reset', to]), hostGit(work.git, ['clean', '-fdq'])),
+  mergeWorkspace: (work, onto, head, from) =>
+    Effect.gen(function* () {
+      const tip =
+        head ?? (yield* writeCommit(work.git, yield* writeCheckoutTree(work), [work.head ?? work.base], 'Saved work'));
+      return yield* mergeTreeOnto(work, onto, tip, from);
+    }),
+  readFork: (work, a, b) => readGit(work.git, ['merge-base', a, b]),
+  readDiff,
+  readLog: (work, from, to) => readGit(work.git, ['log', '--no-decorate', '--format=%h %s%n%b', `${from}..${to}`]),
+  readChangeId: (work, from, to) =>
+    Effect.gen(function* () {
+      const diff = yield* readDiff(work, from, to);
+      return (yield* readGit(work.git, ['patch-id', '--stable'], { input: `${diff}\n` })).split(' ')[0]!;
+    }),
+  readSavedWork: work =>
+    Effect.gen(function* () {
+      if (!work.saved) return undefined;
+      const message = yield* readGit(work.git, ['log', '-1', '--format=%B', work.saved]);
+      const from =
+        /^baseline ([0-9a-f]{40,64})$/m.exec(message)?.[1] ??
+        (yield* readGit(work.git, ['rev-parse', `${work.saved}^`]));
+      const onto = work.head ?? work.base;
+      const tree = yield* writeCheckoutTree(work);
+      if (from === onto || tree === (yield* readGit(work.git, ['rev-parse', `${onto}^{tree}`]))) return undefined;
+      return { from, head: yield* writeCommit(work.git, tree, [from], 'Saved work') };
+    }),
+} satisfies Partial<Workspaces>;
 
 const readFetchEnv = (auth: Effect.Effect<unknown, TrackerError>) =>
   Effect.flatMap(auth, Schema.decodeUnknownEffect(CheckoutCredential, { onExcessProperty: 'error' })).pipe(
@@ -368,7 +434,8 @@ export const makeGitWorkspaces = (o: {
 
     const prepareWorkspace: Workspaces['prepareWorkspace'] = (ref, branch, run) =>
       Effect.gen(function* () {
-        if (ref === undefined) return yield* empty;
+        if (ref === undefined)
+          return yield* run === undefined ? empty : prepareWorkspace(`refs/agentgraph/runs/${run}`);
         yield* fetch;
         const keep = run && `refs/agentgraph/runs/${run}`;
         const saved = keep ? yield* verify(keep) : '';
@@ -437,7 +504,7 @@ export const makeGitWorkspaces = (o: {
 
     return {
       prepareWorkspace,
-      saveWorkspace: commitAttempt,
+      ...workspaceCalls,
       readHead: ref =>
         Effect.gen(function* () {
           yield* fetch;

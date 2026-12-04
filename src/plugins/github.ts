@@ -64,7 +64,8 @@ import {
   parseIssueSearch,
 } from './subjects.ts';
 import type { RequestHost } from '../define.ts';
-import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, readGit } from '../git.ts';
+import { branchPrefix, hostGit, isAgentBranch, readGit } from '../git.ts';
+import { mergeTreeOnto } from './git.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type User = { login: string; type?: string } | null | undefined;
@@ -997,7 +998,7 @@ export const makeGithub = (
         let head = onto;
         let tree = yield* gitText(work, ['rev-parse', `${onto}^{tree}`]);
         for (const commit of commits) {
-          const { tree: next, files } = yield* mergeTreeOnto(work, tree, `${commit}^{tree}`, `${commit}~1^{tree}`).pipe(
+          const { to: next, files } = yield* mergeTreeOnto(work, tree, `${commit}^{tree}`, `${commit}~1^{tree}`).pipe(
             Effect.mapError(e => refuse(e.detail ?? e.reason))
           );
           if (files.length > 0) {

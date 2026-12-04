@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { Cause, Duration, Effect, Layer, Queue, Redacted, Stream } from 'effect';
 import { gitIdentity } from '../../src/git.ts';
-import { ensureGraphRef, readBranches, removeBranch, commitAttempt } from '../../src/plugins/git.ts';
+import { ensureGraphRef, readBranches, removeBranch, workspaceCalls } from '../../src/plugins/git.ts';
 import { Sandbox } from '../../src/sandbox.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, SandboxError } from '../../src/types.ts';
 
@@ -59,13 +59,14 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
     removeBranch: (branch, base, head) =>
       removeBranch(repo, branch, base === 'origin/HEAD' ? 'HEAD' : base, head, data),
     writeGraph: dir => ensureGraphRef(repo, dir),
-    saveWorkspace: commitAttempt,
+    ...workspaceCalls,
     readHead: ref =>
       Effect.tryPromise({
         try: () => git('git', ['rev-parse', '--verify', ref], { cwd: repo }).then(r => r.stdout.trim()),
         catch: e => new SandboxError({ reason: 'infra', detail: (e as Error).message }),
       }),
-    checkout: (ref, branch, id) => {
+    checkout: function checkout(ref, branch?, id?): ReturnType<Sandbox['Service']['checkout']> {
+      if (ref === undefined && id) return checkout(`refs/agentgraph/runs/${id}`);
       if (ref === undefined)
         return Effect.acquireRelease(
           Effect.promise(async () => {

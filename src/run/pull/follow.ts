@@ -1,6 +1,6 @@
 import { Effect, Stream } from 'effect';
-import { Sandbox } from '../../sandbox.ts';
-import { readGit, gitIdentity, writeCheckoutTree, hostGit, mergeTreeOnto } from '../../git.ts';
+import { Sandbox, type Workspace } from '../../sandbox.ts';
+import { readGit } from '../../git.ts';
 import {
   type Workflow,
   isRunDone,
@@ -23,32 +23,24 @@ import { runStepChecks } from '../check.ts';
 import type { Checkout, Run } from '../../types.ts';
 import { formatRunBranch } from './branch.ts';
 
-const writeSavedWork = (git: Checkout['git'], tree: string, parent: string) =>
-  readGit(git, [...gitIdentity, 'commit-tree', tree, '-p', parent, '-m', 'Saved work']);
-
 export const moveCheckoutOnto = (work: Checkout, onto: string, first: boolean) =>
   Effect.gen(function* () {
-    const tip = work.head ?? work.base;
-    if (first && (yield* readGit(work.git, ['merge-base', onto, tip])) !== onto) {
-      const head = yield* writeSavedWork(work.git, yield* writeCheckoutTree(work), tip);
-      yield* hostGit(work.git, ['read-tree', '-u', '--reset', (yield* mergeTreeOnto(work, onto, head)).tree]);
-    }
+    const sandbox = yield* Sandbox;
+    if (first) yield* sandbox.restoreWorkspace(work, (yield* sandbox.mergeWorkspace(work, onto)).to);
     work.base = onto;
     return work;
   });
 
 export const moveSavedWork = (made: Checkout, own: string, run: Run) =>
   Effect.gen(function* () {
-    if (!made.saved) return run;
-    const message = yield* readGit(made.git, ['log', '-1', '--format=%B', made.saved]);
-    const from =
-      /^baseline ([0-9a-f]{40,64})$/m.exec(message)?.[1] ?? (yield* readGit(made.git, ['rev-parse', `${made.saved}^`]));
-    const onto = made.head ?? made.base;
-    const tree = yield* writeCheckoutTree(made);
-    if (from === onto || tree === (yield* readGit(made.git, ['rev-parse', `${onto}^{tree}`]))) return run;
-    const head = yield* writeSavedWork(made.git, tree, from);
+    const saved = yield* (yield* Sandbox).readSavedWork(made);
+    if (!saved) return run;
     const n = readIssueNumber(run.subject);
-    const applied = yield* writeSubject(n, { kind: 'rebase', branch: own, from, onto, head }, made);
+    const applied = yield* writeSubject(
+      n,
+      { kind: 'rebase', branch: own, from: saved.from, onto: made.head ?? made.base, head: saved.head },
+      made
+    );
     yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
     if (applied.ok) return run;
     return {
@@ -94,7 +86,7 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     const work = yield* sandbox.checkout(to.branch, branch);
     if ((work.head ?? '') !== tipSha) return;
     const last = base.from ?? base.sha;
-    const fork = (a: string, b: string) => readGit(work.git, ['merge-base', a, b]);
+    const fork = (a: string, b: string) => sandbox.readFork(work, a, b);
     const common = work.head && (yield* fork(work.head, to.sha));
     const from =
       work.head &&
@@ -104,7 +96,9 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
         ? last
         : common;
     const clean =
-      from && from !== to.sha && !(landed && (yield* mergeTreeOnto(work, to.sha, work.head!, from)).files.length > 0);
+      from &&
+      from !== to.sha &&
+      !(landed && (yield* sandbox.mergeWorkspace(work, to.sha, work.head!, from)).files.length > 0);
     const pull = landed ? (yield* findSubjects({ branch })).find(p => p.state === 'open') : undefined;
     const rebase = clean ? [{ kind: 'rebase' as const, branch, from, onto: to.sha }] : [];
     const retarget = (pull ? [pull] : []).map(p => ({
@@ -161,10 +155,11 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     );
   }).pipe(Effect.scoped);
 
-export const readBaseGain = (git: Checkout['git'], base: string, from: string, onto: string) =>
+export const readBaseGain = (work: Workspace, base: string, from: string, onto: string) =>
   Effect.gen(function* () {
-    const log = yield* readGit(git, ['log', '--no-decorate', '--format=%h %s%n%b', `${from}..${onto}`]);
-    const diff = yield* readGit(git, ['diff', '--no-color', '--no-ext-diff', '--text', from, onto]);
+    const sandbox = yield* Sandbox;
+    const log = yield* sandbox.readLog(work, from, onto);
+    const diff = yield* sandbox.readDiff(work, from, onto);
     const read = (numbers: number[]) =>
       Effect.filterMapEffect([...new Set(numbers)].slice(0, 10), n => Effect.result(readSubject(n)));
     const named = yield* read([...log.matchAll(/(?<![\w/])#(\d+)\b/g)].map(m => Number(m[1])));
@@ -188,17 +183,16 @@ export const readBaseGain = (git: Checkout['git'], base: string, from: string, o
 export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>
   Effect.gen(function* () {
     const store = yield* Store;
+    const sandbox = yield* Sandbox;
     const at = w.steps.find(s => s.name === run.step)!;
     const waits = run.status === 'waiting' && isHumanWaitStep(at);
     const checked = waits || run.status === 'done';
     const step = waits ? at : w.steps.findLast(isHumanWaitStep)!;
     const to = w.steps.find(s => s.name === step.back?.to);
-    const { ready: _, ...made } = yield* Effect.flatMap(Sandbox, s =>
-      s.checkout(pull.base, undefined, undefined, graph)
-    );
+    const { ready: _, ...made } = yield* sandbox.checkout(pull.base, undefined, undefined, graph);
     const work = { ...made, head: pull.head };
     const onto = work.base;
-    const from = yield* readGit(work.git, ['merge-base', pull.head, onto]);
+    const from = yield* sandbox.readFork(work, pull.head, onto);
     const behind = step.follow !== 'none' && !run.stackBase && from !== onto;
     const pending = checked && run.moved?.onto === onto ? run.moved : undefined;
     const renewed = waits && (run.blocked !== undefined || (run.graph ?? graph.sha) !== graph.sha);
@@ -223,8 +217,8 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       const resolver = conflict === 'back' || conflict === 'ask' ? undefined : graph.workflows[conflict];
       const handled = conflict === 'back' || resolver !== undefined;
       if (tried >= (handled ? 2 : 1)) return { run: current };
-      const { tree, files } = yield* mergeTreeOnto(work, onto, pull.head);
-      if (merge && files.length === 0) yield* hostGit(work.git, ['read-tree', '-u', '--reset', tree]);
+      const { to: merged, files } = yield* sandbox.mergeWorkspace(work, onto, pull.head);
+      if (merge && files.length === 0) yield* sandbox.restoreWorkspace(work, merged);
       const applied: Applied =
         files.length > 0
           ? { proposal, ok: false, reason: `conflicts in ${files.join(', ')}` }
@@ -237,7 +231,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
             `The work tree now starts on ${pull.base} with this change applied and conflict markers left where they clash.`,
             'Resolve each conflict so both sides keep working, remove every marker, and push.',
           ].join(' '),
-          yield* readBaseGain(work.git, pull.base, run.moved?.from ?? from, onto),
+          yield* readBaseGain(work, pull.base, run.moved?.from ?? from, onto),
         ].join('\n\n');
         const seed = { onto: { sha: onto, ...(merge && { merge: true as const }) }, feedback: why };
         if (!resolver) return { run: { ...reopened, onto: seed.onto }, outcome: { kind: 'back', why } as const };
@@ -253,22 +247,15 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       since = run.moved?.from ?? from;
       const head = work.published && (yield* readGit(work.git, ['log', '-1', '--format=%b', work.published]));
       yield* store.put({ ...run, moved: { from: since, onto, ...(head && { head }) } });
-      const patch = (diff: Buffer) =>
-        Effect.map(
-          hostGit(work.git, ['patch-id', '--stable'], { input: diff.toString('utf8') }),
-          out => out.toString('utf8').split(' ')[0]
-        );
-      const before = yield* patch(yield* hostGit(work.git, ['diff', from, pull.head]));
-      const after = yield* patch(yield* hostGit(work.git, ['diff', onto, yield* writeCheckoutTree(work)]));
-      same = before === after;
-    } else yield* hostGit(work.git, ['read-tree', '-u', '--reset', pull.head]);
+      same = (yield* sandbox.readChangeId(work, from, pull.head)) === (yield* sandbox.readChangeId(work, onto));
+    } else yield* sandbox.restoreWorkspace(work, pull.head);
     if (!checked) return { run: { ...current, ...(since !== undefined && { moved: { from: since, onto } }) } };
     if (!to) return { run: current };
     yield* runSetup(graph, work, run);
     const t = yield* readIssueWithPull(w, run, graph);
     yield* writeReceivedEvents(run, getEvents(t));
     const moved =
-      since === undefined ? undefined : { from: since, text: yield* readBaseGain(work.git, pull.base, since, onto) };
+      since === undefined ? undefined : { from: since, text: yield* readBaseGain(work, pull.base, since, onto) };
     const left = {
       run: run.id,
       ...work,

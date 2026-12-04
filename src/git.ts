@@ -3,12 +3,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Config, Effect, Schema, Semaphore } from 'effect';
+import { Config, Effect, Schema } from 'effect';
 import { getSha } from './hash.ts';
 import { parseJson } from './read.ts';
-import { type Checkout, makeInfraError, type SandboxError } from './types.ts';
-
-export const indexLock = Semaphore.makeUnsafe(1);
+import { makeInfraError, type SandboxError } from './types.ts';
 
 const hardened = [
   '-c',
@@ -131,30 +129,6 @@ export const gitIdentity = ['-c', 'user.name=agentgraph', '-c', 'user.email=agen
 
 export const readGit = (...args: Parameters<typeof hostGit>) =>
   Effect.map(hostGit(...args), out => out.toString('utf8').trim());
-
-export const writeCheckoutTree = ({ git }: Pick<Checkout, 'git'>) =>
-  indexLock.withPermits(1)(Effect.andThen(hostGit(git, ['add', '-A']), readGit(git, ['write-tree'])));
-
-export const mergeTreeOnto = (work: Pick<Checkout, 'git'>, onto: string, head: string, base?: string) =>
-  Effect.map(
-    readGit(
-      work.git,
-      [
-        'merge-tree',
-        '--write-tree',
-        '--name-only',
-        '--no-messages',
-        ...(base ? [`--merge-base=${base}`] : []),
-        onto,
-        head,
-      ],
-      { codes: [1] }
-    ),
-    out => {
-      const [tree = '', ...files] = out.split('\n');
-      return { tree, files: files.filter(Boolean) };
-    }
-  );
 
 export const engineRoot = fileURLToPath(new URL('..', import.meta.url));
 let engine: string | undefined;
