@@ -5,7 +5,7 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { CommandLimits, Positive, ResourceUsage, SandboxError } from './types.ts';
+import { CommandLimits, Positive, ResourceUsage, SandboxError, StopReason } from './types.ts';
 
 export const Status = Schema.Literals(issueStatuses);
 
@@ -104,6 +104,7 @@ export const SessionResult = Schema.UndefinedOr(
       Schema.Struct({
         verb: Schema.Literals(['wait', 'stop', 'cancel']),
         input: Schema.Struct({ why: Schema.NonEmptyString }),
+        reason: Schema.optionalKey(StopReason),
       })
     ),
     minutes: Schema.optionalKey(Positive),

@@ -20,7 +20,8 @@ export default definePlugin({
       const over = capped.find(([m, cap]) => spend[m] > cap);
       if (over) {
         const [m, cap] = over;
-        return { call: { verb: 'stop' as const, input: { why: `Spent ${spend[m]} ${m}, over the cap of ${cap}.` } } };
+        const why = `Spent ${spend[m]} ${m}, over the cap of ${cap}.`;
+        return { call: { verb: 'stop' as const, input: { why }, reason: 'budget' as const } };
       }
       const properties = Object.fromEntries(capped.map(([m, cap]) => [m, { maximum: cap }]));
       return { watch: { measures: spendMeasures, pass: { properties } } };

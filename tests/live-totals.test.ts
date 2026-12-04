@@ -153,7 +153,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
         session: ({ spend }: { spend: { usd: number } }) => {
           calls.push(spend.usd);
           return spend.usd > 0.5 && verb
-            ? { call: { verb, input: { why: `spent ${spend.usd}` } } }
+            ? { call: { verb, input: { why: `spent ${spend.usd}` }, reason: 'budget' as const } }
             : { watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: 0.5 } } } } };
         },
       },

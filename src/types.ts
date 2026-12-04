@@ -333,7 +333,7 @@ export const SessionEvent = Schema.Union([
 ]);
 export type SessionEvent = typeof SessionEvent.Type;
 
-const StopReason = Schema.Literals(['timeout', 'stalled', 'budget', 'provider', 'login', 'human', 'sandbox']);
+export const StopReason = Schema.Literals(['timeout', 'stalled', 'budget', 'provider', 'login', 'human', 'sandbox']);
 
 export class SessionStop extends Data.TaggedError('SessionStop')<{
   reason: typeof StopReason.Type;

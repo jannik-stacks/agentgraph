@@ -11,7 +11,8 @@ const askHooks = (graph: Graph, id: string, services: Context.Context<Subjects>)
   Effect.gen(function* () {
     const run = yield* (yield* Store).get(id);
     const result = run ? yield* Effect.provide(runSessionHooks(graph, run, {}), services) : undefined;
-    if (result?.call) return yield* new SessionStop({ reason: 'budget', detail: result.call.input.why });
+    if (result?.call)
+      return yield* new SessionStop({ reason: result.call.reason ?? 'stalled', detail: result.call.input.why });
     return result?.watches ?? {};
   });
 

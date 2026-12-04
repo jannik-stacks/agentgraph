@@ -64,7 +64,7 @@ export const formatRaise = (max: Ceiling, run: Meta, key: keyof typeof fields) =
   return `${from}. ${label ? `Replace ${label.name} with ${next}` : `Add ${next}`}${upTo} to continue.`;
 };
 
-const wait = (why: string) => ({ verb: 'wait' as const, input: { why } });
+const wait = (why: string) => ({ verb: 'wait' as const, input: { why }, reason: 'budget' as const });
 
 export default definePlugin({
   name: 'limits',
