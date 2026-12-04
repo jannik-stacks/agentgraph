@@ -120,7 +120,7 @@ describe('plugin triggers', () => {
   it('loads review keys with only the folder tracker listed, and refuses two different triggers on one key', async () => {
     const { triggers } = await readPlugins([folder(), makePlugin({ name: 'other', triggers: folder().triggers! })]);
     expect([Object.keys(triggers), triggers.merged?.plugin]).toEqual([
-      ['approved', 'changes_requested', 'merged'],
+      ['approved', 'changes_requested', 'merged', 'closed'],
       'folder',
     ]);
     const twin = makePlugin({ name: 'twin', triggers: { merged: { settingsSchema: Schema.Null } } });

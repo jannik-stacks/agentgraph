@@ -271,7 +271,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     const { run } = services(where, [long]);
     await run(runSteps(w, fresh(), capped));
     const totals = join(where.data, 'run-7', 'totals');
-    const name = readdirSync(totals)[0]!;
+    const name = readdirSync(totals).find(f => readFileSync(join(totals, f), 'utf8').includes('"usd"'))!;
     const saved = JSON.parse(readFileSync(join(totals, name), 'utf8'));
     expect(saved).toMatchObject({ scope: { run: 'run-7' }, value: { usd: 0.6, input: 2000, output: 20 } });
     const size = () => readFileSync(join(where.data, 'run-7', 'trace.jsonl')).length;
