@@ -141,6 +141,15 @@ const readDiff = (work: Workspace, from: string, to?: string, names?: boolean) =
     ])
   );
 
+const readChangeId = (work: Workspace, from: string, to: string) =>
+  Effect.gen(function* () {
+    const diff = yield* readDiff(work, from, to);
+    return (yield* readGit(work.git, ['patch-id', '--stable'], { input: `${diff}\n` })).split(' ')[0]!;
+  });
+
+const isAncestor = (work: Workspace, a: string, b: string) =>
+  Effect.isSuccess(hostGit(work.git, ['merge-base', '--is-ancestor', a, b]));
+
 const commitCheckout = (
   work: Pick<Checkout, 'git'> & { tree?: string },
   name: string,
@@ -173,20 +182,21 @@ export const workspaceCalls = {
   readSnapshot: (work, at) => (at ? readGit(work.git, ['rev-parse', `${at}^{tree}`]) : writeCheckoutTree(work)),
   restoreWorkspace: (work, to) =>
     Effect.andThen(hostGit(work.git, ['read-tree', '-u', '--reset', to]), hostGit(work.git, ['clean', '-fdq'])),
-  mergeWorkspace: (work, onto, head, from) =>
+  moveWorkspace: (work, onto, head, since) =>
     Effect.gen(function* () {
       const tip =
         head ?? (yield* writeCommit(work.git, yield* writeCheckoutTree(work), [work.head ?? work.base], 'Saved work'));
-      return yield* mergeTreeOnto(work, onto, tip, from);
+      const common = yield* readGit(work.git, ['merge-base', tip, onto]);
+      const kept =
+        since !== undefined && (yield* isAncestor(work, since, tip)) && (yield* isAncestor(work, common, since));
+      const from = kept ? since : common;
+      const { to, files } = yield* mergeTreeOnto(work, onto, tip, kept ? since : undefined);
+      yield* hostGit(work.git, ['read-tree', '-u', '--reset', to]);
+      const same = from === onto || (yield* readChangeId(work, from, tip)) === (yield* readChangeId(work, onto, to));
+      return { from, files, same };
     }),
-  readFork: (work, a, b) => readGit(work.git, ['merge-base', a, b]),
   readDiff,
   readLog: (work, from, to) => readGit(work.git, ['log', '--no-decorate', '--format=%h %s%n%b', `${from}..${to}`]),
-  readChangeId: (work, from, to) =>
-    Effect.gen(function* () {
-      const diff = yield* readDiff(work, from, to);
-      return (yield* readGit(work.git, ['patch-id', '--stable'], { input: `${diff}\n` })).split(' ')[0]!;
-    }),
   readSavedWork: work =>
     Effect.gen(function* () {
       if (!work.saved) return undefined;

@@ -27,16 +27,14 @@ export class Sandbox extends Context.Service<
     saveWorkspace: (at: { run: string; workspace: Workspace; tree?: string }) => Effect.Effect<void, SandboxError>;
     readSnapshot: (work: Workspace, at?: string) => Effect.Effect<string, SandboxError>;
     restoreWorkspace: (work: Workspace, to: string) => Effect.Effect<void, SandboxError>;
-    mergeWorkspace: (
+    moveWorkspace: (
       work: Workspace,
       onto: string,
       head?: string,
-      from?: string
-    ) => Effect.Effect<{ to: string; files: string[] }, SandboxError>;
-    readFork: (work: Workspace, a: string, b: string) => Effect.Effect<string, SandboxError>;
+      since?: string
+    ) => Effect.Effect<{ from: string; files: string[]; same: boolean }, SandboxError>;
     readDiff: (work: Workspace, from: string, to?: string, names?: boolean) => Effect.Effect<string, SandboxError>;
     readLog: (work: Workspace, from: string, to: string) => Effect.Effect<string, SandboxError>;
-    readChangeId: (work: Workspace, from: string, to?: string) => Effect.Effect<string, SandboxError>;
     readSavedWork: (work: Workspace) => Effect.Effect<{ from: string; head: string } | undefined, SandboxError>;
     checkout: (
       ref: string | { run: string } | undefined,

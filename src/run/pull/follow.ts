@@ -25,8 +25,7 @@ import { formatRunBranch } from './branch.ts';
 
 export const moveCheckoutOnto = (work: Checkout, onto: string, first: boolean) =>
   Effect.gen(function* () {
-    const sandbox = yield* Sandbox;
-    if (first) yield* sandbox.restoreWorkspace(work, (yield* sandbox.mergeWorkspace(work, onto)).to);
+    if (first) yield* (yield* Sandbox).moveWorkspace(work, onto);
     work.base = onto;
     return work;
   });
@@ -85,22 +84,11 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     const branch = formatRunBranch(w, run, [yield* readSubject(run.subject)])!;
     const work = yield* sandbox.checkout(to.branch, branch);
     if ((work.head ?? '') !== tipSha) return;
-    const last = base.from ?? base.sha;
-    const fork = (a: string, b: string) => sandbox.readFork(work, a, b);
-    const common = work.head && (yield* fork(work.head, to.sha));
-    const from =
-      work.head &&
-      common &&
-      (yield* Effect.orElseSucceed(fork(last, work.head), () => '')) === last &&
-      (yield* fork(common, last)) === common
-        ? last
-        : common;
-    const clean =
-      from &&
-      from !== to.sha &&
-      !(landed && (yield* sandbox.mergeWorkspace(work, to.sha, work.head!, from)).files.length > 0);
+    const moved = work.head ? yield* sandbox.moveWorkspace(work, to.sha, work.head, base.from ?? base.sha) : undefined;
+    const from = moved?.from;
+    const clean = moved !== undefined && moved.from !== to.sha && !(landed && moved.files.length > 0);
     const pull = landed ? (yield* findSubjects({ branch })).find(p => p.state === 'open') : undefined;
-    const rebase = clean ? [{ kind: 'rebase' as const, branch, from, onto: to.sha }] : [];
+    const rebase = clean ? [{ kind: 'rebase' as const, branch, from: moved.from, onto: to.sha }] : [];
     const retarget = (pull ? [pull] : []).map(p => ({
       kind: 'pull_request' as const,
       branch,
@@ -192,15 +180,15 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
     const { ready: _, ...made } = yield* sandbox.checkout(pull.base, undefined, undefined, graph);
     const work = { ...made, head: pull.head };
     const onto = work.base;
-    const from = yield* sandbox.readFork(work, pull.head, onto);
-    const behind = step.follow !== 'none' && !run.stackBase && from !== onto;
+    const follows = step.follow !== 'none' && !run.stackBase;
+    const { from, files, same } = yield* sandbox.moveWorkspace(work, follows ? onto : pull.head, pull.head);
+    const behind = follows && from !== onto;
     const pending = checked && run.moved?.onto === onto ? run.moved : undefined;
     const renewed = waits && (run.blocked !== undefined || (run.graph ?? graph.sha) !== graph.sha);
     const { blocked: _blocked, moved: _moved, ...current } = { ...removeThreads(run), graph: graph.sha };
     const reopened = waits ? current : { ...current, step: step.name, status: 'waiting' as const };
     if (!behind && !renewed && !pending)
       return run.graph ? undefined : { run: { ...current, ...(run.moved && { moved: run.moved }) } };
-    let same = false;
     let since = pending?.from;
     if (behind) {
       const merge = step.follow !== 'rebase';
@@ -217,8 +205,6 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       const resolver = conflict === 'back' || conflict === 'ask' ? undefined : graph.workflows[conflict];
       const handled = conflict === 'back' || resolver !== undefined;
       if (tried >= (handled ? 2 : 1)) return { run: current };
-      const { to: merged, files } = yield* sandbox.mergeWorkspace(work, onto, pull.head);
-      if (merge && files.length === 0) yield* sandbox.restoreWorkspace(work, merged);
       const applied: Applied =
         files.length > 0
           ? { proposal, ok: false, reason: `conflicts in ${files.join(', ')}` }
@@ -247,8 +233,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       since = run.moved?.from ?? from;
       const head = work.published && (yield* readGit(work.git, ['log', '-1', '--format=%b', work.published]));
       yield* store.put({ ...run, moved: { from: since, onto, ...(head && { head }) } });
-      same = (yield* sandbox.readChangeId(work, from, pull.head)) === (yield* sandbox.readChangeId(work, onto));
-    } else yield* sandbox.restoreWorkspace(work, pull.head);
+    }
     if (!checked) return { run: { ...current, ...(since !== undefined && { moved: { from: since, onto } }) } };
     if (!to) return { run: current };
     yield* runSetup(graph, work, run);
@@ -267,7 +252,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       ...(moved && { moved }),
       ...(run.judges && { judges: run.judges }),
     };
-    const own = same && !renewed;
+    const own = behind && same && !renewed;
     const judged = (name: string) => graph.checks[name]?.agent !== undefined;
     const scripts = step.checks.filter(c => !judged(c));
     const later = own ? step.checks.filter(judged) : [];
