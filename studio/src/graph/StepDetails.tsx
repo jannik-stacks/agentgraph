@@ -179,7 +179,7 @@ const startsOn = (event: string, t: unknown) => {
       : event === 'dispatch'
         ? 'A run proposal from another workflow starts a run.'
         : event === 'closed'
-          ? 'Closing an issue a run worked on, also by merging its pull request, starts a run on it.'
+          ? 'Closing an issue a run worked on starts a run on it.'
           : `Each ${event.replace('_', ' ')} event starts a run.`;
 };
 
