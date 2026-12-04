@@ -1,7 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
 import { makeSubjectsLayer, ReadSubject, ReadTracker, Subjects } from './subjects.ts';
-import type { Rpc } from 'effect/rpc';
 import type { RunCommandCall } from './command.ts';
 import { CheckLogin, type PluginRequest, RunCommand } from './requests.ts';
 import {
@@ -228,11 +227,11 @@ export const makeTrackerSetup = async (
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = s.trackerDir;
   const host = { data: s.data, env: s.pluginEnv };
+  const binding = { plugin: picked.plugin, ...(dir && { dir }) };
   const handles = (request: PluginRequest) => registry.handlers.has(`${picked.plugin}/${request._tag}`);
   const makeLayer = (studio: string, trust?: readonly string[], as?: string) => {
     const tracker = {
-      plugin: picked.plugin,
-      ...(dir && { dir }),
+      ...binding,
       ...(trust && { trust }),
       ...(as && { as }),
       ...(studio && { studio }),
@@ -250,19 +249,15 @@ export const makeTrackerSetup = async (
         .filter(([plugin]) => plugin === picked.plugin || !readTrackerNames(registry).includes(plugin))
         .map(([plugin, hook]) => [plugin, (more: M) => hook({ ...host, ...more })])
     );
-  const send = <R extends PluginRequest>(request: R) =>
-    Effect.flatMap(Subjects, x => x.send(request, undefined as Rpc.Payload<R>)).pipe(Effect.provide(makeLayer('')));
-  const read = await Effect.runPromise(send(ReadTracker));
+  const read = await Effect.runPromise(
+    Effect.flatMap(Subjects, x => x.send(ReadTracker, undefined)).pipe(Effect.provide(makeLayer('')))
+  );
   if (read.mirror && dir && dirname(read.mirror) !== dir)
     throw new Error(`tracker ${picked.plugin} keeps its issues outside ${dir}; it wraps the folder it is given`);
   return {
     ...read,
     openRequests: (signal?: AbortSignal) =>
-      registry.openRequests(
-        'engine',
-        { ...host, repo: s.repo, tracker: { plugin: picked.plugin, ...(dir && { dir }) } },
-        signal
-      ),
+      registry.openRequests('engine', { ...host, repo: s.repo, tracker: binding }, signal),
     layer: (trust?: readonly string[], as?: string) =>
       makeLayer(read.links ? s.studio : '', trust, read.local ? as : undefined),
     watches: bindServed(registry.watches) as ServedInstance['watches'],
