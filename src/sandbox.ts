@@ -63,8 +63,6 @@ export class Runner extends Context.Service<
   }
 >()('agentgraph/Runner') {}
 
-const outputLimit = 64 << 10;
-
 export const makeSandbox = (o: {
   workspaces: Effect.Effect<
     Omit<Sandbox['Service'], 'tools' | 'checkout' | 'exec' | 'lines'> & {
@@ -89,10 +87,8 @@ export const makeSandbox = (o: {
             { interruptible: true }
           );
           const { lines: _, tools, ...found } = yield* runner.open(work, graph);
-          yield* Effect.acquireRelease(
-            Effect.sync(() => opened.set(work.dir, { ...(tools && { tools }) })),
-            () => Effect.sync(() => opened.delete(work.dir))
-          );
+          yield* Effect.addFinalizer(() => Effect.sync(() => opened.delete(work.dir)));
+          opened.set(work.dir, { ...(tools && { tools }) });
           return Object.assign(work, found);
         });
 
@@ -116,7 +112,7 @@ export const makeSandbox = (o: {
               (): CommandExit => ({ code: 0, output: '' }),
               (exit, piece) =>
                 typeof piece === 'string'
-                  ? { ...exit, output: (exit.output + piece + '\n').slice(-outputLimit) }
+                  ? { ...exit, output: (exit.output + piece + '\n').slice(-(64 << 10)) }
                   : { ...exit, ...piece }
             )
           ),
