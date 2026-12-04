@@ -19,11 +19,17 @@ const makeOrigin = () => {
   return origin;
 };
 
-const runSandbox = <A, E>(workspaces: Parameters<typeof makeGitWorkspaces>[0], effect: Effect.Effect<A, E, Sandbox>) =>
+type Workspaces = ReturnType<typeof makeGitWorkspaces>;
+
+const runSandbox = <A, E>(
+  workspaces: Parameters<typeof makeGitWorkspaces>[0],
+  effect: Effect.Effect<A, E, Sandbox>,
+  wrap = (w: Workspaces) => w
+) =>
   Effect.runPromise(
     effect.pipe(
       Effect.provide(
-        makeSandbox({ workspaces: makeGitWorkspaces(workspaces), run: runInProcess }).pipe(
+        makeSandbox({ workspaces: wrap(makeGitWorkspaces(workspaces)), run: runInProcess }).pipe(
           Layer.provide(Layer.succeed(Runner, { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) }))
         )
       )
@@ -50,6 +56,34 @@ it('stops a checkout promptly while it still prepares', async () => {
     })
   );
   expect(Exit.hasInterrupts(exit)).toBe(true);
+});
+
+it('closes a checkout that finished opening after its caller was stopped', async () => {
+  const origin = makeOrigin();
+  const opened = Promise.withResolvers<string>();
+  const gate = Promise.withResolvers<void>();
+  const dir = await runSandbox(
+    { data: tmp('workspaces-data'), origin, mirror: origin },
+    Effect.gen(function* () {
+      const sandbox = yield* Sandbox;
+      const fiber = yield* Effect.forkChild(Effect.scoped(sandbox.checkout({ from: 'main' })));
+      const dir = yield* Effect.promise(() => opened.promise);
+      yield* Fiber.interrupt(fiber);
+      gate.resolve();
+      return dir;
+    }),
+    workspaces =>
+      Effect.map(workspaces, w => ({
+        ...w,
+        open: (at, signal) =>
+          w.open(at, signal).then(async work => {
+            opened.resolve(work.dir);
+            await gate.promise;
+            return work;
+          }),
+      }))
+  );
+  await vi.waitFor(() => expect(existsSync(dir)).toBe(false));
 });
 
 it('writes no attempt after its save was interrupted', async () => {

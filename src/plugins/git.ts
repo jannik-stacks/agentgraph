@@ -12,7 +12,7 @@ import {
 import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { Effect, Exit, Schema, Scope, Semaphore } from 'effect';
+import { Cause, Effect, Exit, Schema, Scope, Semaphore } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { CheckoutCredential } from '../subjects.ts';
 import { branchPrefix, gitIdentity, hostGit, readGit } from '../git.ts';
@@ -525,19 +525,16 @@ export const makeGitWorkspaces = (o: {
     const opened = new Map<string, Scope.Closeable>();
 
     return {
-      open: (at, signal) =>
-        Effect.runPromise(
-          Effect.gen(function* () {
-            const scope = yield* Scope.make();
-            const work = yield* prepare(at).pipe(
-              Scope.provide(scope),
-              Effect.onExit(exit => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void))
-            );
-            opened.set(work.dir, scope);
-            return work;
-          }),
-          { signal }
-        ),
+      open: async (at, signal) => {
+        const scope = Effect.runSync(Scope.make());
+        const exit = await Effect.runPromiseExit(Scope.provide(prepare(at), scope), { signal });
+        if (Exit.isSuccess(exit) && !signal.aborted) {
+          opened.set(exit.value.dir, scope);
+          return exit.value;
+        }
+        await Effect.runPromise(Scope.close(scope, exit));
+        throw Exit.isFailure(exit) ? Cause.squash(exit.cause) : signal.reason;
+      },
       close: ({ work }) =>
         Effect.runPromise(
           Effect.suspend(() => {
