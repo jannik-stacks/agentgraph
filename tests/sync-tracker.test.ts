@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, FiberMap, Layer, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { readSubjectEvents, Subjects, WriteSubject } from '../src/subjects.ts';
+import { readSubjectEvents, SetStatus, Subjects } from '../src/subjects.ts';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
@@ -60,9 +60,9 @@ const setup = (sessions: number, holdSweep = false) => {
     Layer.effect(
       Subjects,
       Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, subject, send) =>
+        wrapRequest(SetStatus, (_, subject, send) =>
           Effect.gen(function* () {
-            if (Number(subject?.id) === 7 && holdSweep && payload.proposal.kind === 'react') {
+            if (Number(subject?.id) === 7 && holdSweep) {
               hold();
               yield* Effect.promise(() => sweepHeld);
             }
@@ -249,14 +249,14 @@ describe('loop drives', () => {
             effect
           )
         );
-      loop.where.human('/agent', '2026-10-16T00:01:00.000Z');
+      loop.where.human('and hi', '2026-10-16T00:01:00.000Z');
       expect(await loop.poll()).toBe('2026-10-16T00:01:00.000Z');
       expect([loop.due(), ticks]).toEqual([[7], []]);
       const looked = loop.looked.length;
       await loop.poll();
       expect([loop.looked.length, loop.due(), ticks]).toEqual([looked, [7], []]);
       loop.ask('label');
-      say(loop.where, comment(9, 'morgan', true, '/agent', '2026-10-16T00:02:00.000Z'));
+      say(loop.where, comment(9, 'morgan', true, 'go', '2026-10-16T00:02:00.000Z'));
       const before = loop.cursors.length;
       await loop.poll();
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
