@@ -279,4 +279,3 @@ The dashboard plugin defaults an omitted `widgets` list to `[]`. It checks the f
 These decisions are not implemented yet.
 
 - Each plugin decides how it finds work. The engine prescribes no `events` stream and no one-shot shape. The tracker inbox and scans go with it, and so does the separate tracker selection.
-- A plugin writes to a run's trace with the engine command `writeTrace`.
