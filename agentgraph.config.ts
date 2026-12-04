@@ -21,17 +21,5 @@ import {
 export default {
   harnesses: [opencode(), claude(), pi(), makeCodexHarness()],
   providers: makeProviders(),
-  plugins: [
-    github(),
-    git(),
-    local(),
-    box(),
-    none(),
-    token(),
-    password(),
-    defaults(),
-    board(),
-    limits(),
-    schedule(),
-  ],
+  plugins: [github(), git(), local(), box(), none(), token(), password(), defaults(), board(), limits(), schedule()],
 } satisfies HarnessSettings;

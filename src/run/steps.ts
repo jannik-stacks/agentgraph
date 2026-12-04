@@ -8,13 +8,7 @@ import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readEngineVersions } from '../git.ts';
-import {
-  readQueuedOutcome,
-  readContinuedRun,
-  writeTakenEvents,
-  findRouter,
-  runSessionHooks,
-} from './events.ts';
+import { readQueuedOutcome, readContinuedRun, writeTakenEvents, findRouter, runSessionHooks } from './events.ts';
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { writeStatus, runEndChecks } from './settle.ts';
 import { readOwnBranch } from './pull/closed.ts';
