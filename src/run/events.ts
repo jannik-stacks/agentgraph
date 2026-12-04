@@ -13,7 +13,6 @@ import {
   isParked,
   isRemark,
   makeCallEvent,
-  makeEventWithCall,
   mergeOutcomes,
   pickVerbTarget,
 } from '../verbs.ts';
@@ -51,8 +50,7 @@ export const waitForCall = (runDir: string) =>
 
 export const readIssueWithPull = (
   w: Workflow,
-  run: Run,
-  graph: Graph
+  run: Run
 ): Effect.Effect<IssueWithPull, TrackerError | StoreError, Store | Subjects> =>
   Effect.gen(function* () {
     const n = readIssueNumber(run.subject);
@@ -69,10 +67,7 @@ export const readIssueWithPull = (
     const review = pull !== undefined ? yield* readSubject(pull) : undefined;
     const add = (t: Issue & { events: Event[] }) => ({
       ...t,
-      events: [
-        ...t.events.map(m => makeEventWithCall(graph, m)),
-        ...typed.filter(m => (m.issue === review?.number) === (t === review)),
-      ],
+      events: [...t.events, ...typed.filter(m => (m.issue === review?.number) === (t === review))],
     });
     return { issue: add(issue), ...(review && { pull: add(review) }) };
   });
@@ -403,7 +398,7 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t?: IssueW
 
 export const readQueuedOutcome = (graph: Graph, w: Workflow, run: Run, issue: boolean) =>
   Effect.gen(function* () {
-    const t = issue ? Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run, graph))) : undefined;
+    const t = issue ? Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run))) : undefined;
     if (t) yield* writeReceivedEvents(run, getEvents(t));
     return { t, queued: yield* readEventOutcome(graph, w, run, t) };
   });

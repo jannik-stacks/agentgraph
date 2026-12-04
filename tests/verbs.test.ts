@@ -3,9 +3,6 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { makePlugin, type Syntax } from '../src/plugin.ts';
-import { comments } from '../examples/plugins/comments.ts';
-import { formatRefusal } from '../src/verbs.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { queueVerbCall } from '../src/run/start.ts';
@@ -17,8 +14,7 @@ import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeCliCall, makeTell, reply, start } from './fixtures.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import { makeCallLayer, makeCliCall, makeTell, reply, start } from './fixtures.ts';
 import { closing, comment, fresh, readTrace, say, services, syncWithStarts, world } from './world.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import type { SessionSpec } from '../src/types.ts';
@@ -38,7 +34,7 @@ const replayStop = Effect.gen(function* () {
 });
 
 const makeEngine = (where: ReturnType<typeof world>, during: (spec: SessionSpec) => boolean) => {
-  const base = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
+  const base = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
   const session = Layer.effect(
     Session,
     Effect.gen(function* () {
@@ -250,45 +246,7 @@ describe('a tell queued twice', () => {
   });
 });
 
-describe('the comment syntax', () => {
-  const bang = makePlugin({
-    name: 'bang',
-    syntax: {
-      match: event => (event.comment?.body === '!stop' ? { verb: 'stop', input: { why: 'bang' } } : undefined),
-      format: ({ verb }) => `!${verb}`,
-      gesture: verb => `say !${verb}`,
-    },
-  });
-
-  it('comes from a plugin, so a !stop plugin stops a run', async () => {
-    const where = world();
-    const { run } = services(where, []);
-    await run(waiting(where));
-    say(where, comment(7, 'morgan', true, '!stop', said));
-    await run(syncIssue({ ...merging, registry: { ...merging.registry, syntaxes: [bang.syntax!] } }, { issue: 7 }));
-    expect(await stopped(where, run)).toEqual(['stopped', ['bang']]);
-  });
-
-  it('reads /agent:stop as plain text without the comments plugin', async () => {
-    const where = world();
-    const { run, specs } = services(where, []);
-    await run(waiting(where));
-    say(where, comment(7, 'morgan', true, '/agent:stop', said));
-    await run(syncIssue({ ...merging, registry: { ...merging.registry, syntaxes: [] } }, { issue: 7 }));
-    expect([await stopped(where, run), specs.length]).toEqual([['waiting', []], 0]);
-  });
-
-  it('replies to a refused command with the plain reason unless the syntax rewords or silences it', () => {
-    const m = (body: string) => comment(7, 'morgan', true, body, said);
-    const graph = (syntaxes: Syntax[]) => ({ ...merging, registry: { ...merging.registry, syntaxes } });
-    expect(formatRefusal(graph([comments().syntax!]), m('/agent:stop'), 'no run')).toBe('no run');
-    expect(formatRefusal(graph([bang.syntax!]), m('!stop'), 'no run')).toBe('no run');
-    expect(formatRefusal(graph([{ ...bang.syntax!, refuse: why => `!no: ${why}` }]), m('!stop'), 'no run')).toBe(
-      '!no: no run'
-    );
-    expect(formatRefusal(graph([{ ...bang.syntax!, refuse: () => undefined }]), m('!stop'), 'no run')).toBeUndefined();
-  });
-
+describe('comment commands', () => {
   it('lives outside src', () => {
     const files = readdirSync(join(import.meta.dirname, '..', 'src'), { recursive: true, encoding: 'utf8' }).filter(f =>
       f.endsWith('.ts')

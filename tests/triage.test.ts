@@ -16,7 +16,17 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { findSubjects, readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
-import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubjects, wrapRequest } from './fixtures.ts';
+import {
+  harnesses,
+  reply,
+  seeded,
+  start,
+  makeTell,
+  loadShippedGraph,
+  spySubjects,
+  wrapRequest,
+  makeCallLayer,
+} from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { type Run, type SessionEvent } from '../src/types.ts';
@@ -85,7 +95,7 @@ const run = async <A, E>(
   effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>
 ) => {
   const layer = Layer.mergeAll(
-    makeFolderLayer(where.tracker),
+    makeCallLayer(where.tracker),
     fileStore(where.data),
     hostSandbox(where.origin),
     replaySession(turns)
@@ -95,9 +105,9 @@ const run = async <A, E>(
 };
 
 const issues = (where: ReturnType<typeof world>) =>
-  Effect.runPromise(findSubjects().pipe(Effect.provide(makeFolderLayer(where.tracker))));
+  Effect.runPromise(findSubjects().pipe(Effect.provide(makeCallLayer(where.tracker))));
 const issue = (where: ReturnType<typeof world>, n: number) =>
-  Effect.runPromise(readSubject(n).pipe(Effect.provide(makeFolderLayer(where.tracker))));
+  Effect.runPromise(readSubject(n).pipe(Effect.provide(makeCallLayer(where.tracker))));
 const runs = (where: ReturnType<typeof world>) =>
   Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
 
@@ -165,7 +175,7 @@ describe('triage', () => {
                 )
               )(s)
             )
-          ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+          ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
           const layer = Layer.mergeAll(
             stopping,
             fileStore(where.data),
@@ -224,7 +234,7 @@ describe('triage', () => {
     expect(filed.body).toMatch(/## Done when[\s\S]*\n\nFound while working on #1$/);
     expect((await issue(where, 1)).events.some(m => m.comment?.body.startsWith('Split into'))).toBe(false);
 
-    const bot = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data));
+    const bot = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data));
     await Effect.runPromise(
       Effect.all([
         writeSubject(2, { kind: 'label', add: ['triage'] }),
@@ -899,7 +909,7 @@ describe('a pass', () => {
       tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload && !payload.cursor
         ? Effect.andThen(Deferred.succeed(slowLook, undefined), Effect.never)
         : undefined
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
     const layer = Layer.mergeAll(
       stalled,
       fileStore(where.data),

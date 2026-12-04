@@ -9,12 +9,22 @@ import { harnessSession } from '../src/harnesses.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
-import { getEventOutcome, isParked, makeEventWithCall } from '../src/verbs.ts';
+import { getEventOutcome, isParked } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, readSubjectEvents, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
-import { fakeDocker, harnesses, makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
-import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import {
+  fakeDocker,
+  harnesses,
+  makeEventWithCall,
+  makeTestGraph,
+  reply,
+  start,
+  wrote,
+  wrapRequest,
+  makeCallLayer,
+} from './fixtures.ts';
+import { folder } from '../examples/plugins/trackers/folder.ts';
 import { findStatus, git, issuePath, tmp, writePlugin, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { startTime } from './setup/global.ts';
 import {
@@ -76,7 +86,7 @@ describe('drive', () => {
       )
     );
     const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
+      makeCallLayer(where.tracker),
       fileStore(where.data),
       sandbox,
       replaySession([[start('a'), wrote('pending.txt', 'keep me\n'), reply({ kind: 'ask', question: 'Continue?' })]])
@@ -93,7 +103,7 @@ describe('drive', () => {
     if (kind === 'docker') {
       writeFileSync(`${work!.dir}.owner`, '999999:gone');
       const restarted = Layer.mergeAll(
-        makeFolderLayer(where.tracker),
+        makeCallLayer(where.tracker),
         fileStore(where.data),
         dockerSandbox({ data: where.data, origin: where.origin, cache: '' }),
         replaySession([[start('b'), reply({ kind: 'ask', question: 'Other run' })]])
@@ -139,7 +149,7 @@ describe('drive', () => {
           ),
       }))
     ).pipe(Layer.provide(dockerSandbox({ data: where.data, origin: where.origin, cache: '' })));
-    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, replaySession([]));
+    const layer = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), sandbox, replaySession([]));
     const done = await Effect.runPromise(
       runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small).pipe(
         Effect.provide(layer)
@@ -172,7 +182,7 @@ describe('drive', () => {
     const previous = process.env.PATH;
     process.env.PATH = `${bin}${delimiter}${previous}`;
     const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
+      makeCallLayer(where.tracker),
       fileStore(where.data),
       dockerSandbox({ data: where.data, origin: where.origin, cache: '' }),
       replaySession([])
@@ -315,7 +325,7 @@ describe('drive', () => {
       Object.entries(small.agents).map(([n, a]) => [n, { ...a, package: 'opencode-ai' }])
     );
     const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
+      makeCallLayer(where.tracker),
       fileStore(where.data),
       dockerSandbox({ data: where.data, origin: where.origin, cache: '' }),
       replaySession([[start('a'), reply({ kind: 'ask', question: 'Continue?' })]])
@@ -428,7 +438,7 @@ describe('drive', () => {
     expect(readFileSync(issuePath(where.tracker, 8), 'utf8')).toContain(
       '<!-- agentgraph status -->\n> ※ Waiting for an answer at review, step 3 of 4\n'
     );
-    expect(bodies(pr).at(-1)).toMatch(/^@\S+ still not right\n\nTo answer, reply `\/agent` and your answer/);
+    expect(bodies(pr).at(-1)).toMatch(/^@\S+ still not right\n\nTo answer, run `agi answer 7` and your answer/);
     expect(findStatus(where.tracker, 7)).toBe('needs-answer');
     expect(pr.pull).toMatchObject({ branch: 'agentgraph/7', base: 'main' });
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello world');
@@ -991,7 +1001,7 @@ describe('drive', () => {
       Sandbox,
       Effect.map(Sandbox, s => ({ ...s, checkout: () => Effect.fail(new SandboxError({ reason: 'host', detail })) }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
-    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), missing, replaySession([]));
+    const layer = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), missing, replaySession([]));
     const parked = await Effect.runPromise(runSteps(w, fresh(), graph).pipe(Effect.provide(layer)));
     expect(parked).toMatchObject({ status: 'waiting', waiting: { on: 'engine' } });
     const outcomes = readTrace(where.data, 'run-7').flatMap(t => ('outcome' in t ? [t.outcome] : []));
@@ -1062,7 +1072,7 @@ describe('drive', () => {
     const session = harnessSession({ data: where.data, proxy: { url: 'http://proxy', keys }, harnesses }).pipe(
       Layer.provide(sandbox)
     );
-    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, session);
+    const layer = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), sandbox, session);
     await Effect.runPromise(runSteps(w, fresh(), graph).pipe(Effect.provide(layer)));
     const text = readFileSync(join(where.data, 'run-7', 'trace.jsonl'), 'utf8');
     expect(text).toContain('"prompt"');
@@ -1104,7 +1114,7 @@ describe('setup', () => {
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
+      makeCallLayer(where.tracker),
       fileStore(where.data),
       sandbox,
       replaySession(stopping().slice(0, 1))
@@ -1134,7 +1144,7 @@ describe('setup', () => {
       proxy: { url: 'http://proxy', keys: Redacted.make('') },
       harnesses,
     }).pipe(Layer.provide(sandbox));
-    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, session);
+    const layer = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), sandbox, session);
     await Effect.runPromise(runSteps(w, fresh(), { ...graph, setup: 'test -e README.md' }).pipe(Effect.provide(layer)));
     const trace = readTrace(where.data, 'run-7');
     expect(trace.flatMap(t => ('setup' in t ? [t.setup.used] : []))).toContainEqual(used);
@@ -1152,7 +1162,7 @@ describe('setup', () => {
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
+      makeCallLayer(where.tracker),
       fileStore(where.data),
       sandbox,
       replaySession(stopping())

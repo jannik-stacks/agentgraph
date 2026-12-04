@@ -2,7 +2,6 @@ import { formatSpend } from './trace.ts';
 import { makeStudioRunUrl, type Event, type Issue, type IssueStatus, type Subject } from './event.ts';
 import { formatFailedTryFeedback, formatParagraphs, formatOutcomeDetail } from './workflow.ts';
 import { isCommand, unmarkedNote } from './verbs.ts';
-import type { Syntax } from './plugin.ts';
 import { formatReason, type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
 
 export type IssueWithPull = { issue: Issue & { events: Event[] }; pull?: Issue & { events: Event[] } };
@@ -146,15 +145,7 @@ const formatUpdate = (text: string, run: Run, pull?: string, studio?: string) =>
     [pull && `Pull request: ${pull}`, studio && `Run: ${makeStudioRunUrl(studio, run.id)}`].filter(Boolean).join('\n'),
   ]);
 
-export function proposeQuestion(
-  before: Run | undefined,
-  run: Run,
-  t: IssueWithPull,
-  runs: Run[],
-  studio?: string,
-  syntax?: Pick<Syntax, 'format' | 'gesture'>,
-  label?: string
-) {
+export function proposeQuestion(before: Run | undefined, run: Run, t: IssueWithPull, runs: Run[], studio?: string) {
   const reason = formatReason(run);
   if (
     run.status !== 'waiting' ||
@@ -166,9 +157,7 @@ export function proposeQuestion(
   const events = getEvents(t).filter(m => m.trusted && !m.bot);
   const pull = (t.pull ?? (t.issue.pull ? t.issue : undefined))?.url;
   const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
-  const act = (verb: string, tail = '') =>
-    syntax?.gesture?.(verb, label) ??
-    `${syntax ? 'reply' : 'run'} \`${syntax ? syntax.format({ verb }) : `agi ${verb} ${verb === 'resume' ? run.id : run.subject.id}`}\`${tail}`;
+  const act = (verb: string, tail = '') => `run \`agi ${verb} ${verb === 'resume' ? run.id : run.subject.id}\`${tail}`;
   const hint =
     run.waiting && 'why' in run.waiting
       ? `${reason}\n\nTo end the run, ${act('stop')}.`

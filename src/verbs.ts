@@ -1,6 +1,5 @@
 import { Result, Schema } from 'effect';
 import { type Event, type Move, type VerbCall, isRunOn } from './event.ts';
-import type { Syntax } from './plugin.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { CommandSettings, Outcome, Run } from './types.ts';
 import { isHumanWaitStep, isRunDone, type Workflow } from './workflow.ts';
@@ -64,30 +63,6 @@ export const isVerb = (verb: string): verb is Verb => Object.hasOwn(verbTable, v
 export const isCommand = (m: Pick<Event, 'call'>) =>
   m.call !== undefined && (m.call.verb !== 'answer' || m.call.workflow !== undefined);
 
-const findSyntax = (
-  graph: { workflows: Record<string, Workflow>; registry: { syntaxes: readonly Omit<Syntax, 'format'>[] } },
-  m: Event
-) => {
-  const workflows = Object.values(graph.workflows)
-    .filter(w => w.on.issue_comment)
-    .map(w => w.name);
-  return graph.registry.syntaxes.flatMap(syntax => {
-    const call = syntax.match(m, { workflows });
-    return call ? [{ syntax, call }] : [];
-  })[0];
-};
-
-export const makeEventWithCall = (graph: Parameters<typeof findSyntax>[0], m: Event): Event => {
-  if (!m.trusted || m.call) return m;
-  const found = findSyntax(graph, m);
-  return found ? { ...m, call: found.call } : m;
-};
-
-export const formatRefusal = (graph: Parameters<typeof findSyntax>[0], m: Event, why: string) => {
-  const refuse = findSyntax(graph, m)?.syntax.refuse;
-  return refuse ? refuse(why, m) : why;
-};
-
 export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event => ({
   id: call.id,
   issue,
@@ -108,7 +83,7 @@ export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event =>
 });
 
 export function pickVerbTarget(
-  graph: Parameters<typeof findSyntax>[0] & { commands?: typeof CommandSettings.Type },
+  graph: { workflows: Record<string, Workflow>; commands?: typeof CommandSettings.Type },
   runs: Run[],
   m: Event,
   router: string | undefined,

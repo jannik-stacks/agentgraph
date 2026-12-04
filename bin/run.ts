@@ -454,7 +454,6 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
   let graph = known;
   trackerSetup = setup;
   const writer = setup.layer(current.trust, i.owner);
-  const format = (await readConfiguredPlugins(current.config)).syntaxes[0]?.format;
   const lock = callVerbs.has(verb)
     ? await createLoopLock(i.checkout, pid =>
         console.error(`waiting for the stopping loop (pid ${pid}) to exit`)
@@ -483,11 +482,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
   const act = <A>(call: Parameters<typeof runLocalActions<A, unknown>>[1]) =>
     Effect.runPromise(
       runLocalActions(
-        makeInstanceHost(
-          { data: i.data, ...(format && { format }) },
-          { layer: writer, local: setup.local },
-          { drive: startInstruction }
-        ),
+        makeInstanceHost({ data: i.data }, { layer: writer, local: setup.local }, { drive: startInstruction }),
         call
       )
     ).catch((e: Error) => fail(e.message, 1));
@@ -506,7 +501,6 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
       {
         instance: i,
         layer: trust => setup.layer(trust ?? current.trust, i.owner),
-        ...(format && { format }),
         sync: async () => void (await synced()),
         prepare: async nothing => (await prepare(i, await synced(), nothing)).loaded,
         drive: (issue, labels) => runIssueInForeground(i, issue, graph, labels),

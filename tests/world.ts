@@ -12,7 +12,7 @@ import type { Graph } from '../src/folder.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, result, seeded, start, wrapRequest } from './fixtures.ts';
+import { makeTestGraph, readCalls, result, seeded, start, wrapRequest } from './fixtures.ts';
 import { readSubjectEvents, SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { pickTriggerSettings } from '../src/run/events.ts';
@@ -31,7 +31,7 @@ import {
   TrackerError,
 } from '../src/types.ts';
 
-export const replyHint = 'To answer, reply `/agent` and your answer. To end the run, reply `/agent:stop`.';
+export const replyHint = 'To answer, run `agi answer 7` and your answer. To end the run, run `agi stop 7`.';
 export const graph = makeTestGraph('kit', {
   types: { run: '! grep -q TODO hello.txt' },
   safety: { run: '! test -e secret.txt' },
@@ -106,6 +106,7 @@ export const services = (
     Subjects,
     Effect.map(Subjects, s =>
       [
+        readCalls,
         wrapRequest(WriteSubject, (payload, _, send) =>
           Effect.andThen(
             Effect.andThen(
@@ -153,7 +154,8 @@ export const takeStarts = async (
     graph,
     tracker: 'folder',
     instancesChanged: { folder: more => instancesChanged.folder!({ data: where.data, env: {}, ...more }) },
-    readEvents: since => run(readSubjectEvents(since, pickTriggerSettings(graph))),
+    readEvents: since =>
+      run(readSubjectEvents(since, pickTriggerSettings(graph))).then(found => found.map(({ call: _, ...m }) => m)),
     drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
     lap: () => {},
     sweep: () => {},

@@ -6,7 +6,6 @@ import { Effect, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
-import { comments } from '../examples/plugins/comments.ts';
 import { writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 
 import { runInstruction } from '../src/run/instruction.ts';
@@ -49,10 +48,7 @@ type LocalClient = Parameters<Parameters<typeof runActions>[2]>[0];
 
 it('reads runs, labels and tracker issues of its one instance and acts through the action client', async () => {
   const { data, tracker, issue } = await makeInstance();
-  const host = makeInstanceHost(
-    { data, format: comments().syntax!.format },
-    { layer: makeFolderLayer(tracker, 'morgan', ['morgan']), local: true }
-  );
+  const host = makeInstanceHost({ data }, { layer: makeFolderLayer(tracker, 'morgan', ['morgan']), local: true });
   const read = await callLocal(host, client =>
     Effect.all({
       records: host.store.listRecords(),
@@ -73,8 +69,8 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
     records: ['r1'],
     issues: ['Trend'],
     labels: { arm: 'base' },
-    shown: [['/agent go on']],
-    comments: ['/agent go on'],
+    shown: [['go on']],
+    comments: ['go on'],
   });
 });
 

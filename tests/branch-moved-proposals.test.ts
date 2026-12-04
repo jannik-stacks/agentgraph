@@ -11,8 +11,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote, makeTell, wrapRequest } from './fixtures.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import { makeTestGraph, reply, start, wrote, makeTell, wrapRequest, makeCallLayer } from './fixtures.ts';
 import { git, issuePath, makeIssueSubject } from './kit.ts';
 import {
   world,
@@ -61,7 +60,7 @@ describe('a run branch that moved', () => {
           return send;
         })(s)
       )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
     const proposals: Proposal[] = [
       makeTell(8, 'Remember this'),
       push,
@@ -152,7 +151,7 @@ describe('a run branch that moved', () => {
           return send;
         })(s)
       )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
     const proposals = ['First part', 'Second part'].map(title => ({
       kind: 'issue',
       title,
@@ -224,7 +223,7 @@ describe('a run branch that moved', () => {
       })
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
+      makeCallLayer(where.tracker),
       fileStore(where.data),
       sandbox,
       replaySession([[start('a'), wrote('hello.txt', 'hi'), reply(push, pull)]])
@@ -390,7 +389,7 @@ describe('a run branch that moved', () => {
           return p.kind === 'push' ? pushed(p, send) : send;
         })(s)
       )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
     const layer = Layer.mergeAll(failing, fileStore(where.data), hostSandbox(where.origin), replaySession(turns));
     const drive = (replyTo?: Run['replyTo']) =>
       Effect.runPromise(

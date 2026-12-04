@@ -1,6 +1,5 @@
 import { isRunOn } from './event.ts';
 import { randomUUID } from 'node:crypto';
-import type { Syntax } from './plugin.ts';
 import { Effect, Layer, Schedule, Stream } from 'effect';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
@@ -27,7 +26,7 @@ export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, dat
   );
 
 export const makeInstanceHost = (
-  config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks']; format?: Syntax['format'] },
+  config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] },
   tracker?: { layer: Layer.Layer<Subjects>; local?: true | undefined },
   local?: { drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
@@ -71,12 +70,7 @@ export const makeInstanceHost = (
       }).pipe(Effect.mapError(fail)),
     say: ({ issue, text }) =>
       (!tracker || tracker.local
-        ? provided(
-            writeProposal(issue, {
-              kind: 'comment',
-              body: config.format?.({ verb: 'answer', input: { text } }) ?? text,
-            })
-          )
+        ? provided(writeProposal(issue, { kind: 'comment', body: text }))
         : Effect.fail(new TrackerError({ message: 'comment on the tracker; this host does not post there' }))
       ).pipe(Effect.asVoid, Effect.mapError(fail)),
     log: ({ hash }) =>

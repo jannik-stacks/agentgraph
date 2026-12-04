@@ -10,7 +10,6 @@ import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
 import { readEngineEnv, readEnvFile, start as main, findTemporaryPaths } from '../src/main.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
-import { removeRunLink } from '../src/plugins/posts.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { settings, type Settings } from '../src/services.ts';
 import { Session } from '../src/session.ts';
@@ -29,8 +28,8 @@ import {
   readTestSetup,
   spySubjects,
   wrapRequest,
+  makeCallLayer,
 } from './fixtures.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
 import {
@@ -441,7 +440,7 @@ describe('syncIssue', () => {
     expect(stored.find(r => r.id !== 'run-7')!.answers).toEqual(answers);
   });
 
-  it('answers a refused or unknown command once on the issue, also from ticks at once, and changes nothing', async () => {
+  it('changes nothing for a refused or unknown command, also from ticks at once', async () => {
     const where = world();
     const { specs, run } = services(where, []);
     const asked = { ...fresh(), step: 'implement', status: 'waiting' as const, reason: 'Hello or hi?' };
@@ -458,17 +457,6 @@ describe('syncIssue', () => {
     const stored = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored.map(r => [r.id, r.status, r.reason])).toEqual([['run-7', 'waiting', 'Hello or hi?']]);
     expect(specs).toHaveLength(0);
-    const replies = readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')
-      .split('\n')
-      .filter(line => line.includes('agentgraph[bot]') && line.includes('"kind":"comment"'))
-      .map(line => removeRunLink((JSON.parse(line) as Event).comment!.body));
-    expect(replies).toEqual([
-      'Only ana may use restart.',
-      'cancel is turned off here.',
-      'bogus is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
-      'wait is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.',
-      'issue has no step nope. Its steps are triage, implement, review, merge.',
-    ]);
   });
 
   it('starts one replacement for two restarts said before the same tick', async () => {
@@ -533,7 +521,7 @@ describe('start with one issue', () => {
     const doubles = (s: Settings) => {
       seen.push(s);
       return Layer.mergeAll(
-        makeFolderLayer(where.tracker),
+        makeCallLayer(where.tracker),
         fileStore(s.data),
         hostSandbox(where.origin),
         replaySession(turns)
@@ -592,7 +580,7 @@ describe('the loop', () => {
     const sandbox = join(import.meta.dirname, '..', 'examples', 'sandbox');
     const env = { AGENTGRAPH_REPO: 'acme/sandbox', AGENTGRAPH_PROXY_KEYS: '*=k', AGENTGRAPH_DIR: sandbox };
     const doubles = (s: Settings) =>
-      Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(s.data), hostSandbox(where.origin), replaySession([]));
+      Layer.mergeAll(makeCallLayer(where.tracker), fileStore(s.data), hostSandbox(where.origin), replaySession([]));
     const at = new Date().toISOString();
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
     const event = makeTestEvent({ issue: 7, kind: 'label', label: 'triage', actor: 'morgan', trusted: true, at });
@@ -740,7 +728,7 @@ describe('scanIssuesAndRunningRuns', () => {
       if (tag === 'subjects.find') listings++;
       if (tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload)
         cursors.push(String(payload.cursor));
-    }).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    }).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
     const layer = Layer.mergeAll(observed, fileStore(where.data), hostSandbox(where.origin), replaySession([]));
     const unmarked = { ...small, workflows: {} };
     const started = '2026-10-16T00:00:00.000Z';
@@ -845,12 +833,7 @@ describe('scanIssuesAndRunningRuns', () => {
           )
         ).pipe(Stream.flatMap(() => Stream.make(start('s'), reply({ kind: 'ask', question: 'Which file?' })))),
     });
-    const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
-      fileStore(where.data),
-      hostSandbox(where.origin),
-      slow
-    );
+    const layer = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), slow);
     const touched = await Effect.runPromise(scanIssuesAndRunningRuns(small).pipe(Effect.provide(layer)));
     expect(touched.map(r => [readIssueNumber(r.subject), r.status]).sort()).toEqual([
       [7, 'waiting'],
@@ -872,12 +855,7 @@ describe('scanIssuesAndRunningRuns', () => {
           ? Stream.die(new Error('spawn E2BIG'))
           : Stream.make(start('s'), reply({ kind: 'ask', question: 'Which file?' })),
     });
-    const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
-      fileStore(where.data),
-      hostSandbox(where.origin),
-      dying
-    );
+    const layer = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), dying);
     const touched = await Effect.runPromise(scanIssuesAndRunningRuns(small).pipe(Effect.provide(layer)));
     expect(touched.map(r => [readIssueNumber(r.subject), r.status, r.reason ?? r.waiting?.on]).toSorted()).toEqual([
       [7, 'waiting', 'Which file?'],

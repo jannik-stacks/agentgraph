@@ -14,8 +14,8 @@ import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, spySubjects, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import { makeTestGraph, reply, start, spySubjects, wrapRequest, makeCallLayer } from './fixtures.ts';
 import { issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Graph } from '../src/folder.ts';
 import { comment, fresh, readChecks, readTrace, say, services, takeStarts, world, makeTestEvent } from './world.ts';
@@ -56,30 +56,31 @@ const setup = (sessions: number, holdSweep = false) => {
   let listings = 0;
   const cursors: string[] = [];
   const { promise: holding, resolve: hold } = Promise.withResolvers<void>();
-  const tracker = Layer.effect(
-    Subjects,
-    Effect.map(Subjects, s =>
-      wrapRequest(WriteSubject, (payload, subject, send) =>
-        Effect.gen(function* () {
-          if (Number(subject?.id) === 7 && holdSweep && payload.proposal.kind === 'react') {
-            hold();
-            yield* Effect.promise(() => sweepHeld);
-          }
-          return yield* send;
+  const tracker = (base: Layer.Layer<Subjects>) =>
+    Layer.effect(
+      Subjects,
+      Effect.map(Subjects, s =>
+        wrapRequest(WriteSubject, (payload, subject, send) =>
+          Effect.gen(function* () {
+            if (Number(subject?.id) === 7 && holdSweep && payload.proposal.kind === 'react') {
+              hold();
+              yield* Effect.promise(() => sweepHeld);
+            }
+            return yield* send;
+          })
+        )(s)
+      )
+    ).pipe(
+      Layer.provideMerge(
+        spySubjects((tag, subject, payload) => {
+          if (tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload)
+            cursors.push(String(payload.cursor));
+          if (tag === 'subjects.find') listings++;
+          if (tag === 'subject.read' && subject) looked.push(Number(subject.id));
         })
-      )(s)
-    )
-  ).pipe(
-    Layer.provideMerge(
-      spySubjects((tag, subject, payload) => {
-        if (tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload)
-          cursors.push(String(payload.cursor));
-        if (tag === 'subjects.find') listings++;
-        if (tag === 'subject.read' && subject) looked.push(Number(subject.id));
-      })
-    ),
-    Layer.provideMerge(makeFolderLayer(where.tracker))
-  );
+      ),
+      Layer.provideMerge(base)
+    );
   let reads = 0;
   const store = Layer.effect(
     Store,
@@ -92,7 +93,7 @@ const setup = (sessions: number, holdSweep = false) => {
         }),
     }))
   ).pipe(Layer.provide(fileStore(where.data)));
-  const layer = Layer.mergeAll(tracker, store, hostSandbox(where.origin), session);
+  const layer = Layer.mergeAll(tracker(makeCallLayer(where.tracker)), store, hostSandbox(where.origin), session);
   const drives = makeDrivePool();
   const slots = { sessions: makeSlots(), parallel: makeSlots() };
   const pass = (g: Graph = graph) =>
@@ -104,7 +105,9 @@ const setup = (sessions: number, holdSweep = false) => {
     );
   let cursor = '2026-10-16T00:00:00.000Z';
   const poll = async () => {
-    const events = await Effect.runPromise(readSubjectEvents(cursor).pipe(Effect.provide(layer)));
+    const events = await Effect.runPromise(
+      readSubjectEvents(cursor).pipe(Effect.provide(tracker(makeFolderLayer(where.tracker))))
+    );
     await Effect.runPromise(appendInboxEvents(where.data, events));
     await takeStarts(where, services(where, []).run, graph);
     cursor = pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
@@ -171,47 +174,44 @@ const locks = (data: string) =>
   existsSync(join(data, '.locks')) ? readdirSync(join(data, '.locks')).filter(f => f.endsWith('.lock')) : [];
 
 describe('loop drives', () => {
-  it.each(['comment', 'label'] as const)(
-    'hears a trusted %s before a long sweep ends and handles it once',
-    async kind => {
-      const loop = setup(2, true);
-      let finished = false;
-      const sweep = loop.pass().then(runs => {
-        finished = true;
-        return runs;
-      });
-      try {
-        await loop.holding;
-        loop.ask(kind);
-        const cursor = await loop.poll();
-        await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
-        const before = [...loop.looked];
-        const listings = loop.listings();
-        await loop.poll();
-        expect([finished, loop.looked, loop.listings(), cursor]).toEqual([
-          false,
-          before,
-          listings,
-          '2026-10-16T00:01:00.000Z',
-        ]);
-        loop.releaseSweep();
-        await sweep;
-        await loop.pass();
-        const second = await loop.withStore(s => s.list({ subject: makeIssueSubject(9) }));
-        expect(second).toHaveLength(1);
-        expect([
-          readTrace(loop.where.data, second[0]!.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')
-            .length,
-          readFileSync(issuePath(loop.where.tracker, 9, 'reactions'), 'utf8'),
-        ]).toEqual(kind === 'comment' ? [1, 'eyes 2026-10-16T00:01:00.000Z\n'] : [0, 'eyes #9\n']);
-      } finally {
-        loop.releaseSweep();
-        loop.release();
-        await sweep;
-        await loop.drives.stop();
-      }
+  it.each(['label'] as const)('hears a trusted %s before a long sweep ends and handles it once', async kind => {
+    const loop = setup(2, true);
+    let finished = false;
+    const sweep = loop.pass().then(runs => {
+      finished = true;
+      return runs;
+    });
+    try {
+      await loop.holding;
+      loop.ask(kind);
+      const cursor = await loop.poll();
+      await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
+      const before = [...loop.looked];
+      const listings = loop.listings();
+      await loop.poll();
+      expect([finished, loop.looked, loop.listings(), cursor]).toEqual([
+        false,
+        before,
+        listings,
+        '2026-10-16T00:01:00.000Z',
+      ]);
+      loop.releaseSweep();
+      await sweep;
+      await loop.pass();
+      const second = await loop.withStore(s => s.list({ subject: makeIssueSubject(9) }));
+      expect(second).toHaveLength(1);
+      expect([
+        readTrace(loop.where.data, second[0]!.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')
+          .length,
+        readFileSync(issuePath(loop.where.tracker, 9, 'reactions'), 'utf8'),
+      ]).toEqual([0, 'eyes #9\n']);
+    } finally {
+      loop.releaseSweep();
+      loop.release();
+      await sweep;
+      await loop.drives.stop();
     }
-  );
+  });
 
   it('reads only since the cursor for quiet or untrusted polls, even with old ended runs', async () => {
     const loop = setup(2);
@@ -255,7 +255,7 @@ describe('loop drives', () => {
       const looked = loop.looked.length;
       await loop.poll();
       expect([loop.looked.length, loop.due(), ticks]).toEqual([looked, [7], []]);
-      loop.ask();
+      loop.ask('label');
       say(loop.where, comment(9, 'morgan', true, '/agent', '2026-10-16T00:02:00.000Z'));
       const before = loop.cursors.length;
       await loop.poll();
@@ -604,7 +604,7 @@ describe('loop drives', () => {
     await Effect.runPromise(
       runSteps({ ...flow, steps }, run, { ...small, workflows: { issue: { ...flow, steps } } }).pipe(
         Effect.provide(
-          Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
+          Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
         )
       )
     );

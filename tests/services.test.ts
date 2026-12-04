@@ -18,7 +18,7 @@ import { makeFolderLayer, writeIssueFile } from '../examples/plugins/trackers/fo
 import type { Subject } from '../src/event.ts';
 import { fileStore } from '../src/store.ts';
 import { readIssueWithPull } from '../src/run/events.ts';
-import { fresh, graph, w, world } from './world.ts';
+import { fresh, w, world } from './world.ts';
 import { git, makeIssueSubject, tmp } from './kit.ts';
 
 const read = (name: string) =>
@@ -215,7 +215,7 @@ it('reads a run subject through its own plugin, not the active tracker', async (
   ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
   const run = { ...fresh(), subject: { plugin: 'elsewhere', id: '7' } };
   await Effect.runPromise(
-    readIssueWithPull(w, run, graph).pipe(Effect.provide(Layer.mergeAll(recording, fileStore(where.data))))
+    readIssueWithPull(w, run).pipe(Effect.provide(Layer.mergeAll(recording, fileStore(where.data))))
   );
   expect(seen[0]).toEqual({ plugin: 'elsewhere', id: '7' });
 });

@@ -1,8 +1,8 @@
-import type { Subject, VerbCall } from '../src/event.ts';
-import { comments } from '../examples/plugins/comments.ts';
+import type { Event, EventCall, Subject, VerbCall } from '../src/event.ts';
 import { eyes, limits } from '../src/plugins/index.ts';
 import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';
 import { Subjects } from '../src/subjects.ts';
+import { isVerb } from '../src/verbs.ts';
 import type { Rpc } from 'effect/rpc';
 import type { PluginRequest } from '../src/requests.ts';
 import { type TrackerError, type Check, type SessionEvent } from '../src/types.ts';
@@ -13,10 +13,11 @@ import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
 import settings from '../examples/plugins/trackers/agentgraph.config.ts';
 import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src/folder.ts';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { readInstanceEnv } from '../src/main.ts';
 import type { makeTrackerSetup } from '../src/services.ts';
 import type { Result } from '../src/result.ts';
-import type { Problem } from '../src/workflow.ts';
+import type { Problem, Workflow } from '../src/workflow.ts';
 import { commit, git, tmp } from './kit.ts';
 
 export const { harnesses } = settings;
@@ -179,7 +180,6 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       verbs: {},
       hooks: shared.hooks,
       keys: shared.keys,
-      syntaxes: [comments().syntax!],
       triggers: builtinTriggers,
       instancesChanged: {},
       runners: {},
@@ -294,22 +294,38 @@ export const makeCliCall = (verb: string, fields: Partial<VerbCall> = {}): VerbC
   ...fields,
 });
 
+export const readCall = (body: string, isWorkflow: (name: string) => boolean): EventCall | undefined => {
+  const found = /(?<![\w./-])(?:\/agent|@agent)(?![\w/-])/i.exec(body);
+  if (!found) return undefined;
+  const rest = body.slice(found.index + found[0].length);
+  const command = /^:(\S+)/.exec(rest)?.[1];
+  const said = rest.slice(command === undefined ? 0 : command.length + 1).replace(/^[\s,:]+/, '');
+  const text = `${body.slice(0, found.index).trimEnd()} ${said}`.trim().replace(/^:+/, '');
+  const words = command?.split(':') ?? [];
+  const workflow = isWorkflow(words[0] ?? '') ? words.shift() : undefined;
+  const [verb = 'answer', step, ...extra] = words;
+  const key = { answer: 'text', start: 'text', stop: 'why' }[verb];
+  return {
+    verb: extra.length ? command! : verb,
+    ...(workflow !== undefined && { workflow }),
+    input: { ...(step !== undefined && { step }), ...(key && { [key]: text }) },
+  };
+};
+
+export const makeEventWithCall = (graph: { workflows: Record<string, Workflow> }, m: Event): Event => {
+  const workflows = new Set(
+    Object.values(graph.workflows)
+      .filter(w => w.on.issue_comment)
+      .map(w => w.name)
+  );
+  const call = m.trusted && !m.call && m.comment ? readCall(m.comment.body, name => workflows.has(name)) : undefined;
+  return call ? { ...m, call } : m;
+};
+
 export const makeTell = (issue: number, text: string, workflows = ['plan']) => ({
   kind: 'tell' as const,
   issue,
-  ...comments().syntax!.match(
-    {
-      id: 'tell',
-      issue,
-      kind: 'comment',
-      actor: 'run',
-      bot: false,
-      trusted: true,
-      at: '',
-      comment: { id: '', author: 'run', at: '', body: `/agent${text.startsWith(':') ? '' : ' '}${text}` },
-    },
-    { workflows }
-  )!,
+  ...readCall(`/agent${text.startsWith(':') ? '' : ' '}${text}`, name => workflows.includes(name))!,
 });
 
 export const spySubjects = (
@@ -355,3 +371,17 @@ export const wrapRequest =
         ? (wrap(payload as never, subject, s.send(sent, payload, subject, operation) as never) as never)
         : s.send(sent, payload, subject, operation),
   });
+
+const markCall = (m: Event): Event => {
+  const call = m.trusted && !m.call && m.comment ? readCall(m.comment.body, name => !isVerb(name)) : undefined;
+  return call ? { ...m, call } : m;
+};
+
+export const readCalls = (s: Subjects['Service']): Subjects['Service'] => ({
+  ...s,
+  read: subject => Effect.map(s.read(subject), found => ({ ...found, events: found.events.map(markCall) })),
+  events: (cursor, on) => Effect.map(s.events(cursor, on), found => found.map(markCall)),
+});
+
+export const makeCallLayer = (...args: Parameters<typeof makeFolderLayer>) =>
+  Layer.effect(Subjects, Effect.map(Subjects, readCalls)).pipe(Layer.provide(makeFolderLayer(...args)));

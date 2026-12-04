@@ -94,12 +94,6 @@ export {
 } from './requests.ts';
 export type { Event, EventCall, Move, Issue };
 
-export type Syntax = {
-  match: (event: Event, context: { workflows: readonly string[] }) => EventCall | undefined;
-  format: (call: Pick<EventCall, 'verb'> & Partial<EventCall>) => string;
-  gesture?: (verb: string, label?: string) => string | undefined;
-  refuse?: (why: string, event: Event) => string | undefined;
-};
 export type Trigger<W = unknown> = { settingsSchema: Schema.Codec<W, unknown> };
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
@@ -110,7 +104,6 @@ type Written = { why: string } | Record<'ref' | 'base' | 'stat', string>;
 export type CliHost = {
   instance: { data: string; dir: string; checkout: string; owner: string };
   layer: (trust?: readonly string[]) => Layer.Layer<Subjects>;
-  format?: Syntax['format'];
   sync: () => Promise<void>;
   prepare: (nothing: string) => Promise<unknown>;
   drive: (issue: number, labels?: Record<string, string>) => Promise<void>;
@@ -216,7 +209,7 @@ type PluginHooks<S, K> = {
 
 const hookKinds = ['status', 'delivery', 'session'] as const;
 
-const fields = ['runner', 'syntax', 'triggers', 'key', 'claims'] as const;
+const fields = ['runner', 'triggers', 'key', 'claims'] as const;
 
 export const makePlugin = <
   S = undefined,
@@ -229,7 +222,6 @@ export const makePlugin = <
   definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'tools' | 'on' | 'page' | (typeof fields)[number]> & {
     key?: Schema.Codec<K, unknown>;
     claims?: readonly { at: KeyLocation | 'on'; key: string; schema: Schema.Top }[];
-    syntax?: Syntax;
     runner?: RunnerFactory<S, L>;
     page?: {
       title: string;
@@ -276,14 +268,6 @@ const PluginFile = Schema.Struct({
     })
   ),
   env: Schema.optional(Schema.Array(Schema.String)),
-  syntax: Schema.optional(
-    Schema.Struct({
-      match: Fn<Syntax['match']>(),
-      format: Fn<Syntax['format']>(),
-      gesture: Schema.optionalKey(Fn<NonNullable<Syntax['gesture']>>()),
-      refuse: Schema.optionalKey(Fn<NonNullable<Syntax['refuse']>>()),
-    })
-  ),
   runner: Schema.optional(Fn<RunnerFactory<unknown>>()),
   triggers: Schema.optional(
     Schema.Record(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)), Schema.Struct({ settingsSchema: Codec }))
@@ -392,7 +376,6 @@ export const readPlugins = async (
   } & Partial<
     Record<(typeof hookKinds)[number], (input: unknown, context: HookContext<unknown, unknown>) => Promise<unknown>>
   >)[] = [];
-  const syntaxes: Syntax[] = [];
   const triggers: Record<string, Trigger & { plugin: string }> = {};
   const claims: KeyClaim[] = [];
   const instancesChanged: Record<
@@ -457,7 +440,6 @@ export const readPlugins = async (
     });
     const readKey = (key: unknown) =>
       plugin.key && key !== undefined ? Schema.decodeUnknownSync(plugin.key)(key) : key;
-    if (plugin.syntax) syntaxes.push(plugin.syntax);
     const own = plugin.key
       ? (['settings', 'workflow', 'step'] as const).map(at => ({ at, key: name, schema: plugin.key! }))
       : [];
@@ -523,7 +505,6 @@ export const readPlugins = async (
     tools,
     pages,
     hooks,
-    syntaxes,
     triggers,
     keys: makeKeyClaims(claims),
     instancesChanged,

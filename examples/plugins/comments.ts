@@ -1,16 +1,17 @@
-import { type EventCall, makePlugin } from '@jannik-stacks/agi/plugins';
+import { Schema } from 'effect';
+import { Rpc } from 'effect/rpc';
+import { definePlugin, engine, Refused } from '@jannik-stacks/agi/plugins';
 
-const marks = ['/agent', '@agent'];
-const mark = new RegExp(`(?<![\\w./-])(?:${marks.map(RegExp.escape).join('|')})(?![\\w/-])`, 'i');
-const texts: Record<string, string> = { answer: 'text', start: 'text', stop: 'why' };
+export const ReadComment = Rpc.make('comments.readComment', {
+  payload: { instance: Schema.String, subject: Schema.String, body: Schema.String },
+  success: Schema.Struct({ command: Schema.optionalKey(Schema.String) }),
+  error: Refused,
+});
 
-const parseRequest = (body: string) => {
-  const command = /^:(\S+)/.exec(body)?.[1];
-  const text = body.slice(command === undefined ? 0 : command.length + 1).replace(/^[\s,:]+/, '');
-  return { command, text: text.trim() };
-};
+const verbs = new Set(['answer', 'stop', 'cancel', 'restart', 'move']);
+const mark = /(?<![\w./-])(?:\/agent|@agent)(?![\w/-])/i;
 
-const findRequest = (body: string) => {
+const parseCommand = (body: string) => {
   let fenced = false;
   let offset = 0;
   for (const line of body.split('\n')) {
@@ -20,34 +21,46 @@ const findRequest = (body: string) => {
     if (fenced || /^\s*>/.test(line)) continue;
     const found = mark.exec(line);
     if (!found) continue;
-    const { command, text } = parseRequest(body.slice(start + found.index + found[0].length));
+    const after = body.slice(start + found.index + found[0].length);
+    const [token, name, step] = /^:([^:\s]+)(?::(\S+))?/.exec(after) ?? [];
     const before = body.slice(0, start + found.index).trimEnd();
-    return { command, text: `${before} ${text}`.trim().replace(/^:+/, '') };
+    const text = `${before} ${after.slice(token?.length ?? 0).replace(/^[\s,:]+/, '')}`.trim().replace(/^:+/, '');
+    return { name, step, text };
   }
   return undefined;
 };
 
 export const comments = () =>
-  makePlugin({
+  definePlugin({
     name: 'comments',
-    syntax: {
-      match: (event, { workflows }) => {
-        const request = event.kind === 'comment' && event.comment ? findRequest(event.comment.body) : undefined;
-        if (!request) return undefined;
-        const words = request.command?.split(':') ?? [];
-        const workflow = workflows.includes(words[0] ?? '') ? words.shift() : undefined;
-        const [verb = 'answer', step, ...extra] = words;
-        const text = texts[verb];
-        return {
-          verb: extra.length ? request.command! : verb,
-          ...(workflow !== undefined && { workflow }),
-          input: { ...(step !== undefined && { step }), ...(text && { [text]: request.text }) },
-        } satisfies EventCall;
-      },
-      format: ({ verb, workflow, input = {} }) => {
-        const words = [workflow, verb === 'answer' ? undefined : verb, input.step].filter(w => w !== undefined);
-        const text = input.text ?? input.why;
-        return `/agent${words.map(w => `:${w}`).join('')}${text ? ` ${text}` : ''}`;
+    handles: [ReadComment],
+    hooks: {
+      'comments.readComment': async ({ instance, subject, body }, { call }) => {
+        const command = parseCommand(body);
+        if (!command) return {};
+        const { name = 'answer', step, text } = command;
+        if (!verbs.has(name)) {
+          await call(engine.startRun, { instance, workflow: name, subject, ...(text && { text }) });
+          return { command: name };
+        }
+        const runs = (await call(engine.listRuns, { instance, subject })).toSorted((a, b) =>
+          a.started.localeCompare(b.started)
+        );
+        const run = runs.findLast(r => r.status === 'running' || r.status === 'waiting') ?? runs.at(-1);
+        if (!run) throw new Refused({ reason: `there is no run on ${subject}` });
+        const to = { id: run.id, instance };
+        if (name === 'answer') {
+          if (!text) throw new Refused({ reason: 'say what to tell the run after the command' });
+          await call(engine.tellRun, { ...to, text });
+        } else if (name === 'stop') await call(engine.stopRun, { ...to, why: text || 'a human said stop' });
+        else if (name === 'cancel') await call(engine.endSession, { ...to, why: text || 'a human cancelled it' });
+        else if (name === 'restart') await call(engine.restartRun, { ...to, ...(step && { step }) });
+        else {
+          const [move = '', ...why] = text.split(/\s+/);
+          if (move !== 'pass' && move !== 'back') throw new Refused({ reason: 'move takes pass or back' });
+          await call(engine.moveRun, { ...to, move, ...(why.length > 0 && { why: why.join(' ') }) });
+        }
+        return { command: name };
       },
     },
   });

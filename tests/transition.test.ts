@@ -3,15 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Event } from '../src/event.ts';
 import type { Graph } from '../src/folder.ts';
 import { begin, makeRunWithFreshRound, transition } from '../src/workflow.ts';
-import {
-  getEventOutcome,
-  makeEventWithCall,
-  mergeOutcomes,
-  pickVerbTarget as pickCommandTarget,
-  unmarkedNote,
-} from '../src/verbs.ts';
-import { fixture } from './fixtures.ts';
-import { comments } from '../examples/plugins/comments.ts';
+import { getEventOutcome, mergeOutcomes, pickVerbTarget as pickCommandTarget, unmarkedNote } from '../src/verbs.ts';
+import { fixture, makeEventWithCall } from './fixtures.ts';
 import { type Outcome, type Run } from '../src/types.ts';
 
 const w = fixture('kit').workflows.issue!;
@@ -356,7 +349,7 @@ describe('getEventOutcome', () => {
     );
   const waiting = at('merge', { status: 'waiting' });
   const asked = at('implement', { status: 'waiting', reason: 'which API?' });
-  const kit = { ...fixture('kit'), registry: { syntaxes: [comments().syntax!] } };
+  const kit = fixture('kit');
   const heard = (run: Run, m: Event, commands: Graph['commands'] = {}, runs = [run]) =>
     getEventOutcome(w, run, m, pickCommandTarget({ ...kit, commands }, runs, m, undefined));
 
@@ -535,7 +528,7 @@ describe('getEventOutcome', () => {
       },
     };
     const pick = (body: string) => {
-      const m = makeEventWithCall({ ...dotted, registry: { syntaxes: [comments().syntax!] } }, {
+      const m = makeEventWithCall(dotted, {
         ...comment(body),
         call: undefined,
       } as never);

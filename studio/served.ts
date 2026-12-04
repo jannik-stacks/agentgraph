@@ -42,8 +42,7 @@ const makeServedHost = async (
   tracker?: Parameters<typeof EngineModule.makeInstanceHost>[1]
 ) => {
   const { makeInstanceHost } = await readModule<typeof EngineModule>('src/engine.ts');
-  const format = graph?.registry.syntaxes[0]?.format;
-  return makeInstanceHost({ data, ...(graph && { checks: graph.checks }), ...(format && { format }) }, tracker);
+  return makeInstanceHost({ data, ...(graph && { checks: graph.checks }) }, tracker);
 };
 
 export const readQuery = (req: IncomingMessage) => new URL(req.url ?? '/', 'http://studio').searchParams;

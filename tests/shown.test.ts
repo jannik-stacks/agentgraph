@@ -1,7 +1,6 @@
 import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
 import { formatRunMark, makeBodyWithStatus, makeStatusLabel, removeRunLink } from '../src/plugins/posts.ts';
-import { comments } from '../examples/plugins/comments.ts';
 import { context, findIssueStatus, formatStatusHeader, proposeQuestion, type IssueWithPull } from '../src/context.ts';
 import { type Issue } from '../src/event.ts';
 
@@ -40,7 +39,7 @@ const on = (pull?: Issue, events = [spoke('maintainer'), spoke('bot[bot]')]): Is
   ...(pull && { pull: { ...pull, events: [] } }),
 });
 const bodies = (before: Run | undefined, now: Run, t = on(), runs: Run[] = []) =>
-  proposeQuestion(before, now, t, runs, 'http://studio:5492/', comments().syntax!).map(p => p.body);
+  proposeQuestion(before, now, t, runs, 'http://studio:5492/').map(p => p.body);
 
 describe('the issue status', () => {
   it('comes from the runs on the issue', () => {
@@ -123,11 +122,7 @@ describe('the question', () => {
   it('is asked once, mentioning who last spoke', () => {
     const asked = { ...run, status: 'waiting' as const, reason: 'Which one?' };
     expect(bodies(run, asked, on())).toEqual([
-      '@maintainer Which one?\n\nTo answer, reply `/agent` and your answer. To end the run, reply `/agent:stop`.\n\nRun: http://studio:5492/runs/issue-7',
-    ]);
-    const labels = { ...comments().syntax!, gesture: (verb: string) => `add the \`agent:${verb}\` label` };
-    expect(proposeQuestion(run, asked, on(), [], undefined, labels, 'agent:ready').map(p => p.body)).toEqual([
-      '@maintainer Which one?\n\nTo answer, add the `agent:answer` label. To end the run, add the `agent:stop` label.',
+      '@maintainer Which one?\n\nTo answer, run `agi answer 7` and your answer. To end the run, run `agi stop 7`.\n\nRun: http://studio:5492/runs/issue-7',
     ]);
     expect(proposeQuestion(run, asked, on(), []).map(p => p.body)).toEqual([
       '@maintainer Which one?\n\nTo answer, run `agi answer 7` and your answer. To end the run, run `agi stop 7`.',
@@ -142,7 +137,7 @@ describe('the question', () => {
   it('says a parked run waits on a retry, and nothing for a run waiting on its own child', () => {
     const parked = { ...run, status: 'waiting' as const, waiting: { on: 'engine' as const }, retried: true as const };
     expect(bodies(run, parked)[0]).toBe(
-      '@maintainer Paused on an agentgraph problem, not this change. To retry, reply `/agent:resume`.\n\nRun: http://studio:5492/runs/issue-7'
+      '@maintainer Paused on an agentgraph problem, not this change. To retry, run `agi resume issue-7`.\n\nRun: http://studio:5492/runs/issue-7'
     );
     const child = { ...run, id: 'child', parent: run.id };
     expect(bodies(run, { ...run, status: 'waiting', waiting: { on: 'run', id: 'child' } }, on(), [child])).toEqual([]);
@@ -152,7 +147,7 @@ describe('the question', () => {
     const why = 'Spent $10.00 of the $10 usd-per-run limit, from settings.yaml. Add agent:usd-per-run:15.';
     const over = { ...run, status: 'waiting' as const, waiting: { on: 'limits' as const, why } };
     expect(bodies(run, over)).toEqual([
-      `@maintainer ${why}\n\nTo end the run, reply \`/agent:stop\`.\n\nRun: http://studio:5492/runs/issue-7`,
+      `@maintainer ${why}\n\nTo end the run, run \`agi stop 7\`.\n\nRun: http://studio:5492/runs/issue-7`,
     ]);
     expect(bodies(over, over)).toEqual([]);
   });

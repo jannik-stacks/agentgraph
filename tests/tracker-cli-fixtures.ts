@@ -23,7 +23,7 @@ import { Sandbox } from '../src/sandbox.ts';
 import type { Settings } from '../src/services.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, loadShippedGraph, seeded, readTestSetup } from './fixtures.ts';
+import { harnesses, loadShippedGraph, seeded, readTestSetup, makeCallLayer } from './fixtures.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { pickTriggerSettings } from '../src/run/events.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
@@ -190,7 +190,7 @@ export const makeTrackerWorld = () => {
       seen.push(s);
       const { trackerDir } = s;
       return Layer.mergeAll(
-        makeFolderLayer(trackerDir),
+        makeCallLayer(trackerDir),
         fileStore(s.data),
         Layer.effect(
           Sandbox,

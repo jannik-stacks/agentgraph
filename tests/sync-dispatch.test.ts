@@ -11,8 +11,7 @@ import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, Subjects, writeSubject } from '../src/subjects.ts';
-import { reply, start, wrote, makeCliCall } from './fixtures.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import { reply, start, wrote, makeCliCall, makeCallLayer } from './fixtures.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
   world,
@@ -49,7 +48,7 @@ describe('syncIssue', () => {
         },
       },
     };
-    const base = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
+    const base = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
     const turns = replaySession([[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     let during: Run['status'] | undefined;
     const session = Layer.effect(
@@ -392,7 +391,7 @@ describe('syncIssue', () => {
         },
       },
     };
-    const base = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
+    const base = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
     const session = Layer.effect(
       Session,
       Effect.gen(function* () {

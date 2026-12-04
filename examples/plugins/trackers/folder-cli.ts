@@ -106,7 +106,6 @@ const local: Record<string, CliVerb> = {
       if (!text) host.fail('say takes text\nsee agi say --help');
       const issue = await send(host, findPullIssue(host.instance.data, n));
       await host.prepare('Nothing was posted.');
-      const body = host.format?.({ verb: 'answer', input: { text } }) ?? text;
       const line = flags.line?.at(-1);
       if (line) {
         const [, path, at] = /^(.+):(\d+)$/.exec(line) ?? host.fail('--line takes <path>:<line>');
@@ -114,10 +113,10 @@ const local: Record<string, CliVerb> = {
           host,
           runPullRequest(PullReview, host.instance.data, n, {
             kind: 'comment',
-            comment: { body, path: path!, line: Number(at) },
+            comment: { body: text, path: path!, line: Number(at) },
           })
         );
-      } else await send(host, writeProposal(n, { kind: 'comment', body }));
+      } else await send(host, writeProposal(n, { kind: 'comment', body: text }));
       if (flags.label) await send(host, writeSubject(issue, { kind: 'label', add: flags.label, remove: [] }));
       return host.drive(issue);
     },

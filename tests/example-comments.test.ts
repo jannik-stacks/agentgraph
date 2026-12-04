@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { comments } from '../examples/plugins/comments.ts';
-import { comment, makeTestEvent } from './world.ts';
+import { engine, type PluginRequest } from '../src/plugin.ts';
+import { comments, ReadComment } from '../examples/plugins/comments.ts';
 
-const { match, format } = comments().syntax!;
-const read = (body: string) => match(comment(7, 'morgan', true, body, ''), { workflows: ['plan', 'plan.more'] });
+const started = (id: string, status: string, at: string) => ({ id, status, started: at });
+
+const read = async (body: string, runs = [started('run-1', 'waiting', '2026-12-01T00:00:00.000Z')]) => {
+  const calls: unknown[][] = [];
+  const call = async (request: PluginRequest, input: unknown) => {
+    calls.push([request._tag, input]);
+    return request._tag === engine.listRuns._tag ? runs : {};
+  };
+  const hook = comments().handles![ReadComment._tag]!.hook;
+  const result = await hook({ instance: 'a', subject: '7', body }, { call } as never);
+  return { result, calls: calls.filter(([tag]) => tag !== engine.listRuns._tag) };
+};
+
+const to = { id: 'run-1', instance: 'a' };
 
 describe('the comments example', () => {
   it.each([
@@ -14,40 +26,70 @@ describe('the comments example', () => {
     ['/agent :restart', 'restart'],
     ['@agent stop', 'stop'],
     ['please @agent use v2', 'please use v2'],
-  ])('reads text after a space as an answer whatever its first word: %s', (body, text) => {
-    expect(read(body)).toEqual({ verb: 'answer', input: { text } });
+  ])('tells the run the text after a space whatever its first word: %s', async (body, text) => {
+    expect(await read(body)).toEqual({
+      result: { command: 'answer' },
+      calls: [[engine.tellRun._tag, { ...to, text }]],
+    });
   });
 
   it.each([
-    ['/agent:stop wrong issue', { verb: 'stop', input: { why: 'wrong issue' } }],
-    ['/agent:resume', { verb: 'resume', input: {} }],
-    ['/agent:restart:implement.more please', { verb: 'restart', input: { step: 'implement.more' } }],
-    ['/agent:plan.more go', { verb: 'answer', workflow: 'plan.more', input: { text: 'go' } }],
-    ['/agent:plan:restart:triage', { verb: 'restart', workflow: 'plan', input: { step: 'triage' } }],
-    ['/agent:cancel:now:really', { verb: 'cancel:now:really', input: { step: 'now' } }],
-  ])('reads a colon command as its whole token: %s', (body, call) => {
-    expect(read(body)).toEqual(call);
+    ['/agent:stop wrong issue', engine.stopRun, { why: 'wrong issue' }],
+    ['/agent:stop', engine.stopRun, { why: 'a human said stop' }],
+    ['/agent:cancel use v2', engine.endSession, { why: 'use v2' }],
+    ['/agent:restart:implement.more please', engine.restartRun, { step: 'implement.more' }],
+    ['/agent:restart', engine.restartRun, {}],
+    ['/agent:move pass', engine.moveRun, { move: 'pass' }],
+    ['/agent:move back not yet', engine.moveRun, { move: 'back', why: 'not yet' }],
+  ])('turns a colon command into one engine call: %s', async (body, request, input) => {
+    const { calls } = await read(body);
+    expect(calls).toEqual([[request._tag, { ...to, ...input }]]);
   });
 
   it.each(['> /agent stop', '```\n/agent stop\n```', 'see docs/agent for more', 'thanks all'])(
-    'skips quotes, fences and other words: %j',
-    body => {
-      expect(read(body)).toBeUndefined();
+    'calls nothing for quotes, fences and other words: %j',
+    async body => {
+      expect(await read(body)).toEqual({ result: {}, calls: [] });
     }
   );
 
-  it('reads only comments', () => {
-    const label = makeTestEvent({ issue: 7, kind: 'label', actor: 'morgan', trusted: true, at: '', label: '/agent' });
-    expect(match(label, { workflows: [] })).toBeUndefined();
+  it.each([
+    ['/agent:plan go', { text: 'go' }],
+    ['/agent:plan', {}],
+  ])('starts the workflow a command names: %s', async (body, input) => {
+    expect((await read(body, [])).calls).toEqual([
+      [engine.startRun._tag, { instance: 'a', workflow: 'plan', subject: '7', ...input }],
+    ]);
   });
 
-  it('writes a call back as the comment that makes it', () => {
+  it('picks the newest live run, else the newest run', async () => {
+    const runs = [
+      started('run-2', 'done', '2026-12-03T00:00:00.000Z'),
+      started('run-1', 'running', '2026-12-01T00:00:00.000Z'),
+    ];
+    expect((await read('/agent:stop', runs)).calls[0]![1]).toMatchObject({ id: 'run-1' });
     expect(
-      [
-        { verb: 'answer' },
-        { verb: 'stop', input: { why: 'done' } },
-        { verb: 'restart', workflow: 'plan', input: { step: 'triage' } },
-      ].map(format)
-    ).toEqual(['/agent', '/agent:stop done', '/agent:plan:restart:triage']);
+      (
+        await read(
+          '/agent:stop',
+          runs.map(r => ({ ...r, status: 'done' }))
+        )
+      ).calls[0]![1]
+    ).toMatchObject({
+      id: 'run-2',
+    });
+  });
+
+  it.each([
+    ['/agent', 'say what to tell the run after the command'],
+    ['/agent:move sideways', 'move takes pass or back'],
+  ])('refuses %s without calling the run', async (body, reason) => {
+    await expect(read(body)).rejects.toMatchObject({ failure: { _tag: 'Refused', reason } });
+  });
+
+  it('refuses a command on a subject with no run', async () => {
+    await expect(read('/agent:stop', [])).rejects.toMatchObject({
+      failure: { reason: 'there is no run on 7' },
+    });
   });
 });

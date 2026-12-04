@@ -1,14 +1,5 @@
 import { Effect, Schema, Stream } from 'effect';
-import {
-  findSubjects,
-  FindWrite,
-  readSubject,
-  readSubjectEvents,
-  currentRunLinkRef,
-  runSubjectRequest,
-  Subjects,
-  writeSubject,
-} from '../subjects.ts';
+import { findSubjects, readSubject, readSubjectEvents, Subjects, writeSubject } from '../subjects.ts';
 import {
   type Event,
   type VerbCall,
@@ -23,7 +14,6 @@ import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { Store, readLockedRun } from '../store.ts';
-import { getSha } from '../hash.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import {
   begin,
@@ -34,15 +24,7 @@ import {
   isHumanWaitStep,
   isRunDone,
 } from '../workflow.ts';
-import {
-  isParked,
-  makeCallEvent,
-  formatRefusal,
-  makeEventWithCall,
-  mergeOutcomes,
-  pickVerbTarget,
-  isRemark,
-} from '../verbs.ts';
+import { isParked, makeCallEvent, mergeOutcomes, pickVerbTarget, isRemark } from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
 import {
   pickTriggerSettings,
@@ -132,7 +114,7 @@ const readSync = (
       ...(yield* readSubjectEvents(
         cursor && new Date(Date.parse(cursor) - 1).toISOString(),
         pickTriggerSettings(graph)
-      )).map(m => makeEventWithCall(graph, m)),
+      )),
       ...calls.map(c => makeCallEvent(c)),
       ...recorded.flat().filter(m => m.call?.verb === 'restart' && m.at > cursor && !calls.some(c => c.id === m.id)),
     ];
@@ -228,13 +210,12 @@ const readSync = (
 
 type SyncState = Effect.Success<ReturnType<typeof readSync>>;
 
-const readBatch = (s: SyncState, run: Run, pending: ReturnType<typeof readPending>) =>
+const readBatch = (run: Run, pending: ReturnType<typeof readPending>) =>
   Effect.gen(function* () {
     const keys = pending.map(p => p.key);
     const threads = yield* Effect.forEach([...new Set(keys.map(k => Number(k.split(':')[0])))], n => readSubject(n));
     const found = threads
       .flatMap(t => t.events)
-      .map(m => makeEventWithCall(s.graph, m))
       .filter(m => keys.includes(formatEventKey(m.issue, m)))
       .toSorted((a, b) => a.at.localeCompare(b.at));
     const gone = keys.filter(k => !found.some(m => formatEventKey(m.issue, m) === k));
@@ -316,7 +297,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           const waits = run.status === 'waiting' && (isParked(run) || !run.waiting || human);
           const question = trace.findLast(t => 'outcome' in t && t.outcome.kind === 'ask')?.at;
           const pending = readPending(run, trace);
-          const comments = waits ? yield* readBatch(s, run, pending) : [];
+          const comments = waits ? yield* readBatch(run, pending) : [];
           const fresh = [
             ...[...events, ...received].filter(
               m =>
@@ -416,7 +397,7 @@ const answerEndedRuns = (s: SyncState) =>
               return next;
             });
           const marked = yield* flag(pending.length > 0);
-          const comments = yield* readBatch(s, run, pending);
+          const comments = yield* readBatch(run, pending);
           const on = comments.findLast(m => m.issue !== n)?.issue;
           const near = pulls.filter(t => t.number === (on ?? t.number));
           const pr = findBranchPull(near, branch);
@@ -483,35 +464,13 @@ const startWorkflowRun = (s: SyncState, w: Workflow, issue: number, at: string, 
     return run;
   });
 
-const refuseCommand = ({ graph, store, unmove }: SyncState, m: Event, why: string) =>
-  Effect.gen(function* () {
-    const body = formatRefusal(graph, m, why);
-    if (body === undefined) return;
-    const issue = unmove(m).issue;
-    const key = getSha(JSON.stringify(['refuse', issue, m.comment?.id, m.at, m.comment?.body]));
-    if (!(yield* Effect.isSuccess(store.lock(`refuse-${key}`)))) return;
-    const reply = { kind: 'comment', body } as const;
-    if (yield* runSubjectRequest(FindWrite, issue, { proposal: reply }, key)) return;
-    yield* Effect.updateService(writeSubject(issue, reply), currentRunLinkRef, () => ({
-      run: '',
-      step: '',
-      operation: key,
-    }));
-  }).pipe(
-    Effect.scoped,
-    Effect.catchTag('TrackerError', e => Effect.logWarning(`reply on #${m.issue}`, e))
-  );
-
 const startTriggeredRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, runs, events, router } = s;
     const busy = runs.map(s.current).filter(r => !isRunDone(r));
     for (const m of events) {
       const target = pickVerbTarget(graph, runs, m, router);
-      if (target && 'why' in target) {
-        if (m.trusted) yield* refuseCommand(s, m, target.why);
-        continue;
-      }
+      if (target && 'why' in target) continue;
       if (target && (['stop', 'cancel', 'resume'].includes(target.verb) || (target.verb === 'answer' && target.run)))
         continue;
       const restart = target?.verb === 'restart' ? (target.input.step ?? '') : undefined;

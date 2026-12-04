@@ -40,7 +40,7 @@ const runAsideSession = (
     ];
     const kept = run.sessions[to.name];
     const work = yield* Effect.flatMap(Sandbox, s => s.checkout(ref ? { from: ref } : {}, graph));
-    const t = yield* readIssueWithPull(w, run, graph);
+    const t = yield* readIssueWithPull(w, run);
     if (!kept) yield* writeReceivedEvents(run, getEvents(t));
     const text = remarks
       .map(m =>

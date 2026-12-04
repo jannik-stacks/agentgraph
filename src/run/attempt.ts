@@ -288,7 +288,7 @@ export const runAttempt = (
     const returns = getStepReturns(step, graph.agents, w);
     const replying = returns.includes('comment') && run.replyTo !== undefined && Object.keys(run.sessions).length === 0;
     const before = replying ? yield* sandbox.readSnapshot({ work }) : undefined;
-    const t = yield* readIssueWithPull(w, run, graph);
+    const t = yield* readIssueWithPull(w, run);
     yield* writeReceivedEvents(run, getEvents(t));
     yield* writeInput(run, join(work.input, 'issue.md'), context(t));
     const pulled = w.branch === undefined || t.issue.pull !== undefined || t.pull !== undefined;

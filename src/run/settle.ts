@@ -72,7 +72,7 @@ export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
     let shown = true;
     let next = run;
     if (!isQuiet(w)) {
-      const t = yield* readIssueWithPull(w, run, graph);
+      const t = yield* readIssueWithPull(w, run);
       const pulled = (t.pull ?? t.issue.pull) !== undefined;
       const others = (yield* store.list({ subject: run.subject })).filter(r => {
         const of = graph.workflows[r.workflow];
@@ -96,9 +96,8 @@ export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
       const thread = (t.pull ?? t.issue).number;
       const answered = run.answers?.filter(a => !a.retried).length ?? 0;
       const key = getSha(JSON.stringify([run.id, run.step, 'question', formatReason(run), answered, run.rounds]));
-      yield* Effect.forEach(
-        proposeQuestion(before, run, t, runs, subjects.tracker.studio, graph.registry.syntaxes[0], w.on.issues?.label),
-        p => writeOnce(run, thread, key, writeSubject(thread, p), p)
+      yield* Effect.forEach(proposeQuestion(before, run, t, runs, subjects.tracker.studio), p =>
+        writeOnce(run, thread, key, writeSubject(thread, p), p)
       );
       if (subjects.handles(SetHeader)) {
         const spent = new Map(

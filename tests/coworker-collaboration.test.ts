@@ -12,9 +12,8 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeCallLayer, makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { runInstruction } from '../src/run/instruction.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { callAs, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
@@ -146,7 +145,7 @@ describe('coworker', () => {
               ).pipe(Stream.flatMap(() => Stream.fromIterable([start('a'), reply(push, pull)]))),
       });
       const layer = Layer.mergeAll(
-        makeFolderLayer(where.tracker),
+        makeCallLayer(where.tracker),
         fileStore(where.data),
         hostSandbox(where.origin),
         session
@@ -183,7 +182,7 @@ describe('coworker', () => {
       }))
     ).pipe(Layer.provide(replaySession(turns)));
     const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
+      makeCallLayer(where.tracker),
       fileStore(where.data),
       hostSandbox(where.origin),
       session
@@ -530,7 +529,7 @@ describe('coworker', () => {
             ? Effect.fail(new TrackerError({ status: 404, message: 'Not Found' }))
             : f.read(subject),
       }))
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
     const session = replaySession([[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), session);
     const runs = await Effect.runPromise(scanIssuesAndRunningRuns(ready).pipe(Effect.provide(layer)));
