@@ -65,14 +65,13 @@ const runAsideSession = (
       ]);
     const harness = graph.agents[agent]!.harness;
     const first = remarks[0];
-    const aside =
-      first?.source === undefined && first?.comment?.id
-        ? {
-            issue: first.issue,
-            comment: first.comment.id,
-            ...(first.comment.path !== undefined && { review: true as const }),
-          }
-        : {};
+    const aside = first?.comment?.id
+      ? {
+          issue: first.issue,
+          comment: first.comment.id,
+          ...(first.comment.path !== undefined && { review: true as const }),
+        }
+      : {};
     const talk = (prompt: string, fresh: string, resume?: (typeof run.sessions)[string], fork?: boolean) =>
       Effect.flatMap(
         runSession(

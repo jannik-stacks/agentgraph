@@ -81,7 +81,11 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
   const change = (request: PluginRequest, verb: string) =>
     makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
       const { id, instance, subject, at, ...input } = payload as typeof payload & Record<string, string>;
-      const from = { ...(subject && { issue: Number(subject) }), ...(at && { at }), ...(input.comment && { id: input.comment }) };
+      const from = {
+        ...(subject && { issue: Number(subject) }),
+        ...(at && { at }),
+        ...(input.comment && { id: `${subject}:${input.comment}` }),
+      };
       return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }) as never;
     });
   return {

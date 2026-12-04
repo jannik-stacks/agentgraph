@@ -7,14 +7,7 @@ import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import { type Workflow, isRunDone, isQuiet, getStepReturns, isHumanWaitStep } from '../workflow.ts';
-import {
-  getEventOutcome,
-  isCommand,
-  isParked,
-  makeCallEvent,
-  mergeOutcomes,
-  pickVerbTarget,
-} from '../verbs.ts';
+import { getEventOutcome, isCommand, isParked, makeCallEvent, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
 import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
 import { Store } from '../store.ts';

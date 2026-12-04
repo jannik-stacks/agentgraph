@@ -5,8 +5,8 @@ import { type Graph } from '../folder.ts';
 import { type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { Store } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
-import { transition, isRunDone } from '../workflow.ts';
-import { isParked, isVerb, verbTable } from '../verbs.ts';
+import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
+import { isVerb, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeMovedStatus } from './settle.ts';
@@ -26,9 +26,7 @@ import { findRunPull } from './pull/branch.ts';
 import { parseRunMeta, syncIssue } from './sync.ts';
 import { getGate } from './scan.ts';
 
-export type Instruction =
-  | { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number }
-  | VerbCall;
+export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
 
 const resumeRun = (graph: Graph, id: string) =>
   Effect.gen(function* () {
@@ -100,9 +98,12 @@ const tellEndedRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
     const run = yield* store.get(call.run!);
     const w = run && graph.workflows[run.workflow];
     if (!run || !w) return undefined;
-    if (isParked(run)) return yield* refuse(`run ${run.id} is parked`);
-    if (run.waiting && 'id' in run.waiting) return yield* refuse(`run ${run.id} waits on run ${run.waiting.id}`);
-    if (!isRunDone(run)) return undefined;
+    const step = w.steps.find(s => s.name === run.step);
+    const human = step !== undefined && isHumanWaitStep(step);
+    if (!isRunDone(run))
+      return run.status === 'waiting' && (!run.waiting || human)
+        ? undefined
+        : yield* refuse(`run ${run.id} takes no answer now`);
     if (!isAnsweredBy(w, run, call)) return yield* refuse(`nothing can answer run ${run.id}`);
     yield* queueVerbCall(run, { ...call, issue: call.issue ?? readIssueNumber(run.subject) }, meta);
     const marked = { ...run, pendingComments: true as const };

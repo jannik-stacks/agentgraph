@@ -176,7 +176,7 @@ const readSync = (
           const c = m.kind === 'comment' ? m.comment : undefined;
           return {
             issue: origin.get(m) ?? m.issue,
-            id: m.id,
+            id: c?.id || m.id,
             ...((c?.path ?? c?.under) !== undefined && { under: c!.under ?? c!.id }),
           };
         });
@@ -202,8 +202,12 @@ const writeRefusals = (s: SyncState, run: Run, comments: readonly Event[], why: 
   Effect.forEach(comments.map(s.unmove), m =>
     Effect.gen(function* () {
       const under = m.comment?.path === undefined ? m.comment?.under : (m.comment.under ?? m.comment.id);
-      const reply = { kind: 'comment', body: `agentgraph did not answer this: ${why}`, ...(under && { under }) } as const;
-      const key = formatEventKey(m.issue, m);
+      const reply = {
+        kind: 'comment',
+        body: `agentgraph did not answer this: ${why}`,
+        ...(under && { under }),
+      } as const;
+      const key = m.source === undefined ? formatEventKey(m.issue, m) : m.id;
       const op = getReplyKey(run.id, key, 'refuse');
       const posted = yield* writeOnce(run, m.issue, op, writeSubject(m.issue, reply), reply).pipe(
         useRunLink(run),
@@ -225,7 +229,7 @@ const runAsideOn = (
   wake: (r: Run, given: readonly Event[]) => Effect.Effect<Run, StoreError, Services>
 ) =>
   Effect.gen(function* () {
-    const key = (m: Event) => formatEventKey(s.unmove(m).issue, m);
+    const key = (m: Event) => (m.source === undefined ? formatEventKey(s.unmove(m).issue, m) : m.id);
     const tries = (m: Event) => trace.flatMap(t => ('tried' in t && t.tried.events.includes(key(m)) ? [t.tried] : []));
     const spent = comments.filter(m => tries(m).length >= 2);
     for (const m of spent) yield* writeRefusals(s, run, [m], `${tries(m).at(-1)!.why.split('\n')[0]} ${asideStopped}`);
@@ -376,9 +380,7 @@ const startWorkflowRun = (s: SyncState, w: Workflow, issue: number, at: string, 
     const run = yield* startRun(begun, run =>
       Effect.andThen(
         writeReceivedEvents(run, m ? [s.unmove(m)] : [], run.started),
-        Effect.flatMap(writeStatus(w, run, graph), r =>
-          m ? Effect.as(s.writeCallLine(r, m), r) : Effect.succeed(r)
-        )
+        Effect.flatMap(writeStatus(w, run, graph), r => (m ? Effect.as(s.writeCallLine(r, m), r) : Effect.succeed(r)))
       )
     );
     if (run) s.touched.push(run);

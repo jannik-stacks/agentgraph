@@ -15,7 +15,7 @@ import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, readCalls, result, seeded, start, wrapRequest } from './fixtures.ts';
 import { readSubjectEvents, SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
-import { pickTriggerSettings } from '../src/run/events.ts';
+import { findUntakenCalls, pickTriggerSettings } from '../src/run/events.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
@@ -186,7 +186,22 @@ export const readTrace = (data: string, id: string) => readLines<Trace>(join(dat
 export const readChecks = (data: string, id: string) => readLines<CheckEntry>(join(data, id, 'checks.jsonl'));
 
 export const reactions = (data: string, id: string) =>
-  readTrace(data, id).flatMap(t => ('applied' in t && t.applied.proposal.kind === 'react' ? [t.applied.ok] : []));
+  readTrace(data, id).flatMap(t =>
+    'applied' in t && t.applied.proposal.kind === 'react'
+      ? [t.applied.ok]
+      : 'plugin' in t && (t.data as { kind?: string }).kind === 'react'
+        ? [true]
+        : []
+  );
+
+export const readPendingKeys = (data: string, id: string) => {
+  const held = join(data, 'plugins', 'folder', basename(dirname(data)), 'starts', 'taken.json');
+  const waiting = existsSync(held) ? (JSON.parse(readFileSync(held, 'utf8')) as { waiting: Event[] }).waiting : [];
+  return [
+    ...waiting.flatMap(m => (m.kind === 'comment' ? [`${m.issue}:${m.comment!.id}`] : [])),
+    ...findUntakenCalls(readTrace(data, id)).flatMap(m => (m.call?.verb === 'answer' ? [m.id] : [])),
+  ];
+};
 
 export const bodies = (t: { events: Event[] }) => t.events.flatMap(m => (m.comment ? [m.comment.body] : []));
 

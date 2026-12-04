@@ -83,9 +83,46 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Even
   return taken;
 };
 
+const isRemark = (m: Event) =>
+  m.trusted &&
+  !m.bot &&
+  (m.kind === 'comment' || m.kind === 'approved') &&
+  !!m.comment?.body.trim() &&
+  !m.comment.body.trimStart().startsWith('/agent');
+
+const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Event) => {
+  const c = m.comment!;
+  const at = c.at ?? m.at;
+  const branch = (await read(m.issue)).pull?.branch;
+  const pulled = branch ? (await call(engine.listRuns, { instance: i.name })).filter(r => r.branch === branch) : [];
+  const runs = pulled.length ? pulled : await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
+  const owners = runs
+    .filter(r => r.started < at)
+    .toSorted((a, b) => b.started.localeCompare(a.started) || b.id.localeCompare(a.id));
+  for (const r of owners) {
+    if (r.status === 'running') return false;
+    const id = { id: r.id, instance: i.name, subject: String(m.issue), at };
+    const under = c.path === undefined ? c.under : (c.under ?? c.id);
+    const told = await call(engine.tellRun, { ...id, text: c.body, comment: c.id, ...(under && { under }) }).catch(
+      (e: unknown) => {
+        if (!(e instanceof Refused)) throw e;
+      }
+    );
+    if (!told && !isRunDone(r)) return false;
+    if (!told) continue;
+    const react = { kind: 'react', comment: c.id, ...(c.path !== undefined && { review: true }) } as const;
+    await write(m.issue, react)
+      .then(() => call(engine.writeTrace, { ...id, data: react }))
+      .catch((e: Error) => log(`${i.name} #${m.issue} react: ${e.message}`));
+    return r.id;
+  }
+  return true;
+};
+
 const takeEvent = async (starts: Starts, m: Event, events: readonly Event[], tried?: string) => {
   const { call, log, instance: i, write } = starts;
   if (isMove(m) && !(await takeMove(starts, m, events))) return false;
+  if (isRemark(m)) return tellOwner(starts, m);
   const workflows = Object.keys(i.on);
   const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
   if (m.kind === 'unlabel') {
@@ -130,7 +167,8 @@ const takeEvent = async (starts: Starts, m: Event, events: readonly Event[], tri
   return started?.id ?? true;
 };
 
-const isOffered = (m: Event) => m.trusted && (isMove(m) || ['label', 'unlabel', 'reopened', 'field'].includes(m.kind));
+const isOffered = (m: Event) =>
+  isRemark(m) || (m.trusted && (isMove(m) || ['label', 'unlabel', 'reopened', 'field'].includes(m.kind)));
 
 export const takeStartEvents = (
   starts: Starts,

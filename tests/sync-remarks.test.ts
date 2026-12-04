@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import { pickOwnerRun, readPending } from '../src/run/events.ts';
+import { pickOwnerRun } from '../src/run/events.ts';
 import { TrackerError } from '../src/types.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { begin } from '../src/workflow.ts';
@@ -14,7 +14,7 @@ import type { Proposal } from '../src/proposal.ts';
 import { reply, start, wrote, wrapRequest } from './fixtures.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { world, services, say, comment, readTrace, push, pullRequest, syncWithStarts } from './world.ts';
+import { readPendingKeys as readPending, world, services, say, comment, readTrace, push, pullRequest, syncWithStarts } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
 const flow = merging.workflows.issue;
@@ -93,8 +93,7 @@ const failing = <A, E, R>(effect: Effect.Effect<A, E, R>, fails: (p: Proposal) =
   );
 const moveCursor = (eventCursor: string) =>
   Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, eventCursor })));
-const readPendingKeys = (where: ReturnType<typeof world>) =>
-  readPending({ id: 'run-7' }, readTrace(where.data, 'run-7')).map(p => p.key);
+const readPendingKeys = (where: ReturnType<typeof world>) => readPending(where.data, 'run-7');
 const readBodies = (where: ReturnType<typeof world>, n: number) =>
   readComments(where, n).map(m => m.comment!.body.split('\n\n⁂')[0]!);
 const failed = [{ type: 'end', final: '', ended: 'error', exit: 1 } as const];
