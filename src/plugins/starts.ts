@@ -50,11 +50,13 @@ const isLineNote = (l: Event, m: Event, since: string) =>
   l.issue === m.issue && l.trusted && !!l.comment?.path && l.at > since && l.at <= m.at;
 
 const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Event, events: readonly Event[]) => {
-  const own = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
-  const issue = own.length ? undefined : await read(m.issue);
+  const all = await call(engine.listRuns, { instance: i.name });
+  if (!all.length) return false;
+  const own = all.filter(r => r.subject.id === String(m.issue));
+  const issue = own.some(r => !isRunDone(r)) ? undefined : await read(m.issue);
   if (m.kind === 'closed' && issue?.state === 'merged') return true;
   const pull = issue?.pull?.branch;
-  const runs = pull ? (await call(engine.listRuns, { instance: i.name })).filter(r => r.branch === pull) : own;
+  const runs = pull ? all.filter(r => r.branch === pull) : own;
   const merges = m.kind === 'closed' ? events.filter(n => n.kind === 'merged' && n.trusted && n.at >= m.at) : [];
   const merged = await Promise.all(merges.map(async n => (await read(n.issue)).pull?.branch));
   let taken = true;

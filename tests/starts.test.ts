@@ -131,7 +131,9 @@ describe('pull request moves', () => {
       live = true,
       refuse = false,
       issue,
-    }: { on?: object; live?: boolean; refuse?: boolean; issue?: object } = {}
+      others = [],
+      bare = false,
+    }: { on?: object; live?: boolean; refuse?: boolean; issue?: object; others?: Run[]; bare?: boolean } = {}
   ) => {
     const run = {
       ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: ago(60_000) }),
@@ -148,7 +150,8 @@ describe('pull request moves', () => {
         return view;
       };
     const call = fakeCall({
-      listRuns: async ({ subject }: { subject?: string }) => (subject === '8' ? [] : [view]),
+      listRuns: async ({ subject }: { subject?: string }) =>
+        (bare ? [] : [view, ...others]).filter(r => subject === undefined || r.subject.id === subject),
       stopRun: record('stopRun'),
       moveRun: record('moveRun'),
       tellRun: record('tellRun'),
@@ -207,6 +210,18 @@ describe('pull request moves', () => {
     const closed = event('closed', { at: ago(2000) });
     const merged = event('merged', { issue: 8, at: ago(1000) });
     expect((await takeMoves([closed, merged])).calls).toEqual([['moveRun', { ...id, subject: '8', move: 'pass' }]]);
+  });
+
+  it('keeps a move while the engine holds no runs yet, so runs restored later still get it', async () => {
+    const bare = await takeMoves([event('approved')], { bare: true });
+    expect([bare.calls, bare.waiting.length]).toEqual([[], 1]);
+  });
+
+  it('finds the run on the branch of a pull request that also has an ended run of its own', async () => {
+    const review = { ...begin(small.workflows.issue!, { id: 'review-8', subject: makeIssueSubject(8), started: ago(90_000) }), status: 'done' as const };
+    expect((await takeMoves([event('approved', { issue: 8 })], { others: [review] })).calls).toEqual([
+      ['moveRun', { ...id, subject: '8', move: 'pass' }],
+    ]);
   });
 
   it('moves the run whose branch is the head of the pull request', async () => {
