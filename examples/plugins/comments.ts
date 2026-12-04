@@ -36,6 +36,8 @@ const parseCommand = (body: string) => {
   return undefined;
 };
 
+const isLive = (run: { status: string }) => run.status === 'running' || run.status === 'waiting';
+
 export const comments = () =>
   definePlugin({
     name: 'comments',
@@ -44,36 +46,46 @@ export const comments = () =>
       'comments.readComment': async ({ instance, subject, body, actor, commands }, { call }) => {
         const command = parseCommand(body);
         if (!command) return {};
-        const [name = 'answer', step, ...extra] = command.words;
-        const { text } = command;
-        if (extra.length > 0 || (step !== undefined && verbs.has(name) && name !== 'restart'))
-          throw new Refused({ reason: `${name} takes no more parts than ${name === 'restart' ? 'a step' : 'its text'}` });
-        const allowed = name === 'answer' ? true : (commands?.[name] ?? true);
-        if (allowed === false) throw new Refused({ reason: `${name} is turned off here` });
-        if (allowed !== true && !(actor && allowed.includes(actor)))
-          throw new Refused({ reason: `Only ${allowed.join(', ')} may use ${name}` });
-        if (!verbs.has(name)) {
-          await call(engine.startRun, { instance, workflow: name, subject, ...(text && { text }) });
-          return { command: name };
+        const picks = Object.entries((await call(engine.readInstances, {})).find(i => i.name === instance)?.on ?? {})
+          .filter(([, triggers]) => 'issue_comment' in triggers)
+          .map(([name]) => name);
+        const [first = 'answer', ...rest] = command.words;
+        const workflow = picks.includes(first) ? first : undefined;
+        const [verb = 'answer', step, ...extra] = workflow ? rest : [first, ...rest];
+        if (!verbs.has(verb))
+          throw new Refused({ reason: `${verb} is not a verb. Use ${[...verbs].join(', ')} or a workflow name.` });
+        if (extra.length > 0 || (step !== undefined && verb !== 'restart'))
+          throw new Refused({ reason: `${verb} takes no more parts than ${verb === 'restart' ? 'a step' : 'its text'}` });
+        for (const name of [workflow, verb === 'answer' ? undefined : verb]) {
+          const allowed = (name && commands?.[name]) ?? true;
+          if (allowed === false) throw new Refused({ reason: `${name} is turned off here` });
+          if (allowed !== true && !(actor && allowed.includes(actor)))
+            throw new Refused({ reason: `Only ${allowed.join(', ')} may use ${name}` });
         }
+        const { text } = command;
         const runs = (await call(engine.listRuns, { instance, subject })).toSorted((a, b) =>
           a.started.localeCompare(b.started)
         );
-        const run = runs.findLast(r => r.status === 'running' || r.status === 'waiting') ?? runs.at(-1);
+        const ofWorkflow = workflow ? runs.filter(r => r.workflow === workflow) : runs;
+        const run = ofWorkflow.findLast(isLive) ?? (verb === 'answer' ? undefined : ofWorkflow.at(-1));
+        if (!run && verb === 'answer' && workflow) {
+          await call(engine.startRun, { instance, workflow, subject, ...(text && { text }) });
+          return { command: workflow };
+        }
         if (!run) throw new Refused({ reason: `there is no run on ${subject}` });
         const to = { id: run.id, instance };
-        if (name === 'answer') {
+        if (verb === 'answer') {
           if (!text) throw new Refused({ reason: 'say what to tell the run after the command' });
           await call(engine.tellRun, { ...to, text });
-        } else if (name === 'stop') await call(engine.stopRun, { ...to, why: text || 'a human said stop' });
-        else if (name === 'cancel') await call(engine.endSession, { ...to, why: text || 'a human cancelled it' });
-        else if (name === 'restart') await call(engine.restartRun, { ...to, ...(step && { step }) });
+        } else if (verb === 'stop') await call(engine.stopRun, { ...to, why: text || 'a human said stop' });
+        else if (verb === 'cancel') await call(engine.endSession, { ...to, why: text || 'a human cancelled it' });
+        else if (verb === 'restart') await call(engine.restartRun, { ...to, ...(step && { step }) });
         else {
           const [move = '', ...why] = text.split(/\s+/);
           if (move !== 'pass' && move !== 'back') throw new Refused({ reason: 'move takes pass or back' });
           await call(engine.moveRun, { ...to, move, ...(why.length > 0 && { why: why.join(' ') }) });
         }
-        return { command: name };
+        return { command: workflow ?? verb };
       },
     },
   });

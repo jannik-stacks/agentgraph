@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { engine, type PluginRequest } from '../src/plugin.ts';
 import { comments, ReadComment } from '../examples/plugins/comments.ts';
 
-const started = (id: string, status: string, at: string) => ({ id, status, started: at });
+const started = (id: string, status: string, at: string, workflow = 'issue') => ({ id, status, started: at, workflow });
+const instances = [
+  { name: 'a', on: { issue: { issue_comment: {} }, plan: { issue_comment: {} }, triage: { issues: {} } } },
+];
 
 const read = async (
   body: string,
@@ -12,11 +15,11 @@ const read = async (
   const calls: unknown[][] = [];
   const call = async (request: PluginRequest, input: unknown) => {
     calls.push([request._tag, input]);
-    return request._tag === engine.listRuns._tag ? runs : {};
+    return request._tag === engine.listRuns._tag ? runs : request._tag === engine.readInstances._tag ? instances : {};
   };
   const hook = comments().handles![ReadComment._tag]!.hook;
   const result = await hook({ instance: 'a', subject: '7', body, ...extra }, { call } as never);
-  return { result, calls: calls.filter(([tag]) => tag !== engine.listRuns._tag) };
+  return { result, calls: calls.filter(([tag]) => tag !== engine.listRuns._tag && tag !== engine.readInstances._tag) };
 };
 
 const to = { id: 'run-1', instance: 'a' };
@@ -64,6 +67,30 @@ describe('the comments example', () => {
     expect((await read(body, [])).calls).toEqual([
       [engine.startRun._tag, { instance: 'a', workflow: 'plan', subject: '7', ...input }],
     ]);
+  });
+
+  it('tells the live run of the workflow a command names', async () => {
+    const runs = [
+      started('run-1', 'waiting', '2026-12-01T00:00:00.000Z', 'plan'),
+      started('run-2', 'waiting', '2026-12-02T00:00:00.000Z', 'issue'),
+    ];
+    expect((await read('/agent:plan go', runs)).calls).toEqual([
+      [engine.tellRun._tag, { id: 'run-1', instance: 'a', text: 'go' }],
+    ]);
+  });
+
+  it('restarts the run of the workflow a command names at a step', async () => {
+    const runs = [
+      started('run-1', 'waiting', '2026-12-01T00:00:00.000Z', 'plan'),
+      started('run-2', 'waiting', '2026-12-02T00:00:00.000Z', 'issue'),
+    ];
+    expect((await read('/agent:plan:restart:triage', runs)).calls).toEqual([
+      [engine.restartRun._tag, { id: 'run-1', instance: 'a', step: 'triage' }],
+    ]);
+  });
+
+  it('refuses a name that is neither a verb nor a comment workflow', async () => {
+    await expect(read('/agent:triage', [])).rejects.toMatchObject({ failure: { _tag: 'Refused' } });
   });
 
   it('picks the newest live run, else the newest run', async () => {
