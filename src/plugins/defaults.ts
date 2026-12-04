@@ -50,7 +50,8 @@ export const defaults = () =>
           ((m.kind === 'label' || m.kind === 'reopened') && t?.label !== undefined && m.label === t.label) ||
           (m.kind === 'field' &&
             t?.column !== undefined &&
-            m.field?.value === t.column &&
+            m.field?.field === 'Status' &&
+            m.field.value === t.column &&
             (t.project === undefined || t.project === m.field.project))
             ? { verb: 'start', input: {} }
             : m.kind === 'unlabel' && t?.label !== undefined && m.label === t.label

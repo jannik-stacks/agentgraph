@@ -63,6 +63,12 @@ describe('syncIssue', () => {
     ],
     ['a card on another board than the named one', { project: 'acme/1' }, card('acme/3', 'Agent Ready', true), []],
     ['a card in another column', {}, card('acme/1', 'Todo', true), []],
+    [
+      'another field with the column name',
+      {},
+      { ...card('acme/1', 'Agent Ready', true), field: { project: 'acme/1', field: 'Priority', value: 'Agent Ready' } },
+      [],
+    ],
   ])('starts a column workflow on %s', async (_, project, moved, started) => {
     const where = world();
     const board = { ...small.workflows.issue!, name: 'board', on: { issues: { column: 'Agent Ready', ...project } } };
