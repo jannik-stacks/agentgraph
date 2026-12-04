@@ -42,7 +42,7 @@ import {
 } from './posts.ts';
 import { makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
-import { SetField } from './board.ts';
+import { setField } from './github/requests.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
 import { closedTrigger, startClosedRuns } from './closed.ts';
 import { splitApprovalNote } from './pulls.ts';
@@ -1474,7 +1474,7 @@ export const github = ({
     name: 'github',
     triggers: { ...reviewTriggers, closed: closedTrigger },
     handles: {
-      ...makeHandler(SetField, async (field, { subject, write }) => {
+      ...makeHandler(setField, async (field, { subject, write }) => {
         if (!subject || !write) throw new Refused({ reason: `field ${field.field} needs an issue` });
         const applied = await write(Number(subject.id), { kind: 'field', ...field });
         if (!applied.ok)

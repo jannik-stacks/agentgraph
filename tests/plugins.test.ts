@@ -67,16 +67,16 @@ it('orders hooks by the plugins list', async () => {
   expect(loaded.hooks.map(h => h.plugin)).toEqual(['d', 'a', 'c', 'b']);
 });
 
-const setField = Rpc.make('board.setField');
+const setField = Rpc.make('github.setField');
 
 it('fails the load on a request with two handlers', async () => {
   const rival = definePlugin({
     name: 'rival',
     handles: [setField],
-    hooks: { 'board.setField': async () => undefined },
+    hooks: { 'github.setField': async () => undefined },
   });
   await expect(readPlugins([rival, github()])).rejects.toThrow(
-    'board.setField takes one handler, but plugin rival and plugin github both handle it'
+    'github.setField takes one handler, but plugin rival and plugin github both handle it'
   );
 });
 
