@@ -477,3 +477,13 @@ it('adds the shipped git plugin when the list has none, also when settings serve
   expect(await handler([git()])).toBe('git');
   expect(await handler([], { git: { group: 'gitbox' } }, { launch: makeProcessArgs })).toBe('git');
 });
+
+it('adds no git plugin when a listed plugin already opens workspaces', async () => {
+  const other = definePlugin({
+    name: 'other',
+    handles: [OpenWorkspace],
+    hooks: { 'workspace.open': async () => ({ dir: '/w', base: '', git: { GIT_DIR: '/w/.git' }, input: '/i' }) },
+  });
+  const registry = await readPlugins([other]);
+  expect([registry.handlers.get(OpenWorkspace._tag)?.plugin, Object.keys(registry.env)]).toEqual(['other', ['other']]);
+});

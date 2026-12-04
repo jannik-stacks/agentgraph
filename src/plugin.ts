@@ -28,7 +28,14 @@ import type { Proposal } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
 import { ContainerSettings, Handle, makeDockerArgs, makeProcessArgs, startGroup } from './serve.ts';
 import type { Run } from './types.ts';
-import { type CheckLogin, ReadCredential, type Requests, RunCommand, type SessionResult } from './requests.ts';
+import {
+  type CheckLogin,
+  OpenWorkspace,
+  ReadCredential,
+  type Requests,
+  RunCommand,
+  type SessionResult,
+} from './requests.ts';
 import type { Rpc } from 'effect/rpc';
 import { readCredential } from './command.ts';
 import type { PageHost } from './page.ts';
@@ -330,8 +337,9 @@ export const readPlugins = async (
   }> = {}
 ) => {
   const loaded = [...list];
-  if (!loaded.some(plugin => isNamed(plugin) && plugin.name === 'git'))
-    loaded.push((await import(pathToFileURL(findShipped('git')).href)).default);
+  const opens = (plugin: unknown) =>
+    isRecord(plugin) && isRecord(plugin.handles) && OpenWorkspace._tag in plugin.handles;
+  if (!loaded.some(opens)) loaded.push((await import(pathToFileURL(findShipped('git')).href)).default);
   const configured: Record<string, unknown> = {};
   const specs = new Map<string, Parameters<typeof startGroup>[0]>();
   const dataDir = Effect.runSync(Effect.orDie(readDataDir));
