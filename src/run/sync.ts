@@ -62,6 +62,8 @@ import {
   getReplyKey,
   isAnsweredBy,
   writeHandled,
+  writeTakenCalls,
+  findUntakenCalls,
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { findResumedStart, formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
@@ -303,7 +305,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           const owned = events.filter(m => isRunOn(run, m.issue) && isRemark(m) && s.isOwnedBy(run, m));
           for (const m of owned) used.add(m);
           const trace = yield* writeOwned(run, yield* Stream.runCollect(store.read(run.id)), owned.map(unmove));
-          const queued = findCallEvents(trace);
+          const queued = findUntakenCalls(trace);
           const received = queued
             .filter(m => !events.some(e => e.source === m.source && e.id === m.id))
             .map(m => s.moveTo(m, n));
@@ -319,9 +321,8 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             ...[...events, ...received].filter(
               m =>
                 isRunOn(run, m.issue) &&
-                m.at > at &&
                 !isRemark(m) &&
-                (m.source === undefined ? s.isOwnedBy(run, m) : queued.some(q => q.id === m.id)) &&
+                (m.source === undefined ? m.at > at && s.isOwnedBy(run, m) : queued.some(q => q.id === m.id)) &&
                 !used.has(m)
             ),
             ...comments.map(m => (m.issue === n ? m : s.moveTo(m, n))),
@@ -372,6 +373,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           yield* s.record(run, outcome, yield* writeMovedStatus(w, run, moved, graph));
           const closed = (aside ? [] : took).filter(isRemark).map(key);
           if (outcome.kind === 'answer' || !isRunDone(next)) yield* writeHandled(run, closed);
+          yield* writeTakenCalls(run, took);
         })
       );
   });

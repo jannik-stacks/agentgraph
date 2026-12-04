@@ -80,7 +80,7 @@ describe('syncIssue', () => {
                     Effect.provideService(Session, s)
                   );
                   during = (yield* store.get('run-7'))?.status;
-                }).pipe(Effect.orDie);
+                }).pipe(Effect.orDie, Effect.uninterruptible);
               })
             ),
         };

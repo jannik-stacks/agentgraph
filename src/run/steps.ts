@@ -16,6 +16,7 @@ import {
   writeHandled,
   readContinuedRun,
   writeReceivedEvents,
+  writeTakenCalls,
   findRouter,
   runHooks,
   runSessionHooks,
@@ -50,14 +51,26 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         current = yield* writeStatus(w, next, graph);
         yield* store.put(current);
       });
+    const readQueued = (by: Run) =>
+      Effect.gen(function* () {
+        const t = Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, by, graph)));
+        if (t) yield* writeReceivedEvents(by, getEvents(t));
+        return { t, queued: yield* readEventOutcome(graph, w, by, t) };
+      });
+    const writeTaken = (events: readonly Event[]) =>
+      Effect.andThen(
+        writeHandled(
+          current,
+          events.filter(isRemark).map(m => formatEventKey(m.issue, m))
+        ),
+        writeTakenCalls(current, events)
+      );
     const deliverEvents = (all: boolean) =>
       Effect.gen(function* () {
-        const t = yield* Effect.option(readIssueWithPull(w, current, graph));
-        if (Option.isSome(t)) yield* writeReceivedEvents(current, getEvents(t.value));
-        const queued = Option.isSome(t) ? yield* readEventOutcome(graph, w, current, t.value) : undefined;
-        if (queued && (all || queued.outcome.kind !== 'answer' || w.concurrency === 'cancel')) {
+        const { t, queued } = yield* readQueued(current);
+        const told = queued?.events.every(m => m.source !== undefined);
+        if (queued && (all || told || queued.outcome.kind !== 'answer')) {
           current = yield* runHooks(graph, current, 'delivery', { events: queued.events });
-          const handled = queued.events.filter(isRemark).map(m => formatEventKey(m.issue, m));
           yield* settle(
             queued.outcome,
             yield* readContinuedRun(
@@ -65,9 +78,9 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
               queued.events
             )
           );
-          yield* writeHandled(current, handled);
+          yield* writeTaken(queued.events);
         }
-        if (current.status === 'running') yield* admit(Option.getOrUndefined(t)?.issue);
+        if (current.status === 'running') yield* admit(t?.issue);
       });
     const admit = (issue?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
       Effect.gen(function* () {
@@ -149,7 +162,12 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
           return;
         }
 
-        yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
+        const { queued } = yield* readQueued(tried.run);
+        if (queued && queued.outcome.kind !== 'answer') {
+          const heard = yield* runHooks(graph, tried.run, 'delivery', { events: queued.events });
+          yield* settle(tried.outcome, { ...transition(w, heard, queued.outcome), eventCursor: queued.at });
+          yield* writeTaken(queued.events);
+        } else yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
         if (!isRunDone(current)) yield* deliverEvents(true);
       }
       const files = made.written && (yield* Effect.promise(made.written));

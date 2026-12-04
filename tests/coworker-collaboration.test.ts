@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { readSubject, Subjects } from '../src/subjects.ts';
@@ -12,10 +12,12 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeCliCall, makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
-import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
+import { callAs, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
+import { engine } from '../src/requests.ts';
 import {
   replyHint,
   world,
@@ -29,7 +31,6 @@ import {
   fresh,
   say,
   comment,
-  closing,
   check,
   pullRequest,
   syncWithIntake,
@@ -112,67 +113,53 @@ describe('coworker', () => {
     );
   });
 
-  it('refreshes the news file outside the checkout every minute, keeps it on a failed refresh, and never writes through links in the checkout', async () => {
+  it('writes what a tellRun says into the news file outside the checkout, never through links in the checkout', () => {
     const where = world();
-    const seen: string[] = [];
-    const wait = (ms: number) => Effect.promise(() => new Promise(r => setTimeout(r, ms)));
-    let file = '';
-    const news = (_dir: string) => readFileSync(file, 'utf8');
     const target = join(where.tracker, 'victim.txt');
     writeFileSync(target, 'keep\n');
-    const minute = (dir: string, until: (text: string) => boolean) =>
-      Effect.gen(function* () {
-        yield* wait(50);
-        yield* TestClock.adjust('1 minute');
-        for (let i = 0; i < 40 && !until(news(dir)); i++) yield* wait(25);
-        seen.push(news(dir));
+    return serving(where, async call => {
+      const seen: string[] = [];
+      const opened: SessionSpec[] = [];
+      const session = Layer.succeed(Session, {
+        open: (spec: SessionSpec) =>
+          opened.push(spec) > 1
+            ? Stream.fromIterable([start('a'), reply(push, pull)])
+            : Stream.fromEffect(
+                Effect.gen(function* () {
+                  expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/input/news.md');
+                  expect(spec.read).toEqual(['/input', '/output']);
+                  const file = join(spec.input!, 'news.md');
+                  expect(file.startsWith(spec.dir)).toBe(false);
+                  mkdirSync(join(spec.dir, '.agentgraph'));
+                  symlinkSync(target, join(spec.dir, '.agentgraph', 'news.md'));
+                  symlinkSync(where.tracker, join(spec.dir, 'news'));
+                  seen.push(readFileSync(file, 'utf8'));
+                  yield* Effect.promise(() => call(engine.tellRun, { id: 'run-7', text: 'also say bye' }));
+                  yield* Effect.promise(() =>
+                    vi.waitFor(() => expect(readFileSync(file, 'utf8')).toContain('also say bye'))
+                  );
+                  seen.push(readFileSync(file, 'utf8'));
+                  writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
+                  rmSync(join(spec.dir, '.agentgraph'), { recursive: true });
+                  rmSync(join(spec.dir, 'news'));
+                })
+              ).pipe(Stream.flatMap(() => Stream.fromIterable([start('a'), reply(push, pull)]))),
       });
-    const session = Layer.succeed(Session, {
-      open: (spec: SessionSpec) =>
-        Stream.fromEffect(
-          Effect.gen(function* () {
-            expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/input/news.md');
-            expect(spec.read).toEqual(['/input', '/output']);
-            file = join(spec.input!, 'news.md');
-            expect(file.startsWith(spec.dir)).toBe(false);
-            mkdirSync(join(spec.dir, '.agentgraph'));
-            symlinkSync(target, join(spec.dir, '.agentgraph', 'news.md'));
-            symlinkSync(where.tracker, join(spec.dir, 'news'));
-            seen.push(news(spec.dir));
-            say(where, comment(7, 'ana', true, 'also say bye', later(1)));
-            yield* minute(spec.dir, text => text.includes('also say bye'));
-            renameSync(issuePath(where.tracker, 7), join(where.tracker, '7.away'));
-            say(where, comment(7, 'ana', true, 'never seen', later(2)));
-            yield* minute(spec.dir, () => false);
-            renameSync(join(where.tracker, '7.away'), issuePath(where.tracker, 7));
-            writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
-            rmSync(join(spec.dir, '.agentgraph'), { recursive: true });
-            rmSync(join(spec.dir, 'news'));
-          })
-        ).pipe(Stream.flatMap(() => Stream.fromIterable([start('a'), reply(push, pull)]))),
+      const layer = Layer.mergeAll(
+        makeFolderLayer(where.tracker),
+        fileStore(where.data),
+        hostSandbox(where.origin),
+        session
+      );
+      const agents = Object.fromEntries(Object.entries(small.agents).map(([k, a]) => [k, { ...a, tools: ['read'] }]));
+      const done = await Effect.runPromise(runSteps(flow, begun(), { ...small, agents }).pipe(Effect.provide(layer)));
+      expect(done.status).toBe('done');
+      expect(seen).toEqual(['Nothing new yet.\n', '## New since you last looked\n\n@teller: also say bye\n']);
+      expect(opened).toHaveLength(2);
+      expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
+      expect(git(where.origin, 'ls-tree', '-r', '--name-only', 'agentgraph/7')).not.toContain('.agentgraph');
+      expect(readFileSync(target, 'utf8')).toBe('keep\n');
     });
-    const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
-      fileStore(where.data),
-      hostSandbox(where.origin),
-      session
-    );
-    const agents = Object.fromEntries(Object.entries(small.agents).map(([k, a]) => [k, { ...a, tools: ['read'] }]));
-    const done = await Effect.runPromise(
-      runSteps({ ...flow, concurrency: 'queue' }, begun(), { ...small, agents }).pipe(
-        Effect.provide(layer),
-        Effect.provide(TestClock.layer())
-      )
-    );
-    expect(done.status).toBe('done');
-    expect(seen).toEqual([
-      'Nothing new yet.\n',
-      '## New since you last looked\n\n@ana: also say bye\n',
-      '## New since you last looked\n\n@ana: also say bye\n',
-    ]);
-    expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
-    expect(git(where.origin, 'ls-tree', '-r', '--name-only', 'agentgraph/7')).not.toContain('.agentgraph');
-    expect(readFileSync(target, 'utf8')).toBe('keep\n');
   });
 
   const during = (
@@ -191,12 +178,7 @@ describe('coworker', () => {
             typeof m === 'function' ? Effect.promise(m) : Effect.sync(() => say(where, m))
           );
           if (!cut) return Stream.concat(said, s.open(spec));
-          const minute = Effect.gen(function* () {
-            yield* Effect.promise(() => new Promise(r => setTimeout(r, 50)));
-            yield* TestClock.adjust('1 minute');
-            return yield* Effect.never;
-          });
-          return Stream.make(start('a')).pipe(Stream.concat(said), Stream.concat(Stream.fromEffectDrain(minute)));
+          return Stream.make(start('a')).pipe(Stream.concat(said), Stream.concat(Stream.never));
         },
       }))
     ).pipe(Layer.provide(replaySession(turns)));
@@ -213,22 +195,11 @@ describe('coworker', () => {
   const bye = comment(7, 'ana', true, '/agent say bye too', later(1));
   const greet = [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)];
 
-  it('steer: a comment made while the session works reaches it in one more turn of the same session', async () => {
-    const where = world();
-    const { specs, go } = during(where, bye, [greet, [start('a'), reply(push, pull)]]);
-    const done = await go(flow);
-    expect(done).toMatchObject({ status: 'done', eventCursor: later(1) });
-    expect(specs).toHaveLength(2);
-    expect(specs[1]!.resume?.id).toBe('a');
-    expect(specs[1]!.prompt).toContain('@ana: /agent say bye too');
-    expect(specs[1]!.prompt).toContain('end your reply with the whole agentgraph block again');
-  });
-
   it('queue: a comment made while the session works applies once the try ends, as an answer would', async () => {
     const where = world();
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
     const { specs, go } = during(where, bye, [asks, greet]);
-    const done = await go({ ...flow, concurrency: 'queue' });
+    const done = await go(flow);
     expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
     expect(specs).toHaveLength(2);
     expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
@@ -237,82 +208,112 @@ describe('coworker', () => {
   it('still puts 👀 on a queued comment taken during a drive', async () => {
     const where = world();
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
-    const done = await during(where, bye, [asks, greet]).go({ ...flow, concurrency: 'queue' });
+    const done = await during(where, bye, [asks, greet]).go(flow);
     expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe(`eyes ${later(1)}\n`);
     expect(reactions(where.data, done.id)).toEqual([true]);
   });
 
-  it('cancel: a comment cuts the session short and the step starts again at once with it, in the same session', async () => {
-    const where = world();
-    const { specs, go } = during(where, bye, [greet], true);
-    const done = await go({ ...flow, concurrency: 'cancel' });
-    expect(done).toMatchObject({ status: 'done', tries: 0, eventCursor: later(1) });
-    expect(specs).toHaveLength(2);
-    expect(specs[1]!.resume?.id).toBe('a');
-    expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
-    const ends = readTrace(where.data, done.id).flatMap(t => ('session' in t ? [t.session.ended] : []));
-    expect(ends[0]).toBe('human');
-  });
-
-  it('cancel parks a working run with its session, and stop ends it, whatever the concurrency', async () => {
-    const parked = await during(world(), comment(7, 'ana', true, '/agent:cancel', later(1)), [], true).go(flow);
-    expect(parked).toMatchObject({
-      status: 'waiting',
-      reason: 'Cancelled. Answer with how to go on from here, or stop the run.',
-      sessions: { implement: { id: 'a' } },
-    });
-    const stopped = await during(world(), closing(7, later(1)), [], true).go({ ...flow, concurrency: 'queue' });
-    expect(stopped).toMatchObject({ status: 'stopped', reason: 'closed' });
-  });
-
-  const command = (where: ReturnType<typeof world>, verb: string, input: Record<string, string>) => {
+  const serving = async (
+    where: ReturnType<typeof world>,
+    test: (call: ReturnType<typeof callAs>) => Promise<void>,
+    graph = small
+  ) => {
     const { run } = services(where, []);
-    return () => run(runInstruction(small, makeCliCall(verb, { run: 'run-7', input }), undefined, true));
-  };
-
-  it('steer: an engine command made while the session works reaches it once, in one more turn', async () => {
-    const where = world();
-    const { specs, go } = during(where, command(where, 'answer', { text: 'say bye too' }), [
-      greet,
-      [start('a'), reply(push, pull)],
-    ]);
-    const done = await go(flow);
-    expect(done.status).toBe('done');
-    expect(specs).toHaveLength(2);
-    expect(specs[1]!.resume?.id).toBe('a');
-    expect(specs[1]!.prompt).toContain('say bye too');
-    expect(specs[1]!.prompt).toContain('end your reply with the whole agentgraph block again');
-  });
-
-  it('queue: an engine command made while the session works applies once the try ends', async () => {
-    const where = world();
-    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
-    const { specs, go } = during(where, command(where, 'answer', { text: 'say bye too' }), [asks, greet]);
-    const done = await go({ ...flow, concurrency: 'queue' });
-    expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
-    expect(specs).toHaveLength(2);
-  });
-
-  it('cancel: an engine command cuts the session short and the step starts again with it', async () => {
-    const where = world();
-    const { specs, go } = during(where, command(where, 'answer', { text: 'say bye too' }), [greet], true);
-    const done = await go({ ...flow, concurrency: 'cancel' });
-    expect(done).toMatchObject({ status: 'done', tries: 0 });
-    expect(specs).toHaveLength(2);
-    expect(specs[1]!.resume?.id).toBe('a');
-    expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
-  });
-
-  it('ends a working session or stops the run on an engine command, whatever the concurrency', async () => {
-    const ending = world();
-    const parked = await during(ending, command(ending, 'cancel', { why: 'enough' }), [], true).go(flow);
-    expect(parked).toMatchObject({ status: 'waiting', sessions: { implement: { id: 'a' } } });
-    const stopping = world();
-    const stopped = await during(stopping, command(stopping, 'stop', { why: 'not needed' }), [], true).go({
-      ...flow,
-      concurrency: 'queue',
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'news',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph,
+      tracker: 'folder',
+      watches: {},
+      readEvents: async () => [],
+      drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
+      lap: () => {},
+      sweep: () => {},
     });
-    expect(stopped).toMatchObject({ status: 'stopped', reason: 'not needed' });
+    await test(callAs('teller')).finally(() => watching.stop());
+  };
+  const told = { id: 'run-7', text: 'say bye too' };
+
+  it('steer: a tellRun while the session works reaches it once, in one more turn of the same session', () => {
+    const where = world();
+    return serving(where, async call => {
+      const { specs, go } = during(where, () => call(engine.tellRun, told), [greet, [start('a'), reply(push, pull)]]);
+      const done = await go(flow);
+      expect(done.status).toBe('done');
+      expect(specs).toHaveLength(2);
+      expect(specs[1]!.resume?.id).toBe('a');
+      expect(specs[1]!.prompt).toBe(
+        '## New since you last looked\n\n@teller: say bye too\n\nTake this into account, then end your reply with the whole agentgraph block again.'
+      );
+    });
+  });
+
+  it('queue: a tellRun between sessions is in the next session of the step, once', () => {
+    const where = world();
+    return serving(where, async call => {
+      const { specs, run } = services(where, [greet]);
+      await run(Effect.flatMap(Store, s => s.put(begun())));
+      await call(engine.tellRun, told);
+      expect(await run(runSteps(flow, begun(), small))).toMatchObject({ status: 'done' });
+      expect(specs).toHaveLength(1);
+      expect(specs[0]!.prompt).toContain('say bye too');
+    });
+  });
+
+  it('cancel: endSession cuts the working session and a tellRun goes on in the same session with it', () => {
+    const where = world();
+    return serving(where, async call => {
+      const ended = during(where, () => call(engine.endSession, { id: 'run-7', why: 'enough' }), [], true);
+      expect(await ended.go(flow)).toMatchObject({ status: 'waiting', sessions: { implement: { id: 'a' } } });
+      const { specs, run } = services(where, [greet]);
+      await call(engine.tellRun, told);
+      await run(syncIssue(small, { issue: 7, marked: true }));
+      expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ status: 'done' });
+      expect(specs).toHaveLength(1);
+      expect(specs[0]!.resume?.id).toBe('a');
+      expect(specs[0]!.prompt.startsWith('say bye too')).toBe(true);
+    });
+  });
+
+  it('stop: a stopRun while the session works stops the run', () => {
+    const where = world();
+    return serving(where, async call => {
+      const stopping = during(where, () => call(engine.stopRun, { id: 'run-7', why: 'not needed' }), [], true);
+      expect(await stopping.go(flow)).toMatchObject({ status: 'stopped', reason: 'not needed' });
+    });
+  });
+
+  it('takes a call queued before the run read past it, by its id', () => {
+    const where = world();
+    return serving(where, async call => {
+      const { run } = services(where, []);
+      await run(Effect.flatMap(Store, s => s.put({ ...begun(), eventCursor: later(5) })));
+      await call(engine.stopRun, { id: 'run-7', why: 'late but taken' });
+      const stopped = await run(runSteps(flow, { ...begun(), eventCursor: later(5) }, small));
+      expect(stopped).toMatchObject({ status: 'stopped', reason: 'late but taken' });
+    });
+  });
+
+  it('stops a run whose last step passes after a stop was acknowledged', () => {
+    const where = world();
+    const script = { ...flow, steps: [{ name: 'work', does: { run: 'sleep 2', returns: [] }, checks: [], tries: 1 }] };
+    const graph = { ...small, workflows: { issue: script } };
+    return serving(
+      where,
+      async call => {
+        const { run } = services(where, []);
+        const driven = run(runSteps(script, { ...begun(), step: 'work' }, graph));
+        await vi.waitFor(async () => expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toBeDefined(), {
+          timeout: 5_000,
+        });
+        expect(await call(engine.stopRun, { id: 'run-7', why: 'not needed' })).toMatchObject({ status: 'running' });
+        expect(await driven).toMatchObject({ status: 'stopped', reason: 'not needed' });
+      },
+      graph
+    );
   });
 
   const scanWithIntake = async (

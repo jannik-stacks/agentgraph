@@ -1,9 +1,17 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Schema, Result, Effect, Option } from 'effect';
+import { Schema, Result, Effect } from 'effect';
 import { AgentProposal, type Proposal } from '../proposal.ts';
 import { isRecord } from '../meta.ts';
-import { type IssueWithPull, formatNews, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
+import {
+  type IssueWithPull,
+  formatEventLine,
+  formatNews,
+  formatSqueezed,
+  formatRequest,
+  context,
+  getEvents,
+} from '../context.ts';
 import {
   type Step,
   whyNoChange,
@@ -28,8 +36,11 @@ import {
   readEventOutcome,
   readContinuedRun,
   writeReceivedEvents,
+  writeTakenCalls,
+  waitForCall,
   isDeliveredTo,
 } from './events.ts';
+import { readTotal } from './totals.ts';
 import { readEarlierBranch } from './pull/branch.ts';
 import {
   isPart,
@@ -159,8 +170,13 @@ const writeInput = (run: Run, path: string, text: string) =>
     Effect.catch(e => Effect.logWarning(`input for run ${run.id}`, e))
   );
 
-const writeNews = (run: Run, input: string, cursor: NewsCursor, t: IssueWithPull) =>
-  writeInput(run, join(input, 'news.md'), `${formatNews(t, cursor).text || 'Nothing new yet.'}\n`);
+const formatTold = (news: string, told: readonly Event[]) =>
+  told.length ? formatParagraphs([news || '## New since you last looked', ...told.map(formatEventLine)]) : news;
+
+const writeNews = (run: Run, input: string, cursor: NewsCursor, t: IssueWithPull, told: readonly Event[] = []) =>
+  writeInput(run, join(input, 'news.md'), `${formatTold(formatNews(t, cursor).text, told) || 'Nothing new yet.'}\n`);
+
+const callCount = { calls: { op: 'count', of: ['call.id'] } } as const;
 
 export const findUngranted = (step: string, proposals: readonly AgentProposal[], granted: readonly string[]) =>
   proposals.filter(p => !granted.includes(p.kind)).map(p => `${step} may not propose ${p.kind}`);
@@ -287,27 +303,31 @@ export const runAttempt = (
     const replies: { step: string; text: string; output?: Result.Result<string, string> | undefined }[] = [];
     let tried = run;
     const takeCut = (cut: { outcome: Outcome; at: string; events: Event[] }) =>
-      Effect.map(readContinuedRun({ ...tried, eventCursor: cut.at }, cut.events), next => done(cut.outcome, next));
-    let spoke: string | undefined;
-    const readInterrupt = (by: Run, cursor: NewsCursor, input: string) =>
       Effect.gen(function* () {
-        const now = yield* Effect.result(readIssueWithPull(w, run, graph));
-        if (Result.isFailure(now)) return yield* Effect.logWarning(`news for run ${run.id}`, now.failure);
-        yield* writeNews(run, input, cursor, now.success);
-        yield* writeReceivedEvents(run, getEvents(now.success)).pipe(
-          Effect.catch(e => Effect.logWarning(`received events for run ${run.id}`, e))
-        );
-        const cut = yield* readEventOutcome(graph, w, by, now.success).pipe(
-          Effect.catch(e => Effect.as(Effect.logWarning(`interrupt for run ${run.id}`, e), undefined))
-        );
-        return cut && (cut.outcome.kind !== 'answer' || w.concurrency === 'cancel') ? cut : undefined;
+        yield* writeTakenCalls(tried, cut.events);
+        return done(cut.outcome, yield* readContinuedRun({ ...tried, eventCursor: cut.at }, cut.events));
       });
+    let spoke: string | undefined;
+    const readInterrupt = (by: Run, cursor: NewsCursor, input: string, issue = false) =>
+      Effect.gen(function* () {
+        const now = issue ? yield* readIssueWithPull(w, run, graph) : undefined;
+        const cut = yield* readEventOutcome(graph, w, by, now);
+        if (cut?.outcome.kind !== 'answer') return cut;
+        yield* writeNews(run, input, cursor, t, cut.events);
+        return undefined;
+      }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`interrupt for run ${run.id}`, e), undefined)));
+    const runDir = store.getRunDir(run.id);
     const watch = (by: Run, cursor: NewsCursor, input: string) =>
-      readInterrupt(by, cursor, input).pipe(
-        Effect.delay('1 minute'),
-        Effect.repeat({ until: cut => cut !== undefined }),
-        Effect.map(cut => cut!)
-      );
+      Effect.gen(function* () {
+        let seen: unknown;
+        for (;;) {
+          const { value } = yield* readTotal(runDir, callCount);
+          const cut = value.calls === seen ? undefined : yield* readInterrupt(by, cursor, input);
+          if (cut) return cut;
+          seen = value.calls;
+          yield* Effect.raceFirst(waitForCall(runDir), Effect.sleep('1 minute'));
+        }
+      }).pipe(Effect.catch(e => Effect.andThen(Effect.logWarning(`news for run ${run.id}`, e), Effect.never)));
     const siblings = yield* store.list({ subject: run.subject });
     const held = pulled || siblings.some(r => r.workflow === w.name && r.status === 'done');
     const answering = replying && held;
@@ -355,7 +375,7 @@ export const runAttempt = (
             ...kinds.map(k => proposalExamples[k as keyof typeof proposalExamples]),
           ].join('\n');
           const outside = [
-            `People may comment while you work: ${sandboxPaths.input}/news.md holds what is new, refreshed every minute. Read it before you finish.`,
+            `People may comment while you work: ${sandboxPaths.input}/news.md holds what is new. Read it before you finish.`,
             agent.reads && tracesPrompt,
           ];
           const change =
@@ -425,7 +445,8 @@ export const runAttempt = (
               item,
               from: work.input,
               until: input => watch(tried, cursor, input),
-              first: input => Effect.andThen(writeNews(run, input, cursor, t), readInterrupt(tried, cursor, input)),
+              first: input =>
+                Effect.andThen(writeNews(run, input, cursor, t), readInterrupt(tried, cursor, input, true)),
               fresh,
             }
           );
@@ -478,20 +499,15 @@ export const runAttempt = (
       if (!Array.isArray(settled)) return settled;
       replies.push(...settled);
       const session = alone ? tried.sessions[step.name] : undefined;
-      const now = session && Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run, graph)));
-      if (now) yield* writeReceivedEvents(run, getEvents(now));
-      const late = now ? yield* readEventOutcome(graph, w, tried, now) : undefined;
+      const late = session && (yield* readEventOutcome(graph, w, tried));
       if (late && late.outcome.kind !== 'answer') return yield* takeCut(late);
-      if (now && late && w.concurrency === 'steer') {
-        const since = formatNews(now, caught.newsCursor);
-        const steer = `${since.text}\n\nTake this into account, then end your reply with the whole agentgraph block again.`;
-        const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, since.newsCursor, session);
+      if (late) {
+        const steer = `${formatTold('', late.events)}\n\nTake this into account, then end your reply with the whole agentgraph block again.`;
+        yield* writeTakenCalls(tried, late.events);
+        const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, caught.newsCursor, session);
         if (r.cut) return yield* takeCut(r.cut);
         replies.splice(0, replies.length, { step: step.name, text: r.final, output: r.output });
-        tried = yield* readContinuedRun(
-          { ...tried, eventCursor: pickNewest(tried.eventCursor, late.at, pickLastReceived(now))! },
-          late.events
-        );
+        tried = yield* readContinuedRun(tried, late.events);
       }
     }
 

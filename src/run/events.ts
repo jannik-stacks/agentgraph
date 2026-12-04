@@ -37,6 +37,18 @@ export const findCallEvents = (trace: readonly Trace[], run?: boolean) =>
     )
     .toSorted((a, b) => Number(a.source === 'run') - Number(b.source === 'run'));
 
+const callWaiters = new Map<string, Set<() => void>>();
+
+export const wakeForCall = (runDir: string) => callWaiters.get(runDir)?.forEach(wake => wake());
+
+export const waitForCall = (runDir: string) =>
+  Effect.callback<void>(resume => {
+    const waiters = callWaiters.get(runDir) ?? new Set();
+    const wake = () => resume(Effect.void);
+    callWaiters.set(runDir, waiters.add(wake));
+    return Effect.sync(() => waiters.delete(wake) && !waiters.size && callWaiters.delete(runDir));
+  });
+
 export const readIssueWithPull = (
   w: Workflow,
   run: Run,
@@ -131,6 +143,11 @@ export const formatEventKey = (issue: number, m: { readonly id?: string | undefi
 export const getReplyKey = (id: string, key?: string, kind = 'answer') => getSha(JSON.stringify([id, key, kind]));
 
 const readHandled = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('handled' in t ? t.handled.events : [])));
+
+export const findUntakenCalls = (trace: readonly Trace[]) => {
+  const handled = readHandled(trace);
+  return findCallEvents(trace).filter(m => !handled.has(m.id));
+};
 const readOwned = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('owned' in t ? t.owned.events : [])));
 
 export const writeHandled = (run: Pick<Run, 'id' | 'step'>, events: readonly string[], why?: string) =>
@@ -143,6 +160,12 @@ export const writeHandled = (run: Pick<Run, 'id' | 'step'>, events: readonly str
           handled: { events: [...events], ...(why !== undefined && { why }) },
         })
       );
+
+export const writeTakenCalls = (run: Pick<Run, 'id' | 'step'>, events: readonly Event[]) =>
+  writeHandled(
+    run,
+    events.flatMap(m => (m.source === undefined ? [] : [m.id]))
+  );
 
 export const writeOwned = (run: Run, trace: readonly Trace[], events: readonly Event[]) =>
   Effect.gen(function* () {
@@ -361,20 +384,23 @@ export const readClearingEvent = (graph: Graph, w: Workflow, run: Run, events: r
     return result.call ? undefined : newest.id;
   });
 
-export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWithPull) =>
+export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t?: IssueWithPull) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const all = yield* store.list();
     const runs = all.filter(r => isSameSubject(r, run));
     const since = run.eventCursor ?? run.started;
-    const events = getEvents(t).filter(m => m.at > since && (!isQuiet(w) || m.call !== undefined));
-    const branch = (n: number) => [t.issue, t.pull].find(x => x?.number === n)?.pull?.branch;
+    const events = t
+      ? getEvents(t).filter(m => m.source === undefined && m.at > since && (!isQuiet(w) || m.call !== undefined))
+      : [];
+    const branch = (n: number) => [t?.issue, t?.pull].find(x => x?.number === n)?.pull?.branch;
     const owned = events.filter(m => isRemark(m) && pickOwnerRun(graph, all, m, branch(m.issue))?.id === run.id);
     const trace = yield* writeOwned(run, yield* Stream.runCollect(store.read(run.id)), owned);
-    const cleared = yield* readClearingEvent(graph, w, run, events);
-    const fresh = [...events, ...findCallEvents(trace, true).filter(m => m.at > since)];
+    const fresh = [...events, ...findUntakenCalls(trace)];
+    const cleared = yield* readClearingEvent(graph, w, run, fresh);
     const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, cleared }, m, fresh);
     const kept = fresh.filter(m => take(m) && !(isRemark(m) && take(m)!.kind === 'answer'));
     const outcome = mergeOutcomes(kept.map(m => take(m)!));
-    return outcome && { outcome, at: pickNewest(since, ...kept.map(m => m.at))!, events: kept };
+    const at = pickNewest(since, ...kept.flatMap(m => (m.source === undefined ? [m.at] : [])))!;
+    return outcome && { outcome, at, events: kept };
   });
