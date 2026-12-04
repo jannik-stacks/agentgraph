@@ -31,7 +31,7 @@ The engine checks grants before it acts. A question skips checks and other write
 
 Use the run's `agentgraph/` branch and the base in its prompt. A stacked pull request targets its parent's branch. A changed remote head can cause a push refusal. A step granted `pull_request` needs an open or proposed pull request to pass unless it asks, returns, splits the issue or completes an answer-only request. <!-- code: src/run/attempt.ts#pickTryOutcome src/run/pull/branch.ts#findStackBase src/plugins/github.ts#makeGithub -->
 
-The tracker holds changes under `.github/` or `.git/`, and changes that need nonregular file modes. The first refusal for a path marks the push incomplete even if other files landed. The result lists the paths in `held`. File size limits belong in a graph check. [Size check](../examples/agentgraph/checks/size.md) <!-- code: src/plugins/posts.ts#whyUnpushable src/plugins/posts.ts#makePushResult -->
+The tracker holds changes under `.github/` or `.git/`, and changes that need nonregular file modes. The first refusal for a path marks the push incomplete even if other files landed. The result lists the paths in `held`. File size limits belong in a graph check. [Size check](../examples/agentgraph/checks/size.md) <!-- code: src/plugins/git.ts#whyUnpushable src/plugins/posts.ts#makePushResult -->
 
 ## Issue filing
 

@@ -24,6 +24,7 @@ import { readDirOrEmpty, readOrUndefined, readSyncOrUndefined } from '../read.ts
 import type { Sandbox } from '../sandbox.ts';
 import { CloseWorkspace, OpenWorkspace, Refused } from '../requests.ts';
 import { type Checkout, type SandboxError, makeInfraError } from '../types.ts';
+import * as push from './git/push.ts';
 import * as requests from './git/requests.ts';
 
 export const writeCheckoutOwner = (dir: string, owner: string) => {
@@ -137,8 +138,13 @@ const takeLock = (path: string): Effect.Effect<void, SandboxError, Scope.Scope> 
     release => (release ? Effect.void : Effect.andThen(Effect.sleep('50 millis'), takeLock(path)))
   );
 
-export const useIndexLock = <A, E, R>(git: { GIT_DIR?: string; GIT_INDEX_FILE?: string }, effect: Effect.Effect<A, E, R>) =>
-  Effect.scoped(Effect.andThen(takeLock(`${git.GIT_INDEX_FILE ?? join(git.GIT_DIR ?? '.', 'index')}.write.lock`), effect));
+export const useIndexLock = <A, E, R>(
+  git: { GIT_DIR?: string; GIT_INDEX_FILE?: string },
+  effect: Effect.Effect<A, E, R>
+) =>
+  Effect.scoped(
+    Effect.andThen(takeLock(`${git.GIT_INDEX_FILE ?? join(git.GIT_DIR ?? '.', 'index')}.write.lock`), effect)
+  );
 
 const writeCheckoutTree = ({ git }: Pick<Checkout, 'git'>) =>
   useIndexLock(git, Effect.andThen(hostGit(git, ['add', '-A']), readGit(git, ['write-tree'])));
@@ -269,6 +275,99 @@ const workspaceCalls = {
       return { from, head: yield* writeCommit(work.git, tree, [from], 'Saved work') };
     }),
 } satisfies Partial<Sandbox['Service']>;
+
+const whyUnpushable = (path: string, modes: string[]) =>
+  modes.some(mode => !['100644', '100755', '000000'].includes(mode))
+    ? `${path} has mode ${modes.join(' to ')}; only regular files can be pushed`
+    : /^\.github\//i.test(path) || /(^|\/)\.git(\/|$)/i.test(path)
+      ? `${path} is under .github/ or .git/`
+      : undefined;
+
+const pushCalls = {
+  readPublished: ({ work }) =>
+    Effect.flatMap(readPublishedCommit(work), commit =>
+      commit
+        ? Effect.map(readGit(work.git, ['log', '-1', '--format=%T %b', commit]), out => {
+            const [tree = '', sha = ''] = out.split(' ');
+            return { tree, sha };
+          })
+        : Effect.succeed(undefined)
+    ),
+  writePushTree: ({ work, from }) =>
+    useIndexLock(
+      work.git,
+      Effect.gen(function* () {
+        const base = yield* readGit(work.git, ['rev-parse', `${from}^{tree}`]);
+        yield* hostGit(work.git, ['add', '-A']);
+        const tree = yield* readGit(work.git, ['write-tree']);
+        const held = (yield* readGit(work.git, [
+          'diff-tree',
+          '-r',
+          '--name-only',
+          '--no-renames',
+          base,
+          tree,
+          '--',
+          '.github',
+        ]))
+          .split('\n')
+          .filter(Boolean);
+        if (!held.length) return { from: base, tree, held };
+        yield* hostGit(work.git, ['reset', '-q', base, '--', '.github']);
+        return { from: base, tree: yield* readGit(work.git, ['write-tree']), held };
+      })
+    ),
+  readChanges: ({ work, from, to }) =>
+    Effect.gen(function* () {
+      const fields = (yield* hostGit(work.git, ['diff-tree', '-r', '-z', '--no-renames', '--no-abbrev', from, to]))
+        .toString('utf8')
+        .split('\0');
+      const changes: { path: string; mode: string; sha: string | null; content?: string }[] = [];
+      const problems: string[] = [];
+      for (let i = 0; i + 1 < fields.length; i += 2) {
+        const [oldMode, newMode, oldSha, newSha] = fields[i]!.slice(1).split(' ') as [string, string, string, string];
+        const path = fields[i + 1]!;
+        const problem = whyUnpushable(path, [oldMode, newMode]);
+        if (problem) problems.push(problem);
+        else if (newMode === '000000') changes.push({ path, mode: oldMode, sha: null });
+        else if (oldSha === newSha) changes.push({ path, mode: newMode, sha: newSha });
+        else {
+          const content = (yield* hostGit(work.git, ['cat-file', 'blob', newSha])).toString('base64');
+          changes.push({ path, mode: newMode, sha: newSha, content });
+        }
+      }
+      return { changes, problems };
+    }),
+  writePublished: ({ work, tree, head }) =>
+    Effect.gen(function* () {
+      const was = yield* readPublishedCommit(work);
+      const commit = yield* writeCommit(work.git, tree, [], `Published work\n\n${head}`);
+      yield* hostGit(readWorktreeGit(work), ['update-ref', publishedRef, commit, was]);
+      return commit;
+    }),
+  readCommits: ({ work, from, to }) =>
+    Effect.gen(function* () {
+      const merges = !!(yield* readGit(work.git, ['rev-list', '--merges', `${from}..${to}`]));
+      const shas = (yield* readGit(work.git, ['rev-list', '--reverse', '--no-merges', `${from}..${to}`]))
+        .split('\n')
+        .filter(Boolean);
+      const commits = yield* Effect.forEach(shas, sha =>
+        Effect.map(readGit(work.git, ['log', '-1', '--format=%B', sha]), message => ({ sha, message }))
+      );
+      return { merges, commits };
+    }),
+  mergeTree: ({ work, onto, head, base }) => mergeTreeOnto(work, onto, head, base),
+  writeRebasedTree: ({ work, tree }) =>
+    Effect.gen(function* () {
+      yield* hostGit(work.git, ['read-tree', '-u', '--reset', tree]);
+      const was = yield* readPublishedCommit(work);
+      if (was) yield* hostGit(readWorktreeGit(work), ['update-ref', '-d', publishedRef, was]);
+    }),
+} satisfies {
+  [K in keyof typeof push]: (
+    input: Rpc.Payload<(typeof push)[K]>
+  ) => Effect.Effect<Rpc.Success<(typeof push)[K]>, SandboxError>;
+};
 
 const readFetchEnv = (token: unknown) =>
   Schema.decodeUnknownEffect(CheckoutCredential, { onExcessProperty: 'error' })(token).pipe(
@@ -651,7 +750,7 @@ const openMirror = async ({ call, files }: Pick<RequestContext<unknown>, 'call' 
 
 export default definePlugin({
   name: 'git',
-  handles: [OpenWorkspace, CloseWorkspace, ...Object.values(requests)],
+  handles: [OpenWorkspace, CloseWorkspace, ...Object.values(requests), ...Object.values(push)],
   hooks: {
     'instances.changed': async (_, { files }) => {
       const data = readDataDir(files);
@@ -673,5 +772,12 @@ export default definePlugin({
     'git.readDiff': (input, context) => runGit(workspaceCalls.readDiff(input), context),
     'git.readLog': (input, context) => runGit(workspaceCalls.readLog(input), context),
     'git.readSavedWork': (input, context) => runGit(workspaceCalls.readSavedWork(input), context),
+    'git.readPublished': (input, context) => runGit(pushCalls.readPublished(input), context),
+    'git.writePushTree': (input, context) => runGit(pushCalls.writePushTree(input), context),
+    'git.readChanges': (input, context) => runGit(pushCalls.readChanges(input), context),
+    'git.writePublished': (input, context) => runGit(pushCalls.writePublished(input), context),
+    'git.readCommits': (input, context) => runGit(pushCalls.readCommits(input), context),
+    'git.mergeTree': (input, context) => runGit(pushCalls.mergeTree(input), context),
+    'git.writeRebasedTree': (input, context) => runGit(pushCalls.writeRebasedTree(input), context),
   },
 });

@@ -1,4 +1,3 @@
-import { Effect } from 'effect';
 import {
   type Applied,
   type IssueStatus,
@@ -7,10 +6,7 @@ import {
   makeStudioRunUrl,
   type RunLink,
 } from '../event.ts';
-import { gitIdentity, readGit } from '../git.ts';
-import { publishedRef, readPublishedCommit, readWorktreeGit } from './git.ts';
 import type { Proposal } from '../proposal.ts';
-import type { Checkout } from '../types.ts';
 
 const makeStudioRunUrlAt = (studio: string, run: string, at: string) => `${makeStudioRunUrl(studio, run)}?at=${at}`;
 
@@ -44,71 +40,16 @@ export const makeStatusLabel = (
   remove: Object.values(names).filter(name => name !== names[to]),
 });
 
-export const whyUnpushable = (path: string, modes: string[]) =>
-  modes.some(mode => !['100644', '100755', '000000'].includes(mode))
-    ? `${path} has mode ${modes.join(' to ')}; only regular files can be pushed`
-    : /^\.github\//i.test(path) || /(^|\/)\.git(\/|$)/i.test(path)
-      ? `${path} is under .github/ or .git/`
-      : undefined;
-
-export const commitPublishedTree = (work: typeof Checkout.Type, tree: string, head: string) =>
-  Effect.gen(function* () {
-    const was = yield* readPublishedCommit(work);
-    const commit = yield* readGit(work.git, [...gitIdentity, 'commit-tree', tree, '-m', `Published work\n\n${head}`]);
-    yield* readGit(readWorktreeGit(work), ['update-ref', publishedRef, commit, was]);
-    work.published = commit;
-  });
-
-export const readPublished = (work: typeof Checkout.Type) =>
-  Effect.flatMap(readPublishedCommit(work), commit =>
-    commit
-      ? Effect.map(readGit(work.git, ['log', '-1', '--format=%T %b', commit]), out => {
-          const [tree = '', sha = ''] = out.split(' ');
-          return { tree, sha };
-        })
-      : Effect.succeed(undefined)
-  );
-
-export const writeRebasedTree = (work: typeof Checkout.Type, tree: string, head: string) =>
-  Effect.gen(function* () {
-    yield* readGit(work.git, ['read-tree', '-u', '--reset', tree]);
-    const was = yield* readPublishedCommit(work);
-    if (was) yield* readGit(readWorktreeGit(work), ['update-ref', '-d', publishedRef, was]);
-    delete work.published;
-    work.head = head;
-  });
-
-export const writePushTree = (work: Pick<Checkout, 'git'>, from: string) =>
-  Effect.gen(function* () {
-    yield* readGit(work.git, ['add', '-A']);
-    const tree = yield* readGit(work.git, ['write-tree']);
-    const held = (yield* readGit(work.git, [
-      'diff-tree',
-      '-r',
-      '--name-only',
-      '--no-renames',
-      from,
-      tree,
-      '--',
-      '.github',
-    ]))
-      .split('\n')
-      .filter(Boolean);
-    if (!held.length) return { tree, held };
-    yield* readGit(work.git, ['reset', '-q', from, '--', '.github']);
-    return { tree: yield* readGit(work.git, ['write-tree']), held };
-  });
-
 export const makePushResult = (
   url: string | undefined,
-  held: string[],
+  held: readonly string[],
   reported: Set<string>
 ): Omit<Applied, 'proposal'> => {
   const fresh = held.filter(f => !reported.has(f));
   for (const path of held) reported.add(path);
   return {
     ok: fresh.length === 0,
-    held,
+    held: [...held],
     ...(url && { url }),
     ...(fresh.length > 0 && {
       reason: `${url ? `Pushed ${url}.` : 'Nothing pushed.'} Not pushed: ${fresh.map(f => `\`${f}\``).join(', ')}. Files under .github/ need a maintainer; do not claim they were added.`,

@@ -8,6 +8,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Proposal } from '../src/proposal.ts';
 import { findTriggerProjects } from '../src/plugins/defaults.ts';
 import { github, makeGitAuth, makeGithub } from '../src/plugins/github.ts';
+import git from '../src/plugins/git.ts';
+import type { RequestHost } from '../src/define.ts';
 import { makeSubject, type Subject } from '../src/event.ts';
 import {
   findSubjects,
@@ -78,8 +80,17 @@ const board = (
     field: { id: 'field-status', options: [{ id: 'opt-review', name: 'In Review' }] },
   }
 ) => ({ data: { repository: { issue: { id: 'issue-7' } }, repositoryOwner: { projectV2 } } });
+const sentGit: string[] = [];
+const callGit = ((request: { _tag: string }, input: unknown) => {
+  sentGit.push(request._tag);
+  return git.handles![request._tag]!.hook(input, { signal: new AbortController().signal } as never);
+}) as RequestHost['call'];
+
 const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
-  const handlers: Record<string, (payload: never, binding: SubjectBinding) => Effect.Effect<unknown, TrackerError>> = {
+  const handlers: Record<
+    string,
+    (payload: never, binding: SubjectBinding & Pick<RequestHost, 'call'>) => Effect.Effect<unknown, TrackerError>
+  > = {
     'subject.write': github.writes.write,
     'subject.findWrite': github.writes.findWrite,
     'subject.setStatus': github.writes.setStatus,
@@ -90,6 +101,7 @@ const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
       handlers[request._tag]!(payload as never, {
         subject: subject ?? makeSubject({ plugin: 'github' }, 0),
         operation: operation ?? link?.operation ?? randomUUID(),
+        call: callGit,
       })
     );
   return Subjects.of({
@@ -2097,6 +2109,15 @@ describe('githubTracker', () => {
       expect(head.ref).toBe('refs/heads/agentgraph/7');
       expect(applied).toMatchObject({ ok: true, held: [], url: `https://github.com/o/r/commit/${head.sha}` });
       expect(f.calls.filter(c => c.path === '/repos/o/r/git/blobs')).toHaveLength(2);
+    });
+
+    it('asks the git plugin for the local side of a push', async () => {
+      const { dir, work } = repo();
+      writeFileSync(join(dir, 'a.txt'), 'two\n');
+      sentGit.length = 0;
+      await pushTo(dataApi(work), work);
+      expect(sentGit).toEqual(['git.readPublished', 'git.writePushTree', 'git.readChanges', 'git.writePublished']);
+      expect(work.published).toBeTruthy();
     });
 
     it('pushes the branch to the fork and opens the pull request upstream, and sends upstream nothing else', async () => {

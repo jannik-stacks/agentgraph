@@ -10,7 +10,8 @@ import type { RequestHost } from '../../../src/define.ts';
 import { makeDispatch, makeHandlers } from '../../../src/dispatch.ts';
 import { type Applied, type Comment, Event, Issue, readIssueNumber } from '../../../src/event.ts';
 import { branchPrefix, hostGit, isAgentBranch, readGit } from '../../../src/git.ts';
-import { mergeTreeOnto } from '../../../src/plugins/git.ts';
+import git from '../../../src/plugins/git.ts';
+import * as push from '../../../src/plugins/git/push.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
 import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
@@ -40,12 +41,7 @@ import {
   makeBodyWithStatus,
   makePostableProposal,
   makePushResult,
-  readPublished,
   removeRunLink,
-  whyUnpushable,
-  writePushTree,
-  writeRebasedTree,
-  commitPublishedTree,
 } from '../../../src/plugins/posts.ts';
 import {
   findPull,
@@ -223,6 +219,8 @@ export const writeTimelineEvent = async (
 
 const folders = new Map<string, { lock: Semaphore.Semaphore; held: Map<string, Set<string>> }>();
 
+type Workspace = { checkout: typeof Checkout.Type; call: RequestHost['call'] };
+
 const makeFolder = (tracker: RequestHost['tracker']) => {
   if (!tracker?.dir) throw new TrackerError({ message: 'the folder tracker needs the folder of an instance' });
   const { dir, trust } = tracker;
@@ -301,14 +299,12 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
         e => new TrackerError({ message: e.detail })
       )
     );
-  const findPushProblem = async (work: typeof Checkout.Type, from: string, to: string) => {
-    const fields = (await git(work, 'diff-tree', '-r', '-z', '--no-renames', from, to)).split('\0');
-    for (let i = 0; i + 1 < fields.length; i += 2) {
-      const [oldMode, newMode] = fields[i]!.slice(1).split(' ');
-      const problem = whyUnpushable(fields[i + 1]!, [oldMode!, newMode!]);
-      if (problem) return problem;
-    }
-    return undefined;
+  const findPushProblem = async (work: Workspace, from: string, to: string) =>
+    (await work.call(push.readChanges, { work: work.checkout, from, to })).problems[0];
+  const rewind = async ({ checkout, call }: Workspace, tree: string, head: string) => {
+    await call(push.writeRebasedTree, { work: checkout, tree });
+    delete checkout.published;
+    checkout.head = head;
   };
   const say = (m: Omit<Parameters<typeof writeTimelineEvent>[1], 'actor' | 'trusted'>) =>
     writeTimelineEvent(dir, { ...m, actor: who, trusted: who !== me });
@@ -329,10 +325,18 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
   };
   const writeDiff = async (work: typeof Checkout.Type, k: number, base: string, head: string) =>
     writeFile(getIssuePath(dir, k, 'diff.patch'), await git(work, 'diff', `${await tip(work, base)}...${head}`));
-  const publish = async (work: typeof Checkout.Type, branch: string, was: string | undefined, head: string, tree: string) => {
+  const publish = async (
+    { checkout: work, call }: Workspace,
+    branch: string,
+    was: string | undefined,
+    head: string,
+    tree: string,
+    rebased?: true
+  ) => {
     const lease = `--force-with-lease=refs/heads/${branch}:${was ?? ''}`;
     await git(work, 'push', '-q', lease, 'origin', `${head}:refs/heads/${branch}`);
-    await Effect.runPromise(commitPublishedTree(work, tree, head));
+    if (rebased) await call(push.writeRebasedTree, { work, tree });
+    work.published = await call(push.writePublished, { work, tree, head });
     for (const pr of await readIssues(dir)) {
       if (pr.pull?.branch !== branch || pr.state !== 'open') continue;
       writeIssue(dir, { ...pr, pull: { ...pr.pull, head } });
@@ -341,7 +345,8 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
     return `${branch}@${head}`;
   };
 
-  const apply = async (n: number, p: Proposal, work?: typeof Checkout.Type): Promise<Applied> => {
+  const apply = async (n: number, p: Proposal, workspace?: Workspace): Promise<Applied> => {
+    const work = workspace?.checkout;
     const no = (reason: string, away?: true): Applied => ({ proposal: p, ok: false, reason, ...(away && { moved: away }) });
     if (p.kind === 'issue') {
       const k = await open({
@@ -376,32 +381,32 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
       }
       case 'push': {
         if (!isAgentBranch(p.branch)) return no(`a push goes to a ${branchPrefix} branch`);
-        if (!work) return no('a push needs a worktree');
+        if (!work || !workspace) return no('a push needs a worktree');
         const reported = held.get(p.branch) ?? new Set<string>();
         held.set(p.branch, reported);
-        const last = (await Effect.runPromise(readPublished(work)))?.sha;
+        const last = (await workspace.call(push.readPublished, { work }))?.sha;
         const was = await tip(work, p.branch).catch(() => undefined);
         const onto = last === undefined ? p.onto : undefined;
         if (onto && was !== (work.head ?? was)) return no(`${p.branch} moved to ${was}`, true);
         const parent = last ?? work.head ?? work.base;
         if (was && was !== parent) return no(`${p.branch} is at ${was}, the checkout builds on ${parent}`, true);
         const parents = onto ? (p.merge ? [parent, onto] : [onto]) : [parent];
-        const from = await git(work, 'rev-parse', `${parent}^{tree}`);
-        const { tree, held: left } = await Effect.runPromise(
-          Effect.mapError(writePushTree(work, from), e => new TrackerError({ message: e.detail }))
-        );
+        const { from, tree, held: left } = await workspace.call(push.writePushTree, { work, from: parent });
         if (left.length && tree === from) return { proposal: p, ...makePushResult(undefined, left, reported) };
-        const problem = await findPushProblem(work, from, tree);
+        const problem = await findPushProblem(workspace, from, tree);
         if (problem) return no(problem);
         const head =
           !onto && tree === from
             ? parent
             : await git(work, 'commit-tree', tree, ...parents.flatMap(c => ['-p', c]), '-m', p.message);
-        return { proposal: p, ...makePushResult(await publish(work, p.branch, was, head, tree), left, reported) };
+        return {
+          proposal: p,
+          ...makePushResult(await publish(workspace, p.branch, was, head, tree), left, reported),
+        };
       }
       case 'rebase': {
         if (!isAgentBranch(p.branch)) return no(`a rebase goes to a ${branchPrefix} branch`);
-        if (!work) return no('a rebase needs a worktree');
+        if (!work || !workspace) return no('a rebase needs a worktree');
         const was = await tip(work, p.branch);
         if (p.head && was !== p.onto) return no(`${p.branch} moved to ${was}`, true);
         if (await git(work, 'rev-list', '--merges', `${p.from}..${p.head ?? was}`))
@@ -411,11 +416,14 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
         for (const commit of (await git(work, 'rev-list', '--reverse', '--no-merges', `${p.from}..${p.head ?? was}`))
           .split('\n')
           .filter(Boolean)) {
-          const { to: next, files } = await Effect.runPromise(
-            mergeTreeOnto(work, tree, `${commit}^{tree}`, `${commit}~1^{tree}`)
-          );
+          const { to: next, files } = await workspace.call(push.mergeTree, {
+            work,
+            onto: tree,
+            head: `${commit}^{tree}`,
+            base: `${commit}~1^{tree}`,
+          });
           if (files.length > 0) {
-            if (p.head) await Effect.runPromise(writeRebasedTree(work, next, p.onto));
+            if (p.head) await rewind(workspace, next, p.onto);
             return no(`${p.branch} conflicts with ${p.onto}`);
           }
           if (next === tree) continue;
@@ -423,18 +431,17 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
             tree = next;
             continue;
           }
-          const problem = await findPushProblem(work, tree, next);
+          const problem = await findPushProblem(workspace, tree, next);
           if (problem) return no(problem);
           const message = await git(work, 'log', '-1', '--format=%B', commit);
           head = await git(work, 'commit-tree', next, '-p', head, '-m', message);
           tree = next;
         }
         if (p.head) {
-          await Effect.runPromise(writeRebasedTree(work, tree, p.onto));
+          await rewind(workspace, tree, p.onto);
           return { proposal: p, ok: true };
         }
-        const url = await publish(work, p.branch, was, head, tree);
-        await git(work, 'read-tree', '-u', '--reset', tree);
+        const url = await publish(workspace, p.branch, was, head, tree, true);
         return { proposal: p, ok: true, url };
       }
       case 'pull_request': {
@@ -520,9 +527,18 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
       Effect.map(out => out.replace(/^refs\/heads\//, '')),
       Effect.mapError(e => new TrackerError({ message: e.detail }))
     ),
-    write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, host: SubjectBinding) =>
+    write: (
+      { proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>,
+      host: SubjectBinding & Partial<Pick<RequestHost, 'call'>>
+    ) =>
       Effect.map(
-        locked(() => apply(Number(host.subject.id), makePostableProposal(proposal, link).posted, checkout)),
+        locked(() =>
+          apply(
+            Number(host.subject.id),
+            makePostableProposal(proposal, link).posted,
+            checkout && host.call && { checkout, call: host.call }
+          )
+        ),
         a => ({ ...a, proposal, ...(checkout && { checkout: Struct.pick(checkout, ['head', 'published']) }) })
       ),
     findWrite: ({ proposal: p }: Rpc.Payload<typeof FindWrite>, { subject, operation }: SubjectBinding) =>
@@ -714,7 +730,10 @@ export default folder();
 
 export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[]) => {
   const handles = folder().handles ?? {};
-  const table = makeHandlers([{ name: 'folder', handles }]);
+  const table = makeHandlers([
+    { name: 'folder', handles },
+    { name: 'git', handles: git.handles ?? {} },
+  ]);
   const tracker = { plugin: 'folder', dir, ...(trust && { trust }), ...(as && { as }) };
   return makeSubjectsLayer(
     tracker,

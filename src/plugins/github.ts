@@ -36,12 +36,7 @@ import {
   makePostableProposal,
   makePushResult,
   makeStatusLabel,
-  readPublished,
   removeRunLink,
-  whyUnpushable,
-  writePushTree,
-  writeRebasedTree,
-  commitPublishedTree,
 } from './posts.ts';
 import { definePlugin, engine, makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
@@ -55,7 +50,7 @@ import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
-import { type Checkout, Checkpoint, TrackerError, type SandboxError } from '../types.ts';
+import { type Checkout, Checkpoint, TrackerError } from '../types.ts';
 import { type FindWrite, type SetHeader, type SetStatus, type SubjectFilter, type WriteSubject } from '../subjects.ts';
 import {
   formatWithheldNote,
@@ -67,8 +62,9 @@ import {
   parseIssueSearch,
 } from './subjects.ts';
 import type { RequestHost } from '../define.ts';
-import { branchPrefix, hostGit, isAgentBranch, readGit } from '../git.ts';
-import { mergeTreeOnto } from './git.ts';
+import { branchPrefix, isAgentBranch } from '../git.ts';
+import * as push from './git/push.ts';
+import { readSnapshot } from './git/requests.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type User = { login: string; type?: string } | null | undefined;
@@ -295,10 +291,18 @@ const toCommitEvent = (
   },
 });
 
-const toTrackerError = (e: SandboxError) => new TrackerError({ message: e.detail });
-const git = (work: typeof Checkout.Type, args: string[]) => Effect.mapError(hostGit(work.git, args), toTrackerError);
-const gitText = (work: typeof Checkout.Type, args: string[]) =>
-  Effect.mapError(readGit(work.git, args), toTrackerError);
+type Workspace = { checkout: typeof Checkout.Type; call: RequestHost['call'] };
+const gitRequests = { ...push, readSnapshot };
+const sendGit = <K extends keyof typeof gitRequests>(
+  { checkout, call }: Workspace,
+  name: K,
+  input: Omit<Rpc.Payload<(typeof gitRequests)[K]>, 'work'>
+) =>
+  Effect.tryPromise({
+    try: () =>
+      call(gitRequests[name], { ...input, work: checkout } as never) as Promise<Rpc.Success<(typeof gitRequests)[K]>>,
+    catch: e => new TrackerError({ message: e instanceof Error ? e.message : String(e) }),
+  });
 
 const refPath = (branch: string) =>
   branch.split('/').some(part => !part || part === '.' || part === '..')
@@ -945,21 +949,20 @@ export const makeGithub = (
         }
       });
 
-    const push = (work: typeof Checkout.Type, branch: string, message: string, onto?: string, merge?: true) =>
+    const push = (work: Workspace, branch: string, message: string, onto?: string, merge?: true) =>
       Effect.gen(function* () {
         if (!isAgentBranch(branch)) return yield* refuse(`a push goes to a ${branchPrefix} branch`);
         const ref = yield* refPath(branch);
         const reported = held.get(branch) ?? new Set<string>();
         held.set(branch, reported);
-        const last = yield* readPublished(work).pipe(Effect.mapError(toTrackerError));
-        const parent = last?.sha ?? work.head ?? work.base;
+        const last = yield* sendGit(work, 'readPublished', {});
+        const parent = last?.sha ?? work.checkout.head ?? work.checkout.base;
         const tip = yield* readTip(ref);
         if (tip && tip !== parent)
           return yield* refuse(`${branch} is at ${tip}, the checkout builds on ${parent}`, true);
         const follow = last ? undefined : onto;
         const parents = follow ? (merge ? [parent, follow] : [follow]) : [parent];
-        const from = last?.tree ?? (yield* gitText(work, ['rev-parse', `${parents[0]}^{tree}`]));
-        const { tree, held: left } = yield* writePushTree(work, from).pipe(Effect.mapError(toTrackerError));
+        const { from, tree, held: left } = yield* sendGit(work, 'writePushTree', { from: last?.tree ?? parents[0]! });
         if (left.length && tree === from) return makePushResult(undefined, left, reported);
         let head = parent;
         if (tree !== from || follow) {
@@ -975,37 +978,44 @@ export const makeGithub = (
           if (force) yield* rewrite(branch, tip, head);
           else yield* gitData('PATCH', `refs/${ref}`, { sha: head, force });
         } else yield* gitData('POST', 'refs', { ref: `refs/heads/${branch}`, sha: head });
-        yield* commitPublishedTree(work, tree, head).pipe(Effect.mapError(toTrackerError));
+        work.checkout.published = yield* sendGit(work, 'writePublished', { tree, head });
         return makePushResult(commitUrl(head), left, reported);
       });
 
-    const upload = (work: typeof Checkout.Type, from: string, to: string) =>
+    const upload = (work: Workspace, from: string, to: string) =>
       Effect.gen(function* () {
         const tree = yield* entries(work, from, to);
         const made = (yield* gitData<{ sha: string }>('POST', 'trees', { base_tree: from, tree })).sha;
         if (made !== to) return yield* new TrackerError({ message: `GitHub built tree ${made}, expected ${to}` });
       });
 
-    const rebase = (work: typeof Checkout.Type, branch: string, from: string, onto: string, local?: string) =>
+    const rebase = (work: Workspace, branch: string, from: string, onto: string, local?: string) =>
       Effect.gen(function* () {
         if (!isAgentBranch(branch)) return yield* refuse(`a rebase goes to a ${branchPrefix} branch`);
         const ref = yield* refPath(branch);
         const tip = yield* readTip(ref);
         if (!tip) return yield* refuse(`${branch} does not exist`);
         if (local && tip !== onto) return yield* refuse(`${branch} moved to ${tip}`, true);
-        if (yield* gitText(work, ['rev-list', '--merges', `${from}..${local ?? tip}`]))
-          return yield* refuse(`${branch} contains merge commits; rebase it by hand`);
-        const commits = (yield* gitText(work, ['rev-list', '--reverse', '--no-merges', `${from}..${local ?? tip}`]))
-          .split('\n')
-          .filter(Boolean);
+        const { merges, commits } = yield* sendGit(work, 'readCommits', { from, to: local ?? tip });
+        if (merges) return yield* refuse(`${branch} contains merge commits; rebase it by hand`);
         let head = onto;
-        let tree = yield* gitText(work, ['rev-parse', `${onto}^{tree}`]);
-        for (const commit of commits) {
-          const { to: next, files } = yield* mergeTreeOnto(work, tree, `${commit}^{tree}`, `${commit}~1^{tree}`).pipe(
-            Effect.mapError(e => refuse(e.detail ?? e.reason))
+        let tree = yield* sendGit(work, 'readSnapshot', { at: onto });
+        const rewind = (to: string) =>
+          Effect.tap(
+            sendGit(work, 'writeRebasedTree', { tree: to }),
+            Effect.sync(() => {
+              delete work.checkout.published;
+              work.checkout.head = onto;
+            })
           );
+        for (const { sha: commit, message } of commits) {
+          const { to: next, files } = yield* sendGit(work, 'mergeTree', {
+            onto: tree,
+            head: `${commit}^{tree}`,
+            base: `${commit}~1^{tree}`,
+          }).pipe(Effect.mapError(e => refuse(e.message)));
           if (files.length > 0) {
-            if (local) yield* writeRebasedTree(work, next, onto).pipe(Effect.mapError(toTrackerError));
+            if (local) yield* rewind(next);
             return yield* refuse(`${commit.slice(0, 7)} on ${branch} conflicts with ${onto.slice(0, 7)}`);
           }
           if (next === tree) continue;
@@ -1014,45 +1024,27 @@ export const makeGithub = (
             continue;
           }
           yield* upload(work, tree, next);
-          const message = yield* gitText(work, ['log', '-1', '--format=%B', commit]);
           head = (yield* gitData<{ sha: string }>('POST', 'commits', { message, tree: next, parents: [head] })).sha;
           tree = next;
         }
         if (local) {
-          yield* writeRebasedTree(work, tree, onto).pipe(Effect.mapError(toTrackerError));
+          yield* rewind(tree);
           return onto;
         }
         if ((yield* readTip(ref)) !== tip) return yield* refuse(`${branch} moved while it was rebased`, true);
         yield* rewrite(branch, tip, head);
-        yield* git(work, ['read-tree', '-u', '--reset', tree]);
-        yield* commitPublishedTree(work, tree, head).pipe(Effect.mapError(toTrackerError));
+        yield* sendGit(work, 'writeRebasedTree', { tree });
+        work.checkout.published = yield* sendGit(work, 'writePublished', { tree, head });
         return head;
       });
 
-    const entries = (work: typeof Checkout.Type, from: string, to: string) =>
+    const entries = (work: Workspace, from: string, to: string) =>
       Effect.gen(function* () {
-        const fields = (yield* git(work, ['diff-tree', '-r', '-z', '--no-renames', '--no-abbrev', from, to]))
-          .toString('utf8')
-          .split('\0');
-        const changes: { path: string; mode: string; sha: string | null; upload?: true }[] = [];
-        const problems: string[] = [];
-        for (let i = 0; i + 1 < fields.length; i += 2) {
-          const [oldMode, newMode, oldSha, newSha] = fields[i]!.slice(1).split(' ') as [string, string, string, string];
-          const path = fields[i + 1]!;
-          const problem = whyUnpushable(path, [oldMode, newMode]);
-          if (problem) problems.push(problem);
-          else if (newMode === '000000') changes.push({ path, mode: oldMode, sha: null });
-          else if (oldSha === newSha) changes.push({ path, mode: newMode, sha: newSha });
-          else changes.push({ path, mode: newMode, sha: newSha, upload: true });
-        }
+        const { changes, problems } = yield* sendGit(work, 'readChanges', { from, to });
         if (problems.length) return yield* refuse(`refused to push: ${problems.join('; ')}`);
-        for (const { path, sha, upload } of changes) {
-          if (!upload) continue;
-          const content = yield* git(work, ['cat-file', 'blob', sha!]);
-          const stored = yield* gitData<{ sha: string }>('POST', 'blobs', {
-            content: content.toString('base64'),
-            encoding: 'base64',
-          }).pipe(
+        for (const { path, sha, content } of changes) {
+          if (content === undefined) continue;
+          const stored = yield* gitData<{ sha: string }>('POST', 'blobs', { content, encoding: 'base64' }).pipe(
             Effect.mapError(
               e => new TrackerError({ ...(e.status && { status: e.status }), message: `${path}: ${e.message}` })
             )
@@ -1141,7 +1133,7 @@ export const makeGithub = (
     const act = (
       number: number,
       p: Proposal,
-      work?: typeof Checkout.Type
+      work?: Workspace
     ): Effect.Effect<Partial<Omit<Applied, 'proposal'>>, TrackerError> => {
       switch (p.kind) {
         case 'comment':
@@ -1276,11 +1268,15 @@ export const makeGithub = (
             : undefined;
 
     const writes = {
-      write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, host: SubjectBinding) => {
+      write: (
+        { proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>,
+        host: SubjectBinding & Partial<Pick<RequestHost, 'call'>>
+      ) => {
         const refusal = refuseOnFork(proposal);
         if (refusal) return Effect.succeed(refusal);
         const { posted, at } = makePostableProposal(proposal, link, studio);
-        return Effect.map(act(Number(host.subject.id), posted, checkout), (done): Applied => ({
+        const work = checkout && host.call && { checkout, call: host.call };
+        return Effect.map(act(Number(host.subject.id), posted, work), (done): Applied => ({
           proposal,
           ok: true,
           ...done,

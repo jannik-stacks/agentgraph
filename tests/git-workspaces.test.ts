@@ -11,7 +11,6 @@ import gitPlugin, { makeGitCalls } from '../src/plugins/git.ts';
 import { createLock } from '../src/owner.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { readGit } from '../src/git.ts';
-import { commitPublishedTree } from '../src/plugins/posts.ts';
 import { CloseWorkspace, OpenWorkspace } from '../src/requests.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import { type GitOrigin, git, openGitRequests, runInProcess, tmp } from './kit.ts';
@@ -99,9 +98,11 @@ it('saves work on top of what a copy of the checkout published', async () => {
         const sandbox = yield* Sandbox;
         const work = yield* sandbox.checkout({ run: '1', from: 'main' });
         writeFileSync(join(work.dir, 'b.txt'), 'b\n');
-        const copy = { ...work };
-        yield* commitPublishedTree(copy, yield* sandbox.readSnapshot({ work }), work.base);
-        return copy.published;
+        const tree = yield* sandbox.readSnapshot({ work });
+        const publish = gitPlugin.handles!['git.writePublished']!.hook;
+        return yield* Effect.promise(() =>
+          publish({ work, tree, head: work.base }, { signal: new AbortController().signal } as never)
+        );
       })
     )
   );
