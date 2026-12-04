@@ -12,7 +12,8 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeCliCall, makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { runInstruction } from '../src/run/instruction.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
@@ -174,14 +175,21 @@ describe('coworker', () => {
     expect(readFileSync(target, 'utf8')).toBe('keep\n');
   });
 
-  const during = (where: ReturnType<typeof world>, m: Event, turns: SessionEvent[][], cut = false) => {
+  const during = (
+    where: ReturnType<typeof world>,
+    m: Event | (() => Promise<unknown>),
+    turns: SessionEvent[][],
+    cut = false
+  ) => {
     const specs: SessionSpec[] = [];
     const session = Layer.effect(
       Session,
       Effect.map(Session, s => ({
         open: (spec: SessionSpec) => {
           if (specs.push(spec) > 1) return s.open(spec);
-          const said = Stream.fromEffectDrain(Effect.sync(() => say(where, m)));
+          const said = Stream.fromEffectDrain(
+            typeof m === 'function' ? Effect.promise(m) : Effect.sync(() => say(where, m))
+          );
           if (!cut) return Stream.concat(said, s.open(spec));
           const minute = Effect.gen(function* () {
             yield* Effect.promise(() => new Promise(r => setTimeout(r, 50)));
@@ -255,6 +263,56 @@ describe('coworker', () => {
     });
     const stopped = await during(world(), closing(7, later(1)), [], true).go({ ...flow, concurrency: 'queue' });
     expect(stopped).toMatchObject({ status: 'stopped', reason: 'closed' });
+  });
+
+  const command = (where: ReturnType<typeof world>, verb: string, input: Record<string, string>) => {
+    const { run } = services(where, []);
+    return () => run(runInstruction(small, makeCliCall(verb, { run: 'run-7', input }), undefined, true));
+  };
+
+  it('steer: an engine command made while the session works reaches it once, in one more turn', async () => {
+    const where = world();
+    const { specs, go } = during(where, command(where, 'answer', { text: 'say bye too' }), [
+      greet,
+      [start('a'), reply(push, pull)],
+    ]);
+    const done = await go(flow);
+    expect(done.status).toBe('done');
+    expect(specs).toHaveLength(2);
+    expect(specs[1]!.resume?.id).toBe('a');
+    expect(specs[1]!.prompt).toContain('say bye too');
+    expect(specs[1]!.prompt).toContain('end your reply with the whole agentgraph block again');
+  });
+
+  it('queue: an engine command made while the session works applies once the try ends', async () => {
+    const where = world();
+    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    const { specs, go } = during(where, command(where, 'answer', { text: 'say bye too' }), [asks, greet]);
+    const done = await go({ ...flow, concurrency: 'queue' });
+    expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
+    expect(specs).toHaveLength(2);
+  });
+
+  it('cancel: an engine command cuts the session short and the step starts again with it', async () => {
+    const where = world();
+    const { specs, go } = during(where, command(where, 'answer', { text: 'say bye too' }), [greet], true);
+    const done = await go({ ...flow, concurrency: 'cancel' });
+    expect(done).toMatchObject({ status: 'done', tries: 0 });
+    expect(specs).toHaveLength(2);
+    expect(specs[1]!.resume?.id).toBe('a');
+    expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
+  });
+
+  it('ends a working session or stops the run on an engine command, whatever the concurrency', async () => {
+    const ending = world();
+    const parked = await during(ending, command(ending, 'cancel', { why: 'enough' }), [], true).go(flow);
+    expect(parked).toMatchObject({ status: 'waiting', sessions: { implement: { id: 'a' } } });
+    const stopping = world();
+    const stopped = await during(stopping, command(stopping, 'stop', { why: 'not needed' }), [], true).go({
+      ...flow,
+      concurrency: 'queue',
+    });
+    expect(stopped).toMatchObject({ status: 'stopped', reason: 'not needed' });
   });
 
   const scanWithIntake = async (
