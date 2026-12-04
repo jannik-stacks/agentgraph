@@ -38,7 +38,6 @@ import { board, github } from '../src/plugins/index.ts';
 import { writeStatus } from '../src/run/settle.ts';
 import { type Checkout, type SandboxCommand, type Run, type SessionEvent, SandboxError } from '../src/types.ts';
 
-
 const writeStatusHook = (name: string, body: string) =>
   writePlugin(
     name,

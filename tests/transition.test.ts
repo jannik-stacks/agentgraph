@@ -14,7 +14,6 @@ import { fixture } from './fixtures.ts';
 import { comments } from '../examples/plugins/comments.ts';
 import { type Outcome, type Run } from '../src/types.ts';
 
-
 const w = fixture('kit').workflows.issue!;
 const merge = fixture('kit').workflows.merge!;
 const session = (id: string) => ({ id, home: `/runs/${id}` });

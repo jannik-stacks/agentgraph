@@ -15,7 +15,19 @@ import { readSubject, readSubjectEvents, Subjects, WriteSubject } from '../src/s
 import { reply, start, wrote, makeCliCall, makeTell, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { world, push, pull, services, readTrace, reactions, bodies, fresh, say, comment, syncWithStarts } from './world.ts';
+import {
+  world,
+  push,
+  pull,
+  services,
+  readTrace,
+  reactions,
+  bodies,
+  fresh,
+  say,
+  comment,
+  syncWithStarts,
+} from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';

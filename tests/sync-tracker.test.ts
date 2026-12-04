@@ -18,17 +18,7 @@ import { makeTestGraph, reply, start, spySubjects, wrapRequest } from './fixture
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Graph } from '../src/folder.ts';
-import {
-  comment,
-  fresh,
-  readChecks,
-  readTrace,
-  say,
-  services,
-  takeStarts,
-  world,
-  makeTestEvent,
-} from './world.ts';
+import { comment, fresh, readChecks, readTrace, say, services, takeStarts, world, makeTestEvent } from './world.ts';
 import { type SessionSpec } from '../src/types.ts';
 
 const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });
@@ -330,10 +320,7 @@ describe('loop drives', () => {
       });
       say(loop.where, { issue: 8, kind: 'merged', actor: 'morgan', trusted: true, at: '2026-10-16T00:01:00.000Z' });
       await loop.poll();
-      expect([
-        loop.looked.filter(n => n === 8).length,
-        loop.drives.gates.has(7),
-      ]).toEqual([1, true]);
+      expect([loop.looked.filter(n => n === 8).length, loop.drives.gates.has(7)]).toEqual([1, true]);
     } finally {
       loop.release();
       await loop.drives.stop();

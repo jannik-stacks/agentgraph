@@ -81,8 +81,8 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
   const change = (request: PluginRequest, verb: string) =>
     makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
       const { id, instance, subject, at, ...input } = payload as typeof payload & Record<string, string>;
-      const said = { ...(subject && { issue: Number(subject) }), ...(at && { at }) };
-      return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...said, input }) as never;
+      const from = { ...(subject && { issue: Number(subject) }), ...(at && { at }) };
+      return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }) as never;
     });
   return {
     ...makeHandler(engine.readInstances, async () => listServed().map(readOn)),
@@ -146,11 +146,13 @@ export const makeWatchHost = () => {
     Promise.all(
       [...listeners].map(([plugin, t]) => {
         const instances = [...mine].filter(i => Object.hasOwn(i.instancesChanged ?? {}, plugin)).map(readOn);
-        const told = t.last
+        const sent = t.last
           .then(() => t.tell({ instances }))
-          .catch((e: Error) => Promise.reject(new Error(`${plugin}: instances.changed failed: ${e.message}`)));
-        t.last = told.catch(() => {});
-        return told;
+          .catch((e: Error) => {
+            throw new Error(`${plugin}: instances.changed failed: ${e.message}`);
+          });
+        t.last = sent.catch(() => {});
+        return sent;
       })
     );
   const tellLogged = () => tellInstances().catch((e: Error) => console.error(e.message));
