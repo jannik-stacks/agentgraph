@@ -104,7 +104,9 @@ const takeEvent = async (
   ];
   if (started)
     for (const p of writes)
-      await write(m.issue, p).catch((e: Error) => log(`${i.name} #${m.issue} ${p.kind}: ${e.message}`));
+      await write(m.issue, p)
+        .then(() => call(engine.writeTrace, { id: started.id, instance: i.name, data: p }))
+        .catch((e: Error) => log(`${i.name} #${m.issue} ${p.kind}: ${e.message}`));
   return true;
 };
 

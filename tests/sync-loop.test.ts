@@ -49,6 +49,7 @@ import {
   makeTestEvent,
   syncWithIntake,
   takeIntake,
+  readTrace,
 } from './world.ts';
 
 import { small, issue, merging, waiting } from './tick-fixtures.ts';
@@ -176,7 +177,27 @@ describe('syncIssue', () => {
     await syncWithIntake(where, run, graph, { issue: 7 });
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     const labels = (await run(readSubject(7))).labels;
-    expect([runs.map(r => r.workflow), labels.filter(l => l === 'agent:ready')]).toEqual([['issue'], ['agent:ready']]);
+    const lines = readTrace(where.data, runs[0]!.id).flatMap(t => ('plugin' in t ? [[t.plugin, t.data]] : []));
+    expect([runs.map(r => r.workflow), labels.filter(l => l === 'agent:ready'), lines]).toEqual([
+      ['issue'],
+      ['agent:ready'],
+      [
+        ['folder', { kind: 'react' }],
+        ['folder', { kind: 'label', add: ['agent:ready'] }],
+      ],
+    ]);
+  });
+
+  it('traces the reaction on an issue a label started', async () => {
+    const where = world();
+    const issue = { ...small.workflows.issue!, on: { issues: { label: 'agent:ready' } } };
+    const labelled = { issue: 7, kind: 'label', label: 'agent:ready', actor: 'morgan', trusted: true } as const;
+    say(where, makeTestEvent({ ...labelled, at: '2026-10-16T00:00:05.000Z' }));
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
+    await syncWithIntake(where, run, { ...small, workflows: { issue } }, { issue: 7 });
+    const [started] = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
+    const lines = readTrace(where.data, started!.id).flatMap(t => ('plugin' in t ? [[t.plugin, t.data]] : []));
+    expect(lines).toEqual([['folder', { kind: 'react' }]]);
   });
 
   it('answers a waiting run started by a label on a command, without starting the command workflow', async () => {
