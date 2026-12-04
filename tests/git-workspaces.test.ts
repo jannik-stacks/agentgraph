@@ -299,3 +299,25 @@ it('recovers abandoned checkouts when instances first change, not at each open',
   await instancesChanged.git!({ data, env: {}, instances: [] });
   expect(existsSync(join(data, 'cache', 'work', second))).toBe(true);
 });
+
+it('recovers the other abandoned checkouts past a corrupt one and retries it at the next change', async () => {
+  const origin = makeOrigin();
+  const data = tmp('workspaces-data');
+  const gone = `${spawnSync('true').pid}:0123456789ab`;
+  const abandon = async () =>
+    basename(
+      (await Effect.runPromise(makeGitCalls({ data, origin }).open({ run: '1', from: 'main', owner: gone }))).dir
+    );
+  const [good, bad] = [await abandon(), await abandon()];
+  const opened = join(data, 'plugins', 'git', 'open', `${bad}.json`);
+  writeFileSync(opened, '{');
+  const { instancesChanged } = await readPlugins([gitPlugin]);
+  await instancesChanged.git!({ data, env: {}, instances: [] });
+  expect([existsSync(join(data, 'cache', 'work', good)), existsSync(join(data, 'cache', 'work', bad))]).toEqual([
+    false,
+    true,
+  ]);
+  rmSync(opened);
+  await instancesChanged.git!({ data, env: {}, instances: [] });
+  expect(existsSync(join(data, 'cache', 'work', bad))).toBe(false);
+});

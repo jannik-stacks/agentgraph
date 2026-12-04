@@ -578,19 +578,29 @@ export const removeDeadCheckouts = (data: string) =>
   Effect.gen(function* () {
     const dead = findDeadCheckouts(data);
     if (dead.length > 0) mkdirSync(getCachePath(data, 'index'), { recursive: true });
+    let kept = 0;
     for (const id of dead) {
       const paths = getCheckoutPaths(data, id);
-      const opened = readOpened(data, id);
-      const mirror = opened?.mirror ?? join(data, 'mirror.git');
-      yield* lockMirror(mirror).withPermits(1)(
-        commitCheckoutOnce(getCheckoutGit(mirror, paths), `refs/agentgraph/reaped/${id}`, []).pipe(
-          Effect.andThen(removeOpened(data, opened ?? { dir: paths.dir })),
-          Effect.catch(e =>
-            existsSync(paths.dir) ? Effect.logWarning(`kept unsaved checkout ${paths.dir}: ${e.detail}`) : Effect.void
-          )
+      yield* Effect.try({ try: () => readOpened(data, id), catch: e => makeInfraError(String(e)) }).pipe(
+        Effect.flatMap(opened => {
+          const mirror = opened?.mirror ?? join(data, 'mirror.git');
+          return lockMirror(mirror).withPermits(1)(
+            commitCheckoutOnce(getCheckoutGit(mirror, paths), `refs/agentgraph/reaped/${id}`, []).pipe(
+              Effect.andThen(removeOpened(data, opened ?? { dir: paths.dir }))
+            )
+          );
+        }),
+        Effect.catch(e =>
+          existsSync(paths.dir)
+            ? Effect.andThen(
+                Effect.logWarning(`kept unsaved checkout ${paths.dir}: ${e.detail}`),
+                Effect.sync(() => void kept++)
+              )
+            : Effect.void
         )
       );
     }
+    return kept;
   });
 
 const recovered = new Set<string>();
@@ -771,9 +781,7 @@ export default definePlugin({
   hooks: {
     'instances.changed': async (_, { files }) => {
       const data = readDataDir(files);
-      if (recovered.has(data)) return;
-      recovered.add(data);
-      await Effect.runPromise(removeDeadCheckouts(data));
+      if (!recovered.has(data) && !(await Effect.runPromise(removeDeadCheckouts(data)))) recovered.add(data);
     },
     'workspace.open': async (at, context) =>
       openWorkspace((await openMirror(context)).open(at), readDataDir(context.files), context.signal),
