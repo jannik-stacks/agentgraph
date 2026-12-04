@@ -84,7 +84,6 @@ describe('engine commands', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     const watching = makeWatchHost();
-    let moved: unknown;
     await watching.serve({
       name: 'a',
       repo: 'acme/app',
@@ -97,7 +96,7 @@ describe('engine commands', () => {
       lap: () => {},
       sweep: () => {},
     });
-    moved = await callAs('mover')(engine.moveRun, { id: 'run-7', ...move }).then(r => r.status);
+    const moved = await callAs('mover')(engine.moveRun, { id: 'run-7', ...move }).then(r => r.status);
     await watching.stop();
     await run(syncIssue(merging, { issue: 7, marked: true }).pipe(Effect.ignore));
     const lines = await run(Effect.flatMap(Store, s => Stream.runCollect(s.read('run-7'))));
@@ -117,7 +116,6 @@ describe('engine commands', () => {
     ]);
     await run(waiting(where));
     const watching = makeWatchHost();
-    let seen: unknown;
     await watching.serve({
       name: 'a',
       repo: 'acme/app',
@@ -133,7 +131,7 @@ describe('engine commands', () => {
     const call = callAs('asker');
     const { run: aside } = await call(engine.asideRun, { id: 'run-7', text: 'please undo the greeting' });
     const listed = await call(engine.listRuns, { live: true });
-    seen = [aside.branch, (await call(engine.readRun, { id: 'run-7' })).run.branch, listed.map(r => r.branch)];
+    const seen = [aside.branch, (await call(engine.readRun, { id: 'run-7' })).run.branch, listed.map(r => r.branch)];
     await watching.stop();
     const calls = readTrace(where.data, 'run-7').flatMap(t => ('call' in t ? [[t.call.verb, t.call.input]] : []));
     expect([seen, specs[0]?.prompt, calls]).toEqual([
@@ -243,7 +241,6 @@ describe('engine commands', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     const watching = makeWatchHost();
-    let refused: unknown;
     await watching.serve({
       name: 'a',
       repo: 'acme/app',
@@ -256,7 +253,7 @@ describe('engine commands', () => {
       lap: () => {},
       sweep: () => {},
     });
-    refused = await callAs('ender')(engine.endSession, { id: 'run-7', why: 'enough' }).catch(
+    const refused = await callAs('ender')(engine.endSession, { id: 'run-7', why: 'enough' }).catch(
       (e: { reason: string }) => e.reason
     );
     await watching.stop();

@@ -88,19 +88,19 @@ A `VerbCall` carries an instruction from the CLI or another run. `makeCallEvent`
 
 ## Sources
 
-| Source          | Path into the engine                                                                                                                                                                           |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tracker read    | `subjects.events` returns `Event[]` for a `cursor` and workflow `on` maps. `subject.read` also returns the item's events. A scan or a run can read these directly.                             |
-| Tracker watch   | `readEvents(since)` reads through the tracker. `deliver({ instance, events })` appends to the engine inbox. Only the selected tracker may deliver events. The host sets `plugin` to its name.  |
-| GitHub webhook  | A signed notification pokes the matching instances' poller. The poller reads tracker events. The webhook body does not become an `Event`. Notifications from the App's own bot do not poke it. |
-| Folder edit     | The folder tracker requests `deliver({ instance, events: [], sweep: true })`. A sweep reads the tracker; there need not be an inbox event.                                                     |
-| CLI instruction | `instructed()` builds a trusted `VerbCall` with origin and actor `cli`. The instruction path applies or queues it without the inbox.                                                           |
-| Run proposal    | A `tell` proposal creates a trusted call with origin `run` and the sending run's ID as actor. The target run's trace keeps it.                                                                 |
-| Plugin command  | A plugin calls an engine command with `call(engine.startRun, ...)`. Mutating commands drive an instruction directly and request a sweep. They do not append an inbox event.                    |
+| Source          | Path into the engine                                                                                                                                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tracker read    | `subjects.events` returns `Event[]` for a `cursor` and workflow `on` maps. `subject.read` also returns the item's events. A scan or a run can read these directly.                                                                    |
+| Tracker poll    | The tracker plugin reads its tracker from `instances.changed` and calls `engine.deliverEvents({ instance, events })`, which appends to the engine inbox. Only the selected tracker may call it. The engine sets `plugin` to its name. |
+| GitHub webhook  | A signed notification pokes the matching instances' poller. The poller reads tracker events. The webhook body does not become an `Event`. Notifications from the App's own bot do not poke it.                                        |
+| Folder edit     | The folder tracker calls `engine.deliverEvents({ instance, events: [], sweep: true })`. A sweep reads the tracker; there need not be an inbox event.                                                                                  |
+| CLI instruction | `instructed()` builds a trusted `VerbCall` with origin and actor `cli`. The instruction path applies or queues it without the inbox.                                                                                                  |
+| Run proposal    | A `tell` proposal creates a trusted call with origin `run` and the sending run's ID as actor. The target run's trace keeps it.                                                                                                        |
+| Plugin command  | A plugin calls an engine command with `call(engine.startRun, ...)`. Mutating commands drive an instruction directly and request a sweep. They do not append an inbox event.                                                           |
 
-<!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/main.ts#readTrackerEvents src/run/watch.ts#makeWatchHost src/plugins/webhook.ts#startGithubWebhook src/plugins/poll.ts#pollEvery examples/plugins/trackers/folder.ts#watchTrackerEdits bin/run.ts#instructed src/run/instruction.ts#runInstruction src/run/attempt.ts#runAttempt src/run/watch.ts#makeEngine -->
+<!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/main.ts#readTrackerEvents src/run/watch.ts#makeWatchHost src/plugins/webhook.ts#startGithubWebhook src/plugins/poll.ts#pollEvery examples/plugins/trackers/folder.ts#takeStarts bin/run.ts#instructed src/run/instruction.ts#runInstruction src/run/attempt.ts#runAttempt src/run/watch.ts#makeEngine -->
 
-The engine still reads the tracker on a full sweep. Watches provide a second path through the inbox. `definePlugin` plugins run their own loops from `instances.changed` and use engine commands, as the schedule plugin does. <!-- code: src/run/scan.ts#readIssueScan src/requests.ts#InstancesChanged src/plugins/schedule.ts -->
+The engine still reads the tracker on a full sweep. `engine.deliverEvents` from the tracker plugin provides a second path through the inbox. `definePlugin` plugins run their own loops from `instances.changed` and use engine commands, as the schedule plugin does. <!-- code: src/run/scan.ts#readIssueScan src/requests.ts#InstancesChanged src/plugins/schedule.ts -->
 
 ## Inbox
 
@@ -172,16 +172,16 @@ The sync reads run state and events, adds calls from trusted syntax, and maps pu
 
 ## Plugin interfaces
 
-| Current mechanism                                | Purpose                                                                   |
-| ------------------------------------------------ | ------------------------------------------------------------------------- |
-| `subjects.events`, `subject.read` handlers       | Read tracker changes and current item data.                               |
-| Old `watch(context)` or `instances.changed` hook | Keep a watch open. It can deliver tracker events or call engine commands. |
-| Old `syntax.match`, `syntax.format`              | Interpret a trusted event as a verb call and format it.                   |
-| Old trigger `move`                               | Select event moves.                                                       |
-| Run hooks                                        | React to deliveries, status and sessions.                                 |
+| Current mechanism                          | Purpose                                                                           |
+| ------------------------------------------ | --------------------------------------------------------------------------------- |
+| `subjects.events`, `subject.read` handlers | Read tracker changes and current item data.                                       |
+| `instances.changed` hook                   | Run the plugin's own loop. It can deliver tracker events or call engine commands. |
+| Old `syntax.match`, `syntax.format`        | Interpret a trusted event as a verb call and format it.                           |
+| Old trigger `move`                         | Select event moves.                                                               |
+| Run hooks                                  | React to deliveries, status and sessions.                                         |
 
-These are mechanisms at this HEAD. `definePlugin` exposes request hooks. The old `makePlugin` form still supplies tracker behavior, syntax and trigger functions. <!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/plugin.ts#PluginWatch src/plugin.ts#Syntax src/plugin.ts#Trigger src/plugin.ts#PluginHooks src/requests.ts#InstancesChanged src/define.ts#definePlugin -->
+These are mechanisms at this HEAD. `definePlugin` exposes request hooks. The old `makePlugin` form still supplies tracker behavior, syntax and trigger functions. <!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/plugin.ts#Syntax src/plugin.ts#Trigger src/plugin.ts#PluginHooks src/requests.ts#InstancesChanged src/define.ts#definePlugin -->
 
-The engine commands are `startRun`, `tellRun`, `endSession`, `stopRun`, `moveRun`, `restartRun`, `asideRun`, `readRun` and `listRuns`. A plugin calls them with `call(engine.listRuns, input)` from any hook, in process or served. See [engine commands](plugins.md#engine-commands) for inputs and limits, and [planned changes](plugins.md#planned-changes) for what is left to decide. <!-- code: src/requests.ts#engine src/define.ts#RequestContext src/run/watch.ts#makeEngine -->
+The engine commands are `startRun`, `tellRun`, `endSession`, `stopRun`, `moveRun`, `restartRun`, `asideRun`, `readRun`, `listRuns` and `deliverEvents`. A plugin calls them with `call(engine.listRuns, input)` from any hook, in process or served. See [engine commands](plugins.md#engine-commands) for inputs and limits, and [planned changes](plugins.md#planned-changes) for what is left to decide. <!-- code: src/requests.ts#engine src/define.ts#RequestContext src/run/watch.ts#makeEngine -->
 
 `makeEngine` marks mutating verb calls with `source: { origin: 'cli', actor: plugin, trusted: true }`. It translates `startRun` to `start`, `tellRun` to `answer`, `endSession` to `cancel`, and stop, move and restart to their verbs. `asideRun` uses an aside instruction. Read and list only read the store. Commands are scoped to the instances the plugin serves. The tracker keeps its [poll files](plugins.md#poll-files) in its own folder. <!-- code: src/run/watch.ts#makeEngine src/plugins/poll.ts -->

@@ -44,7 +44,7 @@ agi loop restart --instance a --instance b
 
 One loop can serve several instances. Each checkout has one lock under `AGENTGRAPH_STATE`. Each instance has its own slots. `--parallel` limits sandbox commands across instances. Outside a checkout, `loop` selects records with `loop: true`. Worktrees use separate instances. <!-- code: bin/run.ts#loop src/owner.ts#createLoopLock src/run/pool.ts#makeDrivePool -->
 
-Multi-instance loops and Studio ignore shell App ID and key settings, the tracker folder, repository, trust, graph and provider. Use each instance's env file or record. A failed instance reports its error. The loop continues serving the others and exits with status 1 when it ends. <!-- code: src/main.ts#removeShellSettings bin/run.ts#loop studio/served.ts -->
+Multi-instance loops and Studio ignore the shell's tracker folder, repository, trust, graph and provider. Use each instance's env file or record. The GitHub plugin reads its App settings from its own process environment, so all instances in one process share one App. A failed instance reports its error. The loop continues serving the others and exits with status 1 when it ends. <!-- code: src/main.ts#removeShellSettings bin/run.ts#loop studio/served.ts -->
 
 `--detach` prints the PID and log path under the data root's `logs/`. Name every instance a process serves when stopping it. Stop sends SIGINT and waits for lock release. `--force` sends SIGTERM. Restart starts a detached loop. With no names, both select the current checkout. Outside a checkout, stop selects all loops and restart selects records with `loop: true`. <!-- code: bin/run.ts#stopLoops bin/run.ts#detach -->
 

@@ -45,7 +45,6 @@ The host imports these factories in `agentgraph.config.ts`. At this HEAD, the li
 | `definePlugin`   | `hooks['instances.changed']`             | Start and stop the plugin's own loop for the served instances.        |
 | Old `makePlugin` | `runner`                                 | Open sandbox workspaces in the engine process.                        |
 | Old `makePlugin` | `syntax` and trigger `move`              | Interpret events and choose review responses in the engine process.   |
-| Old `makePlugin` | `watch`                                  | Watch tracker changes in the engine process.                          |
 | Old `makePlugin` | `tools`, `page.read`, `cli`              | Supply agent tools, Studio pages and CLI verbs in the engine process. |
 | Old `makePlugin` | `on.delivery`, `on.status`, `on.session` | React through the engine's existing run hooks.                        |
 

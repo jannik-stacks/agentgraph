@@ -446,6 +446,7 @@
         "src/tools.ts",
         "src/serve.ts",
         "src/plugins/host.ts",
+        "src/plugins/github.ts",
         "src/plugins/runners/disk.ts",
         "src/plugins/runners/env.ts"
       ],
