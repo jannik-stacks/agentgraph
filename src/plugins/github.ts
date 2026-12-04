@@ -1,6 +1,9 @@
 import { execFile } from 'node:child_process';
 import { createHash, createHmac, createPrivateKey, randomUUID, sign } from 'node:crypto';
-import { promisify } from 'node:util';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { parseEnv, promisify } from 'node:util';
 import {
   Cache,
   Clock,
@@ -40,14 +43,14 @@ import {
   writeRebasedTree,
   commitPublishedTree,
 } from './posts.ts';
-import { makeHandler, makePlugin, Refused } from '../plugin.ts';
+import { definePlugin, engine, makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { setField } from './github/requests.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
 import { closedTrigger } from './closed.ts';
 import { splitApprovalNote } from './pulls.ts';
-import { makeIntake, pollServed } from './intake.ts';
-import { pickReadyEvents } from './poll.ts';
+import { takeStartEvents } from './intake.ts';
+import { pickReadyEvents, pollEach } from './poll.ts';
 import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
@@ -1384,13 +1387,43 @@ export const makeGitAuth = (token: string) => ({
   header: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
 });
 
-const readApp = ({ repo, env }: { repo?: string; env: Readonly<Record<string, Redacted.Redacted>> }) => {
+const ownEnv = [
+  'AGENTGRAPH_APP_ID',
+  'AGENTGRAPH_APP_KEY',
+  'AGENTGRAPH_APP_WEBHOOK_SECRET',
+  'AGENTGRAPH_FORK',
+  'AGENTGRAPH_PROJECT_TOKEN',
+];
+const texts = new Map<string, string>();
+
+// UNEXPECTED: a key handed over on a pipe such as /dev/fd/3 reads empty the second time.
+const readOnce = (file: string) => {
+  const path = file.replace(/^~(?=\/|$)/, homedir());
+  if (!texts.has(path)) texts.set(path, readFileSync(path, 'utf8'));
+  return texts.get(path)!;
+};
+
+const readOwnEnv = () => {
+  const vars: Record<string, string | undefined> = {
+    ...process.env,
+    ...(process.env.AGENTGRAPH_APP_ENV && parseEnv(readOnce(process.env.AGENTGRAPH_APP_ENV))),
+  };
+  return Object.fromEntries(
+    ownEnv.flatMap(name => {
+      const file = vars[`${name}_FILE`];
+      const value = vars[name] || (file && readOnce(file));
+      return value ? [[name, Redacted.make(value)]] : [];
+    })
+  );
+};
+
+const readApp = (repo?: string) => {
   const {
     AGENTGRAPH_APP_ID: id,
     AGENTGRAPH_APP_KEY: key,
     AGENTGRAPH_FORK: forkName,
     AGENTGRAPH_PROJECT_TOKEN: user,
-  } = env;
+  } = readOwnEnv();
   if (!repo) throw new Error('the github tracker needs a repository');
   if (!id || !key) throw new Error('the github tracker needs AGENTGRAPH_APP_ID and AGENTGRAPH_APP_KEY');
   const fork = forkName && Redacted.value(forkName).trim();
@@ -1411,8 +1444,8 @@ const readApp = ({ repo, env }: { repo?: string; env: Readonly<Record<string, Re
   return { app, named, user, ...made };
 };
 
-const readGithub = (host: Pick<RequestHost, 'repo' | 'env' | 'tracker'>) => {
-  const { app, named, user, token, fork } = readApp(host);
+const readGithub = (host: Pick<RequestHost, 'repo' | 'tracker'>) => {
+  const { app, named, user, token, fork } = readApp(host.repo);
   const { trust, studio } = host.tracker ?? {};
   const cached = JSON.stringify([named, trust, studio]);
   const made =
@@ -1437,18 +1470,6 @@ const readAppLogin = (app: Parameters<typeof readAppSlug>[0]) => {
   slugs.set(app.id, slug);
   return slug;
 };
-
-const githubIntake = makeIntake(
-  ({ env }, { repo }) =>
-    (issue, proposal) =>
-      Effect.runPromise(
-        readGithub({ repo, env }).writes.write(
-          { proposal },
-          { subject: { plugin: 'github', id: String(issue) }, operation: randomUUID() }
-        )
-      ),
-  async ({ env }, { repo }) => `${await readAppLogin(readApp({ repo, env }).app)}[bot]`
-);
 
 const sealedRuns = /^<!-- agentgraph runs (\w+) (\[.*\]) -->$/m;
 
@@ -1480,97 +1501,133 @@ const pullsPath = 'pulls.json';
 const readPulls = async (dir: string): Promise<Record<number, number>> =>
   JSON.parse((await readFileUnder(dir, pullsPath)) ?? '{}');
 
+const writeIssue = (host: Pick<RequestHost, 'repo' | 'tracker'>) => (issue: number, proposal: Proposal) =>
+  Effect.runPromise(
+    readGithub(host).writes.write(
+      { proposal },
+      { subject: { plugin: 'github', id: String(issue) }, operation: randomUUID() }
+    )
+  );
+
 export const github = ({
   listen,
   debounce = '30 seconds',
-}: { listen?: { port: number; host?: string }; debounce?: Duration.Input } = {}) =>
-  makePlugin({
+}: { listen?: { port: number; host?: string }; debounce?: Duration.Input } = {}) => {
+  let served: readonly { name: string; repo: string }[] = [];
+  let poke = (_: string) => {};
+  let webhook: Awaited<ReturnType<typeof startGithubWebhook>> | undefined;
+  const openWebhook = async (log: (line: string) => void) => {
+    const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = readOwnEnv();
+    if (!listen || webhook) return;
+    if (!id || !key || !secret)
+      throw new Error('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
+    const app = { id: Redacted.value(id), key };
+    webhook = await startGithubWebhook(
+      { ...listen, secret },
+      { readInstances: async () => served, log },
+      { poke: name => poke(name), readAppLogin: () => readAppLogin(app) }
+    );
+  };
+  const takeStarts = definePlugin({
     name: 'github',
-    triggers: { ...reviewTriggers, closed: closedTrigger },
-    handles: {
-      ...makeHandler(setField, async (field, { subject, write }) => {
-        if (!subject || !write) throw new Refused({ reason: `field ${field.field} needs an issue` });
-        const applied = await write(Number(subject.id), { kind: 'field', ...field });
-        if (!applied.ok)
-          throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
-      }),
-      ...makeSubjectHandlers({
-        read: (_, host) => readGithub(host).reads.issue(readIssueNumber(host.subject)),
-        find: (filter, host) => readGithub(host).reads.find(filter),
-        events: ({ cursor, on }, host) =>
-          Effect.flatMap(readGithub(host).reads.readEvents(cursor, findTriggerProjects(on)), found =>
-            Effect.tryPromise({
-              try: async () => {
-                const pulls = await readPulls(host.files.dir);
-                return pickReadyEvents(host.files.dir, found, {
-                  debounceMs: Duration.toMillis(debounce),
-                  group: n => pulls[n] ?? n,
-                });
-              },
-              catch: e => new TrackerError({ message: `held events: ${String(e)}` }),
-            })
-          ),
-        base: (_, host) => readGithub(host).reads.base,
-        write: (payload, host) =>
-          Effect.tap(readGithub(host).writes.write(payload, host), a =>
-            a.ok && a.url && payload.proposal.kind === 'pull_request'
-              ? Effect.tryPromise(async () =>
-                  writeFileUnder(
-                    host.files.dir,
-                    pullsPath,
-                    JSON.stringify({
-                      ...(await readPulls(host.files.dir)),
-                      [a.url!.split('/').at(-1)!]: Number(host.subject.id),
-                    })
-                  )
-                ).pipe(Effect.catch(e => Effect.logWarning(`pull link for #${host.subject.id}`, e)))
-              : Effect.void
-          ),
-        findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
-        setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),
-        setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
-        restore: (_, host) => readGithub(host).reads.restore,
-        tracker: (_, host) => {
-          const { app, fork } = readApp(host);
-          return Effect.succeed({
-            origin: `https://github.com/${app.repo}.git`,
-            ...(fork && { push: `https://github.com/${fork.repo}.git` }),
-            links: true as const,
-          });
-        },
-        token: (_, host) => Effect.map(readApp(host).token('read'), makeGitAuth),
-        notes: (_, host) => {
-          const { app, fork } = readApp(host);
-          return readInstallationReach({ ...app, repo: fork?.repo ?? app.repo });
-        },
-      }),
+    hooks: {
+      'instances.changed': async ({ instances }, { call, files, log }) => {
+        served = instances;
+        const open = instances.map(i => {
+          const dir = join(files.dir, i.name);
+          const host = { repo: i.repo, ...(i.tracker && { tracker: i.tracker }) };
+          const starts = {
+            call,
+            log,
+            instance: i,
+            write: writeIssue(host),
+            self: async () => `${await readAppLogin(readApp(i.repo).app)}[bot]`,
+          };
+          const read = async (since: string) => {
+            const found = await Effect.runPromise(readGithub(host).reads.readEvents(since, findTriggerProjects(i.on)));
+            const pulls = await readPulls(files.dir);
+            const events = await pickReadyEvents(dir, found, {
+              debounceMs: Duration.toMillis(debounce),
+              group: n => pulls[n] ?? n,
+            });
+            await takeStartEvents(starts, events, { dir, since });
+            if (events.length) await call(engine.deliverEvents, { instance: i.name, events });
+          };
+          return [dir, () => ({ read, everyMs: i.every * 60_000, gapMs: 60_000 })] as const;
+        });
+        if (instances.length) await openWebhook(log);
+        else {
+          await webhook?.stop();
+          webhook = undefined;
+        }
+        const pokeDir = await pollEach(files.dir, new Map(open));
+        poke = name => pokeDir(join(files.dir, name));
+      },
     },
-    intake: githubIntake.intake,
-    watch: async context => {
-      const { AGENTGRAPH_APP_ID: id, AGENTGRAPH_APP_KEY: key, AGENTGRAPH_APP_WEBHOOK_SECRET: secret } = context.env;
-      const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
-      if (listen && !listening)
-        throw new Error('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
-      const poll = pollServed(context, (i, since) => githubIntake.takeEvents({ ...context, instances: [i] }, i, since));
-      if (!listening) return poll.stop;
-      const webhook = await startGithubWebhook(listening, context, {
-        poke: poll.poke,
-        readAppLogin: () => readAppLogin(listening.app),
-      }).catch(async (e: unknown) => {
-        await poll.stop();
-        throw e;
-      });
-      return async () => {
-        await webhook.stop();
-        await poll.stop();
-      };
-    },
-    env: [
-      'AGENTGRAPH_APP_ENV',
-      'AGENTGRAPH_APP_ID',
-      'AGENTGRAPH_APP_KEY',
-      'AGENTGRAPH_APP_WEBHOOK_SECRET',
-      'AGENTGRAPH_FORK',
-      'AGENTGRAPH_PROJECT_TOKEN',
-    ],
   });
+  return {
+    ...takeStarts,
+    ...makePlugin({
+      name: 'github',
+      triggers: { ...reviewTriggers, closed: closedTrigger },
+      handles: {
+        ...makeHandler(setField, async (field, { subject, write }) => {
+          if (!subject || !write) throw new Refused({ reason: `field ${field.field} needs an issue` });
+          const applied = await write(Number(subject.id), { kind: 'field', ...field });
+          if (!applied.ok)
+            throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
+        }),
+        ...makeSubjectHandlers({
+          read: (_, host) => readGithub(host).reads.issue(readIssueNumber(host.subject)),
+          find: (filter, host) => readGithub(host).reads.find(filter),
+          events: ({ cursor, on }, host) =>
+            Effect.flatMap(readGithub(host).reads.readEvents(cursor, findTriggerProjects(on)), found =>
+              Effect.tryPromise({
+                try: async () => {
+                  const pulls = await readPulls(host.files.dir);
+                  return pickReadyEvents(host.files.dir, found, {
+                    debounceMs: Duration.toMillis(debounce),
+                    group: n => pulls[n] ?? n,
+                  });
+                },
+                catch: e => new TrackerError({ message: `held events: ${String(e)}` }),
+              })
+            ),
+          base: (_, host) => readGithub(host).reads.base,
+          write: (payload, host) =>
+            Effect.tap(readGithub(host).writes.write(payload, host), a =>
+              a.ok && a.url && payload.proposal.kind === 'pull_request'
+                ? Effect.tryPromise(async () =>
+                    writeFileUnder(
+                      host.files.dir,
+                      pullsPath,
+                      JSON.stringify({
+                        ...(await readPulls(host.files.dir)),
+                        [a.url!.split('/').at(-1)!]: Number(host.subject.id),
+                      })
+                    )
+                  ).pipe(Effect.catch(e => Effect.logWarning(`pull link for #${host.subject.id}`, e)))
+                : Effect.void
+            ),
+          findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
+          setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),
+          setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
+          restore: (_, host) => readGithub(host).reads.restore,
+          tracker: (_, host) => {
+            const { app, fork } = readApp(host.repo);
+            return Effect.succeed({
+              origin: `https://github.com/${app.repo}.git`,
+              ...(fork && { push: `https://github.com/${fork.repo}.git` }),
+              links: true as const,
+            });
+          },
+          token: (_, host) => Effect.map(readApp(host.repo).token('read'), makeGitAuth),
+          notes: (_, host) => {
+            const { app, fork } = readApp(host.repo);
+            return readInstallationReach({ ...app, repo: fork?.repo ?? app.repo });
+          },
+        }),
+      },
+    }),
+  };
+};

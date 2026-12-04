@@ -49,7 +49,7 @@ import {
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, readTrackerEvents, start } from '../src/main.ts';
-import { makeWatchHost, makeWatchInstance, type ServedInstance } from '../src/run/watch.ts';
+import { makeWatchHost, type ServedInstance } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
@@ -131,8 +131,7 @@ const makeHarnessChoice = (provider: string | undefined) => ({
 const formatUnserved = (provider: Provider, harness: string) =>
   `${provider.name} does not serve ${harness}. It serves ${provider.harnesses.join(' and ')}.`;
 const checkGraph = async (graph: string, i: Instance | undefined) => {
-  const picked =
-    existsSync(graph) && pickTracker(await readConfiguredPlugins(scope.settings.config), scope.settings.pluginEnv);
+  const picked = existsSync(graph) && pickTracker(await readConfiguredPlugins(scope.settings.config));
   const problems = await Effect.runPromise(
     Effect.all([readHarnessFile(scope.settings), readConfiguredGraph(graph, scope.settings, i, overrides)]).pipe(
       Effect.flatMap(([{ providers = [], provider: named }, loaded]) => {
@@ -616,7 +615,7 @@ function makeServedInstance(
   scope: () => InstanceEnv,
   graph: () => Graph,
   drive: ServedInstance['drive'],
-  more: Partial<Pick<ServedInstance, 'watches' | 'lap' | 'sweep'>> = {}
+  more: Partial<Pick<ServedInstance, 'lap' | 'sweep'>> = {}
 ): ServedInstance {
   return {
     name: basename(i.dir),
@@ -633,7 +632,6 @@ function makeServedInstance(
     instancesChanged: setup.instancesChanged,
     readEvents: since => readTrackerEvents(setup, graph(), scope().config, since),
     drive,
-    watches: {},
     lap: () => {},
     sweep: () => {},
     ...more,
@@ -670,9 +668,6 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string, l
       )
   );
   await watching.serve(served);
-  await trackerSetup
-    .intake?.({ instances: [makeWatchInstance(trackerSetup.tracker, served)] })
-    .catch((e: Error) => console.error(`intake: ${e.message}`));
   await watching.stop();
   const stop = watchRuns(i, issue);
   const runs = await start(
@@ -966,13 +961,9 @@ async function serveLocked(
         () => scope,
         () => loaded!,
         instruction => startHere({ instruction, queue: true }),
-        { ...(pool && { watches: setup.watches, lap }), sweep: () => woken?.abort() }
+        { ...(pool && { lap }), sweep: () => woken?.abort() }
       );
       if (loaded && !unserve) unserve = await watching.serve(served);
-      if (values.once && loaded)
-        await setup
-          .intake?.({ instances: [makeWatchInstance(setup.tracker, served)] })
-          .catch((e: Error) => console.error(`${tag}intake: ${e.message}`));
       if (why) console.error(tag + why);
       else {
         const decided: RunRecord[] = await sync();

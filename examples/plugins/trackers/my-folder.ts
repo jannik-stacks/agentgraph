@@ -8,7 +8,6 @@ export const myFolder = () => ({
   on: shipped.on,
   ...makePlugin({
     name: 'my-folder',
-    watch: shipped.watch!,
     handles: Object.fromEntries(
       Object.entries(shipped.handles ?? {}).map(([request, { digest, hook }]) => [
         request,

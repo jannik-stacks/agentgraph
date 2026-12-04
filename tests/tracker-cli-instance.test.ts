@@ -1260,7 +1260,7 @@ describe('the tracker selection', () => {
     return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
   };
 
-  it('says in check when the plugin list has two trackers and no env picks one', () => {
+  it('says in check when the plugin list has two trackers', () => {
     const config = join(tmp('two-trackers'), 'agentgraph.config.ts');
     writeFileSync(
       config,
@@ -1271,7 +1271,7 @@ export default { ...config, plugins: [...config.plugins, folder()] };`
     const checked = cli({ AGENTGRAPH_CONFIG: config }, 'check', '--dir', sandboxGraph, '--provider', 'litellm');
     expect([checked.code, checked.err]).toEqual([
       1,
-      expect.stringMatching(/^tracker: the plugin list has the trackers github and folder; list one, or set the env/m),
+      expect.stringMatching(/^tracker: the plugin list has the trackers github and folder; list one$/m),
     ]);
   });
 

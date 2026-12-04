@@ -1,25 +1,19 @@
 import { join } from 'node:path';
 import { Schema } from 'effect';
-import {
-  engine,
-  type Event,
-  type IntakeContext,
-  type PluginIntake,
-  Refused,
-  type WatchContext,
-  type WatchInstance,
-} from '../plugin.ts';
+import { engine, type Event, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
 import { isRunDone } from '../workflow.ts';
 import { startOnClose } from './closed.ts';
 import { IssueTrigger } from './defaults.ts';
-import { pollEvery, readSince, takeEachOnce } from './poll.ts';
+import { takeEachOnce } from './poll.ts';
 
 type Write = (issue: number, proposal: Proposal) => Promise<unknown>;
 
 const formatKey = (m: Event) => `${m.issue}:${m.kind}:${m.id}`;
 
-const readIssues = (i: Pick<WatchInstance, 'on'>, workflow: string) => {
+type Instance = { name: string; on: Record<string, Record<string, unknown>> };
+
+const readIssues = (i: Pick<Instance, 'on'>, workflow: string) => {
   const t = i.on[workflow]?.issues;
   return Schema.is(IssueTrigger)(t) ? t : null;
 };
@@ -32,8 +26,8 @@ const isStart = (t: typeof IssueTrigger.Type, m: Event) =>
     m.field.value === t.column &&
     (t.project === undefined || t.project === m.field.project));
 
-type Starts = Pick<IntakeContext, 'call' | 'log'> & {
-  instance: Pick<WatchInstance, 'name' | 'on'>;
+type Starts = Pick<RequestContext<unknown>, 'call' | 'log'> & {
+  instance: Instance;
   write: Write;
   self: () => Promise<string>;
 };
@@ -100,63 +94,3 @@ export const takeStartEvents = (
     key: formatKey,
     take: (m, tried) => takeEvent(starts, m, events, tried),
   }).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));
-
-export const makeIntake = (
-  makeWrite: (context: IntakeContext, i: WatchInstance) => Write,
-  self: (context: IntakeContext, i: WatchInstance) => Promise<string>
-) => {
-  const takeEvents = async (context: IntakeContext, i: WatchInstance, since: string) => {
-    const events = await i.readEvents(since);
-    const starts = { ...context, instance: i, write: makeWrite(context, i), self: () => self(context, i) };
-    await takeStartEvents(starts, events, { dir: i.files.dir, since }).catch((e: Error) =>
-      context.log(`intake ${i.name}: ${e.message}`)
-    );
-    return events;
-  };
-  const intake: PluginIntake = async context => {
-    for (const i of context.instances)
-      await readSince(join(i.files.dir, 'intake'), since => takeEvents(context, i, since));
-  };
-  return { intake, takeEvents };
-};
-
-export const pollServed = (
-  context: Pick<WatchContext, 'readInstances' | 'deliver'>,
-  read: (instance: WatchInstance, since: string) => Promise<readonly Event[]>,
-  { gapMs = 60_000 } = {}
-) => {
-  const polls = new Map<string, ReturnType<typeof pollEvery>>();
-  const update = async () => {
-    const live = await context.readInstances();
-    for (const [name, poll] of polls)
-      if (!live.some(i => i.name === name)) {
-        polls.delete(name);
-        await poll.stop();
-      }
-    for (const i of live)
-      if (!polls.has(i.name))
-        polls.set(
-          i.name,
-          pollEvery(
-            i.files.dir,
-            async since => {
-              const events = (await read(i, since)).toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
-              const delivered = events.length ? await context.deliver({ instance: i.name, events }) : undefined;
-              if (delivered && 'why' in delivered) throw new Error(delivered.why);
-            },
-            { everyMs: i.every * 60_000, gapMs }
-          )
-        );
-  };
-  const first = update().catch(() => {});
-  const timer = setInterval(() => void update().catch(() => {}), 1000);
-  return {
-    poke: (instance: string) => polls.get(instance)?.poke(),
-    stop: async () => {
-      clearInterval(timer);
-      await first;
-      await Promise.all([...polls.values()].map(poll => poll.stop()));
-      polls.clear();
-    },
-  };
-};

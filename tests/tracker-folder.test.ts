@@ -3,25 +3,15 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import shipped, { folder, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import shipped, { writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
 import { findBranchPull } from '../src/event.ts';
 import { waitForLock } from '../src/owner.ts';
-import { makePluginFiles, readDataDir, readPlugins } from '../src/plugin.ts';
+import { readDataDir, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { findSubjects, readSubject, writeSubject, type Subjects } from '../src/subjects.ts';
-import {
-  appendIssueAt,
-  defineFakeEngine,
-  issuePath,
-  makeIssueSubject,
-  makeRun,
-  makeTestContext,
-  tmp,
-  unusedCall,
-  writeIssueAt,
-} from './kit.ts';
+import { appendIssueAt, defineFakeEngine, issuePath, makeIssueSubject, makeRun, tmp, writeIssueAt } from './kit.ts';
 import { makeTestEvent } from './world.ts';
 
 const trackers = new URL('../examples/plugins/trackers/', import.meta.url).pathname;
@@ -119,22 +109,16 @@ describe('folder watch', () => {
   it('sleeps through lock files and wakes on an issue edit after them', async () => {
     const dir = tmp('tracker-watch');
     const sweeps: unknown[] = [];
-    const stop = await folder().watch!({
-      ...makeTestContext(),
-      call: unusedCall,
-      readInstances: async () => [
-        {
-          name: 'a',
-          repo: 'o/r',
-          every: 5,
-          on: {},
-          dir,
-          files: makePluginFiles(tmp('tracker-watch-files'), 'folder'),
-          readEvents: async () => [],
-        },
-      ],
-      deliver: async delivery => (sweeps.push(delivery), { added: 0, dropped: 0 }),
+    defineFakeEngine({
+      listRuns: () => [],
+      deliverEvents: (delivery: unknown) => (sweeps.push(delivery), { added: 0, dropped: 0 }),
     });
+    rmSync(join(Effect.runSync(readDataDir), 'plugins', 'folder'), { recursive: true, force: true });
+    const registry = await readPlugins([shipped]);
+    const host = { data: tmp('tracker-watch-data'), env: {} };
+    const instances = [{ name: 'a', repo: dir, every: 5, on: {}, tracker: { plugin: 'folder', dir } }];
+    await registry.instancesChanged.folder!({ ...host, instances });
+    const stop = () => registry.instancesChanged.folder!({ ...host, instances: [] });
     try {
       await sleep(200);
       const release = await waitForLock('.tracker', dir);
@@ -169,7 +153,15 @@ describe('folder watch', () => {
       rmSync(join(Effect.runSync(readDataDir), 'plugins', 'folder'), { recursive: true, force: true });
       const registry = await readPlugins(list, settings, { dir: trackers, launch: makeProcessArgs });
       const host = { data: tmp('tracker-watch-close-data'), env: {} };
-      const instances = [{ name: 'a', on: { issue: {}, retro: { closed: {} } }, tracker: { plugin: 'folder', dir } }];
+      const instances = [
+        {
+          name: 'a',
+          repo: dir,
+          every: 5,
+          on: { issue: {}, retro: { closed: {} } },
+          tracker: { plugin: 'folder', dir },
+        },
+      ];
       try {
         await registry.instancesChanged.folder!({ ...host, instances });
         const at = new Date().toISOString();

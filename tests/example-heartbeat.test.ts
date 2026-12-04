@@ -24,7 +24,7 @@ describe('the heartbeat example', () => {
     });
     const tell = registry.instancesChanged.heartbeat!;
     const data = tmp('heartbeat');
-    await tell({ data, env: {}, instances: [{ name: 'a', on }] });
+    await tell({ data, env: {}, instances: [{ name: 'a', repo: 'o/r', every: 5, on }] });
     await expect.poll(() => started.length).toBeGreaterThanOrEqual(2);
     await tell({ data, env: {}, instances: [] });
     expect(started.slice(0, 2)).toEqual([

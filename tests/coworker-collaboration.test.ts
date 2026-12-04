@@ -227,7 +227,6 @@ describe('coworker', () => {
       data: where.data,
       graph,
       tracker: 'folder',
-      watches: {},
       readEvents: async () => [],
       drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
       lap: () => {},

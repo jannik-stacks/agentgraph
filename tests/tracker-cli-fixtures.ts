@@ -49,7 +49,6 @@ export const takeFolderIntake = async (
     data,
     graph: loaded,
     tracker: 'folder',
-    watches: {},
     instancesChanged: { folder: more => instancesChanged.folder!({ data, env: {}, ...more }) },
     readEvents: since =>
       Effect.runPromise(

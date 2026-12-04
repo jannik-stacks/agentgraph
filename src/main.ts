@@ -20,17 +20,13 @@ import { parseLabels, writeRunLabels } from './labels.ts';
 import { slotsRef } from './run/execute.ts';
 import { type Run, type RunRecord, StoreError } from './types.ts';
 
-const secretSettings = ['AGENTGRAPH_APP_KEY', 'AGENTGRAPH_PROXY_KEYS'];
+const secretSettings = ['AGENTGRAPH_PROXY_KEYS'];
 const readText = (file: string) => readFile(file.replace(/^~(?=\/|$)/, homedir()), 'utf8');
 
 export const readEnvFile = async (file: string | undefined): Promise<Record<string, string>> =>
   file ? (parseEnv(await readText(file)) as Record<string, string>) : {};
 
 const instanceSettings = [
-  'AGENTGRAPH_APP_ENV',
-  'AGENTGRAPH_APP_ID',
-  'AGENTGRAPH_APP_KEY',
-  'AGENTGRAPH_APP_KEY_FILE',
   'AGENTGRAPH_TRACKER_DIR',
   'AGENTGRAPH_REPO',
   'AGENTGRAPH_TRUST',
@@ -50,8 +46,7 @@ export const removeShellSettings = (instances: number) => {
 };
 
 export const readEngineEnv = async (layers: Vars[]): Promise<Record<string, string>> => {
-  const expanded: Vars[] = [];
-  for (const vars of layers) expanded.push(vars, await readEnvFile(vars.AGENTGRAPH_APP_ENV));
+  const expanded = layers;
   const merged: Record<string, string> = Object.assign(
     {},
     ...expanded.map(vars => Object.fromEntries(Object.entries(vars).filter(([, value]) => value !== undefined)))

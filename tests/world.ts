@@ -152,7 +152,6 @@ export const takeIntake = async (
     data: where.data,
     graph,
     tracker: 'folder',
-    watches: {},
     instancesChanged: { folder: more => instancesChanged.folder!({ data: where.data, env: {}, ...more }) },
     readEvents: since => run(readSubjectEvents(since, pickTriggerSettings(graph))),
     drive: instruction => run(runInstruction(graph, instruction, undefined, true)),

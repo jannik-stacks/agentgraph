@@ -122,7 +122,7 @@ describe('a plugin listed with container', () => {
     const registry = await readPlugins([], { './ticker.ts': { container: true } }, { dir, launch: makeProcessArgs });
     const ticked = join(data, 'plugins', 'ticker', 'ticked');
     const readTicked = () => JSON.parse(readFileSync(ticked, 'utf8'));
-    const instances = [{ name: 'a', on: { issue: { issues: {} } } }];
+    const instances = [{ name: 'a', repo: 'o/r', every: 5, on: { issue: { issues: {} } } }];
     rmSync(join(data, 'plugins', 'ticker'), { recursive: true, force: true });
     await registry.instancesChanged.ticker!({ data, env: {}, instances });
     const { pid } = readTicked();

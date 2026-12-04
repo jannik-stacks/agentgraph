@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { access, mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -108,10 +107,10 @@ it('loads the tracker example, which wraps a built-in by its package path, under
 import { readPlugins } from ${JSON.stringify(pluginModule)};
 const { myFolder } = await import(${JSON.stringify(example)});
 const { github, ReadTracker } = await import('@jannik-stacks/agi/trackers');
-const { openRequests, watches } = await readPlugins([myFolder()]);
+const { openRequests, instancesChanged } = await readPlugins([myFolder()]);
 const tracker = { plugin: 'my-folder', dir: '/t' };
 const read = await openRequests('engine', { data: '/unused', env: {}, tracker }).call(ReadTracker, undefined);
-console.log(read.origin, github().name, Object.keys(watches));
+console.log(read.origin, github().name, Object.keys(instancesChanged));
 `,
     ],
     { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } }
@@ -348,25 +347,6 @@ exports.cjsTool = require('ai').tool;
       read({ AGENTGRAPH_X: 'direct', AGENTGRAPH_X_FILE: file }),
       read({}),
     ]).toEqual([{ AGENTGRAPH_X: 'from file' }, { AGENTGRAPH_X: 'direct' }, {}]);
-  });
-
-  it('hands a watch its decoded settings and its files under the plugin folder', async () => {
-    const seen: unknown[] = [];
-    const watcher = makePlugin({
-      name: 'watcher',
-      settingsSchema: Schema.Struct({ limit: Schema.Number }),
-      watch: async c => (seen.push(c.settings), await c.files.write('cursor', 'x'), async () => {}),
-    });
-    const data = await mkdtemp(join(tmpdir(), 'agentgraph-watch-data-'));
-    const { watches } = await readPlugins([watcher], { watcher: { limit: 3 } });
-    const stop = await watches.watcher!({
-      data,
-      env: {},
-      readInstances: async () => [],
-      deliver: async () => ({ added: 0, dropped: 0 }),
-    });
-    await stop();
-    expect([seen, readFileSync(join(data, 'plugins', 'watcher', 'cursor'), 'utf8')]).toEqual([[{ limit: 3 }], 'x']);
   });
 });
 

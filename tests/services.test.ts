@@ -92,17 +92,14 @@ it('reads issues through the one listed tracker, in the folder it is given', asy
   expect([s.tracker, issues.map(i => i.title)]).toEqual(['mine', ['from mine']]);
 });
 
-const pick = async (plugins: string, env: Record<string, string> = {}) =>
-  pickTracker(await readConfiguredPlugins(writeConfig(plugins)), env);
+const pick = async (plugins: string) => pickTracker(await readConfiguredPlugins(writeConfig(plugins)));
 
-it('picks the one listed tracker, else the one whose env is set, and says why it cannot pick', async () => {
+it('picks the one listed tracker and says why it cannot pick', async () => {
   expect(await pick('folder()')).toEqual({ plugin: 'folder' });
-  expect(await pick('folder(), github()', { AGENTGRAPH_APP_ID: '1' })).toEqual({ plugin: 'github' });
   expect(await pick('folder(), github()')).toEqual({
-    problem: 'the plugin list has the trackers folder and github; list one, or set the env of one',
+    problem: 'the plugin list has the trackers folder and github; list one',
   });
   expect(await pick('')).toEqual({ problem: 'the plugin list has no tracker' });
-  expect(await pick('folder(), github()', { AGENTGRAPH_TRACKER_DIR: '/tracker' })).toEqual({ plugin: 'folder' });
 });
 
 it('confines tracker plugins to their folder', async () => {

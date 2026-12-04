@@ -109,6 +109,35 @@ export const pollEvery = (
   };
 };
 
+type PollOpen = () => Parameters<typeof pollEvery>[2] & {
+  read: (since: string) => Promise<unknown>;
+  watch?: (poke: () => void) => () => void;
+};
+
+const polls = new Map<string, { poll: ReturnType<typeof pollEvery>; close: () => void }>();
+
+/**
+ * Keeps one `pollEvery` for each folder of `open` under `root`: starts the new ones and waits for their first read,
+ * and stops the polls under `root` that `open` no longer lists. `watch` may poke its poll and returns how to stop
+ * watching. Returns a function that pokes the poll of a folder.
+ */
+export const pollEach = async (root: string, open: ReadonlyMap<string, PollOpen>) => {
+  for (const [dir, { poll, close }] of polls)
+    if (dir.startsWith(join(root, '/')) && !open.has(dir)) {
+      polls.delete(dir);
+      close();
+      await poll.stop();
+    }
+  for (const [dir, start] of open) {
+    if (polls.has(dir)) continue;
+    const { read, watch, ...options } = start();
+    const poll = pollEvery(dir, read, options);
+    polls.set(dir, { poll, close: watch?.(poll.poke) ?? (() => {}) });
+    await poll.first;
+  }
+  return (dir: string) => polls.get(dir)?.poll.poke();
+};
+
 /**
  * Offers each item to `take` in time order until one call takes it. `take` returns a run ID or `true` when it took
  * the item, or `false` to get it again on a later call, even when a later read no longer returns it. Each offer is

@@ -26,7 +26,7 @@ it('serves subjects from one JSON file each', async () => {
   const subject = { plugin: 'json-files', id: '1' };
   const engine = registry.openRequests('engine', { data: dir, env: {}, tracker }, undefined, subject);
 
-  expect(pickTracker(registry, {})).toEqual({ plugin: 'json-files' });
+  expect(pickTracker(registry)).toEqual({ plugin: 'json-files' });
   expect(await engine.call(ReadSubject, undefined)).toMatchObject({
     number: 1,
     title: 'Crash',

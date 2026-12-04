@@ -135,28 +135,32 @@ const fork = { repo: 'me/r', token: () => Effect.succeed('fork') };
 const asUser = () => Effect.succeed('user');
 const hidden: Route = () => ({ status: 403, body: { message: 'Must have push access' } });
 
+const withEnv = async <A>(vars: Record<string, string>, read: () => Promise<A>) => {
+  for (const [name, value] of Object.entries(vars)) vi.stubEnv(name, value);
+  try {
+    return await read();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+};
+
 const readForkToken = (token: string) =>
-  github().handles!['checkout.token']!.hook(undefined, {
-    repo: 'o/r',
-    env: {
-      AGENTGRAPH_APP_ID: Redacted.make(app.id),
-      AGENTGRAPH_APP_KEY: app.key,
-      AGENTGRAPH_FORK: Redacted.make('me/r'),
-      AGENTGRAPH_PROJECT_TOKEN: Redacted.make(token),
+  withEnv(
+    {
+      AGENTGRAPH_APP_ID: app.id,
+      AGENTGRAPH_APP_KEY: privateKey,
+      AGENTGRAPH_FORK: 'me/r',
+      AGENTGRAPH_PROJECT_TOKEN: token,
     },
-  } as never);
+    () => github().handles!['checkout.token']!.hook(undefined, { repo: 'o/r', env: {} } as never)
+  );
 
 const readForkTracker = (forkName: string) =>
-  github()
-    .handles!['tracker.read']!.hook(undefined, {
-      repo: 'o/r',
-      env: {
-        AGENTGRAPH_APP_ID: Redacted.make(app.id),
-        AGENTGRAPH_APP_KEY: app.key,
-        ...(forkName && { AGENTGRAPH_FORK: Redacted.make(forkName) }),
-      },
-    } as never)
-    .catch((e: Error) => e.message);
+  withEnv({ AGENTGRAPH_APP_ID: app.id, AGENTGRAPH_APP_KEY: privateKey, AGENTGRAPH_FORK: forkName }, () =>
+    github()
+      .handles!['tracker.read']!.hook(undefined, { repo: 'o/r', env: {} } as never)
+      .catch((e: Error) => e.message)
+  );
 
 const issue = (n: number, more: object = {}) => ({
   id: 1000 + n,
@@ -390,6 +394,8 @@ describe('githubTracker', () => {
           : { body: [issue(++served)], headers: { etag: '"v1"' } },
     });
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init));
+    vi.stubEnv('AGENTGRAPH_APP_ID', app.id);
+    vi.stubEnv('AGENTGRAPH_APP_KEY', privateKey);
     try {
       const make = makeProductionLayers();
       const configured = await Effect.runPromise(
@@ -415,9 +421,8 @@ describe('githubTracker', () => {
       const second = await Effect.runPromise(
         Effect.provide(list, make({ ...configured, passed: { LOGIN: Redacted.make('renewed') } }))
       );
-      await Effect.runPromise(
-        Effect.provide(list, make({ ...configured, pluginEnv: { ...configured.pluginEnv, AGENTGRAPH_APP_ID: '43' } }))
-      );
+      vi.stubEnv('AGENTGRAPH_APP_ID', '43');
+      await Effect.runPromise(Effect.provide(list, make(configured)));
       await Effect.runPromise(Effect.provide(list, makeProductionLayers()(configured)));
       expect(second).toEqual(first);
       expect(served).toBe(2);
@@ -937,12 +942,11 @@ describe('githubTracker', () => {
     ]);
   });
 
-  it('reads the user token of a fork from the instance env, one per instance', async () => {
+  it('reads the user token of a fork from the process env', async () => {
     expect([await readForkToken('alice'), await readForkToken('bob')]).toEqual([
       makeGitAuth('alice'),
       makeGitAuth('bob'),
     ]);
-    expect(github().env).toContain('AGENTGRAPH_PROJECT_TOKEN');
   });
 
   it('does not trust a commit on a fork branch by its author, and sends no field upstream', async () => {

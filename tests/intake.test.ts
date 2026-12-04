@@ -1,13 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { Event, WatchInstance } from '../src/plugin.ts';
-import { makeIntake } from '../src/plugins/intake.ts';
+import type { Event } from '../src/plugin.ts';
+import { takeStartEvents } from '../src/plugins/intake.ts';
 import { pickReadyEvents, pollEvery, takeEachOnce } from '../src/plugins/poll.ts';
-import { readFileUnder, writeFileUnder } from '../src/read.ts';
 import { begin } from '../src/workflow.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { fakeCall, makeIssueSubject, makeTestContext, tmp } from './kit.ts';
+import { fakeCall, makeIssueSubject, tmp } from './kit.ts';
 import type { Run } from '../src/types.ts';
 import { small } from './tick-fixtures.ts';
 import { makeTestEvent, services, syncWithIntake, world } from './world.ts';
@@ -53,11 +52,6 @@ describe('takeEachOnce', () => {
 describe('a tracker poll that takes what it reads', () => {
   it('delivers a held burst once and starts from it after the live run ends, past the lookback', async () => {
     const dir = tmp('poll-take');
-    const files = {
-      dir,
-      read: (p: string) => readFileUnder(dir, p),
-      write: (p: string, t: string) => writeFileUnder(dir, p, t),
-    };
     const label = makeTestEvent({
       id: 'l1',
       issue: 7,
@@ -77,28 +71,22 @@ describe('a tracker poll that takes what it reads', () => {
       startRun: async ({ workflow }: { workflow: string }) => (started.push(workflow), { ...running, id: 'run-1' }),
       writeTrace: async () => ({ at: ago(0) }),
     });
-    const i: WatchInstance = {
-      name: 'a',
-      repo: 'o/r',
-      every: 60,
-      on: { issue: { issues: { label: 'go' } } },
-      files,
-      readEvents: since =>
-        pickReadyEvents(
-          dir,
-          source.filter(m => m.at >= since),
-          { debounceMs: 300 }
-        ),
+    const starts = {
+      call,
+      log: () => {},
+      instance: { name: 'a', on: { issue: { issues: { label: 'go' } } } },
+      write: async () => {},
+      self: async () => 'agentgraph[bot]',
     };
-    const { takeEvents } = makeIntake(
-      () => async () => {},
-      async () => 'agentgraph[bot]'
-    );
-    const context = { ...makeTestContext(), call, instances: [i] };
     const poll = pollEvery(
       dir,
       async since => {
-        const events = await takeEvents(context, i, since);
+        const events = await pickReadyEvents(
+          dir,
+          source.filter(m => m.at >= since),
+          { debounceMs: 300 }
+        );
+        await takeStartEvents(starts, events, { dir, since });
         if (events.length) delivered.push(events.map(m => m.id));
       },
       { everyMs: 3_600_000, gapMs: 5, lookbackMs: 50 }

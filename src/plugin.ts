@@ -104,33 +104,10 @@ export type Trigger<W = unknown> = {
   settingsSchema: Schema.Codec<W, unknown>;
   move?: (event: Event, settings?: W) => Move | undefined;
 };
-export type WatchInstance = {
-  name: string;
-  repo: string;
-  every: number;
-  dir?: string;
-  on: Record<string, Record<string, unknown>>;
-  files: PluginFiles;
-  readEvents: (since: string) => Promise<Event[]>;
-};
-export type WatchContext<S = undefined> = PluginContext<S> &
-  Pick<RequestHost, 'call'> & {
-    readonly signal?: AbortSignal;
-    readInstances: () => Promise<WatchInstance[]>;
-    deliver: (delivery: {
-      instance: string;
-      events: readonly Event[];
-      sweep?: true;
-    }) => Promise<{ added: number; dropped: number } | { why: string }>;
-  };
-export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
-export type IntakeContext<S = undefined> = PluginContext<S> &
-  Pick<RequestHost, 'call'> & { instances: readonly WatchInstance[] };
-export type PluginIntake<S = undefined> = (context: IntakeContext<S>) => Promise<void>;
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
 export { spendMeasures } from './result.ts';
-export { pickReadyEvents, pollEvery, repeatPass, takeEachOnce } from './plugins/poll.ts';
+export { pickReadyEvents, pollEach, pollEvery, repeatPass, takeEachOnce } from './plugins/poll.ts';
 
 type Written = { why: string } | Record<'ref' | 'base' | 'stat', string>;
 export type CliHost = {
@@ -242,7 +219,7 @@ type PluginHooks<S, K> = {
 
 const hookKinds = ['status', 'delivery', 'session'] as const;
 
-const fields = ['runner', 'syntax', 'triggers', 'watch', 'intake', 'key', 'claims'] as const;
+const fields = ['runner', 'syntax', 'triggers', 'key', 'claims'] as const;
 
 export const makePlugin = <
   S = undefined,
@@ -266,8 +243,6 @@ export const makePlugin = <
     tools?: Record<string, Tool<Parameters<NonNullable<Tool['execute']>>[0], unknown, ToolContext<S, K>>>;
     on?: PluginHooks<S, K>;
     triggers?: { [K in keyof W]: Trigger<W[K]> };
-    watch?: PluginWatch<S>;
-    intake?: PluginIntake<S>;
   } & ([S] extends [undefined]
       ? { settingsSchema?: Schema.Codec<S, unknown> }
       : { settingsSchema: Schema.Codec<S, unknown> })
@@ -313,8 +288,6 @@ const PluginFile = Schema.Struct({
     })
   ),
   runner: Schema.optional(Fn<RunnerFactory<unknown>>()),
-  watch: Schema.optional(Fn<PluginWatch<unknown>>()),
-  intake: Schema.optional(Fn<PluginIntake<unknown>>()),
   triggers: Schema.optional(
     Schema.Record(
       Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)),
@@ -429,11 +402,6 @@ export const readPlugins = async (
   const syntaxes: Syntax[] = [];
   const triggers: Record<string, Trigger & { plugin: string }> = {};
   const claims: KeyClaim[] = [];
-  const watches: Record<
-    string,
-    (host: PluginHost & Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>
-  > = {};
-  const intakes: Record<string, (host: PluginHost & Pick<IntakeContext, 'instances'>) => Promise<void>> = {};
   const instancesChanged: Record<
     string,
     (host: PluginHost & Rpc.Payload<Requests['instances.changed']>) => Promise<unknown>
@@ -484,7 +452,7 @@ export const readPlugins = async (
     if (!(plugin.settingsSchema ?? plugin.key ?? placed) && JSON.stringify(value ?? {}) !== '{}')
       throw new Error(`plugins.${name}: plugin has no settingsSchema`);
     const decoded = settings && plugin.settingsSchema && parseSettings(plugin.settingsSchema, value ?? {}, name);
-    const { runner, watch, intake, page } = plugin;
+    const { runner, page } = plugin;
     env[name] = plugin.env ?? [];
     const context = (h: PluginHost): PluginContext<unknown> => ({
       settings: decoded,
@@ -515,13 +483,6 @@ export const readPlugins = async (
         throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${known.plugin}`);
       triggers[key] ??= { ...trigger, plugin: name };
     }
-    if (watch)
-      watches[name] = async h => {
-        const controller = new AbortController();
-        const stopped = await watch({ ...h, ...openRequests(name, h, controller.signal) });
-        return async () => (controller.abort(), stopped());
-      };
-    if (intake) intakes[name] = h => intake({ ...h, ...openRequests(name, h) });
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     contexts[name] = context;
     const on = plugin.on ?? {};
@@ -572,9 +533,7 @@ export const readPlugins = async (
     syntaxes,
     triggers,
     keys: makeKeyClaims(claims),
-    watches,
     instancesChanged,
-    intakes,
     runners,
     offered,
     verbs,

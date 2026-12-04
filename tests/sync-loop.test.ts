@@ -506,17 +506,10 @@ describe('syncIssue', () => {
 });
 
 describe('start with one issue', () => {
-  it('reads the App env file, loads the graph, drives the issue to the merge wait, then reenters on the merge', async () => {
+  it('loads the graph, drives the issue to the merge wait, then reenters on the merge', async () => {
     const where = world();
-    const key = join(where.root, 'app.pem');
-    writeFileSync(key, 'PEM');
-    writeFileSync(
-      join(where.root, 'app.env'),
-      `AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_SLUG=stx-agentgraph\nAGENTGRAPH_APP_KEY_FILE="${key}"\nAGENTGRAPH_INSTALLATION_ID=7\n`
-    );
     const sandbox = join(import.meta.dirname, '..', 'examples', 'sandbox');
     const env = {
-      AGENTGRAPH_APP_ENV: join(where.root, 'app.env'),
       AGENTGRAPH_REPO: 'acme/sandbox',
       AGENTGRAPH_PROXY_KEYS: 'implementor=k1,reviewer=k2',
       AGENTGRAPH_DIR: sandbox,
@@ -565,7 +558,6 @@ describe('start with one issue', () => {
     const started = readRunLabels(where.data, parked[0]!.id);
     await Effect.runPromise(writeRunLabels(where.data, parked[0]!.id, { arm: null, note: 'flaky' }));
     expect(seen[0]).toMatchObject({ repo: 'acme/sandbox', data: where.data, tracker: 'github' });
-    expect(seen[0]!.pluginEnv.AGENTGRAPH_APP_KEY).toBe('PEM');
     expect(Redacted.value(seen[0]!.proxy.keys)).toBe('implementor=k1,reviewer=k2');
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
 
@@ -650,19 +642,9 @@ describe('readEngineEnv', () => {
     }
   };
 
-  it('reads quotes, comments, export and the key file the App env file names, from the shell or an instance', async () => {
-    const { env } = file(
-      '# app\nexport AGENTGRAPH_APP_ID=42\nAGENTGRAPH_REPO="o/r" # inline\nAGENTGRAPH_APP_KEY_FILE=\'$DIR/key.pem\'\n'
-    );
-    const expected = { AGENTGRAPH_APP_ID: '42', AGENTGRAPH_REPO: 'o/r', AGENTGRAPH_APP_KEY: 'PEM' };
-    expect(await withShell({ AGENTGRAPH_APP_ENV: env }, () => readEngineEnv([process.env]))).toMatchObject(expected);
-    expect(await withShell({}, () => readEngineEnv([{ AGENTGRAPH_APP_ENV: env }]))).toMatchObject(expected);
-  });
-
   it('reads a NAME_FILE the shell or the defaults set, and only for secret settings and session variables', async () => {
     const { dir } = file('');
     const shell = {
-      AGENTGRAPH_APP_KEY_FILE: join(dir, 'key.pem'),
       AGENTGRAPH_REPO_FILE: join(dir, 'key.pem'),
       AGENTGRAPH_SESSION_ENV: 'CLAUDE_CODE_OAUTH_TOKEN',
       CLAUDE_CODE_OAUTH_TOKEN_FILE: join(dir, 'keys'),
@@ -671,23 +653,22 @@ describe('readEngineEnv', () => {
       readEngineEnv([{ AGENTGRAPH_PROXY_KEYS_FILE: join(dir, 'keys') }, process.env])
     );
     expect(env).toMatchObject({
-      AGENTGRAPH_APP_KEY: 'PEM',
       AGENTGRAPH_PROXY_KEYS: 'implementor=k1',
       CLAUDE_CODE_OAUTH_TOKEN: 'implementor=k1',
     });
     expect(env.AGENTGRAPH_REPO).toBeUndefined();
   });
 
-  it('lets the App env file beat the shell and the shell beat the defaults, each with its own NAME_FILE', async () => {
-    const { dir, env } = file('AGENTGRAPH_PROXY_URL=from-app\n');
-    const shell = { AGENTGRAPH_APP_ENV: env, AGENTGRAPH_PROXY_URL: 'from-shell', AGENTGRAPH_PROXY_KEYS: 'from-shell' };
+  it('lets the shell beat the defaults, each with its own NAME_FILE', async () => {
+    const { dir } = file('');
+    const shell = { AGENTGRAPH_PROXY_URL: 'from-shell', AGENTGRAPH_PROXY_KEYS: 'from-shell' };
     const defaults = {
       AGENTGRAPH_PROXY_URL: 'from-defaults',
       AGENTGRAPH_PROXY_KEYS_FILE: join(dir, 'keys'),
       AGENTGRAPH_EVERY: '9',
     };
     expect(await withShell(shell, () => readEngineEnv([defaults, process.env]))).toMatchObject({
-      AGENTGRAPH_PROXY_URL: 'from-app',
+      AGENTGRAPH_PROXY_URL: 'from-shell',
       AGENTGRAPH_PROXY_KEYS: 'from-shell',
       AGENTGRAPH_EVERY: '9',
     });
@@ -699,16 +680,16 @@ describe('readEngineEnv', () => {
     execFileSync('mkfifo', [pipe]);
     const writer = spawn(process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(pipe)}, 'PEM')`]);
     expect(
-      (await withShell({ AGENTGRAPH_APP_KEY_FILE: pipe }, () => readEngineEnv([process.env]))).AGENTGRAPH_APP_KEY
+      (await withShell({ AGENTGRAPH_PROXY_KEYS_FILE: pipe }, () => readEngineEnv([process.env]))).AGENTGRAPH_PROXY_KEYS
     ).toBe('PEM');
     writer.kill();
   });
 
   it('reads only the key file of the source that wins', async () => {
-    const env = await withShell({ AGENTGRAPH_APP_KEY: 'from-shell' }, () =>
-      readEngineEnv([{ AGENTGRAPH_APP_KEY_FILE: '/nonexistent/key.pem' }, process.env])
+    const env = await withShell({ AGENTGRAPH_PROXY_KEYS: 'from-shell' }, () =>
+      readEngineEnv([{ AGENTGRAPH_PROXY_KEYS_FILE: '/nonexistent/keys' }, process.env])
     );
-    expect(env.AGENTGRAPH_APP_KEY).toBe('from-shell');
+    expect(env.AGENTGRAPH_PROXY_KEYS).toBe('from-shell');
   });
 
   it('reads a scoped instance env file without changing the process and lets it override the shell', async () => {
@@ -723,10 +704,7 @@ describe('readEngineEnv', () => {
   });
 
   it('leaves a missing required setting to fail by name', async () => {
-    const { env } = file('AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY_FILE=$DIR/key.pem\n');
-    const { AGENTGRAPH_REPO: _, ...vars } = await withShell({ AGENTGRAPH_APP_ENV: env }, () =>
-      readEngineEnv([process.env])
-    );
+    const { AGENTGRAPH_REPO: _, ...vars } = await withShell({}, () => readEngineEnv([process.env]));
     const read = Effect.provideService(settings, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: vars }));
     await expect(Effect.runPromise(read)).rejects.toThrow(/AGENTGRAPH_REPO/);
   });

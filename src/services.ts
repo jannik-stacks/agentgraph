@@ -17,7 +17,6 @@ import { type Graph } from './folder.ts';
 import {
   type AuthRequest,
   type AuthResult,
-  type IntakeContext,
   type PluginHost,
   readDataDir,
   readPicks,
@@ -30,7 +29,6 @@ import { makeInfraError, SandboxError, sandboxImage } from './types.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
 import type { Services } from './run/execute.ts';
-import type { ServedInstance } from './run/watch.ts';
 
 const proxyUrl = Config.String('AGENTGRAPH_PROXY_URL').pipe(Config.withDefault('http://gateway:4000/v1'));
 
@@ -115,7 +113,7 @@ export const readAllSettings = Effect.gen(function* () {
   });
   const { env } = registry;
   const pluginEnv = yield* readPluginEnv(Object.values(env).flat());
-  const tracker = pickTracker(registry, pluginEnv).plugin ?? '';
+  const tracker = pickTracker(registry).plugin ?? '';
   return { ...s, tracker, trackerEnv: env[tracker] ?? [], pluginEnv };
 });
 
@@ -207,14 +205,12 @@ export const whyRunnerRefuses = (
 const readTrackerNames = (registry: Registry) =>
   [...registry.handlers.values()].flatMap(h => (h.request === ReadSubject._tag ? [h.plugin] : []));
 
-export const pickTracker = (registry: Registry, env: Readonly<Record<string, string>>) => {
-  const trackers = readTrackerNames(registry);
-  const set = trackers.filter(name => registry.env[name]!.some(variable => env[variable]));
-  const [plugin, ...more] = trackers.length === 1 ? trackers : set;
+export const pickTracker = (registry: Registry) => {
+  const [plugin, ...more] = readTrackerNames(registry);
   if (plugin && !more.length) return { plugin };
   return {
-    problem: trackers.length
-      ? `the plugin list has the trackers ${trackers.join(' and ')}; list one, or set the env of one`
+    problem: plugin
+      ? `the plugin list has the trackers ${[plugin, ...more].join(' and ')}; list one`
       : 'the plugin list has no tracker',
   };
 };
@@ -223,7 +219,7 @@ export const makeTrackerSetup = async (
   s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'config' | 'trackerDir'>
 ) => {
   const registry = await readConfiguredPlugins(s.config);
-  const picked = pickTracker(registry, s.pluginEnv);
+  const picked = pickTracker(registry);
   if ('problem' in picked) throw new Error(picked.problem);
   const dir = s.trackerDir;
   const host = { data: s.data, env: s.pluginEnv };
@@ -260,11 +256,7 @@ export const makeTrackerSetup = async (
       registry.openRequests('engine', { ...host, repo: s.repo, tracker: binding }, signal),
     layer: (trust?: readonly string[], as?: string) =>
       makeLayer(read.links ? s.studio : '', trust, read.local ? as : undefined),
-    watches: bindServed(registry.watches) as ServedInstance['watches'],
     instancesChanged: bindServed(registry.instancesChanged),
-    ...(registry.intakes[picked.plugin] && {
-      intake: (more: Pick<IntakeContext, 'instances'>) => registry.intakes[picked.plugin]!({ ...host, ...more }),
-    }),
     tracker: picked.plugin,
     ...(dir && { dir }),
   };

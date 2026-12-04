@@ -3,44 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  makePlugin,
-  readPlugins,
-  type Event,
-  type WatchContext,
-  type WatchInstance,
-  type PluginWatch,
-} from '../src/plugin.ts';
-import { pollServed } from '../src/plugins/intake.ts';
-import { pickReadyEvents, pollEvery } from '../src/plugins/poll.ts';
+import { engine, makePluginFiles, type Event } from '../src/plugin.ts';
+import { pickReadyEvents, pollEach, pollEvery } from '../src/plugins/poll.ts';
 import { findPathUnder, readFileUnder } from '../src/read.ts';
 import { appendInboxEvents, readInbox, writeInboxAcks } from '../src/run/inbox.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
-import { makeTestContext, unusedCall } from './kit.ts';
+import { callAs } from './kit.ts';
 import { makeTestEvent } from './world.ts';
 
-type WatchHostContext = Parameters<Parameters<ReturnType<typeof makeWatchHost>['serve']>[0]['watches'][string]>[0];
 const graph = { workflows: {} };
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'agentgraph-watch-'));
-
-const makePluginFiles = async (data: string) => {
-  let context: WatchHostContext | undefined;
-  await makeWatchHost().serve({
-    name: 'a',
-    repo: 'o/r',
-    every: 5,
-    data,
-    graph,
-    tracker: 'p',
-    readEvents: async () => [],
-    drive: async () => [],
-    lap: () => {},
-    sweep: () => {},
-    watches: { p: async c => ((context = c), async () => {}) },
-  });
-  return (await context!.readInstances())[0]!.files;
-};
 
 const commit = (at: string, n: number): Event =>
   makeTestEvent({
@@ -53,30 +26,19 @@ const commit = (at: string, n: number): Event =>
     commit: { sha: `s${n}`, title: 't' },
   });
 
-describe('pollServed', () => {
-  it('delivers what each served instance reads, sorted, and leaves the cursor at the read start', async () => {
-    const files = await makePluginFiles(tmp());
-    await files.write('cursor', '2026-10-16T00:10:00.000Z');
-    const events = [3, 1, 2].map(n => commit(`2026-10-16T00:0${n}:00.000Z`, n));
+describe('pollEach', () => {
+  it('polls each listed folder once, stops the ones no longer listed and pokes by folder', async () => {
+    const root = tmp();
     const reads: string[] = [];
-    const delivered: string[][] = [];
-    const instance: WatchInstance = { name: 'a', repo: 'o/r', every: 5, on: {}, files, readEvents: async () => [] };
-    const context: WatchContext = {
-      ...makeTestContext(),
-      call: unusedCall,
-      readInstances: async () => [instance],
-      deliver: async ({ events: given }) => (delivered.push(given.map(m => m.id)), { added: given.length, dropped: 0 }),
-    };
-    const start = Date.now();
-    const poll = pollServed(context, async (_, since) => (reads.push(since), events));
-    await vi.waitFor(() => expect(delivered).toHaveLength(1));
-    await poll.stop();
-    const cursor = Date.parse((await files.read('cursor'))!);
-    expect([reads, delivered, cursor >= start && cursor < start + 5000]).toEqual([
-      ['2026-10-16T00:05:00.000Z'],
-      [['c1', 'c2', 'c3']],
-      true,
-    ]);
+    const open = (name: string) =>
+      [join(root, name), () => ({ read: async () => void reads.push(name), everyMs: 3_600_000, gapMs: 5 })] as const;
+    await pollEach(root, new Map([open('a'), open('b')]));
+    const poke = await pollEach(root, new Map([open('a')]));
+    poke(join(root, 'b'));
+    poke(join(root, 'a'));
+    await vi.waitFor(() => expect(reads.filter(r => r === 'a')).toHaveLength(2));
+    await pollEach(root, new Map());
+    expect(reads.toSorted()).toEqual(['a', 'a', 'b']);
   });
 });
 
@@ -211,7 +173,7 @@ describe('plugin files', () => {
 
   it('writes through no symlink, caps the size and reads a missing file as nothing', async () => {
     const data = tmp();
-    const files = await makePluginFiles(data);
+    const files = makePluginFiles(data, 'p');
     const root = join(data, 'plugins', 'p');
     mkdirSync(root, { recursive: true });
     const outside = tmp();
@@ -230,7 +192,7 @@ describe('plugin files', () => {
   });
 });
 
-const makeServed = (plugin: string, name: string, watch?: PluginWatch) => ({
+const makeServed = (plugin: string, name: string) => ({
   name,
   repo: 'o/r',
   every: 5,
@@ -241,38 +203,9 @@ const makeServed = (plugin: string, name: string, watch?: PluginWatch) => ({
   drive: async () => [],
   lap: () => {},
   sweep: () => {},
-  watches: watch
-    ? { [plugin]: (more: WatchHostContext) => watch({ ...makeTestContext(), call: unusedCall, ...more }) }
-    : {},
 });
 
-const broken: PluginWatch = async () => {
-  throw new Error('no port');
-};
-
 describe('watch', () => {
-  const watcher = makePlugin({ name: 'watcher', watch: async () => async () => {} });
-
-  it('fails a serve whose watch throws, starts each watch once and binds deliver to its plugin', async () => {
-    expect(Object.keys((await readPlugins([watcher])).watches)).toEqual(['watcher']);
-    await expect(makeWatchHost().serve(makeServed('broken', 'a', broken))).rejects.toThrow('no port');
-    const contexts: WatchContext[] = [];
-    const mine: PluginWatch = async c => (contexts.push(c), async () => {});
-    const watching = makeWatchHost();
-    await watching.serve(makeServed('mine', 'a', mine));
-    await watching.serve(makeServed('mine', 'b', mine));
-    const other = makeServed('other', 'c');
-    await watching.serve(other);
-    const m = commit(new Date().toISOString(), 1);
-    expect([
-      contexts.length,
-      (await contexts[0]!.readInstances()).map(i => i.name),
-      await contexts[0]!.deliver({ instance: 'c', events: [m] }),
-      readInbox(other.data).pending,
-    ]).toEqual([1, ['a', 'b'], { why: 'plugin mine does not serve c' }, []]);
-    await watching.stop();
-  });
-
   it('sends instances.changed in order on serve, unserve and stop, and logs a failed call', async () => {
     const told: string[][] = [];
     const tell = async ({ instances }: { instances: readonly { name: string }[] }) => {
@@ -293,29 +226,30 @@ describe('watch', () => {
     errors.mockRestore();
   });
 
-  it('stamps each delivered event with its plugin and takes events only from the tracker', async () => {
-    const contexts: Record<string, WatchContext> = {};
-    const served = makeServed('github', 'a');
-    served.watches = Object.fromEntries(
-      ['github', 'schedule'].map(name => [
-        name,
-        async (more: WatchHostContext) => (
-          (contexts[name] = { ...makeTestContext(), call: unusedCall, ...more }),
-          async () => {}
-        ),
-      ])
-    );
+  it('takes delivered events only from the tracker, stamps their plugin and sweeps on ask', async () => {
+    let sweeps = 0;
+    const served = { ...makeServed('github', 'a'), sweep: () => void sweeps++ };
     const watching = makeWatchHost();
     await watching.serve(served);
     const at = new Date().toISOString();
+    const deliver = (plugin: string, instance: string, events: Event[], sweep?: true) =>
+      callAs(plugin)(engine.deliverEvents, { instance, events, ...(sweep && { sweep }) }).catch(
+        (e: { reason: string }) => e.reason
+      );
     expect([
-      await contexts.schedule!.deliver({ instance: 'a', events: [commit(at, 1)] }),
-      await contexts.github!.deliver({ instance: 'a', events: [commit(at, 2)] }),
+      await deliver('schedule', 'a', [commit(at, 1)]),
+      await deliver('github', 'b', [commit(at, 1)]),
+      await deliver('github', 'a', [commit(at, 2)]),
+      await deliver('github', 'a', [], true),
       readInbox(served.data).pending.map(p => [p.event.id, p.event.plugin]),
+      sweeps,
     ]).toEqual([
-      { why: 'plugin schedule: events come only from the tracker github' },
+      expect.stringContaining('github'),
+      expect.stringContaining('b'),
       { added: 1, dropped: 0 },
+      { added: 0, dropped: 0 },
       [['c2', 'github']],
+      1,
     ]);
     await watching.stop();
   });
@@ -331,7 +265,6 @@ describe('watch', () => {
     const served = {
       name: 'a',
       repo: 'o/r',
-      watches: {},
       graph,
       tracker: 'github',
       every: 5,

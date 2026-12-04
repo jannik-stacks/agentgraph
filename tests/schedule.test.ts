@@ -44,7 +44,6 @@ it('starts a run through startRun when a slot of its own clock comes due and hol
     data: where.data,
     graph,
     tracker: 'folder',
-    watches: {},
     instancesChanged: { schedule: more => registry.instancesChanged.schedule!({ ...host, ...more }) },
     readEvents: async () => [],
     drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
@@ -91,7 +90,7 @@ it('opens only the settings key of an instances.changed hook', async () => {
 it('runs a pass before it returns and stops the loop on an empty list', async () => {
   const registry = await readPlugins([ticker]);
   const data = tmp('ticker');
-  const instances = [{ name: 'a', on: {} }];
+  const instances = [{ name: 'a', repo: 'o/r', every: 5, on: {} }];
   await registry.instancesChanged.ticker!({ data, env: {}, instances });
   expect(JSON.parse(readFileSync(join(data, 'plugins/ticker/ticked'), 'utf8')).instances).toEqual(instances);
   await registry.instancesChanged.ticker!({ data, env: {}, instances: [] });
@@ -131,7 +130,9 @@ it.each([
     listRuns: () => taken.map(() => run),
   });
   const registry = await readPlugins([schedule]);
-  const instances = [{ name: 'a', on: { nightly: { schedule: { every: '30m', issue: 7 } }, other: {} } }];
+  const instances = [
+    { name: 'a', repo: 'o/r', every: 5, on: { nightly: { schedule: { every: '30m', issue: 7 } }, other: {} } },
+  ];
   await registry.instancesChanged.schedule!({ data, env: {}, instances });
   await registry.instancesChanged.schedule!({ data, env: {}, instances: [] });
   const slots = JSON.parse(readFileSync(join(data, 'plugins', 'schedule', 'slots.json'), 'utf8'));
@@ -141,7 +142,7 @@ it.each([
 it('keeps a first slot across a restart before any start', async () => {
   const data = tmp('first');
   const registry = await readPlugins([schedule]);
-  const instances = [{ name: 'a', on: { nightly: { schedule: { every: '30m', issue: 7 } } } }];
+  const instances = [{ name: 'a', repo: 'o/r', every: 5, on: { nightly: { schedule: { every: '30m', issue: 7 } } } }];
   await registry.instancesChanged.schedule!({ data, env: {}, instances });
   await registry.instancesChanged.schedule!({ data, env: {}, instances: [] });
   const slots = JSON.parse(readFileSync(join(data, 'plugins', 'schedule', 'slots.json'), 'utf8'));
