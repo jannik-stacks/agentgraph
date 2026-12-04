@@ -11,7 +11,7 @@ import {
   type WatchInstance,
   type PluginWatch,
 } from '../src/plugin.ts';
-import { pollEvery } from '../src/plugins/poll.ts';
+import { pickReadyEvents, pollEvery } from '../src/plugins/poll.ts';
 import { findPathUnder, readFileUnder } from '../src/read.ts';
 import { appendInboxEvents, readInbox, writeInboxAcks } from '../src/run/inbox.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
@@ -138,16 +138,24 @@ describe('pollEvery', () => {
     return makeTestEvent({ issue, kind: 'comment', actor: 'morgan', trusted: true, at, comment });
   };
 
-  const pollQuietly = (files: WatchInstance['files'], events: Event[]) => {
+  const pollQuietly = (files: WatchInstance['files'], source: Event[]) => {
     const delivered: string[][] = [];
-    let reads = 0;
+    const reads: string[] = [];
     const context: WatchContext = {
       ...makeTestContext(),
       readInstances: async () => [{ name: 'a', repo: 'o/r', every: 60, on: {}, files, readEvents: async () => [] }],
       deliver: async ({ events: chunk }) => (delivered.push(chunk.map(m => m.id)), { added: chunk.length, dropped: 0 }),
     };
-    const poll = pollEvery(context, async () => (reads++, events), { tickMs: 5, debounceMs: 300 });
-    return { delivered, poll, readCount: () => reads };
+    const read = (since: string) => (
+      reads.push(since),
+      pickReadyEvents(
+        files.dir,
+        source.filter(m => m.at >= since),
+        300
+      )
+    );
+    const poll = pollEvery(context, (_, since) => read(since), { tickMs: 5 });
+    return { delivered, poll, read, readCount: () => reads.length };
   };
 
   it('holds a burst of three comments until the issue is quiet and delivers them once', async () => {
@@ -159,14 +167,14 @@ describe('pollEvery', () => {
     expect([delivered[0], delivered.filter(ids => ids.length > 1)]).toEqual([['m0'], [['m0', 'm1', 'm2', 'm3']]]);
   });
 
-  it('keeps the cursor before held comments, so a restart in the quiet time loses nothing', async () => {
+  it('keeps held comments in its folder, so a restart in the quiet time loses nothing', async () => {
     const files = await makePluginFiles(tmp());
-    const burst = [said(1, 7, 100), said(2, 7, 50), said(3, 7, 0)];
-    const first = pollQuietly(files, burst);
+    const source = [said(1, 7, 100), said(2, 7, 50), said(3, 7, 0)];
+    const first = pollQuietly(files, source);
     await vi.waitFor(() => expect(first.readCount()).toBe(1));
     await first.poll.stop();
-    expect(Date.parse((await files.read('cursor'))!)).toBeLessThanOrEqual(Date.parse(burst[0]!.at));
-    const second = pollQuietly(files, burst);
+    source.length = 0;
+    const second = pollQuietly(files, source);
     await vi.waitFor(() => expect(second.delivered).toHaveLength(1));
     await second.poll.stop();
     expect([first.delivered, second.delivered, second.readCount() > 1]).toEqual([[], [['m1', 'm2', 'm3']], true]);
@@ -174,16 +182,36 @@ describe('pollEvery', () => {
 
   it('delivers held comments on the first read after a downtime longer than the quiet time', async () => {
     const files = await makePluginFiles(tmp());
-    const burst = [said(1, 7, 50), said(2, 7, 0)];
-    const first = pollQuietly(files, burst);
+    const source = [said(1, 7, 50), said(2, 7, 0)];
+    const first = pollQuietly(files, source);
     await vi.waitFor(() => expect(first.readCount()).toBe(1));
     await first.poll.stop();
-    expect(Date.parse((await files.read('cursor'))!)).toBeLessThanOrEqual(Date.parse(burst[0]!.at));
     await new Promise(resolve => setTimeout(resolve, 400));
-    const second = pollQuietly(files, burst);
+    source.length = 0;
+    const second = pollQuietly(files, source);
     await vi.waitFor(() => expect(second.delivered).toHaveLength(1));
     await second.poll.stop();
     expect([first.delivered, second.delivered, second.readCount()]).toEqual([[], [['m1', 'm2']], 1]);
+  });
+
+  it('delivers a comment deleted during the wait', async () => {
+    const source = [said(1, 7, 50), said(2, 7, 0)];
+    const { delivered, poll, readCount } = pollQuietly(await makePluginFiles(tmp()), source);
+    await vi.waitFor(() => expect(readCount()).toBe(1));
+    source.splice(1, 1);
+    await vi.waitFor(() => expect(delivered).toHaveLength(1));
+    await poll.stop();
+    expect(delivered).toEqual([['m1', 'm2']]);
+  });
+
+  it('holds a burst from a full scan reading the tracker during the wait', async () => {
+    const source = [said(1, 7, 50), said(2, 7, 0)];
+    const { delivered, poll, read, readCount } = pollQuietly(await makePluginFiles(tmp()), source);
+    await vi.waitFor(() => expect(readCount()).toBe(1));
+    const scanned = await read('');
+    await vi.waitFor(() => expect(delivered).toHaveLength(1));
+    await poll.stop();
+    expect([scanned, delivered]).toEqual([[], [['m1', 'm2']]]);
   });
 });
 

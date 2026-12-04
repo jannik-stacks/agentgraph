@@ -45,7 +45,7 @@ import type { Rpc } from 'effect/rpc';
 import { SetField } from './board.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
 import { splitApprovalNote } from './pulls.ts';
-import { pollEvery } from './poll.ts';
+import { pickReadyEvents, pollEvery } from './poll.ts';
 import { parseJson } from '../read.ts';
 import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
@@ -1465,7 +1465,13 @@ export const github = ({
       ...makeSubjectHandlers({
         read: (_, host) => readGithub(host).reads.issue(readIssueNumber(host.subject)),
         find: (filter, host) => readGithub(host).reads.find(filter),
-        events: ({ cursor, on }, host) => readGithub(host).reads.readEvents(cursor, findTriggerProjects(on)),
+        events: ({ cursor, on }, host) =>
+          Effect.flatMap(readGithub(host).reads.readEvents(cursor, findTriggerProjects(on)), found =>
+            Effect.tryPromise({
+              try: () => pickReadyEvents(host.files.dir, found, Duration.toMillis(debounce)),
+              catch: e => new TrackerError({ message: `held events: ${String(e)}` }),
+            })
+          ),
         base: (_, host) => readGithub(host).reads.base,
         write: (payload, host) => readGithub(host).writes.write(payload, host),
         findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
@@ -1492,7 +1498,7 @@ export const github = ({
       const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
       if (listen && !listening)
         throw new Error('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
-      const poll = pollEvery(context, (i, since) => i.readEvents(since), { debounceMs: Duration.toMillis(debounce) });
+      const poll = pollEvery(context, (i, since) => i.readEvents(since));
       if (!listening) return poll.stop;
       const request = requester();
       let slug: string | undefined;
