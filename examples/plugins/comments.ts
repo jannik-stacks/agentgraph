@@ -2,7 +2,6 @@ import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { definePlugin, engine, Refused } from '@jannik-stacks/agi/plugins';
 
-// actor, commands and router are optional: the author, the instance's command settings, and the workflow comments skip while another has a run
 export const ReadComment = Rpc.make('comments.readComment', {
   payload: {
     instance: Schema.String,
