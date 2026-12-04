@@ -34,7 +34,7 @@ import {
   makeInfraError,
 } from '../types.ts';
 
-export const getTraceFiles = (dir: string) => ({
+const getTraceFiles = (dir: string) => ({
   AGENTGRAPH_TRACES: join(dir, 'traces.md'),
   AGENTGRAPH_RUN_TRACE: join(dir, 'trace.jsonl'),
 });

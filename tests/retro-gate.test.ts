@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
@@ -42,18 +42,8 @@ const world = () => {
   return { origin: join(tracker, 'origin.git'), tracker, data };
 };
 
-const failedCall = (i: number): SessionEvent => ({
-  type: 'tool',
-  id: `t${i}`,
-  name: 'bash',
-  input: { command: 'pnpm test' },
-  output: 'pnpm: not found',
-  ok: false,
-});
-
-const implement = (failed: number): SessionEvent[] => [
+const implement: SessionEvent[] = [
   start('i1'),
-  ...Array.from({ length: failed }, (_, i) => failedCall(i)),
   wrote('hello.txt', 'hello\n'),
   reply(
     { kind: 'push', branch: 'agentgraph/1', message: 'say hello' },
@@ -72,86 +62,6 @@ const ticks = async (where: ReturnType<typeof world>, turns: SessionEvent[][][],
   for (const sessions of turns) await Effect.runPromise(syncIssue(g).pipe(Effect.provide(layer(sessions))));
   return Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
 };
-
-describe('the retro gate', () => {
-  it('starts a retro after more than five failed tool calls, then moves on to merge', async () => {
-    const where = world();
-    const retro = [start('r1'), reply({ kind: 'comment', body: 'Add pnpm to the setup.' })];
-    const [gated] = await ticks(where, [[implement(6)]]);
-    expect(gated).toMatchObject({
-      step: 'gate',
-      status: 'waiting',
-      waiting: { on: 'run', id: expect.stringMatching(/^retro-1-/) },
-    });
-    const runs = await ticks(where, [[retro], []]);
-    expect(runs.map(r => [r.workflow, r.step, r.status]).toSorted()).toEqual([
-      ['issue', 'merge', 'waiting'],
-      ['retro', 'retro', 'done'],
-    ]);
-    expect(runs.find(r => r.workflow === 'retro')!.parent).toBe(runs.find(r => r.workflow === 'issue')!.id);
-  });
-
-  it('goes straight to merge with five failed tool calls or fewer', async () => {
-    const where = world();
-    const runs = await ticks(where, [[implement(5)]]);
-    expect(runs.map(r => [r.workflow, r.step, r.status])).toEqual([['issue', 'merge', 'waiting']]);
-  });
-});
-
-describe('a run step', () => {
-  const issue = graph.workflows.issue!;
-  const gated = (seen: string, reads?: 'traces') => ({
-    ...graph,
-    workflows: {
-      ...graph.workflows,
-      issue: {
-        ...issue,
-        steps: issue.steps.map(s =>
-          s.name === 'gate'
-            ? {
-                ...s,
-                does: {
-                  run: `env | grep -o '^AGENTGRAPH_[A-Z_]*' | sort > ${seen}; if [ -n "$AGENTGRAPH_RUN_TRACE" ]; then grep -q pnpm "$AGENTGRAPH_RUN_TRACE" && grep -q pnpm "$AGENTGRAPH_TRACES" && echo populated >> ${seen}; fi; true`,
-                  returns: ['run' as const],
-                  ...(reads && { reads }),
-                },
-              }
-            : s
-        ),
-      },
-    },
-  });
-  const gate = async (reads?: 'traces') => {
-    const where = world();
-    const seen = join(dirname(where.tracker), 'seen');
-    const checksRead: string[] = [];
-    const store = Layer.effect(
-      Store,
-      Effect.map(Store, s => ({
-        ...s,
-        readChecks: (id: string) => Effect.suspend(() => (checksRead.push(id), s.readChecks(id))),
-      }))
-    ).pipe(Layer.provide(fileStore(where.data)));
-    const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
-      store,
-      hostSandbox(where.origin),
-      replaySession([implement(1)])
-    );
-    await Effect.runPromise(syncIssue(gated(seen, reads)).pipe(Effect.provide(layer)));
-    return { seen: readFileSync(seen, 'utf8').split('\n').filter(Boolean), checksRead: checksRead.length };
-  };
-
-  it('gets the trace files only with reads: traces, and prepares no traces without it', async () => {
-    const plain = await gate();
-    const reading = await gate('traces');
-    expect(plain.seen).toContain('AGENTGRAPH_ISSUE');
-    expect(plain.seen).not.toContain('AGENTGRAPH_TRACES');
-    expect(plain.seen).not.toContain('AGENTGRAPH_RUN_TRACE');
-    expect(reading.seen).toEqual(expect.arrayContaining(['AGENTGRAPH_TRACES', 'AGENTGRAPH_RUN_TRACE', 'populated']));
-    expect(reading.checksRead - plain.checksRead).toBe(1);
-  });
-});
 
 describe('a script step', () => {
   const head = `'"$(git ls-remote origin refs/heads/agentgraph/1 | cut -f1)"'`;
@@ -181,7 +91,7 @@ describe('a script step', () => {
     'may not propose %s with returns %j',
     async (kind, returns) => {
       const where = world();
-      const [run] = await ticks(where, [[implement(0)]], printing(proposals[kind], returns));
+      const [run] = await ticks(where, [[implement]], printing(proposals[kind], returns));
       expect([run!.step, run!.status, run!.reason, trackerText(where).includes(secret)]).toEqual([
         'gate',
         'waiting',
@@ -200,7 +110,7 @@ describe('a script step', () => {
   };
 
   it.each(kinds)('proposes %s when its returns list it', async kind => {
-    const [run] = await ticks(world(), [[implement(0)]], printing(proposals[kind], [kind]));
+    const [run] = await ticks(world(), [[implement]], printing(proposals[kind], [kind]));
     expect([run!.step, run!.status, formatReason(run!)]).toEqual(granted[kind]);
   });
 });

@@ -52,7 +52,7 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | Field | Meaning and default |
 | --- | --- |
 | `agent`, `run`, `wait` | Choose exactly one. Name an agent, give a shell command or set `wait: human`. |
-| `returns`, `reads` | A script can grant proposal kinds (default `[run]`) and read `traces`. An agent takes these fields from its role. |
+| `returns` | A script can grant proposal kinds (default `[run]`). An agent takes them from its role. |
 | `skill` | An agent uses the named skill or a skill matching the step name. |
 | `needs` | Earlier steps whose replies this step receives, one `## What the <step> step reported` section each, in `needs` order. It must include the step before it or equal that step's `needs`. Adjacent steps with the same `needs` run together. |
 | `checks`, `tries` | Check names and attempt count. A step with checks gets three tries. Other steps and waits get one. A wait inherits the script-only checks of its `back` step unless it lists its own. |

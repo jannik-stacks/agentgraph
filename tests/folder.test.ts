@@ -234,6 +234,11 @@ describe('loadGraph', () => {
       'workflows/w.md: on.feedback: Expected null',
       { 'workflows/w.md': '---\non: { feedback: { restarts: true } }\n---\n' },
     ],
+    [
+      'reads',
+      'workflows/w.md: steps.x.reads: is unexpected',
+      { 'workflows/w.md': "---\non: issues\nsteps:\n  x: { run: 'true', reads: traces }\n---\n" },
+    ],
   ])('refuses %s', async (_key, start, files) => {
     const found = await problems(graphDir({ 'agents/a.md': '---\n---\n', ...files }));
     expect(found).toContainEqual(expect.stringMatching(new RegExp(`^${start.replaceAll('.', '\\.')}`)));

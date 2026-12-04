@@ -43,7 +43,7 @@ import {
   startProposedRun,
 } from './start.ts';
 import { type Services, makeAgentSessionSpec, runShell, runSession } from './execute.ts';
-import { writeTraces, makeScriptEnv, getTraceFiles, tracesPrompt, runStepChecks } from './check.ts';
+import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks } from './check.ts';
 import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';
 import {
   getOperationKey,
@@ -319,10 +319,7 @@ export const runAttempt = (
     const answering = replying && held;
     if ('run' in step.does) {
       const started = Date.now();
-      const reads = step.does.reads === 'traces';
-      if (reads) yield* writeTraces(graph, run.subject, run.id, work);
-      const env = { ...makeScriptEnv(work, run.subject), ...(reads && getTraceFiles(sandboxPaths.input)) };
-      const out = yield* runShell(step.does.run, graph, work.dir, env);
+      const out = yield* runShell(step.does.run, graph, work.dir, makeScriptEnv(work, run.subject));
       const result: CheckResult = {
         check: step.name,
         pass: out.code === 0,

@@ -25,7 +25,7 @@ export type Step = Pick<typeof StepFile.Type, 'limits' | 'follow' | 'conflict' |
   name: string;
   does:
     | { agent: string; skill?: string }
-    | { run: string; returns: NonNullable<(typeof StepFile.Type)['returns']>; reads?: 'traces' }
+    | { run: string; returns: NonNullable<(typeof StepFile.Type)['returns']> }
     | { wait: 'human' };
   checks: string[];
   tries: number;
@@ -57,7 +57,6 @@ export const StepFile = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   run: Schema.optionalKey(Schema.String),
   returns: Schema.optionalKey(Schema.mutable(Schema.Array(ProposalKind))),
-  reads: Schema.optionalKey(Schema.Literal('traces')),
   wait: Schema.optionalKey(Schema.Literal('human')),
   follow: Schema.optionalKey(Schema.Literals(['merge', 'rebase', 'none'])),
   conflict: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())),
@@ -139,8 +138,6 @@ export function compileWorkflow(
     if (s.each === 'merged') say(`${key}.each`, 'only a check fans out over what the base gained');
     if (s.returns !== undefined && s.run === undefined)
       say(`${key}.returns`, "only a run step lists returns; an agent's returns are in its file");
-    if (s.reads !== undefined && s.run === undefined)
-      say(`${key}.reads`, 'only a run step reads traces; an agent says so in its file');
     const before = order[i - 1];
     for (const need of s.needs ?? []) {
       const at = order.indexOf(need);
@@ -159,7 +156,7 @@ export function compileWorkflow(
     const skill = s.skill ?? (names.skills.includes(stepName) ? stepName : undefined);
     const does: Step['does'] =
       s.run !== undefined
-        ? { run: s.run, returns: s.returns ?? ['run'], ...(s.reads && { reads: s.reads }) }
+        ? { run: s.run, returns: s.returns ?? ['run'] }
         : s.wait !== undefined
           ? { wait: 'human' }
           : { agent: s.agent ?? '', ...(skill !== undefined && { skill }) };
