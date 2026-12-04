@@ -363,12 +363,11 @@ export const readClearingEvent = (graph: Graph, w: Workflow, run: Run, events: r
 
 export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWithPull) =>
   Effect.gen(function* () {
-    if (isQuiet(w)) return undefined;
     const store = yield* Store;
     const all = yield* store.list();
     const runs = all.filter(r => isSameSubject(r, run));
     const since = run.eventCursor ?? run.started;
-    const events = getEvents(t).filter(m => m.at > since);
+    const events = getEvents(t).filter(m => m.at > since && (!isQuiet(w) || m.call !== undefined));
     const branch = (n: number) => [t.issue, t.pull].find(x => x?.number === n)?.pull?.branch;
     const owned = events.filter(m => isRemark(m) && pickOwnerRun(graph, all, m, branch(m.issue))?.id === run.id);
     const trace = yield* writeOwned(run, yield* Stream.runCollect(store.read(run.id)), owned);
