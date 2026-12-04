@@ -160,7 +160,15 @@ describe('engine commands', () => {
     const gate = Semaphore.makeUnsafe(1);
     await Effect.runPromise(Semaphore.take(gate, 1));
     const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
-    const call = { verb: 'start', workflow: 'issue', issue: 7, input: {}, id: 'c', at: new Date().toISOString(), source };
+    const call = {
+      verb: 'start',
+      workflow: 'issue',
+      issue: 7,
+      input: {},
+      id: 'c',
+      at: new Date().toISOString(),
+      source,
+    };
     const started = run(runGatedInstruction(small, call, new Map([[7, gate]]), undefined, true));
     await new Promise(done => setTimeout(done, 300));
     const before = await run(Effect.flatMap(Store, s => s.list()));
@@ -197,5 +205,33 @@ describe('engine commands', () => {
     ];
     await watching.stop();
     expect(seen).toEqual(['run run-7 is in b and a; name the instance', 'run-7', 1]);
+  });
+
+  it('refuses to end the session of a run that waits', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const watching = makeWatchHost();
+    let refused: unknown;
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: merging,
+      tracker: 'folder',
+      watches: {
+        ender: async ({ engine }) => {
+          refused = await engine.endSession({ id: 'run-7', why: 'enough' }).catch((e: { reason: string }) => e.reason);
+          return async () => {};
+        },
+      },
+      readEvents: async () => [],
+      drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
+      lap: () => {},
+      sweep: () => {},
+    });
+    await watching.stop();
+    expect(refused).toBe('cancel does not apply to run run-7 while it is waiting');
   });
 });

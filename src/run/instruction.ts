@@ -7,7 +7,7 @@ import { type VerbCall, findBranchPull, isRunOn, readIssueNumber } from '../even
 import { Store } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isRunDone } from '../workflow.ts';
-import { makeCallEvent, verbTable } from '../verbs.ts';
+import { isVerb, makeCallEvent, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeMovedStatus } from './settle.ts';
@@ -156,6 +156,11 @@ export const runInstruction = (
         return yield* refuse(`no review comment ${call.input.under} on #${issue.number}`);
     }
     const placed = { ...call, issue: call.issue ?? queued.issue };
+    const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
+    const target = queued.run;
+    const w = target && graph.workflows[target.workflow];
+    if (target && w && handler && 'apply' in handler && !handler.apply(target, call.input as never, call.source, w))
+      return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);
     if (queued.run) yield* queueVerbCall(queued.run, placed, supplied.meta);
     else if (call.verb !== 'restart' && (call.verb !== 'answer' || call.run !== undefined))
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
