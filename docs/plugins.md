@@ -116,7 +116,7 @@ After each harness event appended to a run trace, the engine folds unread trace 
 
 The timing of a session’s cost updates depends on its harness. The opencode parser reads each `step-finish`, pi reads assistant `message_end`, Claude reads the final result and Codex reads `turn.completed`. <!-- code: harnesses/opencode.ts#opencode harnesses/pi.ts#pi harnesses/claude.ts#claude harnesses/codex.ts#makeCodexHarness -->
 
-A returned `wait`, `stop` or `cancel` interrupts the session. The driver asks the hooks again to apply the decision. To start a second workflow, the hook sends a trigger event through its own watch and can let the current session continue. This requires the hook and watch to share the process that holds the delivery callback. A grouped plugin's watch and hooks run in the same group process. <!-- code: src/run/steps.ts#runSteps src/plugin.ts#SessionHook src/serve.ts#startGroup tests/fixtures/remote/overrun.ts tests/live-totals.test.ts -->
+A returned `wait`, `stop` or `cancel` interrupts the session. The driver asks the hooks again to apply the decision. To start a second workflow, the hook calls `startRun` from its own watch context and can let the current session continue. This requires the hook and watch to share a process. A grouped plugin's watch and hooks run in the same group process. <!-- code: src/run/steps.ts#runSteps src/plugin.ts#SessionHook src/serve.ts#startGroup tests/fixtures/remote/overrun.ts tests/live-totals.test.ts -->
 
 ## Event hooks
 
@@ -133,6 +133,20 @@ A loop starts each non-tracker watch and the selected tracker's watch, once per 
 `deliver({ instance, events, sweep })` returns `{ added, dropped }` or `{ why }`. The inbox deduplicates events, drops malformed or future-dated entries (over five minutes ahead), and rejects entries with a source or a call. A sweep requests a tracker scan. <!-- code: src/run/watch.ts#makeWatchHost src/run/inbox.ts#appendInboxEvents -->
 
 `pollEvery(context, read)` in `@jannik-stacks/agi/trackers` polls each instance at its interval, with a five-minute cursor overlap and up to 500 events per delivery. A poke allows another read one minute after the last one. GitHub uses this helper. The folder tracker requests a sweep when its files change. <!-- code: src/plugins/poll.ts#pollEvery src/plugins/github.ts#github examples/plugins/trackers/folder.ts#folder -->
+
+## Engine commands
+
+```ts
+startRun({ instance, workflow, subject, text?, step? }): Run
+tellRun({ id, text }): Run
+endSession({ id, why }): Run
+stopRun({ id, why }): Run
+restartRun({ id, step? }): Run
+readRun({ id }): { run: Run }
+listRuns({ subject?, workflow?, live? }): Run[]
+```
+
+An in-process watch gets them as `context.engine`. A `definePlugin` or served plugin lists `engineRequests` entries in `needs` and calls them from its `events` hook. The engine runs each one as a trusted call from the plugin, on the instances the plugin serves, and refuses it outside a watch. <!-- code: src/requests.ts#engineRequests src/define.ts#Engine src/run/watch.ts#makeEngine src/plugin.ts#readPlugins -->
 
 ## Trackers
 
@@ -175,7 +189,7 @@ The engine runs every command through the `command.run` request. The payload hol
 
 ## Syntax
 
-A syntax plugin supplies `match(event, { workflows })` and `format(call)`. It sees every trusted event, labels as well as comments. The first match in config order wins. The optional `gesture(verb, label)` names how a person does a verb, such as adding a label, and the engine's hints use it in place of the formatted call. The [comments example](plugin-examples.md#comments) parses `/agent` commands. The optional `refuse(why, event)` can reword or suppress a refusal. A trigger's optional `match` and `move` functions run in the engine. The engine passes every workflow's `on` settings with the tracker's events request, and the tracker sets `trusted` on each event before the engine reads it. A served plugin registers an `on` key by schema and delivers the event through its watch. <!-- code: src/plugin.ts#Syntax src/plugin.ts#Trigger src/verbs.ts#makeEventWithCall src/verbs.ts#formatRefusal src/run/events.ts#pickTriggerSettings -->
+A syntax plugin supplies `match(event, { workflows })` and `format(call)`. It sees every trusted event, labels as well as comments. The first match in config order wins. The optional `gesture(verb, label)` names how a person does a verb, such as adding a label, and the engine's hints use it in place of the formatted call. The [comments example](plugin-examples.md#comments) parses `/agent` commands. The optional `refuse(why, event)` can reword or suppress a refusal. A trigger's optional `match` and `move` functions run in the engine. The engine passes every workflow's `on` settings with the tracker's events request, and the tracker sets `trusted` on each event before the engine reads it. A served plugin registers an `on` key by schema and starts runs with `startRun`. <!-- code: src/plugin.ts#Syntax src/plugin.ts#Trigger src/verbs.ts#makeEventWithCall src/verbs.ts#formatRefusal src/run/events.ts#pickTriggerSettings -->
 
 ## Auth
 

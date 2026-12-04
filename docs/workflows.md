@@ -24,13 +24,13 @@ The starter workflow accepts a label or a comment. The implementor has three att
 | ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `issues`               | `defaults` | A trusted label addition, a reopen with the label on, or entry into a board column. Removing the trigger label stops the run.                    |
 | `issue_comment`        | `defaults` | A trusted comment that a syntax plugin reads as a call. An edited comment can answer a run but cannot start one.                                  |
-| `schedule`             | `schedule` | The plugin delivers a due time for a named workflow and issue.                                                                                   |
+| `schedule`             | `schedule` | The plugin starts a named workflow on an issue at each due time.                                                                                 |
 | `dispatch`             | `defaults` | A step proposes a child run.                                                                                                                     |
 | `feedback`, `conflict` | `defaults` | The engine starts a retro or a conflict workflow.                                                                                                |
 
 An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key has no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/shipped.json src/plugins/defaults.ts#defaults src/verbs.ts#findTriggerCalls src/run/sync.ts#startTriggeredRuns -->
 
-A watch delivers a trigger event with `kind: "trigger"`, an issue number and `trigger: { workflow, key }`. The engine checks that the sender owns the key. Only the selected tracker may send other event kinds. An ownership error refuses the whole batch. For accepted events the engine sets `plugin` to the sender and marks trigger events trusted. To start a run, the named workflow must list the key. <!-- code: src/run/watch.ts#makeWatchHost src/run/watch.ts#whyRefused src/verbs.ts#findTriggerCalls -->
+A watch delivers events only from the selected tracker, and the engine sets `plugin` to the sender. Other plugins start runs with the `startRun` [engine command](plugins.md#engine-commands). A live run on the issue refuses the start. <!-- code: src/run/watch.ts#makeWatchHost src/run/watch.ts#makeEngine src/run/start.ts#findUndispatchable -->
 
 ### Schedule
 
@@ -40,7 +40,7 @@ on: { schedule: { every: 30m, issue: 7 } }
 
 Use a positive whole number followed by `s`, `m`, `h` or `d`, or set `cron: '0 3 * * *'` for 03:00 UTC. Both forms name an issue that someone has already opened. The key schema checks for a positive issue number and a string. The plugin parses the time expression when its watch runs. <!-- code: src/plugins/schedule.ts#Schedule src/plugins/schedule.ts#findNextSlot tests/schedule.test.ts -->
 
-The watch delivers the latest due slot since it started or last delivered. A fresh slot can start another run on the same issue after a run ends. A live work run holds the issue. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts src/run/sync.ts#startTriggeredRuns -->
+The watch starts a run for the latest due slot since it started or last started one. A live run holds the issue, and the slot waits until the run ends. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts src/run/start.ts#findUndispatchable -->
 
 The clone lists `schedule()`, and the package build ships its service entry. <!-- code: agentgraph.config.ts package.json src/plugins/index.ts#schedule -->
 
