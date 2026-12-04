@@ -274,4 +274,14 @@ describe('pull request moves', () => {
     expect((await takeMoves([event('closed')], { refuse: true })).waiting).toHaveLength(1);
     expect((await takeMoves([event('approved')], { live: false })).calls).toEqual([]);
   });
+
+  it('tells an ended run the body of a change request as a remark', async () => {
+    const requested = event('changes_requested', review('also rename the helper'));
+    expect((await takeMoves([requested], { live: false })).calls).toEqual([
+      ['tellRun', { ...id, text: 'also rename the helper', comment: 'r' }],
+    ]);
+    expect((await takeMoves([requested])).calls).toEqual([
+      ['moveRun', { ...id, move: 'back', why: 'also rename the helper' }],
+    ]);
+  });
 });

@@ -57,7 +57,7 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offe
   if (!all.length) return false;
   const own = all.filter(r => r.subject.id === String(m.issue));
   const issue = own.some(r => !isRunDone(r)) ? undefined : await read(m.issue);
-  if (m.kind === 'closed' && issue?.state === 'merged') return true;
+  if (m.kind === 'closed' && issue?.state === 'merged') return [];
   const pull = issue?.pull?.branch;
   const runs = pull ? all.filter(r => r.branch === pull) : own;
   const merges = m.kind === 'closed' ? events.filter(n => n.kind === 'merged' && n.trusted && n.at >= m.at) : [];
@@ -88,11 +88,11 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offe
         .then(() => call(engine.writeTrace, { ...id, data: { kind: 'react' } }))
         .catch((e: Error) => log(`${i.name} #${m.issue} react: ${e.message}`));
   }
-  return taken;
+  return taken && runs;
 };
 
 const isRemark = (m: Event) =>
-  m.trusted && !m.bot && !m.call && (m.kind === 'comment' || m.kind === 'approved') && !!m.comment?.body.trim();
+  m.trusted && !m.bot && !m.call && ['comment', 'approved', 'changes_requested'].includes(m.kind) && !!m.comment?.body.trim();
 
 const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Event) => {
   const c = m.comment!;
@@ -126,8 +126,9 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
 
 const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], tried?: string) => {
   const { call, instance: i } = starts;
-  if (isMove(m) && !(await takeMove(starts, m, events))) return false;
-  if (isRemark(m))
+  const moved = isMove(m) ? await takeMove(starts, m, events) : [];
+  if (moved === false) return false;
+  if (isRemark(m) && (m.kind !== 'changes_requested' || moved.every(isRunDone)))
     return events.some(n => n.kind === 'changes_requested' && isLineNote(m, n, '')) || tellOwner(starts, m);
   const workflows = Object.keys(i.on);
   const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
