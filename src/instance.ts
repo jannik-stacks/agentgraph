@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
-import { tmpdir, userInfo } from 'node:os';
+import { userInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Effect, Result, Schema } from 'effect';
@@ -10,12 +10,9 @@ import { parse, stringify } from 'yaml';
 import { InstanceFile, type Instance } from './settings.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
 import { getCachePath } from './mirror.ts';
-import { gitIdentity, makeHostEnv, readGit } from './git.ts';
-import type { JsonValue, PluginMetadata } from './meta.ts';
+import { makeHostEnv, readGit } from './git.ts';
 import { formatShellWord } from './status.ts';
-import { fileStore, writeFileAtomic } from './store.ts';
-import { startRun } from './run/start.ts';
-import { type RunRecord } from './types.ts';
+import { writeFileAtomic } from './store.ts';
 
 export const runGit = (env: Record<string, string>, args: string[], codes: number[] = [], input?: Uint8Array) =>
   Effect.runPromise(readGit(env, args, { codes, ...(input && { input }) }));
@@ -241,67 +238,4 @@ export const ensureInstanceGraph = async (i: Instance, flag?: string) => {
     if (why) throw new Error(why);
   }
   return ensureGraph(i, flag);
-};
-
-const commitPatch = async (i: Pick<Instance, 'tracker'>, base: string, patch: string) => {
-  const index = { GIT_DIR: origin(i), GIT_INDEX_FILE: join(tmpdir(), `agentgraph-import-${randomUUID()}.index`) };
-  try {
-    await runGit(index, ['read-tree', base]);
-    await runGit(index, ['apply', '--cached', patch]);
-    const tree = await runGit(index, ['write-tree']);
-    return await runGit(index, [...gitIdentity, 'commit-tree', tree, '-p', base, '-m', 'Imported change']);
-  } finally {
-    await rm(index.GIT_INDEX_FILE, { force: true });
-  }
-};
-
-export const writeImportedRun = async (
-  i: Pick<Instance, 'checkout' | 'tracker' | 'data'>,
-  change: string,
-  o: {
-    version: string;
-    from?: string;
-    issue?: string;
-    input?: JsonValue;
-    plugin?: string;
-    job?: string;
-    meta?: PluginMetadata;
-  }
-) => {
-  const at = new Date().toISOString();
-  const id = `import-${at.replace(/\D/g, '')}-${randomUUID().slice(0, 4)}`;
-  const patch = existsSync(change) && statSync(change).isFile() ? resolve(change) : undefined;
-  const commit = patch ? undefined : await runRepoGit(i.checkout, ['rev-parse', '--verify', `${change}^{commit}`]);
-  const from = o.from ?? (commit ? `${commit}^` : 'HEAD');
-  const base = await runRepoGit(i.checkout, ['rev-parse', '--verify', `${from}^{commit}`]);
-  for (const sha of commit ? [base, commit] : [base])
-    await runTrackerGit(i, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', i.checkout, sha]);
-  await runTrackerGit(i, [
-    'update-ref',
-    `refs/agentgraph/runs/${id}`,
-    commit ?? (await commitPatch(i, base, patch!)),
-    '',
-  ]);
-  const [title, ...body] = o.issue ? readFileSync(o.issue, 'utf8').trim().split('\n') : [];
-  const run: RunRecord = {
-    id,
-    workflow: 'import',
-    step: 'import',
-    status: 'done',
-    tries: 0,
-    rounds: {},
-    sessions: {},
-    ...(title && { title, body: body.join('\n').trim() }),
-    startCommit: base,
-    started: at,
-    ended: at,
-    meta: {
-      ...o.meta,
-      engine: {
-        origin: { plugin: o.plugin ?? 'agi', version: o.version, job: o.job ?? 'import', input: o.input ?? null },
-      },
-    },
-  };
-  await Effect.runPromise(startRun(run).pipe(Effect.provide(fileStore(i.data))));
-  return id;
 };

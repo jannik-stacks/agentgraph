@@ -41,7 +41,7 @@ Open issues, comment, review and merge on the tracker. A plugin in the instance'
 | `resume`, `check --runs` | `resume --parked` queues all runs parked by engine errors. Filter end checks with `--issue` or `--workflow`. |
 | `prune-logs`, `import` | `--apply` deletes the reported logs. For imports, `--from <commit>` sets the base and `--meta <file>` reads JSON into `meta.engine.origin.input`. |
 
-<!-- code: bin/cli.ts#readArgs bin/run.ts#runOnInstance src/instance.ts#writeImportedRun -->
+<!-- code: bin/cli.ts#readArgs bin/run.ts#runOnInstance bin/instance.ts#writeImportedRun -->
 
 ## Provider selection
 

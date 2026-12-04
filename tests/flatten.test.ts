@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readFlatSetPlan, writeFlatSet } from '../bench/flatten.ts';
 import { type BenchInput, getBenchSlot, readBenchSlots, readSlotRun } from '../bench/runs.ts';
-import { writeImportedRun } from '../src/instance.ts';
+import { writeImportedRun } from '../bin/instance.ts';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
 import { git, tmp } from './kit.ts';
 

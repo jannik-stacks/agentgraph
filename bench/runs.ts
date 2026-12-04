@@ -9,7 +9,8 @@ import { readChecksSync, readRunSync, readTraceSync, writeFileAtomic } from '../
 import { getSha } from '../src/hash.ts';
 import { readDirOrEmpty, readRecordSync } from '../src/read.ts';
 import { Effect, Option, Schema } from 'effect';
-import { readRealPath, writeImportedRun } from '../src/instance.ts';
+import { readRealPath } from '../src/instance.ts';
+import { writeImportedRun } from '../bin/instance.ts';
 import { makeVersionLabels, parseLabels, readRunLabels, writeRunLabels } from '../src/labels.ts';
 import type * as MainModule from '../src/main.ts';
 import { PluginMetadata } from '../src/meta.ts';

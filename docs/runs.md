@@ -56,7 +56,7 @@ The engine locks a run for its first save. The store checks record schemas on re
 
 ## Imported runs
 
-`agi import` saves a commit or patch as an ended `import` run. The base defaults to the commit's parent or, for a patch, `HEAD`. Set it with `--from`. Optional issue text and `--meta` supply context. Imports have no tracker item or sessions. Results and checks include them. Issue loops skip them, and trace checks record them as inapplicable. <!-- code: src/instance.ts#writeImportedRun src/store.ts#fileStore src/run/check.ts#runChecksOnEndedRun -->
+`agi import` saves a commit or patch as an ended `import` run. The base defaults to the commit's parent or, for a patch, `HEAD`. Set it with `--from`. Optional issue text and `--meta` supply context. Imports have no tracker item or sessions. Results and checks include them. Issue loops skip them, and trace checks record them as inapplicable. <!-- code: bin/instance.ts#writeImportedRun src/store.ts#fileStore src/run/check.ts#runChecksOnEndedRun -->
 
 ## Metadata
 
