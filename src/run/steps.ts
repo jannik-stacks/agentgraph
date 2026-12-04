@@ -1,22 +1,17 @@
-import { Effect, Option } from 'effect';
+import { Effect } from 'effect';
 import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { type Event, type Issue } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { findSubjects, readCheckoutBase, readSubject, type Subjects } from '../subjects.ts';
 import { makeOutcomeLine } from '../trace.ts';
-import { isRemark, verbTable } from '../verbs.ts';
-import { getEvents } from '../context.ts';
+import { verbTable } from '../verbs.ts';
 import { Sandbox } from '../sandbox.ts';
 import { ensureGraphRef, readGit, commitCheckout, readEngineVersions } from '../git.ts';
 import {
-  readIssueWithPull,
-  readEventOutcome,
-  formatEventKey,
-  writeHandled,
+  readQueuedOutcome,
   readContinuedRun,
-  writeReceivedEvents,
-  writeTakenCalls,
+  writeTakenEvents,
   findRouter,
   runHooks,
   runSessionHooks,
@@ -51,23 +46,9 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         current = yield* writeStatus(w, next, graph);
         yield* store.put(current);
       });
-    const readQueued = (by: Run) =>
-      Effect.gen(function* () {
-        const t = Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, by, graph)));
-        if (t) yield* writeReceivedEvents(by, getEvents(t));
-        return { t, queued: yield* readEventOutcome(graph, w, by, t) };
-      });
-    const writeTaken = (events: readonly Event[]) =>
-      Effect.andThen(
-        writeHandled(
-          current,
-          events.filter(isRemark).map(m => formatEventKey(m.issue, m))
-        ),
-        writeTakenCalls(current, events)
-      );
     const deliverEvents = (all: boolean) =>
       Effect.gen(function* () {
-        const { t, queued } = yield* readQueued(current);
+        const { t, queued } = yield* readQueuedOutcome(graph, w, current, true);
         if (queued && (all || queued.outcome.kind !== 'answer' || queued.events.every(m => m.source !== undefined))) {
           current = yield* runHooks(graph, current, 'delivery', { events: queued.events });
           yield* settle(
@@ -77,7 +58,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
               queued.events
             )
           );
-          yield* writeTaken(queued.events);
+          yield* writeTakenEvents(current, queued.events);
         }
         if (current.status === 'running') yield* admit(t?.issue);
       });
@@ -161,11 +142,11 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
           return;
         }
 
-        const { queued } = yield* readQueued(tried.run);
+        const { queued } = yield* readQueuedOutcome(graph, w, tried.run, true);
         if (queued && queued.outcome.kind !== 'answer') {
-          const heard = yield* runHooks(graph, tried.run, 'delivery', { events: queued.events });
-          yield* settle(tried.outcome, { ...transition(w, heard, queued.outcome), eventCursor: queued.at });
-          yield* writeTaken(queued.events);
+          const delivered = yield* runHooks(graph, tried.run, 'delivery', { events: queued.events });
+          yield* settle(tried.outcome, { ...transition(w, delivered, queued.outcome), eventCursor: queued.at });
+          yield* writeTakenEvents(current, queued.events);
         } else yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
         if (!isRunDone(current)) yield* deliverEvents(true);
       }

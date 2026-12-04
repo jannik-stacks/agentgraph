@@ -34,9 +34,10 @@ import {
   pickNewest,
   readIssueWithPull,
   readEventOutcome,
+  readQueuedOutcome,
   readContinuedRun,
   writeReceivedEvents,
-  writeTakenCalls,
+  writeTakenEvents,
   waitForCall,
   isDeliveredTo,
 } from './events.ts';
@@ -170,11 +171,11 @@ const writeInput = (run: Run, path: string, text: string) =>
     Effect.catch(e => Effect.logWarning(`input for run ${run.id}`, e))
   );
 
-const formatTold = (news: string, told: readonly Event[]) =>
-  told.length ? formatParagraphs([news || '## New since you last looked', ...told.map(formatEventLine)]) : news;
+const formatCalls = (news: string, calls: readonly Event[]) =>
+  calls.length ? formatParagraphs([news || '## New since you last looked', ...calls.map(formatEventLine)]) : news;
 
-const writeNews = (run: Run, input: string, cursor: NewsCursor, t: IssueWithPull, told: readonly Event[] = []) =>
-  writeInput(run, join(input, 'news.md'), `${formatTold(formatNews(t, cursor).text, told) || 'Nothing new yet.'}\n`);
+const writeNews = (run: Run, input: string, cursor: NewsCursor, t: IssueWithPull, calls: readonly Event[] = []) =>
+  writeInput(run, join(input, 'news.md'), `${formatCalls(formatNews(t, cursor).text, calls) || 'Nothing new yet.'}\n`);
 
 const callCount = { calls: { op: 'count', of: ['call.id'] } } as const;
 
@@ -304,14 +305,13 @@ export const runAttempt = (
     let tried = run;
     const takeCut = (cut: { outcome: Outcome; at: string; events: Event[] }) =>
       Effect.gen(function* () {
-        yield* writeTakenCalls(tried, cut.events);
+        yield* writeTakenEvents(tried, cut.events);
         return done(cut.outcome, yield* readContinuedRun({ ...tried, eventCursor: cut.at }, cut.events));
       });
     let spoke: string | undefined;
     const readInterrupt = (by: Run, cursor: NewsCursor, input: string, issue = false) =>
       Effect.gen(function* () {
-        const now = issue ? yield* readIssueWithPull(w, run, graph) : undefined;
-        const cut = yield* readEventOutcome(graph, w, by, now);
+        const { queued: cut } = yield* readQueuedOutcome(graph, w, by, issue);
         if (cut?.outcome.kind !== 'answer') return cut;
         yield* writeNews(run, input, cursor, t, cut.events);
         return undefined;
@@ -319,12 +319,12 @@ export const runAttempt = (
     const runDir = store.getRunDir(run.id);
     const watch = (by: Run, cursor: NewsCursor, input: string) =>
       Effect.gen(function* () {
-        let seen: unknown;
+        let counted: unknown;
         for (;;) {
           const { value } = yield* readTotal(runDir, callCount);
-          const cut = value.calls === seen ? undefined : yield* readInterrupt(by, cursor, input);
+          const cut = value.calls === counted ? undefined : yield* readInterrupt(by, cursor, input);
           if (cut) return cut;
-          seen = value.calls;
+          counted = value.calls;
           yield* Effect.raceFirst(waitForCall(runDir), Effect.sleep('1 minute'));
         }
       }).pipe(Effect.catch(e => Effect.andThen(Effect.logWarning(`news for run ${run.id}`, e), Effect.never)));
@@ -502,8 +502,8 @@ export const runAttempt = (
       const late = session && (yield* readEventOutcome(graph, w, tried));
       if (late && late.outcome.kind !== 'answer') return yield* takeCut(late);
       if (late) {
-        const steer = `${formatTold('', late.events)}\n\nTake this into account, then end your reply with the whole agentgraph block again.`;
-        yield* writeTakenCalls(tried, late.events);
+        const steer = `${formatCalls('', late.events)}\n\nTake this into account, then end your reply with the whole agentgraph block again.`;
+        yield* writeTakenEvents(tried, late.events);
         const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, caught.newsCursor, session);
         if (r.cut) return yield* takeCut(r.cut);
         replies.splice(0, replies.length, { step: step.name, text: r.final, output: r.output });

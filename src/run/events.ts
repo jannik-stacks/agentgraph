@@ -39,7 +39,7 @@ export const findCallEvents = (trace: readonly Trace[], run?: boolean) =>
 
 const callWaiters = new Map<string, Set<() => void>>();
 
-export const wakeForCall = (runDir: string) => callWaiters.get(runDir)?.forEach(wake => wake());
+export const runCallWaiters = (runDir: string) => callWaiters.get(runDir)?.forEach(wake => wake());
 
 export const waitForCall = (runDir: string) =>
   Effect.callback<void>(resume => {
@@ -159,10 +159,10 @@ export const writeHandled = (run: Pick<Run, 'id' | 'step'>, events: readonly str
         })
       );
 
-export const writeTakenCalls = (run: Pick<Run, 'id' | 'step'>, events: readonly Event[]) =>
+export const writeTakenEvents = (run: Pick<Run, 'id' | 'step'>, events: readonly Event[]) =>
   writeHandled(
     run,
-    events.flatMap(m => (m.source === undefined ? [] : [m.id]))
+    events.flatMap(m => (m.source !== undefined ? [m.id] : isRemark(m) ? [formatEventKey(m.issue, m)] : []))
   );
 
 export const writeOwned = (run: Run, trace: readonly Trace[], events: readonly Event[]) =>
@@ -401,4 +401,11 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t?: IssueW
     const outcome = mergeOutcomes(kept.map(m => take(m)!));
     const at = pickNewest(since, ...kept.flatMap(m => (m.source === undefined ? [m.at] : [])))!;
     return outcome && { outcome, at, events: kept };
+  });
+
+export const readQueuedOutcome = (graph: Graph, w: Workflow, run: Run, issue: boolean) =>
+  Effect.gen(function* () {
+    const t = issue ? Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run, graph))) : undefined;
+    if (t) yield* writeReceivedEvents(run, getEvents(t));
+    return { t, queued: yield* readEventOutcome(graph, w, run, t) };
   });

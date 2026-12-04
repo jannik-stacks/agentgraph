@@ -62,7 +62,7 @@ import {
   getReplyKey,
   isAnsweredBy,
   writeHandled,
-  writeTakenCalls,
+  writeTakenEvents,
   findUntakenCalls,
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks, writeOnce, useRunLink } from './settle.ts';
@@ -373,7 +373,10 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           yield* s.record(run, outcome, yield* writeMovedStatus(w, run, moved, graph));
           const closed = (aside ? [] : took).filter(isRemark).map(key);
           if (outcome.kind === 'answer' || !isRunDone(next)) yield* writeHandled(run, closed);
-          yield* writeTakenCalls(run, took);
+          yield* writeTakenEvents(
+            run,
+            took.filter(m => m.source !== undefined)
+          );
         })
       );
   });

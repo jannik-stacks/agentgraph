@@ -19,7 +19,7 @@ import {
   queueVerbCall,
   startProposedRun,
 } from './start.ts';
-import { wakeForCall, writeReceivedEvents } from './events.ts';
+import { runCallWaiters, writeReceivedEvents } from './events.ts';
 import { formatCause, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
@@ -174,7 +174,7 @@ export const runInstruction = (
       return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);
     if (queued.run) {
       yield* queueVerbCall(queued.run, placed, supplied.meta);
-      wakeForCall((yield* Store).getRunDir(queued.run.id));
+      runCallWaiters((yield* Store).getRunDir(queued.run.id));
     } else if (call.verb !== 'restart' && (call.verb !== 'answer' || call.run !== undefined))
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
     if (queue && queued.run) return [queued.run];
