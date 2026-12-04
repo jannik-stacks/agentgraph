@@ -12,7 +12,6 @@ import { isRecord } from './meta.ts';
 import { formatRetiredAdvice, retiredWords } from './retired.ts';
 import { defaultPass, defaultReturns, whyPassUndecided } from './result.ts';
 import {
-  CommandSettings,
   compileWorkflow,
   splitFrontmatter,
   StepFile,
@@ -21,7 +20,7 @@ import {
   type Problem,
   type Workflow,
 } from './workflow.ts';
-import { Agent, Check, CommandLimits, Positive, type Run, Strings } from './types.ts';
+import { Agent, Check, CommandLimits, CommandSettings, Positive, type Run, Strings } from './types.ts';
 import { isVerb } from './verbs.ts';
 import shippedClaims from './shipped.json' with { type: 'json' };
 

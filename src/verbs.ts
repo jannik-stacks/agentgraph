@@ -2,8 +2,8 @@ import { Result, Schema } from 'effect';
 import { type Event, type Move, type VerbCall, isRunOn } from './event.ts';
 import type { Syntax, Trigger } from './plugin.ts';
 import { CommentId, OptionalText } from './proposal.ts';
-import type { Outcome, Run } from './types.ts';
-import { type CommandSettings, isHumanWaitStep, isRunDone, type Workflow } from './workflow.ts';
+import type { CommandSettings, Outcome, Run } from './types.ts';
+import { isHumanWaitStep, isRunDone, type Workflow } from './workflow.ts';
 
 const Step = Schema.optionalKey(Schema.NonEmptyString);
 export const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>

@@ -401,11 +401,6 @@ export const isTemplateBranch = (template: string, branch: string, issue?: numbe
       .join('')}(-\\d+)?$`
   ).test(branch);
 
-export const CommandSettings = Schema.Record(
-  Schema.String,
-  Schema.Union([Schema.Boolean, Schema.Array(Schema.String)])
-);
-
 export const formatParagraphs = (parts: unknown[]) => parts.filter(Boolean).join('\n\n');
 
 export const formatOutcomeDetail = (o: Exclude<Outcome, { kind: 'failed' }>) => {

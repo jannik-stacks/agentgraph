@@ -187,6 +187,11 @@ export type RunRecord = Types.Mutable<typeof RunRecord.Type>;
 export const isOnSubject = <R extends Pick<RunRecord, 'subject'>>(run: R): run is R & Pick<Run, 'subject'> =>
   run.subject !== undefined;
 
+export const CommandSettings = Schema.Record(
+  Schema.String,
+  Schema.Union([Schema.Boolean, Schema.Array(Schema.String)])
+);
+
 export const CommandLimits = Schema.Struct({
   memory: Schema.optionalKey(
     Schema.String.check(
