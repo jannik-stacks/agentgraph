@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Effect } from 'effect';
+import { Effect, Struct } from 'effect';
 import { makeHandler } from '../define.ts';
 import { getSha } from '../hash.ts';
 import { defineEngine } from '../dispatch.ts';
@@ -30,11 +30,8 @@ export type ServedInstance = {
   sweep: () => void;
 };
 
-const readOn = ({ name, repo, every, graph, tracker, dir, data }: ServedInstance) => ({
-  name,
-  repo,
-  every,
-  data,
+const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
+  ...Struct.pick(i, ['name', 'repo', 'every', 'data']),
   on: pickTriggerSettings(graph),
   tracker: { plugin: tracker, ...(dir !== undefined && { dir }), ...(graph.trust && { trust: graph.trust }) },
 });
