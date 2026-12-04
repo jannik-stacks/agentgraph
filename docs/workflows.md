@@ -16,7 +16,7 @@ steps:
   merge: { wait: human, back: implement }
 ```
 
-The starter workflow accepts a label or a comment. The implementor has three attempts to pass the tests. The reviewer can send the change back once. The last step waits for a person. [Starter workflow](../examples/starter/workflows/issue.md) and [field reference](reference.md#steps) <!-- code: src/workflow.ts#compileWorkflow src/workflow.ts#transition -->
+At this HEAD, the starter workflow accepts a label or a comment. The implementor has three attempts to pass the tests. The reviewer can send the change back once. The last step waits for a person. [Starter workflow](../examples/starter/workflows/issue.md) and [field reference](reference.md#steps) <!-- code: src/workflow.ts#compileWorkflow src/workflow.ts#transition -->
 
 ## Run starts
 
@@ -41,7 +41,7 @@ on: { schedule: { every: 30m, issue: 7 } }
 
 Use a positive whole number followed by `s`, `m`, `h` or `d`, or set `cron: '0 3 * * *'` for 03:00 UTC. Both forms name an issue that someone has already opened. The key schema checks for a positive issue number and a string. The plugin parses the time expression when its watch runs. <!-- code: src/plugins/schedule.ts#Schedule src/plugins/schedule.ts#findNextSlot tests/schedule.test.ts -->
 
-The watch starts a run for the latest due slot since it started or last started one. A live run holds the issue, and the slot waits until the run ends. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts src/run/start.ts#findUndispatchable -->
+The current `events` hook starts a run for the latest due slot since startup or the last successful start. It yields no events. A refused start leaves the last successful slot unchanged. A later pass recomputes the latest due slot. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts src/run/start.ts#findUndispatchable -->
 
 The clone lists `schedule()`, and the package build ships its service entry. <!-- code: agentgraph.config.ts package.json src/plugins/index.ts#schedule -->
 
@@ -68,7 +68,7 @@ Plain trusted comments answer the run. Other verbs reach the engine as calls fro
 
 A label event from before the end of a run starts no other run, so a replayed event does nothing. Any trusted start gesture, an added label or a reopen with the label on, continues a run paused on an engine problem at the step where it stopped, with its earlier answers. The GitHub tracker reads a reopen as one event per label on the issue. The folder tracker has no reopen event; editing its labels works like adding and removing them. <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/plugins/intake.ts#makeIntake -->
 
-The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `restart`, `resume` and the session hook's `wait`. A call can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows and verbs such as `restart`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/run/pull/closed.ts#readOwnBranch src/run/sync.ts#startWorkflowRun -->
+The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `move`, `restart`, `resume` and the session hook's `wait`. A call can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows and verbs such as `restart`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/run/pull/closed.ts#readOwnBranch src/run/sync.ts#startWorkflowRun -->
 
 ## Review events
 
@@ -108,9 +108,9 @@ An ended run stays answerable. Trusted plain comments and reviews from the last 
 
 While a step works, `steer` sends comments through news and asks for another turn if the session missed one. `queue` waits until the try and checks finish. `cancel` interrupts the try and adds the feedback without counting the try. Answers combine in time order. The first non-answer outcome takes precedence. <!-- code: src/run/attempt.ts#runAttempt src/verbs.ts#mergeOutcomes -->
 
-## Needs and steps that run together
+## Step dependencies
 
-A step lists earlier steps in `needs`. It is entered with one `## What the <step> step reported` section for each needed step that reported, in `needs` order. A step without `needs` follows the step before it and gets no report. A pass stores a step's reply only when some step needs it, and a restart at a step gives it the same sections. A step's `needs` must name earlier steps and must include the step before it, or equal that step's `needs`. A step's `needs` are separate from the `needs` of a plugin. <!-- code: src/workflow.ts#transition src/workflow.ts#begin -->
+A step lists earlier steps in `needs`. It is entered with one `## What the <step> step reported` section for each needed step that reported, in `needs` order. A step without `needs` follows the step before it and gets no report. A pass stores a step's reply only when some step needs it, and a restart at a step gives it the same sections. A step's `needs` must name earlier steps and must include the step before it, or equal that step's `needs`. <!-- code: src/workflow.ts#transition src/workflow.ts#begin -->
 
 Adjacent steps with the same `needs` run together. Their sessions start at once on the one shared checkout. Each writes its trace under its own step name, starts fresh and keeps no session. A pass moves to the step after them. Their proposals count as one reply, granted by the union of their agents' returns. A session error retries all of them, and a restart at any of them runs them all. These steps hold only `agent`, `skill` and `needs`. Each agent must be read-only and must not set `session: same`.
 
@@ -143,7 +143,7 @@ Run states are `running`, `waiting`, `done` and `stopped`. For an issue, the eng
 
 ## Order and limits
 
-A loop sweeps on its configured interval. Its watches also deliver events into a durable inbox. The engine drives the named issues at once and acknowledges processed events. The GitHub tracker holds back an issue's events while its newest trusted event is younger than its `debounce` and keeps them in its plugin folder, so the engine sees a burst once and a restart or a deleted comment loses nothing. An unavailable issue lock leaves the delivery pending. On startup the engine discards acknowledgments older than a day and asks the tracker for stale pending history. [Loop controls](local.md#loop-controls) <!-- code: src/run/watch.ts#makeWatchHost src/run/scan.ts#scanInbox src/run/inbox.ts#removeOldInboxEvents src/plugins/poll.ts#pickReadyEvents -->
+A loop sweeps on its configured interval. Its watches also deliver events into a durable [inbox](events.md#inbox). The engine scans the named issues and acknowledges deliveries after those scans return. The GitHub tracker keeps recent event bursts in [debounce files](plugins.md#poll-files) until its `debounce` expires. An unavailable per-issue lock leaves the delivery pending. On startup the engine removes old inbox rows and asks the tracker for stale pending history. See [scan and sync](events.md#scan-and-sync), [pruning](events.md#pruning) and [loop controls](local.md#loop-controls). <!-- code: src/run/watch.ts#makeWatchHost src/run/scan.ts#scanInbox src/run/inbox.ts#removeOldInboxEvents src/plugins/poll.ts#pickReadyEvents -->
 
 Commands and sessions take separate slots. Waiting or ended runs doing work have priority, then the latest step, then the earliest start. Routers bypass the slot queue. A failed engine operation usually retries once, then parks the run with one notice; a timer retry that fails the same way posts no new one. A missing image parks immediately. Rejected credentials stop the run. An answer or `resume --parked` can retry parked work. <!-- code: src/run/execute.ts#makeSlots src/run/steps.ts#runSteps src/run/pool.ts#syncTracker src/run/instruction.ts#runInstruction -->
 

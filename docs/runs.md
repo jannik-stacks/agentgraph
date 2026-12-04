@@ -10,12 +10,17 @@
 | `data/<id>/totals/<hash>.json` | Saved measure values and read positions for one run. |
 | `data/<id>/files/`, `data/<id>/<session>/output/` | Start files for each session's `/input/files` and saved session output. The engine keeps regular output files up to 64 MiB in total per session. |
 | `data/files/`, `data/logs/`, `data/homes/` | Files and compressed logs by content hash, plus harness homes for session resumes and forks. |
-| `data/inbox/events.jsonl`, `data/plugins/<name>/` | Delivered events and their acknowledgments, and the plugin's files for this instance. |
+| `data/inbox/events.jsonl` | [Delivered tracker events and acknowledgments](events.md#inbox). |
+| `data/plugins/<name>/` | Plugin files for this instance, including [poll cursors and debounce state](plugins.md#poll-files). |
 | `data/mirror.git`, `data/cache/`, `data/.envs/refs.jsonl`, `data/.locks/` | Hosted tracker mirror, working files, environment references and locks. |
 
 Keep instance data outside the repository. For ended runs, the store compresses idle trace and check files to `.zst`. `AGENTGRAPH_COMPRESS_DAYS` defaults to 14. Zero disables compression. Readers unpack compressed records, and an append restores the plain file first. [Instance selection](local.md#named-instances-and-settings). <!-- code: src/instance.ts#ensureInstance src/store.ts#fileStore src/store.ts#writeIdleRunsCompressed src/run/execute.ts#runSession src/run/inbox.ts#readInbox src/plugin.ts#makePluginFiles src/plugins/runners/disk.ts#readEnvRefs src/services.ts#hostSettings -->
 
-The data folder is a cache for runs the tracker still shows. With each status header, the engine sends the issue a checkpoint of each run on it that has not ended, of each ended run with pending checks, and of its newest ended run. An ended run gets its end time before the header is sent, so a restored run keeps it. A checkpoint holds the run's identity, subject, workflow, step, status, counters, event cursors, and its wait, routing and branch state. It holds no plugin metadata, title, body, question, answers, feedback, reports or failure reason, and the reason text of a plugin wait is blank. A tracker that answers `runs.restore` gives the checkpoints back. When the data folder holds no run records, the engine asks for them before it looks at issues, checks each one against the checkpoint schema, skips one that does not decode, and starts the rest under the run lock unless a record exists. A stored `run.json` that does not decode counts as missing, with a warning that names the file, and the Studio shows that run as not found. A restored run goes on at its step in a new session, and the engine reads the title and body from the issue again. An answer to a question asked before the restore reaches the run without the question text. A post the run made before is found by its marker and not posted again. A restored ended run keeps its event cursor, so the triggers it consumed do not start it again. When `runs.restore` fails, the pass logs it and asks again on the next pass. Until a restore succeeds, no trigger starts a run in a full pass, an inbox pass or a webhook pass; stored runs go on. Runs of quiet workflows write no header and are not restored. <!-- code: src/types.ts#Checkpoint src/subjects.ts#RestoreRuns src/run/settle.ts#writeStatus src/run/scan.ts#scanIssuesAndRunningRuns src/run/start.ts#startRun src/store.ts#fileStore src/run/settle.ts#findAppliedBefore -->
+With each status header, the engine sends the issue checkpoints for its live runs, ended runs with pending checks and newest ended run. It sets an ended run's end time before sending the header. Each checkpoint holds identity, subject, workflow, step, status, counters, event cursors, wait state, routing and branch state. It omits plugin metadata, sessions, title, body, questions, answers, feedback, reports and failure reason. The reason text of a plugin wait is blank. <!-- code: src/types.ts#Checkpoint src/run/settle.ts#writeStatus -->
+
+When the data folder holds no run records, a scan asks for `runs.restore` before it lists open issues. The shipped trackers filter checkpoints by schema and subject. The engine starts each under the run lock unless a record exists. It supplies an empty `sessions` map. The next sync reads the issue again. <!-- code: src/subjects.ts#RestoreRuns src/run/scan.ts#readIssueScan src/run/start.ts#startRun src/run/sync.ts#readSync src/plugins/github.ts#readSealedRuns examples/plugins/trackers/folder.ts#makeFolder -->
+
+Run lists skip an invalid `run.json` with a warning that names the file. `getRecord` also returns no record when decoding fails. A restored ended run keeps its event cursor. A failed restore disables new starts for that scan. Stored runs can still run. The next scan tries the restore again. Workflows with `on: feedback` or `on: conflict` write no status header, so the tracker has no checkpoint to restore for them. <!-- code: src/store.ts#fileStore src/run/scan.ts#readIssueScan src/run/sync.ts#syncIssue src/run/settle.ts#writeStatus src/workflow.ts#isQuiet -->
 
 ## Backup and restore
 
@@ -39,7 +44,7 @@ The loader rejects unknown fields. <!-- code: src/settings.ts#InstanceFile src/i
 | Field | Meaning |
 | --- | --- |
 | `id`, `workflow`, `subject`, `parent` | Run ID, workflow, tracker item as `{ plugin, id }` and optional dispatching run. |
-| `title`, `body`, `eventCursor` | Last issue text and event intake position. |
+| `title`, `body`, `eventCursor` | Last issue text and event read position. |
 | `step`, `status`, `tries`, `rounds` | Current step, run state, failed tries in the step and returns per step. |
 | `sessions`, `judges`, `reported` | Saved step and judge sessions, and step reports for later steps. |
 | `waiting`, `reason`, `feedback` | Wait target, reason for waiting or stopping, and context for the next try. A wait target holds a child run ID, `engine` for an engine error, or a plugin name and reason. The cause of an engine error stays in the trace, so checkpoints on the tracker never carry it. |
@@ -74,7 +79,8 @@ The engine locks a run for its first save. The store checks record schemas on re
 | `setup`, `env`, `cache` | Setup duration, exit and resource use, environment choice and count of cached files. |
 | `applied`, `outcome`, `saved` | Proposal result, next state and changed fields. `cleared` lists field removals. |
 | `inputs`, `event`, `call` | Start of input recording, received tracker events and verb calls with their source. |
-| `hook` | Plugin decision for an event, with optional move, reason and cost. |
+| `hook` | Old `on.event` decision, with optional move, reason and cost. |
+| `owned`, `tried`, `handled` | Comment keys the run owns, failed aside attempts and completed handling or refusals. |
 
 The engine records an event once per revision and a verb call once per ID. For a cumulative harness, it subtracts previous usage on resume. A `used` record gives peak memory, CPU time and out-of-memory status when the runner reports them. <!-- code: src/types.ts#Trace src/types.ts#SessionEvent src/run/events.ts#writeReceivedEvents src/run/start.ts#queueVerbCall src/harnesses.ts#subtractUsage -->
 
