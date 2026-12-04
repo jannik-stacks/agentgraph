@@ -11,7 +11,6 @@ import {
   getEventOutcome,
   isCommand,
   isParked,
-  isRemark,
   makeCallEvent,
   mergeOutcomes,
   pickVerbTarget,
@@ -141,7 +140,6 @@ const readHandled = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('ha
 
 export const findUntakenCalls = (trace: readonly Trace[], handled = readHandled(trace)) =>
   findCallEvents(trace).filter(m => !handled.has(m.id));
-const readOwned = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('owned' in t ? t.owned.events : [])));
 
 export const writeHandled = (run: Pick<Run, 'id' | 'step'>, events: readonly string[], why?: string) =>
   events.length === 0
@@ -157,43 +155,8 @@ export const writeHandled = (run: Pick<Run, 'id' | 'step'>, events: readonly str
 export const writeTakenEvents = (run: Pick<Run, 'id' | 'step'>, events: readonly Event[]) =>
   writeHandled(
     run,
-    events.flatMap(m => (m.source !== undefined ? [m.id] : isRemark(m) ? [formatEventKey(m.issue, m)] : []))
+    events.flatMap(m => (m.source !== undefined ? [m.id] : []))
   );
-
-export const writeOwned = (run: Run, trace: readonly Trace[], events: readonly Event[]) =>
-  Effect.gen(function* () {
-    const store = yield* Store;
-    const known = readOwned(trace);
-    const answers = trace.flatMap(t =>
-      'applied' in t && t.applied.ok && t.applied.proposal.kind === 'comment' && t.applied.at
-        ? [{ ...t.applied.proposal, at: t.applied.at }]
-        : []
-    );
-    const received = new Set(trace.flatMap(t => ('event' in t ? [getEventKey(t.event)] : [])));
-    const unanswered = events.filter(
-      m =>
-        !received.has(getEventKey(m)) ||
-        !answers.some(a => a.under === (m.comment?.under ?? m.comment?.id) && a.at > m.at)
-    );
-    let keys = [...new Set(unanswered.map(m => formatEventKey(m.issue, m)))].filter(k => !known.has(k));
-    for (const o of keys.length ? yield* store.list({ subject: run.subject }) : []) {
-      const other = o.id === run.id ? new Set() : readOwned(yield* Stream.runCollect(store.read(o.id)));
-      keys = keys.filter(k => !other.has(k));
-    }
-    if (!keys.length) return trace;
-    const line = { at: new Date().toISOString(), step: run.step, owned: { events: keys } };
-    yield* store.trace(run.id, line);
-    return [...trace, line];
-  });
-
-export const readPending = (run: Pick<Run, 'id'>, trace: readonly Trace[]) => {
-  const handled = readHandled(trace);
-  const landed = new Set(trace.flatMap(t => ('applied' in t && t.applied.ok ? [t.applied.operation] : [])));
-  const tried = trace.flatMap(t => ('tried' in t ? [t.tried] : []));
-  return [...readOwned(trace)]
-    .filter(k => !handled.has(k) && !['answer', 'refuse'].some(kind => landed.has(getReplyKey(run.id, k, kind))))
-    .map(key => ({ key, tries: tried.filter(t => t.events.includes(key)) }));
-};
 
 export const findAnswerer = (w: Workflow, step: string) => {
   const wait = [w.steps.find(s => s.name === step), ...w.steps].find(s => s !== undefined && isHumanWaitStep(s));
@@ -231,7 +194,7 @@ export const pickEventOutcome = (
   const tell = m.source === 'run';
   const delivered = { ...m, issue: readIssueNumber(run.subject) };
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, tell ? run : undefined);
-  return m.source !== undefined || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m) || isRemark(m)
+  return m.source !== undefined || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m)
     ? (getEventOutcome(w, run, delivered, target) ?? (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
     : undefined;
 };
@@ -308,7 +271,7 @@ const applyPatch = (plugin: string, run: Run, patch: Patch | undefined) =>
         meta,
       }));
 
-export const runHooks = <K extends 'status' | 'delivery'>(
+export const runHooks = <K extends 'status'>(
   graph: Graph,
   run: Run,
   key: K,
@@ -319,8 +282,7 @@ export const runHooks = <K extends 'status' | 'delivery'>(
     for (const hook of yield* readHooks(graph)) {
       const call = hook[key];
       if (!call) continue;
-      const bound = key === 'delivery' ? (input as { events: readonly Event[] }).events.map(m => m.issue) : [];
-      current = yield* callHook(hook, current, Schema.UndefinedOr(Patch), call, bound, { ...input, run: run.id }).pipe(
+      current = yield* callHook(hook, current, Schema.UndefinedOr(Patch), call, [], { ...input, run: run.id }).pipe(
         Effect.flatMap(patch => applyPatch(hook.plugin, current, patch)),
         Effect.catch(e =>
           Effect.as(Effect.logWarning(`${key} hook of plugin ${hook.plugin} for run ${run.id}`, e), current)
@@ -384,13 +346,10 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t?: IssueW
     const events = t
       ? getEvents(t).filter(m => m.source === undefined && m.at > since && (!isQuiet(w) || m.call !== undefined))
       : [];
-    const branch = (n: number) => [t?.issue, t?.pull].find(x => x?.number === n)?.pull?.branch;
-    const owned = events.filter(m => isRemark(m) && pickOwnerRun(graph, all, m, branch(m.issue))?.id === run.id);
-    const trace = yield* writeOwned(run, yield* Stream.runCollect(store.read(run.id)), owned);
-    const fresh = [...events, ...findUntakenCalls(trace)];
+    const fresh = [...events, ...findUntakenCalls(yield* Stream.runCollect(store.read(run.id)))];
     const cleared = yield* readClearingEvent(graph, w, run, fresh);
     const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, cleared }, m);
-    const kept = fresh.filter(m => take(m) && !(isRemark(m) && take(m)!.kind === 'answer'));
+    const kept = fresh.filter(m => take(m));
     const outcome = mergeOutcomes(kept.map(m => take(m)!));
     const at = pickNewest(since, ...kept.flatMap(m => (m.source === undefined ? [m.at] : [])))!;
     return outcome && { outcome, at, events: kept };

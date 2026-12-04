@@ -1,13 +1,12 @@
-import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { Effect, type Semaphore } from 'effect';
 import { findSubjects, readSubject, Subjects } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
-import { type VerbCall, findBranchPull, isRunOn, readIssueNumber } from '../event.ts';
+import { type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { Store } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isRunDone } from '../workflow.ts';
-import { isVerb, makeCallEvent, verbTable } from '../verbs.ts';
+import { isParked, isVerb, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeMovedStatus } from './settle.ts';
@@ -19,18 +18,16 @@ import {
   queueVerbCall,
   startProposedRun,
 } from './start.ts';
-import { runCallWaiters, writeReceivedEvents } from './events.ts';
+import { isAnsweredBy, runCallWaiters, writeReceivedEvents } from './events.ts';
 import { formatCause, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
-import { runAside } from './aside.ts';
-import { findRunPull, formatRunBranch } from './pull/branch.ts';
+import { findRunPull } from './pull/branch.ts';
 import { parseRunMeta, syncIssue } from './sync.ts';
 import { getGate } from './scan.ts';
 
 export type Instruction =
   | { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number }
-  | { kind: 'aside'; run: string; text: string; actor: string }
   | VerbCall;
 
 const resumeRun = (graph: Graph, id: string) =>
@@ -97,36 +94,20 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     return [child];
   });
 
-const runAsideCall = (
-  graph: Graph,
-  { run: id, text, actor }: Extract<Instruction, { kind: 'aside' }>,
-  meta?: Run['meta'],
-  queue?: boolean
-) =>
+const tellEndedRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
   Effect.gen(function* () {
-    const source = { origin: actor, actor, trusted: true };
-    const settled = yield* Effect.gen(function* () {
-      const store = yield* Store;
-      yield* store.lock(id);
-      const run = yield* store.get(id);
-      const w = run && graph.workflows[run.workflow];
-      if (!run || !w) return yield* refuse(`no run ${id}`);
-      const n = readIssueNumber(run.subject);
-      const branch = formatRunBranch(w, run);
-      const pr = findBranchPull(branch === undefined ? [] : yield* findSubjects({ branch }), branch);
-      const remark = makeCallEvent(
-        { id: randomUUID(), at: new Date().toISOString(), verb: 'answer', input: { text }, source },
-        n
-      );
-      const r = yield* runAside(graph, w, run, [remark], pr, r => Effect.succeed({ ...r, replyTo: [{ issue: n }] }));
-      if ('why' in r || 'failed' in r) return yield* refuse('why' in r ? r.why : r.failed);
-      if (!('outcome' in r)) return { run: r.run };
-      yield* store.put({ ...((yield* store.get(id)) ?? run), sessions: r.run.sessions });
-      return { run: r.run, why: r.outcome.why };
-    }).pipe(Effect.scoped);
-    if (!('why' in settled)) return [settled.run];
-    const move = { verb: 'move', run: id, input: { move: 'back', why: settled.why }, source };
-    return yield* runInstruction(graph, { ...move, id: randomUUID(), at: new Date().toISOString() }, meta, queue);
+    const store = yield* Store;
+    const run = yield* store.get(call.run!);
+    const w = run && graph.workflows[run.workflow];
+    if (!run || !w) return undefined;
+    if (isParked(run)) return yield* refuse(`run ${run.id} is parked`);
+    if (run.waiting && 'id' in run.waiting) return yield* refuse(`run ${run.id} waits on run ${run.waiting.id}`);
+    if (!isRunDone(run)) return undefined;
+    if (!isAnsweredBy(w, run, call)) return yield* refuse(`nothing can answer run ${run.id}`);
+    yield* queueVerbCall(run, { ...call, issue: call.issue ?? readIssueNumber(run.subject) }, meta);
+    const marked = { ...run, pendingComments: true as const };
+    yield* store.put(marked);
+    return [marked];
   });
 
 export const runInstruction = (
@@ -136,7 +117,6 @@ export const runInstruction = (
   queue?: boolean
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    if (!('verb' in call) && call.kind === 'aside') return yield* runAsideCall(graph, call, meta, queue);
     if (!('verb' in call)) {
       const { checks, kind: _kind, issue, ...where } = call;
       const unknown = checks.filter(name => !(name in graph.checks));
@@ -158,6 +138,10 @@ export const runInstruction = (
     }
     if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
     if (call.files) return yield* refuse(`${call.verb} takes no files`);
+    if (call.verb === 'answer' && call.run !== undefined) {
+      const told = yield* tellEndedRun(graph, call, supplied.meta);
+      if (told) return told;
+    }
     const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };
     const queued = yield* pickCallRun(graph, owned);
     if ('why' in queued) return yield* refuse(queued.why);

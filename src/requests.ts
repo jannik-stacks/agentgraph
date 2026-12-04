@@ -3,7 +3,7 @@ import { Rpc, RpcSchema } from 'effect/rpc';
 import { Event, issueStatuses, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
-import { OptionalText } from './proposal.ts';
+import { CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
 import { Checkout, CommandLimits, Positive, ResourceUsage, Run, SandboxError, StopReason } from './types.ts';
 
@@ -175,16 +175,15 @@ export const engine = {
     success: SentRun,
     error: Refused,
   }),
-  tellRun: changeRun('run.tell', { text: Schema.NonEmptyString }),
+  tellRun: changeRun('run.tell', {
+    text: Schema.NonEmptyString,
+    comment: Schema.optionalKey(CommentId),
+    under: Schema.optionalKey(CommentId),
+  }),
   endSession: changeRun('session.end', Why),
   stopRun: changeRun('run.stop', Why),
   moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
   restartRun: changeRun('run.restart', Step),
-  asideRun: Rpc.make('run.aside', {
-    payload: { ...RunId, text: Schema.NonEmptyString },
-    success: Schema.Struct({ run: SentRun }),
-    error: Refused,
-  }),
   readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: SentRun }), error: Refused }),
   writeTrace: Rpc.make('trace.write', {
     payload: { ...RunId, data: JsonValue },

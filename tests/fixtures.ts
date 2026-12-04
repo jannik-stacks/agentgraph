@@ -1,5 +1,5 @@
 import type { Event, EventCall, Subject, VerbCall } from '../src/event.ts';
-import { eyes, limits } from '../src/plugins/index.ts';
+import { limits } from '../src/plugins/index.ts';
 import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';
 import { Subjects } from '../src/subjects.ts';
 import { isVerb } from '../src/verbs.ts';
@@ -140,7 +140,7 @@ export const addTestHook = (
 });
 
 const sharedHost = { data: tmp('plugins'), env: {} };
-const shared = await readPlugins([eyes(), limits()]);
+const shared = await readPlugins([limits()]);
 
 export const withLimits = (graph: Graph, key: Record<string, number>, max: Record<string, number> = {}): Graph => ({
   ...graph,

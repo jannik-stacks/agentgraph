@@ -76,12 +76,12 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     if (run && isOnSubject(run)) return view(i, run);
     throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
   };
-  const call = (i: ServedInstance, actor: string, c: Omit<VerbCall, 'id' | 'source' | 'at'> & { at?: string }) =>
+  const call = (i: ServedInstance, actor: string, c: Omit<VerbCall, 'id' | 'source' | 'at'> & Partial<VerbCall>) =>
     drive(i, { id: randomUUID(), at: new Date().toISOString(), ...c, source: { origin: actor, actor, trusted: true } });
   const change = (request: PluginRequest, verb: string) =>
     makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
       const { id, instance, subject, at, ...input } = payload as typeof payload & Record<string, string>;
-      const from = { ...(subject && { issue: Number(subject) }), ...(at && { at }) };
+      const from = { ...(subject && { issue: Number(subject) }), ...(at && { at }), ...(input.comment && { id: input.comment }) };
       return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }) as never;
     });
   return {
@@ -96,9 +96,6 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     ...change(engine.stopRun, 'stop'),
     ...change(engine.moveRun, 'move'),
     ...change(engine.restartRun, 'restart'),
-    ...makeHandler(engine.asideRun, async ({ id, instance, text }, { caller }) => ({
-      run: await drive((await findRun({ id, instance })).i, { kind: 'aside', run: id, text, actor: caller }),
-    })),
     ...makeHandler(engine.readRun, async given => ({ run: (await findRun(given)).run })),
     ...makeHandler(engine.writeTrace, async ({ id, instance, data }, { caller }) => {
       if (Buffer.byteLength(JSON.stringify(data)) > 16_384)

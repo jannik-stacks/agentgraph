@@ -13,6 +13,7 @@ export const verbTable = {
   answer: {
     input: Schema.Struct({
       text: Schema.String,
+      comment: Schema.optionalKey(CommentId),
       under: Schema.optionalKey(CommentId),
     }),
   },
@@ -73,7 +74,7 @@ export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event =>
   at: call.at,
   source: call.source.origin,
   comment: {
-    id: '',
+    id: call.input.comment ?? '',
     author: call.source.actor,
     body: call.input.text ?? call.input.why ?? '',
     at: call.at,
@@ -146,9 +147,7 @@ export function pickEventMove(w: Workflow, run: Run, m: Event): Move | undefined
   const step = w.steps.find(s => s.name === run.step);
   const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
   const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
-  const answerable = human || (run.status === 'waiting' && !run.waiting);
-  const remark = answerable && isRemark(m) ? ('answer' as const) : undefined;
-  const moves: (Move | undefined)[] = [m.bot ? undefined : (w.on.comment as Move), m.call && 'answer', remark];
+  const moves: (Move | undefined)[] = [m.bot ? undefined : (w.on.comment as Move), m.call && 'answer'];
   return moves.map(usable).find(Boolean);
 }
 

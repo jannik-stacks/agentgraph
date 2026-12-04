@@ -108,7 +108,7 @@ describe('engine commands', () => {
     ]).toEqual(['waiting', outcome, after]);
   });
 
-  it('asides a run waiting at a human step, sends it back when the aside proposes back, and reads its branch', async () => {
+  it('tells a run waiting at a human step, sends it back when the aside proposes back, and reads its branch', async () => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
     const { specs, run } = services(where, [
@@ -129,17 +129,19 @@ describe('engine commands', () => {
       sweep: () => {},
     });
     const call = callAs('asker');
-    const { run: aside } = await call(engine.asideRun, { id: 'run-7', text: 'please undo the greeting' });
+    const told = await call(engine.tellRun, { id: 'run-7', text: 'please undo the greeting' });
     const listed = await call(engine.listRuns, { live: true });
-    const seen = [aside.branch, (await call(engine.readRun, { id: 'run-7' })).run.branch, listed.map(r => r.branch)];
+    const seen = [told.branch, (await call(engine.readRun, { id: 'run-7' })).run.branch, listed.map(r => r.branch)];
     await watching.stop();
+    await run(syncIssue(merging, { issue: 7, marked: true }).pipe(Effect.ignore));
     const calls = readTrace(where.data, 'run-7').flatMap(t => ('call' in t ? [[t.call.verb, t.call.input]] : []));
     expect([seen, specs[0]?.prompt, calls]).toEqual([
       ['agentgraph/7', 'agentgraph/7', ['agentgraph/7']],
       expect.stringContaining('on #7 or its pull request #8 while the run waits at merge:'),
-      [['move', { move: 'back', why: 'undo the greeting' }]],
+      [['answer', { text: 'please undo the greeting' }]],
     ]);
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).toContain('Will undo.');
+    expect(readTrace(where.data, 'run-7').some(t => 'outcome' in t && t.outcome.kind === 'back')).toBe(true);
   });
 
   it('waits for the issue gate before a command starts a run', async () => {

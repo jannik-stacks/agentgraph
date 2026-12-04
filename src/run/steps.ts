@@ -13,7 +13,6 @@ import {
   readContinuedRun,
   writeTakenEvents,
   findRouter,
-  runHooks,
   runSessionHooks,
 } from './events.ts';
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
@@ -50,7 +49,6 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       Effect.gen(function* () {
         const { t, queued } = yield* readQueuedOutcome(graph, w, current, true);
         if (queued && (all || queued.outcome.kind !== 'answer' || queued.events.every(m => m.source !== undefined))) {
-          current = yield* runHooks(graph, current, 'delivery', { events: queued.events });
           const next = transition(w, current, queued.outcome);
           yield* settle(
             queued.outcome,
@@ -143,8 +141,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
 
         const { queued } = yield* readQueuedOutcome(graph, w, tried.run, true);
         if (queued && queued.outcome.kind !== 'answer') {
-          const delivered = yield* runHooks(graph, tried.run, 'delivery', { events: queued.events });
-          yield* settle(tried.outcome, { ...transition(w, delivered, queued.outcome), eventCursor: queued.at });
+          yield* settle(tried.outcome, { ...transition(w, tried.run, queued.outcome), eventCursor: queued.at });
           yield* writeTakenEvents(current, queued.events);
         } else yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
         if (!isRunDone(current)) yield* deliverEvents(true);

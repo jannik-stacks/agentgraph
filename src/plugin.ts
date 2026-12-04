@@ -203,11 +203,10 @@ export const tool = <A, I, S = undefined>(definition: {
 
 type PluginHooks<S, K> = {
   status?: RunHook<StatusChange, S, K>;
-  delivery?: RunHook<{ events: Event[] }, S, K>;
   session?: SessionHook<S, K>;
 };
 
-const hookKinds = ['status', 'delivery', 'session'] as const;
+const hookKinds = ['status', 'session'] as const;
 
 const fields = ['runner', 'triggers', 'key', 'claims'] as const;
 
@@ -258,7 +257,7 @@ const PluginFile = Schema.Struct({
       Schema.declare((value): value is Tool => isRecord(value))
     )
   ),
-  on: Schema.optional(Schema.Struct({ status: onHook, delivery: onHook, session: onHook, instances: onHook })),
+  on: Schema.optional(Schema.Struct({ status: onHook, session: onHook, instances: onHook })),
   page: Schema.optional(
     Schema.Struct({
       title: Schema.String,

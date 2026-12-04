@@ -5,7 +5,6 @@ import schedulePlugin from './schedule.ts';
 
 export { none, password, token } from './auths.ts';
 export { defaults } from './defaults.ts';
-export { default as eyes } from './eyes.ts';
 export { github } from './github.ts';
 export { box, local } from './runners.ts';
 
