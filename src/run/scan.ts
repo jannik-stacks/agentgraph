@@ -14,7 +14,7 @@ import { findRunPull } from './pull/branch.ts';
 import { findTriggerColumns, findSettledRuns, makeColumnTrust, pickNewest } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
-import { issueDebounceMs, syncIssue, type DriveFork } from './sync.ts';
+import { syncIssue, type DriveFork } from './sync.ts';
 
 const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) => {
   const gate = gates.get(n) ?? Semaphore.makeUnsafe(1);
@@ -24,7 +24,6 @@ const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) => {
 
 const readIssueScan = (
   graph: Graph,
-  debounce: number,
   fork?: DriveFork,
   poll: { cursor: string; latest: Effect.Effect<Event[], TrackerError> } | undefined = undefined
 ) =>
@@ -52,21 +51,18 @@ const readIssueScan = (
       poll?.cursor ??
       (all.length
         ? new Date(
-            Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - debounce - 1
+            Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - 1
           ).toISOString()
         : '');
     const columns = findTriggerColumns(graph);
     const latest = yield* Effect.cached(poll?.latest ?? subjects.events(cursor, columns));
     const history = cursor && !poll ? yield* Effect.cached(subjects.events('', columns)) : latest;
-    const deferred = new Set<number>();
     const look = (n: number, meta?: Run['meta']) =>
       syncIssue(graph, {
         issue: n,
         marked: true,
-        debounce,
         meta,
         fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Subjects, subjects))),
-        defer: n => deferred.add(n),
         starts: given !== undefined,
       }).pipe(
         Effect.provideService(Subjects, {
@@ -87,7 +83,7 @@ const readIssueScan = (
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
       );
-    return { all, listed, latest, fetched, look, deferred, read };
+    return { all, listed, latest, fetched, look, read };
   });
 
 export const scanIssuesAndRunningRuns = (
@@ -97,7 +93,7 @@ export const scanIssuesAndRunningRuns = (
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, 0, fork);
+    const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, fork);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks || r.pendingComments);
     const from = pickNewest(...all.map(r => r.started));
     const open = listed.filter(t => !t.pull);
@@ -170,7 +166,7 @@ export const scanInbox = (
     const done = new Set<number>();
     yield* Effect.gen(function* () {
       const scan = yield* Effect.cached(
-        readIssueScan(graph, issueDebounceMs, fork, { cursor: events[0]!.at, latest: Effect.succeed(events) })
+        readIssueScan(graph, fork, { cursor: events[0]!.at, latest: Effect.succeed(events) })
       );
       if (trusted.length) {
         const { all, listed, fetched, read } = yield* scan;
@@ -191,14 +187,8 @@ export const scanInbox = (
         issues,
         n =>
           getGate(gates, n)
-            .withPermitsIfAvailable(1)(
-              Effect.gen(function* () {
-                const { look, deferred } = yield* scan;
-                yield* look(n);
-                return deferred.has(n);
-              })
-            )
-            .pipe(Effect.tap(result => Effect.sync(() => Option.isSome(result) && !result.value && done.add(n)))),
+            .withPermitsIfAvailable(1)(Effect.flatMap(scan, ({ look }) => look(n)))
+            .pipe(Effect.tap(result => Effect.sync(() => Option.isSome(result) && done.add(n)))),
         { concurrency: graph.limits.parallel }
       );
     }).pipe(Effect.catchTag('TrackerError', e => Effect.logError(e)));

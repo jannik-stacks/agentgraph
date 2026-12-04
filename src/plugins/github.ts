@@ -5,6 +5,7 @@ import {
   Cache,
   Clock,
   Config,
+  Duration,
   Effect,
   Exit,
   Option,
@@ -1447,7 +1448,10 @@ const readSealedRuns = ({ number, body, labels }: RestIssue, seal: Seal) => {
     : [];
 };
 
-export const github = ({ listen }: { listen?: { port: number; host?: string } } = {}) =>
+export const github = ({
+  listen,
+  debounce = '30 seconds',
+}: { listen?: { port: number; host?: string }; debounce?: Duration.Input } = {}) =>
   makePlugin({
     name: 'github',
     triggers: reviewTriggers,
@@ -1488,7 +1492,7 @@ export const github = ({ listen }: { listen?: { port: number; host?: string } } 
       const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
       if (listen && !listening)
         throw new Error('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
-      const poll = pollEvery(context, (i, since) => i.readEvents(since));
+      const poll = pollEvery(context, (i, since) => i.readEvents(since), { debounceMs: Duration.toMillis(debounce) });
       if (!listening) return poll.stop;
       const request = requester();
       let slug: string | undefined;

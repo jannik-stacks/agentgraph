@@ -94,8 +94,6 @@ const feedback = (m: Event) =>
     (m.kind === 'approved' && !!m.comment?.body.trim())) &&
   (!isCommand(m) || !!(m.call?.input.text ?? m.call?.input.why));
 
-export const issueDebounceMs = 30_000;
-
 const logged = (r: Run) => (e: StoreError) => Effect.as(Effect.logError(`run ${r.id}`, e), r);
 
 const findLastMove = (trace: readonly Trace[]) =>
@@ -124,16 +122,14 @@ const readSync = (
   options: {
     issue?: number;
     marked?: boolean | undefined;
-    debounce?: number;
     meta?: Run['meta'];
     fork?: DriveFork | undefined;
-    defer?: (issue: number) => void;
     calls?: readonly VerbCall[];
     starts?: boolean;
   } = {}
 ) =>
   Effect.gen(function* () {
-    const { issue: only, marked = false, debounce = 0, meta, fork, defer, calls = [] } = options;
+    const { issue: only, marked = false, meta, fork, calls = [] } = options;
     const supplied = yield* parseRunMeta(meta);
     const store = yield* Store;
     const { tracker } = yield* Subjects;
@@ -180,12 +176,6 @@ const readSync = (
       );
       return r ? moveTo(m, readIssueNumber(r.subject)) : m;
     };
-    const young = (issue: number) =>
-      debounce > 0 &&
-      latest.some(
-        m => (m.issue === issue || onRun(m).issue === issue) && m.trusted && Date.now() - Date.parse(m.at) < debounce
-      );
-    if (only !== undefined && young(only)) defer?.(only);
     const touched: Run[] = [];
     const delivered = new Set<string>();
     const isOwnedBy = (run: Run, m: Event) => {
@@ -213,8 +203,6 @@ const readSync = (
       moveTo,
       unmove,
       onRun,
-      young,
-      defer,
       isOwnedBy,
       touched,
       events: latest.map(onRun).filter(m => only === undefined || m.issue === only),
@@ -321,7 +309,6 @@ const runAsideOn = (
           const why = formatFailure(e);
           yield* s.traceAsk(run, why);
           yield* s.store.trace(run.id, { at: new Date().toISOString(), step: run.step, tried: { events, why } });
-          s.defer?.(readIssueNumber(run.subject));
           return { run: woken, failed: why };
         })
       )
@@ -330,7 +317,7 @@ const runAsideOn = (
 
 const deliverEventsToWaitingRuns = (s: SyncState) =>
   Effect.gen(function* () {
-    const { graph, store, events, unmove, young, used, issues } = s;
+    const { graph, store, events, unmove, used, issues } = s;
     const key = (m: Event) => formatEventKey(unmove(m).issue, m);
     const order = (a: Run, b: Run) => +isRetro(graph, a) - +isRetro(graph, b) || b.started.localeCompare(a.started);
     for (const { id } of s.runs.filter(r => !isRunDone(r)).toSorted(order))
@@ -347,7 +334,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
             .filter(m => !events.some(e => e.source === m.source && e.id === m.id))
             .map(m => s.moveTo(m, n));
           yield* writeReceivedEvents(run, events.filter(m => isRunOn(run, m.issue)).map(unmove), undefined, trace);
-          if (!w || young(n)) return;
+          if (!w) return;
           const step = w.steps.find(s => s.name === run.step);
           const human = step !== undefined && isHumanWaitStep(step);
           const waits = run.status === 'waiting' && (isParked(run) || !run.waiting || human);
@@ -449,7 +436,6 @@ const answerEndedRuns = (s: SyncState) =>
               return next;
             });
           const marked = yield* flag(pending.length > 0);
-          if (pending.length && (s.young(n) || pulls.some(t => s.young(t.number)))) return s.defer?.(n);
           const comments = yield* readBatch(s, run, pending);
           const on = comments.findLast(m => m.issue !== n)?.issue;
           const near = pulls.filter(t => t.number === (on ?? t.number));
@@ -570,7 +556,6 @@ const startTriggeredRuns = (s: SyncState) =>
         ? undefined
         : (sourced ?? (m.call !== undefined ? (target?.workflow ?? s.triggered[0]) : undefined));
       if (!w || m.comment?.edited || (s.used.has(m) && restart === undefined) || !(sourced || m.trusted)) continue;
-      if (s.young(m.issue)) continue;
       if (!open.has(m.issue) && m.kind !== 'comment') continue;
       const old =
         restart === undefined &&
@@ -645,7 +630,6 @@ const startFeedbackRuns = (s: SyncState) =>
       const ends = findSettledRuns(graph, w, all).filter(mine);
       for (const issue of new Set([...eventsByIssue.keys(), ...ends.map(r => readIssueNumber(r.subject))])) {
         const before = all.filter(r => isRunOn(r, issue) && r.workflow === w.name);
-        if (s.young(issue)) continue;
         const first = all
           .filter(r => isRunOn(r, issue) && !isRetro(graph, r))
           .map(r => r.started)

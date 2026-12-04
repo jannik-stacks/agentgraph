@@ -24,7 +24,6 @@ import type { Proposal } from '../src/proposal.ts';
 import { ensureGraph, ensureInstance, ensureBase } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted, writeInstanceProvider } from '../bin/instance.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
-import { syncIssue } from '../src/run/sync.ts';
 
 import { begin } from '../src/workflow.ts';
 
@@ -696,7 +695,6 @@ await runLocked(dir, async () => {
         )
       )
     );
-    expect(await run(syncIssue(graph, { debounce: 30_000 }))).toEqual([]);
     const recovered = await run(scanIssuesAndRunningRuns(graph));
     expect(recovered.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     expect(await w.tracker('show', '2')).toContain('Here is why.');

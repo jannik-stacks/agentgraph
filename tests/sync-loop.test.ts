@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Layer, Redacted, Stream } from 'effect';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { issueDebounceMs, syncIssue } from '../src/run/sync.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
@@ -226,12 +226,11 @@ describe('syncIssue', () => {
     expect(specs[0]!.prompt).toContain('the second one\n\nand keep it short');
   });
 
-  it('waits for an issue to settle before a burst starts work, and never starts again on what a run took in', async () => {
+  it('never starts again on what a run took in', async () => {
     const where = world();
     const { specs, run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
     const said = new Date().toISOString();
     where.human('/agent hello', said);
-    expect(await run(syncIssue(small, { debounce: issueDebounceMs }))).toEqual([]);
     const [done] = await run(syncIssue(small));
     expect(done!.eventCursor).toBe(said);
     expect(await run(syncIssue(small))).toEqual([]);
@@ -543,7 +542,7 @@ describe('the loop', () => {
     const env = { AGENTGRAPH_REPO: 'acme/sandbox', AGENTGRAPH_PROXY_KEYS: '*=k', AGENTGRAPH_DIR: sandbox };
     const doubles = (s: Settings) =>
       Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(s.data), hostSandbox(where.origin), replaySession([]));
-    const at = new Date(Date.now() - issueDebounceMs - 1000).toISOString();
+    const at = new Date().toISOString();
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
     const event = makeTestEvent({ issue: 7, kind: 'label', label: 'triage', actor: 'morgan', trusted: true, at });
     say(where, event);

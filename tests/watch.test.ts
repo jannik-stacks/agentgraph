@@ -131,6 +131,60 @@ describe('pollEvery', () => {
     await poll.stop();
     expect(reads).toHaveLength(2);
   });
+
+  const said = (n: number, issue: number, ago: number): Event => {
+    const at = new Date(Date.now() - ago).toISOString();
+    const comment = { id: `m${n}`, author: 'morgan', body: `note ${n}`, at };
+    return makeTestEvent({ issue, kind: 'comment', actor: 'morgan', trusted: true, at, comment });
+  };
+
+  const pollQuietly = (files: WatchInstance['files'], events: Event[]) => {
+    const delivered: string[][] = [];
+    let reads = 0;
+    const context: WatchContext = {
+      ...makeTestContext(),
+      readInstances: async () => [{ name: 'a', repo: 'o/r', every: 60, on: {}, files, readEvents: async () => [] }],
+      deliver: async ({ events: chunk }) => (delivered.push(chunk.map(m => m.id)), { added: chunk.length, dropped: 0 }),
+    };
+    const poll = pollEvery(context, async () => (reads++, events), { tickMs: 5, debounceMs: 300 });
+    return { delivered, poll, readCount: () => reads };
+  };
+
+  it('holds a burst of three comments until the issue is quiet and delivers them once', async () => {
+    const burst = [said(1, 7, 200), said(2, 7, 100), said(3, 7, 0)];
+    const { delivered, poll } = pollQuietly(await makePluginFiles(tmp()), [said(0, 8, 10_000), ...burst]);
+    await vi.waitFor(() => expect(delivered.flat()).toContain('m1'));
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await poll.stop();
+    expect([delivered[0], delivered.filter(ids => ids.length > 1)]).toEqual([['m0'], [['m0', 'm1', 'm2', 'm3']]]);
+  });
+
+  it('keeps the cursor before held comments, so a restart in the quiet time loses nothing', async () => {
+    const files = await makePluginFiles(tmp());
+    const burst = [said(1, 7, 100), said(2, 7, 50), said(3, 7, 0)];
+    const first = pollQuietly(files, burst);
+    await vi.waitFor(() => expect(first.readCount()).toBe(1));
+    await first.poll.stop();
+    expect(Date.parse((await files.read('cursor'))!)).toBeLessThanOrEqual(Date.parse(burst[0]!.at));
+    const second = pollQuietly(files, burst);
+    await vi.waitFor(() => expect(second.delivered).toHaveLength(1));
+    await second.poll.stop();
+    expect([first.delivered, second.delivered, second.readCount() > 1]).toEqual([[], [['m1', 'm2', 'm3']], true]);
+  });
+
+  it('delivers held comments on the first read after a downtime longer than the quiet time', async () => {
+    const files = await makePluginFiles(tmp());
+    const burst = [said(1, 7, 50), said(2, 7, 0)];
+    const first = pollQuietly(files, burst);
+    await vi.waitFor(() => expect(first.readCount()).toBe(1));
+    await first.poll.stop();
+    expect(Date.parse((await files.read('cursor'))!)).toBeLessThanOrEqual(Date.parse(burst[0]!.at));
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const second = pollQuietly(files, burst);
+    await vi.waitFor(() => expect(second.delivered).toHaveLength(1));
+    await second.poll.stop();
+    expect([first.delivered, second.delivered, second.readCount()]).toEqual([[], [['m1', 'm2']], 1]);
+  });
 });
 
 const ESCAPES = ['../secret', 'sub/../../secret', '/etc/passwd', './cursor', 'a//b', 'out/secret', 'sub/link'];
