@@ -522,7 +522,7 @@ await runLocked(dir, async () => {
     cpSync(sandboxGraph, graph, { recursive: true });
     writeFileSync(
       join(graph, 'workflows', 'retro.md'),
-      '---\non: { feedback: {} }\nsteps:\n  retro: { agent: triager }\n---\nLooks back at a run.\n'
+      '---\non: feedback\nsteps:\n  retro: { agent: triager }\n---\nLooks back at a run.\n'
     );
     const { said, list, traced } = await queueBesideLoop(
       w,

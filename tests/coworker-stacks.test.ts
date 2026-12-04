@@ -681,7 +681,7 @@ describe('compound engineering', () => {
     expect(await run(syncIssue(looking))).toEqual([]);
   });
 
-  it('starts no retro for a restarted run, unless the retro asks for restarts', async () => {
+  it('starts no retro for a restarted run', async () => {
     const restarted = Effect.flatMap(Store, s =>
       s.put({
         ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
@@ -693,12 +693,6 @@ describe('compound engineering', () => {
     const skipping = services(world(), []);
     await skipping.run(restarted);
     expect(await skipping.run(syncIssue(looking))).toEqual([]);
-    const retro = { ...looking.workflows.retro, on: { feedback: { restarts: true } } };
-    const asking = services(world(), [[start('r'), reply()]]);
-    await asking.run(restarted);
-    const touched = await asking.run(syncIssue({ ...looking, workflows: { ...looking.workflows, retro } }));
-    expect(touched.map(r => [r.workflow, readIssueNumber(r.subject)])).toEqual([['retro', 7]]);
-    expect(asking.specs[0]!.prompt).toContain('run-7: issue on #7 stopped: a human restarted it');
   });
 
   it('looks at a closed issue whose run settled, so a merge still gets its retro', async () => {

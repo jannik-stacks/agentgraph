@@ -13,7 +13,7 @@ export type Workflow = Doc<{
   on: Record<string, unknown> &
     Partial<
       Record<'issues' | 'issue_comment' | 'pull_request', { label?: string; column?: string; project?: string }> &
-        Record<'dispatch' | 'conflict', object> & { feedback: { restarts?: boolean } }
+        Record<'dispatch' | 'conflict' | 'feedback', object>
     >;
   concurrency: NonNullable<(typeof WorkflowFrontmatter.Type)['concurrency']>;
   steps: Step[];

@@ -126,16 +126,13 @@ describe('compileWorkflow', () => {
     ).toMatch(reason);
   });
 
-  it.each([
-    ['feedback:', {}],
-    ['feedback: { restarts: true }', { restarts: true }],
-  ])('reads on: { %s }', (feedback, trigger) => {
-    const { workflow, problems } = compileWorkflowText('workflows/retro.md', file(`on:\n  ${feedback}`), {
+  it('reads on: feedback', () => {
+    const { workflow, problems } = compileWorkflowText('workflows/retro.md', file('on:\n  feedback:'), {
       ...names,
       agents: ['helper'],
     });
     expect(problems).toEqual([]);
-    expect(workflow!.on).toEqual({ feedback: trigger });
+    expect(workflow!.on).toEqual({ feedback: {} });
   });
 
   it('reads a script step', () => {

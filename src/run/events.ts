@@ -466,7 +466,7 @@ export const findSettledRuns = (graph: Graph, w: Pick<Workflow, 'name' | 'on'>, 
       !isRetro(graph, r) &&
       r.workflow !== router &&
       isRunDone(r) &&
-      (!r.restarted || !!w.on.feedback?.restarts) &&
+      !r.restarted &&
       r.ended !== undefined &&
       r.ended > (since ?? '') &&
       Date.parse(r.ended) > Date.now() - settledLookbackMs
