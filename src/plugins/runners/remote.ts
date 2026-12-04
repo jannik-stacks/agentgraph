@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { Duration, Effect, Exit, Layer, Schedule, Scope, Semaphore, Stream } from 'effect';
 import { makeSandboxEnv, makeToolchainSetupCommands, readSecretValues } from './env.ts';
-import { getCachePath, lockIndex } from '../git.ts';
+import { getCachePath, useIndexLock } from '../git.ts';
 import { hostGit, makeHostEnv } from '../../git.ts';
 import type { Graph } from '../../folder.ts';
 import { sandboxPaths, Runner } from '../../sandbox.ts';
@@ -115,7 +115,7 @@ export const makeBoxRunner = (
                 yield* hostGit({ GIT_DIR: dir.git.GIT_DIR! }, ['index-pack', '--stdin', '--strict'], {
                   input: body.subarray(end + 1),
                 });
-                yield* lockIndex(
+                yield* useIndexLock(
                   dir.tracked ?? dir.git,
                   Effect.gen(function* () {
                     yield* hostGit(dir.git, ['read-tree', '-u', '--reset', tree]);

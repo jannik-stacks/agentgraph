@@ -18,7 +18,7 @@ import {
   commitCheckoutOnce,
   findDeadCheckouts,
   makeGitCalls,
-  reapCheckouts,
+  removeDeadCheckouts,
   writeCheckoutOwner,
 } from '../src/plugins/git.ts';
 import { isOwnerRunning, startHeartbeat } from '../src/owner.ts';
@@ -660,7 +660,7 @@ describe('docker checkout', () => {
     const c = await Effect.runPromise(makeGitCalls({ data, origin: repo }).open({ from: 'main', owner: gone }));
     const id = basename(c.dir);
     writeFileSync(join(c.dir, 'b.txt'), 'unfinished\n');
-    await Effect.runPromise(reapCheckouts(data));
+    await Effect.runPromise(removeDeadCheckouts(data));
     expect(git(join(data, 'mirror.git'), 'show', `refs/agentgraph/reaped/${id}:b.txt`)).toBe('unfinished');
   });
 
@@ -1048,7 +1048,7 @@ describe('disk lifecycle', () => {
       const mirror = join(data, 'mirror.git');
       git(data, 'init', '-q', '--bare', mirror);
       writeFileSync(join(data, 'cache', 'work', 'gone', 'left.txt'), 'unfinished\n');
-      await Effect.runPromise(reapCheckouts(data));
+      await Effect.runPromise(removeDeadCheckouts(data));
       expect(readdirSync(join(data, 'cache', 'work')).toSorted()).toEqual(['mine', 'mine.owner']);
       expect(readdirSync(join(data, 'cache', 'scratch'))).toEqual(['mine']);
       expect(git(mirror, 'show', 'refs/agentgraph/reaped/gone:left.txt')).toBe('unfinished');
@@ -1065,7 +1065,7 @@ describe('disk lifecycle', () => {
       git(data, 'init', '-q', '--bare', mirror);
       const warnings: string[] = [];
       const logger = Logger.layer([Logger.make(({ message }) => void warnings.push(String(message)))]);
-      const start = () => Effect.runPromiseExit(reapCheckouts(data).pipe(Effect.provide(logger)));
+      const start = () => Effect.runPromiseExit(removeDeadCheckouts(data).pipe(Effect.provide(logger)));
       expect((await Promise.all([start(), start()])).every(Exit.isSuccess)).toBe(true);
       expect(warnings).toEqual([]);
       expect(readdirSync(join(data, 'cache', 'work'))).toEqual([]);
@@ -1078,7 +1078,7 @@ describe('disk lifecycle', () => {
       const data = tmp('data');
       mkdirSync(join(data, 'cache', 'work', 'lost'), { recursive: true });
       writeFileSync(join(data, 'cache', 'work', 'lost', 'left.txt'), 'unfinished\n');
-      expect(Exit.isSuccess(await Effect.runPromiseExit(reapCheckouts(data)))).toBe(true);
+      expect(Exit.isSuccess(await Effect.runPromiseExit(removeDeadCheckouts(data)))).toBe(true);
       expect(readFileSync(join(data, 'cache', 'work', 'lost', 'left.txt'), 'utf8')).toBe('unfinished\n');
     });
   });

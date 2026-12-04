@@ -137,11 +137,11 @@ const takeLock = (path: string): Effect.Effect<void, SandboxError, Scope.Scope> 
     release => (release ? Effect.void : Effect.andThen(Effect.sleep('50 millis'), takeLock(path)))
   );
 
-export const lockIndex = <A, E, R>(git: { GIT_DIR?: string; GIT_INDEX_FILE?: string }, effect: Effect.Effect<A, E, R>) =>
+export const useIndexLock = <A, E, R>(git: { GIT_DIR?: string; GIT_INDEX_FILE?: string }, effect: Effect.Effect<A, E, R>) =>
   Effect.scoped(Effect.andThen(takeLock(`${git.GIT_INDEX_FILE ?? join(git.GIT_DIR ?? '.', 'index')}.write.lock`), effect));
 
 const writeCheckoutTree = ({ git }: Pick<Checkout, 'git'>) =>
-  lockIndex(git, Effect.andThen(hostGit(git, ['add', '-A']), readGit(git, ['write-tree'])));
+  useIndexLock(git, Effect.andThen(hostGit(git, ['add', '-A']), readGit(git, ['write-tree'])));
 
 export const mergeTreeOnto = (work: Pick<Checkout, 'git'>, onto: string, head: string, base?: string) =>
   Effect.map(
@@ -458,7 +458,7 @@ const closeCheckout = (data: string, dir: string) =>
     yield* removeOpened(data, opened);
   }).pipe(Effect.ensuring(Effect.promise(() => rm(`${getOpenedPath(data, basename(dir))}.closing`, { force: true }))));
 
-export const reapCheckouts = (data: string) =>
+export const removeDeadCheckouts = (data: string) =>
   Effect.gen(function* () {
     const dead = findDeadCheckouts(data);
     if (dead.length > 0) mkdirSync(getCachePath(data, 'index'), { recursive: true });
@@ -657,7 +657,7 @@ export default definePlugin({
       const data = readDataDir(files);
       if (recovered.has(data)) return;
       recovered.add(data);
-      await Effect.runPromise(reapCheckouts(data));
+      await Effect.runPromise(removeDeadCheckouts(data));
     },
     'workspace.open': async (at, context) =>
       openWorkspace((await openMirror(context)).open(at), readDataDir(context.files), context.signal),
