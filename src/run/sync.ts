@@ -49,7 +49,6 @@ import {
 } from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
 import {
-  isInScope,
   findTriggerColumns,
   makeColumnTrust,
   isRetro,
@@ -545,7 +544,7 @@ const startTriggeredRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, runs, events, router } = s;
     const busy = runs.map(s.current).filter(r => !isRunDone(r) && !isRetro(graph, r));
-    const open = new Set(s.issues.filter(t => isInScope(graph, t)).map(t => t.number));
+    const open = new Set(s.issues.map(t => t.number));
     for (const m of events) {
       const target = pickVerbTarget(graph, runs, m, router);
       if (target && 'why' in target) {
@@ -570,7 +569,7 @@ const startTriggeredRuns = (s: SyncState) =>
         : (sourced ?? (m.call !== undefined ? (target?.workflow ?? s.triggered[0]) : undefined));
       if (!w || m.comment?.edited || (s.used.has(m) && restart === undefined) || !(sourced || m.trusted)) continue;
       if (s.young(m.issue)) continue;
-      if (!open.has(m.issue) && (m.kind !== 'comment' || !isInScope(graph, yield* readSubject(m.issue)))) continue;
+      if (!open.has(m.issue) && m.kind !== 'comment') continue;
       const old =
         restart === undefined &&
         runs.some(
@@ -610,8 +609,7 @@ const startUnmarkedRun = (s: SyncState) =>
       (yield* Effect.map(readSubject(only), t =>
         Object.values(graph.workflows).find(w => w.on.issues?.label && findTrustedLabel(t.events, w.on.issues.label))
       ));
-    const issue = s.issues.find(t => t.number === only);
-    if (w && isInScope(graph, issue)) yield* startWorkflowRun(s, w, only, new Date().toISOString());
+    if (w) yield* startWorkflowRun(s, w, only, new Date().toISOString());
   });
 
 const startFeedbackRuns = (s: SyncState) =>

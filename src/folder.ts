@@ -58,7 +58,6 @@ export const GraphSettings = Schema.Struct({
   image: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9][\w./:@-]*$/))),
   network: Schema.optionalKey(Schema.Literals(['egress', 'models'])),
   stacks: Schema.optionalKey(Schema.Boolean),
-  milestone: Schema.optionalKey(Schema.String),
   commands: Schema.optionalKey(CommandSettings),
   status: Schema.optionalKey(
     Schema.Union([

@@ -40,7 +40,6 @@ export const writeTriggeringIssue = async (
   const applied = await Effect.runPromise(
     writeSubject(0, {
       kind: 'issue',
-      ...(graph.milestone !== undefined && { milestone: graph.milestone }),
       title,
       body: body.join('\n').trim(),
       labels: [...new Set([label, ...more])],

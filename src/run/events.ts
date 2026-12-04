@@ -29,9 +29,6 @@ import { readTotal } from './totals.ts';
 import { findRunPull, formatRunBranch, readWorkedPull } from './pull/branch.ts';
 import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
-export const isInScope = (graph: Graph, issue?: Issue) =>
-  graph.milestone === undefined || issue?.milestone === graph.milestone;
-
 export const findTriggerColumns = (graph: Graph) => {
   const columnLists = Object.values(graph.workflows).flatMap(w =>
     Object.entries(w.on)

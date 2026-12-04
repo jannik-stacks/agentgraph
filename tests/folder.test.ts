@@ -223,6 +223,7 @@ describe('loadGraph', () => {
   });
 
   it.each([
+    ['milestone', 'settings.yaml: milestone: is unexpected', { 'settings.yaml': 'milestone: v1\n' }],
     [
       'branches',
       'workflows/w.md: on.issues.branches: is unexpected',
@@ -387,21 +388,16 @@ describe('loadGraph', () => {
     ]);
   });
 
-  it('reads the milestone, the trust list and status, unset by default', async () => {
+  it('reads the trust list and status, unset by default', async () => {
     const set = await Effect.runPromise(
-      readConfiguredGraph(
-        graphDir({ 'settings.yaml': 'milestone: v1\nstatus: false\n' }),
-        (await readInstanceEnv()).settings,
-        {
-          trust: ['ana', 'bob'],
-        }
-      )
+      readConfiguredGraph(graphDir({ 'settings.yaml': 'status: false\n' }), (await readInstanceEnv()).settings, {
+        trust: ['ana', 'bob'],
+      })
     );
     expect(set.status).toBe(false);
-    expect(set.milestone).toBe('v1');
     expect(set.trust).toEqual(['ana', 'bob']);
     const unset = await Effect.runPromise(loadShippedGraph(graphDir({ 'settings.yaml': '{}' }), harnesses));
-    expect([unset.milestone, unset.trust]).toEqual([undefined, undefined]);
+    expect(unset.trust).toBeUndefined();
   });
 
   it('reads who may use each command, and refuses a command workflow or an entry no verb or comment workflow has', async () => {

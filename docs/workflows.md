@@ -50,7 +50,7 @@ Set `issues.column` to a Status column. Set `project` to `owner/number` to selec
 
 ## Trust and scope
 
-The GitHub tracker requires write access and excludes bot accounts. An explicit instance trust list limits access to named writers. Without a list, a writer must be an owner, member or collaborator when GitHub supplies an association. The tracker caches successful permission lookups for ten minutes. It withholds text from untrusted authors. The graph's `milestone` limits new work. [Instance settings](local.md#named-instances-and-settings) <!-- code: src/plugins/github.ts#makeGithub src/harnesses.ts#getSettings src/run/events.ts#isInScope -->
+The GitHub tracker requires write access and excludes bot accounts. An explicit instance trust list limits access to named writers. Without a list, a writer must be an owner, member or collaborator when GitHub supplies an association. The tracker caches successful permission lookups for ten minutes. It withholds text from untrusted authors. [Instance settings](local.md#named-instances-and-settings) <!-- code: src/plugins/github.ts#makeGithub src/harnesses.ts#getSettings -->
 
 ## Commands and gestures
 

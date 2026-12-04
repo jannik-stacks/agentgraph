@@ -136,24 +136,6 @@ describe('triage', () => {
     expect((await read(['ana'])).title).toMatch(/withheld/);
   });
 
-  it('starts runs only on issues in the graph milestone', async () => {
-    const where = world([
-      [1, 'morgan'],
-      [2, 'morgan'],
-    ]);
-    const file = issuePath(where.tracker, 1);
-    writeFileSync(file, readFileSync(file, 'utf8').replace('labels: []', 'labels: []\nmilestone: v1'));
-    where.label(1);
-    where.label(2);
-    const scoped = { ...graph, milestone: 'v1' };
-    const first = await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(scoped));
-    expect(first.value.map(r => readIssueNumber(r.subject))).toEqual([1]);
-    const swept = await run(where, [], scanIssuesAndRunningRuns(scoped));
-    expect(swept.value.map(r => readIssueNumber(r.subject))).toEqual([]);
-    const rest = await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(graph));
-    expect(rest.value.map(r => readIssueNumber(r.subject))).toEqual([2]);
-  });
-
   it('posts each part and follow-up once when the engine stopped after posting and before recording it', async () => {
     const where = world([
       [1, 'morgan'],

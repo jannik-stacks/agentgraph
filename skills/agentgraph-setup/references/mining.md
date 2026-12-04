@@ -95,7 +95,6 @@ evidence, and show it as a proposal:
 | Many issues get clarifying questions from maintainers before work starts, or issues are often split | A triage step before implement, with an agent that may `ask` or comment a brief |
 | Pull requests in the history often say "stacked on #n" or depend on each other                      | `stacks: true` in `settings.yaml`                                               |
 | Reviewers often ask for changes on one kind of file (docs, migrations, public API)                  | A judged check fanned out over those files, not a new step                      |
-| Work only starts on a milestone                                                                     | `milestone:` in `settings.yaml`                                                 |
 | Strangers comment on issues and only some people should steer agents                                | `trust:` with the maintainer logins, which the user fills in                    |
 | The branch must be rebased, not merged, before landing (linear history, rebase-only merges)         | `follow: rebase` on the merge step                                              |
 

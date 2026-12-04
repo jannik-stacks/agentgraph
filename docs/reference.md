@@ -24,7 +24,6 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | `setup`, `toolchain` | Optional shell commands for dependencies and tool installs. [Environments](sandbox.md#environments) |
 | `image`, `network` | Command image and network policy. Defaults are `agentgraph-sandbox:local` and `egress`. The other network policy is `models`. |
 | `stacks` | Use a parent's open pull request as a base. Defaults to false. [Stacks](proposals.md#stacks-on-and-depends-on) |
-| `milestone` | Limit new work to issues in this milestone. Omit to include all milestones. |
 | `commands` | Map a verb or comment workflow name to true, false or a list of logins. [Commands](workflows.md#commands-and-gestures) |
 | `status` | Map issue statuses to display names, or use false to turn off display. [Issue status](workflows.md#status-on-the-issue) |
 | `plugins` | Settings for plugins in the config list. [Plugin keys](plugins.md#settings) |

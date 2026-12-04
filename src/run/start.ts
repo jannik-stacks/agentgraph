@@ -16,7 +16,7 @@ import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
 import { findAnsweredKey, findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
-import { findRouter, isDeliveredTo, isInScope, isRetro } from './events.ts';
+import { findRouter, isDeliveredTo, isRetro } from './events.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 
@@ -197,11 +197,9 @@ export const findUndispatchable = (
             ? `${p.workflow} is not a workflow with on: dispatch`
             : !issue || issue.pull
               ? `#${p.issue} is not an open issue`
-              : !isInScope(graph, issue)
-                ? `#${p.issue} is outside the graph milestone`
-                : held
-                  ? `a live run holds #${p.issue}`
-                  : undefined;
+              : held
+                ? `a live run holds #${p.issue}`
+                : undefined;
     return reason === undefined ? [] : proposed.map((proposal): Applied => ({ proposal, ok: false, reason }));
   });
 
