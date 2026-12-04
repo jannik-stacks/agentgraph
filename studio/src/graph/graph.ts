@@ -35,8 +35,8 @@ const formatTrigger = (w: Workflow) =>
           ? 'a comment to the agent'
           : event === 'dispatch'
             ? 'dispatched'
-            : event === 'feedback'
-              ? "a person's review, comment or push, or a run that ends"
+            : event === 'closed'
+              ? 'an issue a run worked on closes'
               : event.replace('_', ' ')
     )
     .join(', ');

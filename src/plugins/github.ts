@@ -44,6 +44,7 @@ import { makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { SetField } from './board.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
+import { closedTrigger, startClosedRuns } from './closed.ts';
 import { splitApprovalNote } from './pulls.ts';
 import { makeIntake } from './intake.ts';
 import { pickReadyEvents, pollEvery } from './poll.ts';
@@ -1471,7 +1472,7 @@ export const github = ({
 }: { listen?: { port: number; host?: string }; debounce?: Duration.Input } = {}) =>
   makePlugin({
     name: 'github',
-    triggers: reviewTriggers,
+    triggers: { ...reviewTriggers, closed: closedTrigger },
     handles: {
       ...makeHandler(SetField, async (field, { subject, write }) => {
         if (!subject || !write) throw new Refused({ reason: `field ${field.field} needs an issue` });
@@ -1537,7 +1538,9 @@ export const github = ({
         await githubIntake({ ...context, instances: [i] }).catch((e: Error) =>
           context.log(`intake ${i.name}: ${e.message}`)
         );
-        return i.readEvents(since);
+        const events = await i.readEvents(since);
+        await startClosedRuns(context.engine, i, async () => events).catch((e: Error) => context.log(e.message));
+        return events;
       });
       if (!listening) return poll.stop;
       const request = requester();

@@ -152,7 +152,7 @@ const Canvas = ({
           fixture: f.id,
           workflow: f.workflow.name,
           dispatched: f.workflow.on.dispatch !== undefined,
-          listens: f.workflow.on.feedback !== undefined,
+          listens: f.workflow.on.closed !== undefined,
           graph,
           run,
           visits: run && makeWorkflowRunVisits(graph, run.trail, run.run).visits,

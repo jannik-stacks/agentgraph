@@ -19,12 +19,10 @@ describe('makeWorkflowGraph', () => {
     }
   );
 
-  it('says a feedback workflow starts on what people say, and marks the steps and checks whose agent reads traces', () => {
+  it('says a closed workflow starts when an issue a run worked on closes, and marks the steps and checks whose agent reads traces', () => {
     const { workflows, checks } = fixture('kit');
     const issue = workflows.issue!;
-    expect(makeWorkflowGraph({ ...issue, on: { feedback: {} } }, checks).trigger).toBe(
-      "a person's review, comment or push, or a run that ends"
-    );
+    expect(makeWorkflowGraph({ ...issue, on: { closed: {} } }, checks).trigger).toBe('an issue a run worked on closes');
     const agents = {
       implementor: { returns: ['push' as const], reads: 'traces' as const },
       reviewer: { returns: ['comment' as const], reads: 'traces' as const },
