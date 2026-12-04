@@ -139,9 +139,6 @@ export const unmarkedNote =
 const formatLineNote = ({ comment: c, call }: Event) =>
   `${c!.path}${c!.line ? `:${c!.line}` : ''}, id ${c!.under ?? c!.id}: ${call?.input.text ?? c!.body}`;
 
-export const isRemark = (m: Event) =>
-  m.trusted && !m.bot && m.kind === 'comment' && !!m.comment?.body.trim() && !m.call;
-
 export function pickEventMove(w: Workflow, run: Run, m: Event): Move | undefined {
   if (m.kind !== 'comment') return undefined;
   const step = w.steps.find(s => s.name === run.step);
