@@ -341,7 +341,7 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t?: IssueW
     const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, cleared }, m);
     const kept = fresh.filter(m => take(m));
     const outcome = mergeOutcomes(kept.map(m => take(m)!));
-    const at = pickNewest(since, ...kept.flatMap(m => (m.source === undefined ? [m.at] : [])))!;
+    const at = pickNewest(since, ...kept.flatMap(m => (m.source === 'run' ? [] : [m.at])))!;
     return outcome && { outcome, at, events: kept };
   });
 

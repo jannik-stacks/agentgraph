@@ -9,11 +9,14 @@ import { syncIssue } from '../src/run/sync.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
 import { Store } from '../src/store.ts';
+import { begin } from '../src/workflow.ts';
+import { queueVerbCall } from '../src/run/start.ts';
+import { runSteps } from '../src/run/steps.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import { readTrace, services, world } from './world.ts';
 import { reply, start } from './fixtures.ts';
-import { callAs, git, issuePath } from './kit.ts';
+import { callAs, git, issuePath, makeIssueSubject } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const data = Effect.runSync(readDataDir);
@@ -208,6 +211,19 @@ describe('engine commands', () => {
     await run(syncIssue(twice, { issue: 7, marked: true }).pipe(Effect.ignore));
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
     expect([stored?.step, stored?.status]).toEqual(['merge', 'waiting']);
+  });
+
+  it('ends a run stopped before its step at the time of the event behind the stop', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const flow = merging.workflows.issue;
+    const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
+    const source = { origin: 'github', actor: 'github', trusted: true };
+    const at = '2026-10-16T00:00:05.000Z';
+    const stop = { id: 's', at, verb: 'stop', run: 'run-7', issue: 7, input: { why: 'closed' }, source };
+    await run(Effect.andThen(Effect.flatMap(Store, s => s.put(begun)), queueVerbCall(begun, stop)));
+    const ended = await run(runSteps(flow, begun, merging));
+    expect([ended.status, ended.ended, ended.eventCursor]).toEqual(['stopped', at, at]);
   });
 
   it('waits for the issue gate before a command starts a run', async () => {
