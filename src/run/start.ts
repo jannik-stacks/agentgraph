@@ -193,13 +193,15 @@ export const findUndispatchable = (
         ? 'propose one run at a time'
         : !w
           ? `the graph has no workflow ${p.workflow}`
-          : !isHuman && !w.on.dispatch
-            ? `${p.workflow} is not a workflow with on: dispatch`
-            : !issue || issue.pull
-              ? `#${p.issue} is not an open issue`
-              : held
-                ? `a live run holds #${p.issue}`
-                : undefined;
+          : p.step !== undefined && !w.steps.some(s => s.name === p.step)
+            ? `${p.workflow} has no step ${p.step}`
+            : !isHuman && !w.on.dispatch
+              ? `${p.workflow} is not a workflow with on: dispatch`
+              : !issue || issue.pull
+                ? `#${p.issue} is not an open issue`
+                : held
+                  ? `a live run holds #${p.issue}`
+                  : undefined;
     return reason === undefined ? [] : proposed.map((proposal): Applied => ({ proposal, ok: false, reason }));
   });
 

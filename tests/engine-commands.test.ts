@@ -234,4 +234,17 @@ describe('engine commands', () => {
     await watching.stop();
     expect(refused).toBe('cancel does not apply to run run-7 while it is waiting');
   });
+
+  it('refuses a start at a step the workflow does not have', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
+    const input = { step: 'nonexistent' };
+    const call = { verb: 'start', workflow: 'issue', issue: 7, input, id: 'c', at: new Date().toISOString(), source };
+    const refused = await run(Effect.flip(runInstruction(small, call, undefined, true)));
+    expect([refused.message, (await run(Effect.flatMap(Store, s => s.list()))).length]).toEqual([
+      'issue has no step nonexistent',
+      0,
+    ]);
+  });
 });
