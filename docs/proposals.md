@@ -16,7 +16,7 @@ A session ends its reply with an `agentgraph` block. It can return one JSON obje
 | `pull_request` | `branch`, `base`, `title`, `body` | Open or update the pull request for the run's branch. |
 | `merge` | `number`, `head` | Merge the run's pull request at this head commit. |
 | `issue` | `relation`, `title`, `body` and part fields below | File an issue. |
-| `ask` | `question` or `runner` | Ask a person and wait. `runner` names what in the sandbox or tools blocks the agent. A feedback or conflict workflow, which stops at a question, parks a `runner` ask as an engine problem that a person can resume. |
+| `ask` | `question` or `runner` | Ask a person and wait. `runner` names what in the sandbox or tools blocks the agent. A conflict workflow, which stops at a question, parks a `runner` ask as an engine problem that a person can resume. |
 | `back` | `why` | Return to the configured step with feedback. |
 | `run` | `workflow`, `issue`, optional `step` | Start a child and wait. [Dispatch](workflows.md#dispatch) |
 | `tell` | `issue`, `verb`, `input`, optional `workflow` | Send a verb call to a live run. |

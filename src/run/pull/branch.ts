@@ -48,14 +48,6 @@ export const readEarlierBranch = (w: Workflow, run: Run, named: string) =>
     ({ run: before, branch, pulls }) => ({ before, branch, pull: findBranchPull(pulls, branch) })
   );
 
-export const readWorkedPull = (graph: Graph, issue: Issue) => {
-  const named = (r?: Run) => r && formatRunBranch(graph.workflows[r.workflow], r, [issue]);
-  return Effect.map(
-    readNewestBranch(issue.number, r => named(r) !== undefined, named),
-    ({ branch, pulls }) => findBranchPull(pulls, branch)?.number
-  );
-};
-
 export const findStackBase = (w: Workflow, stacksOn: number, open: Issue[]): Run['stackBase'] => {
   const on = open.find(t => t.number === stacksOn);
   const pull = on?.pull ? on : findRunPull(w, {}, open, stacksOn);

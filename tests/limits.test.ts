@@ -215,7 +215,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
 
   it('stops a quiet workflow at its limits', async () => {
     const where = world();
-    const quiet = { ...w, on: { ...w.on, feedback: {} } };
+    const quiet = { ...w, on: { ...w.on, conflict: {} } };
     const { run } = services(where, [spent]);
     const stopped = await run(runSteps(quiet, fresh(), capped));
     expect(stopped).toMatchObject({ status: 'stopped', reason: over });

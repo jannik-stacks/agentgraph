@@ -26,7 +26,8 @@ The starter workflow accepts a label or a comment. The implementor has three att
 | `issue_comment`        | `defaults` | A trusted comment that a syntax plugin reads as a call. An edited comment can answer a run but cannot start one.                                  |
 | `schedule`             | `schedule` | The plugin starts a named workflow on an issue at each due time.                                                                                 |
 | `dispatch`             | `defaults` | A step proposes a child run.                                                                                                                     |
-| `feedback`, `conflict` | `defaults` | The engine starts a retro or a conflict workflow.                                                                                                |
+| `closed`               | `github`, `folder` | An issue a run worked on closes, also through a merged pull request. The tracker starts the workflow on that issue.                      |
+| `conflict`             | `defaults` | The engine starts a conflict workflow.                                                                                                           |
 
 An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key has no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/shipped.json src/plugins/defaults.ts#defaults src/plugins/intake.ts#makeIntake -->
 
@@ -87,11 +88,11 @@ Each value can be `answer`, `back`, `pass`, `stop` or `none`. For a trusted even
 
 ## Dispatch
 
-A human can start any workflow on an open, in-scope issue without a live run. Request text enters the trace. A start can include files with plain relative paths, up to 1 MiB in total. The session reads them in `/input/files`. A step may propose one `run` per try, targeting a workflow with `on: dispatch`. An optional `step` selects the child's first step. An unknown step name starts the child at the workflow's first step. The parent waits for the child's question, review, completion or stop, then repeats the step with the outcome. <!-- code: src/run/instruction.ts#startVerbRun src/run/start.ts#findUndispatchable src/run/start.ts#startProposedRun src/workflow.ts#begin src/run/sync.ts#wakeParentRuns -->
+A human can start any workflow on an in-scope issue, open or closed, that is not a pull request and has no live run. Request text enters the trace. A start can include files with plain relative paths, up to 1 MiB in total. The session reads them in `/input/files`. A step may propose one `run` per try, targeting a workflow with `on: dispatch`. An optional `step` selects the child's first step. An unknown step name starts the child at the workflow's first step. The parent waits for the child's question, review, completion or stop, then repeats the step with the outcome. <!-- code: src/run/instruction.ts#startVerbRun src/run/start.ts#findUndispatchable src/run/start.ts#startProposedRun src/workflow.ts#begin src/run/sync.ts#wakeParentRuns -->
 
 ### Routing
 
-The first `issue_comment` workflow with a step granted `tell` acts as a router. With a router, ordinary comments go directly to comment workflows. The router can forward a verb and input to another live run. Plain comments still reach the aside of the run that owns them. A run parked by an engine error hears replies and `agi answer` directly, a work run before a retro, and the reply text becomes its retry feedback. A tell with no recipient fails the try. [Tell fields](proposals.md#kinds) <!-- code: src/run/events.ts#findRouter src/run/events.ts#isDeliveredTo src/run/start.ts#pickCallRun src/run/sync.ts#startTriggeredRuns src/run/events.ts#pickEventOutcome src/run/sync.ts#deliverEventsToWaitingRuns -->
+The first `issue_comment` workflow with a step granted `tell` acts as a router. With a router, ordinary comments go directly to comment workflows. The router can forward a verb and input to another live run. Plain comments still reach the aside of the run that owns them. A run parked by an engine error hears replies and `agi answer` directly, and the reply text becomes its retry feedback. A tell with no recipient fails the try. [Tell fields](proposals.md#kinds) <!-- code: src/run/events.ts#findRouter src/run/events.ts#isDeliveredTo src/run/start.ts#pickCallRun src/run/sync.ts#startTriggeredRuns src/run/events.ts#pickEventOutcome src/run/sync.ts#deliverEventsToWaitingRuns -->
 
 ## Tries and waits
 
@@ -103,7 +104,7 @@ The prompt shows each comment's subject and id, such as `8:123`. A reply or foll
 
 A comment with two failed tries is refused with a reply that names the error and says a new comment tries again. An aside that cannot run refuses its comments without a session: the run is at its `usd-per-run` limit, or no step answers comments. An aside that reaches the limit while it runs refuses its comments the same way, without a second try. The engine posts one plain reply per refused comment, where that comment was said, starting with `agentgraph did not answer this:` and the reason, such as the limit text that names the label to add. A comment is handled once its own reply is posted; a failed write leaves it pending for the next sync. The run stays where it was and nothing parks. <!-- code: src/run/aside.ts#runAside src/run/sync.ts#writeRefusals src/run/sync.ts#runAsideOn -->
 
-An ended run stays answerable. Trusted plain comments and reviews from the last day go to the aside of the run that owns them: the run on the commented pull request's branch, else the newest run on the issue. A run owns a comment only if it started before the comment was created, and while it is live, when its workflow has a human wait, or when the comment came before the run ended. An edit does not change the owner, and a comment another run has recorded as its own stays with that run. Only the owner hears, answers or refuses a comment. An ended run with pending comments is read again at every sync, also after a close and after a day, until each is handled. The aside uses the ended step's return step, the workflow's human wait step when the stored step is gone, or the agent step of a workflow without a human wait. After a merge or close it checks out the base. The prompt says the run has ended, and the engine refuses `back`. The run stays ended and its event cursor never moves back. A retro never files follow-ups. <!-- code: src/run/sync.ts#answerEndedRuns src/run/events.ts#pickOwnerRun src/run/aside.ts#runAside -->
+An ended run stays answerable. Trusted plain comments and reviews from the last day go to the aside of the run that owns them: the run on the commented pull request's branch, else the newest run on the issue. A run owns a comment only if it started before the comment was created, and while it is live, when its workflow has a human wait, or when the comment came before the run ended. An edit does not change the owner, and a comment another run has recorded as its own stays with that run. Only the owner hears, answers or refuses a comment. An ended run with pending comments is read again at every sync, also after a close and after a day, until each is handled. The aside uses the ended step's return step, the workflow's human wait step when the stored step is gone, or the agent step of a workflow without a human wait. After a merge or close it checks out the base. The prompt says the run has ended, and the engine refuses `back`. The run stays ended and its event cursor never moves back. <!-- code: src/run/sync.ts#answerEndedRuns src/run/events.ts#pickOwnerRun src/run/aside.ts#runAside -->
 
 While a step works, `steer` sends comments through news and asks for another turn if the session missed one. `queue` waits until the try and checks finish. `cancel` interrupts the try and adds the feedback without counting the try. Answers combine in time order. The first non-answer outcome takes precedence. <!-- code: src/run/attempt.ts#runAttempt src/verbs.ts#mergeOutcomes -->
 
@@ -148,4 +149,16 @@ Commands and sessions take separate slots. Waiting or ended runs doing work have
 
 ## Retros
 
-`on: feedback` starts a retro after trusted feedback or a work run ends. The reason of a stop that ends a live run reaches the retro through the run end only. The engine groups comments, reviews and commits after a quiet period. It excludes routers, other retros, work stopped by restart, and endings over one day old. Retros skip setup and ordinary status updates. They can file graph issues and stop where work runs would wait. <!-- code: src/run/sync.ts#startFeedbackRuns src/run/events.ts#findSettledRuns src/workflow.ts#isQuiet src/workflow.ts#transition src/run/steps.ts#runSteps -->
+A retro is an ordinary workflow. Its `on` says when it runs, after each close or on a schedule.
+
+```yaml
+on: closed
+steps:
+  retro: { agent: retro }
+```
+
+```yaml
+on: { schedule: { every: 48h, issue: 12 } }
+```
+
+`closed` starts the workflow on the issue once per close, after the runs on it end. The start text names the run and how it ended. An agent with `reads: traces` gets the traces of the runs on its issue in `/input/traces.md`, so a scheduled retro sees only its own issue. A workflow without a branch gets the pull request of the newest run on its issue. A run that starts after its issue closed posts no status, header or question there. An agent with read-only tools skips setup. <!-- code: src/plugins/closed.ts#startClosedRuns src/run/check.ts#writeTraces src/run/events.ts#readIssueWithPull src/run/settle.ts#writeStatus src/run/steps.ts#runSteps -->

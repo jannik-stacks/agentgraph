@@ -1,4 +1,4 @@
-import { Effect, Stream } from 'effect';
+import { Effect, Option, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
 import { findSubjects, readSubject, RestoreRuns, Subjects, writeSubject } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
@@ -16,7 +16,7 @@ import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
 import { findAnsweredKey, findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
-import { findRouter, isDeliveredTo, isRetro } from './events.ts';
+import { findRouter, isDeliveredTo } from './events.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 
@@ -195,7 +195,7 @@ export const findUndispatchable = (
     const [p] = proposed;
     if (!p) return [];
     const w = graph.workflows[p.workflow];
-    const issue = (yield* findSubjects({ state: 'open' })).find(t => t.number === p.issue);
+    const issue = Option.getOrUndefined(yield* Effect.option(readSubject(p.issue)));
     const held = (yield* Effect.flatMap(Store, s => s.list())).some(
       r => isRunOn(r, p.issue) && !isRunDone(r) && r.id !== run.id && r.started !== at
     );
@@ -209,7 +209,7 @@ export const findUndispatchable = (
             : !isHuman && !w.on.dispatch
               ? `${p.workflow} is not a workflow with on: dispatch`
               : !issue || issue.pull
-                ? `#${p.issue} is not an open issue`
+                ? `#${p.issue} is not an issue`
                 : held
                   ? `a live run holds #${p.issue}`
                   : undefined;
@@ -264,7 +264,7 @@ const findRecipient = (graph: Graph, runs: readonly Run[], issue: number, call: 
       !isRunDone(r) &&
       (call.source.origin === 'run' || isParked(r) || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
   );
-  return open.find(r => !isRetro(graph, r)) ?? open[0];
+  return open[0];
 };
 
 export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>

@@ -764,7 +764,7 @@ describe('drive', () => {
 
   it('parks a quiet run whose agent says the runner blocks it, so a person can resume it', async () => {
     const where = world();
-    const quiet = { ...w, on: { ...w.on, feedback: {} } };
+    const quiet = { ...w, on: { ...w.on, conflict: {} } };
     const stuck = [start('t'), reply({ kind: 'ask', runner: 'the npm registry is blocked' })];
     const { specs, run } = services(where, [stuck, stuck]);
     const parked = await run(runSteps(quiet, fresh(), graph));
@@ -827,7 +827,7 @@ describe('drive', () => {
 
   it('leaves the label and the comments to the loud runs when a quiet run works on the issue', async () => {
     const where = world();
-    const retro = { ...w, name: 'retro', on: { feedback: {} } };
+    const retro = { ...w, name: 'retro', on: { conflict: {} } };
     const quiet = { ...graph, workflows: { ...graph.workflows, retro } };
     const { run } = services(where, []);
     const comments = async () => bodies(await run(readSubject(7)));

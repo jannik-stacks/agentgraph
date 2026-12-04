@@ -529,30 +529,23 @@ export default makePlugin<typeof settings.Type>({
     expect([off.lines, off.status, off.meta]).toEqual([on.lines, on.status, { tally: on.meta?.tally }]);
   });
 
-  it.each([
-    ['waiting', 'issue'],
-    ['done', 'retro'],
-  ] as const)('puts 👀 once on a plain review reply that starts a retro next to a %s run', async (status, holder) => {
+  it('puts 👀 once on a plain review reply next to a waiting run', async () => {
     const calls: number[] = [];
     const count = makePlugin({
       name: 'count',
       on: { delivery: async ({ events }) => void calls.push(events.length) },
     });
     const registry = await readPlugins([defaults(), eyes(), count]);
-    const retro = { ...issue, name: 'retro', on: { feedback: {} } };
-    const graph = { ...merging, workflows: { ...merging.workflows, retro }, dir: tmp('retro-eyes'), registry };
+    const graph = { ...merging, dir: tmp('retro-eyes'), registry };
     const where = open();
     const m = comment(8, 'morgan', true, 'why this name?', at(5));
     say(where, { ...m, comment: { ...m.comment!, id: 'r5', path: 'hello.txt', line: 1, under: 'r1' } });
     const { run } = services(where, [[start('f'), reply()]]);
-    const settle = Effect.flatMap(Store, s =>
-      Effect.flatMap(s.get('run-7'), r => s.put(status === 'done' ? { ...r!, status, ended: at(3) } : r!))
-    );
-    await run(Effect.andThen(Effect.andThen(waiting(where), settle), syncIssue(graph, { issue: 7 })));
+    await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
     const runs = await run(Effect.flatMap(Store, s => s.list()));
     expect([
       readFileSync(issuePath(where.tracker, 8, 'reactions'), 'utf8'),
-      runs.find(r => r.workflow === holder)?.meta,
+      runs.find(r => r.workflow === 'issue')?.meta,
     ]).toEqual(['eyes r5\n', { eyes: { reactions: [{ issue: 8, comment: 'r5', review: true }] } }]);
     const reacted = runs.flatMap(r =>
       readTrace(where.data, r.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')

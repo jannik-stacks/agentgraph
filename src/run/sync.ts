@@ -1,5 +1,4 @@
-import { Effect, Option, Schema, Stream } from 'effect';
-import { formatEventLine } from '../context.ts';
+import { Effect, Schema, Stream } from 'effect';
 import {
   findSubjects,
   FindWrite,
@@ -34,10 +33,8 @@ import {
   type Workflow,
   isHumanWaitStep,
   isRunDone,
-  formatParagraphs,
 } from '../workflow.ts';
 import {
-  isCommand,
   isParked,
   makeCallEvent,
   formatRefusal,
@@ -49,8 +46,6 @@ import {
 import { type Services, formatFailure } from './execute.ts';
 import {
   pickTriggerSettings,
-  isRetro,
-  findSettledRuns,
   findRouter,
   pickNewest,
   isDeliveredTo,
@@ -82,14 +77,6 @@ export const parseRunMeta = (meta: Run['meta']) =>
     Effect.mapError(() => new TrackerError({ message: 'invalid run metadata' }))
   );
 
-const feedback = (m: Event) =>
-  m.trusted &&
-  !m.comment?.edited &&
-  (m.kind === 'comment' ||
-    m.kind === 'changes_requested' ||
-    m.kind === 'commit' ||
-    (m.kind === 'approved' && !!m.comment?.body.trim())) &&
-  (!isCommand(m) || !!(m.call?.input.text ?? m.call?.input.why));
 
 const logged = (r: Run) => (e: StoreError) => Effect.as(Effect.logError(`run ${r.id}`, e), r);
 
@@ -132,7 +119,7 @@ const readSync = (
     const { tracker } = yield* Subjects;
     const mine = (r: Pick<Run, 'subject'>) => isRunOn(r, only);
     const all = yield* store.list();
-    const runs = all.filter(mine).filter(r => !isRetro(graph, r) || isParked(r));
+    const runs = all.filter(mine);
     const waiting = runs.filter(r => !isRunDone(r)).map(r => r.eventCursor ?? r.started);
     const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
     const issues = yield* findSubjects({ state: 'open' });
@@ -169,7 +156,6 @@ const readSync = (
         r =>
           !isRunOn(r, m.issue) &&
           graph.workflows[r.workflow] &&
-          !isRetro(graph, r) &&
           findRunPull(graph.workflows[r.workflow], r, pulls)?.number === m.issue
       );
       return r ? moveTo(m, readIssueNumber(r.subject)) : m;
@@ -308,8 +294,7 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, store, events, unmove, used, issues } = s;
     const key = (m: Event) => formatEventKey(unmove(m).issue, m);
-    const order = (a: Run, b: Run) => +isRetro(graph, a) - +isRetro(graph, b) || b.started.localeCompare(a.started);
-    for (const { id } of s.runs.filter(r => !isRunDone(r)).toSorted(order))
+    for (const { id } of s.runs.filter(r => !isRunDone(r)).toSorted((a, b) => b.started.localeCompare(a.started)))
       yield* withLockedRun(id, run =>
         Effect.gen(function* () {
           if (isRunDone(run)) return;
@@ -402,7 +387,7 @@ const answerEndedRuns = (s: SyncState) =>
       const w = graph.workflows[run.workflow];
       return !!w && isRunDone(run) && (!!run.pendingComments || s.latest.some(isFresh(w, run)));
     };
-    for (const before of s.runs.map(s.current).filter(r => r.workflow !== s.router && !isRetro(graph, r) && isDue(r)))
+    for (const before of s.runs.map(s.current).filter(r => r.workflow !== s.router && isDue(r)))
       yield* withLockedRun(before.id, run =>
         Effect.gen(function* () {
           const w = graph.workflows[run.workflow];
@@ -515,7 +500,7 @@ const refuseCommand = ({ graph, store, unmove }: SyncState, m: Event, why: strin
 const startTriggeredRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, runs, events, router } = s;
-    const busy = runs.map(s.current).filter(r => !isRunDone(r) && !isRetro(graph, r));
+    const busy = runs.map(s.current).filter(r => !isRunDone(r));
     for (const m of events) {
       const target = pickVerbTarget(graph, runs, m, router);
       if (target && 'why' in target) {
@@ -546,7 +531,7 @@ const startTriggeredRuns = (s: SyncState) =>
 const startUnmarkedRun = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, only } = s;
-    if (only === undefined || s.marked || s.runs.some(r => !isRunDone(r) && !isRetro(graph, r))) return;
+    if (only === undefined || s.marked || s.runs.some(r => !isRunDone(r))) return;
     if (s.touched.some(r => isRunOn(r, only))) return;
     const [w = s.triggered[0], m] = yield* Effect.map(
       readSubject(only),
@@ -557,64 +542,6 @@ const startUnmarkedRun = (s: SyncState) =>
         })[0] ?? []
     );
     if (w) yield* startWorkflowRun(s, w, only, new Date().toISOString(), m);
-  });
-
-const startFeedbackRuns = (s: SyncState) =>
-  Effect.gen(function* () {
-    const { graph, all, runs, touched, mine } = s;
-    const pulls = new Map<number, number | undefined>();
-    const workedOn = (m: Event) =>
-      Effect.gen(function* () {
-        if (all.some(r => isRunOn(r, m.issue) && !isRetro(graph, r))) return m.issue;
-        if (s.issues.some(t => t.number === m.issue)) return undefined;
-        if (!pulls.has(m.issue)) {
-          const branch = Option.getOrUndefined(yield* Effect.option(readSubject(m.issue)))?.pull?.branch;
-          const by = all.find(r => {
-            const w = graph.workflows[r.workflow];
-            return !isRetro(graph, r) && w?.branch !== undefined && branch === formatRunBranch(w, r);
-          });
-          pulls.set(m.issue, by && readIssueNumber(by.subject));
-        }
-        return pulls.get(m.issue);
-      });
-    for (const w of Object.values(graph.workflows).filter(w => w.on.feedback)) {
-      const eventsByIssue = new Map<number, Event[]>();
-      for (const m of s.latest.map(s.onRun).filter(m => {
-        const t = pickVerbTarget(graph, runs, m, s.router);
-        return feedback(m) && !(t && ('why' in t || (t.verb === 'stop' && t.run)));
-      })) {
-        const issue = yield* workedOn(m);
-        if (issue !== undefined && (s.only === undefined || issue === s.only))
-          eventsByIssue.set(issue, [...(eventsByIssue.get(issue) ?? []), m]);
-      }
-      const ends = findSettledRuns(graph, w, all).filter(mine);
-      for (const issue of new Set([...eventsByIssue.keys(), ...ends.map(r => readIssueNumber(r.subject))])) {
-        const before = all.filter(r => isRunOn(r, issue) && r.workflow === w.name);
-        const first = all
-          .filter(r => isRunOn(r, issue) && !isRetro(graph, r))
-          .map(r => r.started)
-          .sort()[0];
-        const since = pickNewest(first, ...before.map(r => r.started))!;
-        const fresh = (eventsByIssue.get(issue) ?? []).filter(
-          m => m.at > since && !touched.some(r => isRunOn(r, issue) && r.workflow === w.name && r.eventCursor === m.at)
-        );
-        const ended = ends.filter(r => isRunOn(r, issue));
-        if (fresh.length + ended.length === 0) continue;
-        const at = pickNewest(...fresh.map(m => m.at), ...ended.map(r => r.ended))!;
-        const begun: Run = {
-          ...begin(w, makeRunStart(w, makeSubject(s.tracker, issue), at)),
-          feedback: formatParagraphs([
-            fresh.length > 0 && `## What a person said or pushed\n\n${fresh.map(formatEventLine).join('\n\n')}`,
-            ended.length > 0 &&
-              `## How the runs ended\n\n${ended.map(r => `${r.id}: ${formatSettled(r)}`).join('\n\n')}`,
-          ]),
-        };
-        const run = yield* startRun(begun, r =>
-          Effect.andThen(writeReceivedEvents(r, fresh.map(s.unmove), r.started), s.deliver(r, fresh))
-        );
-        if (run) touched.push(run);
-      }
-    }
   });
 
 const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState) =>
@@ -746,8 +673,7 @@ export const syncIssue = (
     yield* deliverEventsToWaitingRuns(s);
     yield* answerEndedRuns(s);
     yield* wakeParentRuns(s);
-    if (options?.starts !== false)
-      yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s), startFeedbackRuns(s)]);
+    if (options?.starts !== false) yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);
     yield* followMovedBases(s);
     yield* catchUpWaitingRuns(s);
     const listed = (yield* s.store.list()).filter(s.mine);

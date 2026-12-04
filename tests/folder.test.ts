@@ -230,9 +230,9 @@ describe('loadGraph', () => {
       { 'workflows/w.md': '---\non: { issues: { branches: [main] } }\n---\n' },
     ],
     [
-      'restarts',
-      'workflows/w.md: on.feedback: Expected null',
-      { 'workflows/w.md': '---\non: { feedback: { restarts: true } }\n---\n' },
+      'feedback',
+      'workflows/w.md: on.feedback: no listed plugin claims feedback',
+      { 'workflows/w.md': '---\non: feedback\n---\n' },
     ],
     ['agent', 'workflows/w.md: agent: is unexpected', { 'workflows/w.md': '---\non: issues\nagent: a\n---\n' }],
     [

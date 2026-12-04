@@ -518,26 +518,17 @@ await runLocked(dir, async () => {
     await w.tracker('issue', 'A task');
     await w.tracker('issue', 'Another task');
     await w.tracker('close', '2');
-    const graph = tmp('retro-graph');
-    dirs.push(graph);
-    cpSync(sandboxGraph, graph, { recursive: true });
-    writeFileSync(
-      join(graph, 'workflows', 'retro.md'),
-      '---\non: feedback\nsteps:\n  retro: { agent: triager }\n---\nLooks back at a run.\n'
-    );
     const { said, list, traced } = await queueBesideLoop(
       w,
       [
         { id: 'triage-1', issue: 1, status: 'done' },
-        { id: 'retro-1', issue: 1, status: 'done', workflow: 'retro', started: '2026-10-17T00:00:01.000Z' },
         { id: 'triage-2', issue: 2, status: 'done' },
       ],
       [
         ['stop', '1'],
         ['restart', '1'],
         ['restart', '2'],
-      ],
-      graph
+      ]
     );
     expect(said).toEqual([
       [1, 'no live run on #1 to stop'],

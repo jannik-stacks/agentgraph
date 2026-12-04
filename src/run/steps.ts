@@ -123,7 +123,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         const gain = yield* readBaseGain(made.git, ref, moved.from, moved.onto);
         yield* store.put((current = { ...rest, feedback: formatParagraphs([rest.feedback, gain]) }));
       }
-      if (!w.on.feedback && !readonly) yield* runSetup(makeRunGraph(graph, current), made, current);
+      if (!readonly) yield* runSetup(makeRunGraph(graph, current), made, current);
       const onto = current.onto?.sha ?? (made.saved && !made.head ? current.stackBase?.sha : undefined);
       const work = onto ? yield* moveCheckoutOnto(made, onto, !current.onto || current.tries === 0) : made;
       current = { ...current, startCommit: work.base };

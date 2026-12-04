@@ -11,7 +11,7 @@ import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, Subjects, writeSubject } from '../src/subjects.ts';
-import { reply, start, wrote, makeCliCall, makeTell } from './fixtures.ts';
+import { reply, start, wrote, makeCliCall } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
@@ -28,7 +28,6 @@ import {
   comment,
   closing,
   pullRequest,
-  settleLongAgo,
 } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 
@@ -301,53 +300,6 @@ describe('syncIssue', () => {
     expect(git(where.origin, 'log', '--format=%s', 'main..agentgraph/7')).toBe('Add hello');
     expect(git(where.origin, 'rev-parse', `${kept}^`)).toBe(git(where.origin, 'rev-parse', 'main'));
     expect(git(where.origin, 'show', `${kept}^2:hello.txt`)).toBe('hello');
-  });
-
-  it.each(['a-retro', 'z-retro'])('tells the work run at merge to go back beside live %s', async id => {
-    const where = world();
-    git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
-    const step = { ...merging.workflows.issue.steps[0]!, checks: [] };
-    const router = { ...merging.workflows.issue, name: 'router', on: { issue_comment: {} }, steps: [step] };
-    const retro = { ...router, name: 'retro', on: { feedback: {} } };
-    const kit = {
-      ...merging,
-      workflows: { ...merging.workflows, router, retro },
-      agents: {
-        ...merging.agents,
-        implementor: { ...merging.agents.implementor!, returns: ['tell' as const, 'ask' as const] },
-      },
-    };
-    const text = 'Add screenshots and rewrite the description';
-    const { run } = services(where, [[start('router'), reply(makeTell(7, text))]]);
-    await run(waiting(where));
-    const before = {
-      ...begin(retro, { id, subject: makeIssueSubject(7), started: fresh().started }),
-      status: 'waiting' as const,
-      reason: 'Search issues?',
-    };
-    await run(Effect.flatMap(Store, s => s.put(before)));
-    await run(
-      runSteps(router, begin(router, { id: 'router-7', subject: makeIssueSubject(7), started: fresh().started }), kit)
-    );
-    await run(settleLongAgo('router-7'));
-    const tells = (run: string) =>
-      readTrace(where.data, run).filter(t => 'call' in t && t.call.source.origin === 'run');
-    expect(tells('run-7')).toMatchObject([
-      { call: { source: { actor: 'router-7' }, verb: 'answer', input: { text } } },
-    ]);
-    expect(tells(id)).toEqual([]);
-    const resumed = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which page?' })]]);
-    await resumed.run(syncIssue(kit, { issue: 7 }));
-    expect(await run(Effect.flatMap(Store, s => s.get(id)))).toEqual({ ...before, statusUnsynced: undefined });
-    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
-      step: 'implement',
-      status: 'waiting',
-      reason: 'Which page?',
-    });
-    expect(resumed.specs).toHaveLength(1);
-    expect(resumed.specs[0]).toMatchObject({ resume: { id: 'a' } });
-    expect(resumed.specs[0]!.fork).toBeUndefined();
-    expect(resumed.specs[0]!.prompt).toContain(`the merge step sent this back: ${text}`);
   });
 
   it.each([false, true])('does not replay published changes over a human revert (pending: %s)', async pending => {

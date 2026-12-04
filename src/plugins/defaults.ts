@@ -52,7 +52,6 @@ export const defaults = () =>
         move: (m, move) => (m.kind === 'comment' ? (move ?? (m.call && 'answer')) : undefined),
       },
       dispatch: { settingsSchema: Schema.Null },
-      feedback: { settingsSchema: Schema.Null },
       conflict: { settingsSchema: Schema.Null },
     },
   });

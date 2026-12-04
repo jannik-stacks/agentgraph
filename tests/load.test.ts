@@ -126,13 +126,13 @@ describe('compileWorkflow', () => {
     ).toMatch(reason);
   });
 
-  it('reads on: feedback', () => {
-    const { workflow, problems } = compileWorkflowText('workflows/retro.md', file('on:\n  feedback:'), {
+  it('reads on: closed', () => {
+    const { workflow, problems } = compileWorkflowText('workflows/retro.md', file('on:\n  closed:'), {
       ...names,
       agents: ['helper'],
     });
     expect(problems).toEqual([]);
-    expect(workflow!.on).toEqual({ feedback: {} });
+    expect(workflow!.on).toEqual({ closed: {} });
   });
 
   it('reads a script step', () => {

@@ -29,7 +29,6 @@ import {
   readContinuedRun,
   writeReceivedEvents,
   isDeliveredTo,
-  isRetro,
 } from './events.ts';
 import { readEarlierBranch } from './pull/branch.ts';
 import {
@@ -165,11 +164,6 @@ const writeNews = (run: Run, input: string, cursor: NewsCursor, t: IssueWithPull
 
 export const findUngranted = (step: string, proposals: readonly AgentProposal[], granted: readonly string[]) =>
   proposals.filter(p => !granted.includes(p.kind)).map(p => `${step} may not propose ${p.kind}`);
-
-export const findRetroFollowUps = (w: Pick<Workflow, 'on'>, proposals: readonly AgentProposal[]) =>
-  w.on.feedback && proposals.some(p => p.kind === 'issue' && p.relation === 'follow-up')
-    ? ['a retro files graph issues only; follow-ups come from the aside that answers the comment']
-    : [];
 
 const fail = (problems: string[]) => ({
   outcome: { kind: 'failed', checks: [], proposals: [], problems } satisfies Outcome,
@@ -342,7 +336,7 @@ export const runAttempt = (
     } else {
       const alone = together.length === 1 && step.each === undefined;
       const looked = siblings.filter(
-        r => r.started < run.started && !isRetro(graph, r) && isDeliveredTo(graph, r.workflow, { kind: 'comment' })
+        r => r.started < run.started && isDeliveredTo(graph, r.workflow, { kind: 'comment' })
       );
       const request = formatRequest(t, run, pickNewest(...looked.map(r => r.eventCursor ?? r.started)) ?? '');
       const brief = (member: Step & { does: { agent: string; skill?: string } }) =>
@@ -354,7 +348,7 @@ export const runAttempt = (
             ...(member.back ? ['back'] : []),
           ];
           const diff = member.back && !member.each ? yield* readCheckoutDiff(work) : '';
-          if (agent.reads) yield* writeTraces(graph, run.subject, run.id, work);
+          if (agent.reads) yield* writeTraces(run.subject, run.id, work);
           const ending = [
             'End your reply with a fenced agentgraph block holding a JSON array of proposals. The engine commits, pushes,',
             'opens pull requests and posts comments from them, so do not commit, push or post to the tracker yourself. The shape of each kind:',
@@ -534,7 +528,7 @@ export const runAttempt = (
       own,
       base,
       proposals,
-      problems: [...parsed.flatMap(p => p.problems), ...findRetroFollowUps(w, proposals)],
+      problems: parsed.flatMap(p => p.problems),
       replying,
       held,
       needsPull: !pulled,

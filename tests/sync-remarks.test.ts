@@ -3,7 +3,6 @@ import { Effect, Stream } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { pickOwnerRun, readPending } from '../src/run/events.ts';
-import { findRetroFollowUps } from '../src/run/attempt.ts';
 import { TrackerError } from '../src/types.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { begin } from '../src/workflow.ts';
@@ -323,14 +322,6 @@ describe('a plain comment on the pull request of a run', () => {
     });
     const applied = readTrace(where.data, 'run-7').filter(t => 'applied' in t);
     expect(applied.map(t => 'applied' in t && t.applied.ok)).toEqual([false]);
-  });
-
-  it('refuses every follow-up from a retro', () => {
-    const retro = { ...flow, name: 'retro', on: { feedback: {} } };
-    const follow = { kind: 'issue', relation: 'follow-up', title: 't', body: 'b' } as const;
-    expect(findRetroFollowUps(retro, [follow])).toHaveLength(1);
-    expect(findRetroFollowUps(retro, [{ ...follow, relation: 'graph' }])).toEqual([]);
-    expect(findRetroFollowUps(flow, [follow])).toEqual([]);
   });
 
   it('answers a distinct comment that shares its time with the cursor and never moves the cursor back', async () => {

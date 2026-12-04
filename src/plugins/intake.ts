@@ -97,7 +97,7 @@ const takeEvent = async (
       (r.workflow === workflow && Date.parse(m.at) <= Date.parse(r.ended ?? ''))
   );
   if (relabelled || old) return true;
-  if (runs.some(r => !isRunDone(r) && !i.on[r.workflow]?.feedback && r.started !== m.at)) return false;
+  if (runs.some(r => !isRunDone(r) && r.started !== m.at)) return false;
   const started = await engine
     .startRun({ instance: i.name, workflow, subject: String(m.issue), at: m.at })
     .catch((e: unknown) => {

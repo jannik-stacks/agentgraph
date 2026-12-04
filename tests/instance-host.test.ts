@@ -106,7 +106,7 @@ it('resumes a parked run through the engine services the host was given', async 
   const flow = {
     ...unbranched,
     name: 'retro',
-    on: { feedback: {} },
+    on: { closed: {} },
     steps: unbranched.steps.map(s => ({ ...s, checks: [] })),
   };
   const graph = { ...small, workflows: { retro: flow } };

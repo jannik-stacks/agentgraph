@@ -26,7 +26,7 @@ const retro = {
 };
 const graph = { ...small, workflows: { issue: small.workflows.issue!, retro } };
 
-it('starts a closed workflow once on the issue after its run ends, and shows nothing on the closed issue', async () => {
+it('starts a closed workflow once on the issue after its run ends', async () => {
   const where = world();
   writeIssueAt(
     issuePath(where.tracker, 7),
@@ -73,7 +73,7 @@ it('starts a closed workflow once on the issue after its run ends, and shows not
   const ended = await run(runSteps(retro, started[0]!, graph));
   expect(ended.status).toBe('done');
   expect(specs[0]!.prompt).toContain('#7 closed. Run run-7 of issue ended done.');
-  expect([bodies(await run(readSubject(7))), findStatus(where.tracker, 7)]).toEqual([before, '']);
+  expect([bodies(await run(readSubject(7))), findStatus(where.tracker, 7)]).toEqual([before, 'done']);
   expect(readFileSync(issuePath(where.tracker, 7), 'utf8')).toContain('labels: []');
 });
 

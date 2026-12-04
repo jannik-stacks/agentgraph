@@ -14,7 +14,7 @@ import { sumSpend } from '../stats.ts';
 import { getSha } from '../hash.ts';
 import type { Session } from '../session.ts';
 import { type Applied, labelPrefix, type Subject } from '../event.ts';
-import { isRetro, readRunSpend } from './events.ts';
+import { readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
 import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
 import {
@@ -52,12 +52,10 @@ export const makeScriptEnv = (work: Pick<AttemptOutput, 'base' | 'moved'>, subje
   ...(subject && { AGENTGRAPH_ISSUE: subject.id }),
 });
 
-export const writeTraces = (graph: Graph, subject: Subject, run: string, work: Checkout) =>
+export const writeTraces = (subject: Subject, run: string, work: Checkout) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const runs = (yield* store.list({ subject }))
-      .filter(r => !isRetro(graph, r))
-      .toSorted((a, b) => a.started.localeCompare(b.started));
+    const runs = (yield* store.list({ subject })).toSorted((a, b) => a.started.localeCompare(b.started));
     const read = yield* Effect.forEach(runs, run =>
       Effect.all({
         run: Effect.succeed(run),
@@ -125,7 +123,7 @@ const makeCheckEntry = (
   ...(r.log && { log: r.log }),
 });
 
-const writeCheckFiles = (graph: Graph, left: AttemptOutput, traces: boolean) =>
+const writeCheckFiles = (left: AttemptOutput, traces: boolean) =>
   Effect.gen(function* () {
     const files = getCheckFiles(left.input);
     yield* Effect.promise(() =>
@@ -135,7 +133,7 @@ const writeCheckFiles = (graph: Graph, left: AttemptOutput, traces: boolean) =>
         writeFile(files.AGENTGRAPH_REPLY, left.reply),
       ])
     );
-    if (traces && left.subject) yield* writeTraces(graph, left.subject, left.run, left);
+    if (traces && left.subject) yield* writeTraces(left.subject, left.run, left);
   });
 
 const again = 'The change may have moved since you last judged it. Judge it as it is now.';
@@ -355,7 +353,7 @@ export const runStepChecks = (
   Effect.gen(function* () {
     const graph = step.limits ? { ...given, limits: { ...given.limits, ...step.limits } } : given;
     const checks = step.checks.map(name => ({ ...graph.checks[name]!, name }));
-    yield* writeCheckFiles(graph, left, checks.length > 0);
+    yield* writeCheckFiles(left, checks.length > 0);
     const settled = yield* Effect.forEach(checks, c => Effect.result(runOneCheck(step.name, c, left, graph)), {
       concurrency: 'unbounded',
     });
@@ -419,7 +417,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
       proposals: [],
       ...(run.answers && { answers: run.answers }),
     };
-    yield* writeCheckFiles(graph, left, true);
+    yield* writeCheckFiles(left, true);
     const restore = traces
       ? Effect.void
       : Effect.andThen(readGit(work.git, ['read-tree', '-u', '--reset', ready]), readGit(work.git, ['clean', '-fdq']));

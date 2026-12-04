@@ -134,13 +134,7 @@ export function pickVerbTarget(
   if (to && picked && to.workflow !== picked.name)
     return { why: `the call names ${picked.name}, but the run it goes to is ${to.workflow}.` };
   const worked = runs
-    .filter(
-      r =>
-        isRunOn(r, m.issue) &&
-        r.started < m.at &&
-        graph.workflows[r.workflow] &&
-        !graph.workflows[r.workflow]!.on.feedback
-    )
+    .filter(r => isRunOn(r, m.issue) && r.started < m.at && graph.workflows[r.workflow])
     .toSorted((a, b) => a.started.localeCompare(b.started));
   const work = worked.filter(r => r.workflow !== router || r.workflow === picked?.name);
   const pool = work.length ? work : worked;

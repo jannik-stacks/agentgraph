@@ -11,7 +11,7 @@ import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { findRunPull } from './pull/branch.ts';
-import { findSettledRuns, pickNewest, pickTriggerSettings } from './events.ts';
+import { pickNewest, pickTriggerSettings } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
 import { syncIssue, type DriveFork } from './sync.ts';
@@ -93,10 +93,7 @@ export const scanIssuesAndRunningRuns = (
     const open = listed.filter(t => !t.pull);
     const recent = from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from));
     const requested = recent.filter(m => makeEventWithCall(graph, m).call !== undefined).map(m => m.issue);
-    const ended = Object.values(graph.workflows)
-      .filter(w => w.on.feedback)
-      .flatMap(w => findSettledRuns(graph, w, all));
-    const held = [...runs, ...ended].map(r => readIssueNumber(r.subject));
+    const held = runs.map(r => readIssueNumber(r.subject));
     const issues = [...new Set([...held, ...requested, ...open.map(t => t.number)])];
     const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n, meta)), {
       concurrency: graph.limits.parallel,

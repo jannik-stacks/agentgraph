@@ -65,9 +65,9 @@ A plugin runs in the engine process unless its `plugins` entry sets `group` or `
 | Proposal         | An action an agent asks the engine to take.                                                                                      |
 | Check, result    | A script or judge produces a result. Its pass rule and mode control what happens next.                                           |
 | Sync, trace      | A sync reads changes and drives runs. A trace records what happened in one run.                                                  |
-| Retro            | A workflow that runs in response to `feedback`.                                                                                  |
+| Retro            | A workflow that looks back at earlier runs, for example on `closed` or `schedule`.                                               |
 
-<!-- code: src/folder.ts#Graph src/folder.ts#SkillFile src/workflow.ts#Step src/types.ts#Agent src/session.ts#Session src/proposal.ts#AgentProposal src/types.ts#Check src/types.ts#Run src/types.ts#Trace src/run/events.ts#isRetro -->
+<!-- code: src/folder.ts#Graph src/folder.ts#SkillFile src/workflow.ts#Step src/types.ts#Agent src/session.ts#Session src/proposal.ts#AgentProposal src/types.ts#Check src/types.ts#Run src/types.ts#Trace -->
 
 ## Documentation
 

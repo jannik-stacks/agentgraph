@@ -41,7 +41,7 @@ The engine can reuse a passing judgment for the same run, prompt, diff and judge
 
 ## Reading traces
 
-A check on an issue receives read-only trace files. The transcript includes prompts, calls, replies, checks and outcomes from the issue's runs except retros. It gives line numbers for citations, shortens long entries and redacts known secrets. The run trace contains one JSON object per line. <!-- code: src/run/check.ts#writeTraces src/context.ts#transcript src/run/attempt.ts#runAttempt -->
+A check on an issue receives read-only trace files. The transcript includes prompts, calls, replies, checks and outcomes from the issue's runs. It gives line numbers for citations, shortens long entries and redacts known secrets. The run trace contains one JSON object per line. <!-- code: src/run/check.ts#writeTraces src/context.ts#transcript src/run/attempt.ts#runAttempt -->
 
 ## End checks
 
