@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
 import { makeHandler } from '../define.ts';
+import { getSha } from '../hash.ts';
 import { defineEngine } from '../dispatch.ts';
 import type { Event, VerbCall } from '../event.ts';
 import type { Graph } from '../folder.ts';
@@ -83,7 +84,7 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       const { id, instance, subject, at, ...input } = payload as typeof payload & Record<string, string>;
       const from = {
         ...(subject && { issue: Number(subject) }),
-        ...(at && { at }),
+        ...(at && { at, id: getSha(JSON.stringify([caller, id, verb, at, input])) }),
         ...(input.comment && { id: `${subject}:${input.comment}` }),
       };
       return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }) as never;

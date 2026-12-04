@@ -179,6 +179,37 @@ describe('engine commands', () => {
     ]);
   });
 
+  it('moves a run once when the same move for the same event comes again', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const flow = merging.workflows.issue;
+    const review = { name: 'review', does: { wait: 'human' as const }, checks: [], tries: 1, back: { to: 'implement' } };
+    const twice = { ...merging, workflows: { issue: { ...flow, steps: [...flow.steps.slice(0, -1), review, flow.steps.at(-1)!] } } };
+    await run(waiting(where));
+    await run(Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, step: 'review' }))));
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: twice,
+      tracker: 'folder',
+      readEvents: async () => [],
+      drive: instruction => run(runInstruction(twice, instruction, undefined, true)),
+      lap: () => {},
+      sweep: () => {},
+    });
+    const move = { id: 'run-7', subject: '7', at: '2026-10-16T00:00:05.000Z', move: 'pass' } as const;
+    await callAs('github')(engine.moveRun, move);
+    await run(syncIssue(twice, { issue: 7, marked: true }).pipe(Effect.ignore));
+    await callAs('github')(engine.moveRun, move);
+    await watching.stop();
+    await run(syncIssue(twice, { issue: 7, marked: true }).pipe(Effect.ignore));
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect([stored?.step, stored?.status]).toEqual(['merge', 'waiting']);
+  });
+
   it('waits for the issue gate before a command starts a run', async () => {
     const where = world();
     const { run } = services(where, []);
