@@ -1,24 +1,33 @@
 # Plugins
 
 ```ts
-import { FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
+import { definePlugin, engine } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 
-export default makePlugin({
-  name: 'issues',
-  tools: {
-    issues: tool({
-      description: 'Search issues in this repository by keywords',
-      inputSchema: Schema.Struct({ query: Schema.String }),
-      execute: async ({ query }, ctx) => ctx.call(FindSubjects, { query, limit: 10 }),
-    }),
+const Settings = Schema.Struct({ prefix: Schema.String });
+
+export default definePlugin({
+  name: 'notes',
+  keys: { notes: Settings },
+  hooks: {
+    'status.changed': async ({ to }, { keys: { notes }, call, log }) => {
+      const live = await call(engine.listRuns, { live: true });
+      log(`${notes.prefix}: ${to}, ${live.length} live runs`);
+    },
   },
 });
 ```
 
-This module defines the `issues` tool. An agent selects it with `tools: [issues]`. The engine checks the input schema before it calls `execute`. The engine gives the session an authenticated MCP endpoint and records tool calls and redacted results in the trace. Tool names must be unique across the listed plugins and the harness's built-in tools. <!-- code: tests/fixtures/docs/plugins.ts src/plugin.ts#tool src/plugin.ts#readPlugins src/tools.ts#startTools -->
+This plugin logs issue status changes and how many runs are live. Its settings are `plugins: { notes: { prefix: status } }` in `settings.yaml`. `keys` declares schemas. `hooks` contains functions keyed by request name. `call(request, input)` sends a request to the plugin that answers it, or a command to the engine. <!-- code: src/define.ts#definePlugin src/define.ts#RequestContext src/requests.ts#sent src/run/events.ts#runHooks -->
 
-In the sandbox, `agi file put /tmp/screenshot.png` returns a handle for a PNG or JPEG. A tool can consume it once with `ctx.readFile(ref)`. Each upload allows 10 MiB. A session allows 32 unread handles, 64 MiB held and 256 MiB received. Unread handles expire when the session closes. The store keeps the bytes by hash. <!-- code: src/tools.ts#makeFiles src/store.ts#fileStore infra/local/sandbox/file.ts#runFile -->
+| Hook or field              | Input                                                             | Result                                                                                                            |
+| -------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `hooks.events`             | No payload. Context has `signal` and declared request functions.  | A stream of `{ instance: string, event: Event }`. The schedule plugin calls engine commands and yields no events. |
+| `hooks['session.checked']` | Labels, events, spend, command timeout and optional timeout stop. | `SessionResult`: optional metadata, timeout, cost note, call and measure watch.                                   |
+| `hooks['status.changed']`  | `{ from?: Status, to: Status }`.                                  | No result.                                                                                                        |
+| `handles`                  | A list of `Rpc.make` request contracts.                           | Each request has a function under its tag in `hooks`.                                                             |
+
+These hooks run in the engine process or in a plugin group. The stream is the current adapter for a plugin watch. See [watch](#watch), [engine commands](#engine-commands) and [planned changes](#planned-changes). <!-- code: src/requests.ts#Events src/requests.ts#SessionChecked src/requests.ts#SessionResult src/requests.ts#StatusChanged src/define.ts#definePlugin src/define.ts#makeWatch src/plugins/schedule.ts src/serve.ts#startGroup -->
 
 [Plugin examples](plugin-examples.md) shows one small plugin for each of hooks, triggers, runners, trackers, pages and CLI verbs.
 
@@ -29,7 +38,8 @@ plugins:
   schedule:
     container: true
   ./plugins/notes.ts:
-    container: { network_mode: bridge, mem_limit: 256m, environment: [NOTES_TOKEN], volumes: ['/srv/notes:/srv/notes:ro'] }
+    container:
+      { network_mode: bridge, mem_limit: 256m, environment: [NOTES_TOKEN], volumes: ['/srv/notes:/srv/notes:ro'] }
   ./plugins/links.ts:
     group: web
     container: &web { network_mode: bridge }
@@ -90,7 +100,6 @@ Host values such as `github({ listen: { port: 5188 } })` are config arguments. T
 | `delivery` | A run takes events                                                                                                                          | Optional `meta`. The `eyes` plugin reacts to comments, labels and board moves. |
 | `status`   | The displayed issue status changes                                                                                                          | Optional `meta`. The `board` plugin maps status to project field values.       |
 | `session`  | Before and between attempts, at session start, on a pass condition change, after a timeout or a trusted event for a run waiting on a plugin | Optional `meta`, `minutes`, `costNote`, `call` and `watch`.                    |
-| `event`    | A trusted event has a registered move                                                                                                       | A move, `{ move, why, usd }`, or no decision.                                  |
 
 For example, `plugins: { board: { project: acme/3, fields: { Status: { working: In progress, done: Done } } } }` sets two field values. An unmapped status clears the field. GitHub needs project write access. <!-- code: src/plugins/eyes.ts#eyes src/plugins/board.ts#Settings src/plugins/github.ts#readProjectToken -->
 
@@ -128,6 +137,24 @@ A loop starts each non-tracker watch and the selected tracker's watch, once per 
 `deliver({ instance, events, sweep })` returns `{ added, dropped }` or `{ why }`. The inbox deduplicates events, drops malformed or future-dated entries (over five minutes ahead), and rejects entries with a source or a call. A sweep requests a tracker scan. <!-- code: src/run/watch.ts#makeWatchHost src/run/inbox.ts#appendInboxEvents -->
 
 `pollEvery(context, read)` in `@jannik-stacks/agi/trackers` polls each instance at its interval, with a five-minute cursor overlap and up to 500 events per delivery. A poke allows another read one minute after the last one. GitHub uses this helper. The folder tracker requests a sweep when its files change. <!-- code: src/plugins/poll.ts#pollEvery src/plugins/github.ts#github examples/plugins/trackers/folder.ts#folder -->
+
+### Poll files
+
+```ts
+type Held = { due?: number; events: Event[] };
+```
+
+| Path under `<instance>/data/plugins/<tracker>/` | Contents                                                                                                 |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `cursor`                                        | Poll read position as an ISO timestamp.                                                                  |
+| `held.json`                                     | Events waiting for debounce, plus the earliest release time as epoch milliseconds in `due`.              |
+| `pulls.json`                                    | GitHub's mapping from pull request numbers to owning issue numbers. It groups their events for debounce. |
+
+The poller reads from five minutes before `cursor`. The first read starts ten minutes before the poll starts. After each delivery of at most 500 events, it writes the earlier of the last event's time and the poll start. After all chunks, it writes the poll start. A refused delivery leaves the cursor at the last successful chunk. <!-- code: src/plugins/poll.ts#pollEvery -->
+
+`pickReadyEvents` combines stored and newly read events. It deduplicates by `issue:kind:id`, with the new event replacing the stored one. Events are sorted by time and grouped by issue, or by the supplied grouping function. GitHub groups a pull with its owning issue and defaults `debounce` to 30 seconds. <!-- code: src/plugins/poll.ts#Held src/plugins/poll.ts#pickReadyEvents src/plugins/github.ts#github src/plugins/github.ts#readPulls -->
+
+The newest trusted event sets a group's debounce end. While it is still in the future, the trailing burst stays in `held.json`; adjacent events belong to that burst when their gap is less than the debounce interval. Older bursts can pass. A group with no trusted event passes immediately. Every read rewrites the debounce file, including stored events that disappeared from the tracker. The poller reads again when `due` arrives. `held.json` is the debounce state; there is no separate debounce file. `subjects.events` reads pass through this handler. <!-- code: src/plugins/poll.ts#pickReadyEvents src/plugins/poll.ts#pollEvery src/plugins/github.ts#github -->
 
 ## Engine commands
 
@@ -172,16 +199,38 @@ It stores `issue.md` in numbered folders. It keeps the timeline in `events.jsonl
 
 A plugin adds CLI verbs with `cli`, a map from verb to `{ args, flags, what, run }`. `run` gets the parsed arguments and flags, and a host that can sync the instance, prepare its graph, drive an issue and report on it. A verb that shadows an engine verb is a load error. The folder tracker's [verbs](../examples/plugins/trackers/folder-cli.ts) refuse to run on a tracker that is not local. <!-- code: src/plugin.ts#CliVerb src/plugin.ts#CliHost src/plugin.ts#readPlugins bin/cli.ts#readArgs examples/plugins/trackers/folder-cli.ts#verbs -->
 
-| Verb | Action |
-| --- | --- |
-| `open "<text>"` | Open an issue with the first line as its title, then drive it until it waits or ends. `--workflow`, `--label` and `--run-label` pick the workflow, add issue labels and set run labels. |
-| `say <n> "<text>"` | Post a comment and drive the issue. `--line <path>:<line>` comments on a pull request line. `--label` adds issue labels. |
-| `review <n> approve`, `review <n> changes "<why>"` | Approve the pull request, or request changes with pending line comments and drive the issue. |
-| `merge <n>` | Fast-forward the instance base and close the issue associated with the branch. Merge the exported branch into your own checkout separately. |
-| `export <n>` | Export the branch again. `--as <agentgraph/branch>` exports to another branch. `--patch <file>` writes to a new file. |
-| `close <n>` | Close the issue and its open pull request without merging. |
+| Verb                                               | Action                                                                                                                                                                                  |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open "<text>"`                                    | Open an issue with the first line as its title, then drive it until it waits or ends. `--workflow`, `--label` and `--run-label` pick the workflow, add issue labels and set run labels. |
+| `say <n> "<text>"`                                 | Post a comment and drive the issue. `--line <path>:<line>` comments on a pull request line. `--label` adds issue labels.                                                                |
+| `review <n> approve`, `review <n> changes "<why>"` | Approve the pull request, or request changes with pending line comments and drive the issue.                                                                                            |
+| `merge <n>`                                        | Fast-forward the instance base and close the issue associated with the branch. Merge the exported branch into your own checkout separately.                                             |
+| `export <n>`                                       | Export the branch again. `--as <agentgraph/branch>` exports to another branch. `--patch <file>` writes to a new file.                                                                   |
+| `close <n>`                                        | Close the issue and its open pull request without merging.                                                                                                                              |
 
 The tracker exports the pull request branch into your repository and leaves the working tree and index alone. It skips automatic export if you moved, deleted or checked out the branch. Use `--read-only` to save an instance that writes no repository refs, and `export --patch` to retrieve a change. <!-- code: examples/plugins/trackers/folder.ts#writePullToRepo src/instance.ts#ensureInstance src/plugins/pulls.ts#mergePull -->
+
+## Tools
+
+```ts
+import { FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
+import { Schema } from 'effect';
+
+export default makePlugin({
+  name: 'issues',
+  tools: {
+    issues: tool({
+      description: 'Search issues in this repository by keywords',
+      inputSchema: Schema.Struct({ query: Schema.String }),
+      execute: async ({ query }, ctx) => ctx.call(FindSubjects, { query, limit: 10 }),
+    }),
+  },
+});
+```
+
+This module defines the `issues` tool. An agent selects it with `tools: [issues]`. The engine checks the input schema before it calls `execute`. The engine gives the session an authenticated MCP endpoint and records tool calls and redacted results in the trace. Tool names must be unique across the listed plugins and the harness's built-in tools. <!-- code: src/plugin.ts#tool src/plugin.ts#readPlugins src/tools.ts#startTools -->
+
+In the sandbox, `agi file put /tmp/screenshot.png` returns a handle for a PNG or JPEG. A tool can consume it once with `ctx.readFile(ref)`. Each upload allows 10 MiB. A session allows 32 unread handles, 64 MiB held and 256 MiB received. Unread handles expire when the session closes. The store keeps the bytes by hash. <!-- code: src/tools.ts#makeFiles src/store.ts#fileStore infra/local/sandbox/file.ts#runFile -->
 
 ## Runners
 
@@ -223,3 +272,10 @@ A plugin declares `page: { title, schema, read }`. The engine encodes the reply 
 `GET /api/plugins/<name>/data` accepts an instance query and serves up to 16 MiB. A failed refresh keeps the last snapshot and shows the error. The default watch covers run data in the instance folder. In the plugin, `page: { watch: ['notes'] }` adds `<data>/plugins/<name>/notes` to this page's watch. Each entry must be a plain relative path inside the plugin's own files folder. An invalid path or a symlink prevents Studio from starting. <!-- code: studio/plugins.ts#makeStudioPagesPlugin studio/plugins.ts#readPageFolders studio/served.ts#startWatch src/read.ts#findPathUnder studio/src/state.ts#makeLiveJsonAtom -->
 
 The dashboard plugin defaults an omitted `widgets` list to `[]`. It checks the filters when it reads the page. An `issues` widget with `workflow` or `step` displays a page warning naming the widget and the field. See the [dashboard settings](../examples/dashboard/README.md). [Results](checks.md) and [Bench](bench.md) have their own Studio readers and views. <!-- code: examples/plugins/dashboard/data.ts#DashboardSettings examples/plugins/dashboard/read.ts#readDashboard studio/plugins.ts#readResultsPage studio/plugins.ts#readBenchPages -->
+
+## Planned changes
+
+These decisions are not implemented yet.
+
+- Each plugin decides how it finds work. The engine prescribes no `events` stream and no one-shot shape. The tracker inbox and scans go with it, and so does the separate tracker selection.
+- A plugin writes to a run's trace with the engine command `writeTrace`.

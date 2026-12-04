@@ -2,17 +2,17 @@
 
 ## The data folder
 
-| Path under `<root>/<instance>/` | Contents |
-| --- | --- |
-| `instance.yaml`, `tracker/` | Instance settings and the [folder tracker](plugins.md#the-folder-tracker)'s issues. |
-| `data/<id>/run.json` | Current run state. |
-| `data/<id>/trace.jsonl`, `checks.jsonl`, `labels.jsonl` | Run events, check results and label changes in the run folder. |
-| `data/<id>/totals/<hash>.json` | Saved measure values and read positions for one run. |
-| `data/<id>/files/`, `data/<id>/<session>/output/` | Start files for each session's `/input/files` and saved session output. The engine keeps regular output files up to 64 MiB in total per session. |
-| `data/files/`, `data/logs/`, `data/homes/` | Files and compressed logs by content hash, plus harness homes for session resumes and forks. |
-| `data/inbox/events.jsonl` | [Delivered tracker events and acknowledgments](events.md#inbox). |
-| `data/plugins/<name>/` | Plugin files for this instance, including [poll cursors and debounce state](plugins.md#poll-files). |
-| `data/mirror.git`, `data/cache/`, `data/.envs/refs.jsonl`, `data/.locks/` | Hosted tracker mirror, working files, environment references and locks. |
+| Path under `<root>/<instance>/`                                           | Contents                                                                                                                                         |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `instance.yaml`, `tracker/`                                               | Instance settings and the [folder tracker](plugins.md#the-folder-tracker)'s issues.                                                              |
+| `data/<id>/run.json`                                                      | Current run state.                                                                                                                               |
+| `data/<id>/trace.jsonl`, `checks.jsonl`, `labels.jsonl`                   | Run events, check results and label changes in the run folder.                                                                                   |
+| `data/<id>/totals/<hash>.json`                                            | Saved measure values and read positions for one run.                                                                                             |
+| `data/<id>/files/`, `data/<id>/<session>/output/`                         | Start files for each session's `/input/files` and saved session output. The engine keeps regular output files up to 64 MiB in total per session. |
+| `data/files/`, `data/logs/`, `data/homes/`                                | Files and compressed logs by content hash, plus harness homes for session resumes and forks.                                                     |
+| `data/inbox/events.jsonl`                                                 | [Delivered tracker events and acknowledgments](events.md#inbox).                                                                                 |
+| `data/plugins/<name>/`                                                    | Plugin files for this instance, including [poll cursors and debounce state](plugins.md#poll-files).                                              |
+| `data/mirror.git`, `data/cache/`, `data/.envs/refs.jsonl`, `data/.locks/` | Hosted tracker mirror, working files, environment references and locks.                                                                          |
 
 Keep instance data outside the repository. For ended runs, the store compresses idle trace and check files to `.zst`. `AGENTGRAPH_COMPRESS_DAYS` defaults to 14. Zero disables compression. Readers unpack compressed records, and an append restores the plain file first. [Instance selection](local.md#named-instances-and-settings). <!-- code: src/instance.ts#ensureInstance src/store.ts#fileStore src/store.ts#writeIdleRunsCompressed src/run/execute.ts#runSession src/run/inbox.ts#readInbox src/plugin.ts#makePluginFiles src/plugins/runners/disk.ts#readEnvRefs src/services.ts#hostSettings -->
 
@@ -28,34 +28,34 @@ Stop drives and loops before copying the instance folder. Include harness SQLite
 
 ## instance.yaml
 
-| Fields | Use |
-| --- | --- |
-| `checkout`, `base`, `exported` | Repository path, base branch and last exported refs. Creation uses the checkout branch when available. |
-| `graph`, `env` | Optional graph directory and environment file. Relative paths, including `checkout`, resolve against the instance folder. |
-| `owner`, `trust`, `repo` | Local author, trusted logins and tracker repository. The owner defaults to the Git user name or OS user. Trust defaults to that owner. |
-| `runner`, `provider` | Saved selections. |
-| `loop`, `readonly` | Include the instance in an outside-repository loop. Set `readonly` to prevent writes to the user's repository. |
-| `image`, `limits.parallel` | Instance image and concurrent command limit. |
+| Fields                         | Use                                                                                                                                    |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `checkout`, `base`, `exported` | Repository path, base branch and last exported refs. Creation uses the checkout branch when available.                                 |
+| `graph`, `env`                 | Optional graph directory and environment file. Relative paths, including `checkout`, resolve against the instance folder.              |
+| `owner`, `trust`, `repo`       | Local author, trusted logins and tracker repository. The owner defaults to the Git user name or OS user. Trust defaults to that owner. |
+| `runner`, `provider`           | Saved selections.                                                                                                                      |
+| `loop`, `readonly`             | Include the instance in an outside-repository loop. Set `readonly` to prevent writes to the user's repository.                         |
+| `image`, `limits.parallel`     | Instance image and concurrent command limit.                                                                                           |
 
 The loader rejects unknown fields. <!-- code: src/settings.ts#InstanceFile src/instance.ts#ensureInstance src/instance.ts#readInstance src/main.ts#readInstanceEnv -->
 
 ## run.json
 
-| Field | Meaning |
-| --- | --- |
-| `id`, `workflow`, `subject`, `parent` | Run ID, workflow, tracker item as `{ plugin, id }` and optional dispatching run. |
-| `title`, `body`, `eventCursor` | Last issue text and event read position. |
-| `step`, `status`, `tries`, `rounds` | Current step, run state, failed tries in the step and returns per step. |
-| `sessions`, `judges`, `reported` | Saved step and judge sessions, and step reports for later steps. |
-| `waiting`, `reason`, `feedback` | Wait target, reason for waiting or stopping, and context for the next try. A wait target holds a child run ID, `engine` for an engine error, or a plugin name and reason. The cause of an engine error stays in the trace, so checkpoints on the tracker never carry it. |
-| `retried`, `restarted` | Engine failure retry used and run stopped for a restart. |
-| `minutes`, `costNote` | Session hook timeout in minutes and cost annotation for status. |
-| `answers`, `replyTo`, `statusUnsynced` | Questions with answers, reply destinations and pending status write. |
-| `checkout`, `startCommit` | Branch and base reference, and the commit used to measure the change. |
-| `stackBase`, `onto`, `moved`, `blocked` | Stacked parent pull request, target commit, old and new base with the head the catch-up pushed, and base, head and graph of a failed catch-up, with a flag while its one retry is pending. |
-| `graph`, `graphTree`, `versions` | Last graph hash, starting graph tree, engine version and optional config hash, Docker image ID and harness versions. |
-| `started`, `ended`, `pendingChecks`, `pendingComments` | Timestamps, remaining [end checks](checks.md#end-checks) and owned comments an ended run has not handled yet. |
-| `meta` | Public [metadata](#metadata) by owner. |
+| Field                                                  | Meaning                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`, `workflow`, `subject`, `parent`                  | Run ID, workflow, tracker item as `{ plugin, id }` and optional dispatching run.                                                                                                                                                                                         |
+| `title`, `body`, `eventCursor`                         | Last issue text and event read position.                                                                                                                                                                                                                                 |
+| `step`, `status`, `tries`, `rounds`                    | Current step, run state, failed tries in the step and returns per step.                                                                                                                                                                                                  |
+| `sessions`, `judges`, `reported`                       | Saved step and judge sessions, and step reports for later steps.                                                                                                                                                                                                         |
+| `waiting`, `reason`, `feedback`                        | Wait target, reason for waiting or stopping, and context for the next try. A wait target holds a child run ID, `engine` for an engine error, or a plugin name and reason. The cause of an engine error stays in the trace, so checkpoints on the tracker never carry it. |
+| `retried`, `restarted`                                 | Engine failure retry used and run stopped for a restart.                                                                                                                                                                                                                 |
+| `minutes`, `costNote`                                  | Session hook timeout in minutes and cost annotation for status.                                                                                                                                                                                                          |
+| `answers`, `replyTo`, `statusUnsynced`                 | Questions with answers, reply destinations and pending status write.                                                                                                                                                                                                     |
+| `checkout`, `startCommit`                              | Branch and base reference, and the commit used to measure the change.                                                                                                                                                                                                    |
+| `stackBase`, `onto`, `moved`, `blocked`                | Stacked parent pull request, target commit, old and new base with the head the catch-up pushed, and base, head and graph of a failed catch-up, with a flag while its one retry is pending.                                                                               |
+| `graph`, `graphTree`, `versions`                       | Last graph hash, starting graph tree, engine version and optional config hash, Docker image ID and harness versions.                                                                                                                                                     |
+| `started`, `ended`, `pendingChecks`, `pendingComments` | Timestamps, remaining [end checks](checks.md#end-checks) and owned comments an ended run has not handled yet.                                                                                                                                                            |
+| `meta`                                                 | Public [metadata](#metadata) by owner.                                                                                                                                                                                                                                   |
 
 The engine locks a run for its first save. The store checks record schemas on read. Run lists report invalid records as skips. JSONL readers report an incomplete final row with its file and line. <!-- code: src/types.ts#Run src/run/start.ts#startRun src/store.ts#fileStore src/read.ts#parseJsonlRows src/run/steps.ts#runSteps src/git.ts#readEngineVersions -->
 
@@ -73,14 +73,13 @@ The engine locks a run for its first save. The store checks record schemas on re
 
 ## The trace
 
-| Fields after `at` and `step` | What happened |
-| --- | --- |
+| Fields after `at` and `step`        | What happened                                                                                                                                      |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `prompt`, `sessionEvent`, `session` | Session input, streamed messages and final summary. A `key` joins them. Messages include model choice, text, thinking, tool calls, usage and exit. |
-| `setup`, `env`, `cache` | Setup duration, exit and resource use, environment choice and count of cached files. |
-| `applied`, `outcome`, `saved` | Proposal result, next state and changed fields. `cleared` lists field removals. |
-| `inputs`, `event`, `call` | Start of input recording, received tracker events and verb calls with their source. |
-| `hook` | Old `on.event` decision, with optional move, reason and cost. |
-| `owned`, `tried`, `handled` | Comment keys the run owns, failed aside attempts and completed handling or refusals. |
+| `setup`, `env`, `cache`             | Setup duration, exit and resource use, environment choice and count of cached files.                                                               |
+| `applied`, `outcome`, `saved`       | Proposal result, next state and changed fields. `cleared` lists field removals.                                                                    |
+| `inputs`, `event`, `call`           | Start of input recording, received tracker events and verb calls with their source.                                                                |
+| `owned`, `tried`, `handled`         | Comment keys the run owns, failed aside attempts and completed handling or refusals.                                                               |
 
 The engine records an event once per revision and a verb call once per ID. For a cumulative harness, it subtracts previous usage on resume. A `used` record gives peak memory, CPU time and out-of-memory status when the runner reports them. <!-- code: src/types.ts#Trace src/types.ts#SessionEvent src/run/events.ts#writeReceivedEvents src/run/start.ts#queueVerbCall src/harnesses.ts#subtractUsage -->
 
@@ -97,7 +96,7 @@ export const Total = Schema.Struct({
 
 The engine keeps one total file per run and measure definition. It reads complete lines after the two saved byte offsets, first from the trace and then from checks. It saves the new offsets and values together. An unfinished line waits for its newline. If a saved total fails to decode or an offset loses its newline boundary, the engine starts again from the beginning. <!-- code: src/run/totals.ts#Total src/run/totals.ts#readTotal src/run/totals.ts#readTotalTail -->
 
-Run spend sums the cost of usage events, event hook charges and check entries, and the input and output tokens of usage events. Check entries carry no token counts. The final session summary repeats usage and adds no charge to this total. Session hooks and the status header read stored spend. <!-- code: src/result.ts#spendMeasures src/run/events.ts#readRunSpend src/run/settle.ts#writeStatus -->
+Run spend sums the cost of usage events and check entries, and the input and output tokens of usage events. Check entries carry no token counts. The final session summary repeats usage and adds no charge to this total. Session hooks and the status header read stored spend. <!-- code: src/result.ts#spendMeasures src/run/events.ts#readRunSpend src/run/settle.ts#writeStatus -->
 
 ## The check record
 

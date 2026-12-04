@@ -293,9 +293,7 @@ const PluginFile = Schema.Struct({
       Schema.declare((value): value is Tool => isRecord(value))
     )
   ),
-  on: Schema.optional(
-    Schema.Struct({ event: onHook, status: onHook, delivery: onHook, session: onHook, events: onHook })
-  ),
+  on: Schema.optional(Schema.Struct({ status: onHook, delivery: onHook, session: onHook, events: onHook })),
   page: Schema.optional(
     Schema.Struct({
       title: Schema.String,

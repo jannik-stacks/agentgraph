@@ -25,28 +25,28 @@ The host imports these factories in `agentgraph.config.ts`. At this HEAD, the li
 
 ## Run
 
-| Part              | Input                                      | Work                                                                                                                     |
-| ----------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Graph loader      | Graph files and plugin registry            | Check keys and references. Compile each workflow into ordered steps and transitions.                                     |
+| Part              | Input                                                   | Work                                                                                                                     |
+| ----------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Graph loader      | Graph files and plugin registry                         | Check keys and references. Compile each workflow into ordered steps and transitions.                                     |
 | Scheduler         | Tracker scan, [inbox events](events.md) and stored runs | Find work by issue. Start or wake a run. Keep one drive per run in the loop and limit concurrent checkouts and sessions. |
-| Run state machine | Workflow, current run and step outcome     | Choose the next step and status. Set `running`, `waiting`, `done` or `stopped`.                                          |
-| Run driver        | Current step                               | Open the checkout, run the agent or command, evaluate checks and apply allowed proposals. Save the transition.           |
-| Store             | Run updates, checks and trace lines        | Replace `run.json` and append to `checks.jsonl` and `trace.jsonl`. Read the saved state on the next drive.               |
+| Run state machine | Workflow, current run and step outcome                  | Choose the next step and status. Set `running`, `waiting`, `done` or `stopped`.                                          |
+| Run driver        | Current step                                            | Open the checkout, run the agent or command, evaluate checks and apply allowed proposals. Save the transition.           |
+| Store             | Run updates, checks and trace lines                     | Replace `run.json` and append to `checks.jsonl` and `trace.jsonl`. Read the saved state on the next drive.               |
 
 <!-- code: src/workflow.ts#compileWorkflow src/main.ts#start src/run/scan.ts#scanInbox src/run/pool.ts#syncTracker src/workflow.ts#transition src/run/steps.ts#runSteps src/run/execute.ts#waitForSlot src/run/settle.ts#writeProposals src/store.ts#fileStore -->
 
 ## Plugins
 
-| Author form | Field | Execution |
-| --- | --- | --- |
-| `definePlugin` | `keys` | Declare settings and workflow key schemas. The loader checks them. |
-| `definePlugin` | `handles`, `hooks` | Serve request contracts and engine hooks in the plugin's process. |
-| `definePlugin` | `hooks.events` | Current watch stream. `schedule` calls engine commands and yields no events. |
-| Old `makePlugin` | `runner` | Open sandbox workspaces in the engine process. |
-| Old `makePlugin` | `syntax`, trigger `match` and `move` | Interpret events and choose review responses in the engine process. |
-| Old `makePlugin` | `watch` | Watch tracker changes in the engine process. |
-| Old `makePlugin` | `tools`, `page.read`, `cli` | Supply agent tools, Studio pages and CLI verbs in the engine process. |
-| Old `makePlugin` | `on.delivery`, `on.status`, `on.session`, `on.event` | React through the engine's existing run hooks. |
+| Author form      | Field                                    | Execution                                                                    |
+| ---------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
+| `definePlugin`   | `keys`                                   | Declare settings and workflow key schemas. The loader checks them.           |
+| `definePlugin`   | `handles`, `hooks`                       | Serve request contracts and engine hooks in the plugin's process.            |
+| `definePlugin`   | `hooks.events`                           | Current watch stream. `schedule` calls engine commands and yields no events. |
+| Old `makePlugin` | `runner`                                 | Open sandbox workspaces in the engine process.                               |
+| Old `makePlugin` | `syntax` and trigger `move`              | Interpret events and choose review responses in the engine process.          |
+| Old `makePlugin` | `watch`                                  | Watch tracker changes in the engine process.                                 |
+| Old `makePlugin` | `tools`, `page.read`, `cli`              | Supply agent tools, Studio pages and CLI verbs in the engine process.        |
+| Old `makePlugin` | `on.delivery`, `on.status`, `on.session` | React through the engine's existing run hooks.                               |
 
 `definePlugin` plugins run in the engine process unless their `plugins` entry sets `group` or `container`. A group serves requests and hooks over a socket. Only `definePlugin` plugins support groups at this HEAD. The old fields above describe the current implementation. See [plugin interfaces](plugins.md) and [planned changes](plugins.md#planned-changes). <!-- code: src/define.ts#definePlugin src/plugin.ts#makePlugin src/plugin.ts#readPlugins src/serve.ts#startGroup src/plugins/schedule.ts -->
 
