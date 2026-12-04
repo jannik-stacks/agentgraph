@@ -1,9 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { expect, it, vi } from 'vitest';
-import { definePlugin, readPlugins } from '../src/plugin.ts';
+import { definePlugin, type Engine, readDataDir, readPlugins } from '../src/plugin.ts';
+import schedule from '../src/plugins/schedule.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { Advance } from './fixtures/clock/advance.ts';
 import { readInbox } from '../src/run/inbox.ts';
@@ -11,7 +12,7 @@ import { runInstruction } from '../src/run/instruction.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
 import ticker from './fixtures/remote/ticker.ts';
-import { makeTestHookContext, tmp, makeIssueSubject, unusedEngine } from './kit.ts';
+import { makeRun, makeTestHookContext, tmp, makeIssueSubject, unusedEngine } from './kit.ts';
 import { small } from './tick-fixtures.ts';
 import { services, world } from './world.ts';
 
@@ -19,6 +20,7 @@ const clock = new URL('./fixtures/clock/', import.meta.url).pathname;
 
 it('starts a run through startRun when a slot of its own clock comes due and holds slots while it runs', async () => {
   const where = world();
+  rmSync(join(Effect.runSync(readDataDir), 'plugins', 'schedule'), { recursive: true, force: true });
   const registry = await readPlugins(
     [],
     { './schedule.ts': { container: true } },
@@ -182,4 +184,36 @@ it('sends each item of a stream and closes the stream when the watch stops', asy
     timeout: 20_000,
   });
   expect(delivered).toMatchObject([{ instance: 'a', events: [{ id: 'tick', issue: 7, kind: 'label' }] }]);
+});
+
+it.each([
+  ['starts a slot it missed across a restart', [], 1],
+  ['skips a slot a run already took after a lost reply', ['after'], 0],
+] as const)('%s and keeps the slot', async (_, taken, starts) => {
+  const data = tmp('slots');
+  const every = 30 * 60_000;
+  const due = Math.floor(Date.now() / every) * every;
+  mkdirSync(join(data, 'plugins', 'schedule'), { recursive: true });
+  writeFileSync(join(data, 'plugins', 'schedule', 'slots.json'), JSON.stringify({ 'a/nightly': due - every }));
+  const run = makeRun({ id: 'r', subject: makeIssueSubject(7), started: new Date(due + 1).toISOString() });
+  const started: unknown[] = [];
+  const engine = {
+    ...unusedEngine,
+    startRun: async (payload: unknown) => (started.push(payload), run),
+    listRuns: async () => taken.map(() => run),
+  } as Engine;
+  const on = { nightly: { schedule: { every: '30m', issue: 7 } } };
+  const stop = await (
+    await readPlugins([schedule])
+  ).watches.schedule!({
+    data,
+    env: {},
+    engine,
+    readInstances: async () => [{ name: 'a', on } as never],
+    deliver: async () => ({ added: 0, dropped: 0 }),
+  });
+  const slots = join(data, 'plugins', 'schedule', 'slots.json');
+  await vi.waitFor(() => expect(JSON.parse(readFileSync(slots, 'utf8'))).toEqual({ 'a/nightly': due }));
+  await stop();
+  expect(started).toHaveLength(starts);
 });

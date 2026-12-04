@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Cron, Record, Schema } from 'effect';
 import { PositiveInt } from '../event.ts';
 import { definePlugin, engineRequests, ReadInstances } from '../plugin.ts';
+import { readFileUnder, writeFileUnder } from '../read.ts';
 
 const Schedule = Schema.Union([
   Schema.Struct({ every: Schema.String, issue: PositiveInt }),
@@ -22,11 +23,13 @@ const findNextSlot = (schedule: Schedule, after: number) => {
 export default definePlugin({
   name: 'schedule',
   keys: { schedule: { at: ['on'], schema: Schedule } },
-  needs: { readInstances: ReadInstances, startRun: engineRequests.startRun },
+  needs: { readInstances: ReadInstances, startRun: engineRequests.startRun, listRuns: engineRequests.listRuns },
   hooks: {
-    async *events(_, { needs, log, signal }) {
+    async *events(_, { needs, files, log, signal }) {
       const start = Date.now();
-      const last = new Map<string, number>();
+      const last = new Map<string, number>(
+        Object.entries(JSON.parse((await readFileUnder(files.dir, 'slots.json')) ?? '{}'))
+      );
       while (!signal.aborted) {
         const now = Date.now();
         let wake = now + 60_000;
@@ -40,10 +43,16 @@ export default definePlugin({
               while (slot <= now) [due, slot] = [slot, findNextSlot(plan, slot)];
               wake = Math.min(wake, slot);
               if (due === undefined) continue;
-              await needs.startRun({ instance: name, workflow, subject: String(plan.issue) }).then(
-                () => last.set(key, due),
-                (error: Error) => log(`${key}: ${error.message}`)
-              );
+              const subject = String(plan.issue);
+              const at = new Date(due).toISOString();
+              try {
+                if (!(await needs.listRuns({ instance: name, workflow, subject })).some(r => r.started >= at))
+                  await needs.startRun({ instance: name, workflow, subject });
+                last.set(key, due);
+                await writeFileUnder(files.dir, 'slots.json', JSON.stringify(Object.fromEntries(last)));
+              } catch (error) {
+                log(`${key}: ${(error as Error).message}`);
+              }
             }
         } catch (error) {
           log(`tick failed: ${String(error)}`);
