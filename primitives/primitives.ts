@@ -1,4 +1,5 @@
 import { globSync, readdirSync, readFileSync, statSync, writeFileSync, existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parse } from 'yaml'
 
@@ -83,17 +84,24 @@ for (const r of recs) for (const to of r.relies ?? []) links.push({ from: r.name
 
 const level = (r: Rec, seen = new Set<string>()): number =>
   r.under && byName.has(r.under) && !seen.has(r.name) ? 1 + level(byName.get(r.under)!, seen.add(r.name)) : 0
-const own = new Map(recs.map((r) => [r.name, r.fileList.reduce((s, f) => s + lineCount(join(ROOT, f)), 0)]))
-const total = (name: string, seen = new Set<string>()): number => {
-  if (seen.has(name)) return 0
+const parts = (name: string, seen = new Set<string>()): string[] => {
+  if (seen.has(name)) return []
   seen.add(name)
-  return own.get(name)! + recs.filter((c) => c.under === name).reduce((s, c) => s + total(c.name, seen), 0)
+  return [...byName.get(name)!.fileList, ...recs.filter((c) => c.under === name).flatMap((c) => parts(c.name, seen))]
 }
-const primitives = recs.map((r) => ({
-  name: r.name, what: r.what, under: r.under ?? null, labels: r.labels ?? [], relies: r.relies ?? [],
-  level: level(r), lines: own.get(r.name)!, total: total(r.name),
-  testLines: testImports.filter((t) => r.fileList.some((f) => t.imps.has(f))).reduce((s, t) => s + t.lines, 0),
-  files: r.fileList,
-}))
-writeFileSync(join(ROOT, 'primitives/primitives.json'), JSON.stringify({ primitives, links, problems }, null, 2))
+const deep = new Map(recs.toSorted((a, b) => level(a) - level(b)).flatMap((r) => r.fileList.map((f) => [f, r.name] as const)))
+const out = execFileSync('node', ['bin/refs.mjs', '--pairs'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } })
+const hits = out.split('\n').filter(Boolean).map((l) => l.split(' ')).map(([page, ref]) => ({ page, ref, name: deep.get(ref.split('#')[0]) }))
+const top = (refs: string[]) => [...new Set(refs)].sort((a, b) => refs.filter((x) => x === b).length - refs.filter((x) => x === a).length).slice(0, 8)
+const primitives = recs.map((r) => {
+  const mine = hits.filter((h) => h.name === r.name), files = parts(r.name)
+  return {
+    name: r.name, what: r.what, under: r.under ?? null, labels: r.labels ?? [], relies: r.relies ?? [],
+    level: level(r), lines: [...new Set(files)].reduce((s, f) => s + lineCount(join(ROOT, f)), 0), files: r.fileList, docs: [...new Set(mine.map((h) => h.page))],
+    testLines: testImports.filter((t) => files.some((f) => t.imps.has(f))).reduce((s, t) => s + t.lines, 0),
+    symbols: top(mine.map((h) => h.ref).filter((x) => x.includes('#'))),
+  }
+})
+const undocumented = primitives.filter((p) => p.files.length && !p.docs.length).map((p) => p.name)
+writeFileSync(join(ROOT, 'primitives/primitives.json'), JSON.stringify({ primitives, links, problems, undocumented, unplaced: [...new Set(hits.filter((h) => !h.name).map((h) => h.page))] }, null, 2))
 console.log(`${primitives.length} primitives, ${links.length} links, ${problems.length} problems`)

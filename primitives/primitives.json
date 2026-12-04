@@ -10,13 +10,33 @@
         "instance"
       ],
       "level": 0,
-      "lines": 1213,
-      "total": 1847,
-      "testLines": 291,
+      "lines": 1847,
       "files": [
         "bin/run.ts",
         "bin/cli.ts",
         "bin/env.ts"
+      ],
+      "docs": [
+        "docs/cli.md",
+        "docs/cli.md#verbs",
+        "docs/cli.md#flags",
+        "docs/cli.md#provider-selection",
+        "docs/local.md#models",
+        "docs/local.md#local-runs",
+        "docs/local.md#loop-controls",
+        "docs/local.md#the-studio",
+        "docs/plugins.md#the-folder-tracker"
+      ],
+      "testLines": 4318,
+      "symbols": [
+        "bin/cli.ts#readArgs",
+        "bin/run.ts#runOnInstance",
+        "bin/run.ts#pickProvider",
+        "bin/run.ts#loop",
+        "bin/run.ts#checkGraph",
+        "bin/run.ts#connect",
+        "bin/run.ts#runIssueInForeground",
+        "bin/run.ts#stopLoops"
       ]
     },
     {
@@ -29,14 +49,27 @@
       ],
       "level": 1,
       "lines": 449,
-      "total": 449,
-      "testLines": 3860,
       "files": [
         "bin/instance.ts",
         "bin/status.ts",
         "bin/results.ts",
         "bin/resume.ts",
         "bin/markdown.ts"
+      ],
+      "docs": [
+        "docs/checks.md#the-results-tab",
+        "docs/cli.md#verbs",
+        "docs/reference.md#graph-selection",
+        "docs/runs.md#metadata",
+        "docs/runs.md#run-labels",
+        "docs/sandbox.md#providers"
+      ],
+      "testLines": 3860,
+      "symbols": [
+        "bin/results.ts#readRunResults",
+        "bin/instance.ts#readInstanceVerbs",
+        "bin/instance.ts#formatGraphName",
+        "bin/status.ts#findLoginProvider"
       ]
     },
     {
@@ -49,10 +82,20 @@
       ],
       "level": 1,
       "lines": 185,
-      "total": 185,
-      "testLines": 167,
       "files": [
         "bin/setup-app.ts"
+      ],
+      "docs": [
+        "docs/github.md",
+        "docs/github.md#the-key",
+        "docs/github.md#webhooks"
+      ],
+      "testLines": 167,
+      "symbols": [
+        "bin/setup-app.ts#setupApp",
+        "bin/setup-app.ts#makeGithubAppSetupManifest",
+        "bin/setup-app.ts#saveKeyInKeychain",
+        "bin/setup-app.ts#whyRefusedWebhookUrl"
       ]
     },
     {
@@ -66,14 +109,30 @@
       ],
       "level": 0,
       "lines": 2654,
-      "total": 2654,
-      "testLines": 2485,
       "files": [
         "bin/bench.ts",
         "bin/tune.ts",
         "bin/traces.mjs",
         "bin/usage.mjs",
         "bin/overnight.sh"
+      ],
+      "docs": [
+        "docs/bench.md",
+        "docs/bench.md#cases-and-arms",
+        "docs/bench.md#commands",
+        "docs/bench.md#tune",
+        "docs/sandbox.md#secrets-on-the-host"
+      ],
+      "testLines": 2485,
+      "symbols": [
+        "bin/bench.ts#score",
+        "bin/bench.ts#whyPointUnready",
+        "bin/bench.ts#engineArm",
+        "bin/bench.ts#writeAttemptImport",
+        "bin/bench.ts#writeArmGraph",
+        "bin/bench.ts#readBenchCase",
+        "bin/bench.ts#invalid",
+        "bin/bench.ts#readCaseImage"
       ]
     },
     {
@@ -84,8 +143,6 @@
       "relies": [],
       "level": 0,
       "lines": 1176,
-      "total": 1176,
-      "testLines": 0,
       "files": [
         "bin/check.sh",
         "bin/precommit.sh",
@@ -103,6 +160,13 @@
         "bin/slow-tests.mjs",
         "bin/style.mjs",
         "bin/style-baseline.txt"
+      ],
+      "docs": [
+        "docs/patterns.md#names"
+      ],
+      "testLines": 0,
+      "symbols": [
+        "bin/style.mjs#verbs"
       ]
     },
     {
@@ -113,12 +177,13 @@
       "relies": [],
       "level": 0,
       "lines": 429,
-      "total": 429,
-      "testLines": 0,
       "files": [
         "bin/lsp.ts",
         "bin/leak-probe.ts"
-      ]
+      ],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
     },
     {
       "name": "harnesses",
@@ -129,10 +194,11 @@
         "sandbox"
       ],
       "level": 0,
-      "lines": 0,
-      "total": 1307,
-      "testLines": 0,
-      "files": []
+      "lines": 1307,
+      "files": [],
+      "docs": [],
+      "testLines": 4705,
+      "symbols": []
     },
     {
       "name": "claude harness",
@@ -142,10 +208,16 @@
       "relies": [],
       "level": 1,
       "lines": 166,
-      "total": 166,
-      "testLines": 110,
       "files": [
         "harnesses/claude.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#reactive-totals",
+        "docs/sandbox.md#harnesses"
+      ],
+      "testLines": 110,
+      "symbols": [
+        "harnesses/claude.ts#claude"
       ]
     },
     {
@@ -156,10 +228,16 @@
       "relies": [],
       "level": 1,
       "lines": 140,
-      "total": 140,
-      "testLines": 1415,
       "files": [
         "harnesses/codex.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#reactive-totals",
+        "docs/sandbox.md#harnesses"
+      ],
+      "testLines": 1415,
+      "symbols": [
+        "harnesses/codex.ts#makeCodexHarness"
       ]
     },
     {
@@ -170,10 +248,16 @@
       "relies": [],
       "level": 1,
       "lines": 199,
-      "total": 199,
-      "testLines": 110,
       "files": [
         "harnesses/opencode.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#reactive-totals",
+        "docs/sandbox.md#harnesses"
+      ],
+      "testLines": 110,
+      "symbols": [
+        "harnesses/opencode.ts#opencode"
       ]
     },
     {
@@ -184,10 +268,16 @@
       "relies": [],
       "level": 1,
       "lines": 157,
-      "total": 157,
-      "testLines": 110,
       "files": [
         "harnesses/pi.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#reactive-totals",
+        "docs/sandbox.md#harnesses"
+      ],
+      "testLines": 110,
+      "symbols": [
+        "harnesses/pi.ts#pi"
       ]
     },
     {
@@ -198,11 +288,12 @@
       "relies": [],
       "level": 1,
       "lines": 41,
-      "total": 41,
-      "testLines": 0,
       "files": [
         "harnesses/helpers.ts"
-      ]
+      ],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
     },
     {
       "name": "providers",
@@ -212,10 +303,17 @@
       "relies": [],
       "level": 1,
       "lines": 182,
-      "total": 182,
-      "testLines": 154,
       "files": [
         "harnesses/providers.ts"
+      ],
+      "docs": [
+        "docs/local.md#models",
+        "docs/sandbox.md#providers"
+      ],
+      "testLines": 154,
+      "symbols": [
+        "harnesses/providers.ts#makeProviders",
+        "harnesses/providers.ts#chatgpt"
       ]
     },
     {
@@ -225,11 +323,16 @@
       "labels": [],
       "relies": [],
       "level": 1,
-      "lines": 13,
-      "total": 2451,
-      "testLines": 3834,
+      "lines": 2451,
       "files": [
         "src/plugins/index.ts"
+      ],
+      "docs": [
+        "docs/workflows.md#schedule"
+      ],
+      "testLines": 10813,
+      "symbols": [
+        "src/plugins/index.ts#schedule"
       ]
     },
     {
@@ -243,11 +346,37 @@
       ],
       "level": 2,
       "lines": 1686,
-      "total": 1686,
-      "testLines": 4642,
       "files": [
         "src/plugins/github.ts",
         "src/plugins/subjects.ts"
+      ],
+      "docs": [
+        "docs/github.md",
+        "docs/github.md#webhooks",
+        "docs/github.md#run-records",
+        "docs/github.md#project-boards",
+        "docs/github.md#working-from-a-fork",
+        "docs/github.md#engine-startup",
+        "docs/plugins.md#containers",
+        "docs/plugins.md#settings",
+        "docs/plugins.md#run-hooks",
+        "docs/plugins.md#watch",
+        "docs/plugins.md#trackers",
+        "docs/proposals.md#pushes",
+        "docs/proposals.md#stacks-on-and-depends-on",
+        "docs/workflows.md#project-boards",
+        "docs/workflows.md#trust-and-scope",
+        "docs/workflows.md#commands-and-gestures"
+      ],
+      "testLines": 4642,
+      "symbols": [
+        "src/plugins/github.ts#makeGithub",
+        "src/plugins/github.ts#github",
+        "src/plugins/github.ts#readProjectToken",
+        "src/plugins/github.ts#readInstallationReach",
+        "src/plugins/github.ts#readBodyData",
+        "src/plugins/subjects.ts#makeSubjectHandlers",
+        "src/plugins/subjects.ts#parseIssueLinks"
       ]
     },
     {
@@ -261,10 +390,17 @@
       ],
       "level": 2,
       "lines": 108,
-      "total": 108,
-      "testLines": 221,
       "files": [
         "src/plugins/pulls.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#trackers",
+        "docs/plugins.md#the-folder-tracker"
+      ],
+      "testLines": 221,
+      "symbols": [
+        "src/plugins/pulls.ts#PullMerge",
+        "src/plugins/pulls.ts#mergePull"
       ]
     },
     {
@@ -279,10 +415,18 @@
       ],
       "level": 2,
       "lines": 152,
-      "total": 152,
-      "testLines": 1140,
       "files": [
         "src/plugins/posts.ts"
+      ],
+      "docs": [
+        "docs/proposals.md#pushes",
+        "docs/runs.md#run-links"
+      ],
+      "testLines": 1140,
+      "symbols": [
+        "src/plugins/posts.ts#whyUnpushable",
+        "src/plugins/posts.ts#makePushResult",
+        "src/plugins/posts.ts#formatBodyWithRunLink"
       ]
     },
     {
@@ -297,11 +441,18 @@
       ],
       "level": 2,
       "lines": 138,
-      "total": 138,
-      "testLines": 589,
       "files": [
         "src/plugins/webhook.ts",
         "src/plugins/poll.ts"
+      ],
+      "docs": [
+        "docs/github.md#webhooks",
+        "docs/plugins.md#watch"
+      ],
+      "testLines": 589,
+      "symbols": [
+        "src/plugins/poll.ts#pollEvery",
+        "src/plugins/webhook.ts#startGithubWebhook"
       ]
     },
     {
@@ -315,10 +466,19 @@
       ],
       "level": 2,
       "lines": 72,
-      "total": 72,
-      "testLines": 584,
       "files": [
         "src/plugins/defaults.ts"
+      ],
+      "docs": [
+        "docs/workflows.md#run-starts",
+        "docs/workflows.md#project-boards",
+        "docs/workflows.md#commands-and-gestures",
+        "docs/workflows.md#review-events"
+      ],
+      "testLines": 584,
+      "symbols": [
+        "src/plugins/defaults.ts#defaults",
+        "src/plugins/defaults.ts#reviewTriggers"
       ]
     },
     {
@@ -333,10 +493,16 @@
       ],
       "level": 2,
       "lines": 29,
-      "total": 29,
-      "testLines": 196,
       "files": [
         "src/plugins/board.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#settings",
+        "docs/plugins.md#run-hooks"
+      ],
+      "testLines": 196,
+      "symbols": [
+        "src/plugins/board.ts#Settings"
       ]
     },
     {
@@ -349,10 +515,16 @@
       ],
       "level": 2,
       "lines": 107,
-      "total": 107,
-      "testLines": 352,
       "files": [
         "src/plugins/limits.ts"
+      ],
+      "docs": [
+        "docs/workflows.md#limits-on-an-issue"
+      ],
+      "testLines": 352,
+      "symbols": [
+        "src/plugins/limits.ts#readLimits",
+        "src/plugins/limits.ts#formatRaise"
       ]
     },
     {
@@ -366,10 +538,16 @@
       ],
       "level": 2,
       "lines": 56,
-      "total": 56,
-      "testLines": 50,
       "files": [
         "src/plugins/schedule.ts"
+      ],
+      "docs": [
+        "docs/workflows.md#schedule"
+      ],
+      "testLines": 50,
+      "symbols": [
+        "src/plugins/schedule.ts#Schedule",
+        "src/plugins/schedule.ts#findNextSlot"
       ]
     },
     {
@@ -383,10 +561,15 @@
       ],
       "level": 2,
       "lines": 32,
-      "total": 32,
-      "testLines": 0,
       "files": [
         "src/plugins/eyes.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#run-hooks"
+      ],
+      "testLines": 0,
+      "symbols": [
+        "src/plugins/eyes.ts#eyes"
       ]
     },
     {
@@ -399,11 +582,12 @@
       ],
       "level": 2,
       "lines": 36,
-      "total": 36,
-      "testLines": 236,
       "files": [
         "src/plugins/auths.ts"
-      ]
+      ],
+      "docs": [],
+      "testLines": 236,
+      "symbols": []
     },
     {
       "name": "runner plugins",
@@ -416,10 +600,16 @@
       ],
       "level": 2,
       "lines": 22,
-      "total": 22,
-      "testLines": 169,
       "files": [
         "src/plugins/runners.ts"
+      ],
+      "docs": [
+        "docs/sandbox.md#runners"
+      ],
+      "testLines": 169,
+      "symbols": [
+        "src/plugins/runners.ts#local",
+        "src/plugins/runners.ts#box"
       ]
     },
     {
@@ -430,10 +620,18 @@
       "relies": [],
       "level": 1,
       "lines": 133,
-      "total": 133,
-      "testLines": 0,
       "files": [
         "src/plugins/host.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#containers",
+        "docs/plugins.md#settings"
+      ],
+      "testLines": 0,
+      "symbols": [
+        "src/plugins/host.ts#describePlugin",
+        "src/plugins/host.ts#serveGroup",
+        "src/plugins/host.ts#findLoss"
       ]
     },
     {
@@ -445,10 +643,11 @@
         "what a plugin can add: runners"
       ],
       "level": 1,
-      "lines": 0,
-      "total": 2263,
-      "testLines": 0,
-      "files": []
+      "lines": 2263,
+      "files": [],
+      "docs": [],
+      "testLines": 3124,
+      "symbols": []
     },
     {
       "name": "docker runner",
@@ -458,10 +657,29 @@
       "relies": [],
       "level": 2,
       "lines": 694,
-      "total": 694,
-      "testLines": 1341,
       "files": [
         "src/plugins/runners/docker.ts"
+      ],
+      "docs": [
+        "docs/bench.md#cases-and-arms",
+        "docs/local.md",
+        "docs/reference.md#settingsyaml",
+        "docs/sandbox.md#the-sandbox",
+        "docs/sandbox.md#the-network",
+        "docs/sandbox.md#environments",
+        "docs/sandbox.md#toolchains",
+        "docs/sandbox.md#a-graphs-own-image",
+        "docs/sandbox.md#harnesses",
+        "docs/sandbox.md#secrets-on-the-host"
+      ],
+      "testLines": 1341,
+      "symbols": [
+        "src/plugins/runners/docker.ts#dockerRunner",
+        "src/plugins/runners/docker.ts#readImage",
+        "src/plugins/runners/docker.ts#ensureDockerHost",
+        "src/plugins/runners/docker.ts#dockerArgs",
+        "src/plugins/runners/docker.ts#ensureImage",
+        "src/plugins/runners/docker.ts#limits"
       ]
     },
     {
@@ -472,10 +690,20 @@
       "relies": [],
       "level": 2,
       "lines": 372,
-      "total": 372,
-      "testLines": 505,
       "files": [
         "src/plugins/runners/remote.ts"
+      ],
+      "docs": [
+        "docs/hosting.md#cloudflare",
+        "docs/plugins.md#runners",
+        "docs/proposals.md",
+        "docs/sandbox.md#runners"
+      ],
+      "testLines": 505,
+      "symbols": [
+        "src/plugins/runners/remote.ts#makeBoxRunner",
+        "src/plugins/runners/remote.ts#boxRunner",
+        "src/plugins/runners/remote.ts#whyBoxRefused"
       ]
     },
     {
@@ -486,10 +714,20 @@
       "relies": [],
       "level": 2,
       "lines": 686,
-      "total": 686,
-      "testLines": 2336,
       "files": [
         "src/plugins/runners/env.ts"
+      ],
+      "docs": [
+        "docs/sandbox.md#the-network",
+        "docs/sandbox.md#environments",
+        "docs/sandbox.md#toolchains",
+        "docs/sandbox.md#disk"
+      ],
+      "testLines": 2336,
+      "symbols": [
+        "src/plugins/runners/env.ts#createSandboxSetup",
+        "src/plugins/runners/env.ts#readSandboxSetup",
+        "src/plugins/runners/env.ts#removeOrphanedVolumes"
       ]
     },
     {
@@ -500,10 +738,18 @@
       "relies": [],
       "level": 2,
       "lines": 441,
-      "total": 441,
-      "testLines": 1109,
       "files": [
         "src/plugins/runners/disk.ts"
+      ],
+      "docs": [
+        "docs/runs.md#the-data-folder",
+        "docs/sandbox.md#disk"
+      ],
+      "testLines": 1109,
+      "symbols": [
+        "src/plugins/runners/disk.ts#readEnvRefs",
+        "src/plugins/runners/disk.ts#removeStaleCaches",
+        "src/plugins/runners/disk.ts#ensureFreeDisk"
       ]
     },
     {
@@ -516,10 +762,15 @@
       ],
       "level": 2,
       "lines": 70,
-      "total": 70,
-      "testLines": 283,
       "files": [
         "src/plugins/runners/serve.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#runners"
+      ],
+      "testLines": 283,
+      "symbols": [
+        "src/plugins/runners/serve.ts#makeRunnerPlugin"
       ]
     },
     {
@@ -534,13 +785,46 @@
       ],
       "level": 0,
       "lines": 849,
-      "total": 849,
-      "testLines": 10403,
       "files": [
         "src/main.ts",
         "src/engine.ts",
         "src/actions.ts",
         "src/services.ts"
+      ],
+      "docs": [
+        "docs/cli.md#environment",
+        "docs/github.md#the-key",
+        "docs/index.md#run",
+        "docs/index.md#where-plugin-code-runs",
+        "docs/local.md#first-run",
+        "docs/local.md#named-instances-and-settings",
+        "docs/local.md#loop-controls",
+        "docs/plugin-examples.md#dry-run",
+        "docs/plugin-examples.md#json-files",
+        "docs/plugins.md#watch",
+        "docs/plugins.md#trackers",
+        "docs/plugins.md#the-folder-tracker",
+        "docs/plugins.md#auth",
+        "docs/plugins.md#studio-pages",
+        "docs/runs.md#the-data-folder",
+        "docs/runs.md#instanceyaml",
+        "docs/runs.md#metadata",
+        "docs/runs.md#check-logs",
+        "docs/sandbox.md#runners",
+        "docs/sandbox.md#toolchains",
+        "docs/sandbox.md#settings",
+        "docs/sandbox.md#secrets-on-the-host"
+      ],
+      "testLines": 10403,
+      "symbols": [
+        "src/services.ts#pickTracker",
+        "src/main.ts#readInstanceEnv",
+        "src/services.ts#readSettings",
+        "src/main.ts#readEngineEnv",
+        "src/main.ts#start",
+        "src/services.ts#hostSettings",
+        "src/main.ts#findTemporaryPaths",
+        "src/main.ts#removeShellSettings"
       ]
     },
     {
@@ -553,11 +837,33 @@
       ],
       "level": 0,
       "lines": 329,
-      "total": 329,
-      "testLines": 5425,
       "files": [
         "src/instance.ts",
         "src/settings.ts"
+      ],
+      "docs": [
+        "docs/cli.md#flags",
+        "docs/github.md#engine-startup",
+        "docs/local.md",
+        "docs/local.md#first-run",
+        "docs/local.md#local-runs",
+        "docs/local.md#named-instances-and-settings",
+        "docs/plugins.md#the-folder-tracker",
+        "docs/reference.md#graph-selection",
+        "docs/runs.md#the-data-folder",
+        "docs/runs.md#backup-and-restore",
+        "docs/runs.md#instanceyaml",
+        "docs/runs.md#imported-runs"
+      ],
+      "testLines": 5425,
+      "symbols": [
+        "src/instance.ts#ensureInstance",
+        "src/instance.ts#writeImportedRun",
+        "src/settings.ts#InstanceFile",
+        "src/instance.ts#ensureGraph",
+        "src/instance.ts#readInstance",
+        "src/instance.ts#ensureBase",
+        "src/instance.ts#readPickedInstance"
       ]
     },
     {
@@ -567,11 +873,35 @@
       "labels": [],
       "relies": [],
       "level": 0,
-      "lines": 452,
-      "total": 1408,
-      "testLines": 6648,
+      "lines": 1408,
       "files": [
         "src/folder.ts"
+      ],
+      "docs": [
+        "docs/checks.md#end-checks",
+        "docs/index.md",
+        "docs/index.md#terms",
+        "docs/plugins.md#settings",
+        "docs/reference.md",
+        "docs/reference.md#graph-selection",
+        "docs/reference.md#settingsyaml",
+        "docs/reference.md#agents",
+        "docs/reference.md#skills",
+        "docs/runs.md#the-check-record",
+        "docs/sandbox.md#harnesses",
+        "docs/workflows.md#run-starts",
+        "docs/workflows.md#base-and-graph-changes"
+      ],
+      "testLines": 20853,
+      "symbols": [
+        "src/folder.ts#loadGraph",
+        "src/folder.ts#compile",
+        "src/folder.ts#SkillFile",
+        "src/folder.ts#compileTriggers",
+        "src/folder.ts#Graph",
+        "src/folder.ts#GraphSettings",
+        "src/folder.ts#Limits",
+        "src/folder.ts#markdown"
       ]
     },
     {
@@ -582,10 +912,33 @@
       "relies": [],
       "level": 1,
       "lines": 427,
-      "total": 427,
-      "testLines": 15136,
       "files": [
         "src/workflow.ts"
+      ],
+      "docs": [
+        "docs/checks.md#end-checks",
+        "docs/index.md#run",
+        "docs/index.md#terms",
+        "docs/plugins.md#the-folder-tracker",
+        "docs/reference.md#workflows",
+        "docs/reference.md#steps",
+        "docs/reference.md#sessions",
+        "docs/workflows.md",
+        "docs/workflows.md#dispatch",
+        "docs/workflows.md#tries-and-waits",
+        "docs/workflows.md#needs-and-steps-that-run-together",
+        "docs/workflows.md#retros"
+      ],
+      "testLines": 15136,
+      "symbols": [
+        "src/workflow.ts#transition",
+        "src/workflow.ts#compileWorkflow",
+        "src/workflow.ts#begin",
+        "src/workflow.ts#Step",
+        "src/workflow.ts#findTrustedLabel",
+        "src/workflow.ts#WorkflowFrontmatter",
+        "src/workflow.ts#formatTemplate",
+        "src/workflow.ts#StepFile"
       ]
     },
     {
@@ -598,9 +951,10 @@
       ],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "agents",
@@ -612,10 +966,24 @@
       ],
       "level": 1,
       "lines": 339,
-      "total": 339,
-      "testLines": 2046,
       "files": [
         "src/context.ts"
+      ],
+      "docs": [
+        "docs/checks.md#reading-traces",
+        "docs/sandbox.md#secrets-on-the-host",
+        "docs/workflows.md#commands-and-gestures",
+        "docs/workflows.md#tries-and-waits",
+        "docs/workflows.md#status-on-the-issue"
+      ],
+      "testLines": 2046,
+      "symbols": [
+        "src/context.ts#transcript",
+        "src/context.ts#formatRedactedText",
+        "src/context.ts#proposeQuestion",
+        "src/context.ts#context",
+        "src/context.ts#findIssueStatus",
+        "src/context.ts#formatStatusHeader"
       ]
     },
     {
@@ -626,10 +994,26 @@
       "relies": [],
       "level": 1,
       "lines": 190,
-      "total": 190,
-      "testLines": 946,
       "files": [
         "src/result.ts"
+      ],
+      "docs": [
+        "docs/checks.md#results",
+        "docs/checks.md#judges",
+        "docs/plugins.md#reactive-totals",
+        "docs/reference.md#checks",
+        "docs/runs.md#totals"
+      ],
+      "testLines": 946,
+      "symbols": [
+        "src/result.ts#readScriptResult",
+        "src/result.ts#defaultReturns",
+        "src/result.ts#defaultPass",
+        "src/result.ts#makeResultServer",
+        "src/result.ts#Measure",
+        "src/result.ts#makeNextValue",
+        "src/result.ts#ResultType",
+        "src/result.ts#findMismatch"
       ]
     },
     {
@@ -640,9 +1024,10 @@
       "relies": [],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "folder settings",
@@ -654,9 +1039,10 @@
       ],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "plugin system",
@@ -665,15 +1051,43 @@
       "labels": [],
       "relies": [],
       "level": 0,
-      "lines": 1711,
-      "total": 4653,
-      "testLines": 8060,
+      "lines": 4653,
       "files": [
         "src/plugin.ts",
         "src/define.ts",
         "src/serve.ts",
         "src/dispatch.ts",
         "src/tools.ts"
+      ],
+      "docs": [
+        "docs/cli.md#verbs",
+        "docs/github.md#webhooks",
+        "docs/index.md",
+        "docs/index.md#where-plugin-code-runs",
+        "docs/plugins.md",
+        "docs/plugins.md#containers",
+        "docs/plugins.md#settings",
+        "docs/plugins.md#reactive-totals",
+        "docs/plugins.md#event-hooks",
+        "docs/plugins.md#watch",
+        "docs/plugins.md#the-folder-tracker",
+        "docs/plugins.md#runners",
+        "docs/plugins.md#syntax",
+        "docs/plugins.md#studio-pages",
+        "docs/runs.md#the-data-folder",
+        "docs/sandbox.md#secrets-on-the-host",
+        "docs/workflows.md#review-events"
+      ],
+      "testLines": 14647,
+      "symbols": [
+        "src/plugin.ts#readPlugins",
+        "src/serve.ts#startGroup",
+        "src/plugin.ts#CliVerb",
+        "src/tools.ts#startTools",
+        "src/dispatch.ts#makeDispatch",
+        "src/define.ts#definePlugin",
+        "src/plugin.ts#readPluginEnv",
+        "src/plugin.ts#tool"
       ]
     },
     {
@@ -686,9 +1100,10 @@
       ],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "what a plugin can add: hooks",
@@ -698,9 +1113,10 @@
       "relies": [],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "what a plugin can add: pages",
@@ -712,10 +1128,16 @@
       ],
       "level": 1,
       "lines": 40,
-      "total": 40,
-      "testLines": 26,
       "files": [
         "src/page.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#studio-pages"
+      ],
+      "testLines": 26,
+      "symbols": [
+        "src/page.ts#PageData",
+        "src/page.ts#PageHost"
       ]
     },
     {
@@ -728,11 +1150,12 @@
       ],
       "level": 1,
       "lines": 6,
-      "total": 6,
-      "testLines": 1003,
       "files": [
         "src/runners.ts"
-      ]
+      ],
+      "docs": [],
+      "testLines": 1003,
+      "symbols": []
     },
     {
       "name": "what a plugin can add: trackers",
@@ -744,9 +1167,10 @@
       ],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "what a plugin can add: syntax",
@@ -758,9 +1182,10 @@
       ],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "what a plugin can add: settings",
@@ -772,9 +1197,10 @@
       ],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "what a plugin can add: auth",
@@ -784,9 +1210,10 @@
       "relies": [],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "what a plugin can add: keys",
@@ -798,10 +1225,20 @@
       ],
       "level": 1,
       "lines": 119,
-      "total": 119,
-      "testLines": 1113,
       "files": [
         "src/keys.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#settings",
+        "docs/reference.md#workflows",
+        "docs/workflows.md#limits-on-an-issue"
+      ],
+      "testLines": 1113,
+      "symbols": [
+        "src/keys.ts#readKey",
+        "src/keys.ts#compileKeys",
+        "src/keys.ts#splitWorkflowKeys",
+        "src/keys.ts#makeKeyClaims"
       ]
     },
     {
@@ -814,9 +1251,10 @@
       ],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "what a plugin can add: watch",
@@ -828,9 +1266,10 @@
       ],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "what a plugin can add: commands",
@@ -842,9 +1281,10 @@
       ],
       "level": 1,
       "lines": 0,
-      "total": 0,
+      "files": [],
+      "docs": [],
       "testLines": 0,
-      "files": []
+      "symbols": []
     },
     {
       "name": "what a plugin can add: requests",
@@ -854,10 +1294,21 @@
       "relies": [],
       "level": 1,
       "lines": 193,
-      "total": 193,
-      "testLines": 853,
       "files": [
         "src/requests.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#containers",
+        "docs/plugins.md#run-hooks",
+        "docs/plugins.md#runners",
+        "docs/plugins.md#auth"
+      ],
+      "testLines": 853,
+      "symbols": [
+        "src/requests.ts#runRequest",
+        "src/requests.ts#SessionResult",
+        "src/requests.ts#RunCommand",
+        "src/requests.ts#CheckLogin"
       ]
     },
     {
@@ -869,15 +1320,36 @@
         "harnesses"
       ],
       "level": 0,
-      "lines": 816,
-      "total": 3079,
-      "testLines": 19413,
+      "lines": 3079,
       "files": [
         "src/sandbox.ts",
         "src/command.ts",
         "src/mirror.ts",
         "src/git.ts",
         "src/session.ts"
+      ],
+      "docs": [
+        "docs/github.md#working-from-a-fork",
+        "docs/index.md#terms",
+        "docs/patterns.md#checks",
+        "docs/plugins.md#runners",
+        "docs/reference.md#graph-selection",
+        "docs/runs.md#backup-and-restore",
+        "docs/runs.md#runjson",
+        "docs/runs.md#checkouts",
+        "docs/sandbox.md#the-sandbox",
+        "docs/sandbox.md#secrets-on-the-host"
+      ],
+      "testLines": 20000,
+      "symbols": [
+        "src/mirror.ts#makeSandbox",
+        "src/session.ts#Session",
+        "src/sandbox.ts#sandboxPaths",
+        "src/sandbox.ts#Sandbox",
+        "src/sandbox.ts#Runner",
+        "src/command.ts#readCommandLines",
+        "src/mirror.ts#getCachePath",
+        "src/git.ts#readEngineVersions"
       ]
     },
     {
@@ -889,12 +1361,24 @@
         "events"
       ],
       "level": 0,
-      "lines": 217,
-      "total": 456,
-      "testLines": 17644,
+      "lines": 456,
       "files": [
         "src/trackers.ts",
         "src/subjects.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#trackers",
+        "docs/runs.md#the-data-folder"
+      ],
+      "testLines": 18509,
+      "symbols": [
+        "src/subjects.ts#RestoreRuns",
+        "src/subjects.ts#ReadTracker",
+        "src/subjects.ts#ReadCheckoutToken",
+        "src/subjects.ts#CheckoutCredential",
+        "src/subjects.ts#WriteSubject",
+        "src/subjects.ts#SubjectClose",
+        "src/subjects.ts#writeSubject"
       ]
     },
     {
@@ -907,10 +1391,28 @@
       ],
       "level": 1,
       "lines": 239,
-      "total": 239,
-      "testLines": 2336,
       "files": [
         "src/verbs.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#run-hooks",
+        "docs/plugins.md#event-hooks",
+        "docs/plugins.md#syntax",
+        "docs/workflows.md#run-starts",
+        "docs/workflows.md#commands-and-gestures",
+        "docs/workflows.md#review-events",
+        "docs/workflows.md#tries-and-waits"
+      ],
+      "testLines": 2336,
+      "symbols": [
+        "src/verbs.ts#verbTable",
+        "src/verbs.ts#pickEventMove",
+        "src/verbs.ts#makeEventWithCall",
+        "src/verbs.ts#findTriggerCalls",
+        "src/verbs.ts#formatRefusal",
+        "src/verbs.ts#pickVerbTarget",
+        "src/verbs.ts#getEventOutcome",
+        "src/verbs.ts#mergeOutcomes"
       ]
     },
     {
@@ -923,10 +1425,11 @@
         "sandbox"
       ],
       "level": 0,
-      "lines": 0,
-      "total": 6793,
-      "testLines": 0,
-      "files": []
+      "lines": 6793,
+      "files": [],
+      "docs": [],
+      "testLines": 38714,
+      "symbols": []
     },
     {
       "name": "run store",
@@ -936,13 +1439,39 @@
       "relies": [],
       "level": 1,
       "lines": 653,
-      "total": 653,
-      "testLines": 28159,
       "files": [
         "src/store.ts",
         "src/read.ts",
         "src/labels.ts",
         "src/owner.ts"
+      ],
+      "docs": [
+        "docs/cli.md#verbs",
+        "docs/index.md#run",
+        "docs/local.md#local-runs",
+        "docs/local.md#loop-controls",
+        "docs/plugins.md",
+        "docs/plugins.md#settings",
+        "docs/plugins.md#studio-pages",
+        "docs/proposals.md",
+        "docs/runs.md#the-data-folder",
+        "docs/runs.md#runjson",
+        "docs/runs.md#imported-runs",
+        "docs/runs.md#metadata",
+        "docs/runs.md#run-labels",
+        "docs/runs.md#check-logs",
+        "docs/sandbox.md#environments"
+      ],
+      "testLines": 28159,
+      "symbols": [
+        "src/store.ts#fileStore",
+        "src/owner.ts#readLoopHolder",
+        "src/read.ts#readFileUnder",
+        "src/owner.ts#createLoopLock",
+        "src/read.ts#findPathUnder",
+        "src/store.ts#writeIdleRunsCompressed",
+        "src/read.ts#parseJsonlRows",
+        "src/labels.ts#writeRunLabels"
       ]
     },
     {
@@ -953,11 +1482,31 @@
       "relies": [],
       "level": 1,
       "lines": 507,
-      "total": 507,
-      "testLines": 24706,
       "files": [
         "src/status.ts",
         "src/types.ts"
+      ],
+      "docs": [
+        "docs/checks.md#the-results-tab",
+        "docs/index.md#terms",
+        "docs/reference.md#settingsyaml",
+        "docs/reference.md#agents",
+        "docs/reference.md#checks",
+        "docs/runs.md#the-data-folder",
+        "docs/runs.md#runjson",
+        "docs/runs.md#the-trace",
+        "docs/runs.md#the-check-record"
+      ],
+      "testLines": 24706,
+      "symbols": [
+        "src/types.ts#Agent",
+        "src/types.ts#Check",
+        "src/types.ts#Run",
+        "src/types.ts#Trace",
+        "src/types.ts#isWaitingOnPeople",
+        "src/types.ts#CommandLimits",
+        "src/types.ts#sandboxImage",
+        "src/types.ts#ResultRoot"
       ]
     },
     {
@@ -968,10 +1517,17 @@
       "relies": [],
       "level": 1,
       "lines": 121,
-      "total": 121,
-      "testLines": 10885,
       "files": [
         "src/proposal.ts"
+      ],
+      "docs": [
+        "docs/index.md#terms",
+        "docs/proposals.md#kinds"
+      ],
+      "testLines": 10885,
+      "symbols": [
+        "src/proposal.ts#AgentProposal",
+        "src/proposal.ts#Proposal"
       ]
     },
     {
@@ -982,10 +1538,15 @@
       "relies": [],
       "level": 1,
       "lines": 138,
-      "total": 138,
-      "testLines": 13604,
       "files": [
         "src/event.ts"
+      ],
+      "docs": [
+        "docs/workflows.md#status-on-the-issue"
+      ],
+      "testLines": 13604,
+      "symbols": [
+        "src/event.ts#issueStatuses"
       ]
     },
     {
@@ -996,12 +1557,21 @@
       "relies": [],
       "level": 1,
       "lines": 184,
-      "total": 184,
-      "testLines": 3368,
       "files": [
         "src/trace.ts",
         "src/stats.ts",
         "src/prices.ts"
+      ],
+      "docs": [
+        "docs/checks.md#the-results-tab",
+        "docs/runs.md#the-check-record",
+        "docs/sandbox.md#settings"
+      ],
+      "testLines": 3368,
+      "symbols": [
+        "src/trace.ts#findLatestChecks",
+        "src/prices.ts#readPrices",
+        "src/trace.ts#formatSpend"
       ]
     },
     {
@@ -1014,10 +1584,15 @@
       ],
       "level": 1,
       "lines": 126,
-      "total": 126,
-      "testLines": 369,
       "files": [
         "src/results.ts"
+      ],
+      "docs": [
+        "docs/checks.md#the-results-tab"
+      ],
+      "testLines": 369,
+      "symbols": [
+        "src/results.ts#sumHumanInteractions"
       ]
     },
     {
@@ -1028,12 +1603,20 @@
       "relies": [],
       "level": 0,
       "lines": 120,
-      "total": 120,
-      "testLines": 923,
       "files": [
         "src/hash.ts",
         "src/meta.ts",
         "src/retired.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#settings",
+        "docs/runs.md#metadata"
+      ],
+      "testLines": 923,
+      "symbols": [
+        "src/meta.ts#ownerPattern",
+        "src/meta.ts#PluginMetadata",
+        "src/meta.ts#makeContinuedMeta"
       ]
     },
     {
@@ -1044,10 +1627,30 @@
       "relies": [],
       "level": 1,
       "lines": 422,
-      "total": 422,
-      "testLines": 4145,
       "files": [
         "src/harnesses.ts"
+      ],
+      "docs": [
+        "docs/cli.md#environment",
+        "docs/index.md",
+        "docs/reference.md#workflows",
+        "docs/reference.md#agents",
+        "docs/runs.md#the-trace",
+        "docs/sandbox.md#harnesses",
+        "docs/sandbox.md#providers",
+        "docs/sandbox.md#settings",
+        "docs/workflows.md#trust-and-scope"
+      ],
+      "testLines": 4145,
+      "symbols": [
+        "src/harnesses.ts#harnessSession",
+        "src/harnesses.ts#getSettings",
+        "src/harnesses.ts#harnessChoice",
+        "src/harnesses.ts#readConfigFile",
+        "src/harnesses.ts#readHarnessFile",
+        "src/harnesses.ts#subtractUsage",
+        "src/harnesses.ts#Harness",
+        "src/harnesses.ts#Provider"
       ]
     },
     {
@@ -1060,12 +1663,38 @@
       ],
       "level": 1,
       "lines": 1069,
-      "total": 1069,
-      "testLines": 14692,
       "files": [
         "src/run/scan.ts",
         "src/run/pool.ts",
         "src/run/sync.ts"
+      ],
+      "docs": [
+        "docs/cli.md#verbs",
+        "docs/index.md#run",
+        "docs/local.md#loop-controls",
+        "docs/runs.md#the-data-folder",
+        "docs/runs.md#checkouts",
+        "docs/workflows.md#run-starts",
+        "docs/workflows.md#schedule",
+        "docs/workflows.md#project-boards",
+        "docs/workflows.md#commands-and-gestures",
+        "docs/workflows.md#dispatch",
+        "docs/workflows.md#routing",
+        "docs/workflows.md#tries-and-waits",
+        "docs/workflows.md#base-and-graph-changes",
+        "docs/workflows.md#order-and-limits",
+        "docs/workflows.md#retros"
+      ],
+      "testLines": 14692,
+      "symbols": [
+        "src/run/sync.ts#startTriggeredRuns",
+        "src/run/scan.ts#scanInbox",
+        "src/run/pool.ts#syncTracker",
+        "src/run/scan.ts#scanIssuesAndRunningRuns",
+        "src/run/sync.ts#deliverEventsToWaitingRuns",
+        "src/run/sync.ts#catchUpWaitingRuns",
+        "src/run/sync.ts#readSync",
+        "src/run/pool.ts#makeDrivePool"
       ]
     },
     {
@@ -1079,11 +1708,40 @@
       ],
       "level": 1,
       "lines": 591,
-      "total": 591,
-      "testLines": 6628,
       "files": [
         "src/run/inbox.ts",
         "src/run/events.ts"
+      ],
+      "docs": [
+        "docs/index.md#terms",
+        "docs/plugins.md#containers",
+        "docs/plugins.md#settings",
+        "docs/plugins.md#run-hooks",
+        "docs/plugins.md#reactive-totals",
+        "docs/plugins.md#event-hooks",
+        "docs/plugins.md#watch",
+        "docs/plugins.md#syntax",
+        "docs/runs.md#the-data-folder",
+        "docs/runs.md#the-trace",
+        "docs/runs.md#totals",
+        "docs/workflows.md#project-boards",
+        "docs/workflows.md#trust-and-scope",
+        "docs/workflows.md#routing",
+        "docs/workflows.md#tries-and-waits",
+        "docs/workflows.md#limits-on-an-issue",
+        "docs/workflows.md#order-and-limits",
+        "docs/workflows.md#retros"
+      ],
+      "testLines": 6628,
+      "symbols": [
+        "src/run/events.ts#readHooks",
+        "src/run/events.ts#readRunSpend",
+        "src/run/events.ts#readHookMoves",
+        "src/run/events.ts#isRetro",
+        "src/run/events.ts#runHooks",
+        "src/run/events.ts#callHook",
+        "src/run/events.ts#runSessionHooks",
+        "src/run/inbox.ts#appendInboxEvents"
       ]
     },
     {
@@ -1097,11 +1755,30 @@
       ],
       "level": 1,
       "lines": 305,
-      "total": 305,
-      "testLines": 545,
       "files": [
         "src/run/start.ts",
         "src/run/item.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#run-hooks",
+        "docs/proposals.md#issue-filing",
+        "docs/proposals.md#stacks-on-and-depends-on",
+        "docs/runs.md#the-data-folder",
+        "docs/runs.md#runjson",
+        "docs/runs.md#the-trace",
+        "docs/workflows.md#dispatch",
+        "docs/workflows.md#routing"
+      ],
+      "testLines": 545,
+      "symbols": [
+        "src/run/start.ts#createIssues",
+        "src/run/start.ts#startRun",
+        "src/run/item.ts#makeItemData",
+        "src/run/start.ts#deepest",
+        "src/run/start.ts#queueVerbCall",
+        "src/run/start.ts#findUndispatchable",
+        "src/run/start.ts#startProposedRun",
+        "src/run/start.ts#pickCallRun"
       ]
     },
     {
@@ -1116,12 +1793,35 @@
       ],
       "level": 1,
       "lines": 498,
-      "total": 498,
-      "testLines": 10469,
       "files": [
         "src/run/steps.ts",
         "src/run/instruction.ts",
         "src/run/aside.ts"
+      ],
+      "docs": [
+        "docs/checks.md#judges",
+        "docs/cli.md#verbs",
+        "docs/index.md#run",
+        "docs/plugins.md#reactive-totals",
+        "docs/runs.md#runjson",
+        "docs/runs.md#metadata",
+        "docs/runs.md#checkouts",
+        "docs/sandbox.md#the-sandbox",
+        "docs/sandbox.md#the-network",
+        "docs/sandbox.md#environments",
+        "docs/workflows.md#dispatch",
+        "docs/workflows.md#tries-and-waits",
+        "docs/workflows.md#limits-on-an-issue",
+        "docs/workflows.md#order-and-limits",
+        "docs/workflows.md#retros"
+      ],
+      "testLines": 10469,
+      "symbols": [
+        "src/run/steps.ts#runSteps",
+        "src/run/instruction.ts#runInstruction",
+        "src/run/aside.ts#runAside",
+        "src/run/instruction.ts#startVerbRun",
+        "src/run/aside.ts#runAsideHooks"
       ]
     },
     {
@@ -1136,10 +1836,28 @@
       ],
       "level": 1,
       "lines": 430,
-      "total": 430,
-      "testLines": 1935,
       "files": [
         "src/run/execute.ts"
+      ],
+      "docs": [
+        "docs/checks.md#judges",
+        "docs/index.md#run",
+        "docs/plugins.md#settings",
+        "docs/plugins.md#reactive-totals",
+        "docs/proposals.md",
+        "docs/reference.md#sessions",
+        "docs/runs.md#the-data-folder",
+        "docs/sandbox.md#the-sandbox",
+        "docs/workflows.md#order-and-limits"
+      ],
+      "testLines": 1935,
+      "symbols": [
+        "src/run/execute.ts#openSession",
+        "src/run/execute.ts#runSession",
+        "src/run/execute.ts#runJudge",
+        "src/run/execute.ts#waitForSlot",
+        "src/run/execute.ts#readOutput",
+        "src/run/execute.ts#makeSlots"
       ]
     },
     {
@@ -1153,10 +1871,27 @@
       ],
       "level": 1,
       "lines": 674,
-      "total": 674,
-      "testLines": 1851,
       "files": [
         "src/run/attempt.ts"
+      ],
+      "docs": [
+        "docs/checks.md#reading-traces",
+        "docs/proposals.md",
+        "docs/proposals.md#kinds",
+        "docs/proposals.md#proposal-order",
+        "docs/proposals.md#pushes",
+        "docs/reference.md#steps",
+        "docs/reference.md#sessions",
+        "docs/workflows.md#tries-and-waits",
+        "docs/workflows.md#base-and-graph-changes"
+      ],
+      "testLines": 1851,
+      "symbols": [
+        "src/run/attempt.ts#runAttempt",
+        "src/run/attempt.ts#pickTryOutcome",
+        "src/run/attempt.ts#proposalExamples",
+        "src/run/attempt.ts#parseProposals",
+        "src/run/attempt.ts#findUngranted"
       ]
     },
     {
@@ -1169,10 +1904,29 @@
       ],
       "level": 1,
       "lines": 487,
-      "total": 487,
-      "testLines": 2748,
       "files": [
         "src/run/check.ts"
+      ],
+      "docs": [
+        "docs/checks.md",
+        "docs/checks.md#results",
+        "docs/checks.md#judges",
+        "docs/checks.md#script-variables",
+        "docs/checks.md#reading-traces",
+        "docs/checks.md#end-checks",
+        "docs/proposals.md#kinds",
+        "docs/reference.md#sessions",
+        "docs/runs.md#imported-runs"
+      ],
+      "testLines": 2748,
+      "symbols": [
+        "src/run/check.ts#runOneCheck",
+        "src/run/check.ts#runStepChecks",
+        "src/run/check.ts#runChecksOnEndedRun",
+        "src/run/check.ts#makeScriptEnv",
+        "src/run/check.ts#getCheckFiles",
+        "src/run/check.ts#writeTraces",
+        "src/run/check.ts#runLaterChecks"
       ]
     },
     {
@@ -1187,10 +1941,24 @@
       ],
       "level": 1,
       "lines": 285,
-      "total": 285,
-      "testLines": 1411,
       "files": [
         "src/run/settle.ts"
+      ],
+      "docs": [
+        "docs/index.md#run",
+        "docs/proposals.md#kinds",
+        "docs/proposals.md#proposal-order",
+        "docs/runs.md#the-data-folder",
+        "docs/runs.md#totals",
+        "docs/runs.md#run-links",
+        "docs/workflows.md#status-on-the-issue"
+      ],
+      "testLines": 1411,
+      "symbols": [
+        "src/run/settle.ts#writeProposals",
+        "src/run/settle.ts#writeStatus",
+        "src/run/settle.ts#findAppliedBefore",
+        "src/run/settle.ts#writeOnce"
       ]
     },
     {
@@ -1203,10 +1971,18 @@
       ],
       "level": 1,
       "lines": 61,
-      "total": 61,
-      "testLines": 0,
       "files": [
         "src/run/checkout.ts"
+      ],
+      "docs": [
+        "docs/checks.md#script-variables",
+        "docs/reference.md#steps",
+        "docs/sandbox.md#the-network"
+      ],
+      "testLines": 0,
+      "symbols": [
+        "src/run/checkout.ts#runSetup",
+        "src/run/checkout.ts#defaultEachMax"
       ]
     },
     {
@@ -1219,11 +1995,21 @@
       ],
       "level": 1,
       "lines": 128,
-      "total": 128,
-      "testLines": 747,
       "files": [
         "src/run/live.ts",
         "src/run/watch.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#reactive-totals",
+        "docs/plugins.md#watch",
+        "docs/workflows.md#run-starts",
+        "docs/workflows.md#order-and-limits"
+      ],
+      "testLines": 747,
+      "symbols": [
+        "src/run/watch.ts#makeWatchHost",
+        "src/run/live.ts#startSessionWatch",
+        "src/run/watch.ts#whyRefused"
       ]
     },
     {
@@ -1236,12 +2022,25 @@
       ],
       "level": 1,
       "lines": 443,
-      "total": 443,
-      "testLines": 0,
       "files": [
         "src/run/pull/branch.ts",
         "src/run/pull/closed.ts",
         "src/run/pull/follow.ts"
+      ],
+      "docs": [
+        "docs/proposals.md#pushes",
+        "docs/proposals.md#stacks-on-and-depends-on",
+        "docs/workflows.md#commands-and-gestures",
+        "docs/workflows.md#base-and-graph-changes"
+      ],
+      "testLines": 0,
+      "symbols": [
+        "src/run/pull/follow.ts#runCatchUp",
+        "src/run/pull/branch.ts#findStackBase",
+        "src/run/pull/branch.ts#findHold",
+        "src/run/pull/follow.ts#runFollow",
+        "src/run/pull/closed.ts#readOwnBranch",
+        "src/run/pull/follow.ts#readBaseGain"
       ]
     },
     {
@@ -1254,10 +2053,18 @@
       ],
       "level": 1,
       "lines": 93,
-      "total": 93,
-      "testLines": 247,
       "files": [
         "src/run/totals.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#reactive-totals",
+        "docs/runs.md#totals"
+      ],
+      "testLines": 247,
+      "symbols": [
+        "src/run/totals.ts#readTotalTail",
+        "src/run/totals.ts#Total",
+        "src/run/totals.ts#readTotal"
       ]
     },
     {
@@ -1270,10 +2077,11 @@
         "graph folder"
       ],
       "level": 0,
-      "lines": 0,
-      "total": 9009,
-      "testLines": 0,
-      "files": []
+      "lines": 9009,
+      "files": [],
+      "docs": [],
+      "testLines": 4028,
+      "symbols": []
     },
     {
       "name": "app shell",
@@ -1283,14 +2091,19 @@
       "relies": [],
       "level": 1,
       "lines": 466,
-      "total": 466,
-      "testLines": 0,
       "files": [
         "studio/src/App.tsx",
         "studio/src/main.tsx",
         "studio/src/state.ts",
         "studio/src/NotFound.tsx",
         "studio/src/virtual.d.ts"
+      ],
+      "docs": [
+        "docs/plugins.md#studio-pages"
+      ],
+      "testLines": 0,
+      "symbols": [
+        "studio/src/state.ts#makeLiveJsonAtom"
       ]
     },
     {
@@ -1306,8 +2119,6 @@
       ],
       "level": 1,
       "lines": 2168,
-      "total": 2168,
-      "testLines": 476,
       "files": [
         "studio/src/graph/GraphPage.tsx",
         "studio/src/graph/OpenedDetails.tsx",
@@ -1320,7 +2131,10 @@
         "studio/src/graph/scenarios.ts",
         "studio/src/graph/trail.ts",
         "studio/src/graph/visits.ts"
-      ]
+      ],
+      "docs": [],
+      "testLines": 476,
+      "symbols": []
     },
     {
       "name": "runs view",
@@ -1333,8 +2147,6 @@
       ],
       "level": 1,
       "lines": 1715,
-      "total": 1715,
-      "testLines": 597,
       "files": [
         "studio/src/runs/RunPage.tsx",
         "studio/src/runs/RunsPage.tsx",
@@ -1342,6 +2154,15 @@
         "studio/src/runs/rows.tsx",
         "studio/src/runs/tools.tsx",
         "studio/src/runs/trace.ts"
+      ],
+      "docs": [
+        "docs/local.md#the-studio",
+        "docs/runs.md#run-links"
+      ],
+      "testLines": 597,
+      "symbols": [
+        "studio/src/runs/RunsPage.tsx#RunsPage",
+        "studio/src/runs/locate.ts#findLinkedRun"
       ]
     },
     {
@@ -1352,13 +2173,19 @@
       "relies": [],
       "level": 1,
       "lines": 1094,
-      "total": 1094,
-      "testLines": 1047,
       "files": [
         "studio/src/bench/BenchPage.tsx",
         "studio/src/bench/Forest.tsx",
         "studio/src/bench/Scatter.tsx",
         "studio/src/bench/data.ts"
+      ],
+      "docs": [
+        "docs/bench.md#cost-against-quality"
+      ],
+      "testLines": 1047,
+      "symbols": [
+        "studio/src/bench/BenchPage.tsx#BenchPage",
+        "studio/src/bench/Forest.tsx#BenchExcludeButton"
       ]
     },
     {
@@ -1371,14 +2198,19 @@
       ],
       "level": 1,
       "lines": 768,
-      "total": 768,
-      "testLines": 195,
       "files": [
         "studio/src/results/ResultChart.tsx",
         "studio/src/results/ResultTable.tsx",
         "studio/src/results/ResultsPage.tsx",
         "studio/src/results/data.ts",
         "studio/src/results/result.ts"
+      ],
+      "docs": [
+        "docs/checks.md#the-results-tab"
+      ],
+      "testLines": 195,
+      "symbols": [
+        "studio/src/results/ResultsPage.tsx#ResultsPage"
       ]
     },
     {
@@ -1389,11 +2221,12 @@
       "relies": [],
       "level": 1,
       "lines": 82,
-      "total": 82,
-      "testLines": 0,
       "files": [
         "studio/src/docs/DocsPage.tsx"
-      ]
+      ],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
     },
     {
       "name": "source view",
@@ -1403,12 +2236,13 @@
       "relies": [],
       "level": 1,
       "lines": 88,
-      "total": 88,
-      "testLines": 0,
       "files": [
         "studio/src/source/highlight.tsx",
         "studio/src/source/lang.ts"
-      ]
+      ],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
     },
     {
       "name": "data pages from plugins",
@@ -1420,12 +2254,28 @@
       ],
       "level": 1,
       "lines": 611,
-      "total": 611,
-      "testLines": 2022,
       "files": [
         "studio/src/DataPage.tsx",
         "studio/src/plugins.ts",
         "studio/plugins.ts"
+      ],
+      "docs": [
+        "docs/bench.md#cost-against-quality",
+        "docs/checks.md#the-results-tab",
+        "docs/index.md#where-plugin-code-runs",
+        "docs/local.md#the-studio",
+        "docs/plugins.md#studio-pages"
+      ],
+      "testLines": 2022,
+      "symbols": [
+        "studio/plugins.ts#readBenchPages",
+        "studio/plugins.ts#readResultsPage",
+        "studio/plugins.ts#makeStudioPagesPlugin",
+        "studio/plugins.ts#readStudioPages",
+        "studio/plugins.ts#makePageHost",
+        "studio/plugins.ts#readDataPages",
+        "studio/src/DataPage.tsx#DataPage",
+        "studio/plugins.ts#readPageFolders"
       ]
     },
     {
@@ -1438,8 +2288,6 @@
       ],
       "level": 1,
       "lines": 795,
-      "total": 795,
-      "testLines": 1276,
       "files": [
         "studio/auth.ts",
         "studio/dev.ts",
@@ -1447,6 +2295,24 @@
         "studio/served.ts",
         "studio/vite.config.ts",
         "studio/watch.ts"
+      ],
+      "docs": [
+        "docs/index.md#where-plugin-code-runs",
+        "docs/local.md#the-studio",
+        "docs/plugins.md#auth",
+        "docs/plugins.md#studio-pages",
+        "docs/sandbox.md#secrets-on-the-host"
+      ],
+      "testLines": 1276,
+      "symbols": [
+        "studio/auth.ts#readStudioAuth",
+        "studio/auth.ts#makeStudioAuthPlugin",
+        "studio/vite.config.ts#server",
+        "studio/watch.ts#restart",
+        "studio/served.ts#readInstanceServed",
+        "studio/served.ts#startWatch",
+        "studio/vite.config.ts#allow",
+        "studio/vite.config.ts#deny"
       ]
     },
     {
@@ -1457,14 +2323,20 @@
       "relies": [],
       "level": 1,
       "lines": 1222,
-      "total": 1222,
-      "testLines": 0,
       "files": [
         "studio/src/ui.tsx",
         "studio/src/icons.tsx",
         "studio/src/Markdown.tsx",
         "studio/src/Problems.tsx",
         "studio/src/styles.css"
+      ],
+      "docs": [
+        "docs/patterns.md#checks"
+      ],
+      "testLines": 0,
+      "symbols": [
+        "studio/src/Markdown.tsx#remarkStatus",
+        "studio/src/Markdown.tsx#rehypeStatus"
       ]
     }
   ],
@@ -4920,5 +5792,29 @@
       "count": 1
     }
   ],
-  "problems": []
+  "problems": [],
+  "undocumented": [
+    "code probes",
+    "harness helpers",
+    "auth choices",
+    "what a plugin can add: runners",
+    "graph view",
+    "docs view",
+    "source view"
+  ],
+  "unplaced": [
+    "docs/bench.md#cases-and-arms",
+    "docs/bench.md#commands",
+    "docs/bench.md#cost-against-quality",
+    "docs/hosting.md",
+    "docs/patterns.md#checks",
+    "docs/plugin-examples.md#comments",
+    "docs/plugins.md",
+    "docs/plugins.md#run-hooks",
+    "docs/plugins.md#watch",
+    "docs/plugins.md#the-folder-tracker",
+    "docs/plugins.md#studio-pages",
+    "docs/sandbox.md#secrets-on-the-host",
+    "docs/workflows.md#commands-and-gestures"
+  ]
 }

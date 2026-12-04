@@ -7,7 +7,7 @@ import data from './primitives.json'
 type P = (typeof data.primitives)[number]
 const W = 220, H = 64, GAP = 16, INDENT = 24
 const byName = new Map(data.primitives.map((p) => [p.name, p]))
-const label = (p: P) => `${p.lines} lines${p.total !== p.lines ? ` (${p.total} with parts)` : ''}, tests ${p.testLines}`
+const label = (p: P) => `${p.lines} lines, tests ${p.testLines}`
 
 function layout(): Node[] {
   const seen = new Set<string>()
@@ -20,7 +20,7 @@ function layout(): Node[] {
     nodes.push({
       id: p.name, position: { x: col * colW + p.level * INDENT, y: row.y },
       data: { label: <div><b>{p.name}</b><br /><small>{label(p)}</small></div> },
-      style: { width: W, height: H, fontSize: 12, padding: 4, border: p.level === 0 ? '2px solid #2563eb' : '1px solid #888', background: p.level === 0 ? '#eff6ff' : '#fff' },
+      style: { width: W, height: H, fontSize: 12, padding: 4, border: `${p.level === 0 ? 2 : 1}px ${p.docs.length || !p.files.length ? 'solid' : 'dashed'} ${p.level === 0 ? '#2563eb' : '#888'}`, background: p.level === 0 ? '#eff6ff' : '#fff' },
     })
     row.y += H + GAP
     for (const c of data.primitives.filter((c) => c.under === p.name)) visit(c, col, row)
@@ -53,6 +53,7 @@ function App() {
   const group = (title: string, items: { name: string; count: number }[]) => items.length > 0 && (
     <div><b>{title}</b><ul style={{ margin: '2px 0' }}>{items.map((i) => <li key={i.name}><a href="#" onClick={(ev) => { ev.preventDefault(); setSel(i.name) }}>{i.name}</a> ({i.count})</li>)}</ul></div>
   )
+  const list = (title: string, xs: string[]) => <><b>{title} ({xs.length})</b><ul style={{ margin: '2px 0', paddingLeft: 18 }}>{xs.map((x) => <li key={x}>{x}</li>)}</ul></>
   const rel = (kind: string, from: boolean) => data.links.filter((l) => l.kind === kind && (from ? l.from : l.to) === sel).map((l) => ({ name: from ? l.to : l.from, count: l.count }))
   return (
     <div style={{ display: 'flex', height: '100vh' }}>
@@ -70,13 +71,14 @@ function App() {
           <h3 style={{ margin: 0 }}>{p.name}</h3><p>{p.what}</p>
           <div>under: {p.under ?? 'top level'}</div>
           <div>labels: {p.labels.join(', ') || 'none'}</div>
-          <div>lines {p.lines}, total {p.total}, tests {p.testLines}</div>
-          <b>files ({p.files.length})</b><ul style={{ margin: '2px 0', paddingLeft: 18 }}>{p.files.map((f) => <li key={f}>{f}</li>)}</ul>
+          <div>lines {p.lines}, tests {p.testLines}</div>
+          {list('docs', p.docs)}{list('symbols', p.symbols)}{list('files', p.files)}
           {group('imports from', rel('imports', true))}{group('imported by', rel('imports', false))}
           {group('relies on', rel('relies', true))}{group('relied on by', rel('relies', false))}
         </> : <p>Click a node.</p>}
-        <hr /><b>problems ({data.problems.length})</b>
-        <ul style={{ paddingLeft: 18 }}>{data.problems.map((x, i) => <li key={i}>{x}</li>)}</ul>
+        <hr />{(['problems', 'undocumented', 'unplaced'] as const).map((k) => (
+          <details key={k}><summary>{k} ({data[k].length})</summary><ul style={{ paddingLeft: 18 }}>{data[k].map((x) => <li key={x}>{x}</li>)}</ul></details>
+        ))}
       </div>
     </div>
   )
