@@ -1,6 +1,6 @@
 export { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 export { github } from './plugins/github.ts';
-export { pollEvery } from './plugins/poll.ts';
+export { startOnClose } from './plugins/closed.ts';
 export { makeSubjectHandlers } from './plugins/subjects.ts';
 export { ReadCheckoutToken, ReadTracker } from './subjects.ts';
 export {

@@ -1,71 +1,114 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { type Event, makePluginFiles } from '../src/plugin.ts';
-import { runInstanceIntake } from '../src/plugins/intake.ts';
+import { describe, expect, it, vi } from 'vitest';
+import type { Event, WatchInstance } from '../src/plugin.ts';
+import { makeIntake } from '../src/plugins/intake.ts';
+import { pickReadyEvents, pollEvery, takeEachOnce } from '../src/plugins/poll.ts';
+import { readFileUnder, writeFileUnder } from '../src/read.ts';
+import { begin } from '../src/workflow.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { runTrackerIntake, type ServedInstance } from '../src/run/watch.ts';
+import { fakeCall, makeIssueSubject, makeTestContext, tmp } from './kit.ts';
 import type { Run } from '../src/types.ts';
 import { small } from './tick-fixtures.ts';
-import { makeTestEvent, removeAfter, services, syncWithIntake, world } from './world.ts';
+import { makeTestEvent, services, syncWithIntake, world } from './world.ts';
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const said = (n: number, ms: number) =>
+  makeTestEvent({ id: `m${n}`, issue: 7, kind: 'comment', actor: 'morgan', trusted: true, at: ago(ms) });
+const take = (dir: string, items: Event[], took: (m: Event, tried?: string) => Promise<string | boolean>) =>
+  takeEachOnce(dir, items, { since: ago(300_000), key: m => m.id, take: took });
+const readTaken = (dir: string) => JSON.parse(readFileSync(join(dir, 'taken.json'), 'utf8'));
 
-const makeIntake = (events: Event[]) => {
-  const data = mkdtempSync(join(tmpdir(), 'agentgraph-intake-'));
-  removeAfter(data);
-  const reads: string[] = [];
-  const files = makePluginFiles(data, 'folder');
-  const served: ServedInstance = {
-    name: 'a',
-    repo: 'acme/app',
-    every: 5,
-    data,
-    graph: small,
-    tracker: 'folder',
-    watches: {},
-    readEvents: async since => (reads.push(since), events.filter(m => m.at >= since)),
-    drive: async () => [],
-    lap: () => {},
-    sweep: () => {},
-  };
-  const pass = (take: (m: Event) => Promise<boolean>) =>
-    runTrackerIntake(served, async ({ instances }) => {
-      for (const i of instances) await runInstanceIntake(i, take);
-    });
-  return { files, reads, pass };
-};
-
-describe('runTrackerIntake', () => {
-  it('reads from its cursor minus the overlap and offers an event again only until one pass takes it', async () => {
-    const events = [1, 2].map(n =>
-      makeTestEvent({ id: `m${n}`, issue: 7, kind: 'comment', actor: 'morgan', trusted: true, at: ago(60_000 * n) })
-    );
-    const { files, reads, pass } = makeIntake(events);
+describe('takeEachOnce', () => {
+  it('offers items in time order until one call takes them, also when a later read no longer has them', async () => {
+    const dir = tmp('take');
     const offered: string[] = [];
-    const take = async (m: Event) => (offered.push(m.id), m.id === 'm1');
-    const before = Date.now();
-    await pass(take);
-    await pass(take);
-    const cursor = Date.parse((await files.read('intake/cursor'))!);
-    expect(offered).toEqual(['m1', 'm2', 'm2']);
-    expect(Date.parse(reads[0]!)).toBeGreaterThanOrEqual(before - 600_000);
-    expect(Date.parse(reads[0]!)).toBeLessThan(before - 300_000);
-    expect(Date.parse(reads[1]!)).toBeGreaterThanOrEqual(before - 300_000);
-    expect(cursor).toBeGreaterThanOrEqual(before);
-    expect(readFileSync(join(files.dir, 'intake/handled.jsonl'), 'utf8')).toBe(
-      `${JSON.stringify({ key: '7:comment:m1', at: events[0]!.at })}\n`
-    );
+    const took = async (m: Event) => (offered.push(m.id), m.id === 'm1' || offered.length > 2);
+    await take(dir, [said(2, 1000), said(1, 2000)], took);
+    await take(dir, [said(1, 2000)], took);
+    await take(dir, [], took);
+    expect([offered, readTaken(dir).waiting]).toEqual([['m1', 'm2', 'm2'], []]);
   });
 
-  it('drops ledger rows older than what it reads', async () => {
-    const { files, pass } = makeIntake([]);
-    const old = { key: '7:comment:m0', at: ago(3_600_000) };
-    const recent = { key: '7:comment:m9', at: ago(1000) };
-    await files.write('intake/handled.jsonl', [old, recent].map(h => `${JSON.stringify(h)}\n`).join(''));
-    await pass(async () => true);
-    expect(await files.read('intake/handled.jsonl')).toBe(`${JSON.stringify(recent)}\n`);
+  it('records the run a take started, and hands an unfinished try to the next call', async () => {
+    const dir = tmp('take');
+    const tries: (string | undefined)[] = [];
+    await expect(
+      take(dir, [said(1, 1000)], async () => {
+        throw new Error('the engine went away');
+      })
+    ).rejects.toThrow('the engine went away');
+    await take(dir, [], async (_, tried) => (tries.push(tried), 'run-1'));
+    expect([tries.length, typeof tries[0], readTaken(dir).taken.m1.run]).toEqual([1, 'string', 'run-1']);
+  });
+
+  it('forgets a taken key older than since once no call offers it', async () => {
+    const dir = tmp('take');
+    await take(dir, [said(0, 3_600_000), said(9, 1000)], async () => true);
+    await take(dir, [said(9, 1000)], async () => true);
+    expect(Object.keys(readTaken(dir).taken)).toEqual(['m9']);
+  });
+});
+
+describe('a tracker poll that takes what it reads', () => {
+  it('delivers a held burst once and starts from it after the live run ends, past the lookback', async () => {
+    const dir = tmp('poll-take');
+    const files = {
+      dir,
+      read: (p: string) => readFileUnder(dir, p),
+      write: (p: string, t: string) => writeFileUnder(dir, p, t),
+    };
+    const label = makeTestEvent({
+      id: 'l1',
+      issue: 7,
+      kind: 'label',
+      label: 'go',
+      actor: 'morgan',
+      trusted: true,
+      at: ago(60),
+    });
+    const source = [label, said(2, 0)];
+    let live = true;
+    const started: string[] = [];
+    const delivered: string[][] = [];
+    const running = begin(small.workflows.issue!, { id: 'run-0', subject: makeIssueSubject(7), started: ago(10_000) });
+    const call = fakeCall({
+      listRuns: async () => (live ? [running] : []),
+      startRun: async ({ workflow }: { workflow: string }) => (started.push(workflow), { ...running, id: 'run-1' }),
+      writeTrace: async () => ({ at: ago(0) }),
+    });
+    const i: WatchInstance = {
+      name: 'a',
+      repo: 'o/r',
+      every: 60,
+      on: { issue: { issues: { label: 'go' } } },
+      files,
+      readEvents: since =>
+        pickReadyEvents(
+          dir,
+          source.filter(m => m.at >= since),
+          { debounceMs: 300 }
+        ),
+    };
+    const { takeEvents } = makeIntake(
+      () => async () => {},
+      async () => 'agentgraph[bot]'
+    );
+    const context = { ...makeTestContext(), call, instances: [i] };
+    const poll = pollEvery(
+      dir,
+      async since => {
+        const events = await takeEvents(context, i, since);
+        if (events.length) delivered.push(events.map(m => m.id));
+      },
+      { everyMs: 3_600_000, gapMs: 5, lookbackMs: 50 }
+    );
+    await vi.waitFor(() => expect(delivered).toHaveLength(1));
+    live = false;
+    poll.poke();
+    await vi.waitFor(() => expect(started).toHaveLength(1));
+    await poll.stop();
+    expect([delivered, started]).toEqual([[['l1', 'm2']], ['issue']]);
   });
 });
 

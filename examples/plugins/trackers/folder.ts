@@ -31,9 +31,8 @@ import {
 import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
-import { makeIntake } from '../../../src/plugins/intake.ts';
+import { makeIntake, pollServed } from '../../../src/plugins/intake.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
-import { pollEvery } from '../../../src/plugins/poll.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -95,13 +94,9 @@ const folderIntake = makeIntake(
 
 const watchTrackerEdits: PluginWatch = async context => {
   const watchers = new Map<string, FSWatcher>();
-  const poll = pollEvery(
+  const poll = pollServed(
     context,
-    i =>
-      folderIntake({ ...context, instances: [i] }).then(
-        () => [],
-        (e: Error) => (context.log(`intake ${i.name}: ${e.message}`), [])
-      ),
+    (i, since) => folderIntake.takeEvents({ ...context, instances: [i] }, i, since).then(() => []),
     { gapMs: 1000 }
   );
   const update = async () => {
@@ -692,7 +687,7 @@ export const folder = () =>
     env: ['AGENTGRAPH_TRACKER_DIR'],
     triggers: { ...reviewTriggers, closed: closedTrigger },
     watch: watchTrackerEdits,
-    intake: folderIntake,
+    intake: folderIntake.intake,
     cli: verbs,
     handles: makeSubjectHandlers({
       read: (_, { tracker, subject }) => makeFolder(tracker).read(readIssueNumber(subject)),

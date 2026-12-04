@@ -130,7 +130,7 @@ export type PluginIntake<S = undefined> = (context: IntakeContext<S>) => Promise
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
 export { spendMeasures } from './result.ts';
-export { repeatPass } from './plugins/repeat.ts';
+export { pickReadyEvents, pollEvery, repeatPass, takeEachOnce } from './plugins/poll.ts';
 
 type Written = { why: string } | Record<'ref' | 'base' | 'stat', string>;
 export type CliHost = {

@@ -1,51 +1,23 @@
+import { join } from 'node:path';
 import { Schema } from 'effect';
-import { waitForLock } from '../owner.ts';
-import { engine, type Event, type IntakeContext, type PluginIntake, Refused, type WatchInstance } from '../plugin.ts';
+import {
+  engine,
+  type Event,
+  type IntakeContext,
+  type PluginIntake,
+  Refused,
+  type WatchContext,
+  type WatchInstance,
+} from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
 import { isRunDone } from '../workflow.ts';
-import { startClosedRuns } from './closed.ts';
+import { startOnClose } from './closed.ts';
 import { IssueTrigger } from './defaults.ts';
+import { pollEvery, readSince, takeEachOnce } from './poll.ts';
 
-const lookbackMs = 300_000;
-const cursorPath = 'intake/cursor';
-const handledPath = 'intake/handled.jsonl';
-
-type Handled = { key: string; at: string };
 type Write = (issue: number, proposal: Proposal) => Promise<unknown>;
 
 const formatKey = (m: Event) => `${m.issue}:${m.kind}:${m.id}`;
-
-export const runInstanceIntake = async (
-  i: WatchInstance,
-  take: (m: Event, events: readonly Event[]) => Promise<boolean>,
-  finish?: (since: string, events: readonly Event[]) => Promise<unknown>
-) => {
-  const release = await waitForLock('intake', i.files.dir);
-  try {
-    const start = Date.now();
-    const cursor = Date.parse((await i.files.read(cursorPath))?.trim() || new Date(start - lookbackMs).toISOString());
-    const since = new Date(cursor - lookbackMs).toISOString();
-    const handled: Handled[] = ((await i.files.read(handledPath)) ?? '')
-      .split('\n')
-      .filter(Boolean)
-      .map(line => JSON.parse(line));
-    const keys = new Set(handled.map(h => h.key));
-    const events = await i.readEvents(since);
-    for (const m of events) {
-      if (keys.has(formatKey(m)) || !(await take(m, events))) continue;
-      keys.add(formatKey(m));
-      handled.push({ key: formatKey(m), at: m.at });
-      await i.files.write(handledPath, handled.map(h => `${JSON.stringify(h)}\n`).join(''));
-    }
-    const kept = handled.filter(h => h.at >= since);
-    if (kept.length < handled.length)
-      await i.files.write(handledPath, kept.map(h => `${JSON.stringify(h)}\n`).join(''));
-    await finish?.(since, events);
-    await i.files.write(cursorPath, new Date(start).toISOString());
-  } finally {
-    await release();
-  }
-};
 
 const readIssues = (i: WatchInstance, workflow: string) => {
   const t = i.on[workflow]?.issues;
@@ -67,19 +39,16 @@ const takeEvent = async (
   m: Event,
   events: readonly Event[]
 ) => {
-  if (!m.trusted) return false;
   const workflows = Object.keys(i.on);
   const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
   if (m.kind === 'unlabel') {
-    const marked = workflows.filter(w => m.label !== undefined && readIssues(i, w)?.label === m.label);
-    for (const r of runs.filter(
-      r => marked.includes(r.workflow) && !isRunDone(r) && m.at > (r.eventCursor ?? r.started)
-    ))
+    const marked = new Set(workflows.filter(w => m.label !== undefined && readIssues(i, w)?.label === m.label));
+    for (const r of runs.filter(r => marked.has(r.workflow) && !isRunDone(r) && m.at > (r.eventCursor ?? r.started)))
       await call(engine.stopRun, { id: r.id, instance: i.name, why: `the ${m.label} label was removed` });
-    return marked.length > 0;
+    return true;
   }
   const workflow = workflows.find(w => isStart(readIssues(i, w), m));
-  if (workflow === undefined) return false;
+  if (workflow === undefined) return true;
   const relabelled = events.some(
     n =>
       n.issue === m.issue &&
@@ -110,20 +79,70 @@ const takeEvent = async (
       await write(m.issue, p)
         .then(() => call(engine.writeTrace, { id: started.id, instance: i.name, data: p }))
         .catch((e: Error) => log(`${i.name} #${m.issue} ${p.kind}: ${e.message}`));
-  return true;
+  return started?.id ?? true;
 };
 
-export const makeIntake =
-  (
-    makeWrite: (context: IntakeContext, i: WatchInstance) => Write,
-    self: (context: IntakeContext, i: WatchInstance) => Promise<string>
-  ): PluginIntake =>
-  async context => {
-    for (const i of context.instances)
-      await runInstanceIntake(
-        i,
-        (m, events) => takeEvent(context, i, makeWrite(context, i), m, events),
-        (since, events) =>
-          startClosedRuns(context.call, i, { since, read: async () => events, self: () => self(context, i) })
-      );
+const isOffered = (m: Event) => m.trusted && ['label', 'unlabel', 'reopened', 'field'].includes(m.kind);
+
+export const makeIntake = (
+  makeWrite: (context: IntakeContext, i: WatchInstance) => Write,
+  self: (context: IntakeContext, i: WatchInstance) => Promise<string>
+) => {
+  const takeEvents = async (context: IntakeContext, i: WatchInstance, since: string) => {
+    const events = await i.readEvents(since);
+    await takeEachOnce(join(i.files.dir, 'intake'), events.filter(isOffered), {
+      since,
+      key: formatKey,
+      take: m => takeEvent(context, i, makeWrite(context, i), m, events),
+    })
+      .then(() => startOnClose(context.call, i, events, { dir: i.files.dir, since, self: () => self(context, i) }))
+      .catch((e: Error) => context.log(`intake ${i.name}: ${e.message}`));
+    return events;
   };
+  const intake: PluginIntake = async context => {
+    for (const i of context.instances)
+      await readSince(join(i.files.dir, 'intake'), since => takeEvents(context, i, since));
+  };
+  return { intake, takeEvents };
+};
+
+export const pollServed = (
+  context: Pick<WatchContext, 'readInstances' | 'deliver'>,
+  read: (instance: WatchInstance, since: string) => Promise<readonly Event[]>,
+  { gapMs = 60_000 } = {}
+) => {
+  const polls = new Map<string, ReturnType<typeof pollEvery>>();
+  const update = async () => {
+    const live = await context.readInstances();
+    for (const [name, poll] of polls)
+      if (!live.some(i => i.name === name)) {
+        polls.delete(name);
+        await poll.stop();
+      }
+    for (const i of live)
+      if (!polls.has(i.name))
+        polls.set(
+          i.name,
+          pollEvery(
+            i.files.dir,
+            async since => {
+              const events = (await read(i, since)).toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
+              const delivered = events.length ? await context.deliver({ instance: i.name, events }) : undefined;
+              if (delivered && 'why' in delivered) throw new Error(delivered.why);
+            },
+            { everyMs: i.every * 60_000, gapMs }
+          )
+        );
+  };
+  const first = update().catch(() => {});
+  const timer = setInterval(() => void update().catch(() => {}), 1000);
+  return {
+    poke: (instance: string) => polls.get(instance)?.poke(),
+    stop: async () => {
+      clearInterval(timer);
+      await first;
+      await Promise.all([...polls.values()].map(poll => poll.stop()));
+      polls.clear();
+    },
+  };
+};

@@ -149,7 +149,7 @@ describe('folder watch', () => {
     const started: string[] = [];
     const call = fakeCall({
       listRuns: () => [work],
-      startRun: ({ workflow }: { workflow: string }) => void started.push(workflow),
+      startRun: ({ workflow }: { workflow: string }) => (started.push(workflow), { id: `run-${started.length}` }),
     });
     const stop = await folder().watch!({
       ...makeTestContext(),

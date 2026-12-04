@@ -1,7 +1,7 @@
 import { Cron, Record, Schema } from 'effect';
 import { PositiveInt } from '../event.ts';
 import { definePlugin, engine } from '../plugin.ts';
-import { repeatPass } from './repeat.ts';
+import { repeatPass } from './poll.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 
 const Schedule = Schema.Union([

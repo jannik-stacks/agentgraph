@@ -11,6 +11,7 @@ import {
   type WatchInstance,
   type PluginWatch,
 } from '../src/plugin.ts';
+import { pollServed } from '../src/plugins/intake.ts';
 import { pickReadyEvents, pollEvery } from '../src/plugins/poll.ts';
 import { findPathUnder, readFileUnder } from '../src/read.ts';
 import { appendInboxEvents, readInbox, writeInboxAcks } from '../src/run/inbox.ts';
@@ -52,83 +53,40 @@ const commit = (at: string, n: number): Event =>
     commit: { sha: `s${n}`, title: 't' },
   });
 
-const watchOnce = async (events: Event[], cursor?: string) => {
-  const files = await makePluginFiles(tmp());
-  if (cursor) await files.write('cursor', cursor);
-  const chunks: number[] = [];
-  const writes: string[] = [];
-  const reads: string[] = [];
-  const instance: WatchInstance = {
-    name: 'a',
-    repo: 'o/r',
-    every: 5,
-    on: {},
-    files: {
-      dir: files.dir,
-      read: files.read,
-      write: async (path, text) => (writes.push(text), files.write(path, text)),
-    },
-    readEvents: async () => [],
-  };
-  const context: WatchContext = {
-    ...makeTestContext(),
-    call: unusedCall,
-    readInstances: async () => [instance],
-    deliver: async ({ events: chunk }) => (chunks.push(chunk.length), { added: chunk.length, dropped: 0 }),
-  };
-  const start = Date.now();
-  const poll = pollEvery(context, async (_, since) => (reads.push(since), events));
-  await vi.waitFor(() => expect(writes.length).toBeGreaterThan(Math.ceil(events.length / 500)));
-  await poll.stop();
-  return { chunks, writes, reads, start, cursor: await files.read('cursor') };
-};
-
-describe('pollEvery', () => {
-  it('delivers a backfill in sorted chunks of 500 and leaves the cursor at the read start', async () => {
-    const events = Array.from({ length: 1200 }, (_, n) =>
-      commit(new Date(Date.parse('2026-10-16T00:00:00.000Z') + (1199 - n) * 1000).toISOString(), n)
-    );
-    const { chunks, writes, start, cursor } = await watchOnce(events, '2026-10-15T00:00:00.000Z');
-    expect(chunks).toEqual([500, 500, 200]);
-    expect(writes.slice(0, 3)).toEqual([
-      '2026-10-16T00:08:19.000Z',
-      '2026-10-16T00:16:39.000Z',
-      '2026-10-16T00:19:59.000Z',
-    ]);
-    expect(Date.parse(cursor!)).toBeGreaterThanOrEqual(start);
-    expect(Date.parse(cursor!)).toBeLessThan(start + 5000);
-  });
-
-  it('reads from the cursor minus five minutes and never moves the cursor past the read start', async () => {
-    const { reads, writes, start, cursor } = await watchOnce(
-      [commit('2099-01-01T00:00:00.000Z', 1)],
-      '2026-10-16T00:10:00.000Z'
-    );
-    expect(reads).toEqual(['2026-10-16T00:05:00.000Z']);
-    expect(writes.every(at => Date.parse(at) < start + 5000)).toBe(true);
-    expect(cursor).toBe(writes.at(-1));
-  });
-
-  it('still reads once more after a poke, however often it was poked', async () => {
+describe('pollServed', () => {
+  it('delivers what each served instance reads, sorted, and leaves the cursor at the read start', async () => {
+    const files = await makePluginFiles(tmp());
+    await files.write('cursor', '2026-10-16T00:10:00.000Z');
+    const events = [3, 1, 2].map(n => commit(`2026-10-16T00:0${n}:00.000Z`, n));
     const reads: string[] = [];
-    const instance: WatchInstance = {
-      name: 'a',
-      repo: 'o/r',
-      every: 5,
-      on: {},
-      files: await makePluginFiles(tmp()),
-      readEvents: async () => [],
-    };
+    const delivered: string[][] = [];
+    const instance: WatchInstance = { name: 'a', repo: 'o/r', every: 5, on: {}, files, readEvents: async () => [] };
     const context: WatchContext = {
       ...makeTestContext(),
       call: unusedCall,
       readInstances: async () => [instance],
-      deliver: async () => ({ added: 0, dropped: 0 }),
+      deliver: async ({ events: given }) => (delivered.push(given.map(m => m.id)), { added: given.length, dropped: 0 }),
     };
-    const poll = pollEvery(context, async (_, since) => (reads.push(since), []), { gapMs: 20, tickMs: 5 });
+    const start = Date.now();
+    const poll = pollServed(context, async (_, since) => (reads.push(since), events));
+    await vi.waitFor(() => expect(delivered).toHaveLength(1));
+    await poll.stop();
+    const cursor = Date.parse((await files.read('cursor'))!);
+    expect([reads, delivered, cursor >= start && cursor < start + 5000]).toEqual([
+      ['2026-10-16T00:05:00.000Z'],
+      [['c1', 'c2', 'c3']],
+      true,
+    ]);
+  });
+});
+
+describe('pollEvery', () => {
+  it('reads again once after a poke, however often it was poked', async () => {
+    const reads: string[] = [];
+    const poll = pollEvery(tmp(), async since => reads.push(since), { everyMs: 3_600_000, gapMs: 20 });
     await vi.waitFor(() => expect(reads).toHaveLength(1));
-    poll.poke('a');
-    poll.poke('a');
+    poll.poke();
+    poll.poke();
     await vi.waitFor(() => expect(reads).toHaveLength(2));
     await new Promise(resolve => setTimeout(resolve, 100));
     await poll.stop();
@@ -141,58 +99,67 @@ describe('pollEvery', () => {
     return makeTestEvent({ issue, kind: 'comment', actor: 'morgan', trusted: true, at, comment });
   };
 
-  const pollQuietly = (files: WatchInstance['files'], source: Event[]) => {
+  const pollQuietly = (dir: string, source: Event[], lookbackMs = 300_000) => {
     const delivered: string[][] = [];
     const reads: string[] = [];
-    const context: WatchContext = {
-      ...makeTestContext(),
-      call: unusedCall,
-      readInstances: async () => [{ name: 'a', repo: 'o/r', every: 60, on: {}, files, readEvents: async () => [] }],
-      deliver: async ({ events: chunk }) => (delivered.push(chunk.map(m => m.id)), { added: chunk.length, dropped: 0 }),
-    };
     const read = (since: string) => (
       reads.push(since),
       pickReadyEvents(
-        files.dir,
+        dir,
         source.filter(m => m.at >= since),
-        300
+        { debounceMs: 300 }
       )
     );
-    const poll = pollEvery(context, (_, since) => read(since), { tickMs: 5 });
+    const poll = pollEvery(
+      dir,
+      async since => {
+        const ready = await read(since);
+        if (ready.length) delivered.push(ready.map(m => m.id));
+      },
+      { everyMs: 3_600_000, gapMs: 5, lookbackMs }
+    );
     return { delivered, poll, read, readCount: () => reads.length };
   };
 
   it('holds a burst of three comments until the issue is quiet and delivers them once', async () => {
     const burst = [said(1, 7, 200), said(2, 7, 100), said(3, 7, 0)];
-    const { delivered, poll } = pollQuietly(await makePluginFiles(tmp()), [said(0, 8, 10_000), ...burst]);
+    const { delivered, poll } = pollQuietly(tmp(), [said(0, 8, 10_000), ...burst]);
     await vi.waitFor(() => expect(delivered.flat()).toContain('m1'));
     await new Promise(resolve => setTimeout(resolve, 400));
     await poll.stop();
     expect([delivered[0], delivered.filter(ids => ids.length > 1)]).toEqual([['m0'], [['m0', 'm1', 'm2', 'm3']]]);
   });
 
+  it('releases a held burst that the lookback no longer reads', async () => {
+    const source = [said(1, 7, 60), said(2, 7, 0)];
+    const { delivered, poll } = pollQuietly(tmp(), source, 50);
+    await vi.waitFor(() => expect(delivered).toHaveLength(1));
+    await poll.stop();
+    expect(delivered).toEqual([['m1', 'm2']]);
+  });
+
   it('keeps held comments in its folder, so a restart in the quiet time loses nothing', async () => {
-    const files = await makePluginFiles(tmp());
+    const dir = tmp();
     const source = [said(1, 7, 100), said(2, 7, 50), said(3, 7, 0)];
-    const first = pollQuietly(files, source);
+    const first = pollQuietly(dir, source);
     await vi.waitFor(() => expect(first.readCount()).toBe(1));
     await first.poll.stop();
     source.length = 0;
-    const second = pollQuietly(files, source);
+    const second = pollQuietly(dir, source);
     await vi.waitFor(() => expect(second.delivered).toHaveLength(1));
     await second.poll.stop();
     expect([first.delivered, second.delivered, second.readCount() > 1]).toEqual([[], [['m1', 'm2', 'm3']], true]);
   });
 
   it('delivers held comments on the first read after a downtime longer than the quiet time', async () => {
-    const files = await makePluginFiles(tmp());
+    const dir = tmp();
     const source = [said(1, 7, 50), said(2, 7, 0)];
-    const first = pollQuietly(files, source);
+    const first = pollQuietly(dir, source);
     await vi.waitFor(() => expect(first.readCount()).toBe(1));
     await first.poll.stop();
     await new Promise(resolve => setTimeout(resolve, 400));
     source.length = 0;
-    const second = pollQuietly(files, source);
+    const second = pollQuietly(dir, source);
     await vi.waitFor(() => expect(second.delivered).toHaveLength(1));
     await second.poll.stop();
     expect([first.delivered, second.delivered, second.readCount()]).toEqual([[], [['m1', 'm2']], 1]);
@@ -200,7 +167,7 @@ describe('pollEvery', () => {
 
   it('delivers a comment deleted during the wait', async () => {
     const source = [said(1, 7, 50), said(2, 7, 0)];
-    const { delivered, poll, readCount } = pollQuietly(await makePluginFiles(tmp()), source);
+    const { delivered, poll, readCount } = pollQuietly(tmp(), source);
     await vi.waitFor(() => expect(readCount()).toBe(1));
     source.splice(1, 1);
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
@@ -210,7 +177,7 @@ describe('pollEvery', () => {
 
   it('holds a burst from a full scan reading the tracker during the wait', async () => {
     const source = [said(1, 7, 50), said(2, 7, 0)];
-    const { delivered, poll, read, readCount } = pollQuietly(await makePluginFiles(tmp()), source);
+    const { delivered, poll, read, readCount } = pollQuietly(tmp(), source);
     await vi.waitFor(() => expect(readCount()).toBe(1));
     const scanned = await read('');
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
@@ -220,8 +187,8 @@ describe('pollEvery', () => {
 
   it('counts comments on a pull request and on its issue as one burst', async () => {
     const found = [said(1, 7, 350), said(2, 9, 100)];
-    const linked = await pickReadyEvents(tmp(), found, 300, n => (n === 9 ? 7 : n));
-    expect([linked, (await pickReadyEvents(tmp(), found, 300)).map(m => m.id)]).toEqual([[], ['m1']]);
+    const linked = await pickReadyEvents(tmp(), found, { debounceMs: 300, group: n => (n === 9 ? 7 : n) });
+    expect([linked, (await pickReadyEvents(tmp(), found, { debounceMs: 300 })).map(m => m.id)]).toEqual([[], ['m1']]);
   });
 });
 

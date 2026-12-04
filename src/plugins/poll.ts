@@ -1,24 +1,55 @@
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { Event, WatchContext, WatchInstance } from '../plugin.ts';
+import { waitForLock } from '../owner.ts';
+import type { Event } from '../event.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 
-const lookbackMs = 300_000;
-const chunkSize = 500;
 const heldPath = 'held.json';
 
 type Held = { due?: number; events: Event[] };
 
 const parseHeld = (text: string | undefined): Held => (text ? JSON.parse(text) : { events: [] });
 
-const holding = new Map<string, Promise<unknown>>();
+const withLock = async <A>(name: string, dir: string, f: () => Promise<A>) => {
+  const release = await waitForLock(name, dir);
+  try {
+    return await f();
+  } finally {
+    await release();
+  }
+};
 
+const loops = new Map<string, { controller: AbortController; ended: Promise<unknown> }>();
+
+/**
+ * Aborts the loop under `key` and waits for its current pass to end. When `running`, starts a new loop: runs `pass`,
+ * waits for it, then runs it again after the milliseconds it returned. A pass that throws ends the loop;
+ * the first pass throws to the caller.
+ */
+export const repeatPass = async (key: string, running: boolean, pass: (signal: AbortSignal) => Promise<number>) => {
+  const old = loops.get(key);
+  old?.controller.abort();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const first = (old?.ended ?? Promise.resolve()).then(() => (running && !signal.aborted ? pass(signal) : undefined));
+  const ended = (async () => {
+    let ms = await first;
+    while (ms !== undefined && (await sleep(ms, true, { signal }).catch(() => false))) ms = await pass(signal);
+  })().catch(() => undefined);
+  loops.set(key, { controller, ended });
+  await first;
+};
+
+/**
+ * Returns the events that are ready and keeps the rest in `held.json` under `dir` until no trusted event came for
+ * `debounceMs`. Events of one group, the issue unless `group` maps it, wait together.
+ */
 export const pickReadyEvents = (
   dir: string,
   found: readonly Event[],
-  waitMs: number,
-  group: (issue: number) => number = issue => issue
-) => {
-  const next = (holding.get(dir) ?? Promise.resolve()).then(async () => {
+  { debounceMs, group = issue => issue }: { debounceMs: number; group?: (issue: number) => number }
+) =>
+  withLock('held', dir, async () => {
     const now = Date.now();
     const at = (m: Event) => Date.parse(m.at);
     const kept = parseHeld(await readFileUnder(dir, heldPath)).events;
@@ -30,11 +61,11 @@ export const pickReadyEvents = (
       m => group(m.issue)
     ).values()) {
       const trusted = burst.findLast(m => m.trusted);
-      const quiet = trusted ? at(trusted) + waitMs : -Infinity;
+      const quiet = trusted ? at(trusted) + debounceMs : -Infinity;
       let start = burst.length;
       if (quiet > now)
         do start--;
-        while (start > 0 && at(burst[start]!) - at(burst[start - 1]!) < waitMs);
+        while (start > 0 && at(burst[start]!) - at(burst[start - 1]!) < debounceMs);
       ready.push(...burst.slice(0, start));
       held.events.push(...burst.slice(start));
       if (start < burst.length) held.due = Math.min(held.due ?? Infinity, quiet);
@@ -42,66 +73,79 @@ export const pickReadyEvents = (
     await writeFileUnder(dir, heldPath, JSON.stringify(held));
     return ready.toSorted((a, b) => at(a) - at(b));
   });
-  holding.set(
-    dir,
-    next.catch(() => {})
-  );
-  return next;
+
+export const readSince = async (dir: string, read: (since: string) => Promise<unknown>, lookbackMs = 300_000) => {
+  const start = Date.now();
+  const cursor = (await readFileUnder(dir, 'cursor'))?.trim() || new Date(start - lookbackMs).toISOString();
+  await read(new Date(Date.parse(cursor) - lookbackMs).toISOString());
+  await writeFileUnder(dir, 'cursor', new Date(start).toISOString());
 };
 
+/**
+ * Calls `read(since)` every `everyMs`, with `since` at the `cursor` file under `dir` minus `lookbackMs`, then moves
+ * the cursor to the start of that read. The first read starts twice `lookbackMs` back. After a poke it reads again
+ * once `gapMs` passed since the last read, and it reads when the events `pickReadyEvents` holds in `dir` are due.
+ */
 export const pollEvery = (
-  context: Pick<WatchContext, 'readInstances' | 'deliver'>,
-  read: (instance: WatchInstance, since: string) => Promise<Event[]>,
-  { gapMs = 60_000, tickMs = 1000 } = {}
+  dir: string,
+  read: (since: string) => Promise<unknown>,
+  { everyMs, lookbackMs = 300_000, gapMs = 1000 }: { everyMs: number; lookbackMs?: number; gapMs?: number }
 ) => {
-  const last = new Map<string, number>();
-  const poked = new Set<string>();
-  const reading = new Map<string, Promise<void>>();
-  const stopped = new AbortController();
-  const readOnce = async (i: WatchInstance) => {
-    const start = Date.now();
-    last.set(i.name, start);
-    const cursor = Date.parse((await i.files.read('cursor'))?.trim() || new Date(start - lookbackMs).toISOString());
-    const events = (await read(i, new Date(cursor - lookbackMs).toISOString())).toSorted(
+  let last = -Infinity;
+  const pass = async (signal: AbortSignal) => {
+    if (!(await sleep(Math.max(0, last + gapMs - Date.now()), true, { signal }).catch(() => false))) return 0;
+    const start = (last = Date.now());
+    await readSince(dir, read, lookbackMs).catch((e: Error) => console.error(`poll ${dir}: ${e.message}`));
+    const due = parseHeld(await readFileUnder(dir, heldPath).catch(() => undefined)).due ?? Infinity;
+    return Math.max(gapMs, Math.min(start + everyMs, due) - Date.now());
+  };
+  const key = join(dir, 'cursor');
+  void repeatPass(key, true, pass);
+  return { poke: () => void repeatPass(key, true, pass), stop: () => repeatPass(key, false, pass) };
+};
+
+/**
+ * Offers each item to `take` in time order until one call takes it. `take` returns a run ID or `true` when it took
+ * the item, or `false` to get it again on a later call, even when a later read no longer returns it. Each offer is
+ * written as tried first; after a crash `take` gets the time of that try, so it can find the run it started
+ * instead of starting another. A taken key older than `since` is forgotten once no call offers it.
+ */
+export const takeEachOnce = <T extends { at: string }>(
+  dir: string,
+  items: readonly T[],
+  {
+    since,
+    key,
+    take,
+  }: { since: string; key: (item: T) => string; take: (item: T, tried?: string) => Promise<string | boolean> }
+) =>
+  withLock('taken', dir, async () => {
+    const state: { taken: Record<string, { at: string; run?: string; tried?: string }>; waiting: T[] } = JSON.parse(
+      (await readFileUnder(dir, 'taken.json')) ?? '{"taken":{},"waiting":[]}'
+    );
+    const save = () => writeFileUnder(dir, 'taken.json', JSON.stringify(state));
+    const offered = [...new Map([...state.waiting, ...items].map(m => [key(m), m])).values()].toSorted(
       (a, b) => Date.parse(a.at) - Date.parse(b.at)
     );
-    for (let k = 0; k < events.length; k += chunkSize) {
-      const chunk = events.slice(k, k + chunkSize);
-      const delivered = await context.deliver({ instance: i.name, events: chunk });
-      if ('why' in delivered) throw new Error(delivered.why);
-      await i.files.write('cursor', new Date(Math.min(Date.parse(chunk.at(-1)!.at), start)).toISOString());
+    const keys = new Set(offered.map(key));
+    for (const [k, t] of Object.entries(state.taken))
+      if (Date.parse(t.at) < Date.parse(since) && !keys.has(k)) delete state.taken[k];
+    state.waiting = [];
+    for (const [n, m] of offered.entries()) {
+      const k = key(m);
+      const tried = state.taken[k]?.tried;
+      if (state.taken[k] && tried === undefined) continue;
+      state.taken[k] = { at: m.at, tried: tried ?? new Date().toISOString() };
+      await save();
+      const took = await take(m, tried).catch(async (e: unknown) => {
+        state.waiting.push(...offered.slice(n));
+        await save();
+        throw e;
+      });
+      if (took === false) {
+        delete state.taken[k];
+        state.waiting.push(m);
+      } else state.taken[k] = { at: m.at, ...(typeof took === 'string' && { run: took }) };
     }
-    await i.files.write('cursor', new Date(start).toISOString());
-  };
-  const isDue = async (i: WatchInstance, now: number) => {
-    const read = last.get(i.name) ?? -Infinity;
-    const due = parseHeld(await i.files.read(heldPath)).due ?? Infinity;
-    return (
-      !reading.has(i.name) &&
-      (now - read >= i.every * 60_000 || (poked.has(i.name) && now - read >= gapMs) || (read < due && now >= due))
-    );
-  };
-  const loop = (async () => {
-    while (!stopped.signal.aborted) {
-      for (const i of await context.readInstances()) {
-        if (!(await isDue(i, Date.now()))) continue;
-        poked.delete(i.name);
-        reading.set(
-          i.name,
-          readOnce(i)
-            .catch((e: unknown) => console.error(`poll ${i.name}: ${e instanceof Error ? e.message : String(e)}`))
-            .finally(() => reading.delete(i.name))
-        );
-      }
-      await sleep(tickMs, undefined, { signal: stopped.signal }).catch(() => {});
-    }
-  })();
-  return {
-    poke: (instance: string) => void poked.add(instance),
-    stop: async () => {
-      stopped.abort();
-      await loop;
-      await Promise.all(reading.values());
-    },
-  };
-};
+    await save();
+  });

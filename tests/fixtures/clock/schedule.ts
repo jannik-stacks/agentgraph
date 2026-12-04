@@ -15,7 +15,7 @@ Date.now = () => now;
   });
 registerHooks({
   resolve: (specifier, context, nextResolve) =>
-    specifier === 'node:timers/promises' && context.parentURL?.endsWith('/plugins/repeat.ts')
+    specifier === 'node:timers/promises' && context.parentURL?.endsWith('/plugins/poll.ts')
       ? { url: 'fake:timers', shortCircuit: true }
       : nextResolve(specifier, context),
   load: (url, context, nextLoad) =>
