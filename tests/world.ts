@@ -144,7 +144,7 @@ export const takeIntake = async (
   await makePluginFiles(where.data, 'folder').write('intake/cursor', '2000-01-01T00:00:00.000Z');
   await runTrackerIntake(
     {
-      name: 'a',
+      name: where.data,
       repo: 'acme/app',
       every: 5,
       dir: where.tracker,

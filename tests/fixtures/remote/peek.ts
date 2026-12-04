@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { Schema } from 'effect';
-import { FindSubjects, makePlugin, optional, tool, type PluginFiles } from '@jannik-stacks/agi/plugins';
+import { FindSubjects, makePlugin, tool, type PluginFiles } from '@jannik-stacks/agi/plugins';
 
 (globalThis as { peekImported?: true }).peekImported = true;
 
@@ -11,15 +11,14 @@ const look = async (files: PluginFiles) => {
 
 export default makePlugin({
   name: 'peek',
-  needs: { find: optional(FindSubjects) },
   env: ['PEEK_KEY'],
   tools: {
     peek: tool({
       description: 'Shows what the tool sees.',
       inputSchema: Schema.Struct({ query: Schema.String }),
-      execute: async ({ query }, { files, need }) => ({
+      execute: async ({ query }, { files, call }) => ({
         ...(await look(files)),
-        found: await need('subjects.find', { query }),
+        found: await call(FindSubjects, { query }).catch((error: Error) => error.message),
       }),
     }),
   },

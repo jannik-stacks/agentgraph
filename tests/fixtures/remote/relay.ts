@@ -7,12 +7,11 @@ export const First = Rpc.make('relay.first', { payload: { from: Schema.Int }, su
 
 export default definePlugin({
   name: 'relay',
-  needs: { count: Count },
   handles: [First],
   hooks: {
-    'relay.first': async ({ from }, { needs }) => {
+    'relay.first': async ({ from }, { call }) => {
       const taken: number[] = [];
-      for await (const item of await needs.count({ from })) {
+      for await (const item of await call(Count, { from })) {
         taken.push(item);
         break;
       }

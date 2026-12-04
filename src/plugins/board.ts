@@ -1,6 +1,6 @@
 import { Effect, Record, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { definePlugin, optional, Refused, Status } from '../plugin.ts';
+import { definePlugin, Refused, Status } from '../plugin.ts';
 
 const Settings = Schema.Struct({
   project: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[^/]+\/\d+$/))),
@@ -17,13 +17,11 @@ export const SetField = Rpc.make('board.setField', {
 export default definePlugin({
   name: 'board',
   keys: { board: Settings },
-  needs: { setField: optional(SetField) },
   hooks: {
-    'status.changed': async ({ to }, { keys: { board }, needs }) => {
+    'status.changed': async ({ to }, { keys: { board }, call }) => {
       if (board.project === undefined) return;
-      if (!needs.setField) throw new Error('board.project is set, but no listed plugin handles board.setField');
       for (const [field, values] of Record.toEntries(board.fields))
-        await needs.setField({ project: board.project, field, value: values[to] ?? null });
+        await call(SetField, { project: board.project, field, value: values[to] ?? null });
     },
   },
 });

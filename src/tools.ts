@@ -117,7 +117,7 @@ const makeFiles = (
 export const startTools = async (
   tools: Awaited<ReturnType<typeof readPlugins>>['tools'],
   context: Pick<ToolContext<unknown>, 'repo'> & {
-    need: (plugin: string) => ToolContext<unknown>['need'];
+    call: (plugin: string) => ToolContext<unknown>['call'];
     host: PluginHost;
     key?: (plugin: string) => unknown;
   },
@@ -262,7 +262,7 @@ export const startTools = async (
               ...entry.context(context.host),
               key: context.key?.(entry.plugin),
               repo: context.repo,
-              need: context.need(entry.plugin),
+              call: context.call(entry.plugin),
               readFile: (ref: string) => track(calls, files.read(ref, controller.signal)),
             },
           });

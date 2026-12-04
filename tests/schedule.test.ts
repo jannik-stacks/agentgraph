@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { expect, it, vi } from 'vitest';
-import { definePlugin, type Engine, readDataDir, readPlugins } from '../src/plugin.ts';
+import { definePlugin, readDataDir, readPlugins } from '../src/plugin.ts';
 import schedule from '../src/plugins/schedule.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { Advance } from './fixtures/clock/advance.ts';
@@ -12,7 +12,7 @@ import { runInstruction } from '../src/run/instruction.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
 import ticker from './fixtures/remote/ticker.ts';
-import { makeRun, makeTestHookContext, tmp, makeIssueSubject, unusedEngine } from './kit.ts';
+import { makeRun, makeTestHookContext, tmp, makeIssueSubject, defineFakeEngine } from './kit.ts';
 import { small } from './tick-fixtures.ts';
 import { services, world } from './world.ts';
 
@@ -28,7 +28,7 @@ it('starts a run through startRun when a slot of its own clock comes due and hol
   );
   const host = { data: tmp('schedule'), env: {} };
   const advance = (minutes: number) =>
-    registry.openRequests('engine', host, new AbortController().signal).need('clock.advance', { minutes }, Advance);
+    registry.openRequests('engine', host, new AbortController().signal).call(Advance, { minutes });
   const nightly = { ...small.workflows.issue!, name: 'nightly', on: { schedule: { every: '30m', issue: 7 } } };
   const graph = {
     ...small,
@@ -145,11 +145,10 @@ it('aborts a request a stream waits on when the watch stops, and opens its setti
   const waits = definePlugin({
     name: 'waits',
     keys: { waits: Schema.Struct({ every: Schema.String }) },
-    needs: { wait: Wait },
     hooks: {
-      async *events(_, { keys, needs }) {
+      async *events(_, { keys, call }) {
         seen.push(keys.waits.every);
-        seen.push(await needs.wait());
+        seen.push(await call(Wait, undefined));
         yield* [];
       },
     },
@@ -158,7 +157,6 @@ it('aborts a request a stream waits on when the watch stops, and opens its setti
   const stop = await registry.watches.waits!({
     data: tmp('waits'),
     env: {},
-    engine: unusedEngine,
     readInstances: async () => [],
     deliver: async () => ({ added: 0, dropped: 0 }),
   });
@@ -174,7 +172,6 @@ it('sends each item of a stream and closes the stream when the watch stops', asy
   const stop = await registry.watches.ticker!({
     data,
     env: {},
-    engine: unusedEngine,
     readInstances: async () => [],
     deliver: async delivery => (delivered.push(delivery), { added: 1, dropped: 0 }),
   });
@@ -197,19 +194,18 @@ it.each([
   writeFileSync(join(data, 'plugins', 'schedule', 'slots.json'), JSON.stringify({ 'a/nightly': due - every }));
   const run = makeRun({ id: 'r', subject: makeIssueSubject(7), started: new Date(due + 1).toISOString() });
   const started: unknown[] = [];
-  const engine = {
-    ...unusedEngine,
-    startRun: async (payload: unknown) => (started.push(payload), run),
-    listRuns: async () => taken.map(() => run),
-  } as Engine;
   const on = { nightly: { schedule: { every: '30m', issue: 7 } } };
+  defineFakeEngine({
+    readInstances: () => [{ name: 'a', on }],
+    startRun: (payload: unknown) => (started.push(payload), run),
+    listRuns: () => taken.map(() => run),
+  });
   const stop = await (
     await readPlugins([schedule])
   ).watches.schedule!({
     data,
     env: {},
-    engine,
-    readInstances: async () => [{ name: 'a', on } as never],
+    readInstances: async () => [],
     deliver: async () => ({ added: 0, dropped: 0 }),
   });
   const slots = join(data, 'plugins', 'schedule', 'slots.json');

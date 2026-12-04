@@ -27,17 +27,17 @@ it('serves subjects from one JSON file each', async () => {
   const engine = registry.openRequests('engine', { data: dir, env: {}, tracker }, undefined, subject);
 
   expect(pickTracker(registry, {})).toEqual({ plugin: 'json-files' });
-  expect(await engine.need('subject.read', undefined, ReadSubject)).toMatchObject({
+  expect(await engine.call(ReadSubject, undefined)).toMatchObject({
     number: 1,
     title: 'Crash',
     labels: ['bug'],
     events,
   });
-  const later = await engine.need('subjects.events', { cursor: '2026-11-02T00:00:00Z' }, ReadEvents);
+  const later = await engine.call(ReadEvents, { cursor: '2026-11-02T00:00:00Z' });
   expect(later).toMatchObject([{ id: 'c2' }]);
-  const open = await engine.need('subjects.find', { state: 'open' }, FindSubjects);
+  const open = await engine.call(FindSubjects, { state: 'open' });
   expect(open).toMatchObject([{ number: 1, title: 'Crash' }]);
   expect(open).toHaveLength(1);
-  expect(await engine.need('subjects.find', { query: 'crashes', state: 'all' }, FindSubjects)).toHaveLength(2);
-  expect(await engine.need('subjects.find', { query: 'no such words' }, FindSubjects)).toEqual([]);
+  expect(await engine.call(FindSubjects, { query: 'crashes', state: 'all' })).toHaveLength(2);
+  expect(await engine.call(FindSubjects, { query: 'no such words' })).toEqual([]);
 });

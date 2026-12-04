@@ -30,7 +30,7 @@ const waitForAbort = (signal: AbortSignal) =>
     signal.addEventListener('abort', () => resume(Effect.void), { once: true });
   });
 
-const handles = makeHandler(RunCommand, async function* (payload, { need, signal }) {
+const handles = makeHandler(RunCommand, async function* (payload, { call, signal }) {
   const { argv, workspace, profile, env, credentials, timeoutMs } = payload;
   const found = opened.get(workspace.work);
   if (!found) throw makeInfraError(`${workspace.work} is not an open workspace`);
@@ -38,7 +38,7 @@ const handles = makeHandler(RunCommand, async function* (payload, { need, signal
     await Promise.all(
       Object.entries(credentials).map(async ([name, reference]) => [
         name,
-        Redacted.make(String(await need(ReadCredential._tag, { reference }, ReadCredential))),
+        Redacted.make(await call(ReadCredential, { reference })),
       ])
     )
   );
@@ -65,6 +65,5 @@ export const makeRunnerPlugin = (definition: {
   makePlugin({
     ...definition,
     runner: host => makeSharedRunner(definition.runner(host)),
-    needs: { credential: ReadCredential },
     handles,
   });

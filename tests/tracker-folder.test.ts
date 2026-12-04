@@ -8,9 +8,9 @@ import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
 import { findBranchPull } from '../src/event.ts';
 import { waitForLock } from '../src/owner.ts';
-import { type Engine, makePluginFiles } from '../src/plugin.ts';
+import { makePluginFiles } from '../src/plugin.ts';
 import { findSubjects, readSubject, writeSubject, type Subjects } from '../src/subjects.ts';
-import { makeTestContext, tmp, unusedEngine } from './kit.ts';
+import { fakeCall, makeTestContext, tmp, unusedCall } from './kit.ts';
 import { makeTestEvent } from './world.ts';
 
 const readOpenNumbers = (dir: string) =>
@@ -108,7 +108,7 @@ describe('folder watch', () => {
     const sweeps: unknown[] = [];
     const stop = await folder().watch!({
       ...makeTestContext(),
-      engine: unusedEngine,
+      call: unusedCall,
       readInstances: async () => [
         {
           name: 'a',
@@ -147,13 +147,13 @@ describe('folder watch', () => {
       at: '2026-10-16T00:00:03Z',
     });
     const started: string[] = [];
-    const engine = {
-      listRuns: async () => [work],
-      startRun: async ({ workflow }: { workflow: string }) => void started.push(workflow),
-    } as unknown as Engine;
+    const call = fakeCall({
+      listRuns: () => [work],
+      startRun: ({ workflow }: { workflow: string }) => void started.push(workflow),
+    });
     const stop = await folder().watch!({
       ...makeTestContext(),
-      engine,
+      call,
       readInstances: async () => [
         {
           name: 'a',

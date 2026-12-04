@@ -3,7 +3,7 @@ import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { compileTriggers } from '../src/folder.ts';
 import type { Event } from '../src/event.ts';
-import { type Engine, makePluginFiles, readPlugins, type WatchInstance } from '../src/plugin.ts';
+import { type HookContext, makePluginFiles, readPlugins, type WatchInstance } from '../src/plugin.ts';
 import { startClosedRuns } from '../src/plugins/closed.ts';
 import { github } from '../src/plugins/github.ts';
 import schedule from '../src/plugins/schedule.ts';
@@ -14,11 +14,11 @@ import { Store } from '../src/store.ts';
 import { isOnSubject, type Run } from '../src/types.ts';
 import { begin, type Problem } from '../src/workflow.ts';
 import { makeCliCall, makeTestGraph, reply, start } from './fixtures.ts';
-import { findStatus, issuePath, makeIssueSubject, tmp, writeIssueAt } from './kit.ts';
+import { fakeCall, findStatus, issuePath, makeIssueSubject, tmp, writeIssueAt } from './kit.ts';
 import { bodies, closing, say, services, world } from './world.ts';
 
 const small = makeTestGraph('graph');
-const pass = (engine: Engine, i: WatchInstance, events: Event[], since = '2026-10-16T00:00:00.000Z') =>
+const pass = (engine: HookContext['call'], i: WatchInstance, events: Event[], since = '2026-10-16T00:00:00.000Z') =>
   startClosedRuns(engine, i, { since, read: async () => events, self: async () => 'agentgraph[bot]' });
 const { branch: _branch, ...unbranched } = small.workflows.issue!;
 const retro = {
@@ -48,7 +48,7 @@ it('starts a closed workflow once on the issue after its run ends', async () => 
   };
   await run(Effect.flatMap(Store, s => s.put(work)));
   const started: Run[] = [];
-  const engine = {
+  const engine = fakeCall({
     listRuns: ({ subject }: { subject?: string }) =>
       run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(Number(subject)) }))),
     startRun: async ({ workflow, subject, text }: { workflow: string; subject: string; text?: string }) => {
@@ -57,7 +57,7 @@ it('starts a closed workflow once on the issue after its run ends', async () => 
       started.push(made!);
       return made!;
     },
-  } as unknown as Engine;
+  });
   const instance: WatchInstance = {
     name: 'a',
     repo: 'acme/app',
@@ -98,7 +98,7 @@ const makeClosedEngine = (runs: Record<string, Run[]>, failures = 0, files?: Wat
   const started: string[] = [];
   const saved: (string | undefined)[] = [];
   let fail = failures;
-  const engine = {
+  const engine = fakeCall({
     listRuns: async ({ instance, subject }: { instance?: string; subject?: string }) =>
       Object.entries(runs).flatMap(([name, all]) =>
         (instance ?? name) === name ? all.filter(r => r.subject.id === subject) : []
@@ -116,7 +116,7 @@ const makeClosedEngine = (runs: Record<string, Run[]>, failures = 0, files?: Wat
       started.push(`${instance} ${workflow} #${subject}`);
       return made;
     },
-  } as unknown as Engine;
+  });
   return { engine, started, saved };
 };
 const worked = (started: string): Run => ({

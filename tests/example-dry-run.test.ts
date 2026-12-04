@@ -24,8 +24,7 @@ it('is picked as the runner by name and answers each command without running it'
       Effect.andThen(runner.open({ dir, base: 'main', git: { GIT_DIR: '', GIT_WORK_TREE: dir }, input: '' }), () =>
         Stream.runCollect(
           readCommandLines(
-            (payload, signal) =>
-              registry.openRequests('engine', { data, env: {} }, signal).need(RunCommand._tag, payload, RunCommand),
+            (payload, signal) => registry.openRequests('engine', { data, env: {} }, signal).call(RunCommand, payload),
             { cmd: 'rm', args: ['-rf', '/'], dir, env: {}, network: 'none', minutes: 1 }
           )
         )

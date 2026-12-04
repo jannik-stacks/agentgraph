@@ -110,7 +110,7 @@ export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event =>
 });
 
 export function pickVerbTarget(
-  graph: Parameters<typeof findSyntax>[0] & { commands?: typeof CommandSettings.Type; registry: { contexts?: object } },
+  graph: Parameters<typeof findSyntax>[0] & { commands?: typeof CommandSettings.Type },
   runs: Run[],
   m: Event,
   router: string | undefined,
@@ -122,7 +122,9 @@ export function pickVerbTarget(
   const picked = picks.find(w => w.name === call.workflow);
   if (call.workflow !== undefined && !picked)
     return { why: `${call.workflow} is not a comment workflow. Use one of ${picks.map(w => w.name).join(', ')}.` };
-  const offered = Object.keys(verbTable).filter(v => v !== 'wait' && (v !== 'move' || m.source === 'cli'));
+  const offered = Object.keys(verbTable).filter(
+    v => v !== 'wait' && (v !== 'move' || (m.source !== undefined && m.source !== 'run'))
+  );
   if (!isVerb(call.verb) || !offered.includes(call.verb))
     return { why: `${call.verb} is not a verb. Use ${offered.join(', ')} or a workflow name.` };
   const verb = call.verb;
@@ -153,10 +155,7 @@ export function pickVerbTarget(
     if (allowed !== true && !allowed.includes(m.actor)) return `Only ${allowed.join(', ')} may use ${name}.`;
     return undefined;
   };
-  const checked = m.source !== 'cli' || !Object.hasOwn(graph.registry.contexts ?? {}, m.actor);
-  const why = [picked?.name, verb === 'answer' ? undefined : verb]
-    .map(name => checked && name && whyNot(name))
-    .find(Boolean);
+  const why = [picked?.name, verb === 'answer' ? undefined : verb].map(name => name && whyNot(name)).find(Boolean);
   return why ? { why } : { verb, input, run, workflow };
 }
 

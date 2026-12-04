@@ -97,7 +97,7 @@ const watchTrackerEdits: PluginWatch = async context => {
   const poll = pollEvery(
     context,
     (i, since) =>
-      startClosedRuns(context.engine, i, { since, read: () => i.readEvents(since), self: async () => me }).then(
+      startClosedRuns(context.call, i, { since, read: () => i.readEvents(since), self: async () => me }).then(
         () => []
       ),
     { gapMs: 1000 }

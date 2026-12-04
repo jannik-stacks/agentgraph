@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Cron, Record, Schema } from 'effect';
 import { PositiveInt } from '../event.ts';
-import { definePlugin, engineRequests, ReadInstances } from '../plugin.ts';
+import { definePlugin, engine } from '../plugin.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 
 const Schedule = Schema.Union([
@@ -23,9 +23,8 @@ const findNextSlot = (schedule: Schedule, after: number) => {
 export default definePlugin({
   name: 'schedule',
   keys: { schedule: { at: ['on'], schema: Schedule } },
-  needs: { readInstances: ReadInstances, startRun: engineRequests.startRun, listRuns: engineRequests.listRuns },
   hooks: {
-    async *events(_, { needs, files, log, signal }) {
+    async *events(_, { call, files, log, signal }) {
       const start = Date.now();
       const last = new Map<string, number>(
         Object.entries(JSON.parse((await readFileUnder(files.dir, 'slots.json')) ?? '{}'))
@@ -34,7 +33,7 @@ export default definePlugin({
         const now = Date.now();
         let wake = now + 60_000;
         try {
-          for (const { name, on } of await needs.readInstances())
+          for (const { name, on } of await call(engine.readInstances, undefined))
             for (const [workflow, keys] of Record.toEntries(on)) {
               if (keys.schedule === undefined) continue;
               const plan = Schema.decodeUnknownSync(Schedule)(keys.schedule);
@@ -46,8 +45,8 @@ export default definePlugin({
               const subject = String(plan.issue);
               const at = new Date(due).toISOString();
               try {
-                if (!(await needs.listRuns({ instance: name, workflow, subject })).some(r => r.started >= at))
-                  await needs.startRun({ instance: name, workflow, subject });
+                if (!(await call(engine.listRuns, { instance: name, workflow, subject })).some(r => r.started >= at))
+                  await call(engine.startRun, { instance: name, workflow, subject });
                 last.set(key, due);
                 await writeFileUnder(files.dir, 'slots.json', JSON.stringify(Object.fromEntries(last)));
               } catch (error) {

@@ -4,7 +4,7 @@ import { Rpc } from 'effect/rpc';
 import board, { SetField } from '../src/plugins/board.ts';
 import { board as servedBoard, github } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
-import { definePlugin, type HookContext, optional, readPlugins, Refused } from '../src/plugin.ts';
+import { definePlugin, type HookContext, readPlugins, Refused } from '../src/plugin.ts';
 import { makeDispatch } from '../src/dispatch.ts';
 import { makeTestHookContext, tmp } from './kit.ts';
 
@@ -73,10 +73,7 @@ describe('the board plugin', () => {
   ])('writes through the plugin service and the github plugin with settings %j', async (value, written) => {
     const { calls, registry, context } = await fake(true, value, [servedBoard(), github()]);
     await registry.hooks[0]!.status!(change('done'), context);
-    expect([board.needs, calls]).toEqual([
-      { setField: { request: 'board.setField', digest: expect.any(String), optional: true } },
-      written,
-    ]);
+    expect(calls).toEqual(written);
   });
 
   it('keeps a refusal of the github plugin a Refused through the served board', async () => {
@@ -89,9 +86,9 @@ describe('the board plugin', () => {
   it('finds no handler for board.setField next to the folder tracker', async () => {
     const { calls, registry, context } = await fake(true, settings, [servedBoard(), folder()]);
     expect(registry.handlers.has('board.setField')).toBe(false);
-    await expect(registry.hooks[0]!.status!(change('done'), context)).rejects.toThrow(
-      'board.project is set, but no listed plugin handles board.setField'
-    );
+    await expect(registry.hooks[0]!.status!(change('done'), context)).rejects.toMatchObject({
+      failure: { _tag: 'Refused', reason: 'plugin board calls board.setField, which no plugin handles' },
+    });
     expect(calls).toEqual([]);
   });
 });
@@ -107,18 +104,18 @@ const throwing = (error: unknown) =>
   }).on!.status!(change('done'), makeTestHookContext());
 
 describe('definePlugin', () => {
-  it('types the payload and the context of a hook from the request, keys and needs', () => {
+  it('types the payload and the context of a hook from the request and keys, and a call from its request', () => {
     definePlugin({
       name: 'typed',
       keys: { typed: Schema.Struct({ limit: Schema.Int }) },
-      needs: { must: SetField, may: optional(SetField) },
       hooks: {
-        'status.changed': async (payload, { keys, needs }) => {
-          type Call = (payload: typeof SetField.payloadSchema.Type) => Promise<void>;
+        'status.changed': async (payload, { keys, call }) => {
           expectTypeOf(payload.to).toEqualTypeOf<'working' | 'needs-review' | 'needs-answer' | 'done' | 'stopped'>();
           expectTypeOf(keys.typed.limit).toEqualTypeOf<number>();
-          expectTypeOf(needs.must).toEqualTypeOf<Call>();
-          expectTypeOf(needs.may).toEqualTypeOf<Call | undefined>();
+          expectTypeOf(call<typeof SetField>)
+            .parameter(1)
+            .toEqualTypeOf<typeof SetField.payloadSchema.Type>();
+          expectTypeOf(call<typeof SetField>).returns.toEqualTypeOf<Promise<void>>();
         },
       },
     });
@@ -165,7 +162,6 @@ describe('definePlugin', () => {
       { name: 'odd', handles: [Odd], hooks: { 'test.odd': async () => {} } },
       'request test.odd has a check its digest cannot represent',
     ],
-    [{ name: 'odder', needs: { odd: Odd } }, 'request test.odd has a check its digest cannot represent'],
     [
       { name: 'ticks', handles: [Ticks], hooks: { 'test.ticks': async () => [] } },
       'test.ticks streams; hook it with an async function*',

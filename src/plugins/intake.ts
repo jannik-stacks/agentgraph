@@ -1,13 +1,6 @@
 import { Schema } from 'effect';
 import { waitForLock } from '../owner.ts';
-import {
-  type Engine,
-  type Event,
-  type IntakeContext,
-  type PluginIntake,
-  Refused,
-  type WatchInstance,
-} from '../plugin.ts';
+import { engine, type Event, type IntakeContext, type PluginIntake, Refused, type WatchInstance } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
 import { isRunDone } from '../workflow.ts';
 import { IssueTrigger } from './defaults.ts';
@@ -65,7 +58,7 @@ const isStart = (t: typeof IssueTrigger.Type, m: Event) =>
     (t.project === undefined || t.project === m.field.project));
 
 const takeEvent = async (
-  { engine, log }: { engine: Engine; log: (message: string) => void },
+  { call, log }: Pick<IntakeContext, 'call' | 'log'>,
   i: WatchInstance,
   write: Write,
   m: Event,
@@ -73,13 +66,13 @@ const takeEvent = async (
 ) => {
   if (!m.trusted) return false;
   const workflows = Object.keys(i.on);
-  const runs = await engine.listRuns({ instance: i.name, subject: String(m.issue) });
+  const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
   if (m.kind === 'unlabel') {
     const marked = workflows.filter(w => m.label !== undefined && readIssues(i, w)?.label === m.label);
     for (const r of runs.filter(
       r => marked.includes(r.workflow) && !isRunDone(r) && m.at > (r.eventCursor ?? r.started)
     ))
-      await engine.stopRun({ id: r.id, instance: i.name, why: `the ${m.label} label was removed` });
+      await call(engine.stopRun, { id: r.id, instance: i.name, why: `the ${m.label} label was removed` });
     return marked.length > 0;
   }
   const workflow = workflows.find(w => isStart(readIssues(i, w), m));
@@ -98,12 +91,12 @@ const takeEvent = async (
   );
   if (relabelled || old) return true;
   if (runs.some(r => !isRunDone(r) && r.started !== m.at)) return false;
-  const started = await engine
-    .startRun({ instance: i.name, workflow, subject: String(m.issue), at: m.at })
-    .catch((e: unknown) => {
+  const started = await call(engine.startRun, { instance: i.name, workflow, subject: String(m.issue), at: m.at }).catch(
+    (e: unknown) => {
       if (!(e instanceof Refused)) throw e;
       log(`${i.name} #${m.issue}: ${e.reason}`);
-    });
+    }
+  );
   const mark = readIssues(i, workflow)?.label;
   const writes: Proposal[] = [
     { kind: 'react' },

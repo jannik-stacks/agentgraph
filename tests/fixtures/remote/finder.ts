@@ -6,10 +6,9 @@ export const Look = Rpc.make('finder.look', { payload: { query: Schema.String },
 
 export default definePlugin({
   name: 'finder',
-  needs: { find: FindSubjects },
   handles: [Look],
   hooks: {
-    'finder.look': async ({ query }, { needs }) =>
-      (await needs.find({ query })).map(issue => `${issue.number} by ${issue.author}`),
+    'finder.look': async ({ query }, { call }) =>
+      (await call(FindSubjects, { query })).map(issue => `${issue.number} by ${issue.author}`),
   },
 });

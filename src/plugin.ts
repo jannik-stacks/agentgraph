@@ -22,22 +22,13 @@ import {
 import type { Applied, Event, EventCall, Move, Issue, IssueStatus, Subject } from './event.ts';
 import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPluginName } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
-import { type Engine, formatNeeds, type RequestHook, type RequestHost, makeHandler } from './define.ts';
+import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
-import { ContainerSettings, Handle, makeDockerArgs, makeProcessArgs, PluginDescription, startGroup } from './serve.ts';
-import type { CommandSettings, Run } from './types.ts';
-import {
-  type CheckLogin,
-  engineRequests,
-  ReadCredential,
-  ReadInstances,
-  Refused,
-  type Requests,
-  RunCommand,
-  type SessionResult,
-} from './requests.ts';
+import { ContainerSettings, Handle, makeDockerArgs, makeProcessArgs, startGroup } from './serve.ts';
+import type { Run } from './types.ts';
+import { type CheckLogin, ReadCredential, type Requests, RunCommand, type SessionResult } from './requests.ts';
 import type { Rpc } from 'effect/rpc';
 import { readCredential } from './command.ts';
 import type { PageHost } from './page.ts';
@@ -85,16 +76,15 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
   readonly key: K | undefined;
   readonly repo: string;
   readonly readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
-} & Pick<RequestHost, 'need'> &
+} & Pick<RequestHost, 'call'> &
   Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
 export { issueStatuses, PositiveInt } from './event.ts';
-export { type Engine, type RequestContext, definePlugin, makeHandler, optional } from './define.ts';
+export { type RequestContext, definePlugin, makeHandler } from './define.ts';
 export { FindSubjects, findSubjects, ReadBase, ReadEvents, ReadSubject } from './subjects.ts';
 export {
   CheckLogin,
-  engineRequests,
-  ReadInstances,
+  engine,
   readRequest,
   Refused,
   RunCommand,
@@ -120,22 +110,22 @@ export type WatchInstance = {
   every: number;
   dir?: string;
   on: Record<string, Record<string, unknown>>;
-  commands?: typeof CommandSettings.Type;
   files: PluginFiles;
   readEvents: (since: string) => Promise<Event[]>;
 };
-export type WatchContext<S = undefined> = PluginContext<S> & {
-  readonly signal?: AbortSignal;
-  readInstances: () => Promise<WatchInstance[]>;
-  engine: Engine;
-  deliver: (delivery: {
-    instance: string;
-    events: readonly Event[];
-    sweep?: true;
-  }) => Promise<{ added: number; dropped: number } | { why: string }>;
-};
+export type WatchContext<S = undefined> = PluginContext<S> &
+  Pick<RequestHost, 'call'> & {
+    readonly signal?: AbortSignal;
+    readInstances: () => Promise<WatchInstance[]>;
+    deliver: (delivery: {
+      instance: string;
+      events: readonly Event[];
+      sweep?: true;
+    }) => Promise<{ added: number; dropped: number } | { why: string }>;
+  };
 export type PluginWatch<S = undefined> = (context: WatchContext<S>) => Promise<() => Promise<void>>;
-export type IntakeContext<S = undefined> = PluginContext<S> & { instances: readonly WatchInstance[]; engine: Engine };
+export type IntakeContext<S = undefined> = PluginContext<S> &
+  Pick<RequestHost, 'call'> & { instances: readonly WatchInstance[] };
 export type PluginIntake<S = undefined> = (context: IntakeContext<S>) => Promise<void>;
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './results.ts';
@@ -251,7 +241,7 @@ type PluginHooks<S, K> = {
 
 const hookKinds = ['status', 'delivery', 'session'] as const;
 
-const fields = ['needs', 'runner', 'syntax', 'triggers', 'watch', 'intake', 'key', 'claims'] as const;
+const fields = ['runner', 'syntax', 'triggers', 'watch', 'intake', 'key', 'claims'] as const;
 
 export const makePlugin = <
   S = undefined,
@@ -264,7 +254,6 @@ export const makePlugin = <
   definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'tools' | 'on' | 'page' | (typeof fields)[number]> & {
     key?: Schema.Codec<K, unknown>;
     claims?: readonly { at: KeyLocation | 'on'; key: string; schema: Schema.Top }[];
-    needs?: Parameters<typeof formatNeeds>[0];
     syntax?: Syntax;
     runner?: RunnerFactory<S, L>;
     page?: {
@@ -281,10 +270,7 @@ export const makePlugin = <
   } & ([S] extends [undefined]
       ? { settingsSchema?: Schema.Codec<S, unknown> }
       : { settingsSchema: Schema.Codec<S, unknown> })
-) => {
-  const { needs, ...rest } = definition;
-  return { ...rest, ...(needs && { needs: formatNeeds(needs) }) };
-};
+) => definition;
 
 const Fn = <F>() => Schema.declare((value): value is F => typeof value === 'function');
 const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> => Schema.isSchema(value));
@@ -339,7 +325,6 @@ const PluginFile = Schema.Struct({
       })
     )
   ),
-  needs: Schema.optional(PluginDescription.fields.needs),
   cli: Schema.optional(
     Schema.Record(
       Schema.String.check(Schema.isPattern(/^[a-z][a-z-]*$/)),
@@ -425,7 +410,11 @@ export const readPlugins = async (
   });
   for (const { key, module, name, spec, index } of entries) {
     const plugin: unknown = spec
-      ? (await startGroup(spec, spec.container === undefined ? makeProcessArgs : launch))[index]
+      ? (
+          await startGroup(spec, spec.container === undefined ? makeProcessArgs : launch, plugin =>
+            openRequests(plugin, Effect.runSync(Effect.orDie(readPluginHost(env))))
+          )
+        )[index]
       : module && (await import(pathToFileURL(module).href)).default;
     if (isNamed(plugin) && plugin.name !== name)
       throw new Error(`plugins.${key}: serves a plugin named ${plugin.name}`);
@@ -443,9 +432,9 @@ export const readPlugins = async (
   const claims: KeyClaim[] = [];
   const watches: Record<
     string,
-    (host: PluginHost & Pick<WatchContext, 'readInstances' | 'engine' | 'deliver'>) => Promise<() => Promise<void>>
+    (host: PluginHost & Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>
   > = {};
-  const intakes: Record<string, (host: PluginHost & Pick<IntakeContext, 'instances' | 'engine'>) => Promise<void>> = {};
+  const intakes: Record<string, (host: PluginHost & Pick<IntakeContext, 'instances'>) => Promise<void>> = {};
   const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
   const offered: Record<string, string[]> = {};
   const verbs: Record<string, CliVerb> = {};
@@ -456,36 +445,21 @@ export const readPlugins = async (
   const handling: Parameters<typeof makeHandlers>[0][number][] = [
     {
       name: 'engine',
-      handles: {
-        ...makeHandler(ReadInstances, (_, { readInstances }) =>
-          readInstances ? readInstances() : Promise.reject(new Error('instances.read is open to watches only'))
-        ),
-        ...Object.assign(
-          {},
-          ...Object.entries(engineRequests).map(([name, request]) =>
-            makeHandler(request, (payload, { engine }) =>
-              engine
-                ? (engine[name as keyof Engine] as (payload: unknown) => Promise<never>)(payload)
-                : Promise.reject(new Refused({ reason: `${request._tag} is open to watches only` }))
-            )
-          )
-        ),
-        ...makeHandler(ReadCredential, ({ reference }, host) =>
-          readCredential(reference, host, table.handlers.get(RunCommand._tag)?.plugin)
-        ),
-      },
+      handles: makeHandler(ReadCredential, ({ reference }, host) =>
+        readCredential(reference, host, table.handlers.get(RunCommand._tag)?.plugin)
+      ),
     },
   ];
   const openRequests = (
     plugin: string,
-    h: PluginHost & Partial<Pick<WatchContext, 'readInstances' | 'engine'> & Pick<RequestHost, 'repo' | 'tracker'>>,
+    h: PluginHost & Partial<Pick<RequestHost, 'repo' | 'tracker'>>,
     signal = new AbortController().signal,
     subject?: Subject,
     operation = plugin === 'engine' ? randomUUID() : plugin
   ) =>
     makeDispatch(table, other => ({
       ...contexts[other]!(h),
-      ...Struct.pick(h, ['readInstances', 'engine', 'repo', 'tracker']),
+      ...Struct.pick(h, ['repo', 'tracker']),
       signal,
     }))(plugin, { caller: 'engine', subject, operation });
   const pages: Record<
@@ -556,7 +530,6 @@ export const readPlugins = async (
     for (const request of Object.keys(handles)) if (Object.hasOwn(picks, request)) (offered[request] ??= []).push(name);
     handling.push({
       name,
-      needs: plugin.needs ?? {},
       handles: Object.fromEntries(
         Object.entries(handles).filter(([request]) => !Object.hasOwn(picks, request) || picks[request] === name)
       ),

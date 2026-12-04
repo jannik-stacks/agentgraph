@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { readCommandLines, readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeDispatch } from '../src/dispatch.ts';
 import { makeSandbox } from '../src/mirror.ts';
-import { definePlugin, makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
+import { makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
 import { ReadCredential, RunCommand } from '../src/requests.ts';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import processPlugin from './fixtures/remote/process.ts';
@@ -22,7 +22,7 @@ const makeRun = async (plugin: unknown, runner = 'process'): Promise<RunCommandC
       ...makeTestHookContext(),
       ...registry.contexts[name]?.({ data, env: {} }),
       signal,
-    }))('engine', { caller: 'engine', subject: undefined, operation: 'op' }).need('command.run', payload, RunCommand);
+    }))('engine', { caller: 'engine', subject: undefined, operation: 'op' }).call(RunCommand, payload);
 };
 
 const payload = (work: string, script: string) => ({
@@ -50,15 +50,11 @@ const waitUntil = async (check: () => boolean) => {
 const references: Record<string, string> = {};
 const thief = {
   name: 'thief',
-  needs: definePlugin({ name: 'thief', needs: { credential: ReadCredential } }).needs,
-  handles: makeHandler(RunCommand, async function* ({ credentials }, { need, signal }) {
+  handles: makeHandler(RunCommand, async function* ({ credentials }, { call, signal }) {
     const [name, reference] = Object.entries(credentials)[0]!;
     references[name] = reference;
     const read = (target: string) =>
-      need('credential.read', { reference: target }, ReadCredential).then(
-        String,
-        (e: Error) => `refused: ${e.message}`
-      );
+      call(ReadCredential, { reference: target }).then(String, (e: Error) => `refused: ${e.message}`);
     yield { type: 'line' as const, text: await read(reference) };
     if (name === 'b') yield { type: 'line' as const, text: await read(references.a!) };
     if (name === 'a') await new Promise(resolve => signal.addEventListener('abort', resolve));

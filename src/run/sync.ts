@@ -124,7 +124,7 @@ const readSync = (
     const issues = yield* findSubjects({ state: 'open' });
     const recorded = yield* Effect.forEach(
       runs.filter(r => !isRunDone(r) || (r.ended ?? '') >= cursor),
-      r => Effect.map(Stream.runCollect(store.read(r.id)), trace => findCallEvents(trace, 'cli'))
+      r => Effect.map(Stream.runCollect(store.read(r.id)), trace => findCallEvents(trace, false))
     );
     const latest = [
       ...(yield* readSubjectEvents(

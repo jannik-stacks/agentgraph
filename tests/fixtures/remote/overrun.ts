@@ -1,7 +1,7 @@
 import { Schema } from 'effect';
-import { makePlugin, type WatchContext } from '@jannik-stacks/agi/plugins';
+import { engine, makePlugin, type WatchContext } from '@jannik-stacks/agi/plugins';
 
-let watching: Pick<WatchContext, 'readInstances' | 'engine'> | undefined;
+let watching: Pick<WatchContext, 'readInstances' | 'call'> | undefined;
 const watch = { measures: { usd: { op: 'sum', of: ['sessionEvent.usd'] } }, pass: { properties: { usd: { maximum: 0.5 } } } } as const;
 
 export default makePlugin({
@@ -14,7 +14,7 @@ export default makePlugin({
       for (const i of (await watching?.readInstances()) ?? [])
         for (const [workflow, on] of Object.entries(i.on))
           if (on.overrun && i.repo === repo)
-            await watching!.engine.startRun({ instance: i.name, workflow, subject: String((on.overrun as { issue: number }).issue) });
+            await watching!.call(engine.startRun, { instance: i.name, workflow, subject: String((on.overrun as { issue: number }).issue) });
       return { watch };
     },
   },

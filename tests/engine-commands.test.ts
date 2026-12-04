@@ -7,13 +7,13 @@ import { makeProcessArgs } from '../src/serve.ts';
 import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
-import type { Engine } from '../src/plugin.ts';
+import { engine } from '../src/requests.ts';
 import { Store } from '../src/store.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import { readTrace, services, world } from './world.ts';
 import { reply, start } from './fixtures.ts';
-import { git, issuePath } from './kit.ts';
+import { callAs, git, issuePath } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const data = Effect.runSync(readDataDir);
@@ -94,8 +94,8 @@ describe('engine commands', () => {
       graph: merging,
       tracker: 'folder',
       watches: {
-        mover: async ({ engine }) => {
-          moved = await engine.moveRun({ id: 'run-7', ...move }).then(r => r.status);
+        mover: async () => {
+          moved = await callAs('mover')(engine.moveRun, { id: 'run-7', ...move }).then(r => r.status);
           return async () => {};
         },
       },
@@ -132,10 +132,11 @@ describe('engine commands', () => {
       graph: merging,
       tracker: 'folder',
       watches: {
-        asker: async ({ engine }) => {
-          const { run } = await engine.asideRun({ id: 'run-7', text: 'please undo the greeting' });
-          const listed = await engine.listRuns({ live: true });
-          seen = [run.branch, (await engine.readRun({ id: 'run-7' })).run.branch, listed.map(r => r.branch)];
+        asker: async () => {
+          const call = callAs('asker');
+          const { run } = await call(engine.asideRun, { id: 'run-7', text: 'please undo the greeting' });
+          const listed = await call(engine.listRuns, { live: true });
+          seen = [run.branch, (await call(engine.readRun, { id: 'run-7' })).run.branch, listed.map(r => r.branch)];
           return async () => {};
         },
       },
@@ -181,7 +182,6 @@ describe('engine commands', () => {
     const [a, b] = [world(), world()];
     for (const where of [a, b]) await services(where, []).run(waiting(where));
     const watching = makeWatchHost();
-    let engine: Engine | undefined;
     const serve = (name: string, where: ReturnType<typeof world>) =>
       watching.serve({
         name,
@@ -190,7 +190,7 @@ describe('engine commands', () => {
         data: where.data,
         graph: merging,
         tracker: 'folder',
-        watches: { reader: async more => ((engine = more.engine), async () => {}) },
+        watches: { reader: async () => async () => {} },
         readEvents: async () => [],
         drive: async () => [],
         lap: () => {},
@@ -198,10 +198,11 @@ describe('engine commands', () => {
       });
     await serve('b', b);
     await serve('a', a);
+    const call = callAs('reader');
     const seen = [
-      await engine!.readRun({ id: 'run-7' }).catch((e: { reason: string }) => e.reason),
-      (await engine!.readRun({ id: 'run-7', instance: 'a' })).run.id,
-      (await engine!.listRuns({ instance: 'b' })).length,
+      await call(engine.readRun, { id: 'run-7' }).catch((e: { reason: string }) => e.reason),
+      (await call(engine.readRun, { id: 'run-7', instance: 'a' })).run.id,
+      (await call(engine.listRuns, { instance: 'b' })).length,
     ];
     await watching.stop();
     expect(seen).toEqual(['run run-7 is in b and a; name the instance', 'run-7', 1]);
@@ -221,8 +222,10 @@ describe('engine commands', () => {
       graph: merging,
       tracker: 'folder',
       watches: {
-        ender: async ({ engine }) => {
-          refused = await engine.endSession({ id: 'run-7', why: 'enough' }).catch((e: { reason: string }) => e.reason);
+        ender: async () => {
+          refused = await callAs('ender')(engine.endSession, { id: 'run-7', why: 'enough' }).catch(
+            (e: { reason: string }) => e.reason
+          );
           return async () => {};
         },
       },

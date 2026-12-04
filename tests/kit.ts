@@ -8,8 +8,10 @@ import { findIssueDir } from '../examples/plugins/trackers/folder.ts';
 import { Effect, Layer } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeSandbox } from '../src/mirror.ts';
-import { RunCommand, runRequest } from '../src/requests.ts';
-import type { Engine, HookContext, PluginContext } from '../src/plugin.ts';
+import { makeHandler } from '../src/define.ts';
+import { makeDispatch, makeHandlers, defineEngine } from '../src/dispatch.ts';
+import { engine, type PluginRequest, RunCommand, runRequest } from '../src/requests.ts';
+import type { HookContext, PluginContext } from '../src/plugin.ts';
 import { local } from '../src/plugins/runners.ts';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
@@ -23,17 +25,41 @@ export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> =
   log: () => {},
 });
 
-export const unusedEngine = new Proxy({} as Engine, {
-  get: (_, name) => () => Promise.reject(new Error(`engine ${String(name)} is unused here`)),
-});
+type FakeEngine = Partial<Record<keyof typeof engine, (input: never) => unknown>>;
+
+export const defineFakeEngine = (handlers: FakeEngine) =>
+  defineEngine(
+    Object.assign(
+      {},
+      ...Object.entries(handlers).map(([name, run]) =>
+        makeHandler(engine[name as keyof typeof engine], (async (input: never) => run(input)) as never)
+      )
+    )
+  );
+
+export const fakeCall = (handlers: FakeEngine) =>
+  (async (request: PluginRequest, input: unknown) => {
+    const run = Object.entries(handlers).find(([name]) => engine[name as keyof typeof engine] === request)?.[1];
+    if (!run) throw new Error(`${request._tag} is unused here`);
+    return run(input as never);
+  }) as HookContext['call'];
+
+export const unusedCall = fakeCall({});
+
+export const callAs = (plugin: string) =>
+  makeDispatch(makeHandlers([]), () => makeTestHookContext())(plugin, {
+    caller: plugin,
+    subject: undefined,
+    operation: 'test',
+  }).call;
 
 export const runInProcess: RunCommandCall = (payload, signal) =>
   runRequest(RunCommand._tag, RunCommand, 'encode', payload, encoded =>
     local().handles!['command.run']!.hook(encoded, {
       ...makeTestHookContext(),
       signal,
-      need: async (_, asked) =>
-        readCredential((asked as { reference: string }).reference, { caller: 'local', signal }, 'local'),
+      call: (async (_: unknown, asked: { reference: string }) =>
+        readCredential(asked.reference, { caller: 'local', signal }, 'local')) as never,
     })
   );
 
@@ -54,11 +80,7 @@ export const makeTestHookContext = <S = undefined>(
   caller: 'engine',
   subject: { plugin: 'tracker', id: '7' },
   operation: 'test',
-  handled: [],
-  need: async request => {
-    throw new Error(`no handler for ${request}`);
-  },
-  readInstances: async () => [],
+  call: unusedCall,
 });
 
 export const makeTestTracker = (name: string, number: number) => ({

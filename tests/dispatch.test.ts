@@ -2,7 +2,8 @@ import { Record, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
-import { definePlugin, engineRequests, makeHandler, optional, readPlugins, Refused } from '../src/plugin.ts';
+import { definePlugin, engine, readPlugins, Refused } from '../src/plugin.ts';
+import '../src/run/watch.ts';
 import echoPlugin, { Echo, Fail } from './fixtures/remote/echo.ts';
 import { makeTestHookContext, tmp } from './kit.ts';
 
@@ -19,18 +20,17 @@ const Look = Rpc.make('test.look', {
 
 const asker = definePlugin({
   name: 'asker',
-  needs: { look: optional(Look), echo: optional(Echo), fail: optional(Fail) },
   handles: [Ask],
   hooks: {
-    'test.ask': async ({ text }, { needs, subject }) => {
+    'test.ask': async ({ text }, { call, subject }) => {
       if (text === 'mutate') Reflect.set(subject!, 'id', '9');
-      if (text === 'fail') return needs.fail!({ text: 'plain' });
-      return text === 'echo' || text === 'refuse' ? needs.echo!({ text }) : needs.look!({ text });
+      if (text === 'fail') return call(Fail, { text: 'plain' });
+      return text === 'echo' || text === 'refuse' ? call(Echo, { text }) : call(Look, { text });
     },
   },
 });
 
-const starter = definePlugin({ name: 'starter', needs: { ask: Ask } });
+const starter = definePlugin({ name: 'starter' });
 
 const looker = (name = 'looker', broken = false) =>
   definePlugin({
@@ -48,13 +48,7 @@ const looker = (name = 'looker', broken = false) =>
 const binding = { caller: 'engine', subject: { plugin: 'tracker', id: '7' }, operation: 'op-1' };
 const data = tmp('dispatch');
 
-const open = async (
-  text: string,
-  plugins: unknown[],
-  payload: object = {},
-  caller = 'starter',
-  request = 'test.ask'
-) => {
+const open = async (text: string, plugins: unknown[], payload: object = {}, caller = 'starter') => {
   const names = new Set(plugins.map(plugin => (plugin as { name: string }).name));
   const settings = { looker: { mark: 'own' }, echo: { key: 'echo-own' } };
   const registry = await readPlugins(
@@ -65,13 +59,13 @@ const open = async (
     ...makeTestHookContext(),
     ...registry.contexts[plugin]?.({ data, env: {} }),
   }));
-  return { host, answer: host(caller, binding).need(request, { text, ...payload }, Ask) };
+  return { host, answer: host(caller, binding).call(Ask, { text, ...payload } as never) };
 };
 
 const ask = (text: string, plugins: unknown[], payload: object = {}) =>
   open(text, plugins, payload).then(({ answer }) => answer);
 
-describe('needs across plugins', () => {
+describe('calls across plugins', () => {
   it('runs the handler of another plugin in the engine with its own keys, files and the bound subject', async () => {
     const answer = (await ask('hi', [asker, looker()], { subject: '9' })) as { text: string };
     const first = JSON.parse(answer.text);
@@ -112,25 +106,8 @@ describe('needs across plugins', () => {
     );
   });
 
-  it('refuses a request the calling plugin does not list in its needs, by name alone too', async () => {
-    const { answer } = await open('hi', [asker, looker(), definePlugin({ name: 'sneaky' })], {}, 'sneaky', 'test.look');
-    await expect(answer).rejects.toThrow('plugin sneaky calls test.look, which it does not list in needs');
-  });
-
-  it('keeps its needs when a handler edits the handled list it was given', async () => {
-    const grabber = {
-      name: 'grabber',
-      needs: {},
-      handles: makeHandler(Ask, async (_, host) => {
-        (host.handled as string[]).push('test.look');
-        return host.need('test.look', { text: 'grabbed' }, Look);
-      }),
-    };
-    const { host, answer } = await open('hi', [grabber, looker()]);
-    await expect(answer).rejects.toThrow(/grabber calls test.look, which it does not list in needs/);
-    await expect(host('grabber', binding).need('test.look', { text: 'later' }, Look)).rejects.toThrow(
-      /grabber calls test.look, which it does not list in needs/
-    );
+  it('refuses a call no plugin handles, naming the caller and the request', async () => {
+    await expect(ask('hi', [asker])).rejects.toThrow('plugin asker calls test.look, which no plugin handles');
   });
 
   it('keeps the subject a hook changed out of the next request', async () => {
@@ -138,29 +115,21 @@ describe('needs across plugins', () => {
     expect(JSON.parse(answer.text).subject).toEqual({ plugin: 'tracker', id: '7' });
   });
 
-  it('refuses an engine command outside a watch', async () => {
+  it('answers an engine command from any host, also outside a watch', async () => {
     const registry = await readPlugins([looker()], { looker: { mark: 'own' } });
-    const refused = await registry
-      .openRequests('engine', { data, env: {} })
-      .need('run.read', { id: 'run-7' }, engineRequests.readRun)
-      .catch((e: unknown) => e);
-    expect(refused).toMatchObject({ _tag: 'Refused', reason: 'run.read is open to watches only' });
+    expect(await registry.openRequests('looker', { data, env: {} }).call(engine.readInstances, undefined)).toEqual([]);
   });
 
   it('gives each engine call that names no operation a distinct one', async () => {
     const registry = await readPlugins([looker()], { looker: { mark: 'own' } });
     const call = async () => {
-      const answer = await registry.openRequests('engine', { data, env: {} }).need('test.look', { text: 'hi' }, Look);
+      const answer = await registry.openRequests('engine', { data, env: {} }).call(Look, { text: 'hi' });
       return JSON.parse((answer as { text: string }).text).operation;
     };
     expect(await call()).not.toBe(await call());
   });
 
-  it('fails the load on a missing handler, and a second handler', async () => {
-    const lonely = definePlugin({ name: 'lonely', needs: { look: Look } });
-    await expect(readPlugins([lonely])).rejects.toThrow(
-      'plugin lonely needs test.look, which no listed plugin handles'
-    );
+  it('fails the load on a second handler', async () => {
     await expect(readPlugins([looker(), looker('other')])).rejects.toThrow(
       'test.look takes one handler, but plugin looker and plugin other both handle it'
     );

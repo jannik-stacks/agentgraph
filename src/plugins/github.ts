@@ -1544,7 +1544,7 @@ export const github = ({
         );
         const events = await i.readEvents(since);
         const self = async () => `${await readAppLogin(readApp({ repo: i.repo, env: context.env }).app)}[bot]`;
-        await startClosedRuns(context.engine, i, { since, read: async () => events, self }).catch((e: Error) =>
+        await startClosedRuns(context.call, i, { since, read: async () => events, self }).catch((e: Error) =>
           context.log(e.message)
         );
         return events;

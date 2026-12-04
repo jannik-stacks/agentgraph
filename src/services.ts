@@ -144,7 +144,7 @@ const pickRunner = async (name: string, config: string) => {
     run:
       (h: PluginHost): RunCommandCall =>
       (payload, signal) =>
-        registry.openRequests('engine', h, signal).need(RunCommand._tag, payload, RunCommand),
+        registry.openRequests('engine', h, signal).call(RunCommand, payload),
     runner: (host: PluginHost & RunnerHost) =>
       Layer.effect(
         Runner,
@@ -168,15 +168,11 @@ export const pickAuth = async (chosen: string | undefined, config: string) => {
   const auth =
     (h: PluginHost) =>
     ({ url, headers, form }: AuthRequest) =>
-      registry.openRequests('engine', h).need(
-        CheckLogin._tag,
-        {
-          url: url.href,
-          headers: Object.fromEntries(Object.entries(headers).flatMap(([key, value]) => (value ? [[key, value]] : []))),
-          ...(form && { form: Object.fromEntries(form) }),
-        },
-        CheckLogin
-      ) as Promise<AuthResult>;
+      registry.openRequests('engine', h).call(CheckLogin, {
+        url: url.href,
+        headers: Object.fromEntries(Object.entries(headers).flatMap(([key, value]) => (value ? [[key, value]] : []))),
+        ...(form && { form: Object.fromEntries(form) }),
+      }) as Promise<AuthResult>;
   return { name, auth };
 };
 
@@ -265,8 +261,7 @@ export const makeTrackerSetup = async (
         .map(([plugin, watch]) => [plugin, (more: Parameters<typeof watch>[0]) => watch({ ...host, ...more })])
     ) as ServedInstance['watches'],
     ...(registry.intakes[picked.plugin] && {
-      intake: (more: Pick<IntakeContext, 'instances' | 'engine'>) =>
-        registry.intakes[picked.plugin]!({ ...host, ...more }),
+      intake: (more: Pick<IntakeContext, 'instances'>) => registry.intakes[picked.plugin]!({ ...host, ...more }),
     }),
     tracker: picked.plugin,
     ...(dir && { dir }),

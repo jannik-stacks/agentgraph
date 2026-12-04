@@ -3,7 +3,6 @@ import { expect, it } from 'vitest';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { readDigest } from '../src/requests.ts';
 import { makeSubjectsLayer, WriteSubject, writeSubject } from '../src/subjects.ts';
 import type { Checkout } from '../src/types.ts';
 import { tmp } from './kit.ts';
@@ -80,10 +79,9 @@ it('applies the returned checkout of a write that settles after an interrupt', a
 });
 
 it('refuses a checkout in a write a plugin sends', async () => {
-  const write = { request: WriteSubject._tag, digest: readDigest(WriteSubject) };
   const table = makeHandlers([
     { name: 'memo', handles: makeSubjectHandlers({ write: () => Effect.succeed({ proposal, ok: true }) }) },
-    { name: 'hook', needs: { write }, handles: {} },
+    { name: 'hook', handles: {} },
   ]);
   const host = makeDispatch(table, () => ({
     settings: undefined,
@@ -93,7 +91,7 @@ it('refuses a checkout in a write a plugin sends', async () => {
     signal: new AbortController().signal,
   }));
   const binding = { caller: 'hook', subject: { plugin: 'memo', id: '7' }, operation: 'x' };
-  await expect(
-    host('hook', binding).need(WriteSubject._tag, { proposal, checkout: makeWork() }, WriteSubject)
-  ).rejects.toThrow('only the engine sends');
+  await expect(host('hook', binding).call(WriteSubject, { proposal, checkout: makeWork() })).rejects.toThrow(
+    'only the engine sends'
+  );
 });

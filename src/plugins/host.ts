@@ -7,10 +7,11 @@ import { Record, Schema, type SchemaAST, Struct } from 'effect';
 import type { definePlugin, RequestHook, RequestHost } from '../define.ts';
 import { isRecord } from '../meta.ts';
 import { parseJson } from '../read.ts';
-import { readDigest, runRequest, sent } from '../requests.ts';
+import { readDigest, readRequest, runRequest, sent } from '../requests.ts';
 import {
   CallContext,
   callHeader,
+  callRoutes,
   contextHeader,
   startSocket,
   makeWireHandler,
@@ -66,7 +67,6 @@ const readHooks = (plugin: DefinedPlugin) => {
 
 const describePlugin = (plugin: DefinedPlugin): typeof PluginDescription.Type => ({
   name: plugin.name,
-  needs: plugin.needs,
   handles: Record.map(readHooks(plugin), hook => Struct.pick(hook, ['digest', 'stream'])),
   ...(plugin.settingsSchema && { settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`) }),
   claims: (plugin.claims ?? []).map(({ at, key, schema }) => ({
@@ -85,17 +85,15 @@ const serveGroup = async (modules: string[]) => {
   const plugins: DefinedPlugin[] = await Promise.all(
     modules.map(async module => (await import(module.includes(':') ? module : pathToFileURL(module).href)).default)
   );
-  const needs = plugins.flatMap(plugin => Record.values(plugin.needs).map(need => [need.request, need] as const));
-  const engine = await makeWireClient(join(sockets, 'engine.sock'), secret, Record.fromEntries(needs));
+  const engine = await makeWireClient(join(sockets, 'engine.sock'), secret, callRoutes);
   const requests = plugins.flatMap((plugin, i) => {
     const schema = plugin.settingsSchema as Schema.Codec<unknown, unknown> | undefined;
     const decoded = schema && Schema.decodeUnknownSync(schema)(placed[i]!.settings, { onExcessProperty: 'error' });
-    const listed = new Set(Record.values(plugin.needs).map(need => need.request));
     const openHost = (headers: Readonly<Record<string, string>>, signal: AbortSignal): RequestHost => {
       const context = parseJson(CallContext, headers[contextHeader] ?? '', `plugin ${plugin.name} call`);
       const call = { [callHeader]: headers[callHeader] ?? '' };
       return {
-        ...Struct.pick(context, ['caller', 'operation', 'handled', 'key', 'repo', 'tracker']),
+        ...Struct.pick(context, ['caller', 'operation', 'key', 'repo', 'tracker']),
         subject: context.subject ?? undefined,
         files: { dir: placed[i]!.files },
         log: line => console.error(`${plugin.name}: ${line}`),
@@ -104,12 +102,15 @@ const serveGroup = async (modules: string[]) => {
         env: {},
         meta: { read: () => context.meta },
         claim: async (_at, _name, key) => context.claims[key],
-        need: (request, payload, schema) =>
-          listed.has(request)
-            ? runRequest(`${request} from plugin ${plugin.name}`, schema, 'encode', payload, encoded =>
-                engine.call(request, encoded, call, signal)
-              )
-            : Promise.reject(new Error(`plugin ${plugin.name} calls ${request}, which it does not list in needs`)),
+        call: ((request, input) =>
+          runRequest(`${request._tag} from plugin ${plugin.name}`, request, 'encode', input, encoded =>
+            engine.call(
+              readRequest(request).stream ? 'call.stream' : 'call',
+              { plugin: plugin.name, tag: request._tag, digest: readDigest(request), input: encoded },
+              call,
+              signal.aborted ? new AbortController().signal : signal
+            )
+          )) as RequestHost['call'],
       };
     };
     return Record.toEntries(readHooks(plugin)).map(

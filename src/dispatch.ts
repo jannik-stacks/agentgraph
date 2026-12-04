@@ -1,20 +1,18 @@
 import { Predicate, Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
-import type { PluginDescription } from './serve.ts';
 import { isRouted, WriteSubject } from './subjects.ts';
-import { type Binding, RunCommand, runRequest } from './requests.ts';
+import { type Binding, type PluginRequest, readDigest, Refused, RunCommand, runRequest } from './requests.ts';
 
-type RequestHandler = { plugin: string; request: string; digest: string; handle: RequestHook };
-type HandlerTable = { handlers: ReadonlyMap<string, RequestHandler>; needs: ReadonlyMap<string, readonly string[]> };
+type Handles = Record.ReadonlyRecord<string, { digest: string; hook: RequestHook }>;
+type RequestHandler = { plugin: string; request: string; digest: string; hook: RequestHook };
+type HandlerTable = { handlers: ReadonlyMap<string, RequestHandler> };
 
-export const makeHandlers = (
-  plugins: readonly {
-    name: string;
-    needs?: typeof PluginDescription.Type.needs;
-    handles: Record.ReadonlyRecord<string, { digest: string; hook: RequestHook }>;
-  }[]
-): HandlerTable => {
+let engineHandles: Handles = {};
+
+export const defineEngine = (handles: Handles) => void (engineHandles = handles);
+
+export const makeHandlers = (plugins: readonly { name: string; handles: Handles }[]): HandlerTable => {
   const handlers = new Map<string, RequestHandler>();
   for (const { name, handles } of plugins)
     for (const [request, { digest, hook }] of Record.toEntries(handles)) {
@@ -22,66 +20,51 @@ export const makeHandlers = (
       const known = handlers.get(key);
       if (known)
         throw new Error(`${request} takes one handler, but plugin ${known.plugin} and plugin ${name} both handle it`);
-      handlers.set(key, { plugin: name, request, digest, handle: hook });
+      handlers.set(key, { plugin: name, request, digest, hook });
     }
-  const needs = new Map<string, readonly string[]>();
-  for (const { name, needs: wanted = {} } of plugins) {
-    const handled: string[] = [];
-    for (const { request, optional, digest } of Record.values(wanted)) {
-      if (request === RunCommand._tag) throw new Error(`plugin ${name} needs ${request}; only the engine sends it`);
-      const found = [...handlers.values()].filter(handler => handler.request === request);
-      if (!found.length && !optional)
-        throw new Error(`plugin ${name} needs ${request}, which no listed plugin handles`);
-      const other = found.find(handler => handler.digest !== digest);
-      if (other)
-        throw new Error(`plugin ${name} needs ${request} with another schema than plugin ${other.plugin} handles`);
-      if (found.length) handled.push(request);
-    }
-    needs.set(name, handled);
-  }
-  return { handlers, needs };
+  return { handlers };
 };
 
-export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | keyof Binding>>(
-  { handlers, needs }: HandlerTable,
+export const makeDispatch = <O extends Omit<RequestHost, 'call' | 'send' | keyof Binding>>(
+  { handlers }: HandlerTable,
   open: (plugin: string, binding: Binding) => O
 ) => {
   const host = (plugin: string, binding: Binding & { signal?: AbortSignal }): O & RequestHost => {
     const subject = binding.subject && Object.freeze({ ...binding.subject });
-    const allowed = new Set(plugin === 'engine' ? [...handlers.values()].map(h => h.request) : needs.get(plugin));
+    const send = (tag: string, digest: string, input: unknown, request?: PluginRequest, signal = self.signal) => {
+      const own = engineHandles[tag];
+      const handler = own
+        ? { plugin: 'engine', ...own }
+        : handlers.get(isRouted(tag) ? `${subject?.plugin ?? self.tracker?.plugin}/${tag}` : tag);
+      const why =
+        plugin !== 'engine' &&
+        (tag === RunCommand._tag || (tag === WriteSubject._tag && Predicate.hasProperty(input, 'checkout')))
+          ? '; only the engine sends it'
+          : !handler
+            ? ', which no plugin handles'
+            : handler.digest !== digest
+              ? ` with another schema than plugin ${handler.plugin} handles`
+              : undefined;
+      if (!handler || why) return Promise.reject(new Refused({ reason: `plugin ${plugin} calls ${tag}${why}` }));
+      return runRequest(
+        `${tag} from plugin ${plugin} to plugin ${handler.plugin}`,
+        request,
+        'encode',
+        input,
+        encoded => {
+          const operation =
+            plugin === 'engine' ? binding.operation : getSha(JSON.stringify([binding.operation, tag, encoded]));
+          const next = { caller: plugin, subject, operation, signal };
+          return handler.hook(encoded, handler.plugin === 'engine' ? { ...self, ...next } : host(handler.plugin, next));
+        }
+      );
+    };
     const self: O & RequestHost = {
       ...open(plugin, binding),
       ...binding,
       subject,
-      handled: [...allowed],
-      need: (request, payload, schema, signal = self.signal) => {
-        const handler = handlers.get(
-          isRouted(request) ? `${subject?.plugin ?? self.tracker?.plugin}/${request}` : request
-        );
-        if (!allowed.has(request) || !handler)
-          return Promise.reject(
-            new Error(
-              `plugin ${plugin} calls ${request}, which ${handler ? 'it does not list in needs' : 'no listed plugin handles'}`
-            )
-          );
-        if (plugin !== 'engine' && request === WriteSubject._tag && Predicate.hasProperty(payload, 'checkout'))
-          return Promise.reject(new Error(`plugin ${plugin} sends a checkout in ${request}; only the engine sends it`));
-        return runRequest(
-          `${request} from plugin ${plugin} to plugin ${handler.plugin}`,
-          schema,
-          'encode',
-          payload,
-          encoded => {
-            const operation =
-              plugin === 'engine' ? binding.operation : getSha(JSON.stringify([binding.operation, request, encoded]));
-            const next = { caller: plugin, subject, operation, signal };
-            return handler.handle(
-              encoded,
-              handler.plugin === 'engine' ? { ...self, ...next } : host(handler.plugin, next)
-            );
-          }
-        );
-      },
+      send: (tag, digest, input, signal) => send(tag, digest, input, undefined, signal),
+      call: ((request, input) => send(request._tag, readDigest(request), input, request)) as RequestHost['call'],
     };
     return self;
   };

@@ -30,9 +30,11 @@ import { formatCause, type Run, type StoreError, type Trace, type TrackerError }
 export const pickTriggerSettings = (graph: Pick<Graph, 'workflows'>) =>
   Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on]));
 
-export const findCallEvents = (trace: readonly Trace[], origin?: string) =>
+export const findCallEvents = (trace: readonly Trace[], run?: boolean) =>
   trace
-    .flatMap(t => ('call' in t && (!origin || t.call.source.origin === origin) ? [makeCallEvent(t.call)] : []))
+    .flatMap(t =>
+      'call' in t && (run === undefined || run === (t.call.source.origin === 'run')) ? [makeCallEvent(t.call)] : []
+    )
     .toSorted((a, b) => Number(a.source === 'run') - Number(b.source === 'run'));
 
 export const readIssueWithPull = (
@@ -51,7 +53,7 @@ export const readIssueWithPull = (
             findSubjects(isRunDone(run) ? {} : { state: 'open' }),
             issues => findRunPull(w, run, issues)?.number
           );
-    const typed = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), 'cli');
+    const typed = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), false);
     const review = pull !== undefined ? yield* readSubject(pull) : undefined;
     const add = (t: Issue & { events: Event[] }) => ({
       ...t,
@@ -102,11 +104,12 @@ export const pickNewest = (...times: (string | undefined)[]) => times.toSorted()
 
 export const readContinuedRun = (run: Run, events: Event[]) =>
   Effect.gen(function* () {
-    if (!events.some(event => event.source === 'cli')) return run;
+    const typed = events.filter(event => event.source !== undefined && event.source !== 'run');
+    if (!typed.length) return run;
     const lines = yield* Stream.runCollect((yield* Store).read(run.id));
     const accepted = lines
       .flatMap(line =>
-        'call' in line && line.meta && events.some(event => event.source === 'cli' && event.id === line.call.id)
+        'call' in line && line.meta && typed.some(event => event.id === line.call.id)
           ? [{ meta: line.meta, at: line.call.at }]
           : []
       )
@@ -370,7 +373,7 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t: IssueWi
     const owned = events.filter(m => isRemark(m) && pickOwnerRun(graph, all, m, branch(m.issue))?.id === run.id);
     const trace = yield* writeOwned(run, yield* Stream.runCollect(store.read(run.id)), owned);
     const cleared = yield* readClearingEvent(graph, w, run, events);
-    const fresh = [...events, ...findCallEvents(trace, 'run').filter(m => m.at > since)];
+    const fresh = [...events, ...findCallEvents(trace, true).filter(m => m.at > since)];
     const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, cleared }, m, fresh);
     const kept = fresh.filter(m => take(m) && !(isRemark(m) && take(m)!.kind === 'answer'));
     const outcome = mergeOutcomes(kept.map(m => take(m)!));

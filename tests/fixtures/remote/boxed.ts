@@ -3,7 +3,6 @@ import { makeSubjectHandlers } from '@jannik-stacks/agi/trackers';
 
 export default {
   name: 'boxed',
-  needs: {},
   handles: makeSubjectHandlers({
     read: () => Effect.die('unused'),
     find: (_, { tracker, repo }) =>

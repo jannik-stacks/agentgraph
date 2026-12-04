@@ -13,7 +13,6 @@ import { Rpc } from 'effect/rpc';
 import {
   definePlugin,
   makePlugin,
-  optional,
   PageData,
   readPluginEnv,
   readPlugins,
@@ -24,7 +23,7 @@ import { Runner } from '../src/sandbox.ts';
 import { github } from '../src/plugins/index.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
-import { makeRun, unusedEngine } from './kit.ts';
+import { makeRun } from './kit.ts';
 
 const pluginModule = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
 
@@ -68,20 +67,9 @@ it('orders hooks by the plugins list', async () => {
   expect(loaded.hooks.map(h => h.plugin)).toEqual(['d', 'a', 'c', 'b']);
 });
 
-const needs = (request: string, optionally?: true) => {
-  const pin = Rpc.make(request);
-  return definePlugin({ name: 'pins', needs: { pin: optionally ? optional(pin) : pin } });
-};
-
 const setField = Rpc.make('board.setField');
-const setFieldWithInput = Rpc.make('board.setField', { payload: { value: Schema.String } });
 
-it('fails the load on a needed request without a handler or with two handlers', async () => {
-  await expect(readPlugins([needs('pins.set')])).rejects.toThrow(
-    'plugin pins needs pins.set, which no listed plugin handles'
-  );
-  await expect(readPlugins([needs('pins.set', true)])).resolves.toBeDefined();
-  await expect(readPlugins([needs('toString', true)])).resolves.toBeDefined();
+it('fails the load on a request with two handlers', async () => {
   const rival = definePlugin({
     name: 'rival',
     handles: [setField],
@@ -90,9 +78,6 @@ it('fails the load on a needed request without a handler or with two handlers', 
   await expect(readPlugins([rival, github()])).rejects.toThrow(
     'board.setField takes one handler, but plugin rival and plugin github both handle it'
   );
-  await expect(
-    readPlugins([github(), definePlugin({ name: 'board', needs: { setField: setFieldWithInput } })])
-  ).rejects.toThrow('plugin board needs board.setField with another schema than plugin github handles');
 });
 
 it('loads settings under a hyphenated plugin name', async () => {
@@ -125,7 +110,7 @@ const { myFolder } = await import(${JSON.stringify(example)});
 const { github, ReadTracker } = await import('@jannik-stacks/agi/trackers');
 const { openRequests, watches } = await readPlugins([myFolder()]);
 const tracker = { plugin: 'my-folder', dir: '/t' };
-const read = await openRequests('engine', { data: '/unused', env: {}, tracker }).need('tracker.read', undefined, ReadTracker);
+const read = await openRequests('engine', { data: '/unused', env: {}, tracker }).call(ReadTracker, undefined);
 console.log(read.origin, github().name, Object.keys(watches));
 `,
     ],
@@ -377,7 +362,6 @@ exports.cjsTool = require('ai').tool;
     const stop = await watches.watcher!({
       data,
       env: {},
-      engine: unusedEngine,
       readInstances: async () => [],
       deliver: async () => ({ added: 0, dropped: 0 }),
     });

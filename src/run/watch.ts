@@ -1,15 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
+import { makeHandler } from '../define.ts';
+import { defineEngine } from '../dispatch.ts';
 import type { Graph } from '../folder.ts';
-import {
-  type Engine,
-  type IntakeContext,
-  makePluginFiles,
-  Refused,
-  type WatchContext,
-  type WatchInstance,
-} from '../plugin.ts';
+import { type IntakeContext, makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
+import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
 import type { VerbCall } from '../event.ts';
@@ -19,9 +15,9 @@ import { pickTriggerSettings } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
 import type { Instruction } from './instruction.ts';
 
-type Watch = (more: Pick<WatchContext, 'readInstances' | 'engine' | 'deliver'>) => Promise<() => Promise<void>>;
+type Watch = (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
 
-export type ServedInstance = Omit<WatchInstance, 'files' | 'on' | 'commands'> & {
+export type ServedInstance = Omit<WatchInstance, 'files' | 'on'> & {
   watches: Record<string, Watch>;
   tracker: string;
   graph: Pick<Graph, 'workflows' | 'commands'>;
@@ -30,7 +26,7 @@ export type ServedInstance = Omit<WatchInstance, 'files' | 'on' | 'commands'> & 
   lap: () => void;
   sweep: () => void;
 };
-type Intake = (more: Pick<IntakeContext, 'instances' | 'engine'>) => Promise<void>;
+type Intake = (more: Pick<IntakeContext, 'instances'>) => Promise<void>;
 
 const makeWatchInstance = (
   plugin: string,
@@ -38,13 +34,14 @@ const makeWatchInstance = (
 ): WatchInstance => ({
   ...i,
   on: pickTriggerSettings(graph),
-  ...(graph.commands && { commands: graph.commands }),
   files: makePluginFiles(data, plugin),
 });
 
 const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
 
-const makeEngine = (plugin: string, listServed: () => ServedInstance[]): Engine => {
+const served = new Map<string, ServedInstance>();
+
+const makeEngine = (listServed: () => ServedInstance[]) => {
   const view = <R extends RunRecord>(i: ServedInstance, run: R) => {
     const branch = formatRunBranch(i.graph.workflows[run.workflow], run);
     return { ...run, ...(branch !== undefined && { branch }) };
@@ -69,28 +66,33 @@ const makeEngine = (plugin: string, listServed: () => ServedInstance[]): Engine 
   };
   const call = (
     i: ServedInstance,
+    actor: string,
     { at = new Date().toISOString(), ...c }: Omit<VerbCall, 'id' | 'source' | 'at'> & Partial<Pick<VerbCall, 'at'>>
-  ) => drive(i, { ...c, id: randomUUID(), at, source: { origin: 'cli', actor: plugin, trusted: true } });
-  const change =
-    (verb: string) =>
-    async ({ id, instance, ...input }: { id: string; instance?: string } & Record<string, string | undefined>) =>
-      call((await findRun({ id, instance })).i, { verb, run: id, input: input as Record<string, string> });
+  ) => drive(i, { ...c, id: randomUUID(), at, source: { origin: actor, actor, trusted: true } });
+  const change = (request: PluginRequest, verb: string) =>
+    makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
+      const { id, instance, ...input } = payload as typeof payload & Record<string, string>;
+      return call((await findRun({ id, instance })).i, caller, { verb, run: id, input }) as never;
+    });
   return {
-    startRun: async ({ instance, workflow, subject, at, ...input }) => {
+    ...makeHandler(engine.readInstances, async () =>
+      listServed().map(i => ({ name: i.name, on: pickTriggerSettings(i.graph) }))
+    ),
+    ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, ...input }, { caller }) => {
       const i = listServed().find(s => s.name === instance);
-      if (!i) throw new Refused({ reason: `plugin ${plugin} does not serve ${instance}` });
-      return call(i, { verb: 'start', workflow, issue: Number(subject), input, ...(at && { at }) });
-    },
-    tellRun: change('answer'),
-    endSession: change('cancel'),
-    stopRun: change('stop'),
-    moveRun: change('move'),
-    restartRun: change('restart'),
-    asideRun: async ({ id, instance, text }) => ({
-      run: await drive((await findRun({ id, instance })).i, { kind: 'aside', run: id, text, actor: plugin }),
+      if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
+      return call(i, caller, { verb: 'start', workflow, issue: Number(subject), input, ...(at && { at }) });
     }),
-    readRun: async given => ({ run: (await findRun(given)).run }),
-    listRuns: async ({ instance, subject, workflow, live }) =>
+    ...change(engine.tellRun, 'answer'),
+    ...change(engine.endSession, 'cancel'),
+    ...change(engine.stopRun, 'stop'),
+    ...change(engine.moveRun, 'move'),
+    ...change(engine.restartRun, 'restart'),
+    ...makeHandler(engine.asideRun, async ({ id, instance, text }, { caller }) => ({
+      run: await drive((await findRun({ id, instance })).i, { kind: 'aside', run: id, text, actor: caller }),
+    })),
+    ...makeHandler(engine.readRun, async given => ({ run: (await findRun(given)).run })),
+    ...makeHandler(engine.listRuns, async ({ instance, subject, workflow, live }) =>
       (
         await Promise.all(
           listNamed(instance).map(async i =>
@@ -101,12 +103,19 @@ const makeEngine = (plugin: string, listServed: () => ServedInstance[]): Engine 
         .flat()
         .filter(
           r => (subject === undefined || r.subject.id === subject) && (live === undefined || live !== isRunDone(r))
-        ),
+        )
+    ),
   };
 };
 
-export const runTrackerIntake = (i: ServedInstance, intake: Intake) =>
-  intake({ instances: [makeWatchInstance(i.tracker, i)], engine: makeEngine(i.tracker, () => [i]) });
+defineEngine(makeEngine(() => [...served.values()]));
+
+export const runTrackerIntake = async (i: ServedInstance, intake: Intake) => {
+  served.set(i.name, i);
+  await intake({ instances: [makeWatchInstance(i.tracker, i)] }).finally(
+    () => served.get(i.name) === i && served.delete(i.name)
+  );
+};
 
 export const makeWatchHost = () => {
   const retries = new Map<string, NodeJS.Timeout>();
@@ -121,7 +130,7 @@ export const makeWatchHost = () => {
     retries.set(i.name, retry);
   };
   const stops = new Map<string, () => Promise<void>>();
-  const served = new Map<string, ServedInstance>();
+  const mine = new Set<ServedInstance>();
   const deliver =
     (plugin: string): WatchContext['deliver'] =>
     async ({ instance, events, sweep }) => {
@@ -135,14 +144,14 @@ export const makeWatchHost = () => {
       return result;
     };
   const listServed = (plugin: string) => [...served.values()].filter(i => Object.hasOwn(i.watches, plugin));
-  const makeContext = (plugin: string): Pick<WatchContext, 'readInstances' | 'engine' | 'deliver'> => ({
+  const makeContext = (plugin: string): Pick<WatchContext, 'readInstances' | 'deliver'> => ({
     readInstances: async () => listServed(plugin).map(i => makeWatchInstance(plugin, i)),
-    engine: makeEngine(plugin, () => listServed(plugin)),
     deliver: deliver(plugin),
   });
   return {
     serve: async (i: ServedInstance) => {
       served.set(i.name, i);
+      mine.add(i);
       for (const [plugin, watch] of Object.entries(i.watches))
         if (!stops.has(plugin)) stops.set(plugin, await watch(makeContext(plugin)));
       const stale = await Effect.runPromise(removeOldInboxEvents(i.data, i.every * 60_000));
@@ -156,6 +165,7 @@ export const makeWatchHost = () => {
     },
     stop: () => {
       for (const retry of retries.values()) clearTimeout(retry);
+      for (const i of mine) if (served.get(i.name) === i) served.delete(i.name);
       return Promise.race([
         Promise.all(
           [...stops.values()].map(stop => stop().catch((e: Error) => console.error(`watch stop: ${e.message}`)))

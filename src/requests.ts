@@ -25,7 +25,11 @@ export const readRequest = ({ payloadSchema, successSchema, errorSchema }: Plugi
   return { payload: payloadSchema as Codec, success: success as Codec, error: error as Codec, stream };
 };
 
+const digests = new WeakMap<PluginRequest, string>();
+
 export const readDigest = (request: PluginRequest) => {
+  const known = digests.get(request);
+  if (known) return known;
   const { payload, success, error, stream } = readRequest(request);
   const shape = SchemaRepresentation.toRepresentations([payload.ast, success.ast, error.ast]);
   const text = JSON.stringify({ stream, shape }, (_, value: unknown) => {
@@ -33,7 +37,9 @@ export const readDigest = (request: PluginRequest) => {
       throw new Error(`request ${request._tag} has a check its digest cannot represent; use a built-in check`);
     return value;
   });
-  return getSha(text, 16);
+  const digest = getSha(text, 16);
+  digests.set(request, digest);
+  return digest;
 };
 
 export const runCodec = (where: string, part: string, codec: Codec, how: 'encode' | 'decode', value: unknown) => {
@@ -64,7 +70,7 @@ export const runRequest = async (
   const { payload, success, error, stream } = readRequest(request);
   const fail = (thrown: unknown): never => {
     if (how === 'encode' && thrown instanceof RequestFailure)
-      throw runCodec(where, 'error', error, 'decode', thrown.failure);
+      throw runCodec(where, 'error', Schema.Union([error, Refused]), 'decode', thrown.failure);
     if (how === 'decode' && Schema.is(error)(thrown))
       throw new RequestFailure(`${where} failed: ${String(thrown)}`, runCodec(where, 'error', error, 'encode', thrown));
     if (thrown instanceof StrayError) throw thrown;
@@ -130,9 +136,6 @@ export const Events = Rpc.make('events', {
 });
 
 const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown));
-export const ReadInstances = Rpc.make('instances.read', {
-  success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
-});
 
 const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) };
 const SentRun = Run.mapFields(f => ({ ...Struct.omit(f, ['meta']), branch: Schema.optionalKey(Schema.String) }));
@@ -141,7 +144,11 @@ const Step = { step: Schema.optionalKey(Schema.NonEmptyString) };
 const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, input: F) =>
   Rpc.make(tag, { payload: { ...RunId, ...input }, success: SentRun, error: Refused });
 
-export const engineRequests = {
+export const engine = {
+  readInstances: Rpc.make('instances.read', {
+    success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
+    error: Refused,
+  }),
   startRun: Rpc.make('run.start', {
     payload: {
       instance: Schema.String,

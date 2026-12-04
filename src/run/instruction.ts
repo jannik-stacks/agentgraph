@@ -103,7 +103,7 @@ const runAsideCall = (
   queue?: boolean
 ) =>
   Effect.gen(function* () {
-    const source = { origin: 'cli', actor, trusted: true } as const;
+    const source = { origin: actor, actor, trusted: true };
     const settled = yield* Effect.gen(function* () {
       const store = yield* Store;
       yield* store.lock(id);

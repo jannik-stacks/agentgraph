@@ -15,7 +15,7 @@ import { pickReadyEvents, pollEvery } from '../src/plugins/poll.ts';
 import { findPathUnder, readFileUnder } from '../src/read.ts';
 import { appendInboxEvents, readInbox, writeInboxAcks } from '../src/run/inbox.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
-import { makeTestContext, unusedEngine } from './kit.ts';
+import { makeTestContext, unusedCall } from './kit.ts';
 import { makeTestEvent } from './world.ts';
 
 type WatchHostContext = Parameters<Parameters<ReturnType<typeof makeWatchHost>['serve']>[0]['watches'][string]>[0];
@@ -72,7 +72,7 @@ const watchOnce = async (events: Event[], cursor?: string) => {
   };
   const context: WatchContext = {
     ...makeTestContext(),
-    engine: unusedEngine,
+    call: unusedCall,
     readInstances: async () => [instance],
     deliver: async ({ events: chunk }) => (chunks.push(chunk.length), { added: chunk.length, dropped: 0 }),
   };
@@ -121,7 +121,7 @@ describe('pollEvery', () => {
     };
     const context: WatchContext = {
       ...makeTestContext(),
-      engine: unusedEngine,
+      call: unusedCall,
       readInstances: async () => [instance],
       deliver: async () => ({ added: 0, dropped: 0 }),
     };
@@ -146,7 +146,7 @@ describe('pollEvery', () => {
     const reads: string[] = [];
     const context: WatchContext = {
       ...makeTestContext(),
-      engine: unusedEngine,
+      call: unusedCall,
       readInstances: async () => [{ name: 'a', repo: 'o/r', every: 60, on: {}, files, readEvents: async () => [] }],
       deliver: async ({ events: chunk }) => (delivered.push(chunk.map(m => m.id)), { added: chunk.length, dropped: 0 }),
     };
@@ -274,7 +274,9 @@ const makeServed = (plugin: string, name: string, watch?: PluginWatch) => ({
   drive: async () => [],
   lap: () => {},
   sweep: () => {},
-  watches: watch ? { [plugin]: (more: WatchHostContext) => watch({ ...makeTestContext(), ...more }) } : {},
+  watches: watch
+    ? { [plugin]: (more: WatchHostContext) => watch({ ...makeTestContext(), call: unusedCall, ...more }) }
+    : {},
 });
 
 const broken: PluginWatch = async () => {
@@ -310,7 +312,10 @@ describe('watch', () => {
     served.watches = Object.fromEntries(
       ['github', 'schedule'].map(name => [
         name,
-        async (more: WatchHostContext) => ((contexts[name] = { ...makeTestContext(), ...more }), async () => {}),
+        async (more: WatchHostContext) => (
+          (contexts[name] = { ...makeTestContext(), call: unusedCall, ...more }),
+          async () => {}
+        ),
       ])
     );
     const watching = makeWatchHost();

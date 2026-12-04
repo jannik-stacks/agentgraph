@@ -59,7 +59,7 @@ export const EventCall = Schema.Struct({
 export type EventCall = typeof EventCall.Type;
 
 export const Event = Schema.Struct({
-  source: Schema.optionalKey(Schema.Literals(['cli', 'run'])),
+  source: Schema.optionalKey(Schema.String),
   id: Schema.String,
   issue: PositiveInt,
   kind: Schema.Literals([
@@ -98,7 +98,7 @@ export const VerbCall = Schema.Struct({
   at: Schema.String,
   issue: Schema.optionalKey(PositiveInt),
   run: OptionalText,
-  source: Schema.Struct({ origin: Schema.Literals(['cli', 'run']), actor: Schema.String, trusted: Schema.Boolean }),
+  source: Schema.Struct({ origin: Schema.String, actor: Schema.String, trusted: Schema.Boolean }),
   files: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 export type VerbCall = typeof VerbCall.Type;

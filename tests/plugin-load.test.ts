@@ -33,7 +33,7 @@ describe('a plugin listed in the process', () => {
         context: {
           ...context(host),
           repo: 'acme/app',
-          need: registry.openRequests('peek', { ...host, repo: 'acme/app', tracker: { plugin: 'alpha' } }).need,
+          call: registry.openRequests('peek', { ...host, repo: 'acme/app', tracker: { plugin: 'alpha' } }).call,
           readFile: async () => {
             throw new Error('no files');
           },

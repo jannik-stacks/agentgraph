@@ -1,11 +1,11 @@
 import { Schema } from 'effect';
-import type { Engine, Event, Trigger, WatchInstance } from '../plugin.ts';
+import { engine, type Event, type RequestContext, type Trigger, type WatchInstance } from '../plugin.ts';
 import { isRunDone } from '../workflow.ts';
 
 export const closedTrigger: Trigger = { settingsSchema: Schema.NullOr(Schema.Struct({})) };
 
 export const startClosedRuns = async (
-  engine: Engine,
+  call: RequestContext<unknown>['call'],
   i: WatchInstance,
   { since, read, self }: { since: string; read: () => Promise<readonly Event[]>; self: () => Promise<string> }
 ) => {
@@ -25,7 +25,7 @@ export const startClosedRuns = async (
       continue;
     }
     const subject = String(m.issue);
-    const runs = await engine.listRuns({ instance: i.name, subject });
+    const runs = await call(engine.listRuns, { instance: i.name, subject });
     const work = runs.reduce<(typeof runs)[number] | undefined>(
       (a, r) =>
         !workflows.includes(r.workflow) &&
@@ -42,7 +42,7 @@ export const startClosedRuns = async (
     if (runs.some(r => !isRunDone(r))) continue;
     const text = `#${subject} closed. Run ${work.id} of ${work.workflow} ended ${work.status}${work.reason ? `: ${work.reason}` : ''}.`;
     for (const workflow of todo)
-      await engine.startRun({ instance: i.name, workflow, subject, text }).then(
+      await call(engine.startRun, { instance: i.name, workflow, subject, text }).then(
         () => {
           done.push(workflow);
           return save();

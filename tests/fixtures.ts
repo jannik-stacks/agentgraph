@@ -171,7 +171,6 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     keys: [],
     registry: {
       handlers: new Map(),
-      needs: new Map(),
       contexts: Object.fromEntries(
         Object.entries(shared.contexts).map(([name, context]) => [name, () => context(sharedHost)])
       ),
