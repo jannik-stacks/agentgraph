@@ -328,12 +328,14 @@ export const readPlugins = async (
     dir = process.cwd(),
     launch = makeDockerArgs,
     stopMs = 3000,
+    data = Effect.runSync(Effect.orDie(readDataDir)),
   }: Partial<{
     isReserved: (name: string) => boolean;
     picks: Readonly<Record<string, string>>;
     dir: string;
     launch: Parameters<typeof startGroup>[1];
     stopMs: number;
+    data: string;
   }> = {}
 ) => {
   const loaded = [...list];
@@ -341,7 +343,6 @@ export const readPlugins = async (
   if (!loaded.some(opens)) loaded.push((await import(pathToFileURL(findShipped('git')).href)).default);
   const configured: Record<string, unknown> = {};
   const specs = new Map<string, Parameters<typeof startGroup>[0]>();
-  const dataDir = Effect.runSync(Effect.orDie(readDataDir));
   const entries = Object.entries(settings ?? {}).map(([key, value]) => {
     const module = findModule(key, dir);
     const name = readPluginName(key);
@@ -354,7 +355,7 @@ export const readPlugins = async (
     const group =
       value.group === undefined ? name : (parseSettings(Schema.String, value.group, `${key}.group`) as string);
     const at = value.group === undefined ? `plugin ${name}` : `group ${group}`;
-    const spec = specs.get(at) ?? { name: group, plugins: [], container, data: dataDir, stopMs };
+    const spec = specs.get(at) ?? { name: group, plugins: [], container, data, stopMs };
     specs.set(at, spec);
     if (!isDeepStrictEqual(spec.container, container))
       throw new Error(
@@ -367,7 +368,7 @@ export const readPlugins = async (
     const plugin: unknown = spec
       ? (
           await startGroup(spec, spec.container === undefined ? makeProcessArgs : launch, plugin =>
-            openRequests(plugin, Effect.runSync(Effect.orDie(readPluginHost(env))))
+            openRequests(plugin, { ...Effect.runSync(Effect.orDie(readPluginHost(env))), data })
           )
         )[index]
       : module && (await import(pathToFileURL(module).href)).default;

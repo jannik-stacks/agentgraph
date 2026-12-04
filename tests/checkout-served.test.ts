@@ -4,7 +4,10 @@ import { join } from 'node:path';
 import { Effect, Layer, type Scope, Stream } from 'effect';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import gitPlugin from '../src/plugins/git.ts';
-import { readPlugins } from '../src/plugin.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
+import { loadGraph } from '../src/folder.ts';
+import { OpenWorkspace } from '../src/requests.ts';
+import { ReadTracker } from '../src/subjects.ts';
 import { writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import { startHeartbeat } from '../src/owner.ts';
@@ -169,4 +172,31 @@ it('closes and saves a checkout after the served git process restarts, and keeps
     })
   );
   expect(git(origin, 'show', 'refs/agentgraph/runs/2:b.txt')).toBe('b');
+});
+
+it('keeps a mirror and checkouts per instance when one git group serves several', async () => {
+  const open = async (name: string) => {
+    const seed = tmp(`checkout-${name}-seed`);
+    git(seed, 'init', '-q', '-b', 'main');
+    writeFileSync(join(seed, 'a.txt'), `${name}\n`);
+    git(seed, 'add', '.');
+    git(seed, 'commit', '-q', '-m', name);
+    const origin = join(tmp(`checkout-${name}-origin`), 'origin.git');
+    git(seed, 'init', '-q', '--bare', '-b', 'main', origin);
+    git(seed, 'push', '-q', origin, 'main');
+    const tracker = definePlugin({
+      name: 'origin',
+      handles: [ReadTracker],
+      hooks: { 'tracker.read': async () => ({ origin }) },
+    });
+    const data = tmp(`checkout-${name}-data`);
+    const dir = tmp(`checkout-${name}-graph`);
+    writeFileSync(join(dir, 'settings.yaml'), 'plugins:\n  git:\n    group: gitbox\n');
+    const { registry } = await Effect.runPromise(loadGraph(dir, [], undefined, [gitPlugin, tracker], data));
+    const requests = registry!.openRequests('engine', { data, env: {}, tracker: { plugin: 'origin' } });
+    const work = (await requests.call(OpenWorkspace, { from: 'main', owner: startHeartbeat() })) as Checkout;
+    return [work.dir.startsWith(data), readFileSync(join(work.dir, 'a.txt'), 'utf8')];
+  };
+  expect(await open('one')).toEqual([true, 'one\n']);
+  expect(await open('two')).toEqual([true, 'two\n']);
 });

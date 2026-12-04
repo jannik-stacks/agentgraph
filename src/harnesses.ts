@@ -142,7 +142,7 @@ export const readConfiguredGraph = (
 ) =>
   Effect.gen(function* () {
     const settings = yield* readHarnessFile(s);
-    const graph = yield* loadGraph(dir, settings.harnesses, settings.harness, settings.plugins);
+    const graph = yield* loadGraph(dir, settings.harnesses, settings.harness, settings.plugins, s.data);
     const overrides = { ...s, ...flags };
     const resolved = getSettings(graph, instance, undefined, overrides);
     return {

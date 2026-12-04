@@ -307,7 +307,8 @@ export const loadGraph = (
   dir: string,
   harnesses: readonly HarnessCheck[],
   harness: string | undefined,
-  plugins: readonly unknown[]
+  plugins: readonly unknown[],
+  data?: string
 ): Effect.Effect<Graph, GraphError> =>
   Effect.gen(function* () {
     const entries = yield* Effect.tryPromise({
@@ -360,6 +361,7 @@ export const loadGraph = (
           try: () =>
             readPlugins(plugins, settings.plugins ?? {}, {
               dir,
+              ...(data && { data }),
               isReserved: name =>
                 harnesses.some(
                   harness =>
