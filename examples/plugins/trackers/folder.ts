@@ -33,6 +33,7 @@ import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
 import { makeIntake } from '../../../src/plugins/intake.ts';
 import { closedTrigger, startClosedRuns } from '../../../src/plugins/closed.ts';
+import { pollEvery } from '../../../src/plugins/poll.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -93,7 +94,9 @@ const watchTrackerEdits: PluginWatch = async context => {
   const watchers = new Map<string, FSWatcher>();
   const edited = new Set<string>();
   let taking: Promise<void> | undefined;
-  let closing = false;
+  const poll = pollEvery(context, (i, since) =>
+    startClosedRuns(context.engine, i, () => i.readEvents(since)).then(() => [])
+  );
   const update = async () => {
     const instances = await context.readInstances();
     const live = new Map(instances.flatMap(i => (i.dir ? [[i.name, i.dir] as const] : [])));
@@ -118,17 +121,12 @@ const watchTrackerEdits: PluginWatch = async context => {
       taking = folderIntake({ ...context, instances: due })
         .catch((e: Error) => context.log(`intake: ${e.message}`))
         .finally(() => (taking = undefined));
-    if (closing) return;
-    closing = true;
-    const since = new Date(Date.now() - 300_000).toISOString();
-    for (const i of instances)
-      await startClosedRuns(context.engine, i, () => i.readEvents(since)).catch((e: Error) => context.log(e.message));
-    closing = false;
   };
   await update();
   const timer = setInterval(() => void update(), 1000);
   return async () => {
     clearInterval(timer);
+    await poll.stop();
     for (const watcher of watchers.values()) watcher.close();
     await taking;
   };
