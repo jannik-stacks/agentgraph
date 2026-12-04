@@ -161,4 +161,4 @@ steps:
 on: { schedule: { every: 48h, issue: 12 } }
 ```
 
-`closed` starts the workflow on the issue once per close by a trusted user or by the tracker's own bot, after the runs on it end, and retries a start that failed. The start text names the run and how it ended. An agent with `reads: traces` gets the traces of the runs on its issue in `/input/traces.md`, so a scheduled retro sees only its own issue. An agent with read-only tools skips setup. <!-- code: src/plugins/closed.ts#startClosedRuns src/run/check.ts#writeTraces src/run/steps.ts#runSteps -->
+`closed` starts the workflow on the issue once per close by a trusted user or by the tracker's own bot, after the runs on it end, and retries a start that failed. A run of a workflow that starts only on `closed` does not count as work on the issue. The start text names the run and how it ended. An agent with `reads: traces` gets the traces of the runs on its issue in `/input/traces.md`, so a scheduled retro sees only its own issue. An agent with read-only tools skips setup. <!-- code: src/plugins/closed.ts#startClosedRuns src/run/check.ts#writeTraces src/run/steps.ts#runSteps -->
