@@ -24,7 +24,9 @@ import {
   fresh,
   say,
   comment,
+  closing,
   pullRequest,
+  takeStarts,
 } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 
@@ -64,9 +66,20 @@ describe('syncIssue', () => {
               Stream.tap(event => {
                 if (event.type !== 'start' || checked) return Effect.void;
                 checked = true;
+                const here = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
+                  Effect.runPromise(
+                    effect.pipe(
+                      Effect.provideService(Subjects, subjects),
+                      Effect.provideService(Store, store),
+                      Effect.provideService(Sandbox, sandbox),
+                      Effect.provideService(Session, s)
+                    )
+                  );
                 return Effect.gen(function* () {
-                  if (source === 'event')
-                    say(where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:00:05.000Z'));
+                  if (source === 'event') {
+                    say(where, closing(7, '2026-10-16T00:00:05.000Z'));
+                    yield* Effect.promise(() => takeStarts(where, here, kit));
+                  }
                   const incoming =
                     source === 'cli'
                       ? runInstruction(kit, makeCliCall('stop', { issue: 7 }))
