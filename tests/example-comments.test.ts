@@ -89,6 +89,24 @@ describe('the comments example', () => {
     ]);
   });
 
+  it('retries the parked run on the subject, never starting a workflow called resume', async () => {
+    const parked = { ...started('run-3', 'waiting', '2026-12-01T00:00:00.000Z'), retried: true, waiting: { on: 'engine' } };
+    expect((await read('/agent:resume', [started('run-4', 'waiting', '2026-12-02T00:00:00.000Z'), parked])).calls).toEqual([
+      [engine.tellRun._tag, { id: 'run-3', instance: 'a', text: 'retry' }],
+    ]);
+  });
+
+  it('retries the parked run a command names', async () => {
+    const parked = { ...started('run-3', 'waiting', '2026-12-01T00:00:00.000Z'), retried: true, waiting: { on: 'engine' } };
+    expect((await read('/agent:resume:run-3', [parked])).calls).toEqual([
+      [engine.tellRun._tag, { id: 'run-3', instance: 'a', text: 'retry' }],
+    ]);
+  });
+
+  it('refuses resume when no run is parked', async () => {
+    await expect(read('/agent:resume')).rejects.toMatchObject({ failure: { _tag: 'Refused' } });
+  });
+
   it('refuses a name that is neither a verb nor a comment workflow', async () => {
     await expect(read('/agent:triage', [])).rejects.toMatchObject({ failure: { _tag: 'Refused' } });
   });

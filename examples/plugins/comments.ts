@@ -14,7 +14,7 @@ export const ReadComment = Rpc.make('comments.readComment', {
   error: Refused,
 });
 
-const verbs = new Set(['answer', 'stop', 'cancel', 'restart', 'move']);
+const verbs = new Set(['answer', 'stop', 'cancel', 'restart', 'resume', 'move']);
 const mark = /(?<![\w./-])(?:\/agent|@agent)(?![\w/-])/i;
 
 const parseCommand = (body: string) => {
@@ -36,6 +36,9 @@ const parseCommand = (body: string) => {
   return undefined;
 };
 
+const isParked = (run: { status: string; retried?: boolean; waiting?: { on?: string } }) =>
+  run.status === 'waiting' && run.retried === true && run.waiting?.on === 'engine';
+
 const isLive = (run: { status: string }) => run.status === 'running' || run.status === 'waiting';
 
 export const comments = () =>
@@ -54,8 +57,8 @@ export const comments = () =>
         const [verb = 'answer', step, ...extra] = workflow ? rest : [first, ...rest];
         if (!verbs.has(verb))
           throw new Refused({ reason: `${verb} is not a verb. Use ${[...verbs].join(', ')} or a workflow name.` });
-        if (extra.length > 0 || (step !== undefined && verb !== 'restart'))
-          throw new Refused({ reason: `${verb} takes no more parts than ${verb === 'restart' ? 'a step' : 'its text'}` });
+        if (extra.length > 0 || (step !== undefined && verb !== 'restart' && verb !== 'resume'))
+          throw new Refused({ reason: `${verb} takes no more parts than ${verb === 'restart' ? 'a step' : verb === 'resume' ? 'a run id' : 'its text'}` });
         for (const name of [workflow, verb === 'answer' ? undefined : verb]) {
           const allowed = (name && commands?.[name]) ?? true;
           if (allowed === false) throw new Refused({ reason: `${name} is turned off here` });
@@ -66,6 +69,12 @@ export const comments = () =>
         const runs = (await call(engine.listRuns, { instance, subject })).toSorted((a, b) =>
           a.started.localeCompare(b.started)
         );
+        if (verb === 'resume') {
+          const parked = step ? (await call(engine.listRuns, { instance })).find(r => r.id === step) : runs.findLast(isParked);
+          if (!parked || !isParked(parked)) throw new Refused({ reason: `no parked run to resume${step ? ` named ${step}` : ''}` });
+          await call(engine.tellRun, { id: parked.id, instance, text: text || 'retry' });
+          return { command: verb };
+        }
         const ofWorkflow = workflow ? runs.filter(r => r.workflow === workflow) : runs;
         const run = ofWorkflow.findLast(isLive) ?? (verb === 'answer' ? undefined : ofWorkflow.at(-1));
         if (!run && verb === 'answer' && workflow) {
