@@ -90,3 +90,81 @@ it('loads a workflow that starts on a closed issue and on a schedule, and refuse
     ['on.feedback: no listed plugin claims feedback'],
   ]);
 });
+
+const makeClosedEngine = (runs: Record<string, Run[]>, failures = 0) => {
+  const started: string[] = [];
+  let fail = failures;
+  const engine = {
+    listRuns: async ({ instance, subject }: { instance?: string; subject?: string }) =>
+      Object.entries(runs).flatMap(([name, all]) =>
+        (instance ?? name) === name ? all.filter(r => r.subject.id === subject) : []
+      ),
+    startRun: async ({ instance, workflow, subject }: { instance: string; workflow: string; subject: string }) => {
+      if (fail-- > 0) throw new Error('busy');
+      const id = `retro-${started.length}`;
+      const made = begin(retro, {
+        id,
+        subject: makeIssueSubject(Number(subject)),
+        started: '2026-10-16T00:00:03.500Z',
+      });
+      runs[instance]!.push({ ...made, status: 'done' });
+      started.push(`${instance} ${workflow} #${subject}`);
+      return made;
+    },
+  } as unknown as Engine;
+  return { engine, started };
+};
+const worked = (started: string): Run => ({
+  ...begin(small.workflows.issue!, { id: `work-${started}`, subject: makeIssueSubject(7), started }),
+  status: 'done',
+});
+const watched = (name = 'a'): WatchInstance => ({
+  name,
+  repo: 'acme/app',
+  every: 5,
+  on: { issue: {}, retro: { closed: {} } },
+  files: makePluginFiles(tmp(`closed-${name}`), 'github'),
+  readEvents: async () => [],
+});
+
+it('starts nothing on a close whose worked run belongs to another instance', async () => {
+  const { engine, started } = makeClosedEngine({ a: [], b: [worked('2026-10-16T00:00:01.000Z')] });
+  await startClosedRuns(engine, watched(), async () => [closing(7, '2026-10-16T00:00:03.000Z')]);
+  expect(started).toEqual([]);
+});
+
+it('starts nothing on an untrusted close, fresh or held', async () => {
+  const { engine, started } = makeClosedEngine({ a: [worked('2026-10-16T00:00:01.000Z')] });
+  const i = watched();
+  const untrusted = { ...closing(7, '2026-10-16T00:00:03.000Z'), trusted: false };
+  await startClosedRuns(engine, i, async () => [untrusted]);
+  await i.files.write('closed.json', JSON.stringify({ held: [untrusted], started: [] }));
+  await startClosedRuns(engine, i, async () => []);
+  expect(started).toEqual([]);
+});
+
+it('starts once per close and workflow, whatever runs started after it', async () => {
+  const { engine, started } = makeClosedEngine({
+    a: [
+      worked('2026-10-16T00:00:01.000Z'),
+      { ...worked('2026-10-16T00:00:04.000Z'), workflow: 'retro', id: 'scheduled' },
+    ],
+  });
+  const i = watched();
+  const first = closing(7, '2026-10-16T00:00:03Z');
+  const second = closing(7, '2026-10-16T00:00:05.000Z');
+  const counts = [];
+  for (const events of [[first], [first], [first, second]]) {
+    await startClosedRuns(engine, i, async () => events);
+    counts.push(started.length);
+  }
+  expect(counts).toEqual([1, 1, 2]);
+});
+
+it('keeps a close whose start failed and starts it on the next pass', async () => {
+  const { engine, started } = makeClosedEngine({ a: [worked('2026-10-16T00:00:01.000Z')] }, 1);
+  const i = watched();
+  await startClosedRuns(engine, i, async () => [closing(7, '2026-10-16T00:00:03.000Z')]);
+  await startClosedRuns(engine, i, async () => []);
+  expect(started).toEqual(['a retro #7']);
+});
