@@ -53,16 +53,32 @@ const make = (s: S): Node => {
   return {
     id: p.name, position: { x: (s.x ?? 0) - s.w / 2, y: (s.y ?? 0) - s.h / 2 }, width: s.w, height: s.h,
     data: { label: <div><b>{p.name}</b> <small>({fanIn.get(p.name)} in)</small><br /><small>{p.lines} lines, tests {p.testLines}</small></div> },
-    style: { width: s.w, height: s.h, fontSize: 12, padding: 4, border: `${p.level === 0 ? 2 : 1}px ${p.docs.length || !p.files.length ? 'solid' : 'dashed'} ${p.level === 0 ? '#2563eb' : '#888'}`, background: p.level === 0 ? '#eff6ff' : '#fff' },
+    style: { width: s.w, height: s.h, fontSize: 12, padding: 4, border: `${s.fx != null ? 3 : p.level === 0 ? 2 : 1}px ${p.docs.length || !p.files.length ? 'solid' : 'dashed'} ${p.level === 0 ? '#2563eb' : '#888'}`, background: p.level === 0 ? '#eff6ff' : '#fff' },
   }
 }
 
-const pin = (n: Node, on: boolean) => {
-  const s = byId.get(n.id)!
-  s.fx = on ? n.position.x + s.w / 2 : null
-  s.fy = on ? n.position.y + s.h / 2 : null
-  sim.alphaTarget(on ? 0.3 : 0).restart()
+const PINS = 'primitives-pins'
+const savePins = () => {
+  try { localStorage.setItem(PINS, JSON.stringify(Object.fromEntries(sn.filter((s) => s.fx != null).map((s) => [s.p.name, [s.fx, s.fy]])))) } catch {}
 }
+const pin = (n: Node, dragging: boolean) => {
+  const s = byId.get(n.id)!
+  s.fx = n.position.x + s.w / 2
+  s.fy = n.position.y + s.h / 2
+  sim.alphaTarget(dragging ? 0.3 : 0).restart()
+  if (!dragging) savePins()
+}
+const release = (names?: string[]) => {
+  for (const s of names ? names.map((x) => byId.get(x)!) : sn) s.fx = s.fy = null
+  savePins()
+  sim.alpha(0.3).restart()
+}
+try {
+  for (const [k, [x, y]] of Object.entries(JSON.parse(localStorage.getItem(PINS) ?? '{}') as Record<string, number[]>)) {
+    const s = byId.get(k)
+    if (s) { s.fx = x; s.fy = y }
+  }
+} catch {}
 
 configure(load())
 sim.tick(250)
@@ -116,10 +132,10 @@ function App() {
                 <span style={{ width: 36 }}>{v[k]}</span>
               </label>
             ))}
-            <button onClick={() => setV(DEFAULTS)}>reset</button>
+            <button onClick={() => { setV(DEFAULTS); release() }}>reset</button>
           </div>
         </div>
-        <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeClick={(_, n) => setSel(n.id)} onPaneClick={() => setSel(null)} onNodeDragStart={(_, n) => pin(n, true)} onNodeDrag={(_, n) => pin(n, true)} onNodeDragStop={(_, n) => pin(n, false)} fitView minZoom={0.1}>
+        <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeClick={(_, n) => setSel(n.id)} onPaneClick={() => setSel(null)} onNodeDrag={(_, n) => pin(n, true)} onNodeDragStop={(_, n) => pin(n, false)} onNodeDoubleClick={(_, n) => release([n.id])} fitView minZoom={0.1}>
           <Background /><Controls />
         </ReactFlow>
       </div>
