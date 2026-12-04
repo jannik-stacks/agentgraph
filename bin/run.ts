@@ -52,6 +52,7 @@ import { removeShellSettings, readInstanceEnv, readTrackerEvents, start } from '
 import { makeWatchHost, type ServedInstance } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
+import { runServed } from './foreground.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
 import {
   makeTrackerSetup,
@@ -639,48 +640,51 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string, l
     return;
   }
   const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides));
-  const watching = makeWatchHost();
-  const served = makeServedInstance(
-    i,
-    trackerSetup,
-    () => scope,
-    () => loaded,
-    instruction =>
+  const stop = watchRuns(i, issue);
+  const driven = await runServed(
+    makeWatchHost(),
+    commanded =>
+      makeServedInstance(
+        i,
+        trackerSetup,
+        () => scope,
+        () => loaded,
+        instruction =>
+          start(
+            {
+              graph,
+              issue: 'all',
+              data: i.data,
+              instance: i,
+              ...overrides,
+              setup: { ...scope, tracker: trackerSetup },
+              instruction,
+              queue: true,
+            },
+            undefined,
+            stopping.signal
+          ).then(r => (commanded(), r))
+      ),
+    () =>
       start(
         {
           graph,
-          issue: 'all',
+          issue,
           data: i.data,
+          marked: true,
           instance: i,
           ...overrides,
           setup: { ...scope, tracker: trackerSetup },
-          instruction,
-          queue: true,
+          labels,
         },
         undefined,
         stopping.signal
-      )
+      ).catch((e: unknown) => {
+        if (!stopping.signal.aborted) throw e;
+        return undefined;
+      })
   );
-  await watching.serve(served);
-  await watching.stop();
-  const stop = watchRuns(i, issue);
-  const runs = await start(
-    {
-      graph,
-      issue,
-      data: i.data,
-      marked: true,
-      instance: i,
-      ...overrides,
-      setup: { ...scope, tracker: trackerSetup },
-      labels,
-    },
-    undefined,
-    stopping.signal
-  ).catch((e: unknown) => {
-    if (!stopping.signal.aborted) throw e;
-    return undefined;
-  });
+  const runs = driven.includes(undefined) ? undefined : driven.at(-1);
   await stop();
   if (!runs) {
     console.log(Object.hasOwn(verbs, 'say') ? `stopped; agi say ${issue} "go on"${selected} resumes it` : 'stopped');
