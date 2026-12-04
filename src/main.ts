@@ -190,7 +190,7 @@ export const start = (
                   store.put(run)
                 ),
             })),
-        Layer.unwrap(Effect.map(passed, passed => services({ ...configured, passed })))
+        Layer.unwrap(Effect.map(passed, passed => services({ ...configured, passed }, graph.registry)))
       ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config));
     };
     return yield* one.pool ? syncTracker(one.pool, look) : look();

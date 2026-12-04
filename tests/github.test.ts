@@ -20,7 +20,7 @@ import {
   SetStatus,
 } from '../src/subjects.ts';
 import type { SubjectBinding } from '../src/plugins/subjects.ts';
-import { makeProductionLayers, settings } from '../src/services.ts';
+import { makeProductionLayers, readConfiguredPlugins, settings } from '../src/services.ts';
 import { tmp } from './kit.ts';
 import { type Checkout, TrackerError } from '../src/types.ts';
 
@@ -417,13 +417,14 @@ describe('githubTracker', () => {
         )
       );
       const list = findSubjects({ state: 'open' });
-      const first = await Effect.runPromise(Effect.provide(list, make(configured)));
+      const registry = await readConfiguredPlugins(configured.config);
+      const first = await Effect.runPromise(Effect.provide(list, make(configured, registry)));
       const second = await Effect.runPromise(
-        Effect.provide(list, make({ ...configured, passed: { LOGIN: Redacted.make('renewed') } }))
+        Effect.provide(list, make({ ...configured, passed: { LOGIN: Redacted.make('renewed') } }, registry))
       );
       vi.stubEnv('AGENTGRAPH_APP_ID', '43');
-      await Effect.runPromise(Effect.provide(list, make(configured)));
-      await Effect.runPromise(Effect.provide(list, makeProductionLayers()(configured)));
+      await Effect.runPromise(Effect.provide(list, make(configured, registry)));
+      await Effect.runPromise(Effect.provide(list, makeProductionLayers()(configured, registry)));
       expect(second).toEqual(first);
       expect(served).toBe(2);
       expect(f.calls.filter(c => c.path.endsWith('/access_tokens'))).toHaveLength(2);

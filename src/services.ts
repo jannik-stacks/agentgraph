@@ -252,8 +252,7 @@ export const makeTrackerSetup = async (
     throw new Error(`tracker ${picked.plugin} keeps its issues outside ${dir}; it wraps the folder it is given`);
   return {
     ...read,
-    openRequests: (signal?: AbortSignal) =>
-      registry.openRequests('engine', { ...host, repo: s.repo, tracker: binding }, signal),
+    binding,
     layer: (trust?: readonly string[], as?: string) =>
       makeLayer(read.links ? s.studio : '', trust, read.local ? as : undefined),
     instancesChanged: bindServed(registry.instancesChanged),
@@ -279,7 +278,10 @@ const rememberLast = <T>() => {
 export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrackerSetup>>) => {
   const places = rememberLast<ReturnType<typeof makeTrackerSetup>>();
   const runners = rememberLast<ReturnType<typeof pickRunner>>();
-  return (s: Settings & { passed: Effect.Success<typeof passed> }): Layer.Layer<Services> => {
+  return (
+    s: Settings & { passed: Effect.Success<typeof passed> },
+    registry: Pick<Registry, 'openRequests'>
+  ): Layer.Layer<Services> => {
     const current = places([s.repo, s.studio, s.config, s.trackerDir, s.pluginEnv], () =>
       setup ? Promise.resolve(setup) : makeTrackerSetup(s)
     );
@@ -289,8 +291,9 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
         const tracker = yield* Effect.promise(() => current);
         const found = yield* Effect.promise(() => runner);
         if ('problem' in found) return yield* Effect.die(new Error(found.problem));
+        const host = { data: s.data, env: s.pluginEnv, repo: s.repo, tracker: tracker.binding };
         const sandbox = makeSandbox({
-          openRequests: tracker.openRequests,
+          openRequests: signal => registry.openRequests('engine', host, signal),
           run: found.run({ data: s.data, env: s.pluginEnv }),
         }).pipe(Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s)))));
         const config = yield* readHarnessFile(s).pipe(

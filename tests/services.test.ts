@@ -2,7 +2,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
-import { makeEnvProvider } from '../src/harnesses.ts';
+import { makeEnvProvider, readConfigFile } from '../src/harnesses.ts';
+import { loadGraph } from '../src/folder.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import {
   makeProductionLayers,
   makeTrackerSetup,
@@ -17,7 +19,7 @@ import type { Subject } from '../src/event.ts';
 import { fileStore } from '../src/store.ts';
 import { readIssueWithPull } from '../src/run/events.ts';
 import { fresh, graph, w, world } from './world.ts';
-import { makeIssueSubject, tmp } from './kit.ts';
+import { git, makeIssueSubject, tmp } from './kit.ts';
 
 const read = (name: string) =>
   Effect.runPromise(
@@ -88,7 +90,8 @@ it('reads issues through the one listed tracker, in the folder it is given', asy
       )
     )
   );
-  const issues = await Effect.runPromise(Effect.provide(findSubjects(), makeProductionLayers()(s)));
+  const layers = makeProductionLayers()(s, await readConfiguredPlugins(s.config));
+  const issues = await Effect.runPromise(Effect.provide(findSubjects(), layers));
   expect([s.tracker, issues.map(i => i.title)]).toEqual(['mine', ['from mine']]);
 });
 
@@ -215,4 +218,45 @@ it('reads a run subject through its own plugin, not the active tracker', async (
     readIssueWithPull(w, run, graph).pipe(Effect.provide(Layer.mergeAll(recording, fileStore(where.data))))
   );
   expect(seen[0]).toEqual({ plugin: 'elsewhere', id: '7' });
+});
+
+it('opens workspaces in the git group settings.yaml names', async () => {
+  const trackerDir = tmp('instance');
+  const seed = tmp('seed');
+  git(seed, 'init', '-q', '-b', 'main');
+  git(seed, 'commit', '-q', '--allow-empty', '-m', 'a');
+  git(trackerDir, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+  git(seed, 'push', '-q', join(trackerDir, 'origin.git'), 'main');
+  const engine = tmp('engine-data');
+  const runner = JSON.stringify(join(import.meta.dirname, '../src/plugins/runners/serve.ts'));
+  const config = writeConfig(
+    "folder(), makeRunnerPlugin({ name: 'host', runner: () => Layer.succeed(Runner, { open: () => Effect.succeed({}) }) })",
+    `import { Effect, Layer } from 'effect';
+import { makeRunnerPlugin } from ${runner};
+import { Runner } from ${JSON.stringify(join(import.meta.dirname, '../src/sandbox.ts'))};`
+  );
+  const s = await Effect.runPromise(
+    settings.pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        makeEnvProvider({
+          AGENTGRAPH_REPO: 'o/r',
+          AGENTGRAPH_CONFIG: config,
+          AGENTGRAPH_TRACKER_DIR: trackerDir,
+          AGENTGRAPH_DATA: engine,
+          AGENTGRAPH_RUNNER: 'host',
+        })
+      )
+    )
+  );
+  const dir = tmp('graph');
+  writeFileSync(join(dir, 'settings.yaml'), 'plugins: { git: { group: gitbox } }\n');
+  const { plugins } = await Effect.runPromise(readConfigFile(config));
+  const graph = await Effect.runPromise(loadGraph(dir, [], undefined, plugins));
+  const work = await Effect.runPromise(
+    Effect.scoped(Effect.flatMap(Sandbox, box => box.checkout({ from: 'main' }))).pipe(
+      Effect.provide(makeProductionLayers()(s, graph.registry))
+    )
+  );
+  expect([work.dir.startsWith(engine), work.dir.includes('/cache/work/')]).toEqual([false, true]);
 });
