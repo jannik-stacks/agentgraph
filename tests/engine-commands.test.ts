@@ -223,14 +223,13 @@ describe('engine commands', () => {
       tracker: 'folder',
       watches: {
         noter: async () => {
-          const call = callAs('noter');
-          const refuse = (input: Parameters<typeof call<typeof engine.writeTrace>>[1]) =>
-            call(engine.writeTrace, input).catch((e: { reason: string }) => e.reason);
+          const write = (input: object) =>
+            callAs('noter')(engine.writeTrace, input as never).catch((e: { reason: string }) => e.reason);
           seen = [
-            await call(engine.writeTrace, { id: 'run-7', data: { kind: 'note', n: 1 } }),
-            await call(engine.writeTrace, { id: 'run-7', data: 'two', plugin: 'other' } as never),
-            await refuse({ id: 'nope', data: null }),
-            await refuse({ id: 'run-7', data: 'x'.repeat(16_384) }),
+            await write({ id: 'run-7', data: { kind: 'note', n: 1 } }),
+            await write({ id: 'run-7', data: 'two', plugin: 'other' }),
+            await write({ id: 'nope', data: null }),
+            await write({ id: 'run-7', data: 'x'.repeat(16_384) }),
           ];
           return async () => {};
         },
