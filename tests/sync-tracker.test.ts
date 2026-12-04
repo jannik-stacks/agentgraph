@@ -334,7 +334,7 @@ describe('loop drives', () => {
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
       const listings = loop.listings();
       const before = loop.cursors.length;
-      loop.where.human('/agent', '2026-10-16T00:01:00.000Z');
+      loop.where.human('and hi', '2026-10-16T00:01:00.000Z');
       await loop.poll();
       expect([loop.listings(), loop.cursors.slice(before)]).toEqual([listings + 1, ['2026-10-16T00:00:00.000Z']]);
     } finally {

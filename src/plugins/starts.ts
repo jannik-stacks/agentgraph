@@ -98,7 +98,7 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
     .toSorted((a, b) => b.started.localeCompare(a.started) || b.id.localeCompare(a.id));
   for (const r of owners) {
     if (r.status === 'running') return false;
-    if (r.ended !== undefined && at > r.ended && Date.parse(m.at) < Date.now() - settledLookbackMs) continue;
+    if (isRunDone(r) && Date.parse(m.at) < Date.now() - settledLookbackMs) continue;
     const id = { id: r.id, instance: i.name, subject: String(m.issue), at };
     const under = c.path === undefined ? c.under : (c.under ?? c.id);
     const told = await call(engine.tellRun, { ...id, text: c.body, comment: c.id, ...(under && { under }) }).catch(

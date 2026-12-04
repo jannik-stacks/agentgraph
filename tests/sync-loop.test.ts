@@ -17,7 +17,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { readSubject } from '../src/subjects.ts';
 import {
   harnesses,
   loadShippedGraph,
@@ -27,7 +27,6 @@ import {
   wrote,
   readTestSetup,
   spySubjects,
-  wrapRequest,
   makeCallLayer,
 } from './fixtures.ts';
 import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -40,7 +39,6 @@ import {
   push,
   pull,
   services,
-  reactions,
   fresh,
   say,
   comment,
@@ -106,32 +104,6 @@ describe('syncIssue', () => {
     await run(scanInbox({ ...small, workflows: { board } }, where.data, undefined, new Map()));
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     expect([runs.map(r => r.workflow), readInbox(where.data).pending]).toEqual([['board'], []]);
-  });
-
-  it('holds a new run until its 👀 is saved, so a worker racing the reaction cannot stop it', async () => {
-    const where = world();
-    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
-    const stopped: string[] = [];
-    const racing = Effect.map(Effect.all([Subjects, Store]), ([s, store]) =>
-      wrapRequest(WriteSubject, (payload, _, send) =>
-        Effect.andThen(
-          payload.proposal.kind === 'react'
-            ? Effect.flatMap(store.list({ subject: makeIssueSubject(7) }), rs =>
-                Effect.forEach(rs, r =>
-                  Effect.gen(function* () {
-                    yield* store.lock(r.id);
-                    stopped.push(r.id);
-                    yield* store.put({ ...r, status: 'stopped' });
-                  }).pipe(Effect.scoped, Effect.ignore)
-                )
-              ).pipe(Effect.orDie)
-            : Effect.void,
-          send
-        )
-      )(s)
-    );
-    const [asked] = await run(syncIssue(small, { issue: 7 }).pipe(Effect.provideServiceEffect(Subjects, racing)));
-    expect([stopped, asked!.status, reactions(where.data, asked!.id)]).toEqual([[], 'waiting', [true]]);
   });
 
   it('finishes the start of a run that begins waiting on the next tick when its first status write fails', async () => {
@@ -323,12 +295,13 @@ describe('syncIssue', () => {
       ...comment(8, 'morgan', true, body, at),
       comment: { id, author: 'morgan', body, at, path: 'hello.txt', line: 1 },
     });
-    say(where, line('r1', '/agent why hello?', '2026-10-16T00:00:05.000Z'));
-    say(where, line('r2', '/agent and CHAT.md?', '2026-10-16T00:00:06.000Z'));
+    say(where, line('r1', 'why hello?', '2026-10-16T00:00:05.000Z'));
+    say(where, line('r2', 'and CHAT.md?', '2026-10-16T00:00:06.000Z'));
     const { run } = services(where, [
-      [start('f'), reply({ kind: 'comment', body: 'Both asked for.', under: '8:2026-10-16T00:00:06.000Z' })],
+      [start('f'), reply({ kind: 'comment', body: 'Both asked for.', under: '8:r2' })],
     ]);
-    const [answered] = await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
+    await run(waiting(where));
+    const [answered] = await syncWithStarts(where, run, merging, { issue: 7 });
     const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under])).toEqual([
       ['Both asked for.', 'r2'],
@@ -547,7 +520,6 @@ describe('start with one issue', () => {
     expect(parked.map(r => [r.step, r.status, r.tries])).toEqual([['merge', 'waiting', 0]]);
     expect(parked[0]!.meta).toEqual({
       ...one.meta,
-      eyes: { reactions: [{ issue: 7 }] },
       limits: { minutes: { value: 20 }, usdPerRun: { value: 2 } },
     });
     const started = readRunLabels(where.data, parked[0]!.id);

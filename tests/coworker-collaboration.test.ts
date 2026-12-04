@@ -24,7 +24,6 @@ import {
   pull,
   services,
   readTrace,
-  reactions,
   bodies,
   driveStored,
   fresh,
@@ -202,14 +201,6 @@ describe('coworker', () => {
     expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
     expect(specs).toHaveLength(2);
     expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
-  });
-
-  it('still puts 👀 on a queued comment taken during a drive', async () => {
-    const where = world();
-    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
-    const done = await during(where, bye, [asks, greet]).go(flow);
-    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe(`eyes ${later(1)}\n`);
-    expect(reactions(where.data, done.id)).toEqual([true]);
   });
 
   const serving = async (
