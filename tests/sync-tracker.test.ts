@@ -320,7 +320,11 @@ describe('loop drives', () => {
       });
       say(loop.where, { issue: 8, kind: 'merged', actor: 'morgan', trusted: true, at: '2026-10-16T00:01:00.000Z' });
       await loop.poll();
-      expect([loop.looked.filter(n => n === 8).length, loop.drives.gates.has(7)]).toEqual([1, true]);
+      expect([
+        loop.looked.filter(n => n === 8).length,
+        loop.drives.gates.has(7),
+        (await loop.read(run.id))?.eventCursor,
+      ]).toEqual([1, true, '2026-10-16T00:01:00.000Z']);
     } finally {
       loop.release();
       await loop.drives.stop();

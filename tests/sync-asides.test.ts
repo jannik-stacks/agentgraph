@@ -419,7 +419,7 @@ describe('syncIssue', () => {
     await syncWithStarts(where, run, merging, { issue: 7 });
     await syncWithStarts(where, run, merging, { issue: 7 });
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect(stored).toMatchObject({ status: 'done' });
+    expect(stored).toMatchObject({ status: 'done', eventCursor: '2026-10-16T00:00:06.000Z' });
   });
 
   it.each(['error', 'cap', 'missing', 'refused'])('does not consume an unanswered aside: %s', async kind => {

@@ -136,7 +136,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('hello.txt:1');
     expect(specs[0]!.prompt).toContain('changes requested');
-    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge' });
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'merge', eventCursor: at(5) });
     expect(readTrace(where.data, 'run-7').find(t => 'outcome' in t)).toMatchObject({ outcome: { kind: 'answer' } });
   });
 
