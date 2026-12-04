@@ -24,7 +24,7 @@ export default { ...config, plugins: [...config.plugins, dryRun] };
 
 ## Heartbeat
 
-[heartbeat](../examples/plugins/heartbeat.ts) starts runs on a fixed interval. A workflow lists `on: { heartbeat: { minutes: 5, issue: 1 } }`, and the plugin starts that workflow on that issue every five minutes. Each beat is due one interval after the last due time, so a late wake does not shift the next beat. It claims the `heartbeat` key under `on`, reads the instances' workflow maps with `readInstances` and calls `startRun` from its `events` hook. Register it with a settings key. The shipped `schedule` plugin adds cron expressions on the same seam. <!-- code: examples/plugins/heartbeat.ts tests/example-heartbeat.test.ts src/plugins/schedule.ts -->
+[heartbeat](../examples/plugins/heartbeat.ts) starts runs on a fixed interval. A workflow lists `on: { heartbeat: { minutes: 5, issue: 1 } }`, and the plugin starts that workflow on that issue every five minutes. Each beat is due one interval after the last due time, so a late wake does not shift the next beat. It claims the `heartbeat` key under `on`, gets the instances' workflow maps in its `instances.changed` hook and calls `startRun` from a `repeatPass` loop. Register it with a settings key. The shipped `schedule` plugin adds cron expressions on the same seam. <!-- code: examples/plugins/heartbeat.ts tests/example-heartbeat.test.ts src/plugins/schedule.ts -->
 
 ## Spend cap
 

@@ -37,16 +37,16 @@ The host imports these factories in `agentgraph.config.ts`. At this HEAD, the li
 
 ## Plugins
 
-| Author form      | Field                                    | Execution                                                                    |
-| ---------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
-| `definePlugin`   | `keys`                                   | Declare settings and workflow key schemas. The loader checks them.           |
-| `definePlugin`   | `handles`, `hooks`                       | Serve request contracts and engine hooks in the plugin's process.            |
-| `definePlugin`   | `hooks.events`                           | Current watch stream. `schedule` calls engine commands and yields no events. |
-| Old `makePlugin` | `runner`                                 | Open sandbox workspaces in the engine process.                               |
-| Old `makePlugin` | `syntax` and trigger `move`              | Interpret events and choose review responses in the engine process.          |
-| Old `makePlugin` | `watch`                                  | Watch tracker changes in the engine process.                                 |
-| Old `makePlugin` | `tools`, `page.read`, `cli`              | Supply agent tools, Studio pages and CLI verbs in the engine process.        |
-| Old `makePlugin` | `on.delivery`, `on.status`, `on.session` | React through the engine's existing run hooks.                               |
+| Author form      | Field                                    | Execution                                                             |
+| ---------------- | ---------------------------------------- | --------------------------------------------------------------------- |
+| `definePlugin`   | `keys`                                   | Declare settings and workflow key schemas. The loader checks them.    |
+| `definePlugin`   | `handles`, `hooks`                       | Serve request contracts and engine hooks in the plugin's process.     |
+| `definePlugin`   | `hooks['instances.changed']`             | Start and stop the plugin's own loop for the served instances.        |
+| Old `makePlugin` | `runner`                                 | Open sandbox workspaces in the engine process.                        |
+| Old `makePlugin` | `syntax` and trigger `move`              | Interpret events and choose review responses in the engine process.   |
+| Old `makePlugin` | `watch`                                  | Watch tracker changes in the engine process.                          |
+| Old `makePlugin` | `tools`, `page.read`, `cli`              | Supply agent tools, Studio pages and CLI verbs in the engine process. |
+| Old `makePlugin` | `on.delivery`, `on.status`, `on.session` | React through the engine's existing run hooks.                        |
 
 `definePlugin` plugins run in the engine process unless their `plugins` entry sets `group` or `container`. A group serves requests and hooks over a socket. Only `definePlugin` plugins support groups at this HEAD. The old fields above describe the current implementation. See [plugin interfaces](plugins.md) and [planned changes](plugins.md#planned-changes). <!-- code: src/define.ts#definePlugin src/plugin.ts#makePlugin src/plugin.ts#readPlugins src/serve.ts#startGroup src/plugins/schedule.ts -->
 

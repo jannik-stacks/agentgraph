@@ -100,7 +100,7 @@ A `VerbCall` carries an instruction from the CLI or another run. `makeCallEvent`
 
 <!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/main.ts#readTrackerEvents src/run/watch.ts#makeWatchHost src/plugins/webhook.ts#startGithubWebhook src/plugins/poll.ts#pollEvery examples/plugins/trackers/folder.ts#watchTrackerEdits bin/run.ts#instructed src/run/instruction.ts#runInstruction src/run/attempt.ts#runAttempt src/run/watch.ts#makeEngine -->
 
-The engine still reads the tracker on a full sweep. Watches provide a second path through the inbox. A plugin's `events` stream is adapted to `deliver`, so it has the same tracker-only restriction. Other plugins use engine commands, as the schedule plugin does. <!-- code: src/run/scan.ts#readIssueScan src/define.ts#makeWatch src/plugins/schedule.ts -->
+The engine still reads the tracker on a full sweep. Watches provide a second path through the inbox. `definePlugin` plugins run their own loops from `instances.changed` and use engine commands, as the schedule plugin does. <!-- code: src/run/scan.ts#readIssueScan src/requests.ts#InstancesChanged src/plugins/schedule.ts -->
 
 ## Inbox
 
@@ -172,15 +172,15 @@ The sync reads run state and events, adds calls from trusted syntax, and maps pu
 
 ## Plugin interfaces
 
-| Current mechanism                                     | Purpose                                                                   |
-| ----------------------------------------------------- | ------------------------------------------------------------------------- |
-| `subjects.events`, `subject.read` handlers            | Read tracker changes and current item data.                               |
-| Old `watch(context)` or `definePlugin` `hooks.events` | Keep a watch open. It can deliver tracker events or call engine commands. |
-| Old `syntax.match`, `syntax.format`                   | Interpret a trusted event as a verb call and format it.                   |
-| Old trigger `move`                                    | Select event moves.                                                       |
-| Run hooks                                             | React to deliveries, status and sessions.                                 |
+| Current mechanism                                | Purpose                                                                   |
+| ------------------------------------------------ | ------------------------------------------------------------------------- |
+| `subjects.events`, `subject.read` handlers       | Read tracker changes and current item data.                               |
+| Old `watch(context)` or `instances.changed` hook | Keep a watch open. It can deliver tracker events or call engine commands. |
+| Old `syntax.match`, `syntax.format`              | Interpret a trusted event as a verb call and format it.                   |
+| Old trigger `move`                               | Select event moves.                                                       |
+| Run hooks                                        | React to deliveries, status and sessions.                                 |
 
-These are mechanisms at this HEAD. `definePlugin` exposes request hooks. The old `makePlugin` form still supplies tracker behavior, syntax and trigger functions. <!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/plugin.ts#PluginWatch src/plugin.ts#Syntax src/plugin.ts#Trigger src/plugin.ts#PluginHooks src/requests.ts#Events src/define.ts#definePlugin -->
+These are mechanisms at this HEAD. `definePlugin` exposes request hooks. The old `makePlugin` form still supplies tracker behavior, syntax and trigger functions. <!-- code: src/subjects.ts#ReadEvents src/subjects.ts#ReadSubject src/plugin.ts#PluginWatch src/plugin.ts#Syntax src/plugin.ts#Trigger src/plugin.ts#PluginHooks src/requests.ts#InstancesChanged src/define.ts#definePlugin -->
 
 The engine commands are `startRun`, `tellRun`, `endSession`, `stopRun`, `moveRun`, `restartRun`, `asideRun`, `readRun` and `listRuns`. A plugin calls them with `call(engine.listRuns, input)` from any hook, in process or served. See [engine commands](plugins.md#engine-commands) for inputs and limits, and [planned changes](plugins.md#planned-changes) for what is left to decide. <!-- code: src/requests.ts#engine src/define.ts#RequestContext src/run/watch.ts#makeEngine -->
 

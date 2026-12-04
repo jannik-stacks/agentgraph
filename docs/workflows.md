@@ -20,14 +20,14 @@ At this HEAD, the starter workflow accepts a label or a comment. The implementor
 
 ## Run starts
 
-| Key in `on`            | Plugin     | What starts work                                                                                                                                 |
-| ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `issues`               | `defaults` | A trusted label addition, a reopen with the label on, or entry into a board column. Removing the trigger label stops the run.                    |
-| `issue_comment`        | `defaults` | A trusted comment that a syntax plugin reads as a call. An edited comment can answer a run but cannot start one.                                  |
-| `schedule`             | `schedule` | The plugin starts a named workflow on an issue at each due time.                                                                                 |
-| `dispatch`             | `defaults` | A step proposes a child run.                                                                                                                     |
-| `closed`               | `github`, `folder` | An issue a run worked on closes, also through a merged pull request. The tracker starts the workflow on that issue.                      |
-| `conflict`             | `defaults` | The engine starts a conflict workflow.                                                                                                           |
+| Key in `on`     | Plugin             | What starts work                                                                                                              |
+| --------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `issues`        | `defaults`         | A trusted label addition, a reopen with the label on, or entry into a board column. Removing the trigger label stops the run. |
+| `issue_comment` | `defaults`         | A trusted comment that a syntax plugin reads as a call. An edited comment can answer a run but cannot start one.              |
+| `schedule`      | `schedule`         | The plugin starts a named workflow on an issue at each due time.                                                              |
+| `dispatch`      | `defaults`         | A step proposes a child run.                                                                                                  |
+| `closed`        | `github`, `folder` | An issue a run worked on closes, also through a merged pull request. The tracker starts the workflow on that issue.           |
+| `conflict`      | `defaults`         | The engine starts a conflict workflow.                                                                                        |
 
 An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key has no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/shipped.json src/plugins/defaults.ts#defaults src/plugins/intake.ts#makeIntake -->
 
@@ -39,9 +39,9 @@ A watch delivers events only from the selected tracker, and the engine sets `plu
 on: { schedule: { every: 30m, issue: 7 } }
 ```
 
-Use a positive whole number followed by `s`, `m`, `h` or `d`, or set `cron: '0 3 * * *'` for 03:00 UTC. Both forms name an issue that someone has already opened. The key schema checks for a positive issue number and a string. The plugin parses the time expression when its watch runs. <!-- code: src/plugins/schedule.ts#Schedule src/plugins/schedule.ts#findNextSlot tests/schedule.test.ts -->
+Use a positive whole number followed by `s`, `m`, `h` or `d`, or set `cron: '0 3 * * *'` for 03:00 UTC. Both forms name an issue that someone has already opened. The key schema checks for a positive issue number and a string. The plugin parses the time expression on each pass. <!-- code: src/plugins/schedule.ts#Schedule src/plugins/schedule.ts#findNextSlot tests/schedule.test.ts -->
 
-The current `events` hook starts a run for the latest due slot since startup or the last successful start. It yields no events. A refused start leaves the last successful slot unchanged. A later pass recomputes the latest due slot. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts src/run/start.ts#findUndispatchable -->
+Each pass starts a run for the latest due slot since the workflow was first served or last started one. The first pass records that time in `slots.json` in the plugin folder, so a restart still starts a slot it missed. A live run holds the issue, and the slot waits until the run ends. <!-- code: src/plugins/schedule.ts src/run/start.ts#findUndispatchable -->
 
 The clone lists `schedule()`, and the package build ships its service entry. <!-- code: agentgraph.config.ts package.json src/plugins/index.ts#schedule -->
 
@@ -55,14 +55,14 @@ The GitHub tracker requires write access and excludes bot accounts. An explicit 
 
 ## Commands and gestures
 
-| Gesture                                   | Effect                                                                                            |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Add the trigger label                     | Start a run. After a run of the workflow has ended, adding the label again starts a new run.      |
-| Remove the trigger label                  | Stop the run.                                                                                     |
-| Remove the trigger label and add it again | Stop the run, then start a new one.                                                               |
-| Close the issue or pull request           | Stop the run.                                                                                     |
-| Reopen the issue                          | Start a run for each workflow whose trigger label was on the issue before the reopen.             |
-| Approve or merge, request changes         | Pass a human wait, or send the change back. See [review events](#review-events).                  |
+| Gesture                                   | Effect                                                                                       |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Add the trigger label                     | Start a run. After a run of the workflow has ended, adding the label again starts a new run. |
+| Remove the trigger label                  | Stop the run.                                                                                |
+| Remove the trigger label and add it again | Stop the run, then start a new one.                                                          |
+| Close the issue or pull request           | Stop the run.                                                                                |
+| Reopen the issue                          | Start a run for each workflow whose trigger label was on the issue before the reopen.        |
+| Approve or merge, request changes         | Pass a human wait, or send the change back. See [review events](#review-events).             |
 
 Plain trusted comments answer the run. Other verbs reach the engine as calls from the CLI or a syntax plugin. A syntax plugin reads its calls from tracker events: a labels plugin turns an `agent:stop` label into `stop`, and the [comments example](plugin-examples.md#comments) turns `/agent:restart` into `restart`. Hints name the plugin's gesture for a verb, else its formatted call, else the `agi` command. <!-- code: src/verbs.ts#makeEventWithCall src/context.ts#proposeQuestion examples/plugins/comments.ts#comments -->
 
