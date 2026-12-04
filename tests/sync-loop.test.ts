@@ -472,7 +472,7 @@ describe('syncIssue', () => {
 });
 
 describe('start with one issue', () => {
-  it('loads the graph, drives the issue to the merge wait, then passes it on a move', async () => {
+  it('loads the graph, drives the issue to the merge wait, then reenters on the merge', async () => {
     const where = world();
     const sandbox = join(import.meta.dirname, '..', 'examples', 'sandbox');
     const env = {
@@ -526,16 +526,9 @@ describe('start with one issue', () => {
     expect(Redacted.value(seen[0]!.proxy.keys)).toBe('implementor=k1,reviewer=k2');
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
 
-    const source = { origin: 'github', actor: 'github', trusted: true };
-    const move = {
-      id: 'm',
-      at: new Date().toISOString(),
-      verb: 'move',
-      run: parked[0]!.id,
-      input: { move: 'pass' },
-      source,
-    };
-    const done = await main({ ...one, instruction: move, setup: await readTestSetup(env) }, doubles);
+    say(where, { issue: 7, kind: 'merged', actor: 'morgan', trusted: true, at: new Date().toISOString() });
+    await takeStarts(where, services(where, []).run, await Effect.runPromise(loadShippedGraph(sandbox, harnesses)));
+    const done = await main({ ...one, setup: await readTestSetup(env) }, doubles);
     expect(done.map(r => [r.id, r.status])).toEqual([[parked[0]!.id, 'done']]);
     expect([started, readRunLabels(where.data, parked[0]!.id)]).toEqual([
       one.labels,
