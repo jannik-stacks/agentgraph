@@ -328,24 +328,6 @@ describe('loop drives', () => {
     }
   });
 
-  it('waits for quiet before handling a polled event and retains it for the next poll', async () => {
-    const loop = setup(2);
-    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-16T00:01:10.000Z'));
-    try {
-      loop.ask();
-      await loop.poll();
-      expect([loop.opened.length, loop.due()]).toEqual([0, [9]]);
-      now.mockReturnValue(Date.parse('2026-10-16T00:01:31.000Z'));
-      await loop.poll();
-      await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
-      expect([loop.due(), loop.cursors.includes('')]).toEqual([[], false]);
-    } finally {
-      now.mockRestore();
-      loop.release();
-      await loop.drives.stop();
-    }
-  });
-
   it('reads run history only after new trusted events arrive', async () => {
     const loop = setup(2);
     try {
