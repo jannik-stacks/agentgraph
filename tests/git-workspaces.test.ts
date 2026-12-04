@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { Deferred, Effect, Exit, Fiber, Layer, Stream } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { indexLock, makeGitWorkspaces } from '../src/plugins/git.ts';
+import { readGit } from '../src/git.ts';
+import { moveCheckoutOnto } from '../src/run/pull/follow.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import { git, runInProcess, tmp } from './kit.ts';
 
@@ -131,4 +133,20 @@ it('opens the retained work of a run without saving it again', async () => {
   );
   expect(opened.found).toBe(true);
   expect(readRef(origin, 'refs/agentgraph/runs/1')).toBe(opened.kept);
+});
+
+it('leaves work that already contains the new base as it was', async () => {
+  const origin = makeOrigin();
+  const status = await runSandbox(
+    { data: tmp('workspaces-data'), origin, mirror: origin },
+    Effect.scoped(
+      Effect.gen(function* () {
+        const work = yield* (yield* Sandbox).checkout('main');
+        writeFileSync(join(work.dir, 'b.txt'), 'b\n');
+        yield* moveCheckoutOnto(work, work.base, true);
+        return yield* readGit(work.git, ['status', '--porcelain']);
+      })
+    )
+  );
+  expect(status).toBe('?? b.txt');
 });

@@ -233,7 +233,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       since = run.moved?.from ?? from;
       const head = work.published && (yield* readGit(work.git, ['log', '-1', '--format=%b', work.published]));
       yield* store.put({ ...run, moved: { from: since, onto, ...(head && { head }) } });
-    }
+    } else yield* sandbox.restoreWorkspace(work, pull.head);
     if (!checked) return { run: { ...current, ...(since !== undefined && { moved: { from: since, onto } }) } };
     if (!to) return { run: current };
     yield* runSetup(graph, work, run);

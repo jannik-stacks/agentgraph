@@ -184,6 +184,8 @@ export const workspaceCalls = {
     Effect.andThen(hostGit(work.git, ['read-tree', '-u', '--reset', to]), hostGit(work.git, ['clean', '-fdq'])),
   moveWorkspace: (work, onto, head, since) =>
     Effect.gen(function* () {
+      if (since === undefined && (yield* isAncestor(work, onto, head ?? work.head ?? work.base)))
+        return { from: onto, files: [], same: true };
       const tip =
         head ?? (yield* writeCommit(work.git, yield* writeCheckoutTree(work), [work.head ?? work.base], 'Saved work'));
       const common = yield* readGit(work.git, ['merge-base', tip, onto]);
@@ -191,7 +193,7 @@ export const workspaceCalls = {
         since !== undefined && (yield* isAncestor(work, since, tip)) && (yield* isAncestor(work, common, since));
       const from = kept ? since : common;
       const { to, files } = yield* mergeTreeOnto(work, onto, tip, kept ? since : undefined);
-      yield* hostGit(work.git, ['read-tree', '-u', '--reset', to]);
+      if (head === undefined || files.length === 0) yield* hostGit(work.git, ['read-tree', '-u', '--reset', to]);
       const same = from === onto || (yield* readChangeId(work, from, tip)) === (yield* readChangeId(work, onto, to));
       return { from, files, same };
     }),
