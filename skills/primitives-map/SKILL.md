@@ -28,7 +28,7 @@ A list, in the folder whose files it names:
 
 - `name` and `what` are required and `name` is unique across the repo.
 - `files` are globs relative to the sidecar's folder. Directories and paths outside the folder are errors.
-- `under` names the parent primitive. A primitive with no files needs a child or something that relies on it.
+- `under` names the parent primitive. A primitive may have no files and be a pure concept.
 - `relies` names primitives this one needs without importing their files, such as a plugin contract.
 - `labels` are free tags for the viewer.
 
@@ -49,7 +49,7 @@ npx vite <skill>/viewer                      open the viewer on primitives/primi
 ```
 
 The check prints one problem per line: a file in no primitive, a file in several, a glob that matches nothing,
-an unknown `relies` or `under`, a duplicate name, an `under` cycle, an empty primitive, a missing `name` or
+an unknown `relies` or `under`, a duplicate name, an `under` cycle, a missing `name` or
 `what`, an unknown key, a bad `files` entry, a yaml error, and each primitive that differs from the committed json.
 
 A code file (`.ts`, `.tsx`) counts as unowned when it sits below a folder that has a `primitives.yaml`. If the repo has

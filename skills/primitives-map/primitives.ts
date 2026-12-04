@@ -62,7 +62,6 @@ for (const r of recs) {
   for (const n of r.relies ?? []) if (!byName.has(n)) problems.push(`${r.name}: unknown relies: ${n}`)
 }
 for (const r of recs) {
-  if (!r.fileList.length && !recs.some((c) => c.under === r.name || c.relies?.includes(r.name))) problems.push(`${r.name}: no files and no children`)
   const chain = [r.name]
   for (let n = r.under; n && byName.has(n); n = byName.get(n)!.under) {
     if (chain.includes(n)) { if (n === r.name) problems.push(`under cycle: ${[...chain, n].join(' > ')}`); break }

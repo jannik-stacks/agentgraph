@@ -33,9 +33,23 @@
   under: graph folder
   files: [result.ts]
 
+- name: skills
+  what: Reusable instruction files that agents can load while they work.
+  under: graph folder
+
+- name: folder settings
+  what: Limits and options the graph folder sets for itself and for its workflows.
+  under: graph folder
+  relies: [workflows]
+
 - name: plugin system
   what: Code outside the engine that adds tools, trackers, runners and other pieces through one plugin file.
   files: [plugin.ts, define.ts, serve.ts, dispatch.ts, tools.ts]
+
+- name: "what a plugin can add: tools"
+  what: Functions an agent can call during a step.
+  under: plugin system
+  relies: [agents]
 
 - name: "what a plugin can add: hooks"
   what: Functions the engine calls on events, status changes, deliveries and sessions.
@@ -77,6 +91,21 @@
   under: plugin system
   files: [keys.ts]
   relies: [graph folder]
+
+- name: "what a plugin can add: triggers"
+  what: Named ways for a workflow to start from a tracker event.
+  under: plugin system
+  relies: [workflows]
+
+- name: "what a plugin can add: watch"
+  what: A background loop that polls a source and delivers events to the engine.
+  under: plugin system
+  relies: [events]
+
+- name: "what a plugin can add: commands"
+  what: Extra command line verbs a plugin brings with it.
+  under: plugin system
+  relies: [command line]
 
 - name: "what a plugin can add: requests"
   what: Calls a plugin answers for others, such as reading subjects or checking a login.
@@ -137,6 +166,7 @@
 - name: shared helpers
   what: Small pieces used everywhere, such as hashing, JSON types and retired words.
   files: [hash.ts, meta.ts, retired.ts]
+
 
 - name: harness interface
   what: The shape every agent harness fills in so the engine can start it and read its output.

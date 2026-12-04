@@ -74,11 +74,6 @@ it.each([
     'beta: unknown key: colour',
   ],
   [
-    'an empty node',
-    { 'src/primitives.yaml': clean['src/primitives.yaml'] + '- name: gamma\n  what: Third.\n' },
-    'gamma: no files and no children',
-  ],
-  [
     'an under cycle',
     {
       'src/primitives.yaml':

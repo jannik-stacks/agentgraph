@@ -1017,6 +1017,34 @@
       ]
     },
     {
+      "name": "skills",
+      "what": "Reusable instruction files that agents can load while they work.",
+      "under": "graph folder",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "folder settings",
+      "what": "Limits and options the graph folder sets for itself and for its workflows.",
+      "under": "graph folder",
+      "labels": [],
+      "relies": [
+        "workflows"
+      ],
+      "level": 1,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
       "name": "plugin system",
       "what": "Code outside the engine that adds tools, trackers, runners and other pieces through one plugin file.",
       "under": null,
@@ -1061,6 +1089,21 @@
         "src/plugin.ts#readPluginEnv",
         "src/plugin.ts#tool"
       ]
+    },
+    {
+      "name": "what a plugin can add: tools",
+      "what": "Functions an agent can call during a step.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "agents"
+      ],
+      "level": 1,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
     },
     {
       "name": "what a plugin can add: hooks",
@@ -1197,6 +1240,51 @@
         "src/keys.ts#splitWorkflowKeys",
         "src/keys.ts#makeKeyClaims"
       ]
+    },
+    {
+      "name": "what a plugin can add: triggers",
+      "what": "Named ways for a workflow to start from a tracker event.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "workflows"
+      ],
+      "level": 1,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "what a plugin can add: watch",
+      "what": "A background loop that polls a source and delivers events to the engine.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "events"
+      ],
+      "level": 1,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "what a plugin can add: commands",
+      "what": "Extra command line verbs a plugin brings with it.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "command line"
+      ],
+      "level": 1,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
     },
     {
       "name": "what a plugin can add: requests",
@@ -5410,6 +5498,18 @@
       "count": 1
     },
     {
+      "from": "folder settings",
+      "to": "workflows",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: tools",
+      "to": "agents",
+      "kind": "relies",
+      "count": 1
+    },
+    {
       "from": "what a plugin can add: pages",
       "to": "studio",
       "kind": "relies",
@@ -5442,6 +5542,24 @@
     {
       "from": "what a plugin can add: keys",
       "to": "graph folder",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: triggers",
+      "to": "workflows",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: watch",
+      "to": "events",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: commands",
+      "to": "command line",
       "kind": "relies",
       "count": 1
     },
