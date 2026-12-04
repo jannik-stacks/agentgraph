@@ -295,17 +295,11 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
     const runner = runners([s.runner, s.config], () => pickRunner(s.runner, s.config));
     return Layer.unwrap(
       Effect.gen(function* () {
-        const { layer: tracker, origin, mirror, push, auth } = yield* Effect.promise(() => current);
+        const tracker = yield* Effect.promise(() => current);
         const found = yield* Effect.promise(() => runner);
         if ('problem' in found) return yield* Effect.die(new Error(found.problem));
         const sandbox = makeSandbox({
-          workspaces: makeGitWorkspaces({
-            data: s.data,
-            origin,
-            ...(mirror && { mirror }),
-            ...(push && { push }),
-            ...(auth && { auth }),
-          }),
+          workspaces: makeGitWorkspaces({ data: s.data, ...Struct.pick(tracker, ['origin', 'mirror', 'push', 'auth']) }),
           run: found.run({ data: s.data, env: s.pluginEnv }),
         }).pipe(Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s)))));
         const config = yield* readHarnessFile(s).pipe(
@@ -317,7 +311,7 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
           )
         );
         return Layer.mergeAll(
-          tracker(s.trust),
+          tracker.layer(s.trust),
           fileStore(s.data, s.checkLogs),
           harnessSession({
             ...Struct.pick(s, ['data', 'proxy', 'passed', 'prices']),
