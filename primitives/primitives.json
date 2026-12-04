@@ -1,0 +1,4924 @@
+{
+  "primitives": [
+    {
+      "name": "command line",
+      "what": "The agentgraph command people type to start, inspect and resume runs.",
+      "under": null,
+      "labels": [],
+      "relies": [
+        "engine",
+        "instance"
+      ],
+      "level": 0,
+      "lines": 1213,
+      "total": 1847,
+      "testLines": 291,
+      "files": [
+        "bin/run.ts",
+        "bin/cli.ts",
+        "bin/env.ts"
+      ]
+    },
+    {
+      "name": "command line reports",
+      "what": "Commands that show instances, status, results and markdown output, and resume stopped runs.",
+      "under": "command line",
+      "labels": [],
+      "relies": [
+        "runs"
+      ],
+      "level": 1,
+      "lines": 449,
+      "total": 449,
+      "testLines": 3860,
+      "files": [
+        "bin/instance.ts",
+        "bin/status.ts",
+        "bin/results.ts",
+        "bin/resume.ts",
+        "bin/markdown.ts"
+      ]
+    },
+    {
+      "name": "app setup",
+      "what": "A script that registers the GitHub app for a tracker.",
+      "under": "command line",
+      "labels": [],
+      "relies": [
+        "trackers"
+      ],
+      "level": 1,
+      "lines": 185,
+      "total": 185,
+      "testLines": 167,
+      "files": [
+        "bin/setup-app.ts"
+      ]
+    },
+    {
+      "name": "bench and tune scripts",
+      "what": "Scripts that replay work, compare variants and tune a graph, with their usage and trace helpers.",
+      "under": null,
+      "labels": [],
+      "relies": [
+        "runs",
+        "graph folder"
+      ],
+      "level": 0,
+      "lines": 2654,
+      "total": 2654,
+      "testLines": 2485,
+      "files": [
+        "bin/bench.ts",
+        "bin/tune.ts",
+        "bin/traces.mjs",
+        "bin/usage.mjs",
+        "bin/overnight.sh"
+      ]
+    },
+    {
+      "name": "repo checks",
+      "what": "Scripts and hooks that keep this repository tidy, such as style, links, pins, ratchets and commit messages.",
+      "under": null,
+      "labels": [],
+      "relies": [],
+      "level": 0,
+      "lines": 1176,
+      "total": 1176,
+      "testLines": 0,
+      "files": [
+        "bin/check.sh",
+        "bin/precommit.sh",
+        "bin/hooks/commit-msg",
+        "bin/hooks/pre-commit",
+        "bin/commit-msg.mjs",
+        "bin/commands.mjs",
+        "bin/diagrams.mjs",
+        "bin/fields.mjs",
+        "bin/merge-grants.mjs",
+        "bin/pins.mjs",
+        "bin/ratchets.json",
+        "bin/ratchets.mjs",
+        "bin/refs.mjs",
+        "bin/slow-tests.mjs",
+        "bin/style.mjs",
+        "bin/style-baseline.txt"
+      ]
+    },
+    {
+      "name": "code probes",
+      "what": "Scripts that inspect the code itself, such as a language server client and a leak probe.",
+      "under": null,
+      "labels": [],
+      "relies": [],
+      "level": 0,
+      "lines": 429,
+      "total": 429,
+      "testLines": 0,
+      "files": [
+        "bin/lsp.ts",
+        "bin/leak-probe.ts"
+      ]
+    },
+    {
+      "name": "harnesses",
+      "what": "The agent programs the engine can run inside a sandbox, each with its own adapter.",
+      "under": null,
+      "labels": [],
+      "relies": [
+        "sandbox"
+      ],
+      "level": 0,
+      "lines": 0,
+      "total": 1307,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "claude harness",
+      "what": "Adapter that runs the Claude command line agent and reads its stream.",
+      "under": "harnesses",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 166,
+      "total": 166,
+      "testLines": 110,
+      "files": [
+        "harnesses/claude.ts"
+      ]
+    },
+    {
+      "name": "codex harness",
+      "what": "Adapter that runs the Codex agent and reads its stream.",
+      "under": "harnesses",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 140,
+      "total": 140,
+      "testLines": 1415,
+      "files": [
+        "harnesses/codex.ts"
+      ]
+    },
+    {
+      "name": "opencode harness",
+      "what": "Adapter that runs the opencode agent and reads its stream.",
+      "under": "harnesses",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 199,
+      "total": 199,
+      "testLines": 110,
+      "files": [
+        "harnesses/opencode.ts"
+      ]
+    },
+    {
+      "name": "pi harness",
+      "what": "Adapter that runs the pi agent and reads its stream.",
+      "under": "harnesses",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 157,
+      "total": 157,
+      "testLines": 110,
+      "files": [
+        "harnesses/pi.ts"
+      ]
+    },
+    {
+      "name": "harness helpers",
+      "what": "Shared parsing of agent output lines, tool names and cache counts.",
+      "under": "harnesses",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 41,
+      "total": 41,
+      "testLines": 0,
+      "files": [
+        "harnesses/helpers.ts"
+      ]
+    },
+    {
+      "name": "providers",
+      "what": "Model providers and their keys that harnesses talk to.",
+      "under": "harnesses",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 182,
+      "total": 182,
+      "testLines": 154,
+      "files": [
+        "harnesses/providers.ts"
+      ]
+    },
+    {
+      "name": "built-in plugins",
+      "what": "The plugins that ship with the engine and the one place that exports them.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 13,
+      "total": 2451,
+      "testLines": 3834,
+      "files": [
+        "src/plugins/index.ts"
+      ]
+    },
+    {
+      "name": "github tracker",
+      "what": "Reads and writes GitHub issues, tokens and repository access, and finds the subjects a run works on.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "trackers",
+        "what a plugin can add: trackers"
+      ],
+      "level": 2,
+      "lines": 1686,
+      "total": 1686,
+      "testLines": 4642,
+      "files": [
+        "src/plugins/github.ts",
+        "src/plugins/subjects.ts"
+      ]
+    },
+    {
+      "name": "pull requests",
+      "what": "Reads, reviews, merges and exports pull requests and finds the pull behind a branch.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "trackers",
+        "what a plugin can add: trackers"
+      ],
+      "level": 2,
+      "lines": 108,
+      "total": 108,
+      "testLines": 221,
+      "files": [
+        "src/plugins/pulls.ts"
+      ]
+    },
+    {
+      "name": "posts",
+      "what": "Turns proposals into comments, labels and pushed trees on the tracker.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "trackers",
+        "proposals",
+        "what a plugin can add: trackers"
+      ],
+      "level": 2,
+      "lines": 152,
+      "total": 152,
+      "testLines": 1140,
+      "files": [
+        "src/plugins/posts.ts"
+      ]
+    },
+    {
+      "name": "webhook and polling",
+      "what": "Delivers GitHub events by webhook or by polling on an interval.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "trackers",
+        "events",
+        "what a plugin can add: trackers"
+      ],
+      "level": 2,
+      "lines": 138,
+      "total": 138,
+      "testLines": 589,
+      "files": [
+        "src/plugins/webhook.ts",
+        "src/plugins/poll.ts"
+      ]
+    },
+    {
+      "name": "default triggers",
+      "what": "Maps labels, columns and review events to the moves that start or advance a run.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: syntax",
+        "what a plugin can add: settings"
+      ],
+      "level": 2,
+      "lines": 72,
+      "total": 72,
+      "testLines": 584,
+      "files": [
+        "src/plugins/defaults.ts"
+      ]
+    },
+    {
+      "name": "board plugin",
+      "what": "Sets project board fields when a run changes status.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: hooks",
+        "what a plugin can add: settings",
+        "run states"
+      ],
+      "level": 2,
+      "lines": 29,
+      "total": 29,
+      "testLines": 196,
+      "files": [
+        "src/plugins/board.ts"
+      ]
+    },
+    {
+      "name": "limits plugin",
+      "what": "Reads the usage limits and says when to raise them.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: hooks"
+      ],
+      "level": 2,
+      "lines": 107,
+      "total": 107,
+      "testLines": 352,
+      "files": [
+        "src/plugins/limits.ts"
+      ]
+    },
+    {
+      "name": "schedule plugin",
+      "what": "Starts a run for an issue every so often or on a cron time.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: settings",
+        "runs"
+      ],
+      "level": 2,
+      "lines": 56,
+      "total": 56,
+      "testLines": 50,
+      "files": [
+        "src/plugins/schedule.ts"
+      ]
+    },
+    {
+      "name": "eyes plugin",
+      "what": "Reacts to incoming labels, columns and comments so people see they were received.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: hooks",
+        "events"
+      ],
+      "level": 2,
+      "lines": 32,
+      "total": 32,
+      "testLines": 0,
+      "files": [
+        "src/plugins/eyes.ts"
+      ]
+    },
+    {
+      "name": "auth choices",
+      "what": "The ready-made ways to sign in, which are none, a token or a password.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: auth"
+      ],
+      "level": 2,
+      "lines": 36,
+      "total": 36,
+      "testLines": 236,
+      "files": [
+        "src/plugins/auths.ts"
+      ]
+    },
+    {
+      "name": "runner plugins",
+      "what": "The local and box plugins that offer a sandbox runner.",
+      "under": "built-in plugins",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: runners",
+        "sandbox"
+      ],
+      "level": 2,
+      "lines": 22,
+      "total": 22,
+      "testLines": 169,
+      "files": [
+        "src/plugins/runners.ts"
+      ]
+    },
+    {
+      "name": "plugin host",
+      "what": "Starts a plugin as its own process and talks to it over a socket.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 133,
+      "total": 133,
+      "testLines": 0,
+      "files": [
+        "src/plugins/host.ts"
+      ]
+    },
+    {
+      "name": "built-in runners",
+      "what": "The ways the engine opens a sandbox workspace for a checkout.",
+      "under": "sandbox",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: runners"
+      ],
+      "level": 1,
+      "lines": 0,
+      "total": 2263,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "docker runner",
+      "what": "Runs each checkout in a Docker container.",
+      "under": "built-in runners",
+      "labels": [],
+      "relies": [],
+      "level": 2,
+      "lines": 694,
+      "total": 694,
+      "testLines": 1341,
+      "files": [
+        "src/plugins/runners/docker.ts"
+      ]
+    },
+    {
+      "name": "remote runner",
+      "what": "Runs checkouts on a remote box over its URL.",
+      "under": "built-in runners",
+      "labels": [],
+      "relies": [],
+      "level": 2,
+      "lines": 372,
+      "total": 372,
+      "testLines": 505,
+      "files": [
+        "src/plugins/runners/remote.ts"
+      ]
+    },
+    {
+      "name": "sandbox environment",
+      "what": "Builds the environment, secrets, toolchain setup and package caches a sandbox starts with.",
+      "under": "built-in runners",
+      "labels": [],
+      "relies": [],
+      "level": 2,
+      "lines": 686,
+      "total": 686,
+      "testLines": 2336,
+      "files": [
+        "src/plugins/runners/env.ts"
+      ]
+    },
+    {
+      "name": "disk cache",
+      "what": "Tracks, pins and cleans the cached build and dependency folders on disk.",
+      "under": "built-in runners",
+      "labels": [],
+      "relies": [],
+      "level": 2,
+      "lines": 441,
+      "total": 441,
+      "testLines": 1109,
+      "files": [
+        "src/plugins/runners/disk.ts"
+      ]
+    },
+    {
+      "name": "shared runner plugin",
+      "what": "Wraps any runner so it can be served as a plugin.",
+      "under": "built-in runners",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: runners"
+      ],
+      "level": 2,
+      "lines": 70,
+      "total": 70,
+      "testLines": 283,
+      "files": [
+        "src/plugins/runners/serve.ts"
+      ]
+    },
+    {
+      "name": "engine",
+      "what": "The long running process that serves actions, drives runs and talks to plugins.",
+      "under": null,
+      "labels": [],
+      "relies": [
+        "graph folder",
+        "plugin system",
+        "runs"
+      ],
+      "level": 0,
+      "lines": 849,
+      "total": 849,
+      "testLines": 10403,
+      "files": [
+        "src/main.ts",
+        "src/engine.ts",
+        "src/actions.ts",
+        "src/services.ts"
+      ]
+    },
+    {
+      "name": "instance",
+      "what": "One configured setup of a repo, graph folder and data directory, kept in an instance file.",
+      "under": null,
+      "labels": [],
+      "relies": [
+        "graph folder"
+      ],
+      "level": 0,
+      "lines": 329,
+      "total": 329,
+      "testLines": 5425,
+      "files": [
+        "src/instance.ts",
+        "src/settings.ts"
+      ]
+    },
+    {
+      "name": "graph folder",
+      "what": "The folder in a repo that holds workflows, steps, agents, checks and skills as plain files.",
+      "under": null,
+      "labels": [],
+      "relies": [],
+      "level": 0,
+      "lines": 452,
+      "total": 1408,
+      "testLines": 6648,
+      "files": [
+        "src/folder.ts"
+      ]
+    },
+    {
+      "name": "workflows",
+      "what": "Files that list the steps a run walks through and how it moves between them.",
+      "under": "graph folder",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 427,
+      "total": 427,
+      "testLines": 15136,
+      "files": [
+        "src/workflow.ts"
+      ]
+    },
+    {
+      "name": "steps",
+      "what": "One unit of work inside a workflow, such as an agent turn, a check or a wait for a person.",
+      "under": "graph folder",
+      "labels": [],
+      "relies": [
+        "workflows"
+      ],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "agents",
+      "what": "A named prompt plus harness and model choice that a step can run.",
+      "under": "graph folder",
+      "labels": [],
+      "relies": [
+        "harnesses"
+      ],
+      "level": 1,
+      "lines": 339,
+      "total": 339,
+      "testLines": 2046,
+      "files": [
+        "src/context.ts"
+      ]
+    },
+    {
+      "name": "checks",
+      "what": "Rules that look at a finished step and pass, warn, block or stop the run.",
+      "under": "graph folder",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 190,
+      "total": 190,
+      "testLines": 946,
+      "files": [
+        "src/result.ts"
+      ]
+    },
+    {
+      "name": "skills",
+      "what": "Reusable instruction files that agents can load while they work.",
+      "under": "graph folder",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "folder settings",
+      "what": "Limits and options the graph folder sets for itself and for its workflows.",
+      "under": "graph folder",
+      "labels": [],
+      "relies": [
+        "workflows"
+      ],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "plugin system",
+      "what": "Code outside the engine that adds tools, trackers, runners and other pieces through one plugin file.",
+      "under": null,
+      "labels": [],
+      "relies": [],
+      "level": 0,
+      "lines": 1711,
+      "total": 4653,
+      "testLines": 8060,
+      "files": [
+        "src/plugin.ts",
+        "src/define.ts",
+        "src/serve.ts",
+        "src/dispatch.ts",
+        "src/tools.ts"
+      ]
+    },
+    {
+      "name": "what a plugin can add: tools",
+      "what": "Functions an agent can call during a step.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "agents"
+      ],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "what a plugin can add: hooks",
+      "what": "Functions the engine calls on events, status changes, deliveries and sessions.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "what a plugin can add: pages",
+      "what": "Pages that read data and show it in the studio.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "studio"
+      ],
+      "level": 1,
+      "lines": 40,
+      "total": 40,
+      "testLines": 26,
+      "files": [
+        "src/page.ts"
+      ]
+    },
+    {
+      "name": "what a plugin can add: runners",
+      "what": "Ways to start a sandbox, such as on this machine or on a remote box.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "sandbox"
+      ],
+      "level": 1,
+      "lines": 6,
+      "total": 6,
+      "testLines": 1003,
+      "files": [
+        "src/runners.ts"
+      ]
+    },
+    {
+      "name": "what a plugin can add: trackers",
+      "what": "A connection to an issue tracker that supplies subjects and events.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "trackers"
+      ],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "what a plugin can add: syntax",
+      "what": "How comments in a tracker are read as commands and written back.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "verbs"
+      ],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "what a plugin can add: settings",
+      "what": "A settings schema and environment names the plugin needs.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "instance"
+      ],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "what a plugin can add: auth",
+      "what": "A login check that decides who may use the studio or the engine.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "what a plugin can add: keys",
+      "what": "Extra keys a plugin claims in settings, workflows, steps, agents or checks.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "graph folder"
+      ],
+      "level": 1,
+      "lines": 119,
+      "total": 119,
+      "testLines": 1113,
+      "files": [
+        "src/keys.ts"
+      ]
+    },
+    {
+      "name": "what a plugin can add: triggers",
+      "what": "Named ways for a workflow to start from a tracker event.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "workflows"
+      ],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "what a plugin can add: watch",
+      "what": "A background loop that polls a source and delivers events to the engine.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "events"
+      ],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "what a plugin can add: commands",
+      "what": "Extra command line verbs a plugin brings with it.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [
+        "command line"
+      ],
+      "level": 1,
+      "lines": 0,
+      "total": 0,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "what a plugin can add: requests",
+      "what": "Calls a plugin answers for others, such as reading subjects or checking a login.",
+      "under": "plugin system",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 193,
+      "total": 193,
+      "testLines": 853,
+      "files": [
+        "src/requests.ts"
+      ]
+    },
+    {
+      "name": "sandbox",
+      "what": "The isolated workspace where an agent step runs commands on a checkout.",
+      "under": null,
+      "labels": [],
+      "relies": [
+        "harnesses"
+      ],
+      "level": 0,
+      "lines": 816,
+      "total": 3079,
+      "testLines": 19413,
+      "files": [
+        "src/sandbox.ts",
+        "src/command.ts",
+        "src/mirror.ts",
+        "src/git.ts",
+        "src/session.ts"
+      ]
+    },
+    {
+      "name": "trackers",
+      "what": "The place where work comes from and results go back, usually an issue tracker with pull requests.",
+      "under": null,
+      "labels": [],
+      "relies": [
+        "events"
+      ],
+      "level": 0,
+      "lines": 217,
+      "total": 456,
+      "testLines": 17644,
+      "files": [
+        "src/trackers.ts",
+        "src/subjects.ts"
+      ]
+    },
+    {
+      "name": "verbs",
+      "what": "The short commands people write in comments to steer a run.",
+      "under": "trackers",
+      "labels": [],
+      "relies": [
+        "runs"
+      ],
+      "level": 1,
+      "lines": 239,
+      "total": 239,
+      "testLines": 2336,
+      "files": [
+        "src/verbs.ts"
+      ]
+    },
+    {
+      "name": "runs",
+      "what": "One walk of a workflow over one subject, with its steps, state and results.",
+      "under": null,
+      "labels": [],
+      "relies": [
+        "workflows",
+        "sandbox"
+      ],
+      "level": 0,
+      "lines": 0,
+      "total": 6793,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "run store",
+      "what": "The files on disk that hold every run, its trace and its labels.",
+      "under": "runs",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 653,
+      "total": 653,
+      "testLines": 28159,
+      "files": [
+        "src/store.ts",
+        "src/read.ts",
+        "src/labels.ts",
+        "src/owner.ts"
+      ]
+    },
+    {
+      "name": "run states",
+      "what": "The statuses a run moves through and the ones that wait on people.",
+      "under": "runs",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 507,
+      "total": 507,
+      "testLines": 24706,
+      "files": [
+        "src/status.ts",
+        "src/types.ts"
+      ]
+    },
+    {
+      "name": "proposals",
+      "what": "Changes an agent suggests, such as comments or edits, that a person can accept.",
+      "under": "runs",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 121,
+      "total": 121,
+      "testLines": 10885,
+      "files": [
+        "src/proposal.ts"
+      ]
+    },
+    {
+      "name": "events",
+      "what": "Things that happened in a tracker, such as a comment or a label, that can start or steer a run.",
+      "under": "runs",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 138,
+      "total": 138,
+      "testLines": 13604,
+      "files": [
+        "src/event.ts"
+      ]
+    },
+    {
+      "name": "traces",
+      "what": "The recorded timeline of a run with spend, timing and tool calls.",
+      "under": "runs",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 184,
+      "total": 184,
+      "testLines": 3368,
+      "files": [
+        "src/trace.ts",
+        "src/stats.ts",
+        "src/prices.ts"
+      ]
+    },
+    {
+      "name": "results",
+      "what": "Structured answers from checks and agents, summed up per run.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "checks"
+      ],
+      "level": 1,
+      "lines": 126,
+      "total": 126,
+      "testLines": 369,
+      "files": [
+        "src/results.ts"
+      ]
+    },
+    {
+      "name": "shared helpers",
+      "what": "Small pieces used everywhere, such as hashing, JSON types and retired words.",
+      "under": null,
+      "labels": [],
+      "relies": [],
+      "level": 0,
+      "lines": 120,
+      "total": 120,
+      "testLines": 923,
+      "files": [
+        "src/hash.ts",
+        "src/meta.ts",
+        "src/retired.ts"
+      ]
+    },
+    {
+      "name": "harness interface",
+      "what": "The shape every agent harness fills in so the engine can start it and read its output.",
+      "under": "harnesses",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 422,
+      "total": 422,
+      "testLines": 4145,
+      "files": [
+        "src/harnesses.ts"
+      ]
+    },
+    {
+      "name": "run scheduler",
+      "what": "Finds work in trackers and the inbox, then starts or wakes one run per issue.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "trackers"
+      ],
+      "level": 1,
+      "lines": 1069,
+      "total": 1069,
+      "testLines": 14692,
+      "files": [
+        "src/run/scan.ts",
+        "src/run/pool.ts",
+        "src/run/sync.ts"
+      ]
+    },
+    {
+      "name": "run inbox",
+      "what": "Stores incoming tracker events until a run picks them up and acknowledges them.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "events",
+        "trackers"
+      ],
+      "level": 1,
+      "lines": 591,
+      "total": 591,
+      "testLines": 6628,
+      "files": [
+        "src/run/inbox.ts",
+        "src/run/events.ts"
+      ]
+    },
+    {
+      "name": "starting runs",
+      "what": "Creates a run for an issue, files the issues a run proposes, and builds the data each item carries.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "run store",
+        "workflows"
+      ],
+      "level": 1,
+      "lines": 305,
+      "total": 305,
+      "testLines": 545,
+      "files": [
+        "src/run/start.ts",
+        "src/run/item.ts"
+      ]
+    },
+    {
+      "name": "step driver",
+      "what": "Walks a run through its workflow one step at a time and picks the next step and status.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "run states",
+        "workflows",
+        "steps"
+      ],
+      "level": 1,
+      "lines": 498,
+      "total": 498,
+      "testLines": 10469,
+      "files": [
+        "src/run/steps.ts",
+        "src/run/instruction.ts",
+        "src/run/aside.ts"
+      ]
+    },
+    {
+      "name": "step execution",
+      "what": "Runs the agent session or shell command of a step and limits how many run at once.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "agents",
+        "harnesses",
+        "sandbox"
+      ],
+      "level": 1,
+      "lines": 430,
+      "total": 430,
+      "testLines": 1935,
+      "files": [
+        "src/run/execute.ts"
+      ]
+    },
+    {
+      "name": "attempts",
+      "what": "Runs one try of a step, reads the proposals it made and picks the outcome.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "proposals",
+        "agents"
+      ],
+      "level": 1,
+      "lines": 674,
+      "total": 674,
+      "testLines": 1851,
+      "files": [
+        "src/run/attempt.ts"
+      ]
+    },
+    {
+      "name": "run checks",
+      "what": "Runs the checks after a step or at the end of a run and writes the traces they read.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "checks"
+      ],
+      "level": 1,
+      "lines": 487,
+      "total": 487,
+      "testLines": 2748,
+      "files": [
+        "src/run/check.ts"
+      ]
+    },
+    {
+      "name": "settling runs",
+      "what": "Applies allowed proposals, writes the final status and makes sure each write happens once.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "proposals",
+        "run states",
+        "trackers"
+      ],
+      "level": 1,
+      "lines": 285,
+      "total": 285,
+      "testLines": 1411,
+      "files": [
+        "src/run/settle.ts"
+      ]
+    },
+    {
+      "name": "run checkouts",
+      "what": "Prepares the working copy for a run, runs setup, reads the diff and fans work out per item.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "sandbox"
+      ],
+      "level": 1,
+      "lines": 61,
+      "total": 61,
+      "testLines": 0,
+      "files": [
+        "src/run/checkout.ts"
+      ]
+    },
+    {
+      "name": "live watching",
+      "what": "Streams a running session and serves live instances to watchers.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "events"
+      ],
+      "level": 1,
+      "lines": 128,
+      "total": 128,
+      "testLines": 747,
+      "files": [
+        "src/run/live.ts",
+        "src/run/watch.ts"
+      ]
+    },
+    {
+      "name": "pull request follow-up",
+      "what": "Keeps a run's branch and pull request current by catching up, moving work and spotting closed pulls.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "trackers"
+      ],
+      "level": 1,
+      "lines": 443,
+      "total": 443,
+      "testLines": 0,
+      "files": [
+        "src/run/pull/branch.ts",
+        "src/run/pull/closed.ts",
+        "src/run/pull/follow.ts"
+      ]
+    },
+    {
+      "name": "run totals",
+      "what": "Reads and writes the token and cost totals of a run.",
+      "under": "runs",
+      "labels": [],
+      "relies": [
+        "run store"
+      ],
+      "level": 1,
+      "lines": 93,
+      "total": 93,
+      "testLines": 247,
+      "files": [
+        "src/run/totals.ts"
+      ]
+    },
+    {
+      "name": "studio",
+      "what": "The web app for watching and exploring runs, graphs, results and docs.",
+      "under": null,
+      "labels": [],
+      "relies": [
+        "runs",
+        "graph folder"
+      ],
+      "level": 0,
+      "lines": 0,
+      "total": 9009,
+      "testLines": 0,
+      "files": []
+    },
+    {
+      "name": "app shell",
+      "what": "Starts the app, routes between pages and keeps shared page state.",
+      "under": "studio",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 466,
+      "total": 466,
+      "testLines": 0,
+      "files": [
+        "studio/src/App.tsx",
+        "studio/src/main.tsx",
+        "studio/src/state.ts",
+        "studio/src/NotFound.tsx",
+        "studio/src/virtual.d.ts"
+      ]
+    },
+    {
+      "name": "graph view",
+      "what": "Draws a workflow as a graph and shows the details of each step, agent and check.",
+      "under": "studio",
+      "labels": [],
+      "relies": [
+        "workflows",
+        "steps",
+        "agents",
+        "checks"
+      ],
+      "level": 1,
+      "lines": 2168,
+      "total": 2168,
+      "testLines": 476,
+      "files": [
+        "studio/src/graph/GraphPage.tsx",
+        "studio/src/graph/OpenedDetails.tsx",
+        "studio/src/graph/StepDetails.tsx",
+        "studio/src/graph/chips.ts",
+        "studio/src/graph/graph.ts",
+        "studio/src/graph/layout.ts",
+        "studio/src/graph/nodes.tsx",
+        "studio/src/graph/panel.tsx",
+        "studio/src/graph/scenarios.ts",
+        "studio/src/graph/trail.ts",
+        "studio/src/graph/visits.ts"
+      ]
+    },
+    {
+      "name": "runs view",
+      "what": "Lists runs and shows one run's trace, tool calls and links.",
+      "under": "studio",
+      "labels": [],
+      "relies": [
+        "runs",
+        "events"
+      ],
+      "level": 1,
+      "lines": 1715,
+      "total": 1715,
+      "testLines": 597,
+      "files": [
+        "studio/src/runs/RunPage.tsx",
+        "studio/src/runs/RunsPage.tsx",
+        "studio/src/runs/locate.ts",
+        "studio/src/runs/rows.tsx",
+        "studio/src/runs/tools.tsx",
+        "studio/src/runs/trace.ts"
+      ]
+    },
+    {
+      "name": "bench view",
+      "what": "Plots benchmark points and compares runs on scatter and forest charts.",
+      "under": "studio",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 1094,
+      "total": 1094,
+      "testLines": 1047,
+      "files": [
+        "studio/src/bench/BenchPage.tsx",
+        "studio/src/bench/Forest.tsx",
+        "studio/src/bench/Scatter.tsx",
+        "studio/src/bench/data.ts"
+      ]
+    },
+    {
+      "name": "results view",
+      "what": "Shows the values checks recorded per run, as a table and a chart.",
+      "under": "studio",
+      "labels": [],
+      "relies": [
+        "checks"
+      ],
+      "level": 1,
+      "lines": 768,
+      "total": 768,
+      "testLines": 195,
+      "files": [
+        "studio/src/results/ResultChart.tsx",
+        "studio/src/results/ResultTable.tsx",
+        "studio/src/results/ResultsPage.tsx",
+        "studio/src/results/data.ts",
+        "studio/src/results/result.ts"
+      ]
+    },
+    {
+      "name": "docs view",
+      "what": "Shows the documentation inside the app.",
+      "under": "studio",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 82,
+      "total": 82,
+      "testLines": 0,
+      "files": [
+        "studio/src/docs/DocsPage.tsx"
+      ]
+    },
+    {
+      "name": "source view",
+      "what": "Shows source files with syntax highlighting.",
+      "under": "studio",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 88,
+      "total": 88,
+      "testLines": 0,
+      "files": [
+        "studio/src/source/highlight.tsx",
+        "studio/src/source/lang.ts"
+      ]
+    },
+    {
+      "name": "data pages from plugins",
+      "what": "Shows pages and data that plugins add, and serves them from the plugin side.",
+      "under": "studio",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: pages"
+      ],
+      "level": 1,
+      "lines": 611,
+      "total": 611,
+      "testLines": 2022,
+      "files": [
+        "studio/src/DataPage.tsx",
+        "studio/src/plugins.ts",
+        "studio/plugins.ts"
+      ]
+    },
+    {
+      "name": "dev server and auth",
+      "what": "Serves the app in development, loads sample data and applies sign-in.",
+      "under": "studio",
+      "labels": [],
+      "relies": [
+        "what a plugin can add: auth"
+      ],
+      "level": 1,
+      "lines": 795,
+      "total": 795,
+      "testLines": 1276,
+      "files": [
+        "studio/auth.ts",
+        "studio/dev.ts",
+        "studio/fixtures.ts",
+        "studio/served.ts",
+        "studio/vite.config.ts",
+        "studio/watch.ts"
+      ]
+    },
+    {
+      "name": "shared interface parts",
+      "what": "Common widgets, icons, markdown, problem lists and the stylesheet.",
+      "under": "studio",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 1222,
+      "total": 1222,
+      "testLines": 0,
+      "files": [
+        "studio/src/ui.tsx",
+        "studio/src/icons.tsx",
+        "studio/src/Markdown.tsx",
+        "studio/src/Problems.tsx",
+        "studio/src/styles.css"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "command line",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "instance",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "command line",
+      "to": "github tracker",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "engine",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "command line",
+      "to": "pull requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "run scheduler",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "step driver",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "step execution",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "command line reports",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "command line",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "run store",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "command line",
+      "to": "live watching",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "run states",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "command line",
+      "to": "disk cache",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "sandbox environment",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "instance",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "command line reports",
+      "to": "engine",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "command line reports",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "run states",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "command line reports",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "results",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "run store",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "command line reports",
+      "to": "results view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "disk cache",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "docker runner",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "traces",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "sandbox environment",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "disk cache",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "engine",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "run store",
+      "kind": "imports",
+      "count": 7
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "command line reports",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "repo checks",
+      "to": "bench and tune scripts",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "repo checks",
+      "to": "command line reports",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "repo checks",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "repo checks",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "repo checks",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "code probes",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "claude harness",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "claude harness",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "claude harness",
+      "to": "harness helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "codex harness",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "codex harness",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "codex harness",
+      "to": "harness helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "opencode harness",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "opencode harness",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "opencode harness",
+      "to": "harness helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "opencode harness",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pi harness",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pi harness",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pi harness",
+      "to": "harness helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "harness helpers",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "providers",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "built-in plugins",
+      "to": "board plugin",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "built-in plugins",
+      "to": "limits plugin",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "built-in plugins",
+      "to": "schedule plugin",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "built-in plugins",
+      "to": "auth choices",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "built-in plugins",
+      "to": "default triggers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "built-in plugins",
+      "to": "eyes plugin",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "built-in plugins",
+      "to": "github tracker",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "built-in plugins",
+      "to": "runner plugins",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "events",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "github tracker",
+      "to": "posts",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "github tracker",
+      "to": "board plugin",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "default triggers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "pull requests",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "github tracker",
+      "to": "webhook and polling",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "github tracker",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "run states",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "github tracker",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "github tracker",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull requests",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull requests",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull requests",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull requests",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull requests",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "posts",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "posts",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "posts",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "posts",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "webhook and polling",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "webhook and polling",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "default triggers",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "default triggers",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "board plugin",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "limits plugin",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "limits plugin",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "limits plugin",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "limits plugin",
+      "to": "traces",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "limits plugin",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "schedule plugin",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "schedule plugin",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "eyes plugin",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "eyes plugin",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "auth choices",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "auth choices",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runner plugins",
+      "to": "docker runner",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runner plugins",
+      "to": "remote runner",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runner plugins",
+      "to": "shared runner plugin",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runner plugins",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runner plugins",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "plugin host",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "plugin host",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "plugin host",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "plugin host",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "docker runner",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "docker runner",
+      "to": "run store",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "docker runner",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "docker runner",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "docker runner",
+      "to": "sandbox environment",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "docker runner",
+      "to": "disk cache",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "docker runner",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "docker runner",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "docker runner",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "remote runner",
+      "to": "sandbox environment",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "remote runner",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "remote runner",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "remote runner",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "sandbox environment",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "sandbox environment",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "sandbox environment",
+      "to": "run store",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "sandbox environment",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "disk cache",
+      "to": "run store",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "disk cache",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "disk cache",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "disk cache",
+      "to": "sandbox environment",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "shared runner plugin",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "shared runner plugin",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "shared runner plugin",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "shared runner plugin",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "engine",
+      "to": "step driver",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "engine",
+      "to": "run scheduler",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "engine",
+      "to": "run inbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "engine",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "engine",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "engine",
+      "to": "instance",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "engine",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "engine",
+      "to": "run store",
+      "kind": "imports",
+      "count": 6
+    },
+    {
+      "from": "engine",
+      "to": "step execution",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "engine",
+      "to": "run states",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "engine",
+      "to": "events",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "engine",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "engine",
+      "to": "traces",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "engine",
+      "to": "results",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "engine",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "engine",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "engine",
+      "to": "live watching",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "instance",
+      "to": "run store",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "instance",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "instance",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "instance",
+      "to": "run states",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "instance",
+      "to": "starting runs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "instance",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "instance",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "graph folder",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "what a plugin can add: keys",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "verbs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "workflows",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "workflows",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "workflows",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "workflows",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "agents",
+      "to": "traces",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "agents",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "agents",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "agents",
+      "to": "verbs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "agents",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "agents",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "plugin system",
+      "to": "run store",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "plugin system",
+      "to": "events",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "plugin system",
+      "to": "what a plugin can add: keys",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "plugin system",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "plugin system",
+      "to": "traces",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "plugin system",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "plugin system",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "plugin system",
+      "to": "run states",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "plugin system",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 5
+    },
+    {
+      "from": "plugin system",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "plugin system",
+      "to": "what a plugin can add: pages",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "plugin system",
+      "to": "results",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "plugin system",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "plugin system",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: pages",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: pages",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: runners",
+      "to": "runner plugins",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: runners",
+      "to": "remote runner",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: runners",
+      "to": "shared runner plugin",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: runners",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: runners",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: runners",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: keys",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: requests",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: requests",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "what a plugin can add: requests",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: requests",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: requests",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "sandbox",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "sandbox",
+      "to": "run states",
+      "kind": "imports",
+      "count": 5
+    },
+    {
+      "from": "sandbox",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "sandbox",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "sandbox",
+      "to": "run store",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "sandbox",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "trackers",
+      "to": "github tracker",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "trackers",
+      "to": "webhook and polling",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "trackers",
+      "to": "pull requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "trackers",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "trackers",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "trackers",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "trackers",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "trackers",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "trackers",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "verbs",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "verbs",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "verbs",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "verbs",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "verbs",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run store",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "run store",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run store",
+      "to": "run states",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run states",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run states",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run states",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run states",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "events",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "traces",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "results",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "results",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "results",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "results",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "harness interface",
+      "to": "instance",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "harness interface",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "harness interface",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "harness interface",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "harness interface",
+      "to": "traces",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "harness interface",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "harness interface",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run scheduler",
+      "to": "run inbox",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "run scheduler",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run scheduler",
+      "to": "events",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run scheduler",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run scheduler",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "run scheduler",
+      "to": "run store",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run scheduler",
+      "to": "starting runs",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run scheduler",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run scheduler",
+      "to": "verbs",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run scheduler",
+      "to": "step execution",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run scheduler",
+      "to": "pull request follow-up",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "run scheduler",
+      "to": "run states",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "run scheduler",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run scheduler",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run scheduler",
+      "to": "traces",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run scheduler",
+      "to": "settling runs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run scheduler",
+      "to": "step driver",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run inbox",
+      "to": "events",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run inbox",
+      "to": "run store",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "run inbox",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run inbox",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run inbox",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "verbs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "what a plugin can add: keys",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "starting runs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "run totals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "pull request follow-up",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "starting runs",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "starting runs",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "starting runs",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "starting runs",
+      "to": "events",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "starting runs",
+      "to": "run store",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "starting runs",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "starting runs",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "starting runs",
+      "to": "settling runs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "starting runs",
+      "to": "run inbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "starting runs",
+      "to": "verbs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "starting runs",
+      "to": "run states",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "starting runs",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "starting runs",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step driver",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "step driver",
+      "to": "events",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "step driver",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "step driver",
+      "to": "run store",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "step driver",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "step driver",
+      "to": "traces",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "step driver",
+      "to": "verbs",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "step driver",
+      "to": "agents",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "step driver",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "step driver",
+      "to": "run inbox",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "step driver",
+      "to": "step execution",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "step driver",
+      "to": "settling runs",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "step driver",
+      "to": "pull request follow-up",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "step driver",
+      "to": "run checkouts",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step driver",
+      "to": "attempts",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "step driver",
+      "to": "run states",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "step driver",
+      "to": "run checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step driver",
+      "to": "starting runs",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "step driver",
+      "to": "run scheduler",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step driver",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "run store",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "step execution",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "step execution",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "traces",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "step execution",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "step execution",
+      "to": "live watching",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "what a plugin can add: keys",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "attempts",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "traces",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "run inbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "pull request follow-up",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "starting runs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "step execution",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "run checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "run checkouts",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "settling runs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "run checks",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "traces",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run checks",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "run inbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "run checkouts",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "step execution",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "verbs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "run store",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "settling runs",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "step execution",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "run checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "run inbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checkouts",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checkouts",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checkouts",
+      "to": "traces",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checkouts",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checkouts",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checkouts",
+      "to": "step execution",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run checkouts",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "live watching",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "live watching",
+      "to": "run totals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "live watching",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "live watching",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "live watching",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "live watching",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "live watching",
+      "to": "run inbox",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "live watching",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "live watching",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "events",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "run store",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "run states",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "agents",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "starting runs",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "run inbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "settling runs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "run checkouts",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "run checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run totals",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run totals",
+      "to": "run store",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run totals",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run totals",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "app shell",
+      "to": "shared interface parts",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "app shell",
+      "to": "graph view",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "app shell",
+      "to": "runs view",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "app shell",
+      "to": "docs view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "app shell",
+      "to": "results view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "app shell",
+      "to": "bench view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "app shell",
+      "to": "data pages from plugins",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "app shell",
+      "to": "engine",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "app shell",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph view",
+      "to": "run states",
+      "kind": "imports",
+      "count": 7
+    },
+    {
+      "from": "graph view",
+      "to": "app shell",
+      "kind": "imports",
+      "count": 5
+    },
+    {
+      "from": "graph view",
+      "to": "shared interface parts",
+      "kind": "imports",
+      "count": 9
+    },
+    {
+      "from": "graph view",
+      "to": "runs view",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "graph view",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "graph view",
+      "to": "engine",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "runs view",
+      "to": "app shell",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "runs view",
+      "to": "shared interface parts",
+      "kind": "imports",
+      "count": 9
+    },
+    {
+      "from": "runs view",
+      "to": "run states",
+      "kind": "imports",
+      "count": 5
+    },
+    {
+      "from": "runs view",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runs view",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runs view",
+      "to": "results view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runs view",
+      "to": "traces",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "runs view",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runs view",
+      "to": "source view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runs view",
+      "to": "engine",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runs view",
+      "to": "graph view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "runs view",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench view",
+      "to": "shared interface parts",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "bench view",
+      "to": "app shell",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench view",
+      "to": "data pages from plugins",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench view",
+      "to": "results view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench view",
+      "to": "traces",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "bench view",
+      "to": "runs view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench view",
+      "to": "engine",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench view",
+      "to": "results",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "results view",
+      "to": "app shell",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "results view",
+      "to": "runs view",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "results view",
+      "to": "shared interface parts",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "results view",
+      "to": "data pages from plugins",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "results view",
+      "to": "results",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "results view",
+      "to": "traces",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "docs view",
+      "to": "shared interface parts",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "docs view",
+      "to": "app shell",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "what a plugin can add: pages",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "app shell",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "shared interface parts",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "command line reports",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "results view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "bench view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "dev server and auth",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "dev server and auth",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "dev server and auth",
+      "to": "instance",
+      "kind": "imports",
+      "count": 5
+    },
+    {
+      "from": "dev server and auth",
+      "to": "engine",
+      "kind": "imports",
+      "count": 9
+    },
+    {
+      "from": "dev server and auth",
+      "to": "plugin system",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "dev server and auth",
+      "to": "graph view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "dev server and auth",
+      "to": "runs view",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "dev server and auth",
+      "to": "command line reports",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "dev server and auth",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "dev server and auth",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "dev server and auth",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "dev server and auth",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "dev server and auth",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "dev server and auth",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "dev server and auth",
+      "to": "data pages from plugins",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "shared interface parts",
+      "to": "app shell",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "shared interface parts",
+      "to": "source view",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "engine",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "command line",
+      "to": "instance",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "runs",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "app setup",
+      "to": "trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "runs",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "graph folder",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "harnesses",
+      "to": "sandbox",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "what a plugin can add: trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "pull requests",
+      "to": "trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "pull requests",
+      "to": "what a plugin can add: trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "posts",
+      "to": "trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "posts",
+      "to": "proposals",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "posts",
+      "to": "what a plugin can add: trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "webhook and polling",
+      "to": "trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "webhook and polling",
+      "to": "events",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "webhook and polling",
+      "to": "what a plugin can add: trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "default triggers",
+      "to": "what a plugin can add: syntax",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "default triggers",
+      "to": "what a plugin can add: settings",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "board plugin",
+      "to": "what a plugin can add: hooks",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "board plugin",
+      "to": "what a plugin can add: settings",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "board plugin",
+      "to": "run states",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "limits plugin",
+      "to": "what a plugin can add: hooks",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "schedule plugin",
+      "to": "what a plugin can add: settings",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "schedule plugin",
+      "to": "runs",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "eyes plugin",
+      "to": "what a plugin can add: hooks",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "eyes plugin",
+      "to": "events",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "auth choices",
+      "to": "what a plugin can add: auth",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "runner plugins",
+      "to": "what a plugin can add: runners",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "runner plugins",
+      "to": "sandbox",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "built-in runners",
+      "to": "what a plugin can add: runners",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "shared runner plugin",
+      "to": "what a plugin can add: runners",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "engine",
+      "to": "graph folder",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "engine",
+      "to": "plugin system",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "engine",
+      "to": "runs",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "instance",
+      "to": "graph folder",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "steps",
+      "to": "workflows",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "agents",
+      "to": "harnesses",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "folder settings",
+      "to": "workflows",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: tools",
+      "to": "agents",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: pages",
+      "to": "studio",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: runners",
+      "to": "sandbox",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: trackers",
+      "to": "trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: syntax",
+      "to": "verbs",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: settings",
+      "to": "instance",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: keys",
+      "to": "graph folder",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: triggers",
+      "to": "workflows",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: watch",
+      "to": "events",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: commands",
+      "to": "command line",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "sandbox",
+      "to": "harnesses",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "trackers",
+      "to": "events",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "verbs",
+      "to": "runs",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "runs",
+      "to": "workflows",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "runs",
+      "to": "sandbox",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "results",
+      "to": "checks",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "run scheduler",
+      "to": "trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "events",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "run inbox",
+      "to": "trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "starting runs",
+      "to": "run store",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "starting runs",
+      "to": "workflows",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "step driver",
+      "to": "run states",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "step driver",
+      "to": "workflows",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "step driver",
+      "to": "steps",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "agents",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "harnesses",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "step execution",
+      "to": "sandbox",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "proposals",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "attempts",
+      "to": "agents",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "run checks",
+      "to": "checks",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "proposals",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "run states",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "settling runs",
+      "to": "trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "run checkouts",
+      "to": "sandbox",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "live watching",
+      "to": "events",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "trackers",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "run totals",
+      "to": "run store",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "studio",
+      "to": "runs",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "studio",
+      "to": "graph folder",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "graph view",
+      "to": "workflows",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "graph view",
+      "to": "steps",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "graph view",
+      "to": "agents",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "graph view",
+      "to": "checks",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "runs view",
+      "to": "runs",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "runs view",
+      "to": "events",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "results view",
+      "to": "checks",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "what a plugin can add: pages",
+      "kind": "relies",
+      "count": 1
+    },
+    {
+      "from": "dev server and auth",
+      "to": "what a plugin can add: auth",
+      "kind": "relies",
+      "count": 1
+    }
+  ],
+  "problems": []
+}
