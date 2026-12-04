@@ -12,7 +12,7 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, readSubjectEvents, Subjects, WriteSubject } from '../src/subjects.ts';
-import { reply, start, wrote, makeCliCall, makeTell, wrapRequest } from './fixtures.ts';
+import { makeCallLayer, reply, start, wrote, makeCliCall, makeTell, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
@@ -27,6 +27,7 @@ import {
   say,
   comment,
   syncWithStarts,
+  takeStarts,
 } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 
@@ -237,12 +238,14 @@ describe('syncIssue', () => {
   it('sends a run waiting at merge back when the aside a mention starts proposes back, resuming its fork', async () => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
-    say(where, comment(8, 'morgan', true, '/agent please undo the greeting', '2026-10-16T00:00:05.000Z'));
+    say(where, comment(8, 'morgan', true, 'please undo the greeting', '2026-10-16T00:00:05.000Z'));
     const { specs, run } = services(where, [
       [start('f'), reply({ kind: 'comment', body: 'Will undo.' }, { kind: 'back', why: 'undo the greeting' })],
       [start('f'), wrote('hello.txt', 'hello\n'), reply(push, { kind: 'comment', body: 'Undone.' })],
     ]);
-    const touched = await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
+    await run(waiting(where));
+    await takeStarts(where, run, merging);
+    const touched = await run(syncIssue(merging, { issue: 7 }));
     expect(touched.map(r => [r.id, r.step, r.status])).toEqual([['run-7', 'merge', 'waiting']]);
     expect(specs).toHaveLength(2);
     expect(specs[0]).toMatchObject({ resume: { id: 'a' }, fork: true });
@@ -322,13 +325,7 @@ describe('syncIssue', () => {
     say(where, { ...lined, comment: { ...lined.comment!, id: 'r1', path: 'hello.txt', line: 1 } });
     say(where, comment(7, 'morgan', true, '/agent drop the example', '2026-10-16T00:00:05.000Z'));
     const { specs, run } = services(where, [
-      [
-        start('f'),
-        reply(
-          { kind: 'comment', body: 'Will drop it.', under: '8:2026-10-16T00:00:02.000Z' },
-          { kind: 'back', why: 'drop it' }
-        ),
-      ],
+      [start('f'), reply({ kind: 'comment', body: 'Will drop it.', under: '8:r1' }, { kind: 'back', why: 'drop it' })],
       [start('f'), wrote('hello.txt', 'hello\n'), reply(push)],
     ]);
     await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
@@ -384,7 +381,7 @@ describe('syncIssue', () => {
             : send
         )(s)
       )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
     const recording = Layer.effect(
       Session,
       Effect.map(Session, s => ({ open: (spec: SessionSpec) => (specs.push(spec), s.open(spec)) }))
@@ -467,7 +464,7 @@ describe('syncIssue', () => {
         },
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
-    const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, replaySession([]));
+    const layer = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), sandbox, replaySession([]));
     await Effect.runPromise(syncIssue(merging, { issue: 7 }).pipe(Effect.provide(layer)));
     expect(readTrace(where.data, 'run-7')).toContainEqual(
       expect.objectContaining({ outcome: { kind: 'ask', question: 'SandboxError: sandbox image is missing' } })

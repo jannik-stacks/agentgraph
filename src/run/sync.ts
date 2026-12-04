@@ -198,6 +198,9 @@ const readSync = (
 
 type SyncState = Effect.Success<ReturnType<typeof readSync>>;
 
+const isAnswer = (m: Event) => m.call?.verb === 'answer';
+const isTold = (m: Event) => m.source !== undefined && !!m.comment?.id;
+
 const writeRefusals = (s: SyncState, run: Run, comments: readonly Event[], why: string) =>
   Effect.forEach(comments.map(s.unmove), m =>
     Effect.gen(function* () {
@@ -230,7 +233,8 @@ const runAsideOn = (
 ) =>
   Effect.gen(function* () {
     const key = (m: Event) => formatEventKey(s.unmove(m).issue, m);
-    const tries = (m: Event) => trace.flatMap(t => ('tried' in t && t.tried.events.includes(key(m)) ? [t.tried] : []));
+    const tries = (m: Event) =>
+      isTold(m) ? trace.flatMap(t => ('tried' in t && t.tried.events.includes(key(m)) ? [t.tried] : [])) : [];
     const spent = comments.filter(m => tries(m).length >= 2);
     for (const m of spent) yield* writeRefusals(s, run, [m], `${tries(m).at(-1)!.why.split('\n')[0]} ${asideStopped}`);
     const given = comments.filter(m => !spent.includes(m));
@@ -247,8 +251,6 @@ const runAsideOn = (
     });
     return settled;
   });
-
-const isAnswer = (m: Event) => m.call?.verb === 'answer';
 
 const answerDoneRun = (s: SyncState, w: Workflow, run: Run, trace: readonly Trace[], told: readonly Event[]) =>
   Effect.gen(function* () {
@@ -316,7 +318,7 @@ const answerRuns = (s: SyncState) =>
               };
           const last = pickNewest(at, ...took.map(a => a.at))!;
           if (!settled) return yield* store.put({ ...((yield* store.get(run.id)) ?? run), eventCursor: last });
-          if ('failed' in settled && took.every(a => a.source !== undefined)) return;
+          if ('failed' in settled && took.every(isTold)) return;
           if ('failed' in settled) {
             const parked = { ...settled.run, waiting: { on: 'engine' }, retried: true } as const;
             return yield* store.put(
