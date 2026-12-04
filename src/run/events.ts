@@ -349,7 +349,8 @@ export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t?: IssueW
     const events = t
       ? getEvents(t).filter(m => m.source === undefined && m.at > since && (!isQuiet(w) || m.call !== undefined))
       : [];
-    const fresh = [...events, ...findUntakenCalls(yield* Stream.runCollect(store.read(run.id)))];
+    const calls = findUntakenCalls(yield* Stream.runCollect(store.read(run.id)));
+    const fresh = [...events, ...calls.filter(m => m.at > since || m.call?.verb !== 'answer')];
     const cleared = yield* readClearingEvent(graph, w, run, fresh);
     const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, cleared }, m);
     const kept = fresh.filter(m => take(m));

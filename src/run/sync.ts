@@ -248,6 +248,8 @@ const runAsideOn = (
     return settled;
   });
 
+const isAnswer = (m: Event) => m.call?.verb === 'answer';
+
 const answerDoneRun = (s: SyncState, w: Workflow, run: Run, trace: readonly Trace[], told: readonly Event[]) =>
   Effect.gen(function* () {
     const branch = formatRunBranch(w, run);
@@ -255,7 +257,8 @@ const answerDoneRun = (s: SyncState, w: Workflow, run: Run, trace: readonly Trac
     yield* runAsideOn(s, w, run, trace, told, pr, (r, given) =>
       Effect.succeed({ ...r, replyTo: s.findReplyThreads(given) })
     );
-    if (findUnansweredCalls(run, yield* Stream.runCollect(s.store.read(run.id))).length) return;
+    const left = findUnansweredCalls(run, yield* Stream.runCollect(s.store.read(run.id)));
+    if (left.some(isAnswer)) return;
     const { pendingComments: _, ...rest } = (yield* s.store.get(run.id)) ?? run;
     yield* s.store.put(rest);
   });
@@ -278,7 +281,7 @@ const answerRuns = (s: SyncState) =>
             .map(m => s.moveTo(m, n));
           yield* writeReceivedEvents(run, events.filter(m => isRunOn(run, m.issue)).map(unmove), undefined, trace);
           if (!w) return;
-          if (isRunDone(run)) return yield* answerDoneRun(s, w, run, trace, received);
+          if (isRunDone(run)) return yield* answerDoneRun(s, w, run, trace, received.filter(isAnswer));
           const step = w.steps.find(s => s.name === run.step);
           const human = step !== undefined && isHumanWaitStep(step);
           const question = trace.findLast(t => 'outcome' in t && t.outcome.kind === 'ask')?.at;
