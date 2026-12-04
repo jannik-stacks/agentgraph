@@ -40,7 +40,7 @@ import {
   getReplyKey,
   writeHandled,
   writeTakenEvents,
-  findUntakenCalls,
+  findUnansweredCalls,
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { findResumedStart, formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
@@ -255,7 +255,7 @@ const answerDoneRun = (s: SyncState, w: Workflow, run: Run, trace: readonly Trac
     yield* runAsideOn(s, w, run, trace, told, pr, (r, given) =>
       Effect.succeed({ ...r, replyTo: s.findReplyThreads(given) })
     );
-    if (findUntakenCalls(yield* Stream.runCollect(s.store.read(run.id))).length) return;
+    if (findUnansweredCalls(run, yield* Stream.runCollect(s.store.read(run.id))).length) return;
     const { pendingComments: _, ...rest } = (yield* s.store.get(run.id)) ?? run;
     yield* s.store.put(rest);
   });
@@ -272,7 +272,7 @@ const answerRuns = (s: SyncState) =>
           const n = readIssueNumber(run.subject);
           const w = graph.workflows[run.workflow];
           const trace = yield* Stream.runCollect(store.read(run.id));
-          const queued = findUntakenCalls(trace);
+          const queued = findUnansweredCalls(run, trace);
           const received = queued
             .filter(m => !events.some(e => e.source === m.source && e.id === m.id))
             .map(m => s.moveTo(m, n));

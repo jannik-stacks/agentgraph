@@ -1655,7 +1655,7 @@ describe('a plain comment on the pull request of a run', () => {
         }))
       )
     );
-    expect(readPendingKeys(where)).toEqual(['8:2026-10-16T00:05:00.000Z']);
+    expect(readPendingKeys(where)).toEqual(['8:r-2026-10-16T00:05:00.000Z']);
     vi.setSystemTime(Date.parse('2026-10-18T00:00:00.000Z'));
     const later = services(where, [[start('g'), reply(answer)]]);
     await syncWithStarts(where, later.run, merging, { issue: 7, marked: true });

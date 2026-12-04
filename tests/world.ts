@@ -15,7 +15,7 @@ import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, readCalls, result, seeded, start, wrapRequest } from './fixtures.ts';
 import { readSubjectEvents, SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
-import { findUntakenCalls, pickTriggerSettings } from '../src/run/events.ts';
+import { findUnansweredCalls, pickTriggerSettings } from '../src/run/events.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
@@ -199,7 +199,7 @@ export const readPendingKeys = (data: string, id: string) => {
   const waiting = existsSync(held) ? (JSON.parse(readFileSync(held, 'utf8')) as { waiting: Event[] }).waiting : [];
   return [
     ...waiting.flatMap(m => (m.kind === 'comment' ? [`${m.issue}:${m.comment!.id}`] : [])),
-    ...findUntakenCalls(readTrace(data, id)).flatMap(m => (m.call?.verb === 'answer' ? [m.id] : [])),
+    ...findUnansweredCalls({ id }, readTrace(data, id)).flatMap(m => (m.call?.verb === 'answer' ? [m.id] : [])),
   ];
 };
 

@@ -25,7 +25,7 @@ import {
   formatEventKey,
   getReplyKey,
   pickNewest,
-  findUntakenCalls,
+  findUnansweredCalls,
   readIssueWithPull,
   readRunSpend,
   runHooks,
@@ -128,7 +128,9 @@ export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
     const ended = isRunDone(run) && !(before && isRunDone(before));
     if (shown === !next.statusUnsynced && next === run && !ended) return run;
     const { statusUnsynced: _statusUnsynced, ...rest } = next;
-    const pending = ended && findUntakenCalls(yield* Stream.runCollect(store.read(run.id))).some(m => m.call?.verb === 'answer');
+    const pending =
+      ended &&
+      findUnansweredCalls(run, yield* Stream.runCollect(store.read(run.id))).some(m => m.call?.verb === 'answer');
     const saved = {
       ...rest,
       ...(!shown && { statusUnsynced: true as const }),

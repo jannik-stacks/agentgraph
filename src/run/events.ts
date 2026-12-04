@@ -137,6 +137,13 @@ const readHandled = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('ha
 export const findUntakenCalls = (trace: readonly Trace[], handled = readHandled(trace)) =>
   findCallEvents(trace).filter(m => !handled.has(m.id));
 
+export const findUnansweredCalls = (run: Pick<Run, 'id'>, trace: readonly Trace[]) => {
+  const landed = new Set(trace.flatMap(t => ('applied' in t && t.applied.ok ? [t.applied.operation] : [])));
+  const isAnswered = (m: Event) =>
+    ['answer', 'refuse'].some(kind => landed.has(getReplyKey(run.id, formatEventKey(m.issue, m), kind)));
+  return findUntakenCalls(trace).filter(m => !isAnswered(m));
+};
+
 export const writeHandled = (run: Pick<Run, 'id' | 'step'>, events: readonly string[], why?: string) =>
   events.length === 0
     ? Effect.void
