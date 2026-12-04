@@ -22,10 +22,10 @@ const parseCommand = (body: string) => {
     const found = mark.exec(line);
     if (!found) continue;
     const after = body.slice(start + found.index + found[0].length);
-    const [token, name, step] = /^:([^:\s]+)(?::(\S+))?/.exec(after) ?? [];
+    const [token, command] = /^:(\S+)/.exec(after) ?? [];
     const before = body.slice(0, start + found.index).trimEnd();
     const text = `${before} ${after.slice(token?.length ?? 0).replace(/^[\s,:]+/, '')}`.trim().replace(/^:+/, '');
-    return { name, step, text };
+    return { words: command?.split(':') ?? [], text };
   }
   return undefined;
 };
@@ -38,7 +38,10 @@ export const comments = () =>
       'comments.readComment': async ({ instance, subject, body }, { call }) => {
         const command = parseCommand(body);
         if (!command) return {};
-        const { name = 'answer', step, text } = command;
+        const [name = 'answer', step, ...extra] = command.words;
+        const { text } = command;
+        if (extra.length > 0 || (step !== undefined && verbs.has(name) && name !== 'restart'))
+          throw new Refused({ reason: `${name} takes no more parts than ${name === 'restart' ? 'a step' : 'its text'}` });
         if (!verbs.has(name)) {
           await call(engine.startRun, { instance, workflow: name, subject, ...(text && { text }) });
           return { command: name };

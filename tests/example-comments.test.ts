@@ -87,6 +87,13 @@ describe('the comments example', () => {
     await expect(read(body)).rejects.toMatchObject({ failure: { _tag: 'Refused', reason } });
   });
 
+  it.each(['/agent:stop:bogus', '/agent:cancel:now:really', '/agent:restart:triage:more', '/agent:move:x pass'])(
+    'refuses a malformed command and calls nothing: %s',
+    async body => {
+      await expect(read(body)).rejects.toMatchObject({ failure: { _tag: 'Refused' } });
+    }
+  );
+
   it('refuses a command on a subject with no run', async () => {
     await expect(read('/agent:stop', [])).rejects.toMatchObject({
       failure: { reason: 'there is no run on 7' },
