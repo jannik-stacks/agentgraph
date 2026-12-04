@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Deferred, Effect, Fiber, Layer, Stream } from 'effect';
-import { expect, it } from 'vitest';
+import { Deferred, Effect, Exit, Fiber, Layer, Stream } from 'effect';
+import { expect, it, vi } from 'vitest';
 import { indexLock, makeGitWorkspaces } from '../src/plugins/git.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import { git, runInProcess, tmp } from './kit.ts';
@@ -29,54 +29,64 @@ const runSandbox = <A, E>(workspaces: Parameters<typeof makeGitWorkspaces>[0], e
     )
   );
 
-const readRef = (origin: string, ref: string) => {
-  try {
-    return git(origin, 'rev-parse', '--verify', '--quiet', ref);
-  } catch {
-    return '';
-  }
-};
+const readRef = (repo: string, ref: string) => git(repo, 'for-each-ref', '--format=%(objectname)', ref);
 
 it('stops a checkout promptly while it still prepares', async () => {
   const origin = makeOrigin();
-  const stopped = await runSandbox(
-    { data: tmp('workspaces-data'), origin, auth: Effect.never },
+  const reached = Deferred.makeUnsafe<void>();
+  const exit = await runSandbox(
+    {
+      data: tmp('workspaces-data'),
+      origin,
+      auth: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never),
+    },
     Effect.gen(function* () {
       const sandbox = yield* Sandbox;
       const fiber = yield* Effect.forkChild(Effect.scoped(sandbox.checkout('main', undefined, '1')));
-      yield* Effect.sleep('50 millis');
-      return yield* Effect.as(Fiber.interrupt(fiber), true).pipe(
-        Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.succeed(false) })
-      );
+      yield* Deferred.await(reached);
+      yield* Fiber.interrupt(fiber).pipe(Effect.timeout('5 seconds'));
+      return yield* Fiber.await(fiber);
     })
   );
-  expect(stopped).toBe(true);
+  expect(Exit.hasInterrupts(exit)).toBe(true);
 });
 
 it('writes no attempt after its save was interrupted', async () => {
   const origin = makeOrigin();
-  await runSandbox(
+  const { withPermits } = indexLock;
+  const exit = await runSandbox(
     { data: tmp('workspaces-data'), origin, mirror: origin },
     Effect.scoped(
       Effect.gen(function* () {
         const sandbox = yield* Sandbox;
         const work = yield* sandbox.checkout('main', undefined, '1');
         writeFileSync(join(work.dir, 'b.txt'), 'b\n');
+        yield* sandbox.saveWorkspace({ run: '1', workspace: work });
         const held = yield* Deferred.make<void>();
         const gate = yield* Deferred.make<void>();
+        const reached = yield* Deferred.make<void>();
         yield* Effect.forkChild(
           indexLock.withPermits(1)(Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(gate)))
         );
         yield* Deferred.await(held);
+        const spy = vi
+          .spyOn(indexLock, 'withPermits')
+          .mockImplementation(
+            n => self => Effect.andThen(Deferred.succeed(reached, undefined), withPermits.call(indexLock, n)(self))
+          );
         const save = yield* Effect.forkChild(sandbox.saveWorkspace({ run: '1', workspace: work }));
-        yield* Effect.sleep('200 millis');
+        yield* Deferred.await(reached);
+        spy.mockRestore();
         yield* Fiber.interrupt(save);
         yield* Deferred.succeed(gate, undefined);
-        yield* Effect.sleep('500 millis');
+        yield* indexLock.withPermits(1)(Effect.void);
+        return yield* Fiber.await(save);
       })
     )
   );
-  expect(readRef(origin, 'refs/agentgraph/attempts/1/1')).toBe('');
+  expect(Exit.hasInterrupts(exit)).toBe(true);
+  expect(readRef(origin, 'refs/agentgraph/attempts/1/1')).not.toBe('');
+  expect(readRef(origin, 'refs/agentgraph/attempts/1/2')).toBe('');
   expect(git(origin, 'ls-tree', '--name-only', 'refs/agentgraph/runs/1')).toBe('a.txt\nb.txt');
 });
 
