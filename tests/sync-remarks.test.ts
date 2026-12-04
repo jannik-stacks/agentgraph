@@ -628,13 +628,15 @@ describe('a plain comment on the pull request of a run', () => {
       });
     };
     const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
-    const done = await run(
+    await run(
       Effect.updateService(runSteps(flow, begun, merging), Session, s => ({
         open: (spec: Parameters<typeof s.open>[0]) => (speak(), s.open(spec)),
       }))
     );
     await takeStarts(where, run, merging);
-    expect([done.status, readPendingKeys(where)]).toEqual(['waiting', ['8:r-2026-10-16T00:00:05.000Z']]);
+    await run(syncIssue(merging, { issue: 7, marked: true }));
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect([stored?.status, readPendingKeys(where)]).toEqual(['done', ['8:r-2026-10-16T00:00:05.000Z']]);
     const later = services(where, [[start('g'), reply(answer)]]);
     await syncWithStarts(where, later.run, merging, { issue: 7, marked: true });
     expect(later.specs.map(s => s.prompt.includes(asked))).toEqual([true]);
