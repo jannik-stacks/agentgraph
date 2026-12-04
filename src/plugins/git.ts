@@ -139,7 +139,7 @@ export const useIndexLock = <A, E, R>(
 const writeCheckoutTree = ({ git }: Pick<Checkout, 'git'>) =>
   useIndexLock(git, Effect.andThen(hostGit(git, ['add', '-A']), readGit(git, ['write-tree'])));
 
-export const mergeTreeOnto = (work: Pick<Checkout, 'git'>, onto: string, head: string, base?: string) =>
+const mergeTreeOnto = (work: Pick<Checkout, 'git'>, onto: string, head: string, base?: string) =>
   Effect.map(
     readGit(
       work.git,
@@ -186,13 +186,13 @@ const readChangeId = (work: Checkout, from: string, to: string) =>
 const isAncestor = (work: Checkout, a: string, b: string) =>
   Effect.isSuccess(hostGit(work.git, ['merge-base', '--is-ancestor', a, b]));
 
-export const publishedRef = 'refs/worktree/published';
-export const readWorktreeGit = (work: Pick<Checkout, 'dir' | 'git'>) => {
+const publishedRef = 'refs/worktree/published';
+const readWorktreeGit = (work: Pick<Checkout, 'dir' | 'git'>) => {
   const admin = join(work.git.GIT_DIR, 'worktrees', basename(work.dir));
   return existsSync(admin) ? { ...work.git, GIT_DIR: admin } : work.git;
 };
 
-export const readPublishedCommit = (work: Pick<Checkout, 'dir' | 'git'>) =>
+const readPublishedCommit = (work: Pick<Checkout, 'dir' | 'git'>) =>
   readGit(readWorktreeGit(work), ['rev-parse', '--verify', '-q', publishedRef]).pipe(Effect.orElseSucceed(() => ''));
 
 const getCheckoutGit = (mirror: string, { dir, index }: ReturnType<typeof getCheckoutPaths>) => ({
