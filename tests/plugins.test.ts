@@ -291,7 +291,7 @@ exports.cjsTool = require('ai').tool;
     const dir = await makeDir({
       'settings.yaml': 'plugins: { search: { limit: 10 } }\n',
       'agents/reader.md': '---\nharness: custom\ntools: [read, issues]\n---\n',
-      'workflows/search.md': '---\non: issues\nagent: reader\n---\n',
+      'workflows/search.md': '---\non: issues\n---\n',
     });
     const graph = await Effect.runPromise(
       loadGraph(

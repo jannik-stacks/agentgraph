@@ -44,7 +44,7 @@ const startRegistered = async (
   write(dir, {
     'settings.yaml': '{}',
     'agents/reader.md': `---\nharness: fixture\ntools: [read, ${Object.keys(definitions).join(', ')}]\n---\n`,
-    'workflows/search.md': '---\non: issues\nagent: reader\n---\n',
+    'workflows/search.md': '---\non: issues\n---\n',
   });
   const graph = await Effect.runPromise(
     loadShippedGraph(

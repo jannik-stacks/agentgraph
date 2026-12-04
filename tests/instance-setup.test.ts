@@ -328,7 +328,7 @@ export default { harnesses: [{ ...opencode(), name: 'scoped' }, { ...opencode(),
   mkdirSync(join(w.graph, 'agents'));
   writeFileSync(join(w.graph, 'agents/a.md'), '---\n---\nHello');
   mkdirSync(join(w.graph, 'workflows'));
-  writeFileSync(join(w.graph, 'workflows/test.md'), '---\non: issues\nagent: a\n---\n');
+  writeFileSync(join(w.graph, 'workflows/test.md'), '---\non: issues\n---\n');
   const unbound = join(w.root, 'unused');
   const validated = spawnSync(process.execPath, [cli, 'check', '--repo', w.seed, '--dir', w.graph, '--data', unbound], {
     cwd: w.seed,
@@ -706,7 +706,7 @@ it('prepares the selected provider before CLI dispatch', async () => {
   mkdirSync(join(w.graph, 'agents'));
   writeFileSync(join(w.graph, 'agents/a.md'), '---\n---\nRepair');
   mkdirSync(join(w.graph, 'workflows'));
-  writeFileSync(join(w.graph, 'workflows/repair.md'), '---\non: issues\nagent: a\n---\n');
+  writeFileSync(join(w.graph, 'workflows/repair.md'), '---\non: issues\n---\n');
   const captured = join(w.root, 'provider-settings');
   writeConfig(w, {
     selected: spyRunner(

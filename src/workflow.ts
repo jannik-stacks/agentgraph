@@ -76,7 +76,6 @@ export const WorkflowFrontmatter = Schema.Struct({
   branch: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.String),
   concurrency: Schema.optionalKey(Schema.Literals(['steer', 'queue', 'cancel'])),
-  agent: Schema.optionalKey(Schema.String),
   steps: Schema.optionalKey(Schema.Record(Schema.String, StepFile)),
   checks: Schema.optionalKey(Strings),
 });
@@ -100,10 +99,8 @@ export function compileWorkflow(
     failed = true;
     report(`${key}: ${message}`);
   };
-  if (front.steps && front.agent) say('agent', 'only a workflow without steps names its agent');
-  if (!front.steps && !front.agent && names.agents.length !== 1)
-    say('agent', 'a workflow without steps names its agent');
-  const files = front.steps ?? { [name]: { agent: front.agent ?? names.agents[0] ?? '' } };
+  if (!front.steps && names.agents.length !== 1) say('steps', 'name steps when the graph has more than one agent');
+  const files = front.steps ?? { [name]: { agent: names.agents[0] ?? '' } };
   const order = Object.keys(files);
   if (order.length === 0) say('steps', 'name at least one step');
   for (const check of front.checks ?? []) {

@@ -34,7 +34,7 @@ const makeGraphDir = async (files: Record<string, string>) => {
 
 const files = (tools: string[]) => ({
   'agents/a.md': `---\nharness: custom\ntools: ${JSON.stringify(tools)}\n---\n`,
-  'workflows/w.md': '---\non: issues\nagent: a\n---\n',
+  'workflows/w.md': '---\non: issues\n---\n',
 });
 
 const readGraph = (dir: string, harnesses: Parameters<typeof loadShippedGraph>[1], plugin = search()) =>

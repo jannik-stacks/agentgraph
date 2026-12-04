@@ -234,6 +234,7 @@ describe('loadGraph', () => {
       'workflows/w.md: on.feedback: Expected null',
       { 'workflows/w.md': '---\non: { feedback: { restarts: true } }\n---\n' },
     ],
+    ['agent', 'workflows/w.md: agent: is unexpected', { 'workflows/w.md': '---\non: issues\nagent: a\n---\n' }],
     [
       'reads',
       'workflows/w.md: steps.x.reads: is unexpected',

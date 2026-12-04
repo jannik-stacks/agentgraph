@@ -23,7 +23,7 @@ describe('custom tools in a run', () => {
     write(dir, {
       'settings.yaml': '{}',
       'agents/triager.md': '---\nharness: test\ntools: [issues]\n---\nSearch before commenting.\n',
-      'workflows/triage.md': '---\non: issues\nagent: triager\n---\nFind related issues.\n',
+      'workflows/triage.md': '---\non: issues\n---\nFind related issues.\n',
     });
     const plugin = await writePlugin(
       'search',
@@ -143,7 +143,7 @@ export default makePlugin({
     write(dir, {
       'settings.yaml': '{}',
       'agents/triager.md': '---\nharness: test\ntools: [current]\n---\nLook at the issue.\n',
-      'workflows/triage.md': '---\non: issues\nagent: triager\n---\nRead the issue.\n',
+      'workflows/triage.md': '---\non: issues\n---\nRead the issue.\n',
     });
     const plugin = await writePlugin(
       'current',
