@@ -10,12 +10,13 @@ import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import type { SessionEvent } from '../src/types.ts';
 import { fakeDocker, addTestHook, reply, start, withLimits } from './fixtures.ts';
-import { fresh, graph, readTrace, services, w, world } from './world.ts';
+import { driveStored, fresh, graph, readTrace, services, w, world } from './world.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import overrun from './fixtures/remote/overrun.ts';
-import { issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
+import { callAs, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
+import { engine } from '../src/requests.ts';
 
 const usage = (usd: number): SessionEvent => ({ type: 'usage', input: 1000, output: 10, usd });
 const tool = (id: string): SessionEvent => ({ type: 'tool', id, name: 'bash', input: {}, ok: true, output: '' });
@@ -178,6 +179,53 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     const events = readTrace(where.data, 'run-7').flatMap(t => ('sessionEvent' in t ? [t.sessionEvent.type] : []));
     expect(events.filter(e => e === 'usage')).toHaveLength(3);
     expect(calls.slice(0, 3)).toEqual([0, 0, 0.6]);
+  });
+
+  it('folds the lines a plugin writes into its own watch and asks it again when they cross', async () => {
+    const where = world();
+    let written = 0;
+    const watch = {
+      measures: { notes: { op: 'count', where: { plugin: 'noter', 'data.kind': 'note' } } },
+      pass: { properties: { notes: { maximum: 2 } } },
+    } as const;
+    const noter = {
+      name: 'noter',
+      on: {
+        session: async ({ run }: { run: { id: string } }) => {
+          if (written === 3)
+            return { call: { verb: 'stop', input: { why: 'three notes' }, reason: 'budget' as const } };
+          written++;
+          await callAs('noter')(engine.writeTrace, { id: run.id, data: { kind: 'note' } });
+          return { watch };
+        },
+      },
+    };
+    const hooked = addTestHook(counting(undefined).hooked, noter);
+    const { run } = services(where, [long]);
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'a',
+      repo: graph.repo,
+      every: 5,
+      data: where.data,
+      graph: hooked,
+      tracker: 'folder',
+      watches: { noter: async () => async () => {} },
+      readEvents: async () => [],
+      drive: async () => [],
+      lap: () => {},
+      sweep: () => {},
+    });
+    const stopped = await run(driveStored(w, fresh(), hooked));
+    await watching.stop();
+    const trace = readTrace(where.data, 'run-7');
+    expect([
+      stopped.status,
+      stopped.reason,
+      trace.filter(t => 'plugin' in t && t.plugin === 'noter').length,
+      trace.flatMap(t => ('sessionEvent' in t ? [t.sessionEvent.type] : [])),
+      trace.flatMap(t => ('session' in t ? [t.session.ended] : [])),
+    ]).toEqual(['stopped', 'three notes', 3, ['start', 'usage', 'tool', 'usage', 'tool'], ['budget']]);
   });
 
   it('starts a workflow when a plugin answers the crossing with startRun', async () => {

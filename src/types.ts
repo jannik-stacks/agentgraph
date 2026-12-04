@@ -1,6 +1,6 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
 import { Applied, PositiveInt, Event, VerbCall, Subject } from './event.ts';
-import { PluginMetadata, ownerPattern } from './meta.ts';
+import { JsonValue, PluginMetadata, ownerPattern } from './meta.ts';
 import { OptionalText, ProposalKind } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
 
@@ -380,6 +380,7 @@ export const Trace = Schema.Union([
     env: Schema.Struct({ key: Schema.String, mode: Schema.Literals(['deps', 'tree']), match: Schema.Boolean }),
   }),
   Schema.Struct({ ...LineFields, applied: Applied }),
+  Schema.Struct({ ...LineFields, plugin: Schema.NonEmptyString, data: JsonValue }),
   Schema.Struct({
     ...LineFields,
     outcome: Outcome,

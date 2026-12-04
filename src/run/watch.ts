@@ -92,6 +92,14 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       run: await drive((await findRun({ id, instance })).i, { kind: 'aside', run: id, text, actor: caller }),
     })),
     ...makeHandler(engine.readRun, async given => ({ run: (await findRun(given)).run })),
+    ...makeHandler(engine.writeTrace, async ({ id, instance, data }, { caller }) => {
+      if (Buffer.byteLength(JSON.stringify(data)) > 16_384)
+        throw new Refused({ reason: `trace data from plugin ${caller} is over 16 KiB` });
+      const { i, run } = await findRun({ id, instance });
+      const at = new Date().toISOString();
+      await Effect.runPromise(readStore(i).trace(id, { at, step: run.step, plugin: caller, data }));
+      return { at };
+    }),
     ...makeHandler(engine.listRuns, async ({ instance, subject, workflow, live }) =>
       (
         await Promise.all(

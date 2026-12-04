@@ -172,6 +172,11 @@ export const engine = {
     error: Refused,
   }),
   readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: SentRun }), error: Refused }),
+  writeTrace: Rpc.make('trace.write', {
+    payload: { ...RunId, data: JsonValue },
+    success: Schema.Struct({ at: Schema.String }),
+    error: Refused,
+  }),
   listRuns: Rpc.make('run.list', {
     payload: {
       instance: Schema.optionalKey(Schema.String),

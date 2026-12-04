@@ -208,6 +208,54 @@ describe('engine commands', () => {
     expect(seen).toEqual(['run run-7 is in b and a; name the instance', 'run-7', 1]);
   });
 
+  it('writes plugin lines to the trace with the caller as plugin and refuses a missing run or large data', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const watching = makeWatchHost();
+    let seen: unknown[] = [];
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: merging,
+      tracker: 'folder',
+      watches: {
+        noter: async () => {
+          const call = callAs('noter');
+          const refuse = (input: Parameters<typeof call<typeof engine.writeTrace>>[1]) =>
+            call(engine.writeTrace, input).catch((e: { reason: string }) => e.reason);
+          seen = [
+            await call(engine.writeTrace, { id: 'run-7', data: { kind: 'note', n: 1 } }),
+            await call(engine.writeTrace, { id: 'run-7', data: 'two', plugin: 'other' } as never),
+            await refuse({ id: 'nope', data: null }),
+            await refuse({ id: 'run-7', data: 'x'.repeat(16_384) }),
+          ];
+          return async () => {};
+        },
+      },
+      readEvents: async () => [],
+      drive: async () => [],
+      lap: () => {},
+      sweep: () => {},
+    });
+    await watching.stop();
+    const lines = readTrace(where.data, 'run-7').filter(t => 'plugin' in t && 'data' in t);
+    expect([seen, lines]).toEqual([
+      [
+        { at: expect.any(String) },
+        { at: expect.any(String) },
+        'no run nope',
+        'trace data from plugin noter is over 16 KiB',
+      ],
+      [
+        { at: expect.any(String), step: 'merge', plugin: 'noter', data: { kind: 'note', n: 1 } },
+        { at: expect.any(String), step: 'merge', plugin: 'noter', data: 'two' },
+      ],
+    ]);
+  });
+
   it('refuses to end the session of a run that waits', async () => {
     const where = world();
     const { run } = services(where, []);
