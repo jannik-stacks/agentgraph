@@ -68,8 +68,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
     const deliverEvents = (all: boolean) =>
       Effect.gen(function* () {
         const { t, queued } = yield* readQueued(current);
-        const told = queued?.events.every(m => m.source !== undefined);
-        if (queued && (all || told || queued.outcome.kind !== 'answer')) {
+        if (queued && (all || queued.outcome.kind !== 'answer' || queued.events.every(m => m.source !== undefined))) {
           current = yield* runHooks(graph, current, 'delivery', { events: queued.events });
           yield* settle(
             queued.outcome,

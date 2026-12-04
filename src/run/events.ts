@@ -144,10 +144,8 @@ export const getReplyKey = (id: string, key?: string, kind = 'answer') => getSha
 
 const readHandled = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('handled' in t ? t.handled.events : [])));
 
-export const findUntakenCalls = (trace: readonly Trace[]) => {
-  const handled = readHandled(trace);
-  return findCallEvents(trace).filter(m => !handled.has(m.id));
-};
+export const findUntakenCalls = (trace: readonly Trace[], handled = readHandled(trace)) =>
+  findCallEvents(trace).filter(m => !handled.has(m.id));
 const readOwned = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('owned' in t ? t.owned.events : [])));
 
 export const writeHandled = (run: Pick<Run, 'id' | 'step'>, events: readonly string[], why?: string) =>
