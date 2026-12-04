@@ -226,7 +226,7 @@ describe('engine commands', () => {
     expect([ended.status, ended.ended, ended.eventCursor]).toEqual(['stopped', at, at]);
   });
 
-  it('refuses a change command whose time is not an ISO time', async () => {
+  it('refuses a change command whose time is not an ISO time, and takes any subject', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(waiting(where));
@@ -249,8 +249,9 @@ describe('engine commands', () => {
         () => 'refused'
       );
     const seen = [await tell('not-a-time'), await tell('2026-10-16T02:00:00+02:00')];
+    const opaque = await callAs('teller')(engine.tellRun, { id: 'run-7', subject: 'pr/8', text: 'hi' }).then(r => r.id);
     await watching.stop();
-    expect(seen).toEqual(['refused', 'refused']);
+    expect([...seen, opaque]).toEqual(['refused', 'refused', 'run-7']);
   });
 
   it('checks command permission against the person a plugin names, not the plugin', async () => {

@@ -160,7 +160,7 @@ const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, inp
   Rpc.make(tag, {
     payload: {
       ...RunId,
-      subject: Schema.optionalKey(SubjectNumber),
+      subject: Schema.optionalKey(Schema.NonEmptyString),
       at: Schema.optionalKey(Time),
       actor: OptionalText,
       ...input,
