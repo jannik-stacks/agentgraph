@@ -194,4 +194,3 @@ it('forgets a finished close once the poller can no longer replay it', async () 
   await pass(engine, i, [], '2026-10-16T00:00:04.000Z');
   expect([started.length, kept?.includes(close.id), await i.files.read('closed.json')]).toEqual([1, true, '{}']);
 });
-

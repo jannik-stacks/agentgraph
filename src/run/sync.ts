@@ -77,7 +77,6 @@ export const parseRunMeta = (meta: Run['meta']) =>
     Effect.mapError(() => new TrackerError({ message: 'invalid run metadata' }))
   );
 
-
 const logged = (r: Run) => (e: StoreError) => Effect.as(Effect.logError(`run ${r.id}`, e), r);
 
 const findLastMove = (trace: readonly Trace[]) =>
