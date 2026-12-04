@@ -6,7 +6,6 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerArgs, ensureDockerHost, readImage } from '../src/plugins/runners/docker.ts';
 import { makeGitAuth } from '../src/plugins/github.ts';
 import { ensureInstance } from '../src/instance.ts';
-import { commitCheckoutOnce } from '../src/git.ts';
 import {
   dependencyDirs,
   removeSharedMounts,
@@ -15,7 +14,7 @@ import {
   removeOrphanedVolumes,
   readCacheWriteCount,
 } from '../src/plugins/runners/env.ts';
-import { findDeadCheckouts, writeCheckoutOwner } from '../src/mirror.ts';
+import { commitCheckoutOnce, findDeadCheckouts, writeCheckoutOwner } from '../src/plugins/git.ts';
 import { isOwnerRunning, startHeartbeat } from '../src/owner.ts';
 import { harnessSession } from '../src/harnesses.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -381,7 +380,7 @@ describe('docker with a stand-in docker client', () => {
     let scratch = '';
     const exit = await use(dockerSandbox({ data, origin: origin(), cache: '' }), s =>
       Effect.gen(function* () {
-        const first = yield* s.checkout(ref, undefined, keep);
+        const first = yield* s.checkout(ref, undefined, ref && 'scratch');
         const second = yield* s.checkout(ref);
         scratch = join(data, 'cache', 'scratch', basename(first.dir));
         writeFileSync(join(scratch, 'capture.png'), 'pixels');
@@ -628,13 +627,14 @@ describe('docker checkout', () => {
   it('keeps the files under the keep ref through a fetch and puts them back on the next checkout', async () => {
     const data = tmp('data');
     const layer = dockerSandbox({ data, origin: origin() });
-    const keep = 'refs/agentgraph/runs/r1';
+    const run = 'r1';
+    const keep = `refs/agentgraph/runs/${run}`;
     const first = await use(layer, s =>
-      Effect.map(s.checkout('main', 'feature', keep), c => writeFileSync(join(c.dir, 'b.txt'), 'kept\n'))
+      Effect.map(s.checkout('main', 'feature', run), c => writeFileSync(join(c.dir, 'b.txt'), 'kept\n'))
     );
     expect(Exit.isSuccess(first)).toBe(true);
     const second = await use(layer, s =>
-      Effect.map(s.checkout('main', undefined, keep), c => [
+      Effect.map(s.checkout('main', undefined, run), c => [
         readFileSync(join(c.dir, 'a.txt'), 'utf8').trim(),
         readFileSync(join(c.dir, 'b.txt'), 'utf8').trim(),
         c.head === git(c.dir, 'rev-parse', 'refs/heads/feature'),
@@ -682,9 +682,9 @@ describe('docker checkout', () => {
     const data = tmp('data');
     const repo = origin();
     const layer = dockerSandbox({ data, origin: repo });
-    const keep = 'refs/agentgraph/runs/r2';
+    const run = 'r2';
     await use(layer, s =>
-      Effect.map(s.checkout('main', 'work', keep), c => writeFileSync(join(c.dir, 'b.txt'), 'second try\n'))
+      Effect.map(s.checkout('main', 'work', run), c => writeFileSync(join(c.dir, 'b.txt'), 'second try\n'))
     );
     git(repo, 'checkout', '-q', '-b', 'work', 'main');
     writeFileSync(join(repo, 'b.txt'), 'first try\n');
@@ -692,7 +692,7 @@ describe('docker checkout', () => {
     git(repo, 'commit', '-q', '-m', 'pushed');
     const tip = git(repo, 'rev-parse', 'work');
     const again = await use(layer, s =>
-      Effect.map(s.checkout('main', 'work', keep), c => [
+      Effect.map(s.checkout('main', 'work', run), c => [
         readFileSync(join(c.dir, 'b.txt'), 'utf8').trim(),
         c.head === tip && c.base === git(repo, 'rev-parse', 'main'),
       ])
@@ -702,12 +702,13 @@ describe('docker checkout', () => {
 
   it('keeps the files through host git that nothing in the worktree can steer', async () => {
     const data = tmp('data');
-    const keep = 'refs/agentgraph/runs/r3';
+    const run = 'r3';
+    const keep = `refs/agentgraph/runs/${run}`;
     const mirror = join(data, 'mirror.git');
     let planted = { marker: '', victim: '' };
     let dir = '';
     const exit = await use(dockerSandbox({ data, origin: origin() }), s =>
-      Effect.map(s.checkout('main', undefined, keep), c => {
+      Effect.map(s.checkout('main', undefined, run), c => {
         dir = c.dir;
         writeFileSync(join(c.dir, 'b.txt'), 'kept\n');
         const admin = readFileSync(join(c.dir, '.git'), 'utf8').slice('gitdir: '.length).trim();

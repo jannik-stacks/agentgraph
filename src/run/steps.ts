@@ -7,7 +7,7 @@ import { findSubjects, readCheckoutBase, readSubject, type Subjects } from '../s
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { Sandbox } from '../sandbox.ts';
-import { ensureGraphRef, readGit, commitCheckout, readEngineVersions } from '../git.ts';
+import { readEngineVersions } from '../git.ts';
 import {
   readQueuedOutcome,
   readContinuedRun,
@@ -94,9 +94,10 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
           formatTemplate(base, issue));
       yield* store.put((current = { ...current, checkout: { base: ref, ...(own && { branch: own }) } }));
       const readonly = w.steps.every(s => 'agent' in s.does && graph.agents[s.does.agent]?.readonly);
-      const made = yield* Effect.flatMap(Sandbox, s =>
-        s.checkout(ref, own, `refs/agentgraph/runs/${run.id}`, { ...graph, readonly })
-      ).pipe(waitForSlot(graph, 'parallel'));
+      const sandbox = yield* Sandbox;
+      const made = yield* sandbox
+        .checkout(ref, own, run.id, { ...graph, readonly })
+        .pipe(waitForSlot(graph, 'parallel'));
       if (current.graphTree === undefined) {
         const { image } = made;
         const versions = {
@@ -108,7 +109,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
             ),
           }),
         };
-        yield* store.put((current = { ...current, graphTree: yield* ensureGraphRef(made.git, graph.dir), versions }));
+        yield* store.put((current = { ...current, graphTree: yield* sandbox.writeGraph(graph.dir), versions }));
       }
       if (own) current = yield* moveSavedWork(made, own, current);
       if (current.moved) {
@@ -120,15 +121,9 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       const onto = current.onto?.sha ?? (made.saved && !made.head ? current.stackBase?.sha : undefined);
       const work = onto ? yield* moveCheckoutOnto(made, onto, !current.onto || current.tries === 0) : made;
       current = { ...current, startCommit: work.base };
-      const attempts = `refs/agentgraph/attempts/${run.id}/`;
-      let count = (yield* readGit(work.git, ['rev-parse', `--glob=${attempts}*`])).split('\n').filter(Boolean).length;
       while (current.status === 'running') {
         const tried = yield* runAttempt({ ...w, base }, current, makeRunGraph(graph, current), work, own);
-        yield* commitCheckout({ ...work, ...(tried.tree && { tree: tried.tree }) }, `${attempts}${++count}`, '', [
-          work.head ?? work.base,
-          work.saved,
-          work.published,
-        ]);
+        yield* sandbox.saveWorkspace({ run: run.id, workspace: work, ...(tried.tree && { tree: tried.tree }) });
         if ('failure' in tried) {
           current = tried.run;
           return yield* tried.failure;

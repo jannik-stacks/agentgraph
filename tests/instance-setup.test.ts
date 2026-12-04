@@ -17,7 +17,7 @@ import { stringify } from 'yaml';
 import type { InstanceFile } from '../src/settings.ts';
 import { ensureInstance, readInstance } from '../src/instance.ts';
 import { formatGraphName } from '../bin/instance.ts';
-import { getCachePath } from '../src/mirror.ts';
+import { getCachePath } from '../src/plugins/git.ts';
 import { readInstanceEnv, start } from '../src/main.ts';
 import { createLoopLock, findLoopLock } from '../src/owner.ts';
 import { settings, makeTrackerSetup } from '../src/services.ts';

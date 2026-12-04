@@ -5,10 +5,10 @@ import { type Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { readCommandLines, readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeDispatch } from '../src/dispatch.ts';
-import { makeSandbox } from '../src/mirror.ts';
+import { makeGitWorkspaces } from '../src/plugins/git.ts';
 import { makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
 import { ReadCredential, RunCommand } from '../src/requests.ts';
-import { Runner, Sandbox } from '../src/sandbox.ts';
+import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import processPlugin from './fixtures/remote/process.ts';
 import { git, makeTestHookContext, tmp } from './kit.ts';
 
@@ -149,9 +149,10 @@ describe('a cancelled session', () => {
     git(origin, 'commit', '-q', '-m', 'main');
     const pidFile = join(tmp('pid'), 'pid');
     const runner = Layer.succeed(Runner, { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) });
-    const sandbox = makeSandbox({ data: tmp('data'), origin, run: await makeRun(processPlugin) }).pipe(
-      Layer.provide(runner)
-    );
+    const sandbox = makeSandbox({
+      workspaces: makeGitWorkspaces({ data: tmp('data'), origin }),
+      run: await makeRun(processPlugin),
+    }).pipe(Layer.provide(runner));
     let dir = '';
     await Effect.runPromise(
       Effect.gen(function* () {

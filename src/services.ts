@@ -4,7 +4,7 @@ import { makeSubjectsLayer, ReadCheckoutToken, ReadSubject, ReadTracker, Subject
 import type { Rpc } from 'effect/rpc';
 import type { RunCommandCall } from './command.ts';
 import { CheckLogin, type PluginRequest, RunCommand } from './requests.ts';
-import { makeSandbox } from './mirror.ts';
+import { makeGitWorkspaces } from './plugins/git.ts';
 import {
   type HarnessSettings,
   harnessChoice,
@@ -27,7 +27,7 @@ import {
   readPlugins,
   type RunnerHost,
 } from './plugin.ts';
-import { Runner } from './sandbox.ts';
+import { makeSandbox, Runner } from './sandbox.ts';
 import { makeInfraError, SandboxError, sandboxImage } from './types.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
@@ -299,11 +299,13 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
         const found = yield* Effect.promise(() => runner);
         if ('problem' in found) return yield* Effect.die(new Error(found.problem));
         const sandbox = makeSandbox({
-          data: s.data,
-          origin,
-          ...(mirror && { mirror }),
-          ...(push && { push }),
-          ...(auth && { auth }),
+          workspaces: makeGitWorkspaces({
+            data: s.data,
+            origin,
+            ...(mirror && { mirror }),
+            ...(push && { push }),
+            ...(auth && { auth }),
+          }),
           run: found.run({ data: s.data, env: s.pluginEnv }),
         }).pipe(Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s)))));
         const config = yield* readHarnessFile(s).pipe(

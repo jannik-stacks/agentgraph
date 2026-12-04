@@ -1,6 +1,7 @@
-import { Context, type Effect, type Stream, type Scope } from 'effect';
+import { Context, Effect, Layer, Stream, type Scope } from 'effect';
 import type { Graph } from './folder.ts';
-import { type Checkout, type SandboxCommand, type CommandExit, type SandboxError } from './types.ts';
+import { type RunCommandCall, readCommandLines } from './command.ts';
+import { type Checkout, type SandboxCommand, type CommandExit, SandboxError, makeInfraError } from './types.ts';
 
 export const sandboxPaths = {
   work: '/work',
@@ -22,10 +23,12 @@ export class Sandbox extends Context.Service<
     readBranches: () => Effect.Effect<string[], SandboxError>;
     readHead: (ref: string) => Effect.Effect<string, SandboxError>;
     removeBranch: (branch: string, base: string | undefined, head?: string) => Effect.Effect<void, SandboxError>;
+    writeGraph: (dir: string) => Effect.Effect<string, SandboxError>;
+    saveWorkspace: (at: { run: string; workspace: Checkout; tree?: string }) => Effect.Effect<void, SandboxError>;
     checkout: (
       ref: string | undefined,
       branch?: string,
-      keep?: string,
+      run?: string,
       graph?: Pick<Graph, 'image' | 'network' | 'toolchain' | 'setup'> &
         Partial<Pick<Graph, 'repo' | 'workflows'>> & { readonly?: boolean }
     ) => Effect.Effect<Checkout, SandboxError, Scope.Scope>;
@@ -39,6 +42,14 @@ export class Sandbox extends Context.Service<
 export type RunnerCheckout = Pick<Sandbox['Service'], 'lines' | 'tools'> &
   Pick<Checkout, 'ready' | 'env' | 'written' | 'image'>;
 
+export type Workspace = Omit<Checkout, keyof RunnerCheckout> & { id: string };
+
+export type Workspaces = {
+  prepareWorkspace: (at: { ref?: string; branch?: string; run?: string }) => Promise<Workspace>;
+  saveWorkspace: (at: Parameters<Sandbox['Service']['saveWorkspace']>[0]) => Promise<void>;
+  removeWorkspace: (id: string) => Promise<void>;
+} & Pick<Sandbox['Service'], 'readBranches' | 'readHead' | 'removeBranch' | 'writeGraph'>;
+
 export class Runner extends Context.Service<
   Runner,
   {
@@ -49,3 +60,64 @@ export class Runner extends Context.Service<
     whyRefused?: (graph: Graph) => string | undefined;
   }
 >()('agentgraph/Runner') {}
+
+const outputLimit = 64 << 10;
+
+const callWorkspaces = <A>(call: () => Promise<A>) =>
+  Effect.promise(call).pipe(Effect.catchDefect(e => (e instanceof SandboxError ? Effect.fail(e) : Effect.die(e))));
+
+export const makeSandbox = (o: {
+  workspaces: Effect.Effect<Workspaces>;
+  run: RunCommandCall;
+}): Layer.Layer<Sandbox, never, Runner> =>
+  Layer.effect(
+    Sandbox,
+    Effect.gen(function* () {
+      const runner = yield* Runner;
+      const { prepareWorkspace, saveWorkspace, removeWorkspace, ...git } = yield* o.workspaces;
+      const opened = new Map<string, Pick<RunnerCheckout, 'tools'>>();
+
+      const checkout: Sandbox['Service']['checkout'] = (ref, branch, run, graph) =>
+        Effect.gen(function* () {
+          const work = yield* Effect.acquireRelease(
+            callWorkspaces(() =>
+              prepareWorkspace({ ...(ref !== undefined && { ref }), ...(branch && { branch }), ...(run && { run }) })
+            ),
+            ({ id }) => Effect.promise(() => removeWorkspace(id))
+          );
+          const { lines: _, tools, ...found } = yield* runner.open(work, graph);
+          yield* Effect.acquireRelease(
+            Effect.sync(() => opened.set(work.dir, { ...(tools && { tools }) })),
+            () => Effect.sync(() => opened.delete(work.dir))
+          );
+          return Object.assign(work, found);
+        });
+
+      const find = (dir: string) =>
+        Effect.suspend(() => Effect.fromNullishOr(opened.get(dir))).pipe(
+          Effect.mapError(() => makeInfraError(`${dir} is not a checkout of this sandbox`))
+        );
+
+      const lines = (c: SandboxCommand) => Stream.unwrap(Effect.as(find(c.dir), readCommandLines(o.run, c)));
+
+      return {
+        ...git,
+        saveWorkspace: at => callWorkspaces(() => saveWorkspace(at)),
+        checkout,
+        lines,
+        tools: dir =>
+          Effect.flatMap(find(dir), box => box.tools?.(dir) ?? makeInfraError('this runner cannot serve host tools')),
+        exec: c =>
+          Effect.scoped(
+            Stream.runFold(
+              lines(c),
+              (): CommandExit => ({ code: 0, output: '' }),
+              (exit, piece) =>
+                typeof piece === 'string'
+                  ? { ...exit, output: (exit.output + piece + '\n').slice(-outputLimit) }
+                  : { ...exit, ...piece }
+            )
+          ),
+      };
+    })
+  );

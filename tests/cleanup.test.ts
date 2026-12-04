@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect, Logger, Semaphore } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { getCheckoutPaths, removeBranch } from '../src/mirror.ts';
+import { getCheckoutPaths, readBranches, removeBranch } from '../src/plugins/git.ts';
 import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
@@ -559,8 +559,7 @@ describe('landed checkout cleanup', () => {
     fetch();
     const path = getCheckoutPaths(run.data, 'mirrored').dir;
     git(mirror, 'worktree', 'add', '-q', path, 'agentgraph/7');
-    const listed = () =>
-      Effect.runPromise(host.readBranches(mirror, '%(if)%(worktreepath)%(then)%(refname:strip=2)%(end)'));
+    const listed = () => Effect.runPromise(readBranches(mirror, '%(if)%(worktreepath)%(then)%(refname:strip=2)%(end)'));
     expect(await listed()).toContain('agentgraph/7');
     writeIssueAt(issuePath(run.tracker, 7), '---\ntitle: Done\nstate: closed\nauthor: morgan\nlabels: []\n---\n');
     writeIssueAt(issuePath(run.tracker, 8), '---\ntitle: Landed\nstate: merged\nauthor: morgan\nlabels: []\n---\n');

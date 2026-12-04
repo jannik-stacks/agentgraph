@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { Duration, Effect, Exit, Layer, Schedule, Scope, Semaphore, Stream } from 'effect';
 import { makeSandboxEnv, makeToolchainSetupCommands, readSecretValues } from './env.ts';
-import { getCachePath } from '../../mirror.ts';
+import { getCachePath } from '../git.ts';
 import { hostGit, indexLock, makeHostEnv } from '../../git.ts';
 import type { Graph } from '../../folder.ts';
 import { sandboxPaths, Runner } from '../../sandbox.ts';

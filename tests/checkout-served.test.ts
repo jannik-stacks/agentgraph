@@ -2,10 +2,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, type Scope, Stream } from 'effect';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { makeSandbox } from '../src/mirror.ts';
+import { makeGitWorkspaces } from '../src/plugins/git.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { writeIssueFile } from '../examples/plugins/trackers/folder.ts';
-import { Runner, Sandbox } from '../src/sandbox.ts';
+import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { makeSubjectsLayer, type Subjects, writeSubject } from '../src/subjects.ts';
 import type { Checkout } from '../src/types.ts';
@@ -45,7 +45,10 @@ const makeTrackerFolder = async () => {
     request => registry.handlers.has(`folder/${request._tag}`)
   );
   const runner = Layer.succeed(Runner, { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) });
-  const sandbox = makeSandbox({ data, origin, mirror: origin, run: runInProcess }).pipe(Layer.provide(runner));
+  const sandbox = makeSandbox({
+    workspaces: makeGitWorkspaces({ data, origin, mirror: origin }),
+    run: runInProcess,
+  }).pipe(Layer.provide(runner));
   const at = (ref: string) => git(dir, '--git-dir', origin, 'rev-parse', ref);
   const run = <A, E>(effect: Effect.Effect<A, E, Sandbox | Subjects | Scope.Scope>) =>
     Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(Layer.merge(subjects, sandbox))));
@@ -53,7 +56,7 @@ const makeTrackerFolder = async () => {
 };
 
 const branch = 'agentgraph/1';
-const keep = 'refs/agentgraph/saved/1';
+const keep = 'refs/agentgraph/runs/1';
 
 const pushFile = (work: Checkout, file: string) =>
   Effect.gen(function* () {
@@ -67,7 +70,7 @@ it('pushes twice, rebases and saves on close through a folder tracker served ove
   const old = at('main');
   await run(
     Effect.gen(function* () {
-      const work = yield* (yield* Sandbox).checkout('main', branch, keep);
+      const work = yield* (yield* Sandbox).checkout('main', branch, '1');
       const reasons = [];
       for (const file of ['b.txt', 'c.txt']) {
         reasons.push((yield* pushFile(work, file)).reason);
@@ -94,7 +97,7 @@ it('retries a push whose reply failed after the branch moved, building on its ow
   const { dir, at, run } = await makeTrackerFolder();
   await run(
     Effect.gen(function* () {
-      const work = yield* (yield* Sandbox).checkout('main', branch, keep);
+      const work = yield* (yield* Sandbox).checkout('main', branch, '1');
       yield* pushFile(work, 'b.txt');
       const pull = { kind: 'pull_request' as const, branch, base: 'main', title: 'Add b', body: 'b' };
       expect((yield* writeSubject(1, pull, work)).ok).toBe(true);
@@ -117,7 +120,7 @@ it('keeps the head and published of a local rebase it refuses for a merge commit
   const old = at('main');
   await run(
     Effect.gen(function* () {
-      const work = yield* (yield* Sandbox).checkout('main', branch, keep);
+      const work = yield* (yield* Sandbox).checkout('main', branch, '1');
       yield* pushFile(work, 'b.txt');
       const before = { head: work.head, published: work.published };
       const tip = at(branch);

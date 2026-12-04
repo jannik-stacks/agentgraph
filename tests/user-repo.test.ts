@@ -17,7 +17,7 @@ import { basename, delimiter, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { findDeadCheckouts } from '../src/mirror.ts';
+import { findDeadCheckouts } from '../src/plugins/git.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { mergePull, takeFolderIntake, writePullToRepo, writeReview } from './tracker-cli-fixtures.ts';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';

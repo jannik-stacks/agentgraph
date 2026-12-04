@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { Cause, Duration, Effect, Layer, Queue, Redacted, Stream } from 'effect';
-import { gitIdentity, readBranches } from '../../src/git.ts';
-import { removeBranch } from '../../src/mirror.ts';
+import { gitIdentity } from '../../src/git.ts';
+import { ensureGraphRef, readBranches, removeBranch, commitAttempt } from '../../src/plugins/git.ts';
 import { Sandbox } from '../../src/sandbox.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, SandboxError } from '../../src/types.ts';
 
@@ -52,19 +52,20 @@ const resolveCommits = async (cwd: string, revisions: string[]) => {
 };
 
 const attempts = 'refs/agentgraph/attempts/*';
-const graphs = 'refs/agentgraph/graphs/*';
 
 export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<Sandbox> =>
   Layer.succeed(Sandbox, {
     readBranches: () => readBranches(repo),
     removeBranch: (branch, base, head) =>
       removeBranch(repo, branch, base === 'origin/HEAD' ? 'HEAD' : base, head, data),
+    writeGraph: dir => ensureGraphRef(repo, dir),
+    saveWorkspace: commitAttempt,
     readHead: ref =>
       Effect.tryPromise({
         try: () => git('git', ['rev-parse', '--verify', ref], { cwd: repo }).then(r => r.stdout.trim()),
         catch: e => new SandboxError({ reason: 'infra', detail: (e as Error).message }),
       }),
-    checkout: (ref, branch, keep) => {
+    checkout: (ref, branch, id) => {
       if (ref === undefined)
         return Effect.acquireRelease(
           Effect.promise(async () => {
@@ -82,6 +83,7 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
           work => Effect.promise(() => Promise.all([work.dir, work.input].map(p => rm(p, { recursive: true }))))
         );
       let checked: Checkout | undefined;
+      const keep = id && `refs/agentgraph/runs/${id}`;
       const work = async () => {
         const dir = await mkdtemp(join(tmpdir(), 'agentgraph-work-'));
         const input = await mkdtemp(join(tmpdir(), 'agentgraph-input-'));
@@ -130,17 +132,7 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
                   keep + (checked?.published ? `\n\nbaseline ${checked.published}` : '')
                 )
               ));
-            const push = () =>
-              run(
-                'push',
-                '-q',
-                'origin',
-                `${attempts}:${attempts}`,
-                `${graphs}:${graphs}`,
-                ...(saved ? [`+${saved}:${keep}`] : [])
-              );
-            // UNEXPECTED: parallel runs on one graph create the same graphs ref at once; the retry finds it in place.
-            await push().catch(push);
+            await run('push', '-q', 'origin', `${attempts}:${attempts}`, ...(saved ? [`+${saved}:${keep}`] : []));
           }).pipe(
             Effect.mapError(e => new Error(`unsaved checkout preserved at ${dir}: ${String(e)}`, { cause: e })),
             Effect.orDie,

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { findIssueDir } from '../examples/plugins/trackers/folder.ts';
 import { Effect, Layer } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
-import { makeSandbox } from '../src/mirror.ts';
+import { makeGitWorkspaces } from '../src/plugins/git.ts';
 import { makeHandler } from '../src/define.ts';
 import { makeDispatch, makeHandlers, defineEngine } from '../src/dispatch.ts';
 import { engine, type PluginRequest, RunCommand, runRequest } from '../src/requests.ts';
@@ -15,7 +15,7 @@ import type { HookContext, PluginContext } from '../src/plugin.ts';
 import { local } from '../src/plugins/runners.ts';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
-import type { Runner } from '../src/sandbox.ts';
+import { makeSandbox, type Runner } from '../src/sandbox.ts';
 import type { RunRecord } from '../src/types.ts';
 
 export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> => ({
@@ -63,8 +63,8 @@ export const runInProcess: RunCommandCall = (payload, signal) =>
     })
   );
 
-export const serveSandbox = (o: Omit<Parameters<typeof makeSandbox>[0], 'run'>, runner: Layer.Layer<Runner>) =>
-  makeSandbox({ ...o, run: runInProcess }).pipe(Layer.provide(makeSharedRunner(runner)));
+export const serveSandbox = (o: Parameters<typeof makeGitWorkspaces>[0], runner: Layer.Layer<Runner>) =>
+  makeSandbox({ workspaces: makeGitWorkspaces(o), run: runInProcess }).pipe(Layer.provide(makeSharedRunner(runner)));
 
 export const makeTestHookContext = <S = undefined>(
   settings?: S,

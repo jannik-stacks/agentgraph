@@ -9,7 +9,6 @@ import { Effect, Result, Schema } from 'effect';
 import { parse, stringify } from 'yaml';
 import { InstanceFile, type Instance } from './settings.ts';
 import { readDirOrEmpty, readOrUndefined } from './read.ts';
-import { getCachePath } from './mirror.ts';
 import { makeHostEnv, readGit } from './git.ts';
 import { formatShellWord } from './status.ts';
 import { writeFileAtomic } from './store.ts';
@@ -193,6 +192,9 @@ export const ensureBase = async (i: Instance): Promise<string | undefined> => {
   ].join('\n');
 };
 
+export const isCommittedGraph = (i: { data: string }, graph: string) =>
+  resolve(graph).startsWith(join(i.data, 'cache', 'graphs'));
+
 export const readGraphSource = async (i: Instance) => ({
   GIT_DIR: existsSync(origin(i)) ? origin(i) : await runRepoGit(i.checkout, ['rev-parse', '--absolute-git-dir']),
 });
@@ -211,7 +213,7 @@ export const ensureGraph = async (i: Instance, flag = i.graph) => {
       `no graph found. Copy an example into this folder first:\n  cp -R ${formatShellWord(example)} ${formatShellWord(dir)}`
     );
   }
-  const dir = getCachePath(i.data, 'graphs', tree);
+  const dir = join(i.data, 'cache', 'graphs', tree);
   if (existsSync(dir)) return dir;
   const linked = (await runGit(env, ['ls-tree', '-r', tree])).split('\n').filter(l => /^(120000|160000) /.test(l));
   if (linked.length)

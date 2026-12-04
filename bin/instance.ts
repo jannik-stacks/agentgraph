@@ -7,6 +7,7 @@ import { Effect } from 'effect';
 import { gitIdentity } from '../src/git.ts';
 import {
   findRepo,
+  isCommittedGraph,
   readGraphSource,
   readInstance,
   runGit,
@@ -20,7 +21,6 @@ import { fileStore } from '../src/store.ts';
 import type { RunRecord } from '../src/types.ts';
 import { readEngineEnv, readEnvFile } from '../src/main.ts';
 import { readConfiguredPlugins, readHostSettings } from '../src/services.ts';
-import { isCommittedGraph } from '../src/mirror.ts';
 import type { Instance } from '../src/settings.ts';
 
 export const writeInstanceProvider = (i: Instance, provider: string) => {

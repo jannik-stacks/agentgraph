@@ -1,9 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Config, Effect, Schema, Semaphore } from 'effect';
 import { getSha } from './hash.ts';
@@ -134,75 +132,8 @@ export const gitIdentity = ['-c', 'user.name=agentgraph', '-c', 'user.email=agen
 export const readGit = (...args: Parameters<typeof hostGit>) =>
   Effect.map(hostGit(...args), out => out.toString('utf8').trim());
 
-export const readWorktreeAdmin = (mirror: string, dir: string) => {
-  const file = join(dir, '.git');
-  if (!lstatSync(file).isFile()) throw new Error('unsafe checkout pointer');
-  const pointer = readFileSync(file, 'utf8');
-  const admin = resolve(dir, pointer.slice('gitdir: '.length).trim());
-  const expected = join(realpathSync(mirror), 'worktrees', basename(admin));
-  if (!pointer.startsWith('gitdir: ') || realpathSync(admin) !== expected)
-    throw new Error(`worktree admin dir ${admin} is not ${expected}`);
-  return admin;
-};
-
-export const readBranches = (git: string, format = '%(refname:strip=2)') =>
-  Effect.suspend(() =>
-    existsSync(git)
-      ? Effect.map(readGit({ GIT_DIR: git }, ['branch', '--list', `--format=${format}`]), out =>
-          out.split('\n').filter(Boolean)
-        )
-      : Effect.succeed([])
-  );
-
 export const writeCheckoutTree = ({ git }: Pick<Checkout, 'git'>) =>
   indexLock.withPermits(1)(Effect.andThen(hostGit(git, ['add', '-A']), readGit(git, ['write-tree'])));
-
-export const addGraphArgs = ['add', '-A', '--', '.', ':(exclude,glob)**/node_modules/**'];
-
-export const ensureGraphRef = (git: Checkout['git'], dir: string) => {
-  const env = {
-    GIT_DIR: git.GIT_DIR,
-    GIT_WORK_TREE: dir,
-    GIT_INDEX_FILE: join(tmpdir(), `agentgraph-graph-${randomUUID()}`),
-  };
-  return Effect.gen(function* () {
-    yield* hostGit(env, addGraphArgs);
-    const tree = yield* readGit(env, ['write-tree']);
-    const ref = `refs/agentgraph/graphs/${tree}`;
-    yield* hostGit(env, ['update-ref', ref, tree, '']).pipe(
-      Effect.catch(e =>
-        Effect.flatMap(readGit(env, ['rev-parse', ref]), at => (at === tree ? Effect.void : Effect.fail(e)))
-      )
-    );
-    return tree;
-  }).pipe(Effect.ensuring(Effect.promise(() => rm(env.GIT_INDEX_FILE, { force: true }))));
-};
-
-export const commitCheckout = (
-  work: Pick<Checkout, 'git'> & { tree?: string },
-  name: string,
-  old: string,
-  parents: (string | undefined)[],
-  message = name
-) =>
-  Effect.gen(function* () {
-    const tree = work.tree ?? (yield* writeCheckoutTree(work));
-    const commit = yield* readGit(work.git, [
-      ...gitIdentity,
-      'commit-tree',
-      tree,
-      ...parents.flatMap(p => (p ? ['-p', p] : [])),
-      '-m',
-      message,
-    ]);
-    yield* hostGit(work.git, ['update-ref', name, commit, old]);
-  });
-
-export const commitCheckoutOnce = (git: Checkout['git'], name: string, parents: (string | undefined)[]) =>
-  Effect.gen(function* () {
-    if (yield* Effect.isSuccess(hostGit(git, ['rev-parse', '--verify', '--quiet', name]))) return;
-    yield* commitCheckout({ git }, name, '', parents);
-  });
 
 export const mergeTreeOnto = (work: Pick<Checkout, 'git'>, onto: string, head: string, base?: string) =>
   Effect.map(

@@ -21,7 +21,7 @@ import { getMean, getRounded } from '../src/stats.ts';
 import { isRunDone } from '../src/workflow.ts';
 import type * as MainModule from '../src/main.ts';
 import { writeComment, writeIssueFile } from '../examples/plugins/trackers/folder.ts';
-import { addGraphArgs } from '../src/git.ts';
+import { addGraphArgs } from '../src/plugins/git.ts';
 import { Effect } from 'effect';
 import { appendJsonlRows, getRecordPath, readChecksSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { parseLabelPatch, parseLabels } from '../src/labels.ts';

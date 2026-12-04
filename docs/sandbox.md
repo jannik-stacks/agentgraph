@@ -12,7 +12,7 @@
 | `/cache` | Package downloads and installed toolchains when the cache is enabled. |
 | `/graph` | Read-only graph for setup and scripts that receive `AGENTGRAPH_DIR`. |
 
-The engine manages git mirrors, checkouts and publishing. The runner executes commands. Local command containers use the host user's non-root ID, a read-only root, no Linux capabilities and a 512-process limit. Sessions get model credentials and bearers for selected tools. Step limits apply to sessions, scripts and checks. An aside uses its target step's limits. <!-- code: src/sandbox.ts#sandboxPaths src/plugins/runners/docker.ts#dockerArgs src/run/execute.ts#openSession src/run/aside.ts#runAside src/mirror.ts#makeSandbox -->
+The shipped git plugin manages the mirror and checkouts, the engine manages publishing, and the runner executes commands. Local command containers use the host user's non-root ID, a read-only root, no Linux capabilities and a 512-process limit. Sessions get model credentials and bearers for selected tools. Step limits apply to sessions, scripts and checks. An aside uses its target step's limits. <!-- code: src/sandbox.ts#sandboxPaths src/plugins/runners/docker.ts#dockerArgs src/run/execute.ts#openSession src/run/aside.ts#runAside src/plugins/git.ts#makeGitWorkspaces -->
 
 ### Runners
 

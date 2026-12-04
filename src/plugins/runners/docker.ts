@@ -25,9 +25,9 @@ import {
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
 import { waitForLock } from '../../owner.ts';
-import { getCheckoutPaths } from '../../mirror.ts';
+import { getCheckoutPaths, readWorktreeAdmin } from '../git.ts';
 import { sandboxPaths, Runner } from '../../sandbox.ts';
-import { engineRoot, isAgentBranch, makeHostEnv, readGit, readWorktreeAdmin } from '../../git.ts';
+import { engineRoot, isAgentBranch, makeHostEnv, readGit } from '../../git.ts';
 import type { RunnerHost } from '../../plugin.ts';
 import {
   type Checkout,
