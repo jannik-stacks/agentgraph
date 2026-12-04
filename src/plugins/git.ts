@@ -5,7 +5,6 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -58,15 +57,6 @@ export const findDeadCheckouts = (data: string) => {
     }
   });
 };
-
-const removeCheckout = (data: string, id: string) =>
-  Promise.all(
-    [...Object.values(getCheckoutPaths(data, id)), getOpenedPath(data, id)].map(p =>
-      rm(p, { recursive: true, force: true }).catch(e => {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOTDIR') throw e;
-      })
-    )
-  );
 
 const Opened = Schema.Struct({
   dir: Schema.String,
@@ -520,32 +510,58 @@ const lockMirror = (mirror: string) =>
 const configured = new Set<string>();
 
 const removeOpened = (data: string, { dir, mirror }: typeof Opened.Type) =>
-  Effect.promise(() =>
-    Promise.all([
-      removeCheckout(data, basename(dir)),
-      mirror && rm(join(mirror, 'worktrees', basename(dir)), { recursive: true, force: true }),
-    ])
-  );
+  Effect.promise(async () => {
+    const id = basename(dir);
+    await Promise.all(
+      [...Object.values(getCheckoutPaths(data, id)), ...(mirror ? [join(mirror, 'worktrees', id)] : [])].map(p =>
+        rm(p, { recursive: true, force: true }).catch(e => {
+          if ((e as NodeJS.ErrnoException).code !== 'ENOTDIR') throw e;
+        })
+      )
+    );
+    await rm(getOpenedPath(data, id), { force: true });
+  });
+
+const saveRun = (work: Pick<Checkout, 'git'>, keep: string, saved: string, parents: string[], message: string) =>
+  Effect.gen(function* () {
+    const at = yield* readGit(work.git, ['rev-parse', '--verify', '-q', keep]).pipe(Effect.orElseSucceed(() => ''));
+    if (
+      at &&
+      at !== saved &&
+      (yield* readGit(work.git, ['rev-list', '--parents', '-n1', at])) === [at, ...parents].join(' ')
+    )
+      return;
+    yield* commitCheckout(work, keep, saved, parents, message);
+  });
 
 const closeCheckout = (data: string, dir: string) =>
   Effect.gen(function* () {
     const id = basename(dir);
     const path = getOpenedPath(data, id);
-    const claimed = `${path}.closing`;
-    const opened = yield* Effect.try({
-      try: () => {
-        renameSync(path, claimed);
-        return Schema.decodeUnknownSync(Schema.fromJsonString(Opened))(readFileSync(claimed, 'utf8'));
-      },
-      catch: () => makeInfraError(`${dir} is not an open checkout`),
-    });
-    if (opened.dir !== dir) return yield* makeInfraError(`${dir} is not an open checkout`);
+    const read = Effect.try({
+      try: () => readOpened(data, id),
+      catch: e => makeInfraError(`${path}: ${String(e)}`),
+    }).pipe(
+      Effect.filterOrFail(
+        (opened): opened is typeof Opened.Type => opened?.dir === dir,
+        () => makeInfraError(`${dir} is not an open checkout`)
+      )
+    );
+    yield* read;
+    yield* takeLock(`${path}.lock`);
+    const opened = yield* read;
     const { mirror, keep, saved = '', rev } = opened;
     if (mirror && keep) {
       const paths = getCheckoutPaths(data, id);
       const work = { dir, git: getCheckoutGit(mirror, paths) };
       yield* Effect.flatMap(readPublishedCommit(work), baseline =>
-        commitCheckout(work, keep, saved, [rev, saved, baseline], keep + (baseline && `\n\nbaseline ${baseline}`))
+        saveRun(
+          work,
+          keep,
+          saved,
+          [rev, saved, baseline].filter((p): p is string => !!p),
+          keep + (baseline && `\n\nbaseline ${baseline}`)
+        )
       ).pipe(
         Effect.tapError(() => Effect.promise(() => rename(`${dir}.owner`, `${dir}.failed`))),
         Effect.mapError(
@@ -553,9 +569,10 @@ const closeCheckout = (data: string, dir: string) =>
         ),
         Effect.orDie
       );
+      writeOpened(data, { dir, mirror });
     }
     yield* removeOpened(data, opened);
-  }).pipe(Effect.ensuring(Effect.promise(() => rm(`${getOpenedPath(data, basename(dir))}.closing`, { force: true }))));
+  }).pipe(Effect.scoped);
 
 export const removeDeadCheckouts = (data: string) =>
   Effect.gen(function* () {

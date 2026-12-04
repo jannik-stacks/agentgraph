@@ -13,6 +13,7 @@ import { readPlugins } from '../src/plugin.ts';
 import { readGit } from '../src/git.ts';
 import { CloseWorkspace, OpenWorkspace } from '../src/requests.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
+import type { Checkout } from '../src/types.ts';
 import { type GitOrigin, git, openGitRequests, runInProcess, tmp } from './kit.ts';
 
 const makeOrigin = () => {
@@ -171,6 +172,23 @@ it('writes no attempt after its save was interrupted', async () => {
   expect(readRef(origin, 'refs/agentgraph/attempts/1/1')).not.toBe('');
   expect(readRef(origin, 'refs/agentgraph/attempts/1/2')).toBe('');
   expect(git(origin, 'ls-tree', '--name-only', 'refs/agentgraph/runs/1')).toBe('a.txt\nb.txt');
+});
+
+it('finishes a close that was stopped while it saved the run', async () => {
+  const origin = makeOrigin();
+  const requests = openGitRequests({ data: tmp('workspaces-data'), origin, mirror: origin });
+  const work = (await requests().call(OpenWorkspace, { run: '1', from: 'main', owner: 'test' })) as Checkout;
+  writeFileSync(join(work.dir, 'b.txt'), 'b\n');
+  const release = await createLock(`${work.git.GIT_INDEX_FILE}.write.lock`);
+  const stop = new AbortController();
+  const stopped = requests(stop.signal).call(CloseWorkspace, { work: work.dir });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  stop.abort();
+  await stopped.catch(() => undefined);
+  await release();
+  await requests().call(CloseWorkspace, { work: work.dir });
+  expect(git(origin, 'ls-tree', '--name-only', 'refs/agentgraph/runs/1')).toBe('a.txt\nb.txt');
+  expect(existsSync(work.dir)).toBe(false);
 });
 
 it('stages a snapshot only once another process left the checkout index', async () => {
