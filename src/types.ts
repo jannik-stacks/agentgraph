@@ -54,7 +54,7 @@ const Waiting = Schema.optionalKey(
     Schema.Struct({ on: Schema.Literal('run'), id: Schema.String }),
     Schema.Struct({
       on: Schema.Literal('engine'),
-      error: Schema.optionalKey(Schema.Literals(['SandboxError', 'SessionStop', 'TrackerError'])),
+      error: Schema.optionalKey(Schema.String),
     }),
     Schema.Struct({ on: Schema.String.check(Schema.isPattern(ownerPattern)), why: Schema.String }),
   ])
@@ -86,7 +86,7 @@ export const Outcome = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal('back'), why: Schema.String }),
   Schema.Struct({ kind: Schema.Literal('ask'), question: Schema.String, waiting: Waiting }),
-  Schema.Struct({ kind: Schema.Literal('answer'), text: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('answer'), text: Schema.String, retried: Flag }),
   Schema.Struct({ kind: Schema.Literal('stop'), why: Schema.String, restarted: Flag }),
 ]);
 export type Outcome = typeof Outcome.Type;
@@ -151,7 +151,7 @@ const RunFields = {
   feedback: OptionalText,
   reported: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   answers: Schema.optionalKey(
-    Schema.mutable(Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String })))
+    Schema.mutable(Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String, retried: Flag })))
   ),
   reason: OptionalText,
   minutes: Schema.optionalKey(Positive),

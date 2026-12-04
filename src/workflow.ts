@@ -367,7 +367,10 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     const tries = run.tries >= step.tries ? step.tries - 1 : run.tries;
     const noRoundsLeft = run.tries < step.tries && step.back?.rounds !== undefined && taken >= step.back.rounds;
     const rounds = noRoundsLeft ? { ...run.rounds, [step.name]: taken - 1 } : run.rounds;
-    const answers = [...(run.answers ?? []), { question: formatReason(run) ?? '', answer: o.text }];
+    const answers = [
+      ...(run.answers ?? []),
+      { question: formatReason(run) ?? '', answer: o.text, ...(o.retried && { retried: o.retried }) },
+    ];
     const feedback = run.retried ? formatParagraphs([run.feedback, o.text]) : o.text;
     return { ...fresh(run), status: entered(step), tries, rounds, feedback, answers };
   }

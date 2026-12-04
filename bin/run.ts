@@ -709,8 +709,7 @@ async function report(i: Instance, issue: number, merged = false, written?: Awai
       if (why) console.log(why);
     }
   }
-  for (const line of await Effect.runPromise(readEngineErrors(makeInstanceHost({ data: i.data }).store, i.data, runs)))
-    console.log(line);
+  for (const line of readEngineErrors(i.data, runs)) console.log(line);
   const merge = result && !('why' in result) ? [`  git merge ${formatShellWord(result.ref)}`] : [];
   const steps = merged
     ? merge

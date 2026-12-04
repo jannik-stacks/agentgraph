@@ -2,7 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect, Redacted, Stream } from 'effect';
+import { Effect, Redacted } from 'effect';
 import { expect, it } from 'vitest';
 import { readInstallationReach } from '../src/plugins/github.ts';
 import { readEngineErrors } from '../src/engine.ts';
@@ -125,22 +125,10 @@ it('lists a run at its limits with what to do', () => {
   expect(findRunsWaitingOnPeople([limited]).flatMap(r => formatNextSteps(r))[0]).toBe(`a issue #3 is waiting: ${why}`);
 });
 
-const askedEngineError = (question: string) => ({
-  at: 'x',
-  step: 'implement',
-  outcome: { kind: 'ask' as const, question },
-  run: { step: 'implement', status: 'waiting' as const, tries: 0, rounds: {} },
-});
-
-it('names the last question an engine error asked and the trace file', async () => {
-  const trace = [
-    askedEngineError('SessionStop: first'),
-    { at: 'x', step: 'implement', setup: { ms: 1, exit: 0 } },
-    askedEngineError('SandboxError: root'),
+it('names the cause an engine error recorded and the trace file', () => {
+  const run = makeRun({ id: 'r', status: 'waiting', retried: true });
+  const runs = [
+    { ...run, waiting: { on: 'engine' as const, error: 'SandboxError: root' }, subject: makeIssueSubject(1) },
   ];
-  const runs = [{ ...makeRun({ id: 'r', status: 'waiting', retried: true }), subject: makeIssueSubject(1) }];
-  expect(await Effect.runPromise(readEngineErrors({ read: () => Stream.fromIterable(trace) }, '/d', runs))).toEqual([
-    'cause    SandboxError: root',
-    'trace    /d/r/trace.jsonl',
-  ]);
+  expect(readEngineErrors('/d', runs)).toEqual(['cause    SandboxError: root', 'trace    /d/r/trace.jsonl']);
 });

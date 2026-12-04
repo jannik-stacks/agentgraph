@@ -863,7 +863,7 @@ describe('a run parked by an engine error', () => {
       ...Array.from({ length: tries }, () => ({
         at: at(1),
         step,
-        outcome: { kind: 'answer' as const, text: retried },
+        outcome: { kind: 'answer' as const, text: retried, retried: true as const },
         run: { step, status: 'running' as const, tries: 0, rounds: {} },
       })),
       { at: last(), step, saved: { status: 'waiting' as const } },

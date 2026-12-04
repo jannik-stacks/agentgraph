@@ -504,7 +504,7 @@ const tellLine = (at: string) => ({
 
 describe('a tell to a run parked by an engine error', () => {
   const retry = (at: string): Trace => ({
-    ...makeOutcomeLine('implement', { kind: 'answer', text: engineRetry }, parked),
+    ...makeOutcomeLine('implement', { kind: 'answer', text: engineRetry, retried: true }, parked),
     at,
   });
   const engineRetry = 'Tried again after an engine error. Go on from where the run was.';

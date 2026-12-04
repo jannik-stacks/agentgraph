@@ -13,17 +13,14 @@ import { PullRead, runPullRequest } from './trackers.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
-export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, data: string, runs: readonly Run[]) =>
-  Effect.map(
-    Effect.forEach(
-      runs.filter(run => run.status === 'waiting' && run.retried),
-      run =>
-        Effect.map(Stream.runCollect(store.read(run.id)), trace => [
-          `cause    ${trace.flatMap(t => ('outcome' in t && t.outcome.kind === 'ask' ? [t.outcome.question] : [])).at(-1) ?? 'not traced'}`,
+export const readEngineErrors = (data: string, runs: readonly Run[]) =>
+  runs.flatMap(run =>
+    run.status === 'waiting' && run.retried
+      ? [
+          `cause    ${(run.waiting && 'error' in run.waiting && run.waiting.error) || 'not recorded'}`,
           `trace    ${getRecordPath(data, run.id, 'trace')}`,
-        ])
-    ),
-    lines => lines.flat()
+        ]
+      : []
   );
 
 export const makeInstanceHost = (
@@ -67,7 +64,7 @@ export const makeInstanceHost = (
             : yield* Effect.forEach([...new Set([issue, pull?.number ?? issue])], n =>
                 Effect.map(provided(readSubject(n)), t => ({ ...t, diff: n === pull?.number ? pull.diff : '' }))
               );
-        return { issues, runs, notes: yield* readEngineErrors(store, data, runs) };
+        return { issues, runs, notes: readEngineErrors(data, runs) };
       }).pipe(Effect.mapError(fail)),
     say: ({ issue, text }) =>
       (!tracker || tracker.local

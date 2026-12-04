@@ -21,7 +21,6 @@ import { type Applied, makeSubject, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
 import {
-  engineRetry,
   findRouter,
   formatEventKey,
   getReplyKey,
@@ -95,7 +94,7 @@ export const writeStatus = (w: Workflow, given: Run, graph: Graph) =>
           ...(from && { from }),
         });
       const thread = (t.pull ?? t.issue).number;
-      const answered = run.answers?.filter(a => a.answer !== engineRetry).length ?? 0;
+      const answered = run.answers?.filter(a => !a.retried).length ?? 0;
       const key = getSha(JSON.stringify([run.id, run.step, 'question', formatReason(run), answered, run.rounds]));
       yield* Effect.forEach(
         proposeQuestion(before, run, t, runs, subjects.tracker.studio, graph.registry.syntaxes[0], w.on.issues?.label),

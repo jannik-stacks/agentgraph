@@ -105,7 +105,7 @@ const isEngineRetryDue = (id: string) =>
   Effect.map(
     Effect.flatMap(Store, s => Stream.runCollect(s.read(id))),
     trace => {
-      const tries = trace.filter(t => 'outcome' in t && t.outcome.kind === 'answer' && t.outcome.text === engineRetry);
+      const tries = trace.filter(t => 'outcome' in t && t.outcome.kind === 'answer' && t.outcome.retried);
       const last = findLastMove(trace);
       return tries.length < 5 && (!last || Date.now() - Date.parse(last) >= 600_000 * 2 ** tries.length);
     }
@@ -322,7 +322,7 @@ const runAsideOn = (
           yield* s.traceAsk(run, why);
           yield* s.store.trace(run.id, { at: new Date().toISOString(), step: run.step, tried: { events, why } });
           s.defer?.(readIssueNumber(run.subject));
-          return { run: woken, failed: e._tag };
+          return { run: woken, failed: why };
         })
       )
     );
@@ -473,7 +473,9 @@ const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>
           const child = all.find(c => c.parent === parent.id && c.id === waited && c.status !== 'running');
           const due = !child && parent.waiting?.on === 'engine' && (yield* isEngineRetryDue(parent.id));
           if (!w || (!child && !due)) return;
-          const outcome: Outcome = { kind: 'answer', text: child ? formatSettled(child) : engineRetry };
+          const outcome: Outcome = child
+            ? { kind: 'answer', text: formatSettled(child) }
+            : { kind: 'answer', text: engineRetry, retried: true };
           const next = transition(w, parent, outcome);
           yield* record(parent, outcome, child ? next : yield* writeMovedStatus(w, parent, next, graph));
         })
