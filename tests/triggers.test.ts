@@ -36,7 +36,7 @@ describe('triggers', () => {
   it('still accepts on: pull_request and starts nothing from it', async () => {
     const where = world();
     const merge = graph.workflows.merge!;
-    expect(merge.on).toEqual({ pull_request: { branches: ['agentgraph/*'] } });
+    expect(merge.on).toEqual({ pull_request: {} });
     const { specs, run } = services(where, []);
     expect(await run(syncIssue({ ...graph, workflows: { merge } }))).toEqual([]);
     expect(specs).toEqual([]);

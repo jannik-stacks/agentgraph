@@ -138,9 +138,9 @@ describe('compileWorkflow', () => {
     expect(workflow!.on).toEqual({ feedback: trigger });
   });
 
-  it('reads a script step and branch filters', () => {
+  it('reads a script step', () => {
     const w = fixture('kit').workflows.merge!;
-    expect(w.on).toEqual({ pull_request: { branches: ['agentgraph/*'] } });
+    expect(w.on).toEqual({ pull_request: {} });
     expect(w.steps).toEqual([
       {
         name: 'merge',

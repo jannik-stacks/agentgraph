@@ -2,14 +2,11 @@ import { Schema } from 'effect';
 import { Move } from '../event.ts';
 import { makePlugin, type Trigger } from '../plugin.ts';
 
-const Names = Schema.mutable(Schema.Array(Schema.String));
-
 export const IssueTrigger = Schema.NullOr(
   Schema.Struct({
     label: Schema.optionalKey(Schema.String),
     column: Schema.optionalKey(Schema.String),
     project: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]+\/\d+$/, { message: 'owner/number' }))),
-    branches: Schema.optionalKey(Names),
   })
 );
 

@@ -12,10 +12,7 @@ export type Problem = { path: string; message: string };
 export type Workflow = Doc<{
   on: Record<string, unknown> &
     Partial<
-      Record<
-        'issues' | 'issue_comment' | 'pull_request',
-        { label?: string; column?: string; project?: string; branches?: string[] }
-      > &
+      Record<'issues' | 'issue_comment' | 'pull_request', { label?: string; column?: string; project?: string }> &
         Record<'dispatch' | 'conflict', object> & { feedback: { restarts?: boolean } }
     >;
   concurrency: NonNullable<(typeof WorkflowFrontmatter.Type)['concurrency']>;

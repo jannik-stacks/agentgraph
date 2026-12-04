@@ -171,7 +171,7 @@ const concurrency = {
 };
 
 const startsOn = (event: string, t: unknown) => {
-  const { label, branches }: { label?: string; branches?: string[] } = typeof t === 'object' && t !== null ? t : {};
+  const { label }: { label?: string } = typeof t === 'object' && t !== null ? t : {};
   return typeof t === 'string'
     ? `A trusted ${event.replace('_', ' ')} event reaches a live run as ${t}.`
     : label
@@ -180,9 +180,7 @@ const startsOn = (event: string, t: unknown) => {
         ? 'A run proposal from another workflow starts a run.'
         : event === 'feedback'
           ? 'What a trusted person says or pushes where another run worked starts a retro.'
-          : branches
-            ? `${event.replace('_', ' ')} on ${branches.join(', ')}: accepted, starts nothing yet.`
-            : `Each ${event.replace('_', ' ')} event starts a run.`;
+          : `Each ${event.replace('_', ' ')} event starts a run.`;
 };
 
 export const WorkflowDetails = ({ workflow }: { workflow: Workflow }) => (
