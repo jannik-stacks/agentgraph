@@ -1534,24 +1534,29 @@ export const github = ({
       const listening = listen && id && key && secret && { ...listen, secret, app: { id: Redacted.value(id), key } };
       if (listen && !listening)
         throw new Error('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
+      const request = requester();
+      let slug: string | undefined;
+      const readAppLogin = async (app: Parameters<typeof readAppSlug>[0]) =>
+        (slug ??= await Effect.runPromise(readAppSlug(app, request)));
       const poll = pollEvery(context, async (i, since) => {
         await githubIntake({ ...context, instances: [i] }).catch((e: Error) =>
           context.log(`intake ${i.name}: ${e.message}`)
         );
         const events = await i.readEvents(since);
-        await startClosedRuns(context.engine, i, async () => events).catch((e: Error) => context.log(e.message));
+        const self = async () => `${await readAppLogin(readApp({ repo: i.repo, env: context.env }).app)}[bot]`;
+        await startClosedRuns(context.engine, i, { since, read: async () => events, self }).catch((e: Error) =>
+          context.log(e.message)
+        );
         return events;
       });
       if (!listening) return poll.stop;
-      const request = requester();
-      let slug: string | undefined;
-      const readAppLogin = async () => (slug ??= await Effect.runPromise(readAppSlug(listening.app, request)));
-      const webhook = await startGithubWebhook(listening, context, { poke: poll.poke, readAppLogin }).catch(
-        async (e: unknown) => {
-          await poll.stop();
-          throw e;
-        }
-      );
+      const webhook = await startGithubWebhook(listening, context, {
+        poke: poll.poke,
+        readAppLogin: () => readAppLogin(listening.app),
+      }).catch(async (e: unknown) => {
+        await poll.stop();
+        throw e;
+      });
       return async () => {
         await webhook.stop();
         await poll.stop();

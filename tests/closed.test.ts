@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { compileTriggers } from '../src/folder.ts';
+import type { Event } from '../src/event.ts';
 import { type Engine, makePluginFiles, readPlugins, type WatchInstance } from '../src/plugin.ts';
 import { startClosedRuns } from '../src/plugins/closed.ts';
 import { github } from '../src/plugins/github.ts';
@@ -17,6 +18,8 @@ import { findStatus, issuePath, makeIssueSubject, tmp, writeIssueAt } from './ki
 import { bodies, closing, say, services, world } from './world.ts';
 
 const small = makeTestGraph('graph');
+const pass = (engine: Engine, i: WatchInstance, events: Event[], since = '2026-10-16T00:00:00.000Z') =>
+  startClosedRuns(engine, i, { since, read: async () => events, self: async () => 'agentgraph[bot]' });
 const { branch: _branch, ...unbranched } = small.workflows.issue!;
 const retro = {
   ...unbranched,
@@ -63,11 +66,11 @@ it('starts a closed workflow once on the issue after its run ends', async () => 
     files: makePluginFiles(tmp('closed'), 'github'),
     readEvents: async () => [],
   };
-  await startClosedRuns(engine, instance, async () => [shut]);
+  await pass(engine, instance, [shut]);
   expect(started).toEqual([]);
   await run(Effect.flatMap(Store, s => s.put({ ...work, status: 'done', ended: '2026-10-16T00:00:03.000Z' })));
-  await startClosedRuns(engine, instance, async () => [shut]);
-  await startClosedRuns(engine, instance, async () => [shut]);
+  await pass(engine, instance, [shut]);
+  await pass(engine, instance, [shut]);
   expect(started.map(r => [r.workflow, r.subject.id])).toEqual([['retro', '7']]);
   const before = bodies(await run(readSubject(7)));
   const ended = await run(runSteps(retro, started[0]!, graph));
@@ -91,8 +94,9 @@ it('loads a workflow that starts on a closed issue and on a schedule, and refuse
   ]);
 });
 
-const makeClosedEngine = (runs: Record<string, Run[]>, failures = 0) => {
+const makeClosedEngine = (runs: Record<string, Run[]>, failures = 0, files?: WatchInstance['files']) => {
   const started: string[] = [];
+  const saved: (string | undefined)[] = [];
   let fail = failures;
   const engine = {
     listRuns: async ({ instance, subject }: { instance?: string; subject?: string }) =>
@@ -100,6 +104,7 @@ const makeClosedEngine = (runs: Record<string, Run[]>, failures = 0) => {
         (instance ?? name) === name ? all.filter(r => r.subject.id === subject) : []
       ),
     startRun: async ({ instance, workflow, subject }: { instance: string; workflow: string; subject: string }) => {
+      if (files) saved.push(await files.read('closed.json'));
       if (fail-- > 0) throw new Error('busy');
       const id = `retro-${started.length}`;
       const made = begin(retro, {
@@ -112,7 +117,7 @@ const makeClosedEngine = (runs: Record<string, Run[]>, failures = 0) => {
       return made;
     },
   } as unknown as Engine;
-  return { engine, started };
+  return { engine, started, saved };
 };
 const worked = (started: string): Run => ({
   ...begin(small.workflows.issue!, { id: `work-${started}`, subject: makeIssueSubject(7), started }),
@@ -129,18 +134,21 @@ const watched = (name = 'a'): WatchInstance => ({
 
 it('starts nothing on a close whose worked run belongs to another instance', async () => {
   const { engine, started } = makeClosedEngine({ a: [], b: [worked('2026-10-16T00:00:01.000Z')] });
-  await startClosedRuns(engine, watched(), async () => [closing(7, '2026-10-16T00:00:03.000Z')]);
+  await pass(engine, watched(), [closing(7, '2026-10-16T00:00:03.000Z')]);
   expect(started).toEqual([]);
 });
 
-it('starts nothing on an untrusted close, fresh or held', async () => {
+it('starts on a close by its own identity and on no other untrusted close', async () => {
   const { engine, started } = makeClosedEngine({ a: [worked('2026-10-16T00:00:01.000Z')] });
-  const i = watched();
-  const untrusted = { ...closing(7, '2026-10-16T00:00:03.000Z'), trusted: false };
-  await startClosedRuns(engine, i, async () => [untrusted]);
-  await i.files.write('closed.json', JSON.stringify({ held: [untrusted], started: [] }));
-  await startClosedRuns(engine, i, async () => []);
-  expect(started).toEqual([]);
+  const close = (actor: string) => ({
+    ...closing(7, '2026-10-16T00:00:03.000Z'),
+    id: actor,
+    actor,
+    bot: true,
+    trusted: false,
+  });
+  await pass(engine, watched(), [close('other[bot]'), close('agentgraph[bot]')]);
+  expect(started).toEqual(['a retro #7']);
 });
 
 it('starts once per close and workflow, whatever runs started after it', async () => {
@@ -155,7 +163,7 @@ it('starts once per close and workflow, whatever runs started after it', async (
   const second = closing(7, '2026-10-16T00:00:05.000Z');
   const counts = [];
   for (const events of [[first], [first], [first, second]]) {
-    await startClosedRuns(engine, i, async () => events);
+    await pass(engine, i, events);
     counts.push(started.length);
   }
   expect(counts).toEqual([1, 1, 2]);
@@ -164,7 +172,26 @@ it('starts once per close and workflow, whatever runs started after it', async (
 it('keeps a close whose start failed and starts it on the next pass', async () => {
   const { engine, started } = makeClosedEngine({ a: [worked('2026-10-16T00:00:01.000Z')] }, 1);
   const i = watched();
-  await startClosedRuns(engine, i, async () => [closing(7, '2026-10-16T00:00:03.000Z')]);
-  await startClosedRuns(engine, i, async () => []);
+  await pass(engine, i, [closing(7, '2026-10-16T00:00:03.000Z')]);
+  await pass(engine, i, []);
   expect(started).toEqual(['a retro #7']);
 });
+
+it('records each start before the next one, so a crash in between starts nothing twice', async () => {
+  const i = { ...watched(), on: { issue: {}, retro: { closed: {} }, notes: { closed: {} } } };
+  const { engine, saved } = makeClosedEngine({ a: [worked('2026-10-16T00:00:01.000Z')] }, 0, i.files);
+  await pass(engine, i, [closing(7, '2026-10-16T00:00:03.000Z')]);
+  expect(saved[1]).toContain('retro');
+});
+
+it('forgets a finished close once the poller can no longer replay it', async () => {
+  const { engine, started } = makeClosedEngine({ a: [worked('2026-10-16T00:00:01.000Z')] });
+  const i = watched();
+  const close = closing(7, '2026-10-16T00:00:03.000Z');
+  await pass(engine, i, [close]);
+  await pass(engine, i, [], '2026-10-16T00:00:02.000Z');
+  const kept = await i.files.read('closed.json');
+  await pass(engine, i, [], '2026-10-16T00:00:04.000Z');
+  expect([started.length, kept?.includes(close.id), await i.files.read('closed.json')]).toEqual([1, true, '{}']);
+});
+

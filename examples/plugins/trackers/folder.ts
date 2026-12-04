@@ -94,8 +94,12 @@ const watchTrackerEdits: PluginWatch = async context => {
   const watchers = new Map<string, FSWatcher>();
   const edited = new Set<string>();
   let taking: Promise<void> | undefined;
-  const poll = pollEvery(context, (i, since) =>
-    startClosedRuns(context.engine, i, () => i.readEvents(since)).then(() => [])
+  const poll = pollEvery(
+    context,
+    (i, since) =>
+      startClosedRuns(context.engine, i, { since, read: () => i.readEvents(since), self: async () => me }).then(
+        () => []
+      )
   );
   const update = async () => {
     const instances = await context.readInstances();
