@@ -1,42 +1,89 @@
 import '@xyflow/react/dist/style.css'
 import { Background, Controls, ReactFlow, useEdgesState, useNodesState, type Edge, type Node } from '@xyflow/react'
-import { useEffect, useMemo, useState } from 'react'
+import { forceCollide, forceLink, forceManyBody, forceRadial, forceSimulation, forceY, type SimulationNodeDatum } from 'd3-force'
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import data from './primitives.json'
 
 type P = (typeof data.primitives)[number]
-const W = 220, H = 64, GAP = 16, INDENT = 24
 const byName = new Map(data.primitives.map((p) => [p.name, p]))
-const label = (p: P) => `${p.lines} lines, tests ${p.testLines}`
+const fanIn = new Map(data.primitives.map((p) => [p.name, data.links.filter((l) => l.to === p.name).length]))
 
-function layout(): Node[] {
-  const seen = new Set<string>()
-  const maxLevel = Math.max(0, ...data.primitives.map((p) => p.level))
-  const colW = W + maxLevel * INDENT + 60
-  const nodes: Node[] = []
-  const visit = (p: P, col: number, row: { y: number }) => {
-    if (seen.has(p.name)) return
-    seen.add(p.name)
-    nodes.push({
-      id: p.name, position: { x: col * colW + p.level * INDENT, y: row.y },
-      data: { label: <div><b>{p.name}</b><br /><small>{label(p)}</small></div> },
-      style: { width: W, height: H, fontSize: 12, padding: 4, border: `${p.level === 0 ? 2 : 1}px ${p.docs.length || !p.files.length ? 'solid' : 'dashed'} ${p.level === 0 ? '#2563eb' : '#888'}`, background: p.level === 0 ? '#eff6ff' : '#fff' },
-    })
-    row.y += H + GAP
-    for (const c of data.primitives.filter((c) => c.under === p.name)) visit(c, col, row)
-  }
-  data.primitives.filter((p) => !p.under || !byName.has(p.under)).forEach((p, i) => visit(p, i, { y: 0 }))
-  return nodes
+const DEFAULTS = { imports: 0.3, relies: 0.1, parent: 0.3, push: 300, size: 2, busy: 0.5, levels: 0.1 }
+type V = typeof DEFAULTS
+const SLIDERS: [keyof V, string, number, number, number][] = [
+  ['imports', 'pull along imports', 0, 1, 0.05],
+  ['relies', 'pull along relies on', 0, 1, 0.05],
+  ['parent', 'stay near parent', 0, 1, 0.05],
+  ['push', 'push apart', 0, 1000, 10],
+  ['size', 'size by lines', 0, 4, 0.1],
+  ['busy', 'busy ones to the middle', 0, 2, 0.05],
+  ['levels', 'levels top to bottom', 0, 1, 0.05],
+]
+const load = (): V => {
+  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('primitives-forces') ?? '{}') } } catch { return DEFAULTS }
 }
 
+type S = SimulationNodeDatum & { p: P; w: number; h: number }
+const sn: S[] = data.primitives.map((p) => ({ p, w: 220, h: 64 }))
+const byId = new Map(sn.map((s) => [s.p.name, s]))
+const sim = forceSimulation(sn).stop()
+
+function configure(v: V) {
+  for (const s of sn) {
+    const k = Math.sqrt(s.p.lines)
+    s.w = 110 + v.size * k * 2
+    s.h = 40 + (v.size * k) / 2
+  }
+  const weight: Record<string, number> = { under: v.parent, imports: v.imports, relies: v.relies }
+  const links = [
+    ...sn.filter((s) => s.p.under && byId.has(s.p.under)).map((s) => ({ source: byId.get(s.p.under!)!, target: s, kind: 'under', count: 5 })),
+    ...data.links.map((l) => ({ source: byId.get(l.from)!, target: byId.get(l.to)!, kind: l.kind, count: l.count })),
+  ]
+  sim
+    .force('link', forceLink<S, (typeof links)[number]>(links).distance(160).strength((l) => (weight[l.kind] * Math.min(l.count, 5)) / 5))
+    .force('charge', forceManyBody<S>().strength((s) => -v.push * (1 + (v.size * Math.sqrt(s.p.lines)) / 20)))
+    .force('collide', forceCollide<S>((s) => s.w / 2))
+    .force('middle', forceRadial<S>(0, 0).strength((s) => Math.min(1, (v.busy * fanIn.get(s.p.name)!) / 50)))
+    .force('levels', forceY<S>((s) => s.p.level * 160).strength(v.levels))
+}
+
+const make = (s: S): Node => {
+  const p = s.p
+  return {
+    id: p.name, position: { x: (s.x ?? 0) - s.w / 2, y: (s.y ?? 0) - s.h / 2 }, width: s.w, height: s.h,
+    data: { label: <div><b>{p.name}</b> <small>({fanIn.get(p.name)} in)</small><br /><small>{p.lines} lines, tests {p.testLines}</small></div> },
+    style: { width: s.w, height: s.h, fontSize: 12, padding: 4, border: `${p.level === 0 ? 2 : 1}px ${p.docs.length || !p.files.length ? 'solid' : 'dashed'} ${p.level === 0 ? '#2563eb' : '#888'}`, background: p.level === 0 ? '#eff6ff' : '#fff' },
+  }
+}
+
+const pin = (n: Node, on: boolean) => {
+  const s = byId.get(n.id)!
+  s.fx = on ? n.position.x + s.w / 2 : null
+  s.fy = on ? n.position.y + s.h / 2 : null
+  sim.alphaTarget(on ? 0.3 : 0).restart()
+}
+
+configure(load())
+sim.tick(250)
+const initial = sn.map(make)
+
 function App() {
-  const initial = useMemo(layout, [])
-  const [nodes, setNodes, onNodesChange] = useNodesState(initial)
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(initial)
+  const [v, setV] = useState(load)
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
   const [sel, setSel] = useState<string | null>(null)
   const [imports, setImports] = useState(true)
   const [relies, setRelies] = useState(true)
-  useEffect(() => setNodes(layout()), [setNodes])
+  useEffect(() => {
+    sim.on('tick', () => setNodes(sn.map(make)))
+    return () => void sim.on('tick', null)
+  }, [setNodes])
+  useEffect(() => {
+    configure(v)
+    try { localStorage.setItem('primitives-forces', JSON.stringify(v)) } catch {}
+    sim.alpha(0.6).restart()
+  }, [v])
   useEffect(() => {
     const e: Edge[] = []
     for (const p of data.primitives) if (p.under && byName.has(p.under)) e.push({ id: `u:${p.name}`, source: p.under, target: p.name, style: { stroke: '#bbb', strokeWidth: 1 } })
@@ -61,8 +108,18 @@ function App() {
         <div style={{ position: 'absolute', zIndex: 5, top: 8, left: 8, background: '#fffe', padding: 6, fontSize: 13 }}>
           <label><input type="checkbox" checked={imports} onChange={(e) => setImports(e.target.checked)} /> show import links</label>{' '}
           <label><input type="checkbox" checked={relies} onChange={(e) => setRelies(e.target.checked)} /> show relies links</label>
+          <div style={{ marginTop: 6 }}>
+            {SLIDERS.map(([k, name, min, max, step]) => (
+              <label key={k} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <span style={{ width: 150 }}>{name}</span>
+                <input type="range" min={min} max={max} step={step} value={v[k]} onChange={(e) => setV({ ...v, [k]: +e.target.value })} />
+                <span style={{ width: 36 }}>{v[k]}</span>
+              </label>
+            ))}
+            <button onClick={() => setV(DEFAULTS)}>reset</button>
+          </div>
         </div>
-        <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeClick={(_, n) => setSel(n.id)} onPaneClick={() => setSel(null)} fitView minZoom={0.1}>
+        <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeClick={(_, n) => setSel(n.id)} onPaneClick={() => setSel(null)} onNodeDragStart={(_, n) => pin(n, true)} onNodeDrag={(_, n) => pin(n, true)} onNodeDragStop={(_, n) => pin(n, false)} fitView minZoom={0.1}>
           <Background /><Controls />
         </ReactFlow>
       </div>
