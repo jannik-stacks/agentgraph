@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { access, mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -457,4 +457,13 @@ export default { ...config, plugins: [...config.plugins, makeRunnerPlugin({ name
     expectTypeOf<(host: { url: string }) => typeof runner>().not.toExtend<RunnerFactory>();
     expectTypeOf<(host: RunnerHost) => string>().not.toExtend<RunnerFactory>();
   });
+});
+
+it('builds every shipped plugin a settings key can name', async () => {
+  const root = join(import.meta.dirname, '..');
+  const index = await readFile(join(root, 'src/plugins/index.ts'), 'utf8');
+  const shipped = [...index.matchAll(/^import \w+ from '\.\/(\w+)\.ts';$/gm)].map(m => `src/plugins/${m[1]}.ts`);
+  const { scripts } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  expect(shipped).toContain('src/plugins/git.ts');
+  for (const path of shipped) expect(scripts.build.split(' ')).toContain(path);
 });
