@@ -132,8 +132,6 @@ export const getReplyKey = (id: string, key?: string, kind = 'answer') => getSha
 const readHandled = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('handled' in t ? t.handled.events : [])));
 const readOwned = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('owned' in t ? t.owned.events : [])));
 
-export const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
-
 export const writeHandled = (run: Pick<Run, 'id' | 'step'>, events: readonly string[], why?: string) =>
   events.length === 0
     ? Effect.void

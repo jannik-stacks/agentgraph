@@ -68,7 +68,6 @@ import {
   getReplyKey,
   isAnsweredBy,
   writeHandled,
-  engineRetry,
 } from './events.ts';
 import { writeMovedStatus, writeStatus, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
@@ -453,7 +452,11 @@ const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>
           if (!w || (!child && !due)) return;
           const outcome: Outcome = child
             ? { kind: 'answer', text: formatSettled(child) }
-            : { kind: 'answer', text: engineRetry, retried: true };
+            : {
+                kind: 'answer',
+                text: 'Tried again after an engine error. Go on from where the run was.',
+                retried: true,
+              };
           const next = transition(w, parent, outcome);
           yield* record(parent, outcome, child ? next : yield* writeMovedStatus(w, parent, next, graph));
         })
