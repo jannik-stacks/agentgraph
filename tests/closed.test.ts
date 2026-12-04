@@ -32,7 +32,7 @@ const retro = {
 };
 const graph = { ...small, workflows: { issue: small.workflows.issue!, retro } };
 
-it('starts a closed workflow from the tracker's start pass, as loop --once and the foreground run it', async () => {
+it('starts a closed workflow from the tracker start pass, as loop --once and the foreground run it', async () => {
   const where = world();
   writeIssueAt(
     issuePath(where.tracker, 7),
