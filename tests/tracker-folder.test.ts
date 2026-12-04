@@ -9,7 +9,7 @@ import { isTemplateBranch } from '../src/workflow.ts';
 import { findBranchPull } from '../src/event.ts';
 import { waitForLock } from '../src/owner.ts';
 import { findSubjects, readSubject, writeSubject, type Subjects } from '../src/subjects.ts';
-import { makeTestContext, tmp } from './kit.ts';
+import { makeTestContext, tmp, unusedEngine } from './kit.ts';
 
 const readOpenNumbers = (dir: string) =>
   Effect.runPromise(findSubjects({ state: 'open' }).pipe(Effect.provide(makeFolderLayer(dir)))).then(issues =>
@@ -106,6 +106,7 @@ describe('folder watch', () => {
     const sweeps: unknown[] = [];
     const stop = await folder().watch!({
       ...makeTestContext(),
+      engine: unusedEngine,
       readInstances: async () => [
         {
           name: 'a',

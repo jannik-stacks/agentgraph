@@ -855,7 +855,7 @@ async function serveLocked(
   const halted = AbortSignal.any([stopping.signal, done.signal]);
   const selected = formatInstanceFlags(i.checkout, root, basename(i.dir));
   let why = '';
-  const sync = (poll?: true) =>
+  const startHere = (more: Pick<Parameters<typeof start>[0], 'poll' | 'instruction' | 'queue'>) =>
     start(
       {
         graph: scope.settings.graph!,
@@ -866,11 +866,15 @@ async function serveLocked(
         setup: { ...scope, tracker: setup },
         slots,
         ...(pool && { pool }),
-        ...(poll && { poll }),
+        ...more,
       },
       undefined,
       halted
-    ).catch((e: unknown) => (halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])));
+    );
+  const sync = (poll?: true) =>
+    startHere(poll ? { poll } : {}).catch((e: unknown) =>
+      halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])
+    );
   let lapping: Promise<void> | undefined;
   let again = false;
   const lap = () => {
@@ -912,6 +916,7 @@ async function serveLocked(
           },
           ...(setup.dir !== undefined && { dir: setup.dir }),
           readEvents: since => readTrackerEvents(setup, loaded!, scope.config, since),
+          drive: instruction => startHere({ instruction, queue: true }),
           lap,
           sweep: () => woken?.abort(),
         });

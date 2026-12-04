@@ -23,7 +23,7 @@ import type { Applied, Event, EventCall, Move, Issue, IssueStatus, Subject } fro
 import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPluginName } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { makePriceUsd, readPricesPath, type TokenCounts } from './prices.ts';
-import { formatNeeds, type RequestHook, type RequestHost, makeHandler } from './define.ts';
+import { type Engine, formatNeeds, type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
@@ -31,6 +31,7 @@ import { ContainerSettings, Handle, makeDockerArgs, makeProcessArgs, PluginDescr
 import type { Run, Trace } from './types.ts';
 import {
   type CheckLogin,
+  engineRequests,
   ReadCredential,
   ReadInstances,
   type Requests,
@@ -88,10 +89,11 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
   Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
 export { issueStatuses, PositiveInt } from './event.ts';
-export { type RequestContext, definePlugin, makeHandler, optional } from './define.ts';
+export { type Engine, type RequestContext, definePlugin, makeHandler, optional } from './define.ts';
 export { FindSubjects, findSubjects, ReadBase, ReadEvents, ReadSubject } from './subjects.ts';
 export {
   CheckLogin,
+  engineRequests,
   ReadInstances,
   readRequest,
   Refused,
@@ -125,6 +127,7 @@ export type WatchInstance = {
 export type WatchContext<S = undefined> = PluginContext<S> & {
   readonly signal?: AbortSignal;
   readInstances: () => Promise<WatchInstance[]>;
+  engine: Engine;
   deliver: (delivery: {
     instance: string;
     events: readonly Event[];
@@ -454,7 +457,7 @@ export const readPlugins = async (
   const claims: KeyClaim[] = [];
   const watches: Record<
     string,
-    (host: PluginHost & Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>
+    (host: PluginHost & Pick<WatchContext, 'readInstances' | 'engine' | 'deliver'>) => Promise<() => Promise<void>>
   > = {};
   const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
   const offered: Record<string, string[]> = {};
@@ -470,6 +473,16 @@ export const readPlugins = async (
         ...makeHandler(ReadInstances, (_, { readInstances }) =>
           readInstances ? readInstances() : Promise.reject(new Error('instances.read is open to watches only'))
         ),
+        ...Object.assign(
+          {},
+          ...Object.entries(engineRequests).map(([name, request]) =>
+            makeHandler(request, (payload, { engine }) =>
+              engine
+                ? (engine[name as keyof Engine] as (payload: unknown) => Promise<never>)(payload)
+                : Promise.reject(new Error(`${request._tag} is open to watches only`))
+            )
+          )
+        ),
         ...makeHandler(ReadCredential, ({ reference }, host) =>
           readCredential(reference, host, table.handlers.get(RunCommand._tag)?.plugin)
         ),
@@ -478,14 +491,14 @@ export const readPlugins = async (
   ];
   const openRequests = (
     plugin: string,
-    h: PluginHost & Partial<Pick<WatchContext, 'readInstances'> & Pick<RequestHost, 'repo' | 'tracker'>>,
+    h: PluginHost & Partial<Pick<WatchContext, 'readInstances' | 'engine'> & Pick<RequestHost, 'repo' | 'tracker'>>,
     signal = new AbortController().signal,
     subject?: Subject,
     operation = plugin === 'engine' ? randomUUID() : plugin
   ) =>
     makeDispatch(table, other => ({
       ...contexts[other]!(h),
-      ...Struct.pick(h, ['readInstances', 'repo', 'tracker']),
+      ...Struct.pick(h, ['readInstances', 'engine', 'repo', 'tracker']),
       signal,
     }))(plugin, { caller: 'engine', subject, operation });
   const pages: Record<

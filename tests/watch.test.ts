@@ -15,11 +15,11 @@ import { pickReadyEvents, pollEvery } from '../src/plugins/poll.ts';
 import { findPathUnder, readFileUnder } from '../src/read.ts';
 import { appendInboxEvents, readInbox, writeInboxAcks } from '../src/run/inbox.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
-import { makeTestContext } from './kit.ts';
+import { makeTestContext, unusedEngine } from './kit.ts';
 import { makeTestEvent } from './world.ts';
 
 type WatchHostContext = Parameters<Parameters<ReturnType<typeof makeWatchHost>['serve']>[0]['watches'][string]>[0];
-const graph = { workflows: {}, registry: { triggers: {} } };
+const graph = { workflows: {} };
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'agentgraph-watch-'));
 
@@ -33,6 +33,7 @@ const makePluginFiles = async (data: string) => {
     graph,
     tracker: 'p',
     readEvents: async () => [],
+    drive: async () => [],
     lap: () => {},
     sweep: () => {},
     watches: { p: async c => ((context = c), async () => {}) },
@@ -71,6 +72,7 @@ const watchOnce = async (events: Event[], cursor?: string) => {
   };
   const context: WatchContext = {
     ...makeTestContext(),
+    engine: unusedEngine,
     readInstances: async () => [instance],
     deliver: async ({ events: chunk }) => (chunks.push(chunk.length), { added: chunk.length, dropped: 0 }),
   };
@@ -119,6 +121,7 @@ describe('pollEvery', () => {
     };
     const context: WatchContext = {
       ...makeTestContext(),
+      engine: unusedEngine,
       readInstances: async () => [instance],
       deliver: async () => ({ added: 0, dropped: 0 }),
     };
@@ -143,6 +146,7 @@ describe('pollEvery', () => {
     const reads: string[] = [];
     const context: WatchContext = {
       ...makeTestContext(),
+      engine: unusedEngine,
       readInstances: async () => [{ name: 'a', repo: 'o/r', every: 60, on: {}, files, readEvents: async () => [] }],
       deliver: async ({ events: chunk }) => (delivered.push(chunk.map(m => m.id)), { added: chunk.length, dropped: 0 }),
     };
@@ -267,6 +271,7 @@ const makeServed = (plugin: string, name: string, watch?: PluginWatch) => ({
   graph,
   tracker: plugin,
   readEvents: async () => [],
+  drive: async () => [],
   lap: () => {},
   sweep: () => {},
   watches: watch ? { [plugin]: (more: WatchHostContext) => watch({ ...makeTestContext(), ...more }) } : {},
@@ -299,50 +304,26 @@ describe('watch', () => {
     await watching.stop();
   });
 
-  it('stamps each delivered event with its plugin and refuses events the plugin may not send', async () => {
+  it('stamps each delivered event with its plugin and takes events only from the tracker', async () => {
     const contexts: Record<string, WatchContext> = {};
-    const keep: (name: string) => PluginWatch = name => async c => ((contexts[name] = c), async () => {});
-    const served = {
-      ...makeServed('github', 'a', keep('github')),
-      watches: {},
-      graph: { workflows: {}, registry: { triggers: { schedule: { plugin: 'schedule' } } as never } },
-    };
+    const served = makeServed('github', 'a');
     served.watches = Object.fromEntries(
       ['github', 'schedule'].map(name => [
         name,
-        (more: WatchHostContext) => keep(name)({ ...makeTestContext(), ...more }),
+        async (more: WatchHostContext) => ((contexts[name] = { ...makeTestContext(), ...more }), async () => {}),
       ])
     );
     const watching = makeWatchHost();
     await watching.serve(served);
     const at = new Date().toISOString();
-    const trigger = (key: string) =>
-      makeTestEvent({
-        id: key,
-        issue: 7,
-        kind: 'trigger',
-        actor: 'clock',
-        trusted: false,
-        at,
-        trigger: { workflow: 'w', key },
-      });
     expect([
       await contexts.schedule!.deliver({ instance: 'a', events: [commit(at, 1)] }),
-      await contexts.schedule!.deliver({ instance: 'a', events: [trigger('stars')] }),
-      await contexts.github!.deliver({ instance: 'a', events: [trigger('schedule')] }),
-      await contexts.schedule!.deliver({ instance: 'a', events: [trigger('schedule')] }),
       await contexts.github!.deliver({ instance: 'a', events: [commit(at, 2)] }),
-      readInbox(served.data).pending.map(p => [p.event.id, p.event.plugin, p.event.trusted]),
+      readInbox(served.data).pending.map(p => [p.event.id, p.event.plugin]),
     ]).toEqual([
-      { why: 'plugin schedule: a commit event comes only from the tracker github' },
-      { why: 'plugin schedule: it does not claim the on key stars' },
-      { why: 'plugin github: it does not claim the on key schedule' },
+      { why: 'plugin schedule: events come only from the tracker github' },
       { added: 1, dropped: 0 },
-      { added: 1, dropped: 0 },
-      [
-        ['schedule', 'schedule', true],
-        ['c2', 'github', true],
-      ],
+      [['c2', 'github']],
     ]);
     await watching.stop();
   });
@@ -364,6 +345,7 @@ describe('watch', () => {
       every: 5,
       data,
       readEvents: async (at: string) => (since.push(at), [{ ...old, trusted: false }]),
+      drive: async () => [],
       lap: () => laps.push(1),
       sweep: () => {},
     };

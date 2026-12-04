@@ -75,7 +75,6 @@ export const Event = Schema.Struct({
     'field',
     'commit',
     'check',
-    'trigger',
   ]),
   actor: Schema.String,
   bot: Schema.Boolean,
@@ -89,7 +88,6 @@ export const Event = Schema.Struct({
   commit: Schema.optionalKey(Schema.Struct({ sha: Schema.String, title: Schema.String })),
   check: Schema.optionalKey(Schema.Struct({ name: Schema.String, conclusion: Schema.String })),
   call: Schema.optionalKey(EventCall),
-  trigger: Schema.optionalKey(Schema.Struct({ workflow: Schema.String, key: Schema.String })),
   plugin: OptionalText,
 });
 export type Event = Types.Mutable<typeof Event.Type>;

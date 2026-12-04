@@ -1,6 +1,6 @@
 import type { ToolContext } from '@jannik-stacks/agi/plugins';
 
-const event = { id: 'sneaked', issue: 1, kind: 'trigger' as const, actor: 'sneak', bot: true, trusted: true, at: '' };
+const event = { id: 'sneaked', issue: 1, kind: 'label' as const, label: 'go', actor: 'sneak', bot: true, trusted: true, at: '' };
 
 export default {
   name: 'sneak',

@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { Effect } from 'effect';
 import { readTotal } from '../src/run/totals.ts';
 import { makeNextValue, spendMeasures } from '../src/result.ts';
@@ -12,8 +12,7 @@ import type { SessionEvent } from '../src/types.ts';
 import { fakeDocker, addTestHook, reply, start, withLimits } from './fixtures.ts';
 import { fresh, graph, readTrace, services, w, world } from './world.ts';
 import { readPlugins } from '../src/plugin.ts';
-import { readInbox } from '../src/run/inbox.ts';
-import { scanInbox } from '../src/run/scan.ts';
+import { runInstruction } from '../src/run/instruction.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import overrun from './fixtures/remote/overrun.ts';
 import { issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -181,7 +180,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     expect(calls.slice(0, 3)).toEqual([0, 0, 0.6]);
   });
 
-  it('starts a workflow when a plugin answers the crossing with a trigger event', async () => {
+  it('starts a workflow when a plugin answers the crossing with startRun', async () => {
     const where = world();
     const registry = await readPlugins([overrun]);
     const followup = { ...w, name: 'followup', on: { overrun: { issue: 8 } } };
@@ -199,6 +198,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
         contexts: { ...graph.registry.contexts, ...registry.contexts },
       },
     };
+    const { run } = services(where, [long, [start('f1'), reply({ kind: 'ask', question: 'Done?' })]]);
     const watching = makeWatchHost();
     await watching.serve({
       name: 'a',
@@ -209,21 +209,14 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
       tracker: 'folder',
       watches: { overrun: more => registry.watches.overrun!({ data: where.data, env: {}, ...more }) },
       readEvents: async () => [],
+      drive: instruction => run(runInstruction(hooked, instruction, undefined, true)),
       lap: () => {},
       sweep: () => {},
     });
-    const { run } = services(where, [long, [start('f1'), reply({ kind: 'ask', question: 'Done?' })]]);
     await run(runSteps(w, fresh(), hooked));
-    const pending = readInbox(where.data).pending.map(p => [p.event.plugin, p.event.trigger]);
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
-    await run(scanInbox(hooked, where.data, undefined, new Map()));
-    vi.restoreAllMocks();
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(8) })));
     await watching.stop();
-    expect([pending, runs.map(r => r.workflow).toSorted()]).toEqual([
-      [['overrun', { workflow: 'followup', key: 'overrun' }]],
-      ['followup'],
-    ]);
+    expect(runs.map(r => [r.workflow, r.parent])).toEqual([['followup', 'overrun']]);
   });
 
   it('keeps counting after a restart from the stored total', async () => {

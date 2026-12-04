@@ -38,8 +38,6 @@ export const formatEventLine = (m: Event): string => {
     case 'merged':
     case 'reopened':
       return `${who} ${m.kind} it${m.label ? ` with the label ${m.label}` : ''}`;
-    case 'trigger':
-      return `plugin ${m.plugin} started ${m.trigger?.workflow} by ${m.trigger?.key}`;
   }
 };
 

@@ -563,7 +563,7 @@ const startTriggeredRuns = (s: SyncState) =>
             isRunOn(r, m.issue) &&
             isDeliveredTo(graph, r.workflow, m) &&
             (m.at <= (r.eventCursor ?? r.started) ||
-              (sourced && !m.trigger && r.workflow === w.name && Date.parse(m.at) <= Date.parse(r.ended ?? '')))
+              (sourced && r.workflow === w.name && Date.parse(m.at) <= Date.parse(r.ended ?? '')))
         );
       const held = busy.some(
         r =>

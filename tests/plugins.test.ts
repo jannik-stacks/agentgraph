@@ -24,7 +24,7 @@ import { Runner } from '../src/sandbox.ts';
 import { github } from '../src/plugins/index.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
-import { makeRun } from './kit.ts';
+import { makeRun, unusedEngine } from './kit.ts';
 
 const pluginModule = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
 
@@ -377,6 +377,7 @@ exports.cjsTool = require('ai').tool;
     const stop = await watches.watcher!({
       data,
       env: {},
+      engine: unusedEngine,
       readInstances: async () => [],
       deliver: async () => ({ added: 0, dropped: 0 }),
     });

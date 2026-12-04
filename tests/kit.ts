@@ -9,7 +9,7 @@ import { Effect, Layer } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeSandbox } from '../src/mirror.ts';
 import { RunCommand, runRequest } from '../src/requests.ts';
-import type { HookContext, PluginContext } from '../src/plugin.ts';
+import type { Engine, HookContext, PluginContext } from '../src/plugin.ts';
 import { local } from '../src/plugins/runners.ts';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
@@ -21,6 +21,10 @@ export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> =
   env: {},
   files: { dir: tmpdir(), read: async () => undefined, write: async () => {} },
   log: () => {},
+});
+
+export const unusedEngine = new Proxy({} as Engine, {
+  get: (_, name) => () => Promise.reject(new Error(`engine ${String(name)} is unused here`)),
 });
 
 export const runInProcess: RunCommandCall = (payload, signal) =>

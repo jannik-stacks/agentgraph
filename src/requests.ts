@@ -1,11 +1,11 @@
-import { Result, Schema, SchemaRepresentation } from 'effect';
+import { Result, Schema, SchemaRepresentation, Struct } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
 import { Event, issueStatuses, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { CommandLimits, Positive, ResourceUsage, SandboxError, StopReason } from './types.ts';
+import { CommandLimits, Positive, ResourceUsage, Run, SandboxError, StopReason } from './types.ts';
 
 export const Status = Schema.Literals(issueStatuses);
 
@@ -133,6 +133,40 @@ const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schem
 export const ReadInstances = Rpc.make('instances.read', {
   success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
 });
+
+const RunId = { id: Schema.String };
+const SentRun = Run.mapFields(Struct.omit(['meta']));
+const Why = { why: Schema.NonEmptyString };
+const Step = { step: Schema.optionalKey(Schema.NonEmptyString) };
+const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, input: F) =>
+  Rpc.make(tag, { payload: { ...RunId, ...input }, success: SentRun, error: Refused });
+
+export const engineRequests = {
+  startRun: Rpc.make('run.start', {
+    payload: {
+      instance: Schema.String,
+      workflow: Schema.String,
+      subject: Schema.String.check(Schema.isPattern(/^[1-9]\d*$/)),
+      text: Schema.optionalKey(Schema.NonEmptyString),
+      ...Step,
+    },
+    success: SentRun,
+    error: Refused,
+  }),
+  tellRun: changeRun('run.tell', { text: Schema.NonEmptyString }),
+  endSession: changeRun('session.end', Why),
+  stopRun: changeRun('run.stop', Why),
+  restartRun: changeRun('run.restart', Step),
+  readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: SentRun }), error: Refused }),
+  listRuns: Rpc.make('run.list', {
+    payload: {
+      subject: Schema.optionalKey(Schema.String),
+      workflow: Schema.optionalKey(Schema.String),
+      live: Schema.optionalKey(Schema.Boolean),
+    },
+    success: Schema.Array(SentRun),
+  }),
+};
 
 const EnvName = Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/));
 const Reference = Schema.NonEmptyString;

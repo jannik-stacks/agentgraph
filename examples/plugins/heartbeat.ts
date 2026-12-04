@@ -1,15 +1,15 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Record, Schema } from 'effect';
-import { definePlugin, PositiveInt, ReadInstances } from '@jannik-stacks/agi/plugins';
+import { definePlugin, engineRequests, PositiveInt, ReadInstances } from '@jannik-stacks/agi/plugins';
 
 const Heartbeat = Schema.Struct({ minutes: Schema.Number.check(Schema.isGreaterThan(0)), issue: PositiveInt });
 
 export default definePlugin({
   name: 'heartbeat',
   keys: { heartbeat: { at: ['on'], schema: Heartbeat } },
-  needs: { readInstances: ReadInstances },
+  needs: { readInstances: ReadInstances, startRun: engineRequests.startRun },
   hooks: {
-    async *events(_, { needs, signal }) {
+    async *events(_, { needs, log, signal }) {
       const start = Date.now();
       const last = new Map<string, number>();
       while (!signal.aborted) {
@@ -25,13 +25,13 @@ export default definePlugin({
             wake = Math.min(wake, due + period);
             if (due === from) continue;
             last.set(id, due);
-            const at = new Date(due).toISOString();
-            const trigger = { workflow, key: 'heartbeat' };
-            const event = { id: `${id}@${at}`, issue, kind: 'trigger' as const, actor: 'heartbeat', bot: true };
-            yield { instance: name, event: { ...event, trusted: true, at, trigger } };
+            await needs
+              .startRun({ instance: name, workflow, subject: String(issue) })
+              .catch((error: Error) => log(`${id}: ${error.message}`));
           }
         await sleep(Math.max(0, wake - Date.now()), undefined, { signal }).catch(() => undefined);
       }
+      yield* [];
     },
   },
 });

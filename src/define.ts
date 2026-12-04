@@ -6,6 +6,7 @@ import type { KeyLocation } from './keys.ts';
 import type { FieldProposal } from './proposal.ts';
 import {
   type Binding,
+  type engineRequests,
   type Events,
   type ReadInstances,
   readDigest,
@@ -21,6 +22,7 @@ type PluginKey =
   | { at: readonly ('settings' | 'workflow' | 'step' | 'on')[]; schema: Schema.Codec<unknown, unknown> };
 type Answer<R> = [Rpc.SuccessChunk<R>] extends [never] ? Promise<Rpc.Success<R>> : AsyncIterable<Rpc.SuccessChunk<R>>;
 type NeedCall<R> = (payload: Rpc.Payload<R>) => Promise<Awaited<Answer<R>>>;
+export type Engine = { [P in keyof typeof engineRequests]: NeedCall<(typeof engineRequests)[P]> };
 
 export type RequestContext<K, N> = Binding & {
   keys: {
@@ -57,6 +59,7 @@ export type RequestHost = Omit<RequestContext<unknown, unknown>, 'keys' | 'needs
     claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
     write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;
     readInstances: () => Promise<Rpc.Success<typeof ReadInstances>>;
+    engine: Engine;
   }>;
 export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;
 

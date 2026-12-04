@@ -16,7 +16,7 @@ import { Fail, PairPid } from './fixtures/remote/pair.ts';
 import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
 import echo, { Echo } from './fixtures/remote/echo.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
-import { makeTestTracker, tmp, write } from './kit.ts';
+import { makeTestTracker, tmp, unusedEngine, write } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const saved = process.env.AGENTGRAPH_DATA;
@@ -120,6 +120,7 @@ describe('a plugin listed with container', () => {
     const stop = await registry.watches.ticker!({
       data,
       env: {},
+      engine: unusedEngine,
       readInstances: async () => [],
       deliver: async delivery => (delivered.resolve(delivery), { added: 1, dropped: 0 }),
     });
@@ -139,6 +140,7 @@ describe('a plugin listed with container', () => {
       const stop = await registry.watches[name]!({
         data,
         env: {},
+        engine: unusedEngine,
         readInstances: async () => [{ name: 'main', on: {} }] as never,
         deliver: async delivery => (delivered.resolve(delivery), { added: 1, dropped: 0 }),
       });

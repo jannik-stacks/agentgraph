@@ -17,7 +17,6 @@ const kindFields: Partial<Record<Event['kind'], keyof Event>> = {
   field: 'field',
   commit: 'commit',
   check: 'check',
-  trigger: 'trigger',
 };
 
 const getInboxPath = (data: string) => join(data, 'inbox', 'events.jsonl');

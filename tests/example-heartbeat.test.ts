@@ -1,16 +1,10 @@
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Event } from '../src/event.ts';
+import { describe, expect, it } from 'vitest';
 import { readPlugins } from '../src/plugin.ts';
-
-afterEach(() => vi.restoreAllMocks());
+import { makeIssueSubject, makeRun } from './kit.ts';
 
 describe('the heartbeat example', () => {
-  it('delivers a trigger on each due time, stepping from the last due time and not from when it woke', async () => {
-    const t0 = Date.parse('2026-12-01T00:00:00.000Z');
-    const origin = performance.now();
-    const read: number[] = [];
-    vi.spyOn(Date, 'now').mockImplementation(() => read[read.push(t0 + Math.round(performance.now() - origin)) - 1]!);
+  it('starts a run on each due time of a workflow that lists it', async () => {
     const registry = await readPlugins(
       [],
       { './heartbeat.ts': {} },
@@ -21,24 +15,24 @@ describe('the heartbeat example', () => {
       hourly: { heartbeat: { minutes: 60, issue: 4 } },
       quiet: {},
     };
-    const delivered: Event[] = [];
-    const before = read.length;
+    const started: unknown[] = [];
+    const engine = {
+      startRun: async (input: { subject: string }) => (
+        started.push(input),
+        { ...makeRun({ id: 'r', status: 'running' }), subject: makeIssueSubject(Number(input.subject)) }
+      ),
+    };
     const stop = await registry.watches.heartbeat!({
       data: '',
       env: {},
-      readInstances: async () => [{ name: 'a', on }] as never,
-      deliver: async ({ events }: { events: readonly Event[] }) => (
-        delivered.push(...events),
-        { added: 1, dropped: 0 }
-      ),
+      engine,
+      readInstances: async () => [{ name: 'a', on }],
     } as never);
-    await expect.poll(() => delivered.length).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => started.length).toBeGreaterThanOrEqual(2);
     await stop();
-    const start = read[before]!;
-    const trigger = { workflow: 'fast', key: 'heartbeat' };
-    expect(delivered.slice(0, 2).map(event => [event.issue, event.at, event.trigger])).toEqual([
-      [3, new Date(start + 60).toISOString(), trigger],
-      [3, new Date(start + 120).toISOString(), trigger],
+    expect(started.slice(0, 2)).toEqual([
+      { instance: 'a', workflow: 'fast', subject: '3' },
+      { instance: 'a', workflow: 'fast', subject: '3' },
     ]);
   });
 });

@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { Result, Schema } from 'effect';
 import { type Event, type Move, type VerbCall, isRunOn } from './event.ts';
 import type { Syntax, Trigger } from './plugin.ts';
@@ -24,10 +23,13 @@ export const verbTable = {
       isRunDone(run) ? undefined : { kind: 'stop', why: why || 'a human said stop' },
   },
   cancel: {
-    input: Schema.Struct({}),
-    apply: (run: Run): Outcome | undefined =>
+    input: Schema.Struct({ why: OptionalText }),
+    apply: (run: Run, { why }: { why?: string }): Outcome | undefined =>
       run.status === 'running'
-        ? { kind: 'ask', question: 'Cancelled. Answer with how to go on from here, or stop the run.' }
+        ? {
+            kind: 'ask',
+            question: `${why ? `Cancelled: ${why}.` : 'Cancelled.'} Answer with how to go on from here, or stop the run.`,
+          }
         : undefined,
   },
   restart: {
@@ -83,9 +85,7 @@ export const findTriggerCalls = (graph: Triggers, w: Pick<Workflow, 'on' | 'name
   Object.entries(w.on).flatMap(([key, settings]) => {
     const trigger = graph.registry.triggers[key];
     try {
-      const named =
-        m.trigger && m.plugin === trigger?.plugin && isDeepStrictEqual(m.trigger, { workflow: w.name, key });
-      const call = named ? { verb: 'start', input: {} } : m.trigger ? undefined : trigger?.match?.(m, settings);
+      const call = trigger?.match?.(m, settings);
       return trigger && call
         ? [
             {

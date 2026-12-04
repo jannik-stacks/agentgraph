@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Cron, Record, Schema } from 'effect';
 import { PositiveInt } from '../event.ts';
-import { definePlugin, ReadInstances } from '../plugin.ts';
+import { definePlugin, engineRequests, ReadInstances } from '../plugin.ts';
 
 const Schedule = Schema.Union([
   Schema.Struct({ every: Schema.String, issue: PositiveInt }),
@@ -22,7 +22,7 @@ const findNextSlot = (schedule: Schedule, after: number) => {
 export default definePlugin({
   name: 'schedule',
   keys: { schedule: { at: ['on'], schema: Schedule } },
-  needs: { readInstances: ReadInstances },
+  needs: { readInstances: ReadInstances, startRun: engineRequests.startRun },
   hooks: {
     async *events(_, { needs, log, signal }) {
       const start = Date.now();
@@ -40,17 +40,17 @@ export default definePlugin({
               while (slot <= now) [due, slot] = [slot, findNextSlot(plan, slot)];
               wake = Math.min(wake, slot);
               if (due === undefined) continue;
-              last.set(key, due);
-              const at = new Date(due).toISOString();
-              const trigger = { workflow, key: 'schedule' };
-              const event = { id: `${key}@${at}`, issue: plan.issue, kind: 'trigger' as const, actor: 'schedule' };
-              yield { instance: name, event: { ...event, bot: true, trusted: true, at, trigger } };
+              await needs.startRun({ instance: name, workflow, subject: String(plan.issue) }).then(
+                () => last.set(key, due),
+                (error: Error) => log(`${key}: ${error.message}`)
+              );
             }
         } catch (error) {
           log(`tick failed: ${String(error)}`);
         }
         await sleep(Math.max(0, wake - Date.now()), undefined, { signal }).catch(() => undefined);
       }
+      yield* [];
     },
   },
 });

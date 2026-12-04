@@ -7,18 +7,17 @@ import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { Advance } from './fixtures/clock/advance.ts';
 import { readInbox } from '../src/run/inbox.ts';
-import { scanInbox } from '../src/run/scan.ts';
+import { runInstruction } from '../src/run/instruction.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
-import { reply, start } from './fixtures.ts';
 import ticker from './fixtures/remote/ticker.ts';
-import { makeTestHookContext, tmp, makeIssueSubject } from './kit.ts';
+import { makeTestHookContext, tmp, makeIssueSubject, unusedEngine } from './kit.ts';
 import { small } from './tick-fixtures.ts';
 import { services, world } from './world.ts';
 
 const clock = new URL('./fixtures/clock/', import.meta.url).pathname;
 
-it('starts a run when the schedule plugin delivers a slot from its own clock', async () => {
+it('starts a run through startRun when a slot of its own clock comes due and holds slots while it runs', async () => {
   const where = world();
   const registry = await readPlugins(
     [],
@@ -34,6 +33,8 @@ it('starts a run when the schedule plugin delivers a slot from its own clock', a
     workflows: { nightly },
     registry: { ...small.registry, triggers: { ...small.registry.triggers, ...registry.triggers } },
   };
+  const { run } = services(where, []);
+  const listRuns = () => run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
   const watching = makeWatchHost();
   await watching.serve({
     name: 'a',
@@ -44,25 +45,45 @@ it('starts a run when the schedule plugin delivers a slot from its own clock', a
     tracker: 'folder',
     watches: { schedule: more => registry.watches.schedule!({ ...host, ...more }) },
     readEvents: async () => [],
+    drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
     lap: () => {},
     sweep: () => {},
   });
   await advance(29);
-  expect(readInbox(where.data).pending).toEqual([]);
+  expect(await listRuns()).toEqual([]);
   await advance(1);
-  await vi.waitFor(() => expect(readInbox(where.data).pending).toHaveLength(1));
-  const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
-  await run(scanInbox(graph, where.data, undefined, new Map()));
-  const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
+  await vi.waitFor(async () =>
+    expect((await listRuns()).map(r => [r.workflow, r.parent])).toEqual([['nightly', 'schedule']])
+  );
+  await advance(60);
+  const [first] = await listRuns();
+  expect(await listRuns()).toHaveLength(1);
+  await run(
+    runInstruction(graph, {
+      verb: 'stop',
+      run: first!.id,
+      input: { why: 'done' },
+      id: 'stop',
+      at: new Date().toISOString(),
+      source: { origin: 'cli', actor: 'me', trusted: true },
+    })
+  );
+  await advance(1);
+  await vi.waitFor(async () => expect(await listRuns()).toHaveLength(2));
   await watching.stop();
-  expect([readInbox(where.data).pending, runs.map(r => r.workflow), registry.triggers.schedule?.plugin]).toEqual([
-    [],
-    ['nightly'],
-    'schedule',
-  ]);
+  expect(readInbox(where.data).pending).toEqual([]);
 });
 
-const event = { id: 'tick', issue: 7, kind: 'trigger' as const, actor: 'ticker', bot: true, trusted: true, at: '' };
+const event = {
+  id: 'tick',
+  issue: 7,
+  kind: 'label' as const,
+  label: 'go',
+  actor: 'ticker',
+  bot: true,
+  trusted: true,
+  at: '',
+};
 const watchHost = (deliver: (delivery: unknown) => unknown, lines: string[] = []) => {
   const controller = new AbortController();
   const host = {
@@ -135,6 +156,7 @@ it('aborts a request a stream waits on when the watch stops, and opens its setti
   const stop = await registry.watches.waits!({
     data: tmp('waits'),
     env: {},
+    engine: unusedEngine,
     readInstances: async () => [],
     deliver: async () => ({ added: 0, dropped: 0 }),
   });
@@ -150,6 +172,7 @@ it('sends each item of a stream and closes the stream when the watch stops', asy
   const stop = await registry.watches.ticker!({
     data,
     env: {},
+    engine: unusedEngine,
     readInstances: async () => [],
     deliver: async delivery => (delivered.push(delivery), { added: 1, dropped: 0 }),
   });
@@ -158,5 +181,5 @@ it('sends each item of a stream and closes the stream when the watch stops', asy
   await vi.waitFor(() => expect(readFileSync(join(data, 'plugins/ticker/stopped'), 'utf8')).toBe('true'), {
     timeout: 20_000,
   });
-  expect(delivered).toMatchObject([{ instance: 'a', events: [{ id: 'tick', issue: 7, kind: 'trigger' }] }]);
+  expect(delivered).toMatchObject([{ instance: 'a', events: [{ id: 'tick', issue: 7, kind: 'label' }] }]);
 });

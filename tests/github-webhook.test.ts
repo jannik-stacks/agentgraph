@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type WatchInstance } from '../src/plugin.ts';
 import { github } from '../src/plugins/github.ts';
 import { startGithubWebhook } from '../src/plugins/webhook.ts';
-import { makeTestContext } from './kit.ts';
+import { makeTestContext, unusedEngine } from './kit.ts';
 
 const secret = 'webhook-test-secret';
 const sign = (body: string | Buffer, key = secret) => `sha256=${createHmac('sha256', key).update(body).digest('hex')}`;
@@ -225,6 +225,7 @@ describe('github watch', () => {
   const watchContext = (env: Record<string, string>) => ({
     ...makeTestContext(),
     env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
+    engine: unusedEngine,
     readInstances: async () => [],
     deliver: async () => ({ added: 0, dropped: 0 }),
   });

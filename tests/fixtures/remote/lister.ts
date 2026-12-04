@@ -1,6 +1,6 @@
 import { definePlugin, ReadInstances } from '@jannik-stacks/agi/plugins';
 
-const event = { id: 'listed', issue: 1, kind: 'trigger' as const, actor: 'lister', bot: true, trusted: true, at: '' };
+const event = { id: 'listed', issue: 1, kind: 'label' as const, label: 'go', actor: 'lister', bot: true, trusted: true, at: '' };
 
 export default definePlugin({
   name: 'lister',
