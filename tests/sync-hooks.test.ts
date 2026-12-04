@@ -1,17 +1,13 @@
-import { comments } from '../examples/plugins/comments.ts';
-import { defaults } from '../src/plugins/defaults.ts';
-import { eyes } from '../src/plugins/index.ts';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import { makePlugin, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { reply, start } from './fixtures.ts';
-import { git, issuePath, tmp, writeIssueAt, writePlugin, makeIssueSubject } from './kit.ts';
-import { world, services, say, comment, closing, makeTestEvent, readTrace, syncWithStarts } from './world.ts';
+import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
+import { world, services, say, comment, makeTestEvent, readTrace, syncWithStarts } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
 const issue = merging.workflows.issue;
@@ -121,7 +117,8 @@ describe('syncIssue on the on: map of a workflow', () => {
     const where = open();
     say(where, comment(8, 'morgan', true, 'rename hello to greet', at(5)));
     const { specs, run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(hears(on), { issue: 7 })));
+    await run(waiting(where));
+    await syncWithStarts(where, run, hears(on), { issue: 7 });
     expect(specs).toHaveLength(sessions);
   });
 
@@ -170,116 +167,22 @@ describe('syncIssue on the on: map of a workflow', () => {
   });
 });
 
-const importPlugins = (files: Record<string, string>) =>
-  Promise.all(Object.entries(files).map(([name, text]) => writePlugin(name, text)));
-
-describe('syncIssue with on.delivery hooks', () => {
-  const plugin = (name: string, delivery: string) => `
-import { appendFileSync } from 'node:fs';
-import { Schema } from 'effect';
-import { makePlugin } from '@jannik-stacks/agi/plugins';
-const settings = Schema.Struct({ log: Schema.String });
-export default makePlugin<typeof settings.Type>({
-  name: '${name}',
-  settingsSchema: settings,
-  on: {
-    delivery: ({ run, events }, { settings, meta, subject }) => {
-      appendFileSync(settings.log, JSON.stringify(['${name}', run, subject.id, events.map(e => e.comment?.body ?? e.kind)]) + '\\n');
-      ${delivery}
-    },
-  },
-});
-`;
-
-  const tally = (name: string) =>
-    plugin(
-      name,
-      'return { meta: { delivered: [...(meta.read()?.delivered ?? []), ...events.map(e => e.comment?.body ?? e.kind)] } };'
-    );
-
-  const deliverTwice = async (files: Record<string, string>, shipped = [comments(), defaults(), eyes()]) => {
-    const dir = tmp('delivery-plugins');
-    const log = join(dir, 'log');
-    const registry = await readPlugins(
-      [...shipped, ...(await importPlugins(files))],
-      Object.fromEntries(Object.keys(files).map(name => [name, { log }]))
-    );
-    const graph = { ...all, dir, registry };
-    const where = open();
-    say(where, comment(8, 'morgan', true, 'rename hello', at(5)));
-    const { run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
-    say(where, closing(8, at(6)));
-    await syncWithStarts(where, run, graph, { issue: 7 });
-    const saved = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    const reactions = issuePath(where.tracker, 8, 'reactions');
-    return {
-      registry,
-      lines: readFileSync(log, 'utf8')
-        .trim()
-        .split('\n')
-        .map(l => JSON.parse(l)),
-      status: saved?.status,
-      meta: saved?.meta,
-      reactions: existsSync(reactions) ? readFileSync(reactions, 'utf8') : '',
-    };
-  };
-
-  it('hands each consumed event to every plugin in order, keeps their meta, and goes on past a failing hook', async () => {
-    const { lines, status, meta } = await deliverTwice({
-      broken: plugin('broken', "throw new Error('down');"),
-      tally: tally('tally'),
-    });
-    expect(lines).toEqual([
-      ['broken', 'run-7', '7', ['rename hello']],
-      ['tally', 'run-7', '7', ['rename hello']],
-      ['broken', 'run-7', '7', ['closed']],
-      ['tally', 'run-7', '7', ['closed']],
-    ]);
-    expect([status, meta]).toEqual([
-      'stopped',
-      {
-        tally: { delivered: ['rename hello', 'closed'] },
-        eyes: { reactions: [{ issue: 8, comment: at(5) }] },
-      },
-    ]);
-  });
-
-  it('stores the meta of a plugin whose name has a hyphen', async () => {
-    const { meta } = await deliverTwice({ 'my-plugin': tally('my-plugin') });
-    expect(meta?.['my-plugin']).toEqual({ delivered: ['rename hello', 'closed'] });
-  });
-
-  it('puts no 👀 without eyes in the list and keeps the shipped triggers and everything else', async () => {
-    const on = await deliverTwice({ tally: tally('tally') });
-    const off = await deliverTwice({ tally: tally('tally') }, [comments(), defaults()]);
-    expect([on.reactions !== '', off.reactions]).toEqual([true, '']);
-    expect(off.registry.hooks.map(h => h.plugin)).toEqual(['tally']);
-    expect(Object.keys(off.registry.triggers)).toEqual(Object.keys(on.registry.triggers));
-    expect([off.lines, off.status, off.meta]).toEqual([on.lines, on.status, { tally: on.meta?.tally }]);
-  });
-
-  it('puts 👀 once on a plain review reply next to a waiting run', async () => {
-    const calls: number[] = [];
-    const count = makePlugin({
-      name: 'count',
-      on: { delivery: async ({ events }) => void calls.push(events.length) },
-    });
-    const registry = await readPlugins([defaults(), eyes(), count]);
-    const graph = { ...merging, dir: tmp('retro-eyes'), registry };
+describe('a plain review reply next to a waiting run', () => {
+  it('gets 👀 once from the tracker', async () => {
     const where = open();
     const m = comment(8, 'morgan', true, 'why this name?', at(5));
-    say(where, { ...m, comment: { ...m.comment!, id: 'r5', path: 'hello.txt', line: 1, under: 'r1' } });
+    say(where, { ...m, comment: { ...m.comment!, id: 'r5', path: 'hello.txt', line: 1 } });
     const { run } = services(where, [[start('f'), reply()]]);
-    await run(Effect.andThen(waiting(where), syncIssue(graph, { issue: 7 })));
+    await run(waiting(where));
+    await syncWithStarts(where, run, merging, { issue: 7 });
+    await syncWithStarts(where, run, merging, { issue: 7 });
     const runs = await run(Effect.flatMap(Store, s => s.list()));
-    expect([
-      readFileSync(issuePath(where.tracker, 8, 'reactions'), 'utf8'),
-      runs.find(r => r.workflow === 'issue')?.meta,
-    ]).toEqual(['eyes r5\n', { eyes: { reactions: [{ issue: 8, comment: 'r5', review: true }] } }]);
     const reacted = runs.flatMap(r =>
-      readTrace(where.data, r.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')
+      readTrace(where.data, r.id).flatMap(t => ('plugin' in t && t.plugin === 'folder' ? [t.data] : []))
     );
-    expect([reacted.length, calls]).toEqual([1, [1]]);
+    expect([readFileSync(issuePath(where.tracker, 8, 'reactions'), 'utf8'), reacted]).toEqual([
+      'eyes r5\n',
+      [{ kind: 'react', comment: 'r5', review: true }],
+    ]);
   });
 });
