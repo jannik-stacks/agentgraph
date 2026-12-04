@@ -436,8 +436,8 @@ export const makeGitWorkspaces = (o: {
 
     const prepareWorkspace: Workspaces['prepareWorkspace'] = (ref, branch, run) =>
       Effect.gen(function* () {
-        if (ref === undefined)
-          return yield* run === undefined ? empty : prepareWorkspace(`refs/agentgraph/runs/${run}`);
+        if (ref === undefined) return yield* empty;
+        if (typeof ref !== 'string') return yield* prepareWorkspace(`refs/agentgraph/runs/${ref.run}`);
         yield* fetch;
         const keep = run && `refs/agentgraph/runs/${run}`;
         const saved = keep ? yield* verify(keep) : '';

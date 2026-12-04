@@ -39,7 +39,7 @@ export class Sandbox extends Context.Service<
     readChangeId: (work: Workspace, from: string, to?: string) => Effect.Effect<string, SandboxError>;
     readSavedWork: (work: Workspace) => Effect.Effect<{ from: string; head: string } | undefined, SandboxError>;
     checkout: (
-      ref: string | undefined,
+      ref: string | { run: string } | undefined,
       branch?: string,
       run?: string,
       graph?: Pick<Graph, 'image' | 'network' | 'toolchain' | 'setup'> &
@@ -58,7 +58,7 @@ export type RunnerCheckout = Pick<Sandbox['Service'], 'lines' | 'tools'> & Omit<
 
 export type Workspaces = {
   prepareWorkspace: (
-    ref: string | undefined,
+    ref: Parameters<Sandbox['Service']['checkout']>[0],
     branch?: string,
     run?: string
   ) => Effect.Effect<Workspace, SandboxError, Scope.Scope>;

@@ -66,7 +66,7 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
         catch: e => new SandboxError({ reason: 'infra', detail: (e as Error).message }),
       }),
     checkout: function checkout(ref, branch?, id?): ReturnType<Sandbox['Service']['checkout']> {
-      if (ref === undefined && id) return checkout(`refs/agentgraph/runs/${id}`);
+      if (typeof ref === 'object') return checkout(`refs/agentgraph/runs/${ref.run}`);
       if (ref === undefined)
         return Effect.acquireRelease(
           Effect.promise(async () => {

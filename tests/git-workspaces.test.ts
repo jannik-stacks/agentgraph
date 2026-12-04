@@ -121,7 +121,7 @@ it('opens the retained work of a run without saving it again', async () => {
       );
       const kept = readRef(origin, 'refs/agentgraph/runs/1');
       const found = yield* Effect.scoped(
-        Effect.map(sandbox.checkout(undefined, undefined, '1'), work => {
+        Effect.map(sandbox.checkout({ run: '1' }), work => {
           writeFileSync(join(work.dir, 'c.txt'), 'c\n');
           return existsSync(join(work.dir, 'b.txt'));
         })
