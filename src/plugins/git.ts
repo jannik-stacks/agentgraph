@@ -518,7 +518,7 @@ export const makeGitWorkspaces = (o: {
               await copyFile(join(admin, 'index'), index);
             },
             catch: e => makeInfraError((e as Error).message),
-          });
+          }).pipe(Effect.uninterruptible);
           if (saved) yield* hostGit(work.git, ['read-tree', '-u', '--reset', saved]);
           ready = true;
         });
