@@ -138,17 +138,17 @@ A loop starts each non-tracker watch and the selected tracker's watch, once per 
 
 ```ts
 startRun({ instance, workflow, subject, text?, step? }): Run
-tellRun({ id, text }): Run
-endSession({ id, why }): Run
-stopRun({ id, why }): Run
-moveRun({ id, move: 'pass' | 'back', why? }): Run
-restartRun({ id, step? }): Run
-asideRun({ id, text }): { run: Run }
-readRun({ id }): { run: Run }
-listRuns({ subject?, workflow?, live? }): Run[]
+tellRun({ id, instance?, text }): Run
+endSession({ id, instance?, why }): Run
+stopRun({ id, instance?, why }): Run
+moveRun({ id, instance?, move: 'pass' | 'back', why? }): Run
+restartRun({ id, instance?, step? }): Run
+asideRun({ id, instance?, text }): { run: Run }
+readRun({ id, instance? }): { run: Run }
+listRuns({ instance?, subject?, workflow?, live? }): Run[]
 ```
 
-An in-process watch gets them as `context.engine`. A `definePlugin` or served plugin lists `engineRequests` entries in `needs` and calls them from its `events` hook. The engine runs each one as a trusted call from the plugin, on the instances the plugin serves, and refuses it outside a watch. `moveRun` passes a run that waits at a human wait step or sends it back with `why`; on any other step it changes nothing. A comment cannot call it. `asideRun` answers `text` in an aside session of the step that answers comments, posts its replies, and sends the run back when the aside proposes it; a run with no such step is refused. Each returned run carries its `branch` when the workflow names one. <!-- code: src/requests.ts#engineRequests src/define.ts#Engine src/run/watch.ts#makeEngine src/plugin.ts#readPlugins src/verbs.ts#verbTable src/run/aside.ts#runAside -->
+An in-process watch gets them as `context.engine`. A `definePlugin` or served plugin lists `engineRequests` entries in `needs` and calls them from its `events` hook. The engine runs each one as a trusted call from the plugin, on the instances the plugin serves, and refuses it outside a watch. A run id names a run in any served instance; when two instances have a run with that id, the call must name the instance. `moveRun` passes a run that waits at a human wait step or sends it back with `why`; on any other step it changes nothing. A comment cannot call it. `asideRun` answers `text` in an aside session of the step that answers comments, posts its replies, and sends the run back when the aside proposes it; a run with no such step is refused. Each returned run carries its `branch` when the workflow names one. <!-- code: src/requests.ts#engineRequests src/define.ts#Engine src/run/watch.ts#makeEngine src/plugin.ts#readPlugins src/verbs.ts#verbTable src/run/aside.ts#runAside -->
 
 ## Intake
 

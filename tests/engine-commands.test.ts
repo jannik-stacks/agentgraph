@@ -7,6 +7,7 @@ import { makeProcessArgs } from '../src/serve.ts';
 import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
+import type { Engine } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
@@ -166,5 +167,35 @@ describe('engine commands', () => {
     await Effect.runPromise(Semaphore.release(gate, 1));
     await started;
     expect([before.length, (await run(Effect.flatMap(Store, s => s.list()))).length]).toEqual([0, 1]);
+  });
+
+  it('refuses a run id two instances share unless the call names the instance', async () => {
+    const [a, b] = [world(), world()];
+    for (const where of [a, b]) await services(where, []).run(waiting(where));
+    const watching = makeWatchHost();
+    let engine: Engine | undefined;
+    const serve = (name: string, where: ReturnType<typeof world>) =>
+      watching.serve({
+        name,
+        repo: 'acme/app',
+        every: 5,
+        data: where.data,
+        graph: merging,
+        tracker: 'folder',
+        watches: { reader: async more => ((engine = more.engine), async () => {}) },
+        readEvents: async () => [],
+        drive: async () => [],
+        lap: () => {},
+        sweep: () => {},
+      });
+    await serve('b', b);
+    await serve('a', a);
+    const seen = [
+      await engine!.readRun({ id: 'run-7' }).catch((e: { reason: string }) => e.reason),
+      (await engine!.readRun({ id: 'run-7', instance: 'a' })).run.id,
+      (await engine!.listRuns({ instance: 'b' })).length,
+    ];
+    await watching.stop();
+    expect(seen).toEqual(['run run-7 is in b and a; name the instance', 'run-7', 1]);
   });
 });

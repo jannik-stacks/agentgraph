@@ -134,7 +134,7 @@ export const ReadInstances = Rpc.make('instances.read', {
   success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
 });
 
-const RunId = { id: Schema.String };
+const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) };
 const SentRun = Run.mapFields(f => ({ ...Struct.omit(f, ['meta']), branch: Schema.optionalKey(Schema.String) }));
 const Why = { why: Schema.NonEmptyString };
 const Step = { step: Schema.optionalKey(Schema.NonEmptyString) };
@@ -166,6 +166,7 @@ export const engineRequests = {
   readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: SentRun }), error: Refused }),
   listRuns: Rpc.make('run.list', {
     payload: {
+      instance: Schema.optionalKey(Schema.String),
       subject: Schema.optionalKey(Schema.String),
       workflow: Schema.optionalKey(Schema.String),
       live: Schema.optionalKey(Schema.Boolean),
