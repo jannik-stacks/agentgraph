@@ -1111,7 +1111,7 @@ describe('setup', () => {
       Sandbox,
       Effect.map(Sandbox, s => ({
         ...s,
-        checkout: (...args: Parameters<typeof s.checkout>) => (graphs.push(args[3]), s.checkout(...args)),
+        checkout: (...args: Parameters<typeof s.checkout>) => (graphs.push(args[1]), s.checkout(...args)),
         exec: (c: SandboxCommand) => (commands.push(c), s.exec(c)),
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));

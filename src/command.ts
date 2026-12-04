@@ -34,7 +34,9 @@ const holdCredentials = (signal: AbortSignal, secrets: SandboxCommand['secrets']
     references => Effect.sync(() => Object.values(references).forEach(reference => held.delete(reference)))
   );
 
-const infra = (e: unknown) => (e instanceof SandboxError ? e : makeInfraError(`command.run: ${String(e)}`));
+export const makeRequestError = (request: string) => (e: unknown) =>
+  e instanceof SandboxError ? e : makeInfraError(`${request}: ${String(e)}`);
+const infra = makeRequestError('command.run');
 
 export const readCommandLines = (run: RunCommandCall, c: SandboxCommand) =>
   Stream.unwrap(

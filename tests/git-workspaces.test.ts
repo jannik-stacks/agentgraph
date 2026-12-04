@@ -4,7 +4,6 @@ import { Deferred, Effect, Exit, Fiber, Layer, Stream } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { indexLock, makeGitWorkspaces } from '../src/plugins/git.ts';
 import { readGit } from '../src/git.ts';
-import { moveCheckoutOnto } from '../src/run/pull/follow.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import { git, runInProcess, tmp } from './kit.ts';
 
@@ -44,7 +43,7 @@ it('stops a checkout promptly while it still prepares', async () => {
     },
     Effect.gen(function* () {
       const sandbox = yield* Sandbox;
-      const fiber = yield* Effect.forkChild(Effect.scoped(sandbox.checkout('main', undefined, '1')));
+      const fiber = yield* Effect.forkChild(Effect.scoped(sandbox.checkout({ run: '1', from: 'main' })));
       yield* Deferred.await(reached);
       yield* Fiber.interrupt(fiber).pipe(Effect.timeout('5 seconds'));
       return yield* Fiber.await(fiber);
@@ -61,7 +60,7 @@ it('writes no attempt after its save was interrupted', async () => {
     Effect.scoped(
       Effect.gen(function* () {
         const sandbox = yield* Sandbox;
-        const work = yield* sandbox.checkout('main', undefined, '1');
+        const work = yield* sandbox.checkout({ run: '1', from: 'main' });
         writeFileSync(join(work.dir, 'b.txt'), 'b\n');
         yield* sandbox.saveWorkspace({ run: '1', workspace: work });
         const held = yield* Deferred.make<void>();
@@ -117,7 +116,7 @@ it('opens the retained work of a run without saving it again', async () => {
     Effect.gen(function* () {
       const sandbox = yield* Sandbox;
       yield* Effect.scoped(
-        Effect.tap(sandbox.checkout('main', undefined, '1'), work =>
+        Effect.tap(sandbox.checkout({ run: '1', from: 'main' }), work =>
           Effect.sync(() => writeFileSync(join(work.dir, 'b.txt'), 'b\n'))
         )
       );
@@ -141,9 +140,10 @@ it('leaves work that already contains the new base as it was', async () => {
     { data: tmp('workspaces-data'), origin, mirror: origin },
     Effect.scoped(
       Effect.gen(function* () {
-        const work = yield* (yield* Sandbox).checkout('main');
+        const sandbox = yield* Sandbox;
+        const work = yield* sandbox.checkout({ from: 'main' });
         writeFileSync(join(work.dir, 'b.txt'), 'b\n');
-        yield* moveCheckoutOnto(work, work.base, true);
+        yield* sandbox.moveWorkspace(work, work.base);
         return yield* readGit(work.git, ['status', '--porcelain']);
       })
     )

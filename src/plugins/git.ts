@@ -12,13 +12,15 @@ import {
 import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { Effect, Schema, Semaphore } from 'effect';
+import { Effect, Exit, Schema, Scope, Semaphore } from 'effect';
+import type { Rpc } from 'effect/rpc';
 import { CheckoutCredential } from '../subjects.ts';
 import { branchPrefix, gitIdentity, hostGit, readGit } from '../git.ts';
 import { isOwnerRunning, startHeartbeat } from '../owner.ts';
 import { readDirOrEmpty, readOrUndefined } from '../read.ts';
-import type { Workspace, Workspaces } from '../sandbox.ts';
-import { type Checkout, type TrackerError, makeInfraError } from '../types.ts';
+import type { makeSandbox, Sandbox } from '../sandbox.ts';
+import type { OpenWorkspace } from '../requests.ts';
+import { type Checkout, type SandboxError, type TrackerError, makeInfraError } from '../types.ts';
 
 export const writeCheckoutOwner = (dir: string) => {
   mkdirSync(dirname(dir), { recursive: true });
@@ -127,7 +129,7 @@ export const mergeTreeOnto = (work: Pick<Checkout, 'git'>, onto: string, head: s
 const writeCommit = (git: Checkout['git'], tree: string, parents: (string | undefined)[], message: string) =>
   readGit(git, [...gitIdentity, 'commit-tree', tree, ...parents.flatMap(p => (p ? ['-p', p] : [])), '-m', message]);
 
-const readDiff = (work: Workspace, from: string, to?: string, names?: boolean) =>
+const readDiff = (work: Checkout, from: string, to?: string, names?: boolean) =>
   Effect.flatMap(to ? Effect.succeed(to) : writeCheckoutTree(work), to =>
     readGit(work.git, [
       'diff',
@@ -141,13 +143,13 @@ const readDiff = (work: Workspace, from: string, to?: string, names?: boolean) =
     ])
   );
 
-const readChangeId = (work: Workspace, from: string, to: string) =>
+const readChangeId = (work: Checkout, from: string, to: string) =>
   Effect.gen(function* () {
     const diff = yield* readDiff(work, from, to);
     return (yield* readGit(work.git, ['patch-id', '--stable'], { input: `${diff}\n` })).split(' ')[0]!;
   });
 
-const isAncestor = (work: Workspace, a: string, b: string) =>
+const isAncestor = (work: Checkout, a: string, b: string) =>
   Effect.isSuccess(hostGit(work.git, ['merge-base', '--is-ancestor', a, b]));
 
 const commitCheckout = (
@@ -168,7 +170,7 @@ export const commitCheckoutOnce = (git: Checkout['git'], name: string, parents: 
     yield* commitCheckout({ git }, name, '', parents);
   });
 
-export const workspaceCalls = {
+const workspaceCalls = {
   saveWorkspace: ({ run, workspace: work, tree }) =>
     Effect.gen(function* () {
       const attempts = `refs/agentgraph/attempts/${run}/`;
@@ -211,7 +213,7 @@ export const workspaceCalls = {
       if (from === onto || tree === (yield* readGit(work.git, ['rev-parse', `${onto}^{tree}`]))) return undefined;
       return { from, head: yield* writeCommit(work.git, tree, [from], 'Saved work') };
     }),
-} satisfies Partial<Workspaces>;
+} satisfies Partial<Sandbox['Service']>;
 
 const readFetchEnv = (auth: Effect.Effect<unknown, TrackerError>) =>
   Effect.flatMap(auth, Schema.decodeUnknownEffect(CheckoutCredential, { onExcessProperty: 'error' })).pipe(
@@ -365,7 +367,7 @@ export const makeGitWorkspaces = (o: {
   mirror?: string;
   push?: string;
   auth?: Effect.Effect<Readonly<Record<string, string>>, TrackerError>;
-}): Effect.Effect<Workspaces> =>
+}): Parameters<typeof makeSandbox>[0]['workspaces'] =>
   Effect.gen(function* () {
     const mirror = o.mirror ?? join(o.data, 'mirror.git');
     let configured = false;
@@ -446,10 +448,14 @@ export const makeGitWorkspaces = (o: {
       return { dir, base: '', git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir }, input };
     });
 
-    const prepareWorkspace: Workspaces['prepareWorkspace'] = (ref, branch, run) =>
+    const prepare = ({
+      run,
+      from: ref,
+      branch,
+    }: Rpc.Payload<typeof OpenWorkspace>): Effect.Effect<Checkout, SandboxError, Scope.Scope> =>
       Effect.gen(function* () {
-        if (ref === undefined) return yield* empty;
-        if (typeof ref !== 'string') return yield* prepareWorkspace(`refs/agentgraph/runs/${ref.run}`);
+        if (ref === undefined)
+          return yield* run === undefined ? empty : prepare({ from: `refs/agentgraph/runs/${run}` });
         yield* fetch;
         const keep = run && `refs/agentgraph/runs/${run}`;
         const saved = keep ? yield* verify(keep) : '';
@@ -461,7 +467,7 @@ export const makeGitWorkspaces = (o: {
         const id = randomBytes(6).toString('hex');
         const paths = getCheckoutPaths(o.data, id);
         const { dir, index, input, scratch } = paths;
-        const work: Workspace = {
+        const work: Checkout = {
           dir,
           base,
           ...(base !== rev && { head: rev }),
@@ -516,8 +522,30 @@ export const makeGitWorkspaces = (o: {
         return work;
       });
 
+    const opened = new Map<string, Scope.Closeable>();
+
     return {
-      prepareWorkspace,
+      open: (at, signal) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const scope = yield* Scope.make();
+            const work = yield* prepare(at).pipe(
+              Scope.provide(scope),
+              Effect.onExit(exit => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void))
+            );
+            opened.set(work.dir, scope);
+            return work;
+          }),
+          { signal }
+        ),
+      close: ({ work }) =>
+        Effect.runPromise(
+          Effect.suspend(() => {
+            const scope = opened.get(work);
+            opened.delete(work);
+            return scope ? Scope.close(scope, Exit.void) : Effect.void;
+          })
+        ),
       ...workspaceCalls,
       readHead: ref =>
         Effect.gen(function* () {

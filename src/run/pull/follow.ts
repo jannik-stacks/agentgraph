@@ -1,5 +1,5 @@
 import { Effect, Stream } from 'effect';
-import { Sandbox, type Workspace } from '../../sandbox.ts';
+import { Sandbox } from '../../sandbox.ts';
 import { readGit } from '../../git.ts';
 import {
   type Workflow,
@@ -22,13 +22,6 @@ import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
 import type { Checkout, Run } from '../../types.ts';
 import { formatRunBranch } from './branch.ts';
-
-export const moveCheckoutOnto = (work: Checkout, onto: string, first: boolean) =>
-  Effect.gen(function* () {
-    if (first) yield* (yield* Sandbox).moveWorkspace(work, onto);
-    work.base = onto;
-    return work;
-  });
 
 export const moveSavedWork = (made: Checkout, own: string, run: Run) =>
   Effect.gen(function* () {
@@ -82,7 +75,7 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     const unprompted = base.from !== undefined && run.status === 'waiting' && !run.reason?.includes(stuck);
     if (!landed && !unprompted && base.sha === to.sha && (base.tip ?? '') === tipSha) return;
     const branch = formatRunBranch(w, run, [yield* readSubject(run.subject)])!;
-    const work = yield* sandbox.checkout(to.branch, branch);
+    const work = yield* sandbox.checkout({ from: to.branch, branch });
     if ((work.head ?? '') !== tipSha) return;
     const moved = work.head ? yield* sandbox.moveWorkspace(work, to.sha, work.head, base.from ?? base.sha) : undefined;
     const from = moved?.from;
@@ -143,7 +136,7 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     );
   }).pipe(Effect.scoped);
 
-export const readBaseGain = (work: Workspace, base: string, from: string, onto: string) =>
+export const readBaseGain = (work: Checkout, base: string, from: string, onto: string) =>
   Effect.gen(function* () {
     const sandbox = yield* Sandbox;
     const log = yield* sandbox.readLog(work, from, onto);
@@ -177,7 +170,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
     const checked = waits || run.status === 'done';
     const step = waits ? at : w.steps.findLast(isHumanWaitStep)!;
     const to = w.steps.find(s => s.name === step.back?.to);
-    const { ready: _, ...made } = yield* sandbox.checkout(pull.base, undefined, undefined, graph);
+    const { ready: _, ...made } = yield* sandbox.checkout({ from: pull.base }, graph);
     const work = { ...made, head: pull.head };
     const onto = work.base;
     const follows = step.follow !== 'none' && !run.stackBase;

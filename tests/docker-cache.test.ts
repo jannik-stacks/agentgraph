@@ -28,7 +28,7 @@ describe('docker with a stand-in docker client', () => {
     writeFileSync(all, '');
     writeFileSync(`${log}.live`, live && `agentgraph.lower=agentgraph-cache- agentgraph.layer=${startHeartbeat()}\n`);
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
-      s.checkout(ref, undefined, undefined, { repo: 'acme/trust', toolchain: 'true' })
+      s.checkout({ from: ref }, { repo: 'acme/trust', toolchain: 'true' })
     );
     writeFileSync(`${log}.live`, '');
     expect(readFileSync(`${log}.held`, 'utf8')).toBe('');
@@ -100,11 +100,14 @@ describe('docker with a stand-in docker client', () => {
     const repo = origin();
     git(repo, ...made);
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: repo }), s =>
-      s.checkout('feature', undefined, undefined, {
-        repo: 'acme/anchor',
-        toolchain: 'true',
-        workflows: workflows as never,
-      })
+      s.checkout(
+        { from: 'feature' },
+        {
+          repo: 'acme/anchor',
+          toolchain: 'true',
+          workflows: workflows as never,
+        }
+      )
     );
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(readFileSync(all, 'utf8')).toMatch(/src=agentgraph-envbuild-\w+-c,dst=\/cache /);
@@ -119,7 +122,7 @@ describe('docker with a stand-in docker client', () => {
     writeFileSync(`${log}.${file}`, line && `${line}${startHeartbeat()}\n`);
     try {
       const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
-        s.checkout('main', undefined, undefined, { repo: 'acme/kept', toolchain: 'true' })
+        s.checkout({ from: 'main' }, { repo: 'acme/kept', toolchain: 'true' })
       );
       expect(JSON.stringify(exit)).toContain(error);
       expect(readFileSync(all, 'utf8')).not.toContain('volume rm -f agentgraph-lower-');
@@ -132,11 +135,14 @@ describe('docker with a stand-in docker client', () => {
     const all = `${log}.all`;
     writeFileSync(all, '');
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
-      s.checkout('feature', undefined, undefined, {
-        repo: 'acme/dev',
-        toolchain: 'true',
-        workflows: { w: { base: 'feature' } } as never,
-      })
+      s.checkout(
+        { from: 'feature' },
+        {
+          repo: 'acme/dev',
+          toolchain: 'true',
+          workflows: { w: { base: 'feature' } } as never,
+        }
+      )
     );
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(readFileSync(all, 'utf8')).not.toContain('src=agentgraph-envbuild-');
@@ -145,8 +151,7 @@ describe('docker with a stand-in docker client', () => {
   it('releases the cache lock when the overlay query fails, so a retry builds', async () => {
     writeFileSync(`${log}.lsfail`, '');
     const sandbox = dockerSandbox({ data: tmp('data'), origin: origin() });
-    const checkout = () =>
-      use(sandbox, s => s.checkout('main', undefined, undefined, { repo: 'acme/retry', toolchain: 'true' }));
+    const checkout = () => use(sandbox, s => s.checkout({ from: 'main' }, { repo: 'acme/retry', toolchain: 'true' }));
     expect(Exit.isFailure(await checkout())).toBe(true);
     expect(existsSync(`${log}.lsfail`)).toBe(false);
     expect(Exit.isSuccess(await checkout())).toBe(true);
@@ -155,7 +160,7 @@ describe('docker with a stand-in docker client', () => {
   it('records an uppercase cache prefix for every checkout of a data dir', async () => {
     const data = tmp('data');
     const exit = await use(dockerSandbox({ data, origin: origin(), cache: 'TeamCache' }), s =>
-      Effect.all([1, 2].map(() => s.checkout('main', undefined, undefined, { repo: 'acme/x', toolchain: 'true' })))
+      Effect.all([1, 2].map(() => s.checkout({ from: 'main' }, { repo: 'acme/x', toolchain: 'true' })))
     );
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(readEnvRefs(data)).toEqual([
@@ -169,7 +174,7 @@ describe('docker with a stand-in docker client', () => {
     writeFileSync(all, '');
     for (const from of [origin(), origin()])
       await use(dockerSandbox({ data: tmp('data'), origin: from }), s =>
-        s.checkout('main', undefined, undefined, { toolchain: 'true' })
+        s.checkout({ from: 'main' }, { toolchain: 'true' })
       );
     const names = [...readFileSync(all, 'utf8').matchAll(/volume create --label agentgraph\.cache=(\S+)/g)].map(
       ([, name]) => name
@@ -188,7 +193,7 @@ describe('docker with a stand-in docker client', () => {
     git(repo, 'commit', '-qm', 'packages');
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: repo }), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main', undefined, undefined, { setup: 'withdeps' });
+        const work = yield* s.checkout({ from: 'main' }, { setup: 'withdeps' });
         const task = command(work.dir, { readonly: true });
         yield* streamed ? Stream.runDrain(s.lines(task)) : s.exec(task);
         return {
@@ -207,7 +212,7 @@ describe('docker with a stand-in docker client', () => {
     const outside = tmp('outside');
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main', undefined, undefined, { setup: 'withdeps' });
+        const work = yield* s.checkout({ from: 'main' }, { setup: 'withdeps' });
         symlinkSync(outside, join(work.dir, 'node_modules'));
         return yield* s.exec(command(work.dir, { readonly: true }));
       })
@@ -230,8 +235,8 @@ describe('docker with a stand-in docker client', () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: repo }), s =>
       Effect.gen(function* () {
         const graph = { toolchain: 'rustup target add wasm32-unknown-unknown' };
-        const work = yield* s.checkout('main', undefined, undefined, graph);
-        yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' }, graph);
+        yield* s.checkout({ from: 'main' });
         return work.base;
       })
     );
@@ -263,7 +268,7 @@ describe('docker with a stand-in docker client', () => {
   it("layers a checkout's dependency dirs over the sandbox setup's copy, skips setup on base files and drops them after", async () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main', undefined, undefined, { setup: 'withdeps' });
+        const work = yield* s.checkout({ from: 'main' }, { setup: 'withdeps' });
         yield* s.exec(command(work.dir));
         return { ready: work.ready, args: logged() };
       })
@@ -289,7 +294,7 @@ describe('docker with a stand-in docker client', () => {
     writeFileSync(all, '');
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main', undefined, undefined, { setup: 'withdeps', readonly: true });
+        const work = yield* s.checkout({ from: 'main' }, { setup: 'withdeps', readonly: true });
         yield* s.exec(command(work.dir));
         return { work, args: logged() };
       })
@@ -316,8 +321,8 @@ describe('docker with a stand-in docker client', () => {
       const before = builds().length;
       const exit = await use(dockerSandbox({ data: tmp('data'), origin: repo }), s =>
         Effect.gen(function* () {
-          const first = yield* s.checkout('main', undefined, undefined, { setup: 'skelfail' });
-          const second = yield* s.checkout('feature', undefined, undefined, { setup: 'skelfail' });
+          const first = yield* s.checkout({ from: 'main' }, { setup: 'skelfail' });
+          const second = yield* s.checkout({ from: 'feature' }, { setup: 'skelfail' });
           return [first.env, second.env];
         })
       );
@@ -346,8 +351,8 @@ describe('docker with a stand-in docker client', () => {
       const before = builds().length;
       const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
         Effect.gen(function* () {
-          const first = yield* s.checkout('main', undefined, undefined, { setup: 'skelnone' });
-          const second = yield* s.checkout('main', undefined, undefined, { setup: 'skelnone' });
+          const first = yield* s.checkout({ from: 'main' }, { setup: 'skelnone' });
+          const second = yield* s.checkout({ from: 'main' }, { setup: 'skelnone' });
           return [first.env, second.env];
         })
       );
@@ -364,7 +369,7 @@ describe('docker with a stand-in docker client', () => {
     process.env.AGENTGRAPH_STATE = tmp('state');
     try {
       const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
-        s.checkout('main', undefined, undefined, { toolchain: 'skeltool', setup: 'x' })
+        s.checkout({ from: 'main' }, { toolchain: 'skeltool', setup: 'x' })
       );
       expect(Exit.isSuccess(exit) && exit.value.env).toEqual({ key: expect.any(String), mode: 'tree', match: true });
     } finally {
@@ -375,7 +380,7 @@ describe('docker with a stand-in docker client', () => {
 
   it('fails the checkout when the toolchain fails', async () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
-      s.checkout('main', undefined, undefined, { toolchain: 'toolfail' })
+      s.checkout({ from: 'main' }, { toolchain: 'toolfail' })
     );
     expect(JSON.stringify(exit)).toContain('toolchain exited');
   });
@@ -430,7 +435,7 @@ describe('docker images and sandbox setups shared by concurrent callers', () => 
   it('builds a missing sandbox image once for concurrent checkouts, then runs their commands', async () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin(), cache: '' }), s =>
       Effect.all(
-        [1, 2].map(() => Effect.flatMap(s.checkout('main'), work => s.exec(command(work.dir)))),
+        [1, 2].map(() => Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(command(work.dir)))),
         { concurrency: 'unbounded' }
       )
     );
@@ -440,7 +445,7 @@ describe('docker images and sandbox setups shared by concurrent callers', () => 
 
   it('fails with the command to fetch a missing image it cannot build', async () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin(), cache: '' }), s =>
-      s.checkout('main', undefined, undefined, { image: 'ghcr.io/x/sandbox:1' })
+      s.checkout({ from: 'main' }, { image: 'ghcr.io/x/sandbox:1' })
     );
     expect(JSON.stringify(exit)).toContain('Run `docker pull ghcr.io/x/sandbox:1` there.');
     expect(JSON.stringify(exit)).toContain('"reason":"host"');

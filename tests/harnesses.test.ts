@@ -20,7 +20,6 @@ import { makeCodexHarness } from '../harnesses/codex.ts';
 
 import { type Harness, type Provider, harnessSession, readHarnessSettings, parseModelUrls } from '../src/harnesses.ts';
 import { getListPriceUsd, isModelPriced, readPrices } from '../src/prices.ts';
-import { workspaceCalls } from '../src/plugins/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { harnesses, loadShippedGraph } from './fixtures.ts';
@@ -65,7 +64,12 @@ const session = (
 ) => {
   const commands: SandboxCommand[] = [];
   const sandbox = Layer.succeed(Sandbox, {
-    ...workspaceCalls,
+    readSnapshot: () => Effect.die('unexpected snapshot'),
+    restoreWorkspace: () => Effect.die('unexpected restore'),
+    moveWorkspace: () => Effect.die('unexpected move'),
+    readDiff: () => Effect.die('unexpected diff'),
+    readLog: () => Effect.die('unexpected log'),
+    readSavedWork: () => Effect.die('unexpected saved work'),
     readBranches: () => Effect.die('unexpected branch listing'),
     readHead: () => Effect.die('readHead'),
     removeBranch: () => Effect.die('cleanup'),

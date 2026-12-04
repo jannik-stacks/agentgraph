@@ -402,7 +402,7 @@ const caught = <A, R>(e: Effect.Effect<A, SandboxError | SessionStop | TrackerEr
 const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
   Effect.gen(function* () {
     const sandbox = yield* Sandbox;
-    const made = yield* sandbox.checkout(traces ? undefined : { run: run.id }, undefined, undefined, graph);
+    const made = yield* sandbox.checkout(traces ? {} : { run: run.id }, graph);
     const work = { ...made, base: run.startCommit ?? made.base };
     if (!traces) yield* runSetup(graph, work, run);
     const ready = traces ? '' : yield* sandbox.readSnapshot(work);

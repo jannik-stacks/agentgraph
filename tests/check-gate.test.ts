@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import type { Graph } from '../src/folder.ts';
-import { workspaceCalls } from '../src/plugins/git.ts';
+import { makeGitWorkspaces } from '../src/plugins/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore } from '../src/store.ts';
@@ -55,23 +55,30 @@ const measureChecks = async (sessions: number, judged = false) => {
     ),
     Effect.andThen(Deferred.await(full))
   );
-  const sandbox = Layer.succeed(Sandbox, {
-    ...workspaceCalls,
-    readBranches: () => Effect.die('unexpected branch listing'),
-    readHead: () => Effect.die('unexpected readHead'),
-    removeBranch: () => Effect.die('unexpected cleanup'),
-    writeGraph: () => Effect.die('unexpected graph save'),
-    saveWorkspace: () => Effect.die('unexpected workspace save'),
-    checkout: () => Effect.die('unexpected checkout'),
-    lines: () => Stream.die('unexpected lines'),
-    exec: command =>
-      Effect.gen(function* () {
-        yield* occupy;
-        scripts++;
-        const name = command.args[1]!;
-        return { code: !judged && name === 'second' ? 1 : 0, output: `${name} finding` };
-      }),
-  });
+  const sandbox = Layer.effect(
+    Sandbox,
+    Effect.map(makeGitWorkspaces({ data: join(root, 'git'), origin: root }), ({ open: _, close: __, ...calls }) => ({
+      ...calls,
+      readBranches: () => Effect.die('unexpected branch listing'),
+      readHead: () => Effect.die('unexpected readHead'),
+      removeBranch: () => Effect.die('unexpected cleanup'),
+      writeGraph: () => Effect.die('unexpected graph save'),
+      saveWorkspace: () => Effect.die('unexpected workspace save'),
+      checkout: () => Effect.die('unexpected checkout'),
+      lines: () => Stream.die('unexpected lines'),
+      exec: command =>
+        Effect.gen(function* () {
+          yield* occupy;
+          scripts++;
+          const name = command.args[1]!;
+          return {
+            code: !judged && name === 'second' ? 1 : 0,
+            output: `${name} finding`,
+          };
+        }),
+    }))
+  );
+
   const session = Layer.succeed(Session, {
     open: () =>
       Stream.unwrap(
@@ -91,9 +98,18 @@ const measureChecks = async (sessions: number, judged = false) => {
       ],
       (checks, index) => {
         const run = `run-${index}`;
-        const small = { ...graph, repo: `repo-${index}`, limits: { ...graph.limits, sessions, parallel: sessions } };
+        const small = {
+          ...graph,
+          repo: `repo-${index}`,
+          limits: { ...graph.limits, sessions, parallel: sessions },
+        };
         return runStepChecks(
-          { name: 'implement', does: { agent: 'implementor' }, tries: 1, checks },
+          {
+            name: 'implement',
+            does: { agent: 'implementor' },
+            tries: 1,
+            checks,
+          },
           {
             run,
             subject: makeIssueSubject(index),
@@ -158,7 +174,10 @@ it('caps checks across runs and repositories without changing results or deadloc
   const graph: Graph = {
     ...base,
     limits: { ...base.limits, sessions: 1 },
-    agents: { ...base.agents, implementor: { ...base.agents.implementor!, returns: ['comment'] } },
+    agents: {
+      ...base.agents,
+      implementor: { ...base.agents.implementor!, returns: ['comment'] },
+    },
   };
   const { run, specs } = services(where, [
     [start('implementor'), reply({ kind: 'comment', body: 'Checked.' })],

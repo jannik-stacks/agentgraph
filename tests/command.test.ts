@@ -159,7 +159,7 @@ describe('a cancelled session', () => {
         const fiber = yield* Effect.forkChild(
           Effect.scoped(
             Effect.flatMap(Sandbox, s =>
-              Effect.flatMap(s.checkout(undefined), work => {
+              Effect.flatMap(s.checkout({}), work => {
                 dir = work.dir;
                 return s.exec({
                   cmd: 'sh',

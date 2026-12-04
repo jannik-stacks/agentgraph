@@ -5,7 +5,7 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { CommandLimits, Positive, ResourceUsage, Run, SandboxError, StopReason } from './types.ts';
+import { Checkout, CommandLimits, Positive, ResourceUsage, Run, SandboxError, StopReason } from './types.ts';
 
 export const Status = Schema.Literals(issueStatuses);
 
@@ -222,6 +222,14 @@ export const RunCommand = Rpc.make('command.run', {
   error: SandboxError,
   stream: true,
 });
+
+export const OpenWorkspace = Rpc.make('workspace.open', {
+  payload: { run: OptionalText, from: OptionalText, branch: OptionalText },
+  success: Checkout,
+  error: SandboxError,
+});
+
+export const CloseWorkspace = Rpc.make('workspace.close', { payload: { work: Reference }, error: SandboxError });
 
 export const ReadCredential = Rpc.make('credential.read', {
   payload: { reference: Reference },

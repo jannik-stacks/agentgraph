@@ -244,12 +244,12 @@ export const Checkout = Schema.Struct({
   head: Schema.mutableKey(OptionalText),
   published: Schema.mutableKey(OptionalText),
   git: Schema.Struct({ GIT_DIR: Schema.String, GIT_WORK_TREE: Schema.String, GIT_INDEX_FILE: OptionalText }),
+  input: Schema.String,
+  saved: OptionalText,
 });
 export type Checkout = typeof Checkout.Type & {
-  saved?: string;
   ready?: boolean;
   env?: Extract<Trace, { env: unknown }>['env'];
-  input: string;
   written?: () => Promise<number | undefined>;
   image?: { id: string; packages: Record<string, string> };
 };

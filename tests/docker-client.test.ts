@@ -92,7 +92,7 @@ describe('docker with a stand-in docker client', () => {
       const before = existsSync(`${log}.all`) ? readFileSync(`${log}.all`, 'utf8').length : 0;
       const exit = await use(dockerSandbox({ data: tmp('data'), origin: '/nowhere', cache: '' }), s =>
         Effect.gen(function* () {
-          const checkout = yield* s.checkout(undefined, undefined, undefined, { network });
+          const checkout = yield* s.checkout({}, { network });
           return yield* s.exec(
             command(checkout.dir, {
               network: 'proxy',
@@ -354,7 +354,7 @@ describe('docker with a stand-in docker client', () => {
     const data = tmp('data');
     const exit = await use(dockerSandbox({ data, origin: origin() }), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         writeFileSync(join(work.dir, '.git'), 'gitdir: /tmp/x\n');
         yield* s.exec(command(work.dir));
         return logged().filter(a => a.startsWith('type=bind'));
@@ -380,8 +380,8 @@ describe('docker with a stand-in docker client', () => {
     let scratch = '';
     const exit = await use(dockerSandbox({ data, origin: origin(), cache: '' }), s =>
       Effect.gen(function* () {
-        const first = yield* s.checkout(ref, undefined, ref && 'scratch');
-        const second = yield* s.checkout(ref);
+        const first = yield* s.checkout(ref ? { run: 'scratch', from: ref } : {});
+        const second = yield* s.checkout(ref ? { from: ref } : {});
         scratch = join(data, 'cache', 'scratch', basename(first.dir));
         writeFileSync(join(scratch, 'capture.png'), 'pixels');
         yield* s.exec(command(first.dir, { readonly: true }));
@@ -410,11 +410,14 @@ describe('docker with a stand-in docker client', () => {
   it('runs every command of a checkout in its graph image and, with network models, on the proxy-only network', async () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main', undefined, undefined, {
-          image: 'acme-rust:1',
-          network: 'models',
-          setup: 'withdeps',
-        });
+        const work = yield* s.checkout(
+          { from: 'main' },
+          {
+            image: 'acme-rust:1',
+            network: 'models',
+            setup: 'withdeps',
+          }
+        );
         yield* s.exec(command(work.dir, { network: 'proxy' }));
         return logged();
       })
@@ -433,7 +436,7 @@ describe('docker with a stand-in docker client', () => {
   it.each([undefined, 'main'])('pins the graph image without cache for checkout %s', async ref => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin(), cache: '' }), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout(ref, undefined, undefined, { image: 'custom:1' });
+        const work = yield* s.checkout(ref ? { from: ref } : {}, { image: 'custom:1' });
         yield* s.exec(command(work.dir));
         return logged();
       })
@@ -452,9 +455,7 @@ describe('docker with a stand-in docker client', () => {
     writeFileSync(all, '');
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.all(
-        ['acme/one-two', 'acme-one/two'].map(repo =>
-          s.checkout('main', undefined, undefined, { repo, toolchain: 'true' })
-        )
+        ['acme/one-two', 'acme-one/two'].map(repo => s.checkout({ from: 'main' }, { repo, toolchain: 'true' }))
       )
     );
     const keys = Exit.isSuccess(exit) ? exit.value.map(w => w.env?.key) : [];
@@ -475,7 +476,7 @@ describe('docker with a stand-in docker client', () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.gen(function* () {
         for (const repo of ['acme/one', 'acme/one', 'acme/two']) {
-          const work = yield* s.checkout('main', undefined, undefined, { repo, toolchain: 'true' });
+          const work = yield* s.checkout({ from: 'main' }, { repo, toolchain: 'true' });
           yield* s.exec(command(work.dir));
         }
       })
@@ -542,7 +543,7 @@ describe('docker checkout', () => {
     const header = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
     try {
       const layer = dockerSandbox({ data, origin: origin(), auth: Effect.succeed(makeGitAuth(token)) });
-      const exit = await use(layer, s => Effect.andThen(s.checkout('main'), s.checkout('main')));
+      const exit = await use(layer, s => Effect.andThen(s.checkout({ from: 'main' }), s.checkout({ from: 'main' })));
       expect(Exit.isSuccess(exit)).toBe(true);
     } finally {
       process.env.PATH = path;
@@ -570,7 +571,7 @@ describe('docker checkout', () => {
 
   it.each(REFUSED_CREDENTIALS)('refuses the checkout.token reply %j', async reply => {
     const layer = dockerSandbox({ data: tmp('data'), origin: origin(), auth: Effect.succeed(reply) });
-    const exit = await use(layer, s => s.checkout('main'));
+    const exit = await use(layer, s => s.checkout({ from: 'main' }));
     expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toContain('checkout.token');
   });
 
@@ -580,17 +581,17 @@ describe('docker checkout', () => {
     git(from, 'tag', 'v1');
     git(from, 'update-ref', 'refs/pull/1/head', 'feature');
     const layer = dockerSandbox({ data, origin: from });
-    for (const _ of [0, 1]) expect(Exit.isSuccess(await use(layer, s => s.checkout('main')))).toBe(true);
+    for (const _ of [0, 1]) expect(Exit.isSuccess(await use(layer, s => s.checkout({ from: 'main' })))).toBe(true);
     const refs = git(join(data, 'mirror.git'), 'for-each-ref', '--format=%(refname)').split('\n');
     expect(refs).toEqual(['refs/heads/feature', 'refs/heads/main', 'refs/remotes/origin/HEAD', 'refs/tags/v1']);
-    expect(Exit.isSuccess(await use(layer, s => s.checkout('origin/HEAD')))).toBe(true);
+    expect(Exit.isSuccess(await use(layer, s => s.checkout({ from: 'origin/HEAD' })))).toBe(true);
   });
 
   it('lets two processes create the mirror at the same time', async () => {
     const data = tmp('data');
     const from = origin();
     const exits = await Promise.all(
-      [0, 1].map(() => use(dockerSandbox({ data, origin: from }), s => s.checkout('main')))
+      [0, 1].map(() => use(dockerSandbox({ data, origin: from }), s => s.checkout({ from: 'main' })))
     );
     expect(exits.map(Exit.isSuccess)).toEqual([true, true]);
     expect(readdirSync(data).filter(n => n.startsWith('mirror'))).toEqual(['mirror.git']);
@@ -602,9 +603,9 @@ describe('docker checkout', () => {
     let kept = '';
     const exit = await use(layer, s =>
       Effect.gen(function* () {
-        const main = yield* s.checkout('main');
-        const feature = yield* s.checkout('main', 'feature');
-        const fresh = yield* s.checkout('main', 'missing');
+        const main = yield* s.checkout({ from: 'main' });
+        const feature = yield* s.checkout({ from: 'main', branch: 'feature' });
+        const fresh = yield* s.checkout({ from: 'main', branch: 'missing' });
         kept = main.dir;
         return [main, feature, fresh].map(c => [
           readFileSync(join(c.dir, 'a.txt'), 'utf8').trim(),
@@ -630,11 +631,13 @@ describe('docker checkout', () => {
     const run = 'r1';
     const keep = `refs/agentgraph/runs/${run}`;
     const first = await use(layer, s =>
-      Effect.map(s.checkout('main', 'feature', run), c => writeFileSync(join(c.dir, 'b.txt'), 'kept\n'))
+      Effect.map(s.checkout({ run, from: 'main', branch: 'feature' }), c =>
+        writeFileSync(join(c.dir, 'b.txt'), 'kept\n')
+      )
     );
     expect(Exit.isSuccess(first)).toBe(true);
     const second = await use(layer, s =>
-      Effect.map(s.checkout('main', undefined, run), c => [
+      Effect.map(s.checkout({ run, from: 'main' }), c => [
         readFileSync(join(c.dir, 'a.txt'), 'utf8').trim(),
         readFileSync(join(c.dir, 'b.txt'), 'utf8').trim(),
         c.head === git(c.dir, 'rev-parse', 'refs/heads/feature'),
@@ -649,7 +652,7 @@ describe('docker checkout', () => {
     const repo = origin();
     let id = '';
     const exit = await use(dockerSandbox({ data, origin: repo }), s =>
-      Effect.flatMap(s.checkout('main'), c =>
+      Effect.flatMap(s.checkout({ from: 'main' }), c =>
         Effect.promise(() => {
           id = basename(c.dir);
           writeFileSync(join(c.dir, 'b.txt'), 'unfinished\n');
@@ -667,7 +670,7 @@ describe('docker checkout', () => {
     const name = 'refs/agentgraph/attempts/r4/1';
     const exit = await use(dockerSandbox({ data, origin: origin() }), s =>
       Effect.gen(function* () {
-        const c = yield* s.checkout('main');
+        const c = yield* s.checkout({ from: 'main' });
         writeFileSync(join(c.dir, 'b.txt'), 'first\n');
         yield* commitCheckoutOnce(c.git, name, [c.base]);
         writeFileSync(join(c.dir, 'b.txt'), 'second\n');
@@ -684,7 +687,9 @@ describe('docker checkout', () => {
     const layer = dockerSandbox({ data, origin: repo });
     const run = 'r2';
     await use(layer, s =>
-      Effect.map(s.checkout('main', 'work', run), c => writeFileSync(join(c.dir, 'b.txt'), 'second try\n'))
+      Effect.map(s.checkout({ run, from: 'main', branch: 'work' }), c =>
+        writeFileSync(join(c.dir, 'b.txt'), 'second try\n')
+      )
     );
     git(repo, 'checkout', '-q', '-b', 'work', 'main');
     writeFileSync(join(repo, 'b.txt'), 'first try\n');
@@ -692,7 +697,7 @@ describe('docker checkout', () => {
     git(repo, 'commit', '-q', '-m', 'pushed');
     const tip = git(repo, 'rev-parse', 'work');
     const again = await use(layer, s =>
-      Effect.map(s.checkout('main', 'work', run), c => [
+      Effect.map(s.checkout({ run, from: 'main', branch: 'work' }), c => [
         readFileSync(join(c.dir, 'b.txt'), 'utf8').trim(),
         c.head === tip && c.base === git(repo, 'rev-parse', 'main'),
       ])
@@ -708,7 +713,7 @@ describe('docker checkout', () => {
     let planted = { marker: '', victim: '' };
     let dir = '';
     const exit = await use(dockerSandbox({ data, origin: origin() }), s =>
-      Effect.map(s.checkout('main', undefined, run), c => {
+      Effect.map(s.checkout({ run, from: 'main' }), c => {
         dir = c.dir;
         writeFileSync(join(c.dir, 'b.txt'), 'kept\n');
         const admin = readFileSync(join(c.dir, '.git'), 'utf8').slice('gitdir: '.length).trim();
@@ -729,11 +734,11 @@ describe('docker checkout', () => {
     const layer = dockerSandbox({ data, origin: repo });
     const exit = await use(layer, s =>
       Effect.gen(function* () {
-        const c = yield* s.checkout('main');
+        const c = yield* s.checkout({ from: 'main' });
         const admin = readFileSync(join(c.dir, '.git'), 'utf8').slice('gitdir: '.length).trim();
         writeFileSync(join(admin, 'HEAD'), 'ref: refs/heads/main\n');
         git(repo, 'commit', '-q', '--allow-empty', '-m', 'moved');
-        const next = yield* s.checkout('main');
+        const next = yield* s.checkout({ from: 'main' });
         return next.base === git(repo, 'rev-parse', 'main');
       })
     );
@@ -741,7 +746,7 @@ describe('docker checkout', () => {
   });
 
   it('fails for a ref that does not exist', async () => {
-    const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s => s.checkout('nope'));
+    const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s => s.checkout({ from: 'nope' }));
     expect(JSON.stringify(exit)).toContain('no commit for nope');
   });
 });
@@ -783,7 +788,7 @@ describe.runIf(process.env.AGENTGRAPH_DOCKER === '1')('docker for real', () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: repo, cache: 'agentgraph-disk-test-cache' }), s =>
       Effect.gen(function* () {
         const works = yield* Effect.all(
-          [1, 2, 3].map(() => s.checkout('main', undefined, undefined, graph)),
+          [1, 2, 3].map(() => s.checkout({ from: 'main' }, graph)),
           {
             concurrency: 3,
           }

@@ -70,7 +70,7 @@ it('pushes twice, rebases and saves on close through a folder tracker served ove
   const old = at('main');
   await run(
     Effect.gen(function* () {
-      const work = yield* (yield* Sandbox).checkout('main', branch, '1');
+      const work = yield* (yield* Sandbox).checkout({ run: '1', from: 'main', branch });
       const reasons = [];
       for (const file of ['b.txt', 'c.txt']) {
         reasons.push((yield* pushFile(work, file)).reason);
@@ -97,7 +97,7 @@ it('retries a push whose reply failed after the branch moved, building on its ow
   const { dir, at, run } = await makeTrackerFolder();
   await run(
     Effect.gen(function* () {
-      const work = yield* (yield* Sandbox).checkout('main', branch, '1');
+      const work = yield* (yield* Sandbox).checkout({ run: '1', from: 'main', branch });
       yield* pushFile(work, 'b.txt');
       const pull = { kind: 'pull_request' as const, branch, base: 'main', title: 'Add b', body: 'b' };
       expect((yield* writeSubject(1, pull, work)).ok).toBe(true);
@@ -120,7 +120,7 @@ it('keeps the head and published of a local rebase it refuses for a merge commit
   const old = at('main');
   await run(
     Effect.gen(function* () {
-      const work = yield* (yield* Sandbox).checkout('main', branch, '1');
+      const work = yield* (yield* Sandbox).checkout({ run: '1', from: 'main', branch });
       yield* pushFile(work, 'b.txt');
       const before = { head: work.head, published: work.published };
       const tip = at(branch);

@@ -19,7 +19,7 @@ import {
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { writeStatus, runEndChecks } from './settle.ts';
 import { readOwnBranch } from './pull/closed.ts';
-import { readBaseGain, moveCheckoutOnto, moveSavedWork } from './pull/follow.ts';
+import { readBaseGain, moveSavedWork } from './pull/follow.ts';
 import { findStackBase } from './pull/branch.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
@@ -96,7 +96,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       const readonly = w.steps.every(s => 'agent' in s.does && graph.agents[s.does.agent]?.readonly);
       const sandbox = yield* Sandbox;
       const made = yield* sandbox
-        .checkout(ref, own, run.id, { ...graph, readonly })
+        .checkout({ run: run.id, from: ref, ...(own && { branch: own }) }, { ...graph, readonly })
         .pipe(waitForSlot(graph, 'parallel'));
       if (current.graphTree === undefined) {
         const { image } = made;
@@ -119,7 +119,8 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       }
       if (!readonly) yield* runSetup(makeRunGraph(graph, current), made, current);
       const onto = current.onto?.sha ?? (made.saved && !made.head ? current.stackBase?.sha : undefined);
-      const work = onto ? yield* moveCheckoutOnto(made, onto, !current.onto || current.tries === 0) : made;
+      if (onto && (!current.onto || current.tries === 0)) yield* sandbox.moveWorkspace(made, onto);
+      const work = onto ? Object.assign(made, { base: onto }) : made;
       current = { ...current, startCommit: work.base };
       while (current.status === 'running') {
         const tried = yield* runAttempt({ ...w, base }, current, makeRunGraph(graph, current), work, own);

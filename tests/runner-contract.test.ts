@@ -66,7 +66,7 @@ describe.each(runners)('the %s runner', (_name, skip, make) => {
   const use = <A, E>(f: (s: Sandbox['Service'], dir: string) => Effect.Effect<A, E, Scope.Scope>) =>
     Effect.runPromiseExit(
       Sandbox.pipe(
-        Effect.flatMap(s => Effect.flatMap(s.checkout('main'), work => f(s, work.dir))),
+        Effect.flatMap(s => Effect.flatMap(s.checkout({ from: 'main' }), work => f(s, work.dir))),
         Effect.scoped,
         Effect.provide(make(tmp('data'), origin()))
       )

@@ -160,7 +160,7 @@ describe('a run branch that moved', () => {
       Effect.scoped(
         Effect.gen(function* () {
           const sandbox = yield* Sandbox;
-          const work = yield* sandbox.checkout('main', 'agentgraph/7');
+          const work = yield* sandbox.checkout({ from: 'main', branch: 'agentgraph/7' });
           expect(yield* writeSubject(7, { kind: 'rebase', branch: 'agentgraph/7', from, onto }, work)).toMatchObject({
             ok: true,
           });

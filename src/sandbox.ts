@@ -1,6 +1,8 @@
 import { Context, Effect, Layer, Stream, type Scope } from 'effect';
+import type { Rpc } from 'effect/rpc';
 import type { Graph } from './folder.ts';
-import { type RunCommandCall, readCommandLines } from './command.ts';
+import { type RunCommandCall, readCommandLines, makeRequestError } from './command.ts';
+import type { CloseWorkspace, OpenWorkspace } from './requests.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, type SandboxError, makeInfraError } from './types.ts';
 
 export const sandboxPaths = {
@@ -24,22 +26,20 @@ export class Sandbox extends Context.Service<
     readHead: (ref: string) => Effect.Effect<string, SandboxError>;
     removeBranch: (branch: string, base: string | undefined, head?: string) => Effect.Effect<void, SandboxError>;
     writeGraph: (dir: string) => Effect.Effect<string, SandboxError>;
-    saveWorkspace: (at: { run: string; workspace: Workspace; tree?: string }) => Effect.Effect<void, SandboxError>;
-    readSnapshot: (work: Workspace, at?: string) => Effect.Effect<string, SandboxError>;
-    restoreWorkspace: (work: Workspace, to: string) => Effect.Effect<void, SandboxError>;
+    saveWorkspace: (at: { run: string; workspace: Checkout; tree?: string }) => Effect.Effect<void, SandboxError>;
+    readSnapshot: (work: Checkout, at?: string) => Effect.Effect<string, SandboxError>;
+    restoreWorkspace: (work: Checkout, to: string) => Effect.Effect<void, SandboxError>;
     moveWorkspace: (
-      work: Workspace,
+      work: Checkout,
       onto: string,
       head?: string,
       since?: string
     ) => Effect.Effect<{ from: string; files: string[]; same: boolean }, SandboxError>;
-    readDiff: (work: Workspace, from: string, to?: string, names?: boolean) => Effect.Effect<string, SandboxError>;
-    readLog: (work: Workspace, from: string, to: string) => Effect.Effect<string, SandboxError>;
-    readSavedWork: (work: Workspace) => Effect.Effect<{ from: string; head: string } | undefined, SandboxError>;
+    readDiff: (work: Checkout, from: string, to?: string, names?: boolean) => Effect.Effect<string, SandboxError>;
+    readLog: (work: Checkout, from: string, to: string) => Effect.Effect<string, SandboxError>;
+    readSavedWork: (work: Checkout) => Effect.Effect<{ from: string; head: string } | undefined, SandboxError>;
     checkout: (
-      ref: string | { run: string } | undefined,
-      branch?: string,
-      run?: string,
+      at: Rpc.Payload<typeof OpenWorkspace>,
       graph?: Pick<Graph, 'image' | 'network' | 'toolchain' | 'setup'> &
         Partial<Pick<Graph, 'repo' | 'workflows'>> & { readonly?: boolean }
     ) => Effect.Effect<Checkout, SandboxError, Scope.Scope>;
@@ -50,24 +50,14 @@ export class Sandbox extends Context.Service<
   }
 >()('agentgraph/Sandbox') {}
 
-export type Workspace = Omit<Checkout, 'ready' | 'env' | 'written' | 'image'>;
-
-export type RunnerCheckout = Pick<Sandbox['Service'], 'lines' | 'tools'> & Omit<Checkout, keyof Workspace>;
-
-export type Workspaces = {
-  prepareWorkspace: (
-    ref: Parameters<Sandbox['Service']['checkout']>[0],
-    branch?: string,
-    run?: string
-  ) => Effect.Effect<Workspace, SandboxError, Scope.Scope>;
-} & Omit<Sandbox['Service'], 'tools' | 'checkout' | 'exec' | 'lines'>;
+export type RunnerCheckout = Pick<Sandbox['Service'], 'lines' | 'tools'> & Omit<Checkout, keyof typeof Checkout.Type>;
 
 export class Runner extends Context.Service<
   Runner,
   {
     open: (
-      work: Workspace,
-      graph?: Parameters<Sandbox['Service']['checkout']>[3]
+      work: typeof Checkout.Type,
+      graph?: Parameters<Sandbox['Service']['checkout']>[1]
     ) => Effect.Effect<RunnerCheckout, SandboxError, Scope.Scope>;
     whyRefused?: (graph: Graph) => string | undefined;
   }
@@ -76,19 +66,28 @@ export class Runner extends Context.Service<
 const outputLimit = 64 << 10;
 
 export const makeSandbox = (o: {
-  workspaces: Effect.Effect<Workspaces>;
+  workspaces: Effect.Effect<
+    Omit<Sandbox['Service'], 'tools' | 'checkout' | 'exec' | 'lines'> & {
+      open: (at: Rpc.Payload<typeof OpenWorkspace>, signal: AbortSignal) => Promise<typeof Checkout.Type>;
+      close: (at: Rpc.Payload<typeof CloseWorkspace>) => Promise<void>;
+    }
+  >;
   run: RunCommandCall;
 }): Layer.Layer<Sandbox, never, Runner> =>
   Layer.effect(
     Sandbox,
     Effect.gen(function* () {
       const runner = yield* Runner;
-      const { prepareWorkspace, ...workspaces } = yield* o.workspaces;
+      const { open, close, ...workspaces } = yield* o.workspaces;
       const opened = new Map<string, Pick<RunnerCheckout, 'tools'>>();
 
-      const checkout: Sandbox['Service']['checkout'] = (ref, branch, run, graph) =>
+      const checkout: Sandbox['Service']['checkout'] = (at, graph) =>
         Effect.gen(function* () {
-          const work = yield* prepareWorkspace(ref, branch, run);
+          const work = yield* Effect.acquireRelease(
+            Effect.tryPromise({ try: signal => open(at, signal), catch: makeRequestError('workspace.open') }),
+            work => Effect.promise(() => close({ work: work.dir })),
+            { interruptible: true }
+          );
           const { lines: _, tools, ...found } = yield* runner.open(work, graph);
           yield* Effect.acquireRelease(
             Effect.sync(() => opened.set(work.dir, { ...(tools && { tools }) })),

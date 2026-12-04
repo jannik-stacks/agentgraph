@@ -521,7 +521,7 @@ describe('hostSandbox', () => {
       Effect.gen(function* () {
         const sandbox = yield* Sandbox;
         const read = (ref: string) =>
-          Effect.map(sandbox.checkout(ref), work => [work.base, git(work.dir, 'rev-parse', 'HEAD')]);
+          Effect.map(sandbox.checkout({ from: ref }), work => [work.base, git(work.dir, 'rev-parse', 'HEAD')]);
         return [yield* read('v1'), yield* read('origin')];
       }).pipe(Effect.scoped, Effect.provide(hostSandbox(origin)))
     );

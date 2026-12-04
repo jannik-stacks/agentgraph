@@ -150,7 +150,7 @@ describe('a base that moved', () => {
       Effect.map(Sandbox, sandbox => ({
         ...sandbox,
         checkout: (...args: Parameters<typeof sandbox.checkout>) =>
-          args[3]
+          args[1]
             ? Effect.andThen(
                 Effect.sync(() => starts++),
                 Effect.fail(new SandboxError({ reason: 'infra', detail: 'sandbox image is missing' }))

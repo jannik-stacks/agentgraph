@@ -31,9 +31,7 @@ const use = <A, E>(
   return Effect.runPromiseExit(
     Sandbox.pipe(
       Effect.flatMap(s =>
-        Effect.flatMap(s.checkout('main', undefined, undefined, { ...(network && { network }) }), work =>
-          f(s, work.dir)
-        )
+        Effect.flatMap(s.checkout({ from: 'main' }, { ...(network && { network }) }), work => f(s, work.dir))
       ),
       Effect.scoped,
       Effect.provide(
@@ -182,7 +180,9 @@ describe('the Modal runner', () => {
       );
       const exit = await Effect.runPromiseExit(
         Sandbox.pipe(
-          Effect.flatMap(s => Effect.flatMap(s.checkout('main'), work => s.exec(sh(work.dir, 'cat a.txt', 'none')))),
+          Effect.flatMap(s =>
+            Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(sh(work.dir, 'cat a.txt', 'none')))
+          ),
           Effect.scoped,
           Effect.provide(layer)
         )

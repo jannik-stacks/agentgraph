@@ -35,7 +35,7 @@ const run = (readonly: boolean) => {
     Sandbox.pipe(
       Effect.flatMap(s =>
         Effect.gen(function* () {
-          const work = yield* s.checkout('main');
+          const work = yield* s.checkout({ from: 'main' });
           const out = yield* s.exec({
             cmd: 'sh',
             args: ['-c', tries],
