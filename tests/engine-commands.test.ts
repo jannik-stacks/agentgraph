@@ -186,8 +186,17 @@ describe('engine commands', () => {
     const where = world();
     const { run } = services(where, []);
     const flow = merging.workflows.issue;
-    const review = { name: 'review', does: { wait: 'human' as const }, checks: [], tries: 1, back: { to: 'implement' } };
-    const twice = { ...merging, workflows: { issue: { ...flow, steps: [...flow.steps.slice(0, -1), review, flow.steps.at(-1)!] } } };
+    const review = {
+      name: 'review',
+      does: { wait: 'human' as const },
+      checks: [],
+      tries: 1,
+      back: { to: 'implement' },
+    };
+    const twice = {
+      ...merging,
+      workflows: { issue: { ...flow, steps: [...flow.steps.slice(0, -1), review, flow.steps.at(-1)!] } },
+    };
     await run(waiting(where));
     await run(Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, step: 'review' }))));
     const watching = makeWatchHost();
@@ -221,7 +230,12 @@ describe('engine commands', () => {
     const source = { origin: 'github', actor: 'github', trusted: true };
     const at = '2026-10-16T00:00:05.000Z';
     const stop = { id: 's', at, verb: 'stop', run: 'run-7', issue: 7, input: { why: 'closed' }, source };
-    await run(Effect.andThen(Effect.flatMap(Store, s => s.put(begun)), queueVerbCall(begun, stop)));
+    await run(
+      Effect.andThen(
+        Effect.flatMap(Store, s => s.put(begun)),
+        queueVerbCall(begun, stop)
+      )
+    );
     const ended = await run(runSteps(flow, begun, merging));
     expect([ended.status, ended.ended, ended.eventCursor]).toEqual(['stopped', at, at]);
   });

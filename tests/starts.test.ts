@@ -235,7 +235,10 @@ describe('pull request moves', () => {
   });
 
   it('finds the run on the branch of a pull request that also has an ended run of its own', async () => {
-    const review = { ...begin(small.workflows.issue!, { id: 'review-8', subject: makeIssueSubject(8), started: ago(90_000) }), status: 'done' as const };
+    const review = {
+      ...begin(small.workflows.issue!, { id: 'review-8', subject: makeIssueSubject(8), started: ago(90_000) }),
+      status: 'done' as const,
+    };
     expect((await takeMoves([event('approved', { issue: 8 })], { others: [review] })).calls).toEqual([
       ['moveRun', { ...id, subject: '8', move: 'pass' }],
     ]);
