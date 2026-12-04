@@ -471,6 +471,20 @@ describe('coworker', () => {
     expect(specs).toHaveLength(2);
   });
 
+  it('starts every workflow on the same trigger label from one label event', async () => {
+    const where = world();
+    writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
+    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    const { specs, run } = services(where, [asks, asks]);
+    const workflows = Object.fromEntries(
+      ['build', 'review'].map(name => [name, { ...flow, name, on: { issues: { label: 'go' } } }])
+    );
+    say(where, { ...marked('morgan', true, later(1)), id: 'label-go', kind: 'label', label: 'go' });
+    const started = await syncWithStarts(where, run, { ...small, workflows }, { issue: 7, marked: true });
+    expect(started.map(r => r.workflow).toSorted()).toEqual(['build', 'review']);
+    expect(specs).toHaveLength(2);
+  });
+
   it('goes on with a parked run at its step when the ready label is removed and added again', async () => {
     const where = world();
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');

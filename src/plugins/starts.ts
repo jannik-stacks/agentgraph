@@ -3,6 +3,7 @@ import { Schema } from 'effect';
 import { settledLookbackMs } from '../event.ts';
 import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
+import type { Run } from '../types.ts';
 import { isRunDone } from '../workflow.ts';
 import { startOnClose } from './closed.ts';
 import { IssueTrigger } from './defaults.ts';
@@ -124,7 +125,7 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
 };
 
 const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], tried?: string) => {
-  const { call, log, instance: i, write } = starts;
+  const { call, instance: i } = starts;
   if (isMove(m) && !(await takeMove(starts, m, events))) return false;
   if (isRemark(m))
     return events.some(n => n.kind === 'changes_requested' && isLineNote(m, n, '')) || tellOwner(starts, m);
@@ -136,10 +137,6 @@ const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], t
       await call(engine.stopRun, { id: r.id, instance: i.name, why: `the ${m.label} label was removed` });
     return true;
   }
-  const workflow = workflows.find(w => isStart(readIssues(i, w), m));
-  if (workflow === undefined) return true;
-  const taken = tried && runs.find(r => r.workflow === workflow && Date.parse(r.started) >= Date.parse(tried));
-  if (taken) return taken.id;
   const relabelled = events.some(
     n =>
       n.issue === m.issue &&
@@ -147,11 +144,27 @@ const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], t
       (n.at > m.at || (m.kind === 'reopened' && n.at === m.at)) &&
       (n.kind === 'label' || n.kind === 'unlabel')
   );
+  if (relabelled) return true;
+  const took = [];
+  for (const workflow of workflows.filter(w => isStart(readIssues(i, w), m)))
+    took.push(await startWorkflow(starts, m, runs, workflow, tried));
+  return took.includes(false) ? false : (took.find(t => typeof t === 'string') ?? true);
+};
+
+const startWorkflow = async (
+  { call, log, instance: i, write }: Starts,
+  m: Event,
+  runs: readonly Run[],
+  workflow: string,
+  tried?: string
+) => {
+  const taken = tried && runs.find(r => r.workflow === workflow && Date.parse(r.started) >= Date.parse(tried));
+  if (taken) return taken.id;
   const old = runs.some(
     r =>
       r.workflow === workflow && (m.at <= (r.eventCursor ?? r.started) || Date.parse(m.at) <= Date.parse(r.ended ?? ''))
   );
-  if (relabelled || old) return true;
+  if (old) return true;
   if (runs.some(r => r.workflow === workflow && !isRunDone(r))) return false;
   const started = await call(engine.startRun, { instance: i.name, workflow, subject: String(m.issue) }).catch(
     (e: unknown) => {
