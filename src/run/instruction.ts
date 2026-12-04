@@ -97,7 +97,7 @@ const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
     const store = yield* Store;
     const run = yield* store.get(call.run!);
     const w = run && graph.workflows[run.workflow];
-    if (!run || !w) return undefined;
+    if (!run || !w || call.input.comment === undefined) return undefined;
     if (run.workflow === findRouter(graph)?.name) return yield* refuse(`the router run ${run.id} takes no answer`);
     const step = w.steps.find(s => s.name === run.step);
     const human = step !== undefined && isHumanWaitStep(step);

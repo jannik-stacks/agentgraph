@@ -85,11 +85,7 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Even
 };
 
 const isRemark = (m: Event) =>
-  m.trusted &&
-  !m.bot &&
-  (m.kind === 'comment' || m.kind === 'approved') &&
-  !!m.comment?.body.trim() &&
-  !m.comment.body.trimStart().startsWith('/agent');
+  m.trusted && !m.bot && !m.call && (m.kind === 'comment' || m.kind === 'approved') && !!m.comment?.body.trim();
 
 const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Event) => {
   const c = m.comment!;
@@ -124,7 +120,8 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
 const takeEvent = async (starts: Starts, m: Event, events: readonly Event[], tried?: string) => {
   const { call, log, instance: i, write } = starts;
   if (isMove(m) && !(await takeMove(starts, m, events))) return false;
-  if (isRemark(m)) return tellOwner(starts, m);
+  if (isRemark(m))
+    return events.some(n => n.kind === 'changes_requested' && isLineNote(m, n, '')) || tellOwner(starts, m);
   const workflows = Object.keys(i.on);
   const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
   if (m.kind === 'unlabel') {

@@ -424,8 +424,8 @@ describe('getEventOutcome', () => {
     expect(getEventOutcome(mapped, run, m, pickCommandTarget(kit, [run], m, undefined))).toEqual(outcome);
   });
 
-  it('takes a plain comment as the answer and ignores untrusted authors, other issues and finished runs', () => {
-    expect(getEventOutcome(w, asked, comment('looks good'))).toMatchObject({ kind: 'answer' });
+  it('leaves a plain comment to the tracker and ignores untrusted authors, other issues and finished runs', () => {
+    expect(getEventOutcome(w, asked, comment('looks good'))).toBeUndefined();
     expect(getEventOutcome(w, asked, { ...comment('/agent v2'), trusted: false })).toBeUndefined();
     expect(getEventOutcome(w, asked, { ...comment('/agent v2'), issue: 8 })).toBeUndefined();
     expect(getEventOutcome(w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();
@@ -580,7 +580,7 @@ describe('getEventOutcome', () => {
       ...told('/agent fix it'),
       call: { verb: 'answer', input: { text: 'x', under: '../../issues/7/comments#' } },
     };
-    expect(pickCommandTarget(kit, [], m, undefined, at('implement'))).toEqual({ why: 'answer takes text and under.' });
+    expect(pickCommandTarget(kit, [], m, undefined, at('implement'))).toEqual({ why: 'answer takes text and comment and under.' });
   });
 
   it('refuses a command naming a workflow that is told to a run of another one', () => {

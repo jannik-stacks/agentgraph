@@ -292,7 +292,7 @@ const answerRuns = (s: SyncState) =>
               isRunOn(run, m.issue) &&
               (m.source === undefined ? m.at > at && s.isOwnedBy(run, m) : queued.some(q => q.id === m.id)) &&
               !used.has(m) &&
-              (isParked(run) ? m.at > (findLastMove(trace) ?? at) : human || m.at > (question ?? at))
+              (isParked(run) ? m.at > (findLastMove(trace) ?? at) : human || !isTold(m) || m.at > (question ?? at))
           );
           const cleared = yield* readClearingEvent(graph, w, run, fresh);
           const taken = (m: Event) => {

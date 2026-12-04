@@ -372,7 +372,7 @@ export const wrapRequest =
         : s.send(sent, payload, subject, operation),
   });
 
-const markCall = (m: Event): Event => {
+export const markCall = (m: Event): Event => {
   const call = m.trusted && !m.call && m.comment ? readCall(m.comment.body, name => !isVerb(name)) : undefined;
   return call ? { ...m, call } : m;
 };
