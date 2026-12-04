@@ -34,12 +34,11 @@ const search = tool({
   inputSchema: Schema.Struct({ query: Schema.String }),
   execute: async ({ query }, ctx) => ({
     repo: ctx.repo,
-    issues: (await ctx.need('subjects.find', { query, state: 'all' })).map(issue => issue.number),
+    issues: (await ctx.call(FindSubjects, { query, state: 'all' })).map(issue => issue.number),
   }),
 });
 export default makePlugin({
   name: 'search',
-  needs: { find: FindSubjects },
   tools: { issues: search, private: search },
 });
 `
@@ -152,11 +151,10 @@ import { ReadSubject, makePlugin, tool } from '@jannik-stacks/agi/plugins';
 const current = tool({
   description: 'Read the issue of this run',
   inputSchema: Schema.Struct({ note: Schema.optionalKey(Schema.String) }),
-  execute: async (_, ctx) => (await ctx.need('subject.read', undefined)).number,
+  execute: async (_, ctx) => (await ctx.call(ReadSubject, undefined)).number,
 });
 export default makePlugin({
   name: 'current',
-  needs: { read: ReadSubject },
   tools: { current },
 });
 `
