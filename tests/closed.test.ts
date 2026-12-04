@@ -169,6 +169,15 @@ it('starts once per close and workflow, whatever runs started after it', async (
   expect(counts).toEqual([1, 1, 2]);
 });
 
+it('starts a workflow on the close of an issue it worked on, and a close-only workflow never on its own run', async () => {
+  const both = { ...watched(), on: { issue: {}, retro: { closed: {} }, fix: { issues: {}, closed: {} } } };
+  const own = makeClosedEngine({ a: [{ ...worked('2026-10-16T00:00:01.000Z'), workflow: 'fix' }] });
+  await pass(own.engine, both, [closing(7, '2026-10-16T00:00:03.000Z')]);
+  const alone = makeClosedEngine({ a: [{ ...worked('2026-10-16T00:00:01.000Z'), workflow: 'retro' }] });
+  await pass(alone.engine, watched('c'), [closing(7, '2026-10-16T00:00:03.000Z')]);
+  expect([own.started, alone.started]).toEqual([['a retro #7', 'a fix #7'], []]);
+});
+
 it('keeps a close whose start failed and starts it on the next pass', async () => {
   const { engine, started } = makeClosedEngine({ a: [worked('2026-10-16T00:00:01.000Z')] }, 1);
   const i = watched();

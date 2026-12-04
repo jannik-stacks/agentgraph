@@ -11,6 +11,7 @@ export const startClosedRuns = async (
 ) => {
   const workflows = Object.keys(i.on).filter(w => i.on[w]!.closed !== undefined);
   if (workflows.length === 0) return;
+  const isCloseOnly = (w: string) => Object.keys(i.on[w] ?? {}).join() === 'closed';
   const closes: Record<string, { close: Event; done: string[] }> = JSON.parse(
     (await i.files.read('closed.json')) ?? '{}'
   );
@@ -28,7 +29,7 @@ export const startClosedRuns = async (
     const runs = await call(engine.listRuns, { instance: i.name, subject });
     const work = runs.reduce<(typeof runs)[number] | undefined>(
       (a, r) =>
-        !workflows.includes(r.workflow) &&
+        !isCloseOnly(r.workflow) &&
         Date.parse(r.started) < Date.parse(m.at) &&
         (!a || Date.parse(r.started) > Date.parse(a.started))
           ? r
