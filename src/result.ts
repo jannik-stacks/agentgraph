@@ -51,7 +51,7 @@ export const Watch = Schema.Struct({ measures: Schema.Record(Schema.String, Meas
 export type Watch = typeof Watch.Type;
 
 export const spendMeasures = {
-  usd: { op: 'sum', of: ['sessionEvent.usd', 'hook.usd', 'usd'] },
+  usd: { op: 'sum', of: ['sessionEvent.usd', 'usd'] },
   unpriced: { op: 'last', of: ['sessionEvent.unpriced', 'unpriced'] },
   input: { op: 'sum', of: ['sessionEvent.input'], where: { 'sessionEvent.type': 'usage' } },
   output: { op: 'sum', of: ['sessionEvent.output'], where: { 'sessionEvent.type': 'usage' } },

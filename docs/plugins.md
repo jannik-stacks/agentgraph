@@ -102,7 +102,7 @@ A failed delivery or status hook logs a warning. A failed session hook requests 
 
 ```ts
 export const spendMeasures = {
-  usd: { op: 'sum', of: ['sessionEvent.usd', 'hook.usd', 'usd'] },
+  usd: { op: 'sum', of: ['sessionEvent.usd', 'usd'] },
   unpriced: { op: 'last', of: ['sessionEvent.unpriced', 'unpriced'] },
   input: { op: 'sum', of: ['sessionEvent.input'], where: { 'sessionEvent.type': 'usage' } },
   output: { op: 'sum', of: ['sessionEvent.output'], where: { 'sessionEvent.type': 'usage' } },

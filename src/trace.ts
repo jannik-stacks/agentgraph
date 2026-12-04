@@ -39,9 +39,7 @@ export const findLatestChecks = (entries: CheckEntry[], versions: Record<string,
 };
 
 export const getRunSpend = (lines: TimelineLine[]) =>
-  sumSpend(
-    lines.map(line => ('session' in line ? line.session : 'hook' in line ? line.hook : 'check' in line ? line : {}))
-  );
+  sumSpend(lines.map(line => ('session' in line ? line.session : 'check' in line ? line : {})));
 
 export const formatSpend = ({ usd, unpriced }: ReturnType<typeof sumSpend>) =>
   `$${usd.toFixed(2)}${unpriced === undefined ? '' : '+'}`;

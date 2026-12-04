@@ -36,7 +36,6 @@ const oldTrace = [
   { at: at(1), step: 'implement', event: { type: 'start', session: 's1', model: 'm', home: '/h' } },
   { at: at(3), step: 'merge', spoken, meta: { source: 'cli' } },
   { at: at(4), step: 'merge', told: { text: ':stop not needed', by: 'router-7' } },
-  { at: at(5), step: 'merge', heard: { event: 'c1', plugin: 'mention', does: 'none', usd: 0.25 } },
   {
     at: at(6),
     step: 'merge',
@@ -103,7 +102,7 @@ it('migrates stored runs and traces, plain and compressed, so the folded trace g
   ]);
   expect(read.map(({ run, trace }) => ({ ...fold(trace), id: run?.id }))).toEqual(read.map(({ run }) => run));
   expect(read[1]!.trace).toEqual(read[0]!.trace);
-  expect(read[0]!.trace.slice(1, 5)).toEqual([
+  expect(read[0]!.trace.slice(1, 4)).toEqual([
     { at: at(1), step: 'implement', sessionEvent: { type: 'start', session: 's1', model: 'm', home: '/h' } },
     { at: at(3), step: 'merge', event: spoken },
     {
@@ -118,7 +117,6 @@ it('migrates stored runs and traces, plain and compressed, so the folded trace g
         input: { why: 'not needed' },
       },
     },
-    { at: at(5), step: 'merge', hook: { event: 'c1', plugin: 'mention', move: 'none', usd: 0.25 } },
   ]);
-  expect(read[0]!.trace[5]).toMatchObject({ cleared: ['statusUnsynced', 'feedback'] });
+  expect(read[0]!.trace[4]).toMatchObject({ cleared: ['statusUnsynced', 'feedback'] });
 });

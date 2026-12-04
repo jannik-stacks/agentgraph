@@ -1,5 +1,5 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
-import { Applied, PositiveInt, Event, Move, VerbCall, Subject } from './event.ts';
+import { Applied, PositiveInt, Event, VerbCall, Subject } from './event.ts';
 import { PluginMetadata, ownerPattern } from './meta.ts';
 import { OptionalText, ProposalKind } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
@@ -397,16 +397,6 @@ export const Trace = Schema.Union([
   Schema.Struct({ ...LineFields, handled: Schema.Struct({ events: Strings, why: OptionalText }) }),
   Schema.Struct({ ...LineFields, owned: Schema.Struct({ events: Strings }) }),
   Schema.Struct({ ...LineFields, tried: Schema.Struct({ events: Strings, why: Schema.String }) }),
-  Schema.Struct({
-    ...LineFields,
-    hook: Schema.Struct({
-      event: Schema.String,
-      plugin: Schema.String,
-      move: Schema.optionalKey(Move),
-      why: OptionalText,
-      usd: Schema.optionalKey(Schema.Finite),
-    }),
-  }),
 ]);
 export type Trace = typeof Trace.Type;
 
