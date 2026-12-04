@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Stream, type Scope } from 'effect';
 import type { Graph } from './folder.ts';
 import { type RunCommandCall, readCommandLines } from './command.ts';
-import { type Checkout, type SandboxCommand, type CommandExit, SandboxError, makeInfraError } from './types.ts';
+import { type Checkout, type SandboxCommand, type CommandExit, type SandboxError, makeInfraError } from './types.ts';
 
 export const sandboxPaths = {
   work: '/work',
@@ -24,7 +24,7 @@ export class Sandbox extends Context.Service<
     readHead: (ref: string) => Effect.Effect<string, SandboxError>;
     removeBranch: (branch: string, base: string | undefined, head?: string) => Effect.Effect<void, SandboxError>;
     writeGraph: (dir: string) => Effect.Effect<string, SandboxError>;
-    saveWorkspace: (at: { run: string; workspace: Checkout; tree?: string }) => Effect.Effect<void, SandboxError>;
+    saveWorkspace: (at: { run: string; workspace: Workspace; tree?: string }) => Effect.Effect<void, SandboxError>;
     checkout: (
       ref: string | undefined,
       branch?: string,
@@ -39,22 +39,23 @@ export class Sandbox extends Context.Service<
   }
 >()('agentgraph/Sandbox') {}
 
-export type RunnerCheckout = Pick<Sandbox['Service'], 'lines' | 'tools'> &
-  Pick<Checkout, 'ready' | 'env' | 'written' | 'image'>;
+export type Workspace = Omit<Checkout, 'ready' | 'env' | 'written' | 'image'>;
 
-export type Workspace = Omit<Checkout, keyof RunnerCheckout> & { id: string };
+export type RunnerCheckout = Pick<Sandbox['Service'], 'lines' | 'tools'> & Omit<Checkout, keyof Workspace>;
 
 export type Workspaces = {
-  prepareWorkspace: (at: { ref?: string; branch?: string; run?: string }) => Promise<Workspace>;
-  saveWorkspace: (at: Parameters<Sandbox['Service']['saveWorkspace']>[0]) => Promise<void>;
-  removeWorkspace: (id: string) => Promise<void>;
-} & Pick<Sandbox['Service'], 'readBranches' | 'readHead' | 'removeBranch' | 'writeGraph'>;
+  prepareWorkspace: (
+    ref: string | undefined,
+    branch?: string,
+    run?: string
+  ) => Effect.Effect<Workspace, SandboxError, Scope.Scope>;
+} & Pick<Sandbox['Service'], 'saveWorkspace' | 'readBranches' | 'readHead' | 'removeBranch' | 'writeGraph'>;
 
 export class Runner extends Context.Service<
   Runner,
   {
     open: (
-      work: Omit<Checkout, keyof RunnerCheckout>,
+      work: Workspace,
       graph?: Parameters<Sandbox['Service']['checkout']>[3]
     ) => Effect.Effect<RunnerCheckout, SandboxError, Scope.Scope>;
     whyRefused?: (graph: Graph) => string | undefined;
@@ -62,9 +63,6 @@ export class Runner extends Context.Service<
 >()('agentgraph/Runner') {}
 
 const outputLimit = 64 << 10;
-
-const callWorkspaces = <A>(call: () => Promise<A>) =>
-  Effect.promise(call).pipe(Effect.catchDefect(e => (e instanceof SandboxError ? Effect.fail(e) : Effect.die(e))));
 
 export const makeSandbox = (o: {
   workspaces: Effect.Effect<Workspaces>;
@@ -74,17 +72,12 @@ export const makeSandbox = (o: {
     Sandbox,
     Effect.gen(function* () {
       const runner = yield* Runner;
-      const { prepareWorkspace, saveWorkspace, removeWorkspace, ...git } = yield* o.workspaces;
+      const { prepareWorkspace, ...git } = yield* o.workspaces;
       const opened = new Map<string, Pick<RunnerCheckout, 'tools'>>();
 
       const checkout: Sandbox['Service']['checkout'] = (ref, branch, run, graph) =>
         Effect.gen(function* () {
-          const work = yield* Effect.acquireRelease(
-            callWorkspaces(() =>
-              prepareWorkspace({ ...(ref !== undefined && { ref }), ...(branch && { branch }), ...(run && { run }) })
-            ),
-            ({ id }) => Effect.promise(() => removeWorkspace(id))
-          );
+          const work = yield* prepareWorkspace(ref, branch, run);
           const { lines: _, tools, ...found } = yield* runner.open(work, graph);
           yield* Effect.acquireRelease(
             Effect.sync(() => opened.set(work.dir, { ...(tools && { tools }) })),
@@ -102,7 +95,6 @@ export const makeSandbox = (o: {
 
       return {
         ...git,
-        saveWorkspace: at => callWorkspaces(() => saveWorkspace(at)),
         checkout,
         lines,
         tools: dir =>

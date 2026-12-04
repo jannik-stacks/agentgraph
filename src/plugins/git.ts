@@ -292,7 +292,6 @@ export const makeGitWorkspaces = (o: {
     const mirror = o.mirror ?? join(o.data, 'mirror.git');
     let configured = false;
     const lock = mirrorLocks.get(mirror) ?? mirrorLocks.set(mirror, Semaphore.makeUnsafe(1)).get(mirror)!;
-    const removals = new Map<string, Effect.Effect<void>>();
     const toRef = (name?: string) => (o.mirror && name === 'origin/HEAD' ? 'HEAD' : name);
     const inMirror = (args: string[], env: Record<string, string> = {}) => readGit({ GIT_DIR: mirror, ...env }, args);
 
@@ -354,18 +353,20 @@ export const makeGitWorkspaces = (o: {
       const id = randomBytes(6).toString('hex');
       const { dir, input, scratch } = getCheckoutPaths(o.data, id);
       const remove = Effect.promise(() => removeCheckout(o.data, id));
-      yield* Effect.tryPromise({
-        try: async () => {
-          writeCheckoutOwner(dir);
-          await Promise.all([dir, input, scratch].map(p => mkdir(p, { recursive: true })));
-        },
-        catch: e => makeInfraError((e as Error).message),
-      }).pipe(Effect.onError(() => remove));
-      removals.set(id, remove);
-      return { id, dir, base: '', git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir }, input };
+      yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: async () => {
+            writeCheckoutOwner(dir);
+            await Promise.all([dir, input, scratch].map(p => mkdir(p, { recursive: true })));
+          },
+          catch: e => makeInfraError((e as Error).message),
+        }).pipe(Effect.onError(() => remove)),
+        () => remove
+      );
+      return { dir, base: '', git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir }, input };
     });
 
-    const prepare = ({ ref, branch, run }: Parameters<Workspaces['prepareWorkspace']>[0]) =>
+    const prepareWorkspace: Workspaces['prepareWorkspace'] = (ref, branch, run) =>
       Effect.gen(function* () {
         if (ref === undefined) return yield* empty;
         yield* fetch;
@@ -380,7 +381,6 @@ export const makeGitWorkspaces = (o: {
         const paths = getCheckoutPaths(o.data, id);
         const { dir, index, input, scratch } = paths;
         const work: Workspace = {
-          id,
           dir,
           base,
           ...(base !== rev && { head: rev }),
@@ -406,7 +406,7 @@ export const makeGitWorkspaces = (o: {
         const remove = Effect.promise(() =>
           Promise.all([removeCheckout(o.data, id), admin && rm(admin, { recursive: true, force: true })])
         );
-        yield* Effect.gen(function* () {
+        const add = Effect.gen(function* () {
           yield* Effect.try({ try: () => writeCheckoutOwner(dir), catch: e => makeInfraError((e as Error).message) });
           yield* lock.withPermits(1)(inMirror(['worktree', 'add', '--detach', dir, rev]));
           admin = yield* Effect.try({
@@ -428,23 +428,16 @@ export const makeGitWorkspaces = (o: {
             catch: e => makeInfraError((e as Error).message),
           });
           if (saved) yield* hostGit(work.git, ['read-tree', '-u', '--reset', saved]);
-        }).pipe(Effect.onError(() => remove));
-        removals.set(
-          id,
-          Effect.suspend(() => Effect.andThen(keep ? save(keep) : Effect.void, remove))
+        });
+        yield* Effect.acquireRelease(add.pipe(Effect.onError(() => remove)), () =>
+          Effect.andThen(keep ? save(keep) : Effect.void, remove)
         );
         return work;
       });
 
-    const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
     return {
-      prepareWorkspace: at => runPromise(prepare(at)),
-      saveWorkspace: at => runPromise(commitAttempt(at)),
-      removeWorkspace: id => {
-        const remove = removals.get(id) ?? Effect.void;
-        removals.delete(id);
-        return runPromise(remove);
-      },
+      prepareWorkspace,
+      saveWorkspace: commitAttempt,
       readHead: ref =>
         Effect.gen(function* () {
           yield* fetch;
