@@ -140,13 +140,13 @@ export const makeWatchHost = () => {
   };
   const stops = new Map<string, () => Promise<void>>();
   const mine = new Set<ServedInstance>();
-  const told = new Map<
+  const listeners = new Map<
     string,
     { tell: NonNullable<ServedInstance['instancesChanged']>[string]; last: Promise<unknown> }
   >();
   const tellInstances = () =>
     Promise.all(
-      [...told].map(([plugin, t]) => {
+      [...listeners].map(([plugin, t]) => {
         const instances = [...mine].filter(i => Object.hasOwn(i.instancesChanged ?? {}, plugin)).map(readOn);
         return (t.last = t.last
           .then(() => t.tell({ instances }))
@@ -175,7 +175,7 @@ export const makeWatchHost = () => {
       served.set(i.name, i);
       mine.add(i);
       for (const [plugin, tell] of Object.entries(i.instancesChanged ?? {}))
-        if (!told.has(plugin)) told.set(plugin, { tell, last: Promise.resolve() });
+        if (!listeners.has(plugin)) listeners.set(plugin, { tell, last: Promise.resolve() });
       for (const [plugin, watch] of Object.entries(i.watches))
         if (!stops.has(plugin)) stops.set(plugin, await watch(makeContext(plugin)));
       await tellInstances();
