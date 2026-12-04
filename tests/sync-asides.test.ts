@@ -328,7 +328,9 @@ describe('syncIssue', () => {
       [start('f'), reply({ kind: 'comment', body: 'Will drop it.', under: '8:r1' }, { kind: 'back', why: 'drop it' })],
       [start('f'), wrote('hello.txt', 'hello\n'), reply(push)],
     ]);
-    await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
+    await run(waiting(where));
+    await takeStarts(where, run, merging);
+    await run(syncIssue(merging, { issue: 7 }));
     expect(specs).toHaveLength(2);
     expect(readFileSync(issuePath(where.tracker, 8, 'events.jsonl'), 'utf8')).toContain('Will drop it.');
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).not.toContain('Will drop it.');
