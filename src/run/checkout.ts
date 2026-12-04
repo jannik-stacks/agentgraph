@@ -3,7 +3,7 @@ import type { Graph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { pickUsed } from '../trace.ts';
 import { formatSqueezed } from '../context.ts';
-import { writeCheckoutTree, readGit } from '../git.ts';
+import { Sandbox } from '../sandbox.ts';
 import { runShell } from './execute.ts';
 import { type Checkout, type Run, makeInfraError } from '../types.ts';
 
@@ -22,11 +22,8 @@ export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'st
     if (out.code !== 0) return yield* makeInfraError(`setup exited ${out.code}: ${formatSqueezed(out.output)}`);
   });
 
-const readDiff = (work: Checkout, ...args: string[]) =>
-  readGit(work.git, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--text', ...args]);
-
-export const readCheckoutDiff = (work: Checkout, ...args: string[]) =>
-  Effect.flatMap(writeCheckoutTree(work), to => readDiff(work, ...args, work.base, to));
+export const readCheckoutDiff = (work: Checkout, names?: boolean, from = work.base, to?: string) =>
+  Effect.flatMap(Sandbox, s => s.readDiff(work, from, to, names));
 
 export const defaultEachMax = 20;
 
@@ -49,12 +46,11 @@ export const findFanOutItems = (
   work: Checkout,
   env: Record<string, string> = { AGENTGRAPH_BASE: work.base }
 ) => {
+  const from = env.AGENTGRAPH_FROM;
   if (each === 'hunks') return Effect.map(readCheckoutDiff(work), splitHunks);
   if (each === 'merged')
-    return env.AGENTGRAPH_FROM
-      ? Effect.map(readDiff(work, env.AGENTGRAPH_FROM, work.base), splitHunks)
-      : Effect.succeed([]);
-  if (each === 'files') return Effect.map(readCheckoutDiff(work, '--name-only'), lines);
+    return from ? Effect.map(readCheckoutDiff(work, false, from, work.base), splitHunks) : Effect.succeed([]);
+  if (each === 'files') return Effect.map(readCheckoutDiff(work, true), lines);
   return Effect.flatMap(runShell(each, graph, work.dir, env), out =>
     out.code === 0 ? Effect.succeed(lines(out.output)) : Effect.fail(new EachFailed({ detail: out.output.trim() }))
   );

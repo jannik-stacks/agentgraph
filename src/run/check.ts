@@ -3,7 +3,6 @@ import { writeFile } from 'node:fs/promises';
 import { Effect, Stream, Result } from 'effect';
 import { type Result as ResultValue, defaultReturns, findMismatch, defaultPass, readScriptResult } from '../result.ts';
 import { sandboxPaths, Sandbox } from '../sandbox.ts';
-import { writeCheckoutTree, readGit } from '../git.ts';
 import type { Graph } from '../folder.ts';
 import { Store } from '../store.ts';
 import { transcript, formatSqueezed } from '../context.ts';
@@ -402,12 +401,11 @@ const caught = <A, R>(e: Effect.Effect<A, SandboxError | SessionStop | TrackerEr
 
 const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
   Effect.gen(function* () {
-    const made = yield* Effect.flatMap(Sandbox, s =>
-      s.checkout(traces ? undefined : `refs/agentgraph/runs/${run.id}`, undefined, undefined, graph)
-    );
+    const sandbox = yield* Sandbox;
+    const made = yield* sandbox.checkout(undefined, undefined, traces ? undefined : run.id, graph);
     const work = { ...made, base: run.startCommit ?? made.base };
     if (!traces) yield* runSetup(graph, work, run);
-    const ready = traces ? '' : yield* writeCheckoutTree(work);
+    const ready = traces ? '' : yield* sandbox.readSnapshot(work);
     const left: AttemptOutput = {
       ...work,
       run: run.id,
@@ -418,9 +416,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
       ...(run.answers && { answers: run.answers }),
     };
     yield* writeCheckFiles(left, true);
-    const restore = traces
-      ? Effect.void
-      : Effect.andThen(readGit(work.git, ['read-tree', '-u', '--reset', ready]), readGit(work.git, ['clean', '-fdq']));
+    const restore = traces ? Effect.void : sandbox.restoreWorkspace(work, ready);
     return { left, restore };
   });
 
