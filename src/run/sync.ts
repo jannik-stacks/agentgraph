@@ -207,7 +207,7 @@ const writeRefusals = (s: SyncState, run: Run, comments: readonly Event[], why: 
         body: `agentgraph did not answer this: ${why}`,
         ...(under && { under }),
       } as const;
-      const key = m.source === undefined ? formatEventKey(m.issue, m) : m.id;
+      const key = formatEventKey(m.issue, m);
       const op = getReplyKey(run.id, key, 'refuse');
       const posted = yield* writeOnce(run, m.issue, op, writeSubject(m.issue, reply), reply).pipe(
         useRunLink(run),
@@ -229,7 +229,7 @@ const runAsideOn = (
   wake: (r: Run, given: readonly Event[]) => Effect.Effect<Run, StoreError, Services>
 ) =>
   Effect.gen(function* () {
-    const key = (m: Event) => (m.source === undefined ? formatEventKey(s.unmove(m).issue, m) : m.id);
+    const key = (m: Event) => formatEventKey(s.unmove(m).issue, m);
     const tries = (m: Event) => trace.flatMap(t => ('tried' in t && t.tried.events.includes(key(m)) ? [t.tried] : []));
     const spent = comments.filter(m => tries(m).length >= 2);
     for (const m of spent) yield* writeRefusals(s, run, [m], `${tries(m).at(-1)!.why.split('\n')[0]} ${asideStopped}`);
@@ -326,10 +326,7 @@ const answerRuns = (s: SyncState) =>
             took.map(unmove)
           );
           yield* s.record(run, outcome, yield* writeMovedStatus(w, run, moved, graph));
-          yield* writeTakenEvents(
-            run,
-            took.filter(m => m.source !== undefined)
-          );
+          if (!aside) yield* writeTakenEvents(run, took);
         })
       );
     const ids = s.runs.filter(due).toSorted((a, b) => b.started.localeCompare(a.started));

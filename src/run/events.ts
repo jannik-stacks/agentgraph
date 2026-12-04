@@ -125,7 +125,10 @@ export const findRouter = (graph: Graph) =>
 export const isDeliveredTo = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>
   m.kind !== 'comment' || !findRouter(graph) || !!graph.workflows[name]?.on.issue_comment;
 
-export const formatEventKey = (issue: number, m: { readonly id?: string | undefined }) => `${issue}:${m.id}`;
+export const formatEventKey = (
+  issue: number,
+  m: { readonly id?: string; readonly comment?: { readonly id: string } }
+) => `${issue}:${m.comment?.id || m.id}`;
 
 export const getReplyKey = (id: string, key?: string, kind = 'answer') => getSha(JSON.stringify([id, key, kind]));
 
