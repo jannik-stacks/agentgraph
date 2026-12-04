@@ -166,7 +166,8 @@ export function getEventOutcome(
     ? ((call ?? m.call).input.text ?? '')
     : (m.comment?.path ? formatLineNote(m) : m.comment?.body.trim()) || m.kind;
   if (move !== 'answer') return { kind: move, why };
-  return { kind: 'answer', text: m.kind === 'comment' && !m.call ? `${why}\n\n${unmarkedNote}` : why };
+  const unmarked = m.kind === 'comment' && (!m.call || (m.source !== undefined && !!m.comment?.id));
+  return { kind: 'answer', text: unmarked ? `${why}\n\n${unmarkedNote}` : why };
 }
 
 export const mergeOutcomes = (outcomes: Outcome[]): Outcome | undefined => {
