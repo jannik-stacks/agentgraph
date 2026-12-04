@@ -4,6 +4,7 @@ import type { RequestHost } from './define.ts';
 import type { Graph } from './folder.ts';
 import { type RunCommandCall, readCommandLines, makeRequestError } from './command.ts';
 import * as git from './plugins/git/requests.ts';
+import { startHeartbeat } from './owner.ts';
 import { CloseWorkspace, OpenWorkspace, type PluginRequest } from './requests.ts';
 import { type Checkout, type SandboxCommand, type CommandExit, type SandboxError, makeInfraError } from './types.ts';
 
@@ -31,7 +32,7 @@ export class Sandbox extends Context.Service<
       dir: string
     ) => Effect.Effect<{ subnet: string } & Pick<NonNullable<SandboxCommand['tools']>, 'host'>, SandboxError>;
     checkout: (
-      at: Rpc.Payload<typeof OpenWorkspace>,
+      at: Omit<Rpc.Payload<typeof OpenWorkspace>, 'owner'>,
       graph?: Pick<Graph, 'image' | 'network' | 'toolchain' | 'setup'> &
         Partial<Pick<Graph, 'repo' | 'workflows'>> & { readonly?: boolean }
     ) => Effect.Effect<Checkout, SandboxError, Scope.Scope>;
@@ -73,7 +74,7 @@ export const makeSandbox = (o: {
       const checkout: Sandbox['Service']['checkout'] = (at, graph) =>
         Effect.gen(function* () {
           const work = yield* Effect.acquireRelease(
-            send(OpenWorkspace, at),
+            send(OpenWorkspace, { ...at, owner: startHeartbeat() }),
             work => Effect.orDie(send(CloseWorkspace, { work: work.dir })),
             { interruptible: true }
           );

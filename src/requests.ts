@@ -244,7 +244,7 @@ export const RunCommand = Rpc.make('command.run', {
 });
 
 export const OpenWorkspace = Rpc.make('workspace.open', {
-  payload: { run: OptionalText, from: OptionalText, branch: OptionalText },
+  payload: { run: OptionalText, from: OptionalText, branch: OptionalText, owner: Schema.String },
   success: Checkout,
   error: SandboxError,
 });

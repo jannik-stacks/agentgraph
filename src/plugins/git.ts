@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -12,21 +13,22 @@ import {
 import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { Cause, Effect, Exit, Schema, Scope, Semaphore } from 'effect';
+import { Cause, Effect, Exit, Schema, Semaphore } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { definePlugin, type RequestContext } from '../define.ts';
 import { CheckoutCredential, ReadCheckoutToken, ReadTracker } from '../subjects.ts';
 import { branchPrefix, gitIdentity, hostGit, readGit } from '../git.ts';
-import { isOwnerRunning, startHeartbeat } from '../owner.ts';
-import { readDirOrEmpty, readOrUndefined } from '../read.ts';
+import { isOwnerRunning } from '../owner.ts';
+import { makePluginFiles } from '../plugin.ts';
+import { readDirOrEmpty, readOrUndefined, readSyncOrUndefined } from '../read.ts';
 import type { Sandbox } from '../sandbox.ts';
 import { CloseWorkspace, OpenWorkspace, Refused } from '../requests.ts';
 import { type Checkout, type SandboxError, makeInfraError } from '../types.ts';
 import * as requests from './git/requests.ts';
 
-export const writeCheckoutOwner = (dir: string) => {
+export const writeCheckoutOwner = (dir: string, owner: string) => {
   mkdirSync(dirname(dir), { recursive: true });
-  writeFileSync(`${dir}.owner`, startHeartbeat());
+  writeFileSync(`${dir}.owner`, owner);
 };
 
 export const getCachePath = (data: string, ...parts: string[]) => join(data, 'cache', ...parts);
@@ -58,12 +60,33 @@ export const findDeadCheckouts = (data: string) => {
 
 const removeCheckout = (data: string, id: string) =>
   Promise.all(
-    Object.values(getCheckoutPaths(data, id)).map(p =>
+    [...Object.values(getCheckoutPaths(data, id)), getOpenedPath(data, id)].map(p =>
       rm(p, { recursive: true, force: true }).catch(e => {
         if ((e as NodeJS.ErrnoException).code !== 'ENOTDIR') throw e;
       })
     )
   );
+
+const Opened = Schema.Struct({
+  dir: Schema.String,
+  mirror: Schema.optionalKey(Schema.String),
+  keep: Schema.optionalKey(Schema.String),
+  saved: Schema.optionalKey(Schema.String),
+  rev: Schema.optionalKey(Schema.String),
+});
+
+const getOpenedPath = (data: string, id: string) => join(makePluginFiles(data, 'git').dir, 'open', `${id}.json`);
+
+const writeOpened = (data: string, opened: typeof Opened.Type) => {
+  const path = getOpenedPath(data, basename(opened.dir));
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(opened));
+};
+
+const readOpened = (data: string, id: string) => {
+  const text = readSyncOrUndefined(() => readFileSync(getOpenedPath(data, id), 'utf8'));
+  return text === undefined ? undefined : Schema.decodeUnknownSync(Schema.fromJsonString(Opened))(text);
+};
 
 export const readWorktreeAdmin = (mirror: string, dir: string) => {
   const file = join(dir, '.git');
@@ -162,6 +185,12 @@ export const readWorktreeGit = (work: Pick<Checkout, 'dir' | 'git'>) => {
 
 export const readPublishedCommit = (work: Pick<Checkout, 'dir' | 'git'>) =>
   readGit(readWorktreeGit(work), ['rev-parse', '--verify', '-q', publishedRef]).pipe(Effect.orElseSucceed(() => ''));
+
+const getCheckoutGit = (mirror: string, { dir, index }: ReturnType<typeof getCheckoutPaths>) => ({
+  GIT_DIR: mirror,
+  GIT_WORK_TREE: dir,
+  GIT_INDEX_FILE: index,
+});
 
 const commitCheckout = (
   work: Pick<Checkout, 'git'> & { tree?: string },
@@ -373,9 +402,48 @@ export const removeMirrorBranch = (
   });
 
 const mirrorLocks = new Map<string, Semaphore.Semaphore>();
+const lockMirror = (mirror: string) =>
+  mirrorLocks.get(mirror) ?? mirrorLocks.set(mirror, Semaphore.makeUnsafe(1)).get(mirror)!;
 
 const configured = new Set<string>();
-const opened = new Map<string, Scope.Closeable>();
+
+const removeOpened = (data: string, { dir, mirror }: typeof Opened.Type) =>
+  Effect.promise(() =>
+    Promise.all([
+      removeCheckout(data, basename(dir)),
+      mirror && rm(join(mirror, 'worktrees', basename(dir)), { recursive: true, force: true }),
+    ])
+  );
+
+const closeCheckout = (data: string, dir: string) =>
+  Effect.gen(function* () {
+    const id = basename(dir);
+    const path = getOpenedPath(data, id);
+    const claimed = `${path}.closing`;
+    const opened = yield* Effect.try({
+      try: () => {
+        renameSync(path, claimed);
+        return Schema.decodeUnknownSync(Schema.fromJsonString(Opened))(readFileSync(claimed, 'utf8'));
+      },
+      catch: () => makeInfraError(`${dir} is not an open checkout`),
+    });
+    if (opened.dir !== dir) return yield* makeInfraError(`${dir} is not an open checkout`);
+    const { mirror, keep, saved = '', rev } = opened;
+    if (mirror && keep) {
+      const paths = getCheckoutPaths(data, id);
+      const work = { dir, git: getCheckoutGit(mirror, paths) };
+      yield* Effect.flatMap(readPublishedCommit(work), baseline =>
+        commitCheckout(work, keep, saved, [rev, saved, baseline], keep + (baseline && `\n\nbaseline ${baseline}`))
+      ).pipe(
+        Effect.tapError(() => Effect.promise(() => rename(`${dir}.owner`, `${dir}.failed`))),
+        Effect.mapError(
+          e => new Error(`${e.detail}; unsaved checkout preserved at ${dir}, index ${paths.index}`, { cause: e })
+        ),
+        Effect.orDie
+      );
+    }
+    yield* removeOpened(data, opened);
+  }).pipe(Effect.ensuring(Effect.promise(() => rm(`${getOpenedPath(data, basename(dir))}.closing`, { force: true }))));
 
 export const makeGitCalls = (o: {
   data: string;
@@ -385,7 +453,7 @@ export const makeGitCalls = (o: {
   auth?: Effect.Effect<unknown, SandboxError>;
 }) => {
   const mirror = o.mirror ?? join(o.data, 'mirror.git');
-  const lock = mirrorLocks.get(mirror) ?? mirrorLocks.set(mirror, Semaphore.makeUnsafe(1)).get(mirror)!;
+  const lock = lockMirror(mirror);
   const toRef = (name?: string) => (o.mirror && name === 'origin/HEAD' ? 'HEAD' : name);
   const inMirror = (args: string[], env: Record<string, string> = {}) => readGit({ GIT_DIR: mirror, ...env }, args);
 
@@ -429,19 +497,19 @@ export const makeGitCalls = (o: {
       return (yield* verify(ref)) || (yield* verify(`refs/heads/${ref}`));
     });
 
-  const checkoutGit = ({ dir, index }: ReturnType<typeof getCheckoutPaths>) => ({
-    GIT_DIR: mirror,
-    GIT_WORK_TREE: dir,
-    GIT_INDEX_FILE: index,
-  });
   const reap = lock.withPermits(1)(
     Effect.gen(function* () {
       const dead = findDeadCheckouts(o.data);
       if (dead.length > 0) mkdirSync(getCachePath(o.data, 'index'), { recursive: true });
       for (const id of dead) {
         const paths = getCheckoutPaths(o.data, id);
-        yield* commitCheckoutOnce(checkoutGit(paths), `refs/agentgraph/reaped/${id}`, []).pipe(
-          Effect.andThen(Effect.promise(() => removeCheckout(o.data, id))),
+        const opened = readOpened(o.data, id);
+        yield* commitCheckoutOnce(
+          getCheckoutGit(opened?.mirror ?? mirror, paths),
+          `refs/agentgraph/reaped/${id}`,
+          []
+        ).pipe(
+          Effect.andThen(removeOpened(o.data, opened ?? { dir: paths.dir })),
           Effect.catch(e =>
             existsSync(paths.dir) ? Effect.logWarning(`kept unsaved checkout ${paths.dir}: ${e.detail}`) : Effect.void
           )
@@ -450,30 +518,30 @@ export const makeGitCalls = (o: {
     })
   );
 
-  const empty = Effect.gen(function* () {
-    const id = randomBytes(6).toString('hex');
-    const { dir, input, scratch } = getCheckoutPaths(o.data, id);
-    const remove = Effect.promise(() => removeCheckout(o.data, id));
-    yield* Effect.acquireRelease(
-      Effect.tryPromise({
+  const empty = (owner: string) =>
+    Effect.gen(function* () {
+      const id = randomBytes(6).toString('hex');
+      const { dir, input, scratch } = getCheckoutPaths(o.data, id);
+      yield* Effect.tryPromise({
         try: async () => {
-          writeCheckoutOwner(dir);
+          writeCheckoutOwner(dir, owner);
           await Promise.all([dir, input, scratch].map(p => mkdir(p, { recursive: true })));
+          writeOpened(o.data, { dir });
         },
         catch: e => makeInfraError((e as Error).message),
-      }).pipe(Effect.onError(() => remove)),
-      () => remove
-    );
-    return { dir, base: '', git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir }, input };
-  });
+      }).pipe(Effect.onError(() => removeOpened(o.data, { dir })));
+      return { dir, base: '', git: { GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir }, input };
+    });
 
   const prepare = ({
     run,
     from: ref,
     branch,
-  }: Rpc.Payload<typeof OpenWorkspace>): Effect.Effect<Checkout, SandboxError, Scope.Scope> =>
+    owner,
+  }: Rpc.Payload<typeof OpenWorkspace>): Effect.Effect<Checkout, SandboxError> =>
     Effect.gen(function* () {
-      if (ref === undefined) return yield* run === undefined ? empty : prepare({ from: `refs/agentgraph/runs/${run}` });
+      if (ref === undefined)
+        return yield* run === undefined ? empty(owner) : prepare({ from: `refs/agentgraph/runs/${run}`, owner });
       yield* fetch;
       const keep = run && `refs/agentgraph/runs/${run}`;
       const saved = keep ? yield* verify(keep) : '';
@@ -490,31 +558,16 @@ export const makeGitCalls = (o: {
         base,
         ...(base !== rev && { head: rev }),
         ...(saved && { saved }),
-        git: checkoutGit(paths),
+        git: getCheckoutGit(mirror, paths),
         input,
       };
-      const save = (name: string) =>
-        Effect.flatMap(readPublishedCommit(work), baseline =>
-          commitCheckout(work, name, saved, [rev, saved, baseline], name + (baseline && `\n\nbaseline ${baseline}`))
-        ).pipe(
-          Effect.tapError(() => Effect.promise(() => rename(`${dir}.owner`, `${dir}.failed`))),
-          Effect.mapError(
-            e => new Error(`${e.detail}; unsaved checkout preserved at ${dir}, index ${index}`, { cause: e })
-          ),
-          Effect.orDie
-        );
-      let admin = '';
-      let ready = false;
-      const remove = Effect.promise(() =>
-        Promise.all([
-          removeCheckout(o.data, id),
-          rm(admin || join(mirror, 'worktrees', id), { recursive: true, force: true }),
-        ])
-      );
       const add = Effect.gen(function* () {
-        yield* Effect.try({ try: () => writeCheckoutOwner(dir), catch: e => makeInfraError((e as Error).message) });
+        yield* Effect.try({
+          try: () => writeCheckoutOwner(dir, owner),
+          catch: e => makeInfraError((e as Error).message),
+        });
         yield* lock.withPermits(1)(inMirror(['worktree', 'add', '--detach', dir, rev]));
-        admin = yield* Effect.try({
+        const admin = yield* Effect.try({
           try: () => readWorktreeAdmin(mirror, dir),
           catch: e => makeInfraError((e as Error).message),
         });
@@ -529,10 +582,12 @@ export const makeGitCalls = (o: {
           catch: e => makeInfraError((e as Error).message),
         }).pipe(Effect.uninterruptible);
         if (saved) yield* hostGit(work.git, ['read-tree', '-u', '--reset', saved]);
-        ready = true;
+        yield* Effect.try({
+          try: () => writeOpened(o.data, { dir, mirror, ...(keep && { keep }), ...(saved && { saved }), rev }),
+          catch: e => makeInfraError((e as Error).message),
+        });
       });
-      yield* Effect.addFinalizer(() => Effect.andThen(keep && ready ? save(keep) : Effect.void, remove));
-      yield* add.pipe(Effect.onError(() => remove));
+      yield* add.pipe(Effect.onError(() => removeOpened(o.data, { dir, mirror })));
       return work;
     });
 
@@ -552,31 +607,22 @@ export const makeGitCalls = (o: {
   } satisfies Partial<Sandbox['Service']> & Record<'open', unknown>;
 };
 
-const closeWorkspace = (work: string) =>
-  Effect.suspend(() => {
-    const scope = opened.get(work);
-    opened.delete(work);
-    return scope ? Scope.close(scope, Exit.void) : makeInfraError(`${work} is not an open checkout`);
-  });
-
-const openWorkspace = async (prepare: Effect.Effect<Checkout, SandboxError, Scope.Scope>, signal: AbortSignal) => {
-  const scope = Effect.runSync(Scope.make());
-  const exit = await Effect.runPromiseExit(Scope.provide(prepare, scope), { signal });
-  if (Exit.isFailure(exit) || signal.aborted) {
-    await Effect.runPromise(Scope.close(scope, exit));
-    throw Exit.isFailure(exit) ? Cause.squash(exit.cause) : signal.reason;
-  }
-  opened.set(exit.value.dir, scope);
-  signal.addEventListener('abort', () => Effect.runFork(closeWorkspace(exit.value.dir)), { once: true });
-  return exit.value;
-};
-
 const runGit = <A>(effect: Effect.Effect<A, SandboxError>, { signal }: { signal: AbortSignal }) =>
   Effect.runPromiseExit(effect, { signal }).then(exit =>
     Exit.isSuccess(exit) ? exit.value : Promise.reject(Cause.squash(exit.cause))
   );
 
+const openWorkspace = async (open: Effect.Effect<Checkout, SandboxError>, data: string, signal: AbortSignal) => {
+  const work = await runGit(open, { signal });
+  const close = () => Effect.runPromise(closeCheckout(data, work.dir));
+  if (signal.aborted) throw await close().then(() => signal.reason);
+  signal.addEventListener('abort', () => void close().catch(() => undefined), { once: true });
+  return work;
+};
+
 const readMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const readDataDir = (files: { dir: string }) => dirname(dirname(files.dir));
 
 const openMirror = async ({ call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>) => {
   const { origin, mirror, push } = await call(ReadTracker, undefined).catch((e: unknown) => {
@@ -587,15 +633,16 @@ const openMirror = async ({ call, files }: Pick<RequestContext<unknown>, 'call' 
       call(ReadCheckoutToken, undefined).catch((e: unknown) => (e instanceof Refused ? undefined : Promise.reject(e))),
     catch: e => makeInfraError(`checkout.token: ${readMessage(e)}`),
   });
-  return makeGitCalls({ data: dirname(dirname(files.dir)), origin, mirror, push, auth });
+  return makeGitCalls({ data: readDataDir(files), origin, mirror, push, auth });
 };
 
 export default definePlugin({
   name: 'git',
   handles: [OpenWorkspace, CloseWorkspace, ...Object.values(requests)],
   hooks: {
-    'workspace.open': async (at, context) => openWorkspace((await openMirror(context)).open(at), context.signal),
-    'workspace.close': ({ work }, context) => runGit(closeWorkspace(work), context),
+    'workspace.open': async (at, context) =>
+      openWorkspace((await openMirror(context)).open(at), readDataDir(context.files), context.signal),
+    'workspace.close': ({ work }, context) => runGit(closeCheckout(readDataDir(context.files), work), context),
     'git.readBranches': async (_, context) => runGit((await openMirror(context)).readBranches(), context),
     'git.readHead': async (input, context) => runGit((await openMirror(context)).readHead(input), context),
     'git.removeBranch': async (input, context) => runGit((await openMirror(context)).removeBranch(input), context),

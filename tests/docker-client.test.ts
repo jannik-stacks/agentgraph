@@ -14,7 +14,7 @@ import {
   removeOrphanedVolumes,
   readCacheWriteCount,
 } from '../src/plugins/runners/env.ts';
-import { commitCheckoutOnce, findDeadCheckouts, writeCheckoutOwner } from '../src/plugins/git.ts';
+import { commitCheckoutOnce, findDeadCheckouts, makeGitCalls, writeCheckoutOwner } from '../src/plugins/git.ts';
 import { isOwnerRunning, startHeartbeat } from '../src/owner.ts';
 import { harnessSession } from '../src/harnesses.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -650,18 +650,12 @@ describe('docker checkout', () => {
   it('saves a checkout whose engine died before it saved, on the next open', async () => {
     const data = tmp('data');
     const repo = origin();
-    let id = '';
-    const exit = await use(dockerSandbox({ data, origin: repo }), s =>
-      Effect.flatMap(s.checkout({ from: 'main' }), c =>
-        Effect.promise(() => {
-          id = basename(c.dir);
-          writeFileSync(join(c.dir, 'b.txt'), 'unfinished\n');
-          writeFileSync(`${c.dir}.owner`, `${spawnSync('true').pid}:0123456789ab`);
-          return use(dockerSandbox({ data, origin: repo }), next => Effect.asVoid(next.checkout({})));
-        })
-      )
-    );
-    expect(exit).toEqual(Exit.succeed(Exit.succeed(undefined)));
+    const gone = `${spawnSync('true').pid}:0123456789ab`;
+    const c = await Effect.runPromise(makeGitCalls({ data, origin: repo }).open({ from: 'main', owner: gone }));
+    const id = basename(c.dir);
+    writeFileSync(join(c.dir, 'b.txt'), 'unfinished\n');
+    const exit = await use(dockerSandbox({ data, origin: repo }), next => Effect.asVoid(next.checkout({})));
+    expect(exit).toEqual(Exit.succeed(undefined));
     expect(git(join(data, 'mirror.git'), 'show', `refs/agentgraph/reaped/${id}:b.txt`)).toBe('unfinished');
   });
 
@@ -1043,7 +1037,7 @@ describe('disk lifecycle', () => {
         mkdirSync(join(data, 'cache', 'work', id, 'node_modules'), { recursive: true });
         mkdirSync(join(data, 'cache', 'scratch', id), { recursive: true });
       }
-      writeCheckoutOwner(join(data, 'cache', 'work', 'mine'));
+      writeCheckoutOwner(join(data, 'cache', 'work', 'mine'), startHeartbeat());
       writeFileSync(join(data, 'cache', 'work', 'gone.owner'), `${spawnSync('true').pid}:0123456789ab`);
       expect(findDeadCheckouts(data).toSorted()).toEqual(['gone', 'none']);
       const mirror = join(data, 'mirror.git');

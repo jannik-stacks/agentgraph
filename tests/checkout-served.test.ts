@@ -1,28 +1,32 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, type Scope, Stream } from 'effect';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import gitPlugin from '../src/plugins/git.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
+import { startHeartbeat } from '../src/owner.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { makeSubjectsLayer, type Subjects, writeSubject } from '../src/subjects.ts';
 import type { Checkout } from '../src/types.ts';
-import { git, issuePath, runInProcess, tmp } from './kit.ts';
+import { git, isPidRunning, issuePath, runInProcess, tmp } from './kit.ts';
 
 const saved = process.env.AGENTGRAPH_DATA;
 const data = tmp('checkout-data');
+const served = tmp('checkout-served');
 const registries: Record<'served' | 'in process', Awaited<ReturnType<typeof readPlugins>>> = {} as never;
 beforeAll(async () => {
-  process.env.AGENTGRAPH_DATA = data;
   const read = (git?: { container: true }) =>
     readPlugins(
       [gitPlugin],
       { './folder.ts': { container: true }, ...(git && { git }) },
       { dir: new URL('./fixtures/remote/', import.meta.url).pathname, launch: makeProcessArgs }
     );
+  process.env.AGENTGRAPH_DATA = served;
   registries.served = await read({ container: true });
+  process.env.AGENTGRAPH_DATA = data;
   registries['in process'] = await read();
 });
 afterAll(() => {
@@ -75,8 +79,8 @@ describe.each(['served', 'in process'] as const)('git %s', form => {
     await run(
       Effect.gen(function* () {
         const work = yield* (yield* Sandbox).checkout({ run: '1', from: 'main', branch });
-        const owner = readFileSync(`${work.dir}.owner`, 'utf8').split(':')[0];
-        expect(owner === String(process.pid)).toBe(form === 'in process');
+        expect(work.dir.startsWith(served)).toBe(form === 'served');
+        expect(readFileSync(`${work.dir}.owner`, 'utf8')).toBe(startHeartbeat());
         const reasons = [];
         for (const file of ['b.txt', 'c.txt']) {
           reasons.push((yield* pushFile(work, file)).reason);
@@ -137,4 +141,25 @@ describe.each(['served', 'in process'] as const)('git %s', form => {
       })
     );
   });
+});
+
+const stopServedGit = async () => {
+  const pid = Number(execFileSync('pgrep', ['-P', String(process.pid), '-f', 'src/plugins/git.ts'], { encoding: 'utf8' }));
+  process.kill(pid, 'SIGKILL');
+  await vi.waitFor(() => expect(isPidRunning(pid)).toBe(false));
+};
+
+it('closes and saves a checkout after the served git process restarts, and keeps it meanwhile', async () => {
+  const { origin, run } = await makeTrackerFolder(registries.served);
+  await run(
+    Effect.gen(function* () {
+      const sandbox = yield* Sandbox;
+      const work = yield* sandbox.checkout({ run: '2', from: 'main' });
+      writeFileSync(join(work.dir, 'b.txt'), 'b\n');
+      yield* Effect.promise(stopServedGit);
+      yield* Effect.scoped(sandbox.checkout({ from: 'main' }));
+      expect(existsSync(work.dir)).toBe(true);
+    })
+  );
+  expect(git(origin, 'show', 'refs/agentgraph/runs/2:b.txt')).toBe('b');
 });
