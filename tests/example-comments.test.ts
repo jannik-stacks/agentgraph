@@ -107,6 +107,19 @@ describe('the comments example', () => {
     await expect(read('/agent:resume')).rejects.toMatchObject({ failure: { _tag: 'Refused' } });
   });
 
+  it.each([
+    ['/agent', {}],
+    ['/agent do it', { text: 'do it' }],
+  ])('starts the comment workflow when no run is live: %s', async (body, input) => {
+    const done = started('run-1', 'done', '2026-12-01T00:00:00.000Z', 'plan');
+    expect((await read(body, [done])).calls).toEqual([
+      [engine.startRun._tag, { instance: 'a', workflow: 'plan', subject: '7', ...input }],
+    ]);
+    expect((await read(body, [])).calls).toEqual([
+      [engine.startRun._tag, { instance: 'a', workflow: 'issue', subject: '7', ...input }],
+    ]);
+  });
+
   it('refuses a name that is neither a verb nor a comment workflow', async () => {
     await expect(read('/agent:triage', [])).rejects.toMatchObject({ failure: { _tag: 'Refused' } });
   });

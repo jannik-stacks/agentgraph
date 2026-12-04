@@ -77,9 +77,11 @@ export const comments = () =>
         }
         const ofWorkflow = workflow ? runs.filter(r => r.workflow === workflow) : runs;
         const run = ofWorkflow.findLast(isLive) ?? (verb === 'answer' ? undefined : ofWorkflow.at(-1));
-        if (!run && verb === 'answer' && workflow) {
-          await call(engine.startRun, { instance, workflow, subject, ...(text && { text }) });
-          return { command: workflow };
+        if (!run && verb === 'answer') {
+          const start = workflow ?? (picks.includes(runs.at(-1)?.workflow ?? '') ? runs.at(-1)!.workflow : picks[0]);
+          if (!start) throw new Refused({ reason: 'there is no comment workflow to start' });
+          await call(engine.startRun, { instance, workflow: start, subject, ...(text && { text }) });
+          return { command: start };
         }
         if (!run) throw new Refused({ reason: `there is no run on ${subject}` });
         const to = { id: run.id, instance };
