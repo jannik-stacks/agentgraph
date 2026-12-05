@@ -6,7 +6,9 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { type StatusTracker, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
 import { engine, type RunView } from '../src/requests.ts';
 import { TrackerError } from '../src/types.ts';
-import { makeIssueSubject, makeRun } from './kit.ts';
+import { folder } from '../examples/plugins/trackers/folder.ts';
+import { fakeCall, issuePath, makeIssueSubject, makeRun, makeTestHookContext } from './kit.ts';
+import { world } from './world.ts';
 
 type View = typeof RunView.Type;
 
@@ -113,5 +115,40 @@ describe('writeIssueStatus', () => {
     await Promise.all([hooked, polled]);
     const saved = JSON.parse(readFileSync(join(labels, 'labels.json'), 'utf8'));
     expect([shown, saved[7]]).toEqual([['needs-answer'], { shown: 'needs-answer', wanted: { to: 'needs-answer' } }]);
+  });
+});
+
+describe('the folder status hook', () => {
+  it('links the question and the header to the studio of its tracker binding', async () => {
+    const where = world();
+    const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
+    const instance = {
+      name: 'app',
+      repo: 'o/r',
+      every: 1,
+      data: where.data,
+      on: {},
+      tracker: { plugin: 'folder', dir: where.tracker },
+    };
+    const call = fakeCall({
+      readInstances: () => [instance],
+      listRuns: () => [waiting],
+      listCalls: () => [],
+      writeTrace: () => ({ at: '' }),
+    });
+    await folder().on!.status!(
+      { run: waiting },
+      {
+        ...makeTestHookContext(),
+        call,
+        files: { dir: join(where.data, 'plugins', 'folder') },
+        tracker: { plugin: 'folder', dir: where.tracker, studio: 'http://studio:5492/' },
+      }
+    );
+    const written =
+      readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8') +
+      readFileSync(issuePath(where.tracker, 7), 'utf8');
+    expect(written).toContain('Run: http://studio:5492/runs/run-7');
+    expect(written).toContain('[※](http://studio:5492/runs/run-7)');
   });
 });

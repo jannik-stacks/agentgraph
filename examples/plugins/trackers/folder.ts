@@ -116,6 +116,7 @@ const openStatus = ({ tracker }: { tracker?: RequestHost['tracker'] }): StatusTr
         if (!(yield* folder.findWrite({ proposal }, at))) return yield* folder.write({ proposal, link }, at);
         return undefined;
       }),
+    ...(tracker.studio && { studio: tracker.studio }),
   };
 };
 
@@ -130,7 +131,14 @@ const takeStarts = definePlugin({
         files,
         log,
         settings: keys.folder,
-        open: i => openStatus({ tracker: i.tracker && { ...i.tracker, ...(tracker?.as && { as: tracker.as }) } }),
+        open: i =>
+          openStatus({
+            tracker: i.tracker && {
+              ...i.tracker,
+              ...(tracker?.as && { as: tracker.as }),
+              ...(tracker?.studio && { studio: tracker.studio }),
+            },
+          }),
       }),
     'instances.changed': async ({ instances }, { call, files, log }) => {
       const open = instances.flatMap(i => {
