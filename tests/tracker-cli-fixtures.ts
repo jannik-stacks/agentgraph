@@ -9,7 +9,6 @@ import {
   runSubjectRequest,
   SubjectClose,
   type Subjects,
-  readSubjectEvents,
   writeSubject,
 } from '../src/subjects.ts';
 import { mergePull as mergeEnginePull, PullExport, PullReview, runPullRequest } from '../src/plugins/pulls.ts';
@@ -25,7 +24,6 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, loadShippedGraph, seeded, readTestSetup, makeCallLayer, markCall } from './fixtures.ts';
 import { readPlugins } from '../src/plugin.ts';
-import { pickTriggerSettings } from '../src/run/events.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { git, issuePath } from './kit.ts';
 import { type SessionEvent, SandboxError, type TrackerError } from '../src/types.ts';
@@ -50,12 +48,7 @@ export const takeFolderStarts = async (
     graph: loaded,
     tracker: 'folder',
     instancesChanged: { folder: more => instancesChanged.folder!({ data, env: {}, ...more }) },
-    readEvents: since =>
-      Effect.runPromise(
-        readSubjectEvents(since, pickTriggerSettings(loaded)).pipe(Effect.provide(makeFolderLayer(dir)))
-      ),
     drive: instruction => main({ graph: sandboxGraph, issue: 'all', data, instruction, queue: true, setup }, services),
-    lap: () => {},
     sweep: () => {},
   });
   await watching.stop();

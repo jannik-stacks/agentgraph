@@ -151,7 +151,6 @@ describe('github starts', () => {
       const started: string[][] = [];
       const moved: unknown[] = [];
       const traced: unknown[] = [];
-      const delivered: number[] = [];
       defineFakeEngine({
         listRuns: ({ subject }: { subject?: string }) =>
           subject === undefined ? [work, build] : subject === '8' ? [work] : subject === '3' ? [build] : [],
@@ -165,10 +164,6 @@ describe('github starts', () => {
           { ...work, id: `run-${started.length}`, workflow, subject: makeIssueSubject(Number(subject)) }
         ),
         writeTrace: ({ id, data }: { id: string; data: unknown }) => (traced.push([id, data]), { at: '' }),
-        deliverEvents: ({ events }: { events: unknown[] }) => (
-          delivered.push(events.length),
-          { added: events.length, dropped: 0 }
-        ),
       });
       rmSync(join(Effect.runSync(readDataDir), 'plugins', 'github'), { recursive: true, force: true });
       const registry = await load();
@@ -190,7 +185,6 @@ describe('github starts', () => {
         started.toSorted(),
         traced.toSorted((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
         github.calls.filter(c => /reactions|labels/.test(c)).toSorted(),
-        delivered.length > 0,
         accepted,
         moved.map(m => JSON.stringify(m)).toSorted(),
       ]).toEqual([
@@ -205,7 +199,6 @@ describe('github starts', () => {
           [expect.any(String), { kind: 'label', add: ['board'] }],
         ]),
         ['POST /repos/o/r/issues/7/reactions', 'POST /repos/o/r/issues/9/labels', 'POST /repos/o/r/issues/9/reactions'],
-        true,
         [202, 401],
         [
           ['moveRun', { id: 'build', instance: 'a', reply: 10, actor: 'carol', move: 'pass' }],
@@ -251,9 +244,7 @@ describe('github starts', () => {
       graph: { workflows: {}, commands: {} } as never,
       tracker: 'github',
       instancesChanged: { github: more => registry.instancesChanged.github!({ ...host, ...more }) },
-      readEvents: async () => [],
       drive: async () => [],
-      lap: () => {},
       sweep: () => {},
     });
     await expect(served).rejects.toThrow(/^github: instances.changed failed: /);

@@ -1,30 +1,16 @@
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { engine, makePluginFiles, type Event } from '../src/plugin.ts';
+import { makePluginFiles, type Event } from '../src/plugin.ts';
 import { pickReadyEvents, pollEach, pollEvery } from '../src/plugins/poll.ts';
 import { findPathUnder, readFileUnder } from '../src/read.ts';
-import { appendInboxEvents, readInbox, writeInboxAcks } from '../src/run/inbox.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
-import { callAs } from './kit.ts';
 import { makeTestEvent } from './world.ts';
 
 const graph = { workflows: {}, agents: {} };
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'agentgraph-watch-'));
-
-const commit = (at: string, n: number): Event =>
-  makeTestEvent({
-    id: `c${n}`,
-    issue: 7,
-    kind: 'commit',
-    actor: 'morgan',
-    trusted: true,
-    at,
-    commit: { sha: `s${n}`, title: 't' },
-  });
 
 describe('pollEach', () => {
   it('polls each listed folder once, stops the ones no longer listed and pokes by folder', async () => {
@@ -199,9 +185,7 @@ const makeServed = (plugin: string, name: string) => ({
   data: tmp(),
   graph,
   tracker: plugin,
-  readEvents: async () => [],
   drive: async () => [],
-  lap: () => {},
   sweep: () => {},
 });
 
@@ -236,110 +220,5 @@ describe('watch', () => {
     await watching.serve(b!);
     expect(told).toEqual([a!.data, b!.data]);
     await watching.stop();
-  });
-
-  it('takes delivered events only from the tracker, stamps their plugin and sweeps on ask', async () => {
-    let sweeps = 0;
-    const served = { ...makeServed('github', 'a'), sweep: () => void sweeps++ };
-    const watching = makeWatchHost();
-    await watching.serve(served);
-    const at = new Date().toISOString();
-    const deliver = (plugin: string, instance: string, events: Event[], sweep?: true) =>
-      callAs(plugin)(engine.deliverEvents, { instance, events, ...(sweep && { sweep }) }).catch(
-        (e: { reason: string }) => e.reason
-      );
-    expect([
-      await deliver('schedule', 'a', [commit(at, 1)]),
-      await deliver('github', 'b', [commit(at, 1)]),
-      await deliver('github', 'a', [commit(at, 2)]),
-      await deliver('github', 'a', [], true),
-      readInbox(served.data).pending.map(p => [p.event.id, p.event.plugin]),
-      sweeps,
-    ]).toEqual([
-      expect.stringContaining('github'),
-      expect.stringContaining('b'),
-      { added: 1, dropped: 0 },
-      { added: 0, dropped: 0 },
-      [['c2', 'github']],
-      1,
-    ]);
-    await watching.stop();
-  });
-
-  it('reads stale pending rows again with a fresh verdict and replays young ones when an instance is served', async () => {
-    const data = tmp();
-    const old = commit('2026-10-16T00:00:00.000Z', 1);
-    const young = commit(new Date().toISOString(), 2);
-    await Effect.runPromise(appendInboxEvents(data, [old, young]));
-    const watching = makeWatchHost();
-    const since: string[] = [];
-    const laps: number[] = [];
-    const served = {
-      name: 'a',
-      repo: 'o/r',
-      graph,
-      tracker: 'github',
-      every: 5,
-      data,
-      readEvents: async (at: string) => (since.push(at), [{ ...old, trusted: false }]),
-      drive: async () => [],
-      lap: () => laps.push(1),
-      sweep: () => {},
-    };
-    await watching.serve(served);
-    expect([since, readInbox(data).pending.map(p => p.event), laps.length > 0]).toEqual([
-      ['2026-10-15T23:55:00.000Z'],
-      [young, { ...old, trusted: false }],
-      true,
-    ]);
-  });
-
-  it('forgets acked rows older than a day when an instance is served, and keeps pending rows and recent keys', async () => {
-    const data = tmp();
-    const day = 86_400_000;
-    const gone = commit(new Date(Date.now() - 2 * day).toISOString(), 1);
-    const waiting = commit(new Date(Date.now() - 2 * day).toISOString(), 2);
-    const recent = commit(new Date(Date.now() - 3_600_000).toISOString(), 3);
-    await Effect.runPromise(appendInboxEvents(data, [gone, waiting, recent]));
-    const acked = readInbox(data).pending.filter(p => p.event !== waiting && p.event.id !== waiting.id);
-    await Effect.runPromise(
-      writeInboxAcks(
-        data,
-        acked.map(p => p.key)
-      )
-    );
-    await makeWatchHost().serve({ ...makeServed('github', 'a'), data, readEvents: async () => [waiting] });
-    const text = readFileSync(join(data, 'inbox', 'events.jsonl'), 'utf8');
-    expect([
-      text.includes(`"sha":"${gone.commit!.sha}"`),
-      readInbox(data).pending.map(p => p.event),
-      (await Effect.runPromise(appendInboxEvents(data, [recent]))).added,
-    ]).toEqual([false, [waiting], 0]);
-  });
-
-  it('laps again while pending rows wait, and stops once they are taken', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const data = tmp();
-      await Effect.runPromise(appendInboxEvents(data, [commit(new Date().toISOString(), 1)]));
-      let laps = 0;
-      const watching = makeWatchHost();
-      await watching.serve({ ...makeServed('github', 'a'), data, lap: () => void laps++ });
-      await vi.advanceTimersByTimeAsync(90_000);
-      expect(laps).toBeGreaterThan(2);
-      await Effect.runPromise(
-        writeInboxAcks(
-          data,
-          readInbox(data).pending.map(p => p.key)
-        )
-      );
-      await vi.advanceTimersByTimeAsync(30_000);
-      const settled = laps;
-      await vi.advanceTimersByTimeAsync(60_000);
-      await watching.stop();
-      expect(laps).toBe(settled);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

@@ -19,11 +19,11 @@ import {
   startProposedRun,
 } from './start.ts';
 import { findRouter, runCallWaiters, writeReceivedEvents } from './events.ts';
-import { formatCause, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
+import { formatCause, isOnSubject, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
 import { findRunPull } from './pull/branch.ts';
-import { parseRunMeta, syncIssue } from './sync.ts';
+import { type DriveFork, parseRunMeta, syncIssue } from './sync.ts';
 import { getGate } from './scan.ts';
 
 export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
@@ -177,7 +177,8 @@ export const runGatedInstruction = (
   call: Instruction,
   gates = new Map<number, Semaphore.Semaphore>(),
   meta?: Run['meta'],
-  queue?: boolean
+  queue?: boolean,
+  fork?: DriveFork
 ) =>
   Effect.gen(function* () {
     const id = 'run' in call ? call.run : undefined;
@@ -189,5 +190,16 @@ export const runGatedInstruction = (
         ? yield* findPullOwner(graph, given)
         : given;
     const driven = runInstruction(graph, call, meta, queue);
-    return yield* issue === undefined || (queue && run) ? driven : getGate(gates, issue).withPermits(1)(driven);
+    const runs = yield* issue === undefined || (queue && run) ? driven : getGate(gates, issue).withPermits(1)(driven);
+    const drive = (n: number) =>
+      syncIssue(graph, { issue: n, marked: true, fork }).pipe(
+        Effect.catch(e => Effect.logError(`drive #${n}`, e)),
+        getGate(gates, n).withPermits(1),
+        Effect.as(undefined)
+      );
+    if (queue && fork && 'id' in call)
+      yield* Effect.forEach(new Set(runs.filter(isOnSubject).map(r => readIssueNumber(r.subject))), n =>
+        fork(`${call.id}:${n}`, drive(n))
+      );
+    return runs;
   });

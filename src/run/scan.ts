@@ -1,7 +1,6 @@
-import { Cache, Duration, Effect, Option, Schema, Semaphore } from 'effect';
-import { readInbox, writeInboxAcks } from './inbox.ts';
+import { Cache, Duration, Effect, Schema, Semaphore } from 'effect';
 import { findSubjects, Subjects } from '../subjects.ts';
-import { Applied, type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
+import { Applied, type Issue, makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { isAgentBranch } from '../git.ts';
@@ -9,7 +8,6 @@ import { Store } from '../store.ts';
 import { restoreRuns } from './start.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { type Services } from './execute.ts';
-import { findRunPull } from './pull/branch.ts';
 import { pickNewest, pickTriggerSettings } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
@@ -21,11 +19,7 @@ export const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) => {
   return gate;
 };
 
-const readIssueScan = (
-  graph: Graph,
-  fork?: DriveFork,
-  poll: { cursor: string; latest: Effect.Effect<Event[], TrackerError> } | undefined = undefined
-) =>
+const readIssueScan = (graph: Graph, fork?: DriveFork) =>
   Effect.gen(function* () {
     const subjects = yield* Subjects;
     const given = yield* restoreRuns;
@@ -41,15 +35,14 @@ const readIssueScan = (
     const read = (n: number) => (listed.some(t => t.number === n) ? readFresh(n) : Cache.get(closed, n));
     const all = yield* Effect.flatMap(Store, s => s.list());
     const cursor =
-      poll?.cursor ??
-      (all.length
+      all.length
         ? new Date(
             Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - 1
           ).toISOString()
-        : '');
+        : '';
     const on = pickTriggerSettings(graph);
-    const latest = yield* Effect.cached(poll?.latest ?? subjects.events(cursor, on));
-    const history = cursor && !poll ? yield* Effect.cached(subjects.events('', on)) : latest;
+    const latest = yield* Effect.cached(subjects.events(cursor, on));
+    const history = cursor ? yield* Effect.cached(subjects.events('', on)) : latest;
     const look = (n: number, meta?: Run['meta']) =>
       syncIssue(graph, {
         issue: n,
@@ -137,56 +130,4 @@ export const scanIssuesAndRunningRuns = (
       );
     }
     return changed;
-  });
-
-export const scanInbox = (
-  graph: Graph,
-  data: string,
-  fork: DriveFork | undefined,
-  gates: NonNullable<Parameters<typeof scanIssuesAndRunningRuns>[3]>
-) =>
-  Effect.gen(function* () {
-    const { pending } = readInbox(data);
-    const events = pending.map(p => p.event).toSorted((a, b) => a.at.localeCompare(b.at));
-    if (!events.length) return;
-    const trusted = events.filter(m => m.trusted);
-    const issues = new Set(trusted.map(m => m.issue));
-    const owners = new Map<number, number[]>();
-    const done = new Set<number>();
-    yield* Effect.gen(function* () {
-      const scan = yield* Effect.cached(
-        readIssueScan(graph, fork, { cursor: events[0]!.at, latest: Effect.succeed(events) })
-      );
-      if (trusted.length) {
-        const { all, listed, fetched, read } = yield* scan;
-        yield* Effect.forEach(
-          [...issues].filter(n => !listed.some(t => t.number === n)),
-          read,
-          { concurrency: graph.limits.parallel }
-        );
-        for (const r of all) {
-          const pull = findRunPull(graph.workflows[r.workflow], r, fetched)?.number;
-          if (pull === undefined || !issues.has(pull)) continue;
-          const n = readIssueNumber(r.subject);
-          owners.set(pull, [...(owners.get(pull) ?? []), n]);
-          issues.add(n);
-        }
-      }
-      yield* Effect.forEach(
-        issues,
-        n =>
-          getGate(gates, n)
-            .withPermitsIfAvailable(1)(Effect.flatMap(scan, ({ look }) => look(n)))
-            .pipe(Effect.tap(result => Effect.sync(() => Option.isSome(result) && done.add(n)))),
-        { concurrency: graph.limits.parallel }
-      );
-    }).pipe(Effect.catchTag('TrackerError', e => Effect.logError(e)));
-    yield* writeInboxAcks(
-      data,
-      pending
-        .filter(
-          ({ event }) => !event.trusted || [event.issue, ...(owners.get(event.issue) ?? [])].every(n => done.has(n))
-        )
-        .map(p => p.key)
-    );
   });

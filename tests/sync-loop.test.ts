@@ -5,9 +5,7 @@ import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Layer, Redacted, Stream } from 'effect';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
-import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
-import { makeDrivePool } from '../src/run/pool.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { readEngineEnv, readEnvFile, start as main, findTemporaryPaths } from '../src/main.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
@@ -89,7 +87,7 @@ describe('syncIssue', () => {
     expect(runs.map(r => r.workflow)).toEqual(started);
   });
 
-  it('starts a column workflow from a card the tracker trusted and still drains it from the inbox', async () => {
+  it('starts a column workflow from a card the tracker trusted', async () => {
     const where = world();
     const board = {
       ...small.workflows.issue!,
@@ -98,12 +96,10 @@ describe('syncIssue', () => {
     };
     const moved = card('ops/2', 'Agent Ready', true);
     say(where, moved);
-    await Effect.runPromise(appendInboxEvents(where.data, [moved]));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
     await takeStarts(where, run, { ...small, workflows: { board } });
-    await run(scanInbox({ ...small, workflows: { board } }, where.data, undefined, new Map()));
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
-    expect([runs.map(r => r.workflow), readInbox(where.data).pending]).toEqual([['board'], []]);
+    expect(runs.map(r => r.workflow)).toEqual(['board']);
   });
 
   it('finishes the start of a run that begins waiting on the next tick when its first status write fails', async () => {
@@ -534,43 +530,6 @@ describe('start with one issue', () => {
       one.labels,
       { case: 'greeting', note: 'flaky' },
     ]);
-  });
-});
-
-describe('the loop', () => {
-  it('replays events delivered before a crash, drives their issue once and takes a second delivery as nothing', async () => {
-    const where = world();
-    const sandbox = join(import.meta.dirname, '..', 'examples', 'sandbox');
-    const env = { AGENTGRAPH_REPO: 'acme/sandbox', AGENTGRAPH_PROXY_KEYS: '*=k', AGENTGRAPH_DIR: sandbox };
-    const doubles = (s: Settings) =>
-      Layer.mergeAll(makeCallLayer(where.tracker), fileStore(s.data), hostSandbox(where.origin), replaySession([]));
-    const at = new Date().toISOString();
-    writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
-    const event = makeTestEvent({ issue: 7, kind: 'label', label: 'triage', actor: 'morgan', trusted: true, at });
-    say(where, event);
-    await Effect.runPromise(appendInboxEvents(where.data, [event]));
-    await takeStarts(where, services(where, []).run, await Effect.runPromise(loadShippedGraph(sandbox, harnesses)));
-    const drives = makeDrivePool();
-    try {
-      const polled = await main(
-        { graph: sandbox, issue: 'all', data: where.data, pool: drives, poll: true, setup: await readTestSetup(env) },
-        doubles
-      );
-      expect([polled, readInbox(where.data).pending.length]).toEqual([[], 0]);
-      await vi.waitFor(async () => {
-        const runs = await Effect.runPromise(
-          Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data)))
-        );
-        expect(runs.map(r => [readIssueNumber(r.subject), r.workflow])).toEqual([[7, 'triage']]);
-      });
-      expect(await Effect.runPromise(appendInboxEvents(where.data, [event]))).toEqual({
-        added: 0,
-        dropped: 0,
-        pending: false,
-      });
-    } finally {
-      await drives.stop();
-    }
   });
 });
 

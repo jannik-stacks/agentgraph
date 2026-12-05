@@ -6,13 +6,10 @@ import { ConfigProvider, Effect, identity, Layer, Struct } from 'effect';
 import { runGatedInstruction, type Instruction } from './run/instruction.ts';
 import { syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
-import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
-import { pickTriggerSettings } from './run/events.ts';
-import { readSubjectEvents } from './subjects.ts';
+import { scanIssuesAndRunningRuns } from './run/scan.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
-import type { Graph } from './folder.ts';
 import { makeProductionLayers, type makeTrackerSetup, passed, readAllSettings } from './services.ts';
 import { Store } from './store.ts';
 import { LockHeldError } from './owner.ts';
@@ -115,19 +112,6 @@ const failLoopLock = (error: unknown): never => {
   throw cause instanceof LockHeldError ? cause : error;
 };
 
-export const readTrackerEvents = (
-  setup: Awaited<ReturnType<typeof makeTrackerSetup>>,
-  graph: Graph,
-  config: ConfigProvider.ConfigProvider,
-  since: string
-) =>
-  Effect.runPromise(
-    readSubjectEvents(since, pickTriggerSettings(graph)).pipe(
-      Effect.provide(setup.layer(graph.trust)),
-      Effect.provideService(ConfigProvider.ConfigProvider, config)
-    )
-  );
-
 export const start = (
   one: {
     graph: string;
@@ -145,7 +129,6 @@ export const start = (
     };
     pool?: ReturnType<typeof makeDrivePool>;
     slots?: typeof slotsRef.Service;
-    poll?: true;
   },
   services: ReturnType<typeof makeProductionLayers> = makeProductionLayers(one.setup.tracker),
   signal?: AbortSignal
@@ -171,12 +154,10 @@ export const start = (
     const look = (fork?: DriveFork) => {
       const { pool } = one;
       const driven = one.instruction
-        ? runGatedInstruction(graph, one.instruction, pool?.gates, one.meta, one.queue)
-        : one.poll && pool
-          ? Effect.as(scanInbox(graph, one.data, fork, pool.gates), [])
-          : one.issue === 'all'
-            ? scanIssuesAndRunningRuns(graph, one.meta, fork, pool?.gates)
-            : syncIssue(graph, { issue: one.issue, marked: one.marked, meta: one.meta, fork });
+        ? runGatedInstruction(graph, one.instruction, pool?.gates, one.meta, one.queue, fork)
+        : one.issue === 'all'
+          ? scanIssuesAndRunningRuns(graph, one.meta, fork, pool?.gates)
+          : syncIssue(graph, { issue: one.issue, marked: one.marked, meta: one.meta, fork });
       return Effect.provide(
         !Object.keys(labels).length
           ? driven

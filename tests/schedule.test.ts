@@ -6,7 +6,6 @@ import { definePlugin, readDataDir, readPlugins, Refused, repeatPass } from '../
 import schedule from '../src/plugins/schedule.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { Advance } from './fixtures/clock/advance.ts';
-import { readInbox } from '../src/run/inbox.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
@@ -45,9 +44,7 @@ it('starts a run through startRun when a slot of its own clock comes due and hol
     graph,
     tracker: 'folder',
     instancesChanged: { schedule: more => registry.instancesChanged.schedule!({ ...host, ...more }) },
-    readEvents: async () => [],
     drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
-    lap: () => {},
     sweep: () => {},
   });
   await advance(29);
@@ -72,7 +69,6 @@ it('starts a run through startRun when a slot of its own clock comes due and hol
   await advance(1);
   await vi.waitFor(async () => expect(await listRuns()).toHaveLength(2));
   await watching.stop();
-  expect(readInbox(where.data).pending).toEqual([]);
 });
 
 it('opens only the settings key of an instances.changed hook', async () => {

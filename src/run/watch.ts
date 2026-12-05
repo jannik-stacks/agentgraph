@@ -3,13 +3,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect, Struct } from 'effect';
 import { makeHandler } from '../define.ts';
 import { defineEngine } from '../dispatch.ts';
-import type { Event, VerbCall } from '../event.ts';
+import type { VerbCall } from '../event.ts';
 import type { Graph } from '../folder.ts';
 import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone } from '../workflow.ts';
-import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
 import { findRouter, pickTriggerSettings } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
 import type { Instruction } from './instruction.ts';
@@ -19,13 +18,11 @@ export type ServedInstance = {
   repo: string;
   every: number;
   dir?: string;
-  readEvents: (since: string) => Promise<Event[]>;
   instancesChanged?: Record<string, (more: { instances: ReturnType<typeof readOn>[] }) => Promise<unknown>>;
   tracker: string;
   graph: Pick<Graph, 'workflows' | 'commands' | 'trust' | 'agents'>;
   data: string;
   drive: (instruction: Instruction) => Promise<RunRecord[]>;
-  lap: () => void;
   sweep: () => void;
 };
 
@@ -40,18 +37,6 @@ const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
 const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
 
 const served = new Map<string, ServedInstance>();
-const retries = new Map<ServedInstance, NodeJS.Timeout>();
-
-const lap = (i: ServedInstance) => {
-  i.lap();
-  if (retries.has(i)) return;
-  const retry = setTimeout(() => {
-    retries.delete(i);
-    if (served.get(i.name) === i && readInbox(i.data).pending.length) lap(i);
-  }, 30_000);
-  retry.unref();
-  retries.set(i, retry);
-};
 
 const makeEngine = (listServed: () => ServedInstance[]) => {
   const view = <R extends RunRecord>(i: ServedInstance, run: R) => {
@@ -121,16 +106,6 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       await Effect.runPromise(readStore(i).trace(id, { at, step: run.step, plugin: caller, data }));
       return { at };
     }),
-    ...makeHandler(engine.deliverEvents, async ({ instance, events, sweep }, { caller }) => {
-      const i = listServed().find(s => s.name === instance);
-      if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
-      if (caller !== i.tracker) throw new Refused({ reason: `events come only from the tracker ${i.tracker}` });
-      const stamped = events.map(m => ({ ...(m as object), plugin: caller }));
-      const { pending, ...result } = await Effect.runPromise(appendInboxEvents(i.data, stamped));
-      if (sweep) i.sweep();
-      if (pending) lap(i);
-      return result;
-    }),
     ...makeHandler(engine.listRuns, async ({ instance, subject, workflow, live }) =>
       (
         await Promise.all(
@@ -181,21 +156,10 @@ export const makeWatchHost = () => {
         await tellLogged();
         throw e;
       });
-      const stale = await Effect.runPromise(removeOldInboxEvents(i.data, i.every * 60_000));
-      if (stale)
-        await i
-          .readEvents(new Date(Date.parse(stale) - 300_000).toISOString())
-          .then(events => appendInboxEvents(i.data, events).pipe(Effect.runPromise))
-          .catch((e: Error) => console.error(`${i.name}: the stale inbox was not read again: ${e.message}`));
-      lap(i);
       return () => (unserve(i), tellLogged());
     },
     stop: () => {
-      for (const i of mine) {
-        clearTimeout(retries.get(i));
-        retries.delete(i);
-        unserve(i);
-      }
+      for (const i of mine) unserve(i);
       return Promise.race([tellLogged(), sleep(10_000)]);
     },
   };

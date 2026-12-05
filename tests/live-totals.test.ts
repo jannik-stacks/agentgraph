@@ -210,9 +210,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
       data: where.data,
       graph: hooked,
       tracker: 'folder',
-      readEvents: async () => [],
       drive: async () => [],
-      lap: () => {},
       sweep: () => {},
     });
     const stopped = await run(driveStored(w, fresh(), hooked));
@@ -255,9 +253,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
       graph: hooked,
       tracker: 'folder',
       instancesChanged: { overrun: more => registry.instancesChanged.overrun!({ data: where.data, env: {}, ...more }) },
-      readEvents: async () => [],
       drive: instruction => run(runInstruction(hooked, instruction, undefined, true)),
-      lap: () => {},
       sweep: () => {},
     });
     await run(runSteps(w, fresh(), hooked));

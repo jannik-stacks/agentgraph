@@ -3,18 +3,16 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, FiberMap, Layer, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { readSubjectEvents, SetStatus, Subjects } from '../src/subjects.ts';
+import { SetStatus, Subjects } from '../src/subjects.ts';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
-import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
-import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
-import { pickNewest } from '../src/run/events.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeSlots, slotRankRef, slotsRef, waitForSlot } from '../src/run/execute.ts';
 import { runSteps } from '../src/run/steps.ts';
+import { runGatedInstruction } from '../src/run/instruction.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { makeTestGraph, reply, start, spySubjects, wrapRequest, makeCallLayer } from './fixtures.ts';
 import { issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Graph } from '../src/folder.ts';
@@ -114,34 +112,15 @@ const setup = (sessions: number, holdSweep = false) => {
         Effect.provideService(slotsRef, slots)
       )
     );
-  let cursor = '2026-10-16T00:00:00.000Z';
-  const poll = async () => {
-    const events = await Effect.runPromise(
-      readSubjectEvents(cursor).pipe(Effect.provide(tracker(makeFolderLayer(where.tracker))))
-    );
-    await Effect.runPromise(
-      appendInboxEvents(
-        where.data,
-        events.map(({ call: _, ...m }) => m)
+  const poll = () =>
+    takeStarts(where, services(where, []).run, graph, instruction =>
+      Effect.runPromise(
+        syncTracker(drives, fork => runGatedInstruction(graph, instruction, drives.gates, undefined, true, fork)).pipe(
+          Effect.provide(layer),
+          Effect.provideService(slotsRef, slots)
+        )
       )
     );
-    await takeStarts(where, services(where, []).run, graph);
-    cursor = pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
-    await Effect.runPromise(
-      syncTracker(drives, fork => scanInbox(graph, where.data, fork, drives.gates)).pipe(
-        Effect.provide(layer),
-        Effect.provideService(slotsRef, slots)
-      )
-    );
-    return cursor;
-  };
-  const due = () => [
-    ...new Set(
-      readInbox(where.data)
-        .pending.filter(p => p.event.trusted)
-        .map(p => p.event.issue)
-    ),
-  ];
   const read = (id: string) => Effect.runPromise(Effect.flatMap(Store, s => s.get(id)).pipe(Effect.provide(layer)));
   const status = (id: string) => read(id).then(r => r?.status);
   const ask = (kind: 'comment' | 'label' = 'comment') => {
@@ -171,7 +150,6 @@ const setup = (sessions: number, holdSweep = false) => {
     drives,
     pass,
     poll,
-    due,
     read,
     status,
     ask,
@@ -200,17 +178,12 @@ describe('loop drives', () => {
     try {
       await loop.holding;
       loop.ask(kind);
-      const cursor = await loop.poll();
+      await loop.poll();
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
       const before = [...loop.looked];
       const listings = loop.listings();
       await loop.poll();
-      expect([finished, loop.looked, loop.listings(), cursor]).toEqual([
-        false,
-        before,
-        listings,
-        '2026-10-16T00:01:00.000Z',
-      ]);
+      expect([finished, loop.looked, loop.listings()]).toEqual([false, before, listings]);
       loop.releaseSweep();
       await sweep;
       await loop.pass();
@@ -221,67 +194,6 @@ describe('loop drives', () => {
           .length,
         readFileSync(issuePath(loop.where.tracker, 9, 'reactions'), 'utf8'),
       ]).toEqual([0, 'eyes #9\n']);
-    } finally {
-      loop.releaseSweep();
-      loop.release();
-      await sweep;
-      await loop.drives.stop();
-    }
-  });
-
-  it('reads only since the cursor for quiet or untrusted polls, even with old ended runs', async () => {
-    const loop = setup(2);
-    try {
-      await loop.withStore(s => s.put({ ...fresh(), started: '2020-01-01T00:00:00.000Z', status: 'done' }));
-      await loop.poll();
-      say(loop.where, comment(7, 'stranger', false, '/agent', '2026-10-16T00:01:00.000Z'));
-      const cursor = await loop.poll();
-      await loop.poll();
-      expect([loop.looked, loop.listings(), loop.reads(), loop.opened, cursor, loop.cursors]).toEqual([
-        [],
-        0,
-        0,
-        [],
-        '2026-10-16T00:01:00.000Z',
-        ['2026-10-16T00:00:00.000Z', '2026-10-16T00:00:00.000Z', '2026-10-16T00:01:00.000Z'],
-      ]);
-    } finally {
-      await loop.drives.stop();
-    }
-  });
-
-  it('keeps reading events while a busy issue is due and ticks it once after it frees', async () => {
-    const loop = setup(1, true);
-    const sweep = loop.pass();
-    const ticks: number[] = [];
-    try {
-      await loop.holding;
-      const lock = loop.drives.gates.get(7)!;
-      const withPermitsIfAvailable = lock.withPermitsIfAvailable.bind(lock);
-      lock.withPermitsIfAvailable = permits => effect =>
-        withPermitsIfAvailable(permits)(
-          Effect.andThen(
-            Effect.sync(() => ticks.push(7)),
-            effect
-          )
-        );
-      loop.where.human('/agent', '2026-10-16T00:01:00.000Z');
-      expect(await loop.poll()).toBe('2026-10-16T00:01:00.000Z');
-      expect([loop.due(), ticks]).toEqual([[7], []]);
-      const looked = loop.looked.length;
-      await loop.poll();
-      expect([loop.looked.length, loop.due(), ticks]).toEqual([looked, [7], []]);
-      loop.ask('label');
-      say(loop.where, comment(9, 'morgan', true, '/agent', '2026-10-16T00:02:00.000Z'));
-      const before = loop.cursors.length;
-      await loop.poll();
-      await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
-      expect([loop.cursors[before], loop.due(), ticks]).toEqual(['2026-10-16T00:01:00.000Z', [7], []]);
-      loop.releaseSweep();
-      await sweep;
-      await loop.poll();
-      await loop.poll();
-      expect([loop.due(), ticks]).toEqual([[], [7]]);
     } finally {
       loop.releaseSweep();
       loop.release();
@@ -311,51 +223,6 @@ describe('loop drives', () => {
         );
       await loop.pass();
       expect(loop.looked.filter(n => landed.includes(n))).toEqual([]);
-    } finally {
-      loop.release();
-      await loop.drives.stop();
-    }
-  });
-
-  it('syncs the waiting run issue when its merged PR is missing from the open listing', async () => {
-    const loop = setup(2);
-    loop.graph.workflows.issue = {
-      ...loop.graph.workflows.issue!,
-      steps: [{ name: 'merge', does: { wait: 'human' }, checks: [], tries: 1 }],
-    };
-    const run = { ...fresh(), step: 'merge', status: 'waiting' as const };
-    try {
-      await loop.withStore(s => s.put(run));
-      writeIssueAt(
-        issuePath(loop.where.tracker, 8),
-        '---\ntitle: Landed\nstate: merged\nauthor: morgan\nlabels: []\n---\n'
-      );
-      write(loop.where.tracker, {
-        '8/pull.json': JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: 'landed' }),
-      });
-      say(loop.where, { issue: 8, kind: 'merged', actor: 'morgan', trusted: true, at: '2026-10-16T00:01:00.000Z' });
-      await loop.poll();
-      expect([
-        loop.looked.filter(n => n === 8).length,
-        loop.drives.gates.has(7),
-        (await loop.read(run.id))?.eventCursor,
-      ]).toEqual([1, true, '2026-10-16T00:01:00.000Z']);
-    } finally {
-      loop.release();
-      await loop.drives.stop();
-    }
-  });
-
-  it('reads run history only after new trusted events arrive', async () => {
-    const loop = setup(2);
-    try {
-      await loop.pass();
-      await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
-      const listings = loop.listings();
-      const before = loop.cursors.length;
-      loop.where.human('and hi', '2026-10-16T00:01:00.000Z');
-      await loop.poll();
-      expect([loop.listings(), loop.cursors.slice(before)]).toEqual([listings + 1, ['2026-10-16T00:00:00.000Z']]);
     } finally {
       loop.release();
       await loop.drives.stop();

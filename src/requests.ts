@@ -205,15 +205,6 @@ export const engine = {
     success: Schema.Struct({ at: Schema.String }),
     error: Refused,
   }),
-  deliverEvents: Rpc.make('events.deliver', {
-    payload: {
-      instance: Schema.String,
-      events: Schema.Array(Schema.Unknown),
-      sweep: Schema.optionalKey(Schema.Literal(true)),
-    },
-    success: Schema.Struct({ added: Schema.Finite, dropped: Schema.Finite }),
-    error: Refused,
-  }),
   listRuns: Rpc.make('run.list', {
     payload: {
       instance: Schema.optionalKey(Schema.String),

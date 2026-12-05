@@ -48,7 +48,7 @@ import {
 } from './instance.ts';
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
-import { removeShellSettings, readInstanceEnv, readTrackerEvents, start } from '../src/main.ts';
+import { removeShellSettings, readInstanceEnv, start } from '../src/main.ts';
 import { makeWatchHost, type ServedInstance } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
@@ -610,7 +610,7 @@ function makeServedInstance(
   scope: () => InstanceEnv,
   graph: () => Graph,
   drive: ServedInstance['drive'],
-  more: Partial<Pick<ServedInstance, 'lap' | 'sweep'>> = {}
+  more: Partial<Pick<ServedInstance, 'sweep'>> = {}
 ): ServedInstance {
   return {
     name: basename(i.dir),
@@ -625,9 +625,7 @@ function makeServedInstance(
     data: i.data,
     ...(setup.dir !== undefined && { dir: setup.dir }),
     instancesChanged: setup.instancesChanged,
-    readEvents: since => readTrackerEvents(setup, graph(), scope().config, since),
     drive,
-    lap: () => {},
     sweep: () => {},
     ...more,
   };
@@ -905,7 +903,7 @@ async function serveLocked(
   const halted = AbortSignal.any([stopping.signal, done.signal]);
   const selected = formatInstanceFlags(i.checkout, root, basename(i.dir));
   let why = '';
-  const startHere = (more: Pick<Parameters<typeof start>[0], 'poll' | 'instruction' | 'queue'>) =>
+  const startHere = (more: Pick<Parameters<typeof start>[0], 'instruction' | 'queue'>) =>
     start(
       {
         graph: scope.settings.graph!,
@@ -921,22 +919,8 @@ async function serveLocked(
       undefined,
       halted
     );
-  const sync = (poll?: true) =>
-    startHere(poll ? { poll } : {}).catch((e: unknown) =>
-      halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])
-    );
-  let lapping: Promise<void> | undefined;
-  let again = false;
-  const lap = () => {
-    again = true;
-    lapping ??= (async () => {
-      while (again && !halted.aborted) {
-        again = false;
-        if (!why) await sync(true);
-      }
-      lapping = undefined;
-    })();
-  };
+  const sync = () =>
+    startHere({}).catch((e: unknown) => (halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])));
   let woken: AbortController | undefined;
   let loaded: Graph | undefined;
   let unserve: (() => unknown) | undefined;
@@ -957,7 +941,7 @@ async function serveLocked(
         () => scope,
         () => loaded!,
         instruction => startHere({ instruction, queue: true }),
-        { ...(pool && { lap }), sweep: () => woken?.abort() }
+        { sweep: () => woken?.abort() }
       );
       if (loaded && !unserve) unserve = await watching.serve(served).catch((e: Error) => fail(tag + e.message, 1));
       if (why) console.error(tag + why);
@@ -1012,7 +996,6 @@ async function serveLocked(
   } finally {
     await unserve?.();
     done.abort();
-    await lapping;
     await pool?.stop();
   }
 }

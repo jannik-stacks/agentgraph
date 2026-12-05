@@ -106,31 +106,68 @@ describe('branch pulls', () => {
 });
 
 describe('folder watch', () => {
-  it('sleeps through lock files and wakes on an issue edit after them', async () => {
+  it('sleeps through lock files and polls again on an issue edit after them', async () => {
     const dir = tmp('tracker-watch');
-    const sweeps: unknown[] = [];
+    writeIssueAt(issuePath(dir, 7), '---\ntitle: Greet\nstate: open\nauthor: morgan\nlabels: []\n---\nHello\n');
+    const started: string[] = [];
+    const work = makeRun({ id: 'work', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     defineFakeEngine({
       listRuns: () => [],
-      deliverEvents: (delivery: unknown) => (sweeps.push(delivery), { added: 0, dropped: 0 }),
+      startRun: ({ workflow }: { workflow: string }) => (started.push(workflow), { ...work, workflow }),
     });
     rmSync(join(Effect.runSync(readDataDir), 'plugins', 'folder'), { recursive: true, force: true });
     const registry = await readPlugins([shipped]);
     const host = { data: tmp('tracker-watch-data'), env: {} };
-    const instances = [{ name: 'a', repo: dir, every: 5, data: 'data', on: {}, tracker: { plugin: 'folder', dir } }];
+    const on = { issue: { issues: { label: 'go' } } };
+    const instances = [{ name: 'a', repo: dir, every: 5, data: 'data', on, tracker: { plugin: 'folder', dir } }];
     await registry.instancesChanged.folder!({ ...host, instances });
     const stop = () => registry.instancesChanged.folder!({ ...host, instances: [] });
     try {
       await sleep(200);
       const release = await waitForLock('.tracker', dir);
       await release();
-      await sleep(300);
-      const afterLocks = sweeps.length;
-      writeFileSync(join(dir, 'edit.md'), 'changed');
-      await vi.waitFor(() => expect(sweeps.length).toBeGreaterThan(0));
-      expect([afterLocks, sweeps[0]]).toEqual([0, { instance: 'a', events: [], sweep: true }]);
+      await sleep(1300);
+      const afterLocks = started.length;
+      const at = new Date().toISOString();
+      appendIssueAt(
+        issuePath(dir, 7, 'events.jsonl'),
+        `${JSON.stringify(makeTestEvent({ issue: 7, kind: 'label', label: 'go', actor: 'morgan', trusted: true, at }))}\n`
+      );
+      await vi.waitFor(() => expect(started).toEqual(['issue']), { timeout: 4000 });
+      expect(afterLocks).toBe(0);
     } finally {
       await stop();
     }
+  });
+
+  it('catches up after downtime from its own cursor and starts a missed label once', async () => {
+    const dir = tmp('tracker-catch-up');
+    writeIssueAt(issuePath(dir, 7), '---\ntitle: Greet\nstate: open\nauthor: morgan\nlabels: []\n---\nHello\n');
+    const work = makeRun({ id: 'work', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
+    const started: string[] = [];
+    defineFakeEngine({
+      listRuns: () => [],
+      startRun: ({ workflow }: { workflow: string }) => (started.push(workflow), { ...work, workflow }),
+    });
+    rmSync(join(Effect.runSync(readDataDir), 'plugins', 'folder'), { recursive: true, force: true });
+    const registry = await readPlugins([shipped]);
+    const host = { data: tmp('tracker-catch-up-data'), env: {} };
+    const on = { issue: { issues: { label: 'go' } } };
+    const instances = [{ name: 'a', repo: dir, every: 60, data: 'data', on, tracker: { plugin: 'folder', dir } }];
+    const serve = (list: typeof instances) => registry.instancesChanged.folder!({ ...host, instances: list });
+    await serve(instances);
+    await serve([]);
+    const at = new Date().toISOString();
+    appendIssueAt(
+      issuePath(dir, 7, 'events.jsonl'),
+      `${JSON.stringify(makeTestEvent({ issue: 7, kind: 'label', label: 'go', actor: 'morgan', trusted: true, at }))}\n`
+    );
+    const missed = [...started];
+    await serve(instances);
+    await serve([]);
+    await serve(instances);
+    await serve([]);
+    expect([missed, started]).toEqual([[], ['issue']]);
   });
 
   it.each([

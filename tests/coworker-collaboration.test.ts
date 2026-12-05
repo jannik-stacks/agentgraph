@@ -217,9 +217,7 @@ describe('coworker', () => {
       data: where.data,
       graph,
       tracker: 'folder',
-      readEvents: async () => [],
       drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
-      lap: () => {},
       sweep: () => {},
     });
     await test(callAs('teller')).finally(() => watching.stop());

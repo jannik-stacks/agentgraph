@@ -38,7 +38,7 @@ import {
   makeStatusLabel,
   removeRunLink,
 } from './posts.ts';
-import { definePlugin, engine, makeHandler, makePlugin, Refused } from '../plugin.ts';
+import { definePlugin, makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { setField } from './github/requests.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
@@ -1548,7 +1548,6 @@ export const github = ({
             const found = await Effect.runPromise(readGithub(host).reads.readEvents(since, findTriggerProjects(i.on)));
             const events = await pickHeld(dir, found, files.dir);
             await takeStartEvents(starts, events, { dir, since });
-            if (events.length) await call(engine.deliverEvents, { instance: i.name, events });
           };
           return [dir, () => ({ read, everyMs: i.every * 60_000 })] as const;
         });

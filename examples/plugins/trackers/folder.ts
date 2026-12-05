@@ -15,7 +15,7 @@ import * as push from '../../../src/plugins/git/push.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
 import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
-import { definePlugin, engine, makePlugin, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
+import { definePlugin, makePlugin, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
 import { ReadComment } from '../comments.ts';
 import type { Proposal } from '../../../src/proposal.ts';
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../../../src/read.ts';
@@ -128,10 +128,6 @@ const takeStarts = definePlugin({
           return asked.command !== undefined || asked.refused !== undefined || undefined;
         };
         const starts = { call, log, instance: i, write, read, self: async () => me, command };
-        const sweep = () =>
-          void call(engine.deliverEvents, { instance: i.name, events: [], sweep: true }).catch((e: Error) =>
-            log(`${i.name}: ${e.message}`)
-          );
         let first = true;
         const poll = async (since: string) => {
           const found = await Effect.runPromise(folder.events(since));
@@ -139,7 +135,7 @@ const takeStarts = definePlugin({
           first = false;
           await takeStartEvents(starts, events, { dir, since });
         };
-        const watch = (poke: () => void) => watchEdits(tracker.dir, () => (poke(), sweep()));
+        const watch = (poke: () => void) => watchEdits(tracker.dir, poke);
         return [[dir, () => ({ read: poll, everyMs: 60_000, watch })] as const];
       });
       return { due: (await pollEach(files.dir, new Map(open))).due };

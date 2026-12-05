@@ -14,12 +14,12 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, markCall, readCalls, result, seeded, start, wrapRequest } from './fixtures.ts';
-import { readSubjectEvents, SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
+import { SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
-import { findUnansweredCalls, pickTriggerSettings } from '../src/run/events.ts';
+import { findUnansweredCalls } from '../src/run/events.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { makeWatchHost } from '../src/run/watch.ts';
+import { makeWatchHost, type ServedInstance } from '../src/run/watch.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
@@ -140,7 +140,8 @@ export const services = (
 export const takeStarts = async (
   where: Pick<ReturnType<typeof world>, 'data' | 'tracker'>,
   run: ReturnType<typeof services>['run'],
-  graph: Graph
+  graph: Graph,
+  drive: ServedInstance['drive'] = instruction => run(runInstruction(graph, instruction, undefined, true))
 ) => {
   const { instancesChanged } = await readPlugins([folder(), comments()]);
   const name = basename(dirname(where.data));
@@ -155,10 +156,7 @@ export const takeStarts = async (
     graph,
     tracker: 'folder',
     instancesChanged: { folder: more => instancesChanged.folder!({ data: where.data, env: {}, ...more }) },
-    readEvents: since =>
-      run(readSubjectEvents(since, pickTriggerSettings(graph))).then(found => found.map(({ call: _, ...m }) => m)),
-    drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
-    lap: () => {},
+    drive,
     sweep: () => {},
   });
   await watching.stop();
