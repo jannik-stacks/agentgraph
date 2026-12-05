@@ -1,4 +1,4 @@
-import { makeIssueSubject } from './kit.ts';
+import { makeIssueSubject, makeTestContext } from './kit.ts';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +11,9 @@ import { writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/fo
 import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
-import { findSubjects } from '../src/subjects.ts';
+import { findSubjects, makeSubjectsLayer } from '../src/subjects.ts';
+import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
+import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
 import { services, world } from './world.ts';
 
@@ -48,7 +50,7 @@ type LocalClient = Parameters<Parameters<typeof runActions>[2]>[0];
 
 it('reads runs, labels and tracker issues of its one instance and acts through the action client', async () => {
   const { data, tracker, issue } = await makeInstance();
-  const host = makeInstanceHost({ data }, { layer: makeFolderLayer(tracker, 'morgan', ['morgan']), local: true });
+  const host = makeInstanceHost({ data }, { layer: makeFolderLayer(tracker, 'morgan', ['morgan']) });
   const read = await callLocal(host, client =>
     Effect.all({
       records: host.store.listRecords(),
@@ -86,12 +88,29 @@ it.each([
   ).rejects.toThrow(error);
 });
 
-it('posts nothing on a tracker that is not local, as agi say', async () => {
-  const { data, tracker, issue } = await makeInstance();
-  const host = makeInstanceHost({ data }, { layer: makeFolderLayer(tracker) });
+it('refuses say on a tracker that is not local, as agi say', async () => {
+  const { data, issue } = await makeInstance();
+  const posted: unknown[] = [];
+  const handles = makeSubjectHandlers({
+    tracker: () => Effect.succeed({ origin: 'https://example.com/acme/mono.git', links: true as const }),
+    write: ({ proposal }) => Effect.sync(() => (posted.push(proposal), { proposal, ok: true })),
+  });
+  const table = makeHandlers([{ name: 'hosted', handles }]);
+  const tracker = { plugin: 'hosted' };
+  const layer = makeSubjectsLayer(
+    tracker,
+    (subject, operation) =>
+      makeDispatch(table, () => ({ ...makeTestContext(), repo: data, tracker, signal: new AbortController().signal }))(
+        'engine',
+        { caller: 'engine', subject, operation }
+      ),
+    request => Object.hasOwn(handles, request._tag)
+  );
+  const host = makeInstanceHost({ data }, { layer });
   await expect(callLocal(host, client => client.say({ issue, text: 'hi' }))).rejects.toThrow(
     'this host does not post there'
   );
+  expect(posted).toEqual([]);
 });
 
 it('resumes a parked run through the engine services the host was given', async () => {

@@ -13,6 +13,7 @@ import {
   ReadCheckoutToken,
   ReadSubject,
   ReadTracker,
+  SaySubject,
   SettleSubject,
   SubjectClose,
   type SubjectFilter,
@@ -45,6 +46,7 @@ const scoped = {
   write: WriteSubject,
   settle: SettleSubject,
   create: CreateSubjects,
+  say: SaySubject,
   setStatus: SetStatus,
   setHeader: SetHeader,
   status: ReadStatus,
@@ -255,15 +257,31 @@ const catchWrite =
   (payload, host) =>
     Effect.suspend(() => write(payload, host)).pipe(Effect.catchDefect(e => Effect.fail(makeTrackerError(e))));
 
-type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'create'> & Handlers<typeof open, RequestHost>;
+type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'create' | 'say'> & Handlers<typeof open, RequestHost>;
+
+const sayLocally =
+  (write: WriteHandler, tracker: NonNullable<TrackerHandlers['tracker']>) =>
+  ({ text }: Rpc.Payload<typeof SaySubject>, host: SubjectHost) =>
+    Effect.flatMap(tracker(undefined, host), ({ local }) =>
+      local
+        ? write({ proposal: { kind: 'comment', body: text } }, host).pipe(
+            Effect.filterOrFail(
+              applied => applied.ok,
+              applied => new TrackerError({ message: applied.reason ?? 'comment was refused' })
+            ),
+            Effect.asVoid
+          )
+        : Effect.fail(new TrackerError({ message: 'comment on the tracker; this host does not post there' }))
+    );
 
 export const makeSubjectHandlers = (given: TrackerHandlers) => {
   const write = given.write && given.findWrite ? findWriteFirst(given.write, given.findWrite) : given.write;
   const caught = write && catchWrite(write);
-  const { read, find } = given;
+  const { read, find, tracker } = given;
   const handlers = {
     ...given,
     ...(write && { write, settle: settleWrites(caught!) }),
+    ...(caught && tracker && { say: sayLocally(caught, tracker) }),
     ...(caught && read && find && { create: createIssues({ ...given, read, find, write: caught }) }),
   };
   return Object.assign(

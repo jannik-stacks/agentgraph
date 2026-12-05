@@ -496,10 +496,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
   };
   const act = <A>(call: Parameters<typeof runLocalActions<A, unknown>>[1]) =>
     Effect.runPromise(
-      runLocalActions(
-        makeInstanceHost({ data: i.data }, { layer: writer, local: setup.local }, { drive: startInstruction }),
-        call
-      )
+      runLocalActions(makeInstanceHost({ data: i.data }, { layer: writer }, { drive: startInstruction }), call)
     ).catch((e: Error) => fail(e.message, 1));
   const synced = async () => {
     graph ||= scope.settings.graph = await ensureInstanceGraph(i, graphDir).catch((e: Error) => fail(e.message, 1));

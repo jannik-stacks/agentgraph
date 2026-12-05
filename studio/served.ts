@@ -84,10 +84,7 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
     current.graph = dir;
     const loaded = await loadGraph(dir, instance, scope);
     const trust = loaded.graph?.trust ?? current.trust;
-    const host = await makeServedHost(instance.data, loaded.graph, {
-      layer: setup.layer(trust, instance.owner),
-      local: setup.local,
-    });
+    const host = await makeServedHost(instance.data, loaded.graph, { layer: setup.layer(trust, instance.owner) });
     const { config } = current;
     const verbs = Object.keys((await readConfiguredPlugins(config)).verbs);
     return { name, title: name, dir, data: instance.data, config, files, local: !!setup.local, verbs, host, ...loaded };
@@ -114,9 +111,7 @@ const readPlainServed = async (): Promise<ServedGraph> => {
           host: await makeServedHost(
             data,
             graph,
-            tracker === undefined
-              ? undefined
-              : { layer: makeFolderLayer(tracker, undefined, graph?.trust), local: true }
+            tracker === undefined ? undefined : { layer: makeFolderLayer(tracker, undefined, graph?.trust) }
           ),
         }
       : {};

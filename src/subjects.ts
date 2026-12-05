@@ -94,6 +94,8 @@ export const CreateSubjects = Rpc.make('subject.create', {
   error: TrackerError,
 });
 
+export const SaySubject = Rpc.make('subject.say', { payload: { text: Schema.NonEmptyString }, error: TrackerError });
+
 export const onBranch = { branch: Schema.optionalKey(Schema.String) };
 
 export const SubjectClose = Rpc.make('subject.close', {
@@ -191,11 +193,3 @@ export const writeSubject = (issue: number, proposal: Proposal, work?: Checkout)
     );
     return work ? Effect.uninterruptible(write) : write;
   });
-
-export const writeProposal = (issue: number, proposal: Proposal) =>
-  writeSubject(issue, proposal).pipe(
-    Effect.filterOrFail(
-      applied => applied.ok,
-      applied => new TrackerError({ message: applied.reason ?? `${proposal.kind} was refused` })
-    )
-  );

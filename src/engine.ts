@@ -6,7 +6,7 @@ import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
 import { fileStore, getRecordPath, pruneLogs, Store, type InstanceHost } from './store.ts';
-import { findSubjects, readSubject, Subjects, writeProposal, TrackerError } from './subjects.ts';
+import { findSubjects, readSubject, runSubjectRequest, SaySubject, Subjects, TrackerError } from './subjects.ts';
 import { ReadEvents } from './plugins/requests.ts';
 import { PullRead, runPullRequest } from './trackers.ts';
 import { findCheckVerdicts } from './trace.ts';
@@ -21,7 +21,7 @@ export const readEngineErrors = (data: string, runs: readonly Run[]) =>
 
 export const makeInstanceHost = (
   config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] },
-  tracker?: { layer: Layer.Layer<Subjects>; local?: true | undefined },
+  tracker?: { layer: Layer.Layer<Subjects> },
   local?: { drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
   const { data } = config;
@@ -62,11 +62,7 @@ export const makeInstanceHost = (
               );
         return { issues, runs, notes: readEngineErrors(data, runs) };
       }).pipe(Effect.mapError(fail)),
-    say: ({ issue, text }) =>
-      (!tracker || tracker.local
-        ? provided(writeProposal(issue, { kind: 'comment', body: text }))
-        : Effect.fail(new TrackerError({ message: 'comment on the tracker; this host does not post there' }))
-      ).pipe(Effect.asVoid, Effect.mapError(fail)),
+    say: ({ issue, text }) => provided(runSubjectRequest(SaySubject, issue, { text })).pipe(Effect.mapError(fail)),
     log: ({ hash }) =>
       store.readLog(hash).pipe(
         Effect.map(text => text ?? null),

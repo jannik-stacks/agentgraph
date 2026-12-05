@@ -26,7 +26,7 @@ it('starts, says and closes on a third tracker plugin that core does not know', 
   );
   const issue = await writeTriggeringIssue({ ...graph, trust: ['morgan'] }, writer, 'Fix it', 'morgan', 'issue');
   const data = mkdtempSync(join(tmpdir(), 'agentgraph-memo-'));
-  const host = makeInstanceHost({ data }, { layer: writer, local: setup.local }, { drive: async () => [] });
+  const host = makeInstanceHost({ data }, { layer: writer }, { drive: async () => [] });
   await Effect.runPromise(runLocalActions(host, client => client.say({ issue, text: 'go on' })));
   const closed = await Effect.runPromise(Effect.provide(writeClosedIssue(data, issue), writer));
   const [note] = await Effect.runPromise(Effect.provide(findSubjects(), writer));

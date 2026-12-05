@@ -6,7 +6,14 @@ import { parseLabelPatch, parseLabels } from '../../../src/labels.ts';
 import { readLoopHolder } from '../../../src/owner.ts';
 import type { CliHost, CliVerb } from '../../../src/plugin.ts';
 import { formatInstanceFlags, formatShellWord } from '../../../src/status.ts';
-import { findSubjects, ReadTracker, Subjects, writeProposal, writeSubject } from '../../../src/subjects.ts';
+import {
+  findSubjects,
+  ReadTracker,
+  runSubjectRequest,
+  SaySubject,
+  Subjects,
+  writeSubject,
+} from '../../../src/subjects.ts';
 import {
   findBranch,
   findBranchIssue,
@@ -116,7 +123,7 @@ const local: Record<string, CliVerb> = {
             comment: { body: text, path: path!, line: Number(at) },
           })
         );
-      } else await send(host, writeProposal(n, { kind: 'comment', body: text }));
+      } else await send(host, runSubjectRequest(SaySubject, n, { text }));
       if (flags.label) await send(host, writeSubject(issue, { kind: 'label', add: flags.label, remove: [] }));
       return host.drive(issue);
     },
