@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { type StatusTracker, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
+import { makePluginFiles } from '../src/plugin.ts';
 import { engine, type RunView } from '../src/requests.ts';
 import { TrackerError } from '../src/types.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
@@ -12,12 +13,13 @@ import { world } from './world.ts';
 
 type View = typeof RunView.Type;
 
-const view = (id: string, more: Partial<View> = {}): View => ({
-  ...makeRun({ id, subject: makeIssueSubject(7), started: id }),
-  instance: 'app',
-  steps: ['triage'],
-  ...more,
-});
+const view = (id: string, more: Partial<View> = {}) =>
+  ({
+    ...makeRun({ id, subject: makeIssueSubject(7), started: id }),
+    instance: 'app',
+    steps: ['triage'],
+    ...more,
+  }) as View;
 
 const issue = { number: 7, title: 't', body: '', state: 'open', labels: [], author: 'ana', url: 'u', events: [] };
 
@@ -59,8 +61,7 @@ describe('writeIssueStatus', () => {
   });
 
   it('leaves runs of a deleted workflow out of the status and the checkpoints', async () => {
-    const gone = view('old', { workflow: 'gone', status: 'waiting', step: 'ask', reason: 'Which?' });
-    delete (gone as Partial<View>).steps;
+    const { steps: _, ...gone } = view('old', { workflow: 'gone', status: 'waiting', step: 'ask', reason: 'Which?' });
     const done = view('new', { started: 'z', ended: 'z' });
     const { sent, write } = fake(() => [gone, done]);
     await write(done);
@@ -141,7 +142,7 @@ describe('the folder status hook', () => {
       {
         ...makeTestHookContext(),
         call,
-        files: { dir: join(where.data, 'plugins', 'folder') },
+        files: makePluginFiles(where.data, 'folder'),
         tracker: { plugin: 'folder', dir: where.tracker, studio: 'http://studio:5492/' },
       }
     );
