@@ -12,6 +12,7 @@ import {
   writeSubject,
 } from '../src/subjects.ts';
 import { mergePull as mergeEnginePull, PullExport, PullReview, runPullRequest } from '../src/plugins/pulls.ts';
+import { comments } from '../examples/plugins/comments.ts';
 import { folder, writeComment, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
@@ -37,7 +38,7 @@ export const takeFolderStarts = async (
   services: Parameters<typeof main>[1]
 ) => {
   const loaded = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
-  const { instancesChanged } = await readPlugins([folder()]);
+  const { instancesChanged } = await readPlugins([folder(), comments()]);
   const watching = makeWatchHost();
   await watching.serve({
     name: 'seed',
