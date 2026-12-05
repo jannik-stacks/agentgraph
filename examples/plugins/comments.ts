@@ -8,10 +8,12 @@ export const ReadComment = Rpc.make('comments.readComment', {
     subject: Schema.String,
     body: Schema.String,
     actor: Schema.optionalKey(Schema.String),
-    router: Schema.optionalKey(Schema.String),
-    commands: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Array(Schema.String)]))),
+    comment: Schema.optionalKey(Schema.String),
+    under: Schema.optionalKey(Schema.String),
+    at: Schema.optionalKey(Schema.String),
+    branch: Schema.optionalKey(Schema.String),
   },
-  success: Schema.Struct({ command: Schema.optionalKey(Schema.String) }),
+  success: Schema.Struct({ command: Schema.optionalKey(Schema.String), refused: Schema.optionalKey(Schema.String) }),
   error: Refused,
 });
 
@@ -42,64 +44,86 @@ const isParked = (run: { status: string; retried?: boolean; waiting?: { on?: str
 
 const isLive = (run: { status: string }) => run.status === 'running' || run.status === 'waiting';
 
+const checkAllowed = (commands: Record<string, unknown> | undefined, name: string, actor?: string) => {
+  const allowed = commands?.[name] ?? true;
+  if (allowed === false) return `${name} is turned off here`;
+  if (Array.isArray(allowed) && !(actor && allowed.includes(actor))) return `Only ${allowed.join(', ')} may use ${name}`;
+  return undefined;
+};
+
 export const comments = () =>
   definePlugin({
     name: 'comments',
     handles: [ReadComment],
     hooks: {
-      'comments.readComment': async ({ instance, subject, body, actor, commands, router }, { call }) => {
+      'comments.readComment': async ({ instance, subject, body, actor, comment, under, at, branch }, { call }) => {
         const command = parseCommand(body);
         if (!command) return {};
-        const picks = Object.entries((await call(engine.readInstances, undefined)).find(i => i.name === instance)?.on ?? {})
+        const served = (await call(engine.readInstances, undefined)).find(i => i.name === instance);
+        const picks = Object.entries(served?.on ?? {})
           .filter(([, triggers]) => 'issue_comment' in triggers)
           .map(([name]) => name);
         const [first = 'answer', ...rest] = command.words;
         const workflow = picks.includes(first) ? first : undefined;
         const [verb = 'answer', step, ...extra] = workflow ? rest : [first, ...rest];
-        if (!verbs.has(verb))
-          throw new Refused({ reason: `${verb} is not a verb. Use ${[...verbs].join(', ')} or a workflow name.` });
+        if (!verbs.has(verb)) return { refused: `${verb} is not a verb. Use ${[...verbs].join(', ')} or a workflow name.` };
         if (extra.length > 0 || (step !== undefined && verb !== 'restart' && verb !== 'resume'))
-          throw new Refused({ reason: `${verb} takes no more parts than ${verb === 'restart' ? 'a step' : verb === 'resume' ? 'a run id' : 'its text'}` });
-        for (const name of [workflow, verb === 'answer' ? undefined : verb]) {
-          const allowed = commands?.[name ?? ''] ?? true;
-          if (allowed === false) throw new Refused({ reason: `${name} is turned off here` });
-          if (typeof allowed !== 'boolean' && !(actor && allowed.includes(actor)))
-            throw new Refused({ reason: `Only ${allowed.join(', ')} may use ${name}` });
-        }
+          return {
+            refused: `${verb} takes no more parts than ${verb === 'restart' ? 'a step' : verb === 'resume' ? 'a run id' : 'its text'}`,
+          };
+        const denied = [workflow, verb === 'answer' ? undefined : verb]
+          .map(name => name && checkAllowed(served?.commands, name, actor))
+          .find(Boolean);
+        if (denied) return { refused: denied };
         const { text } = command;
-        const runs = (await call(engine.listRuns, { instance, subject })).toSorted((a, b) =>
-          a.started.localeCompare(b.started)
-        );
+        const pulled = branch ? (await call(engine.listRuns, { instance })).filter(r => r.branch === branch) : [];
+        const runs = (pulled.length ? pulled : await call(engine.listRuns, { instance, subject }))
+          .filter(r => at === undefined || r.started < at)
+          .toSorted((a, b) => a.started.localeCompare(b.started));
+        const by = {
+          instance,
+          ...(actor && { actor }),
+          ...(at && { at }),
+          ...(comment && { key: `${subject}:${comment}` }),
+          ...(/^[1-9]\d*$/.test(subject) && { reply: Number(subject) }),
+        };
+        const thread = { ...(comment && { comment }), ...(under && { under }) };
+        const send = (work: () => Promise<unknown>, done: string) =>
+          work().then(
+            () => ({ command: done }),
+            (e: unknown) => {
+              if (!(e instanceof Refused) || e.busy) throw e;
+              return { refused: e.reason };
+            }
+          );
         if (verb === 'resume') {
           const parked = step ? (await call(engine.listRuns, { instance })).find(r => r.id === step) : runs.findLast(isParked);
-          if (!parked || !isParked(parked)) throw new Refused({ reason: `no parked run to resume${step ? ` named ${step}` : ''}` });
-          await call(engine.tellRun, { id: parked.id, instance, text: text || 'retry' });
-          return { command: verb };
+          if (!parked || !isParked(parked)) return { refused: `no parked run to resume${step ? ` named ${step}` : ''}` };
+          return send(() => call(engine.tellRun, { ...by, id: parked.id, text: text || 'retry', ...thread }), verb);
         }
-        const work = runs.filter(r => r.workflow !== router || r.workflow === workflow);
+        const work = runs.filter(r => r.workflow !== served?.router || r.workflow === workflow);
         const pool = work.length > 0 ? work : runs;
         const ofWorkflow = workflow ? pool.filter(r => r.workflow === workflow) : pool;
         const run = ofWorkflow.findLast(isLive) ?? (verb === 'answer' ? undefined : ofWorkflow.at(-1));
         if (!run && verb === 'answer') {
-          const start = workflow ?? (picks.find(name => name === pool.at(-1)?.workflow) ?? picks[0]);
-          if (!start) throw new Refused({ reason: 'there is no comment workflow to start' });
-          await call(engine.startRun, { instance, workflow: start, subject, ...(text && { text }) });
-          return { command: start };
+          const start = workflow ?? picks.find(name => name === pool.at(-1)?.workflow) ?? picks[0];
+          if (!start) return { refused: 'there is no comment workflow to start' };
+          return send(() => call(engine.startRun, { instance, workflow: start, subject, ...(text && { text }) }), start);
         }
-        if (!run) throw new Refused({ reason: `there is no run on ${subject}` });
-        const to = { id: run.id, instance };
+        if (!run) return { refused: `there is no run on ${subject}` };
+        const to = { ...by, id: run.id };
+        const done = workflow ?? verb;
         if (verb === 'answer') {
-          if (!text) throw new Refused({ reason: 'say what to tell the run after the command' });
-          await call(engine.tellRun, { ...to, text });
-        } else if (verb === 'stop') await call(engine.stopRun, { ...to, why: text || 'a human said stop' });
-        else if (verb === 'cancel') await call(engine.endSession, { ...to, why: text || 'a human cancelled it' });
-        else if (verb === 'restart') await call(engine.restartRun, { ...to, ...(step && { step }) });
-        else {
-          const [move = '', ...why] = text.split(/\s+/);
-          if (move !== 'pass' && move !== 'back') throw new Refused({ reason: 'move takes pass or back' });
-          await call(engine.moveRun, { ...to, move, ...(why.length > 0 && { why: why.join(' ') }) });
+          if (!text) return { refused: 'say what to tell the run after the command' };
+          return send(() => call(engine.tellRun, { ...to, text, ...thread }), done);
         }
-        return { command: workflow ?? verb };
+        if (verb === 'stop') return send(() => call(engine.stopRun, { ...to, why: text || 'a human said stop' }), done);
+        if (verb === 'cancel')
+          return send(() => call(engine.endSession, { ...to, why: text || 'a human cancelled it' }), done);
+        if (verb === 'restart') return send(() => call(engine.restartRun, { ...to, ...(step && { step }) }), done);
+        const [move = '', ...why] = text.split(/\s+/);
+        if (move !== 'pass' && move !== 'back') return { refused: 'move takes pass or back' };
+        return send(() => call(engine.moveRun, { ...to, move, ...(why.length > 0 && { why: why.join(' ') }) }), done);
       },
     },
   });

@@ -1,28 +1,57 @@
 import { describe, expect, it } from 'vitest';
-import { engine, type PluginRequest } from '../src/plugin.ts';
+import { engine, type PluginRequest, Refused } from '../src/plugin.ts';
 import { comments, ReadComment } from '../examples/plugins/comments.ts';
 
-const started = (id: string, status: string, at: string, workflow = 'issue') => ({ id, status, started: at, workflow });
-const instances = [
-  { name: 'a', on: { issue: { issue_comment: {} }, plan: { issue_comment: {} }, triage: { issues: {} } } },
-];
+const started = (id: string, status: string, at: string, workflow = 'issue', branch?: string) => ({
+  id,
+  status,
+  started: at,
+  workflow,
+  subject: { plugin: 'folder', id: '7' },
+  ...(branch && { branch }),
+});
+const on = { issue: { issue_comment: {} }, plan: { issue_comment: {} }, triage: { issues: {} } };
 
 const read = async (
   body: string,
-  runs = [started('run-1', 'waiting', '2026-12-01T00:00:00.000Z')],
-  extra: { actor?: string; router?: string; commands?: Record<string, boolean | string[]> } = {}
+  runs: ReturnType<typeof started>[] = [started('run-1', 'waiting', '2026-12-01T00:00:00.000Z')],
+  {
+    router,
+    commands,
+    refuse,
+    ...extra
+  }: {
+    actor?: string;
+    router?: string;
+    commands?: Record<string, boolean | string[]>;
+    comment?: string;
+    under?: string;
+    at?: string;
+    branch?: string;
+    refuse?: Refused;
+  } = {}
 ) => {
   const calls: unknown[][] = [];
-  const call = async (request: PluginRequest, input: unknown) => {
+  const instances = [{ name: 'a', on, ...(router && { router }), ...(commands && { commands }) }];
+  const call = async (request: PluginRequest, input: { subject?: string }) => {
     calls.push([request._tag, input]);
-    return request._tag === engine.listRuns._tag ? runs : request._tag === engine.readInstances._tag ? instances : {};
+    if (request._tag === engine.listRuns._tag)
+      return runs.filter(r => input.subject === undefined || r.subject.id === input.subject);
+    if (request._tag === engine.readInstances._tag) return instances;
+    if (refuse) throw refuse;
+    return {};
   };
   const hook = comments().handles![ReadComment._tag]!.hook;
   const result = await hook({ instance: 'a', subject: '7', body, ...extra }, { call } as never);
   return { result, calls: calls.filter(([tag]) => tag !== engine.listRuns._tag && tag !== engine.readInstances._tag) };
 };
 
-const to = { id: 'run-1', instance: 'a' };
+const refusing = async (...given: Parameters<typeof read>) => {
+  const { result, calls } = await read(...given);
+  return [(result as { refused?: string }).refused, calls];
+};
+
+const to = { id: 'run-1', instance: 'a', reply: 7 };
 
 describe('the comments example', () => {
   it.each([
@@ -74,9 +103,7 @@ describe('the comments example', () => {
       started('run-1', 'waiting', '2026-12-01T00:00:00.000Z', 'plan'),
       started('run-2', 'waiting', '2026-12-02T00:00:00.000Z', 'issue'),
     ];
-    expect((await read('/agent:plan go', runs)).calls).toEqual([
-      [engine.tellRun._tag, { id: 'run-1', instance: 'a', text: 'go' }],
-    ]);
+    expect((await read('/agent:plan go', runs)).calls).toEqual([[engine.tellRun._tag, { ...to, text: 'go' }]]);
   });
 
   it('restarts the run of the workflow a command names at a step', async () => {
@@ -85,7 +112,7 @@ describe('the comments example', () => {
       started('run-2', 'waiting', '2026-12-02T00:00:00.000Z', 'issue'),
     ];
     expect((await read('/agent:plan:restart:triage', runs)).calls).toEqual([
-      [engine.restartRun._tag, { id: 'run-1', instance: 'a', step: 'triage' }],
+      [engine.restartRun._tag, { ...to, step: 'triage' }],
     ]);
   });
 
@@ -97,7 +124,7 @@ describe('the comments example', () => {
     };
     expect(
       (await read('/agent:resume', [started('run-4', 'waiting', '2026-12-02T00:00:00.000Z'), parked])).calls
-    ).toEqual([[engine.tellRun._tag, { id: 'run-3', instance: 'a', text: 'retry' }]]);
+    ).toEqual([[engine.tellRun._tag, { ...to, id: 'run-3', text: 'retry' }]]);
   });
 
   it('retries the parked run a command names', async () => {
@@ -107,12 +134,12 @@ describe('the comments example', () => {
       waiting: { on: 'engine' },
     };
     expect((await read('/agent:resume:run-3', [parked])).calls).toEqual([
-      [engine.tellRun._tag, { id: 'run-3', instance: 'a', text: 'retry' }],
+      [engine.tellRun._tag, { ...to, id: 'run-3', text: 'retry' }],
     ]);
   });
 
   it('refuses resume when no run is parked', async () => {
-    await expect(read('/agent:resume')).rejects.toMatchObject({ failure: { _tag: 'Refused' } });
+    expect(await refusing('/agent:resume')).toEqual(['no parked run to resume', []]);
   });
 
   it.each([
@@ -141,7 +168,7 @@ describe('the comments example', () => {
   });
 
   it('refuses a name that is neither a verb nor a comment workflow', async () => {
-    await expect(read('/agent:triage', [])).rejects.toMatchObject({ failure: { _tag: 'Refused' } });
+    expect((await refusing('/agent:triage', []))[0]).toMatch(/^triage is not a verb/);
   });
 
   it('picks the newest live run, else the newest run', async () => {
@@ -166,13 +193,14 @@ describe('the comments example', () => {
     ['/agent', 'say what to tell the run after the command'],
     ['/agent:move sideways', 'move takes pass or back'],
   ])('refuses %s without calling the run', async (body, reason) => {
-    await expect(read(body)).rejects.toMatchObject({ failure: { _tag: 'Refused', reason } });
+    expect(await refusing(body)).toEqual([reason, []]);
   });
 
   it.each(['/agent:stop:bogus', '/agent:cancel:now:really', '/agent:restart:triage:more', '/agent:move:x pass'])(
     'refuses a malformed command and calls nothing: %s',
     async body => {
-      await expect(read(body)).rejects.toMatchObject({ failure: { _tag: 'Refused' } });
+      const [reason, calls] = await refusing(body);
+      expect([typeof reason, calls]).toEqual(['string', []]);
     }
   );
 
@@ -181,7 +209,7 @@ describe('the comments example', () => {
     ['/agent:stop', { stop: false }, 'stop is turned off here'],
     ['/agent:stop', { stop: ['ann'] }, 'Only ann may use stop'],
   ])('refuses a command the settings turn off: %s', async (body, commands, reason) => {
-    await expect(read(body, [], { commands, actor: 'bob' })).rejects.toMatchObject({ failure: { reason } });
+    expect(await refusing(body, [], { commands, actor: 'bob' })).toEqual([reason, []]);
   });
 
   it('allows a command for a listed actor', async () => {
@@ -190,8 +218,51 @@ describe('the comments example', () => {
   });
 
   it('refuses a command on a subject with no run', async () => {
-    await expect(read('/agent:stop', [])).rejects.toMatchObject({
-      failure: { reason: 'there is no run on 7' },
+    expect(await refusing('/agent:stop', [])).toEqual(['there is no run on 7', []]);
+  });
+
+  it('acts for the commenter, keys the call by the comment and replies in its thread', async () => {
+    const said = { actor: 'ann', comment: 'c9', under: 'c1', at: '2026-12-02T00:00:00.000Z' };
+    const by = { ...to, actor: 'ann', at: said.at, key: '7:c9' };
+    expect((await read('/agent tell it', undefined, said)).calls).toEqual([
+      [engine.tellRun._tag, { ...by, text: 'tell it', comment: 'c9', under: 'c1' }],
+    ]);
+    expect((await read('/agent:stop', undefined, said)).calls).toEqual([
+      [engine.stopRun._tag, { ...by, why: 'a human said stop' }],
+    ]);
+  });
+
+  it('finds the run by the branch of a pull request, else by the subject', async () => {
+    const runs = [
+      started('run-1', 'waiting', '2026-12-01T00:00:00.000Z'),
+      {
+        ...started('run-8', 'waiting', '2026-12-01T00:00:00.000Z', 'issue', 'agentgraph/8'),
+        subject: { plugin: 'folder', id: '8' },
+      },
+    ];
+    expect((await read('/agent:stop', runs, { branch: 'agentgraph/8' })).calls[0]![1]).toMatchObject({ id: 'run-8' });
+    expect((await read('/agent:stop', runs, { branch: 'other' })).calls[0]![1]).toMatchObject({ id: 'run-1' });
+  });
+
+  it('skips runs that started after the comment', async () => {
+    const runs = [
+      started('run-1', 'waiting', '2026-12-01T00:00:00.000Z'),
+      started('run-2', 'waiting', '2026-12-03T00:00:00.000Z'),
+    ];
+    const { calls } = await read('/agent:stop', runs, { at: '2026-12-02T00:00:00.000Z' });
+    expect(calls[0]![1]).toMatchObject({ id: 'run-1' });
+  });
+
+  it('answers an engine refusal with its reason, and leaves a busy refusal to the caller', async () => {
+    expect(
+      (await read('/agent:stop', undefined, { refuse: new Refused({ reason: 'Only ann may use stop.' }) })).result
+    ).toEqual({
+      refused: 'Only ann may use stop.',
+    });
+    await expect(
+      read('/agent:stop', undefined, { refuse: new Refused({ reason: 'busy', busy: true }) })
+    ).rejects.toMatchObject({
+      failure: { busy: true },
     });
   });
 });
