@@ -57,19 +57,19 @@ call(ReadComment, { instance, subject, body, actor?, comment?, under?, at?, bran
 - `command` is the word it ran. `refused` is the reason it ran nothing, for the caller to post once. Neither means the comment holds no command.
 - The command settings and the router come from `engine.readInstances`, so the caller passes only what the comment says.
 - Runs come from `branch` when a run owns it, else from `subject`, and only runs started before `at` count.
-- Each call carries `actor`, `at` and the key `<subject>:<comment>`, so the engine checks the actor and takes a repeated comment once.
+- Each call carries `actor`, `at` and the key `<subject>:<comment>`, plus the edit time for an edited comment, so the engine checks the actor, takes a repeated comment once and takes an edit again.
 - A busy run is a `Refused` with `busy`, so the caller tries again later.
 
 It skips quoted lines and fenced code. The [folder tracker](../examples/plugins/trackers/folder.ts) asks it for each trusted comment and posts the refusal on the issue. It is an example, not a default; a real setup controls runs with [labels](workflows.md#commands-and-gestures).
 
-| Comment                        | Call                                   |
-| ------------------------------ | -------------------------------------- |
-| `/agent <text>`                | `tellRun` with the text.               |
-| `/agent:stop [why]`            | `stopRun`.                             |
-| `/agent:cancel [why]`          | `endSession`.                          |
-| `/agent:restart[:<step>]`      | `restartRun`, a new run from the step. |
-| `/agent:resume[:<run>]`        | `resumeRun` on a parked run.           |
-| `/agent:move pass\|back [why]` | `moveRun`.                             |
-| `/agent:<workflow> [text]`     | `startRun` for the named workflow.     |
+| Comment                                     | Call                                                                          |
+| ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `/agent [text]`                             | `tellRun` with the text, or `startRun` with the comment when no run hears it. |
+| `/agent:stop [why]`                         | `stopRun`.                                                                    |
+| `/agent:cancel [why]`                       | `endSession`.                                                                 |
+| `/agent:restart[:<step>]`                   | `restartRun`, a new run from the step.                                        |
+| `/agent[:<workflow>]:resume[:<run>] [text]` | `resumeRun` on a parked run of the workflow, or `tellRun` with the text.      |
+| `/agent:move pass\|back [why]`              | `moveRun`.                                                                    |
+| `/agent:<workflow> [text]`                  | `startRun` for the named workflow.                                            |
 
 <!-- code: examples/plugins/comments.ts#comments examples/plugins/trackers/folder.ts examples/plugins/trackers/agentgraph.config.ts tests/example-comments.test.ts tests/sync-remarks.test.ts -->

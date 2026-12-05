@@ -135,7 +135,7 @@ The engine reads no tracker events. A tracker finds its own work: it keeps a cur
 
 ```ts
 repeatPass(key, running, pass: (signal) => Promise<number>): Promise<void>
-pollEvery(dir, read: (since) => Promise<unknown>, { everyMs, lookbackMs?, gapMs? }): { poke(): void; stop(): Promise<void> }
+pollEvery(dir, read: (since) => Promise<unknown>, { everyMs, lookbackMs?, gapMs?, from? }): { poke(): void; stop(): Promise<void> }
 pollEach(root, open: Map<dir, () => { read, everyMs, gapMs?, watch?: (poke) => () => void }>): Promise<(dir) => void>
 pickReadyEvents(dir, events, { debounceMs, group? }): Promise<Event[]>
 takeEachOnce(dir, items, { since, key, take: (item, tried?) => Promise<string | boolean> }): Promise<void>
@@ -144,7 +144,7 @@ startOnClose(call, { name, on }, events, { dir, since, self }): Promise<void>
 
 These helpers need only `call` and a folder, so they work in a plugin's own process. `@jannik-stacks/agi/plugins` exports the first five and `@jannik-stacks/agi/trackers` exports `startOnClose`. Each keeps its state in files under `dir` and takes a file lock there. <!-- code: src/plugins/poll.ts src/plugins/closed.ts#startOnClose src/plugin.ts src/trackers.ts -->
 
-`pollEvery` calls `read(since)` every `everyMs`. `since` is `cursor` minus `lookbackMs`, five minutes by default; the first read starts ten minutes back. After a read it writes the read start to `cursor`; a read that throws leaves the cursor. A poke reads again once `gapMs` passed since the last read. When `pickReadyEvents` holds events in the same folder, the poller reads again when they are due. <!-- code: src/plugins/poll.ts#pollEvery src/plugins/poll.ts#readSince -->
+`pollEvery` calls `read(since)` every `everyMs`. `since` is `cursor` minus `lookbackMs`, five minutes by default; the first read starts at the time `from` returns, else ten minutes back. The shipped trackers pass the start of the oldest live run. After a read it writes the read start to `cursor`; a read that throws leaves the cursor. A poke reads again once `gapMs` passed since the last read. When `pickReadyEvents` holds events in the same folder, the poller reads again when they are due. <!-- code: src/plugins/poll.ts#pollEvery src/plugins/poll.ts#readSince -->
 
 `pollEach` keeps one `pollEvery` for each folder in `open` under `root`. It starts the new ones, waits for their first read, opens their `watch` and stops the ones `open` no longer lists. It returns a function that pokes the poll of a folder. A plugin calls it from `instances.changed` with one folder per instance. <!-- code: src/plugins/poll.ts#pollEach -->
 
@@ -169,19 +169,20 @@ Both trackers find their own work from `instances.changed`. For each instance th
 
 ```ts
 readInstances(): { name, repo, every, on, tracker? }[]
-startRun({ instance, workflow, subject, text?, step? }): Run
+startRun({ instance, workflow, subject, text?, step?, comment?, under?, actor?, at?, key? }): Run
 tellRun({ id, instance?, subject?, at?, text, comment?, under? }): Run
 endSession({ id, instance?, subject?, at?, why }): Run
 stopRun({ id, instance?, subject?, at?, why }): Run
 moveRun({ id, instance?, subject?, at?, move: 'pass' | 'back', why? }): Run
 restartRun({ id, instance?, subject?, at?, step? }): Run
 resumeRun({ id, instance?, subject?, at? }): Run
+wakeRun({ id, instance?, subject?, at? }): Run
 readRun({ id, instance? }): { run: Run }
 writeTrace({ id, instance?, data }): { at }
 listRuns({ instance?, subject?, workflow?, live? }): Run[]
 ```
 
-A plugin imports `engine` and calls them with `call`, such as `call(engine.listRuns, { live: true })`, from any hook, in process or served. The engine runs each one as a trusted call with the plugin as its origin, on the instances the process serves. The instance `commands` settings apply to the plugin's name as to any caller. A run id names a run in any served instance; when two instances have a run with that id, the call must name the instance. `moveRun` passes a run that waits at a human wait step or sends it back with `why`. `resumeRun` retries a run that an engine error parked, as `agi resume` does, and refuses any other run. The change commands take an optional `subject`, the issue or pull request the call came from, where the run then replies, and an optional `at`, the time of the event behind the call. A call that does not fit the run's state, such as `moveRun` on any other step or `endSession` on a run that waits, is refused. A comment cannot call it. `tellRun` with `comment` hands over a tracker comment, and `under` names the thread a reply goes under. A waiting run that is not at a human wait and waits on something other than an engine error, a router run, and an ended run that cannot answer refuse it. `startRun` takes a pull request as `subject` too, so a comment on a pull request can start a router there. An ended run that can answer queues it for an aside. Each returned run carries its `branch` when the workflow names one. `writeTrace` appends `{ at, step, plugin, data }` to the run trace, with the run's current step and the calling plugin's name; the payload cannot set `plugin`. `data` is any JSON value up to 16 KiB, and the plugin checks it against its own schema before the call. Ended runs accept lines. <!-- code: src/requests.ts#engine src/run/watch.ts#makeEngine src/plugin.ts#readPlugins src/verbs.ts#verbTable src/run/instruction.ts#tellRun -->
+A plugin imports `engine` and calls them with `call`, such as `call(engine.listRuns, { live: true })`, from any hook, in process or served. The engine runs each one as a trusted call with the plugin as its origin, on the instances the process serves. The instance `commands` settings apply to the plugin's name as to any caller. A run id names a run in any served instance; when two instances have a run with that id, the call must name the instance. `moveRun` passes a run that waits at a human wait step or sends it back with `why`. `resumeRun` retries a run that an engine error parked, as `agi resume` does, and refuses any other run. `wakeRun` tries again a run that waits on a plugin, and leaves any other run as it is. The change commands take an optional `subject`, the issue or pull request the call came from, where the run then replies, and an optional `at`, the time of the event behind the call. A call that does not fit the run's state, such as `moveRun` on any other step or `endSession` on a run that waits, is refused. A comment cannot call it. `tellRun` with `comment` hands over a tracker comment, and `under` names the thread a reply goes under. A waiting run that is not at a human wait and waits on something other than an engine error, a router run, and an ended run that cannot answer refuse it. `startRun` takes a pull request as `subject` too, so a comment on a pull request can start a router there. With `at` and `key`, the run starts at the time of the event behind it and the key takes a repeated start once. `comment`, `under` and `actor` name the comment that asked, so the run replies in its thread. An ended run that can answer queues it for an aside. Each returned run carries its `branch` when the workflow names one. `writeTrace` appends `{ at, step, plugin, data }` to the run trace, with the run's current step and the calling plugin's name; the payload cannot set `plugin`. `data` is any JSON value up to 16 KiB, and the plugin checks it against its own schema before the call. Ended runs accept lines. <!-- code: src/requests.ts#engine src/run/watch.ts#makeEngine src/plugin.ts#readPlugins src/verbs.ts#verbTable src/run/instruction.ts#tellRun -->
 
 ## Starts
 
