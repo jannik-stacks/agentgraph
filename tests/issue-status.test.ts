@@ -1,0 +1,56 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Effect } from 'effect';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { type StatusTracker, writeIssueStatus } from '../src/plugins/status.ts';
+import { engine, type RunView } from '../src/requests.ts';
+import { TrackerError } from '../src/types.ts';
+import { makeIssueSubject, makeRun } from './kit.ts';
+
+type View = typeof RunView.Type;
+
+const view = (id: string, more: Partial<View> = {}): View => ({
+  ...makeRun({ id, subject: makeIssueSubject(7), started: id }),
+  instance: 'app',
+  steps: ['triage'],
+  ...more,
+});
+
+const issue = { number: 7, title: 't', body: '', state: 'open', labels: [], author: 'ana', url: 'u', events: [] };
+
+const fake = (runs: () => View[], more: Partial<StatusTracker> = {}) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentgraph-issue-status-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const sent: unknown[] = [];
+  const tracker: StatusTracker = {
+    read: () => Effect.succeed(issue as never),
+    find: () => Effect.succeed([]),
+    setStatus: (_, { to }) => Effect.sync(() => void sent.push(['status', to])),
+    setHeader: (n, { runs }) => Effect.sync(() => void sent.push(['header', n, runs?.map(r => r.id)])),
+    comment: (_, body) => Effect.sync(() => void sent.push(['comment', body])),
+    ...more,
+  };
+  const call = (async (request: unknown) => {
+    if (request === engine.readInstances)
+      return [{ name: 'app', repo: 'o/r', every: 1, data: dir, on: {}, tracker: { plugin: 'folder' } }];
+    if (request === engine.listRuns) return runs();
+    if (request === engine.listCalls) return [];
+    return { at: '' };
+  }) as never;
+  const write = (run: View) =>
+    writeIssueStatus(run, { plugin: 'folder', call, open: () => tracker, files: { dir }, settings: {} });
+  return { sent, write, dir, tracker };
+};
+
+describe('writeIssueStatus', () => {
+  it('fails when the tracker read fails, so the engine asks again', async () => {
+    const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
+    const { sent, write } = fake(() => [waiting], {
+      read: () => Effect.fail(new TrackerError({ message: 'tracker down' })),
+    });
+    await expect(write(waiting)).rejects.toThrow('tracker down');
+    expect(sent).toEqual([]);
+  });
+
+});
