@@ -110,7 +110,7 @@ const takeStarts = definePlugin({
         let first = true;
         const poll = async (since: string) => {
           const found = await Effect.runPromise(folder.events(since));
-          const events = await pickReadyEvents(dir, found, { debounceMs: first ? 0 : 1000 });
+          const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
           first = false;
           await takeStartEvents(starts, events, { dir, since });
         };
