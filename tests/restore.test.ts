@@ -234,7 +234,7 @@ it('does not read the tracker checkpoints while the store holds runs', async () 
   ]);
 });
 
-it('refuses a start from a plugin until the tracker has answered its first instances.changed', async () => {
+it('refuses a start from a plugin, naming the instance and the plugin, until the tracker plugin has answered its first instances.changed', async () => {
   const where = world();
   const { watching, name, serving, hook } = serveBare(where);
   const start = () => callAs('schedule')(engine.startRun, { instance: name, workflow: 'issue', subject: '7' });
@@ -250,8 +250,8 @@ it('refuses a start from a plugin until the tracker has answered its first insta
   );
   await watching.stop();
   expect([early, late]).toEqual([
-    expect.stringContaining('could not give back its runs'),
-    expect.not.stringContaining('could not give back'),
+    `instance ${name} is not ready yet: plugin folder has not answered instances.changed`,
+    expect.not.stringContaining('not ready'),
   ]);
 });
 
