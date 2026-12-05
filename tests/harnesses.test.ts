@@ -792,6 +792,28 @@ describe('claude', () => {
     ]);
   });
 
+  it('adds only the rest of the total when the result names other models than the messages', async () => {
+    const line = JSON.stringify({
+      type: 'assistant',
+      message: {
+        id: 'msg_1',
+        model: 'claude-haiku-5-5-20990101',
+        content: [{ type: 'text', text: 'a' }],
+        usage: { input_tokens: 2, output_tokens: 4, cache_read_input_tokens: 30 },
+      },
+    });
+    const result = JSON.stringify({
+      type: 'result',
+      subtype: 'success',
+      modelUsage: { 'claude-haiku-5-5': { inputTokens: 2, outputTokens: 9, cacheReadInputTokens: 30 } },
+    });
+    const { events: got } = await events(claude, [line, result]);
+    expect(got.filter(e => e.type === 'usage')).toEqual([
+      expect.objectContaining({ input: 32, output: 4, cacheRead: 30, model: 'claude-haiku-5-5-20990101' }),
+      expect.objectContaining({ input: 0, output: 5, model: 'claude-haiku-5-5' }),
+    ]);
+  });
+
   it('reports permission denials and the turn cap from the result line', async () => {
     const result = JSON.stringify({
       type: 'result',

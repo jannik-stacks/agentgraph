@@ -44,6 +44,8 @@ const ClaudeLine = Struct({
 
 type Tokens = [input: number, output: number, read: number, write: number];
 
+const sumTokens = (list: Tokens[]) => [0, 1, 2, 3].map(i => list.reduce((n, t) => n + t[i]!, 0)) as Tokens;
+
 const makeUsage = (model: string, [input, output, read, write]: Tokens): HarnessStreamPart => ({
   type: 'usage',
   input: input + read + write,
@@ -132,8 +134,7 @@ export const claude = (): Harness => ({
     const messages = new Set<string>();
     const counted = new Map<string, Tokens>();
     const count = (model: string, tokens: Tokens) => {
-      const before = counted.get(model) ?? [0, 0, 0, 0];
-      counted.set(model, [0, 1, 2, 3].map(i => before[i]! + tokens[i]!) as Tokens);
+      counted.set(model, sumTokens([counted.get(model) ?? [0, 0, 0, 0], tokens]));
       return [makeUsage(model, tokens)];
     };
     return makeLineParser(ClaudeLine, line => {
@@ -179,15 +180,19 @@ export const claude = (): Harness => ({
         ok: false,
         denied: true,
       }));
-      const usage = Object.entries(line.modelUsage ?? {}).flatMap(
-        ([model, { inputTokens = 0, outputTokens = 0, cacheReadInputTokens = 0, cacheCreationInputTokens = 0 }]) => {
-          const before = counted.get(model) ?? [0, 0, 0, 0];
-          const rest = [inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens].map((n, i) =>
-            Math.max(0, n - before[i]!)
-          ) as Tokens;
-          return rest.some(n => n > 0) ? count(model, rest) : [];
-        }
+      const totals = Object.entries(line.modelUsage ?? {}).map(
+        ([model, { inputTokens = 0, outputTokens = 0, cacheReadInputTokens = 0, cacheCreationInputTokens = 0 }]) =>
+          [model, [inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens]] as [string, Tokens]
       );
+      const isKnown = [...counted.keys()].every(model => totals.some(([key]) => key === model));
+      const billed = isKnown
+        ? totals
+        : totals.slice(0, 1).map(([model]): [string, Tokens] => [model, sumTokens(totals.map(([, t]) => t))]);
+      const usage = billed.flatMap(([model, total]) => {
+        const before = sumTokens(isKnown ? [counted.get(model) ?? [0, 0, 0, 0]] : [...counted.values()]);
+        const rest = total.map((n, i) => Math.max(0, n - before[i]!)) as Tokens;
+        return rest.some(n => n > 0) ? count(model, rest) : [];
+      });
       const ended =
         line.subtype === 'success' && !line.is_error ? 'stop' : line.subtype === 'error_max_turns' ? 'cap' : 'error';
       return [
