@@ -17,7 +17,7 @@ import { queueVerbCall } from '../src/run/start.ts';
 import { runSteps } from '../src/run/steps.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
-import { readTrace, services, world } from './world.ts';
+import { readTrace, say, services, world } from './world.ts';
 import { addTestHook, reply, start } from './fixtures.ts';
 import { callAs, git, issuePath, makeIssueSubject, writeIssueAt } from './kit.ts';
 
@@ -241,6 +241,21 @@ describe('engine commands', () => {
     expect([once, both]).toEqual([
       ['merge', 'waiting'],
       ['merge', 'done'],
+    ]);
+  });
+
+  it('records the approval that ends a run at its final human wait as an event the run heard', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const at = '2026-10-16T00:00:05.000Z';
+    say(where, { id: 'a', issue: 8, kind: 'approved', actor: 'morgan', trusted: true, at });
+    const call = makeRunCall('move', { issue: 7, at, input: { move: 'pass' } });
+    await run(runInstruction(merging, call));
+    const heard = readTrace(where.data, 'run-7').flatMap(t => ('event' in t ? [t.event.kind] : []));
+    expect([(await run(Effect.flatMap(Store, s => s.get('run-7'))))?.status, heard.includes('approved')]).toEqual([
+      'done',
+      true,
     ]);
   });
 

@@ -9,7 +9,7 @@ import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
-import { findRouter, pickTriggerSettings, readRunSpend } from './events.ts';
+import { findRouter, pickTriggerSettings, readRunSpend, writeReceivedEvents } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
 
 export type ServedInstance = {
@@ -137,9 +137,15 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       return trace.flatMap(t => ('call' in t ? [t.call] : []));
     }),
     ...makeHandler(engine.writeTrace, async ({ id, instance, ...line }, { caller }) => {
-      if (Buffer.byteLength(JSON.stringify(line)) > 16_384)
+      if (('events' in line ? line.events : [line]).some(x => Buffer.byteLength(JSON.stringify(x)) > 16_384))
         throw new Refused({ reason: `trace data from plugin ${caller} is over 16 KiB` });
       const { i, run } = await findRun({ id, instance });
+      if ('events' in line)
+        return Effect.runPromise(
+          Effect.as(Effect.provideService(writeReceivedEvents(run, line.events), Store, readStore(i)), {
+            at: new Date().toISOString(),
+          })
+        );
       const at = new Date().toISOString();
       const written = 'applied' in line ? line : { plugin: caller, data: line.data };
       await Effect.runPromise(readStore(i).trace(id, { at, step: run.step, ...written }));

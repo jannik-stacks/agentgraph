@@ -1553,8 +1553,8 @@ export const github = ({
     name: 'github',
     keys: { github: { at: ['settings'], schema: StatusSettings } },
     hooks: {
-      'status.changed': async ({ run }, { call, files, log, keys }) =>
-        writeIssueStatus(run, { plugin: 'github', call, files, log, settings: keys.github, open: openStatus }),
+      'status.changed': async (change, { call, files, log, keys }) =>
+        writeIssueStatus(change, { plugin: 'github', call, files, log, settings: keys.github, open: openStatus }),
       'instances.changed': async ({ instances }, { call, files, log }) => {
         served = instances;
         const open = instances.map(i => {

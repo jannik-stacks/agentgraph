@@ -140,7 +140,7 @@ export const formatStatusHeader = (
   ].join('\n\n');
 };
 
-const isDone = (r: View) => r.status === 'done' || r.status === 'stopped';
+const isDone = (r: Pick<View, 'status'>) => r.status === 'done' || r.status === 'stopped';
 
 const readIssueWithPull = (tracker: StatusTracker, run: View, template: string | undefined, typed: Event[]) =>
   Effect.gen(function* () {
@@ -221,7 +221,7 @@ const readIssueState = async (run: View, { plugin, call, open }: Open) => {
 export const readIssueStatus = async (run: View, open: Open) => (await readIssueState(run, open))?.to;
 
 export const writeIssueStatus = async (
-  run: View,
+  { run, from }: { run: View; from?: Pick<View, 'status'> },
   context: Open & { files: { dir: string }; log: (line: string) => void; settings: typeof StatusSettings.Type }
 ) => {
   const n = Number(run.subject.id);
@@ -230,6 +230,10 @@ export const writeIssueStatus = async (
   );
   if (!state) return;
   const { instance, tracker, runs, t, pulled, to } = state;
+  if (isDone(run) && !(from && isDone(from)))
+    await context
+      .call(engine.writeTrace, { id: run.id, instance: instance.name, events: getEvents(t) })
+      .catch((e: unknown) => context.log(`events of run ${run.id}: ${String(e)}`));
   const dir = join(context.files.dir, instance.name);
   await lock(`${dir}#${n}`, () =>
     Effect.runPromise(

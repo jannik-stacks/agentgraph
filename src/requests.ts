@@ -231,6 +231,7 @@ export const engine = {
     payload: Schema.Union([
       Schema.Struct({ ...RunId, data: JsonValue }),
       Schema.Struct({ ...RunId, applied: Applied }),
+      Schema.Struct({ ...RunId, events: Schema.Array(Event) }),
     ]),
     success: Schema.Struct({ at: Schema.String }),
     error: Refused,

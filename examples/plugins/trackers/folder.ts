@@ -123,8 +123,8 @@ const takeStarts = definePlugin({
   name: 'folder',
   keys: { folder: { at: ['settings'], schema: StatusSettings } },
   hooks: {
-    'status.changed': async ({ run }, { call, files, log, keys, tracker }) =>
-      writeIssueStatus(run, {
+    'status.changed': async (change, { call, files, log, keys, tracker }) =>
+      writeIssueStatus(change, {
         plugin: 'folder',
         call,
         files,
