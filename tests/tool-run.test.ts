@@ -11,7 +11,7 @@ import { runStatusHooks, runUnaskedStatusHooks } from '../src/run/live.ts';
 import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
-import { addTestHook, reply, start, loadShippedGraph } from './fixtures.ts';
+import { addTestHook, reply, result, start, loadShippedGraph } from './fixtures.ts';
 import { findIssueDir, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { write, writePlugin, makeIssueSubject } from './kit.ts';
 import { readChecks, readTrace, world, driveStored } from './world.ts';
@@ -239,6 +239,7 @@ export default definePlugin({
     );
     const workflow = graph.workflows.issue!;
     const listed: string[][] = [];
+    const called: { check?: string; isError?: unknown }[] = [];
     const session = Layer.succeed(Session, {
       open: spec =>
         Stream.concat(
@@ -255,13 +256,16 @@ export default definePlugin({
                   }) as Parameters<Client['connect']>[0]
                 );
                 listed.push((await client.listTools()).tools.map(tool => tool.name));
-                for (const call of calls) await client.callTool(call);
+                for (const call of calls)
+                  called.push({ ...(spec.check && { check: spec.check }), ...(await client.callTool(call)) });
               } finally {
                 await client.close();
               }
-              return reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' });
+              return spec.check
+                ? [result({ pass: true, why: 'fine' }), reply()]
+                : [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })];
             })
-          )
+          ).pipe(Stream.flatMap(events => Stream.fromIterable(events)))
         ),
     });
     const layer = Layer.mergeAll(
@@ -305,7 +309,7 @@ export default definePlugin({
         join(where.data, id, 'trace.jsonl'),
         JSON.stringify({ ...trace().find(t => 'prompt' in t), at: new Date().toISOString() }) + '\n'
       );
-    return { done, listed, opened, issue, asked, events, retry, later, trace, startAnother };
+    return { done, listed, called, opened, issue, asked, events, retry, later, trace, startAnother };
   };
 
   it('opens the pull request the agent asked for with folder_openPr once the step passes', async () => {
@@ -386,6 +390,22 @@ export default definePlugin({
     );
     expect(done).toMatchObject({ status: 'done' });
     expect(await later(['drafted'])).toMatchObject([{ check: 'drafted', pass: true }]);
+  });
+
+  it('gives a judge session the custom tools of its agent, bound to the run it judges', async () => {
+    const { done, called } = await runOpening(
+      'tool-judge',
+      '  implement: { agent: implementor, checks: [judged] }',
+      [{ name: 'folder_react', arguments: {} }],
+      ['folder.react'],
+      '',
+      {
+        'agents/judge.md': '---\nharness: test\ntools: [folder.react]\n---\nJudge it.\n',
+        'checks/judged.md': '---\nagent: judge\nmode: block\n---\nJudge it.\n',
+      }
+    );
+    expect(done).toMatchObject({ status: 'done' });
+    expect(called.filter(c => c.check)).toMatchObject([{ check: 'judged', isError: false }]);
   });
 
   it('keeps a frozen snapshot out of the trace and refuses to mix it into a later attempt', async () => {

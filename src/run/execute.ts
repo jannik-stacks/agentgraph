@@ -233,7 +233,7 @@ const openSession = <A, R>(
     const box = yield* Effect.serviceOption(Sandbox);
     const custom = spec.tools.filter(name => Object.hasOwn(graph.registry.tools, name));
     const host = custom.length ? yield* Effect.orDie(readPluginHost(graph.registry.env)) : undefined;
-    const bound = custom.length && typeof into === 'string' ? yield* store.get(into) : undefined;
+    const bound = custom.length ? yield* store.get(typeof into === 'string' ? into : into.run) : undefined;
     const workflow = bound?.workflow;
     const server = custom.length
       ? yield* Effect.acquireRelease(
