@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Schema, Effect } from 'effect';
+import { Schema, Effect, Struct } from 'effect';
 import { Drafted, type IssueProposal, type Proposal } from '../proposal.ts';
 import {
   type IssueWithPull,
@@ -226,14 +226,9 @@ export const runAttempt = (
               const key = getOperationKey(tried, p.issue, p, `tell:${i}`);
               const prior = yield* findAppliedBefore(tried, key);
               const stored = prior?.id ? yield* store.get(prior.id) : undefined;
-              const at = new Date().toISOString();
               const { kind: _kind, ...called } = p;
-              const call = {
-                ...called,
-                id: `tell-${key}`,
-                at,
-                source: { origin: 'run', actor: run.id, trusted: true },
-              } as const;
+              const source = { origin: 'run', actor: run.id, trusted: true } as const;
+              const call = { ...called, id: `tell-${key}`, at: new Date().toISOString(), source };
               return { p, key, call, to: yield* pickCallRun(graph, call, stored) };
             })
         );
@@ -248,12 +243,8 @@ export const runAttempt = (
         if (refused.length > 0) return done({ kind: 'failed', checks: [], proposals: refused, problems: [] }, tried);
         const delivered = yield* Effect.forEach(tells, ({ p, key, call, to }) => {
           const target = (to as { run: Run }).run;
-          return writeOnce(
-            tried,
-            p.issue,
-            key,
-            Effect.as(queueVerbCall(target, call), { proposal: p, ok: true, id: target.id })
-          );
+          const queued = Effect.as(queueVerbCall(target, call), { proposal: p, ok: true, id: target.id });
+          return writeOnce(tried, p.issue, key, queued);
         });
         const children = world.filter((p): p is IssueProposal => 'relation' in p);
         const rest = world.filter(p => !('relation' in p) && p.kind !== 'run' && p.kind !== 'tell');
@@ -271,10 +262,7 @@ export const runAttempt = (
         );
         if ('failure' in landed) return { failure: landed.failure, run: { ...tried, ...(passed && { passed }) }, tree };
         if (landed.some(a => a.ok)) tried = removeThreads(tried);
-        if (tried.onto && landed.some(a => a.ok && a.proposal.kind === 'push')) {
-          const { onto: _landed, ...rest } = tried;
-          tried = rest;
-        }
+        if (tried.onto && landed.some(a => a.ok && a.proposal.kind === 'push')) tried = Struct.omit(tried, ['onto']);
         const proposed = runs[0] && landed.every(a => a.ok) ? runs[0] : undefined;
         const child = proposed && (yield* startProposedRun(graph, tried, proposed));
         const dispatched: Applied[] = !proposed
@@ -297,8 +285,7 @@ export const runAttempt = (
       });
     if (run.passed) {
       const frozen = yield* readFrozen(store.getRunDir(run.id), run.attempt);
-      tree = run.passed.tree;
-      yield* sandbox.restoreWorkspace({ work, to: tree });
+      yield* sandbox.restoreWorkspace({ work, to: (tree = run.passed.tree) });
       return yield* land('findings' in frozen ? [] : frozen.proposals, run, tree);
     }
     const readInterrupt = (by: Run, cursor: NewsCursor, input: string, issue = false) =>
