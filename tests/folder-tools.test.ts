@@ -33,6 +33,8 @@ const files = (tools: string[]) => ({
   'workflows/w.md': '---\non: issues\n---\n',
 });
 
+const reads = (name: string) => (name === 'read' ? ('read' as const) : undefined);
+
 const readGraph = (dir: string, harnesses: Parameters<typeof loadShippedGraph>[1], plugins = [search()]) =>
   Effect.runPromise(
     loadShippedGraph(dir, harnesses, undefined, plugins).pipe(
@@ -111,7 +113,7 @@ describe('agent tools', () => {
       ...files(['read', 'issues']),
       'workflows/w.md': '---\non: issues\nsteps:\n  x: { agent: a }\n  y: { run: "true", tools: [other] }\n---\n',
     });
-    const graph = await readGraph(dir, [{ name: 'custom', package: 'custom', classify: () => 'read' }]);
+    const graph = await readGraph(dir, [{ name: 'custom', package: 'custom', classify: reads }]);
     expect(graph.agents.a!.tools).toEqual(['read', 'search.issues']);
     expect(graph.workflows.w!.steps[1]!.does).toMatchObject({ tools: ['search.other'] });
   });
@@ -119,8 +121,15 @@ describe('agent tools', () => {
   it('reports a short tool name that several plugins define', async () => {
     const dir = await makeGraphDir(files(['issues']));
     await expect(
-      readGraph(dir, [{ name: 'custom', package: 'custom', classify: () => 'read' }], [search(), search('find')])
+      readGraph(dir, [{ name: 'custom', package: 'custom', classify: reads }], [search(), search('find')])
     ).rejects.toThrow('agents/a.md: tools: issues names search.issues and find.issues');
+  });
+
+  it('reports a short tool name that is both a harness tool and a plugin tool', async () => {
+    const dir = await makeGraphDir(files(['issues']));
+    await expect(readGraph(dir, [{ name: 'custom', package: 'custom', classify: () => 'read' }])).rejects.toThrow(
+      'agents/a.md: tools: issues names issues and search.issues'
+    );
   });
 
   it('reports an unknown tool on a run step', async () => {

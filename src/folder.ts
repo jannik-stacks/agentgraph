@@ -367,18 +367,20 @@ export const loadGraph = (
           })
         )
       : undefined;
-    const qualify = (names: readonly string[], path: string, field: string) =>
+    const qualify = (names: readonly string[], path: string, field: string, builtin?: HarnessCheck['classify']) =>
       names.map(name => {
-        const found =
-          registry && !name.includes('.') ? Object.keys(registry.tools).filter(k => k.endsWith(`.${name}`)) : [];
+        const found = [
+          ...(typeof builtin === 'function' && builtin(name) ? [name] : []),
+          ...(registry && !name.includes('.') ? Object.keys(registry.tools).filter(k => k.endsWith(`.${name}`)) : []),
+        ];
         if (found.length > 1) problems.push({ path, message: `${field}: ${name} names ${found.join(' and ')}` });
         return found.length === 1 ? found[0]! : name;
       });
     const agents: Graph['agents'] = {};
     for (const listed of Object.values(parts.agents)) {
-      const agent = { ...listed, tools: qualify(listed.tools, listed.path, 'tools') };
+      const harness = harnesses.find(harness => harness.name === listed.harness);
+      const agent = { ...listed, tools: qualify(listed.tools, listed.path, 'tools', harness?.classify) };
       agents[agent.name] = agent;
-      const harness = harnesses.find(harness => harness.name === agent.harness);
       if (!harness) continue;
       const builtins = agent.tools.filter(name => !registry || !Object.hasOwn(registry.tools, name));
       const checked: Agent['tools'] = [];
