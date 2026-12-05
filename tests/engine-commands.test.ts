@@ -17,7 +17,7 @@ import { runSteps } from '../src/run/steps.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import { readTrace, services, world } from './world.ts';
-import { reply, start } from './fixtures.ts';
+import { addTestHook, reply, start } from './fixtures.ts';
 import { callAs, git, issuePath, makeIssueSubject, writeIssueAt } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
@@ -626,6 +626,20 @@ describe('engine commands', () => {
       subject,
       [['Run run-n of issue was archived. It ended stopped: out of time.', undefined]],
     ]);
+  });
+
+  it('calls the status hooks for a run an archive starts', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const seen: string[] = [];
+    const graph = addTestHook(makeArchivedGraph(['retro']), {
+      name: 'recorder',
+      on: { status: ({ run }: { run: { workflow: string } }) => void seen.push(run.workflow) },
+    });
+    await run(waiting(where));
+    await run(endRun('run-7'));
+    await run(runInstruction(graph, makeRunCall('archive')));
+    expect(seen).toContain('retro');
   });
 
   it('starts an on: archived workflow a live run held on a repeated archive, once', async () => {
