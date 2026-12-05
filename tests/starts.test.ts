@@ -41,6 +41,17 @@ describe('takeEachOnce', () => {
     expect([tries.length, typeof tries[0], readTaken(dir).taken.m1.run]).toEqual([1, 'string', 'run-1']);
   });
 
+  it('keeps every waiting item on disk while it offers one, so a crash loses none', async () => {
+    const dir = tmp('take');
+    await take(dir, [said(1, 2000), said(2, 1000)], async () => false);
+    const saved: string[][] = [];
+    await take(dir, [], async () => (saved.push(readTaken(dir).waiting.map((m: Event) => m.id)), false));
+    expect(saved).toEqual([
+      ['m1', 'm2'],
+      ['m1', 'm2'],
+    ]);
+  });
+
   it('forgets a taken key older than since once no call offers it', async () => {
     const dir = tmp('take');
     await take(dir, [said(0, 3_600_000), said(9, 1000)], async () => true);

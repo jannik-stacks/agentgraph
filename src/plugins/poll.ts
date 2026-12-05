@@ -164,22 +164,20 @@ export const takeEachOnce = <T extends { at: string }>(
     const keys = new Set(offered.map(key));
     for (const [k, t] of Object.entries(state.taken))
       if (Date.parse(t.at) < Date.parse(since) && !keys.has(k)) delete state.taken[k];
-    state.waiting = [];
+    const kept: T[] = [];
     for (const [n, m] of offered.entries()) {
       const k = key(m);
       const tried = state.taken[k]?.tried;
       if (state.taken[k] && tried === undefined) continue;
       state.taken[k] = { at: m.at, tried: tried ?? new Date().toISOString() };
+      state.waiting = [...kept, ...offered.slice(n)];
       await save();
-      const took = await take(m, tried).catch(async (e: unknown) => {
-        state.waiting.push(...offered.slice(n));
-        await save();
-        throw e;
-      });
+      const took = await take(m, tried);
       if (took === false) {
         delete state.taken[k];
-        state.waiting.push(m);
+        kept.push(m);
       } else state.taken[k] = { at: m.at, ...(typeof took === 'string' && { run: took }) };
     }
+    state.waiting = kept;
     await save();
   });
