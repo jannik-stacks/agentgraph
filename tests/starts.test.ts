@@ -127,18 +127,19 @@ describe('a tracker poll that takes what it reads', () => {
 const shape = (runs: Run[]) => runs.map(r => [r.workflow, r.step, r.status]);
 
 describe('syncWithStarts', () => {
-  it('runs the folder tracker start pass, keeps its cursor in the plugin folder, then syncs as a plain sync does', async () => {
+  const asked = [[start('i1'), reply({ kind: 'ask', question: 'Which greeting?' })]];
+  const waiting = [['issue', 'implement', 'waiting']];
+
+  it('syncs an issue that asks to a waiting implement step', async () => {
     const plain = world();
+    expect(shape(await services(plain, asked).run(syncIssue(small, { issue: 7 })))).toEqual(waiting);
+  });
+
+  it('runs the folder tracker start pass, keeps its cursor in the plugin folder, then syncs as a plain sync does', async () => {
     const taken = world();
-    const asked = [[start('i1'), reply({ kind: 'ask', question: 'Which greeting?' })]];
-    const [before, after] = (
-      await Promise.all([
-        services(plain, asked).run(syncIssue(small, { issue: 7 })),
-        syncWithStarts(taken, services(taken, asked).run, small, { issue: 7 }),
-      ])
-    ).map(shape);
+    const after = shape(await syncWithStarts(taken, services(taken, asked).run, small, { issue: 7 }));
     const cursor = readFileSync(join(taken.data, 'plugins', 'folder', basename(dirname(taken.data)), 'cursor'), 'utf8');
-    expect([after, Number.isNaN(Date.parse(cursor))]).toEqual([before, false]);
+    expect([after, Number.isNaN(Date.parse(cursor))]).toEqual([waiting, false]);
   });
 });
 
