@@ -13,7 +13,7 @@ import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { findRouter, pickTriggerSettings, readRunSpend, writeReceivedEvents } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
-import { removeUnserved, served, type ServedInstance } from './served.ts';
+import { removeUnserved, serving, type ServedInstance } from './served.ts';
 
 const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
   ...Struct.pick(i, ['name', 'repo', 'every', 'data']),
@@ -173,7 +173,7 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
   };
 };
 
-defineEngine(makeEngine(() => [...served.values()]));
+defineEngine(makeEngine(() => [...serving.values()]));
 
 export const makeWatchHost = () => {
   const mine = new Set<ServedInstance>();
@@ -195,11 +195,11 @@ export const makeWatchHost = () => {
       })
     );
   const tellLogged = () => tellInstances().catch((e: Error) => console.error(e.message));
-  const unserve = (i: ServedInstance) => (served.get(i.name) === i && served.delete(i.name), mine.delete(i));
+  const unserve = (i: ServedInstance) => (serving.get(i.name) === i && serving.delete(i.name), mine.delete(i));
   return {
     serve: async (i: ServedInstance) => {
       removeUnserved(i);
-      served.set(i.name, i);
+      serving.set(i.name, i);
       mine.add(i);
       if (Object.hasOwn(i.instancesChanged ?? {}, i.tracker))
         i.unready = `plugin ${i.tracker} has not answered instances.changed`;

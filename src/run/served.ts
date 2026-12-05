@@ -21,15 +21,15 @@ export type ServedInstance = {
   drive: (instruction: Instruction) => Promise<RunRecord[]>;
 };
 
-export const served = new Map<string, ServedInstance>();
+export const serving = new Map<string, ServedInstance>();
 const unserved = new WeakSet<ServedInstance>();
 
 export const removeUnserved = (i: Pick<ServedInstance, 'name' | 'data'>) => {
-  for (const [key, s] of served) if (unserved.has(s) && (s.name === i.name || s.data === i.data)) served.delete(key);
+  for (const [key, s] of serving) if (unserved.has(s) && (s.name === i.name || s.data === i.data)) serving.delete(key);
 };
 
 const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
-  const known = [...served.values()].find(s => s.data === i.data && !unserved.has(s));
+  const known = [...serving.values()].find(s => s.data === i.data && !unserved.has(s));
   if (known) return known;
   const local: ServedInstance = {
     ...i,
@@ -40,7 +40,7 @@ const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
   };
   unserved.add(local);
   removeUnserved(i);
-  served.set(i.data, local);
+  serving.set(i.data, local);
   return local;
 };
 
