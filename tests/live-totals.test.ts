@@ -358,6 +358,29 @@ describe('run changes', () => {
     ]);
   });
 
+  it('asks a status hook that failed again on the next sync', async () => {
+    const where = world();
+    let failing = true;
+    const asked: boolean[] = [];
+    const hooked = addTestHook(graph, {
+      name: 'flaky',
+      on: {
+        status: () => {
+          asked.push(failing);
+          if (failing) throw new Error('tracker down');
+        },
+      },
+    });
+    const { run } = services(where, []);
+    const stored = { ...fresh(), step: 'implement', status: 'waiting' as const, reason: 'Which file?' };
+    await run(Effect.flatMap(Store, s => s.put(stored)));
+    await run(runStatusHooks(hooked, stored));
+    failing = false;
+    await run(syncIssue(hooked, { issue: 7 }));
+    await run(syncIssue(hooked, { issue: 7 }));
+    expect(asked).toEqual([true, false]);
+  });
+
   it('saves the run before it calls the status hook', async () => {
     const where = world();
     const saved: string[] = [];

@@ -225,9 +225,7 @@ export const writeIssueStatus = async (
   context: Open & { files: { dir: string }; log: (line: string) => void; settings: typeof StatusSettings.Type }
 ) => {
   const n = Number(run.subject.id);
-  const state = await readIssueState(run, context).catch(
-    (e: unknown) => void context.log(`status of run ${run.id}: ${String(e)}`)
-  );
+  const state = await readIssueState(run, context);
   if (!state) return;
   const { instance, tracker, runs, t, pulled, to } = state;
   if (isDone(run) && !(from && isDone(from)))
@@ -287,7 +285,7 @@ export const writeIssueStatus = async (
           yield* tracker
             .setHeader(k, { header: k === on ? header : '', ...(k === n && { runs: kept }) })
             .pipe(Effect.catch(e => Effect.logWarning(`status header of #${k}`, e)));
-      }).pipe(Effect.catch(e => Effect.logWarning(`status of run ${run.id}`, e)))
+      })
     )
   );
 };
