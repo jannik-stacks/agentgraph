@@ -1,4 +1,4 @@
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Result, Semaphore, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -689,6 +689,18 @@ describe('engine commands', () => {
       ['lesson', 'lesson', 'retro'],
       undefined,
     ]);
+  });
+
+  it('holds the run lock while it writes the first status of a command-started run', async () => {
+    const where = world();
+    const locks = join(where.data, '.locks');
+    const held: string[][] = [];
+    const { run } = services(where, []);
+    const graph = addTestHook(small, { name: 'recorder', on: { status: () => void held.push(readdirSync(locks)) } });
+    const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
+    const call = { verb: 'start', workflow: 'issue', issue: 7, input: {}, id: 'c', at: new Date().toISOString(), source };
+    const [started] = await run(runInstruction(graph, call, undefined, true));
+    expect(held.map(names => names.includes(`${started!.id}.lock`))).toEqual([true]);
   });
 
   it('refuses a start at a step the workflow does not have', async () => {

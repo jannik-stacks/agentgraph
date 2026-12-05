@@ -155,8 +155,9 @@ export const createIssues = (graph: Graph, w: Workflow, run: Run, children: Issu
     for (const [i, k] of numbers.entries()) {
       const p = children[i]!;
       if (!isPart(p) || p.size !== 'XL' || depth + 1 >= deepest) continue;
-      const child = yield* startRun(begin(w, makeRunStart(w, makeSubject(tracker, k), new Date().toISOString())));
-      if (child) yield* runStatusHooks(graph, child);
+      yield* startRun(begin(w, makeRunStart(w, makeSubject(tracker, k), new Date().toISOString())), r =>
+        Effect.as(runStatusHooks(graph, r), r)
+      );
     }
     return applied;
   }).pipe(useRunLink(run));
@@ -247,8 +248,8 @@ export const startProposedRun = (
         parent: run.id,
         ...seed,
       };
-      const started = yield* startRun(child);
-      if (started) return yield* Effect.as(runStatusHooks(graph, started), started);
+      const started = yield* startRun(child, r => Effect.as(runStatusHooks(graph, r), r));
+      if (started) return started;
       yield* Effect.sleep('1 millis');
     }
     return undefined;
