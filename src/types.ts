@@ -162,6 +162,7 @@ const RunFields = {
   ),
   statusUnsynced: Flag,
   archived: OptionalText,
+  pendingStarts: Schema.optionalKey(Strings),
 };
 
 export const Run = Schema.Struct({ ...RunFields, subject: Subject });

@@ -5,10 +5,11 @@ import { type Graph } from '../folder.ts';
 import { type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
-import { transition, isHumanWaitStep, isRunDone, type Workflow } from '../workflow.ts';
-import { archiveVerbs, findCommandRefusal, isVerb, verbTable } from '../verbs.ts';
+import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
+import { archiveVerbs, isVerb, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
+import { archiveRun } from './archive.ts';
 import { writeMovedStatus, writeStatus } from './settle.ts';
 import {
   findResumedStart,
@@ -55,11 +56,6 @@ const findPullOwner = (graph: Graph, issue: number) =>
     });
     return owner ? readIssueNumber(owner.subject) : issue;
   });
-
-const placeOnRun = <C extends VerbCall>(call: C, run: Run) => ({
-  ...call,
-  issue: call.issue ?? readIssueNumber(run.subject),
-});
 
 const refuse = (why: string, busy?: true) => new TrackerError({ message: why, ...(busy && { busy }) });
 
@@ -120,33 +116,10 @@ const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
     const locked = yield* readLockedRun(run.id);
     if (!locked) return yield* refuse(`run ${run.id} is busy`, true);
     if (locked.archived) return yield* refuse(`run ${run.id} is archived`);
-    yield* queueVerbCall(locked, placeOnRun(call, run), meta);
+    yield* queueVerbCall(locked, { ...call, issue: call.issue ?? readIssueNumber(run.subject) }, meta);
     const marked = { ...locked, pendingComments: true as const };
     yield* store.put(marked);
     return [marked];
-  }).pipe(Effect.scoped);
-
-const archiveRun = (graph: Graph, call: VerbCall, id = call.run ?? '') =>
-  Effect.gen(function* () {
-    const store = yield* Store;
-    yield* store.lock(id);
-    const run = yield* store.get(id);
-    if (!run || !isOnSubject(run)) return yield* refuse(`no run ${id}`);
-    const refused = findCommandRefusal(graph, call.source.actor, call.verb);
-    if (refused) return yield* refuse(refused);
-    const archive = call.verb === 'archive';
-    if (archive === (run.archived !== undefined)) return [run];
-    if (!isRunDone(run)) return yield* refuse(`run ${id} is ${run.status}; only an ended run can be archived`);
-    const { archived: _archived, ...kept } = run;
-    const next = archive ? { ...run, archived: call.at } : kept;
-    yield* store.put(next);
-    const text = `Run ${id} of ${run.workflow} was archived. It ended ${run.status}${run.reason ? `: ${run.reason}` : ''}.`;
-    const { run: _run, ...start } = { ...placeOnRun(call, run), verb: 'start', input: { text } };
-    const allowed = (w: Workflow) =>
-      w.on.archived !== undefined && !findCommandRefusal(graph, call.source.actor, w.name);
-    const workflows = archive ? Object.values(graph.workflows).filter(allowed) : [];
-    yield* Effect.forEach(workflows, w => startVerbRun(graph, { ...start, workflow: w.name }, {}));
-    return [next];
   }).pipe(Effect.scoped);
 
 export const runInstruction = (

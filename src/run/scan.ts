@@ -6,6 +6,7 @@ import { Sandbox } from '../sandbox.ts';
 import { readDataDir } from '../plugin.ts';
 import { Store } from '../store.ts';
 import { restoreRuns } from './start.ts';
+import { startArchivedRuns } from './archive.ts';
 import { isRunDone } from '../workflow.ts';
 import { type Services } from './execute.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
@@ -66,6 +67,7 @@ export const scanIssuesAndRunningRuns = (
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
     const { all, listed, fetched, look } = yield* readIssueScan(graph, fork);
+    yield* startArchivedRuns(graph, all);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks || r.pendingComments);
     const open = listed.filter(t => !t.pull);
     const held = runs.map(r => readIssueNumber(r.subject));

@@ -28,7 +28,7 @@ At this HEAD, the starter workflow accepts a label or a comment. The implementor
 | `dispatch`      | `defaults`         | A step proposes a child run.                                                                                                  |
 | `closed`        | `github`, `folder` | An issue a run worked on closes, also through a merged pull request. The tracker starts the workflow on that issue.           |
 | `conflict`      | `defaults`         | The engine starts a conflict workflow.                                                                                        |
-| `archived`      | engine             | A run on the issue is archived. The engine starts the workflow on that issue.                                                 |
+| `archived`      | engine             | A run is archived. The engine starts the workflow on the run's subject.                                                       |
 
 An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key has no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/plugin.ts#readPlugins src/shipped.json src/plugins/defaults.ts#defaults src/plugins/starts.ts#takeStartEvents -->
 
@@ -164,6 +164,6 @@ steps:
 on: { schedule: { every: 48h, issue: 12 } }
 ```
 
-`archived` starts the workflow once per archive of an ended run, through `archiveRun` or `agi archive`. A repeated archive starts nothing; an unarchive and a new archive start it again. The start text names the run and how it ended. The `commands` settings apply to the archive and to each workflow it starts; a workflow the caller may not use is not started. <!-- code: src/run/instruction.ts#archiveRun src/verbs.ts#findCommandRefusal -->
+`archived` starts the workflow once per archive of an ended run, on the run's subject, through `archiveRun` or `agi archive`. The run records the workflows the archive still owes in `pendingStarts`. A start that a live run of the workflow holds, or that fails, stays owed: a repeated archive and each engine pass start it, under a run id made from the workflow, the run and the archive time, so it starts once. An unarchive drops what is owed, and a new archive starts the workflows again. The start text names the run and how it ended. The `commands` settings apply to the archive and to each workflow it starts; a workflow the caller may not use is not started. <!-- code: src/run/archive.ts#archiveRun src/run/archive.ts#startArchivedRuns src/verbs.ts#findCommandRefusal -->
 
 `closed` starts the workflow on the issue once per close by a trusted user or by the tracker's own bot, after the runs on it end, and retries a start the engine refused. A start whose answer was lost is not repeated. A run of a workflow that starts only on `closed` does not count as work on the issue. The start text names the run and how it ended. An agent with `reads: traces` gets the traces of the runs on its issue in `/input/traces.md`, so a scheduled retro sees only its own issue. An agent with read-only tools skips setup. <!-- code: src/plugins/closed.ts#startOnClose src/run/check.ts#writeTraces src/run/steps.ts#runSteps -->

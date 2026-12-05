@@ -6,6 +6,7 @@ import { readDataDir, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
 import type { VerbCall } from '../src/event.ts';
@@ -31,6 +32,21 @@ const makeRunCall = (verb: string, more: Partial<VerbCall> = {}): VerbCall => ({
   source: { origin: 'cli', actor: 'keeper', trusted: true },
   ...more,
 });
+const makeArchivedGraph = (names: string[]) => {
+  const wait = { name: 'merge', does: { wait: 'human' as const }, checks: [], tries: 1 };
+  const made = names.map(name => [name, { ...merging.workflows.issue, name, on: { archived: {} }, steps: [wait] }]);
+  return { ...merging, workflows: { ...merging.workflows, ...Object.fromEntries(made) } };
+};
+const putLiveRun = (graph: ReturnType<typeof makeArchivedGraph>, name: string) =>
+  Effect.flatMap(Store, s =>
+    s.put(
+      begin(graph.workflows[name]!, {
+        id: `${name}-live`,
+        subject: makeIssueSubject(7),
+        started: '2026-10-16T00:00:02.000Z',
+      })
+    )
+  );
 const endRun = (id: string) =>
   Effect.flatMap(Store, s => Effect.flatMap(s.get(id), r => s.put({ ...r!, status: 'done', ended: r!.started })));
 
@@ -591,6 +607,73 @@ describe('engine commands', () => {
     expect([seen, started]).toEqual([
       ['Only morgan, ana may use archive.', 'archived', 'unarchive is turned off here.'],
       ['issue', 'retro'],
+    ]);
+  });
+
+  it('starts an on: archived workflow on the archived run subject as given, with text that names only the run', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const graph = makeArchivedGraph(['retro']);
+    const subject = { plugin: 'notes', id: 'q3/plan' };
+    const ended = { ...begin(merging.workflows.issue, { id: 'run-n', subject, started: '2026-10-16T00:00:01.000Z' }) };
+    await run(Effect.flatMap(Store, s => s.put({ ...ended, status: 'stopped', reason: 'out of time' })));
+    await run(runInstruction(graph, makeRunCall('archive', { run: 'run-n' })));
+    const [retro] = (await run(Effect.flatMap(Store, s => s.list()))).filter(r => r.workflow === 'retro');
+    const said = readTrace(where.data, retro!.id).flatMap(t =>
+      'call' in t ? [[t.call.input.text, t.call.issue]] : []
+    );
+    expect([retro?.subject, said]).toEqual([
+      subject,
+      [['Run run-n of issue was archived. It ended stopped: out of time.', undefined]],
+    ]);
+  });
+
+  it('starts an on: archived workflow a live run held on a repeated archive, once', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const graph = makeArchivedGraph(['retro']);
+    await run(waiting(where));
+    await run(endRun('run-7'));
+    await run(putLiveRun(graph, 'retro'));
+    const archive = () => run(Effect.result(runInstruction(graph, makeRunCall('archive'))));
+    const first = await archive();
+    const owed = (await run(Effect.flatMap(Store, s => s.get('run-7'))))?.pendingStarts;
+    await run(endRun('retro-live'));
+    await archive();
+    await archive();
+    const retros = (await run(Effect.flatMap(Store, s => s.list()))).filter(r => r.workflow === 'retro');
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect([Result.isSuccess(first), owed, retros.length, stored?.pendingStarts]).toEqual([
+      true,
+      ['retro'],
+      2,
+      undefined,
+    ]);
+  });
+
+  it('starts the second on: archived workflow on the next engine pass when only the first could start', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const graph = makeArchivedGraph(['retro', 'lesson']);
+    await run(waiting(where));
+    await run(endRun('run-7'));
+    await run(putLiveRun(graph, 'lesson'));
+    const [archived] = await run(runInstruction(graph, makeRunCall('archive')));
+    const count = async () =>
+      (await run(Effect.flatMap(Store, s => s.list())))
+        .map(r => r.workflow)
+        .filter(name => name !== 'issue')
+        .toSorted();
+    const before = await count();
+    await run(endRun('lesson-live'));
+    await run(scanIssuesAndRunningRuns(graph));
+    await run(scanIssuesAndRunningRuns(graph));
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect([archived?.pendingStarts, before, await count(), stored?.pendingStarts]).toEqual([
+      ['lesson'],
+      ['lesson', 'retro'],
+      ['lesson', 'lesson', 'retro'],
+      undefined,
     ]);
   });
 
