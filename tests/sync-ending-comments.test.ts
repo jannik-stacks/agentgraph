@@ -131,7 +131,7 @@ describe('a plain comment on the pull request of a run', () => {
     expect(await readOutcome(run)).toEqual({ status: 'done', replies: [], filed: [] });
   });
 
-  it.fails('starts a fresh session when no run record exists', async () => {
+  it('starts a fresh session when no run record exists', async () => {
     const { where, specs, run } = setup();
     await run(waiting(where));
     land(where, '2026-10-16T00:00:25.000Z');

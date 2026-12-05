@@ -1250,7 +1250,11 @@ describe('a plain comment on the pull request of a run', () => {
     expect([specs.length, readPendingKeys(where)]).toEqual([0, ['8:r-2026-10-16T00:00:05.000Z']]);
     await takeStarts(where, run, merging);
     await run(Effect.andThen(park(), syncIssue(merging, { issue: 7, marked: true })));
-    expect([specs.length, readBodies(where, 8), readPendingKeys(where)]).toEqual([1, [answer.body], []]);
+    expect([specs.length, readBodies(where, 8), readPendingKeys(where)]).toEqual([
+      1,
+      [expect.stringContaining('Paused on an agentgraph problem'), answer.body],
+      [],
+    ]);
   });
 
   it('posts the refusal after two failed tries once, also when its first write failed', async () => {
