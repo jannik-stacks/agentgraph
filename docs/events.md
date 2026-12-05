@@ -111,7 +111,7 @@ A full scan lists open issues and stored runs. It considers open issues without 
 
 The sync reads run state and the calls of the engine commands and the CLI. It first answers existing runs, including ended runs with told comments, and wakes parents waiting on children. Then it starts triggered, explicitly driven or feedback runs. It follows changed bases, drives running steps and runs pending end checks. [Workflow rules](workflows.md) decide whether a call answers, passes, sends back or stops a run. <!-- code: src/run/sync.ts#readSync src/run/sync.ts#syncIssue src/run/sync.ts#answerRuns src/run/sync.ts#startTriggeredRuns src/run/sync.ts#wakeParentRuns -->
 
-The trace records internal instructions under `call`. Told comments and replies use `issue:id` keys in `call`, `tried` and `handled` trace records. [Stored runs](runs.md#the-trace) <!-- code: src/run/events.ts#writeReceivedEvents src/run/events.ts#formatEventKey src/run/events.ts#findUnansweredCalls src/run/sync.ts#answerRuns src/run/start.ts#queueVerbCall -->
+The trace records internal instructions under `call`. Told comments and replies use `issue:id` keys in `call`, `tried` and `handled` trace records. [Stored runs](runs.md#the-trace) <!-- code: src/run/events.ts#writeReceivedEvents src/event.ts#formatEventKey src/run/events.ts#findUnansweredCalls src/run/sync.ts#answerRuns src/run/start.ts#queueVerbCall -->
 
 ## Plugin interfaces
 

@@ -1,5 +1,5 @@
 import { Effect, Option, Schema, Stream } from 'effect';
-import { type Issue, type Event, isSameSubject, readIssueNumber } from '../event.ts';
+import { type Issue, type Event, formatEventKey, isSameSubject, readIssueNumber } from '../event.ts';
 import { type HookContext, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import type { Proposal } from '../proposal.ts';
@@ -108,11 +108,6 @@ export const findRouter = (graph: Pick<Graph, 'workflows' | 'agents'>) =>
 
 export const isDeliveredTo = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>
   m.kind !== 'comment' || !findRouter(graph) || !!graph.workflows[name]?.on.issue_comment;
-
-export const formatEventKey = (
-  issue: number,
-  m: { readonly id?: string; readonly comment?: { readonly id: string } }
-) => `${issue}:${m.comment?.id || m.id}`;
 
 export const getReplyKey = (id: string, key?: string, kind = 'answer') => getSha(JSON.stringify([id, key, kind]));
 

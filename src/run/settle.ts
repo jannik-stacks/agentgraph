@@ -7,10 +7,11 @@ import { Store, readLockedRun } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import type { Proposal } from '../proposal.ts';
 import { getSha } from '../hash.ts';
-import { type Applied, readIssueNumber } from '../event.ts';
+import type { Applied } from '../event.ts';
+import { pickCommentPlaces } from '../plugins/posts.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
-import { formatEventKey, getReplyKey, findUnansweredCalls } from './events.ts';
+import { getReplyKey, findUnansweredCalls } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import type { Checkout, Run, StoreError, TrackerError } from '../types.ts';
 
@@ -128,14 +129,6 @@ export const writeOnce = (
 
 const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
-export const findAnswered = ({ replyTo = [] }: Pick<Run, 'replyTo'>, key?: string) =>
-  replyTo.find(s => (key === undefined ? replyTo.length === 1 : formatEventKey(s.issue, s) === key));
-
-export const findAnsweredKey = (run: Pick<Run, 'replyTo'>, key?: string) => {
-  const a = findAnswered(run, key);
-  return a && formatEventKey(a.issue, a);
-};
-
 export const writeProposals = (
   run: Run,
   proposals: Proposal[],
@@ -144,28 +137,12 @@ export const writeProposals = (
   aside?: boolean
 ): Effect.Effect<Applied[], TrackerError | StoreError, Subjects | Store> =>
   Effect.gen(function* () {
-    const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
-    const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));
-    const n = readIssueNumber(run.subject);
-    const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? n }];
-    const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
-    const sent = proposals
-      .toSorted((a, b) => Number(b.kind === 'push') - Number(a.kind === 'push'))
-      .map((p): [number, Proposal, string | undefined] => {
-        if (p.kind !== 'comment') return [n, p, undefined];
-        const answered = aside ? findAnswered(run, p.under) : undefined;
-        if (answered) {
-          const { under: _under, ...reply } = p;
-          return [
-            answered.issue,
-            answered.under === undefined ? reply : { ...reply, under: answered.under },
-            formatEventKey(answered.issue, answered),
-          ];
-        }
-        return p.under !== undefined
-          ? [run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p, undefined]
-          : [place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }, undefined];
-      });
+    const sent = pickCommentPlaces(
+      run,
+      proposals.toSorted((a, b) => Number(b.kind === 'push') - Number(a.kind === 'push')),
+      to,
+      aside
+    );
     const applied: Applied[] = [];
     let refused = false;
     let thrown: TrackerError | undefined;

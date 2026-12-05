@@ -130,3 +130,8 @@ export const findBranchPull = (issues: Issue[], branch: string | undefined) =>
   issues
     .filter((t): t is Issue & Required<Pick<Issue, 'pull'>> => branch !== undefined && t.pull?.branch === branch)
     .toSorted((a, b) => Number(b.state === 'open') - Number(a.state === 'open') || b.number - a.number)[0];
+
+export const formatEventKey = (
+  issue: number,
+  m: { readonly id?: string; readonly comment?: { readonly id: string } }
+) => `${issue}:${m.comment?.id || m.id}`;

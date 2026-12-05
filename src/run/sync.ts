@@ -8,6 +8,7 @@ import {
   makeSubject,
   readIssueNumber,
   isSameSubject,
+  formatEventKey,
 } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
@@ -33,7 +34,6 @@ import {
   findCallEvents,
   readClearingEvent,
   writeReceivedEvents,
-  formatEventKey,
   getReplyKey,
   writeHandled,
   writeTakenEvents,
