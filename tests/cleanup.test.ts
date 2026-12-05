@@ -66,6 +66,29 @@ const setupLanded = () => {
   return run;
 };
 
+const requestCleanup = async (run: ReturnType<typeof setup>, o: { launch?: string; data?: string } = {}) => {
+  const registry = await readPlugins([gitPlugin, folder()]);
+  const watching = makeWatchHost();
+  await watching.serve({
+    name: 'cleanup',
+    repo: run.tracker,
+    every: Infinity,
+    data: run.data,
+    graph,
+    tracker: 'folder',
+    drive: async () => [],
+  });
+  const tracker = { plugin: 'folder', dir: run.tracker };
+  return registry
+    .openRequests('engine', { data: o.launch ?? run.data, env: {}, repo: run.tracker, tracker })
+    .call(removeIdleBranches, {
+      data: o.data ?? run.data,
+      branches: { issue: graph.workflows.issue!.branch! },
+      fetched: [],
+    })
+    .finally(() => watching.stop());
+};
+
 const observe =
   (on: { read?: (n: number) => void; branch?: (name: string) => void }) => (subjects: Subjects['Service']) =>
     Subjects.of({
@@ -148,32 +171,23 @@ describe('landed checkout cleanup', () => {
     await run.clean();
   });
 
-  it('removes a landed branch through the git plugin request of a served instance', async () => {
-    const run = setup();
-    writeIssueAt(issuePath(run.tracker, 7), '---\ntitle: Done\nstate: closed\nauthor: morgan\nlabels: []\n---\n');
-    writeIssueAt(issuePath(run.tracker, 8), '---\ntitle: Landed\nstate: merged\nauthor: morgan\nlabels: []\n---\n');
-    write(run.tracker, { '8/pull.json': JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: run.head }) });
+  it('removes a landed branch for the instance named in the request, whatever folder the plugin launched in', async () => {
+    const run = setupLanded();
     await services(run, []).run(
       Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' }))
     );
-    const registry = await readPlugins([gitPlugin, folder()]);
-    const watching = makeWatchHost();
-    await watching.serve({
-      name: 'cleanup',
-      repo: run.tracker,
-      every: Infinity,
-      data: run.data,
-      graph,
-      tracker: 'folder',
-      drive: async () => [],
-    });
-    const tracker = { plugin: 'folder', dir: run.tracker };
-    await registry
-      .openRequests('engine', { data: run.data, env: {}, repo: run.tracker, tracker })
-      .call(removeIdleBranches, { branches: { issue: graph.workflows.issue!.branch! }, fetched: [] })
-      .finally(() => watching.stop());
+    await requestCleanup(run, { launch: join(run.root, 'launch') });
     expect(existsSync(run.path)).toBe(false);
     expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
+  });
+
+  it('refuses a cleanup request for an instance the engine does not serve', async () => {
+    const run = setupLanded();
+    await services(run, []).run(
+      Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' }))
+    );
+    await expect(requestCleanup(run, { data: join(run.root, 'nowhere') })).rejects.toThrow(/no served instance/);
+    expect(git(run.origin, 'rev-parse', 'agentgraph/7')).toBe(run.head);
   });
 
   it('removes a landed branch with the merged pull request the scan already read, without asking again', async () => {

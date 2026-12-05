@@ -3,6 +3,7 @@ import { Subjects } from '../subjects.ts';
 import { Applied, makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
+import { readDataDir } from '../plugin.ts';
 import { Store } from '../store.ts';
 import { restoreRuns } from './start.ts';
 import { isRunDone } from '../workflow.ts';
@@ -73,8 +74,8 @@ export const scanIssuesAndRunningRuns = (
       concurrency: graph.limits.parallel,
     })).flat();
     const branches = Object.entries(graph.workflows).flatMap(([name, w]) => (w.branch ? [[name, w.branch]] : []));
-    yield* Effect.flatMap(Sandbox, s => s.removeIdleBranches({ branches: Object.fromEntries(branches), fetched })).pipe(
-      Effect.catch(e => Effect.logWarning('branch cleanup', e))
-    );
+    yield* Effect.flatMap(Effect.zip(Sandbox, readDataDir), ([s, data]) =>
+      s.removeIdleBranches({ data, branches: Object.fromEntries(branches), fetched })
+    ).pipe(Effect.catch(e => Effect.logWarning('branch cleanup', e)));
     return changed;
   });

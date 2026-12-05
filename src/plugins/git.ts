@@ -821,7 +821,10 @@ const readMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const readDataDir = (files: { dir: string }) => dirname(dirname(files.dir));
 
-const openMirror = async ({ call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>) => {
+const openMirror = async (
+  { call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>,
+  data = readDataDir(files)
+) => {
   const { origin, mirror, push } = await call(ReadTracker, undefined).catch((e: unknown) => {
     throw makeInfraError(`tracker.read: ${readMessage(e)}`);
   });
@@ -830,7 +833,7 @@ const openMirror = async ({ call, files }: Pick<RequestContext<unknown>, 'call' 
       call(ReadCheckoutToken, undefined).catch((e: unknown) => (e instanceof Refused ? undefined : Promise.reject(e))),
     catch: e => makeInfraError(`checkout.token: ${readMessage(e)}`),
   });
-  return makeGitCalls({ data: readDataDir(files), origin, mirror, push, auth });
+  return makeGitCalls({ data, origin, mirror, push, auth });
 };
 
 export default definePlugin({
@@ -847,11 +850,10 @@ export default definePlugin({
     'git.readBranches': async (_, context) => runGit((await openMirror(context)).readBranches(), context),
     'git.readHead': async (input, context) => runGit((await openMirror(context)).readHead(input), context),
     'git.removeBranch': async (input, context) => runGit((await openMirror(context)).removeBranch(input), context),
-    'git.removeIdleBranches': async ({ branches, fetched }, context) => {
-      const data = readDataDir(context.files);
+    'git.removeIdleBranches': async ({ data, branches, fetched }, context) => {
       const instance = (await context.call(engine.readInstances, undefined)).find(i => i.data === data)?.name;
-      if (instance === undefined) return;
-      const calls = await openMirror(context);
+      if (instance === undefined) throw makeInfraError(`no served instance keeps its data in ${data}`);
+      const calls = await openMirror(context, data);
       const ask = <A>(f: () => Promise<A>) =>
         Effect.tryPromise({
           try: f,
