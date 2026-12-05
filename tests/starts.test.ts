@@ -8,6 +8,7 @@ import { begin } from '../src/workflow.ts';
 import { unmarkedNote } from '../src/verbs.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { fakeCall, makeIssueSubject, tmp } from './kit.ts';
+import { reply, start } from './fixtures.ts';
 import type { Run } from '../src/types.ts';
 import { small } from './tick-fixtures.ts';
 import { makeTestEvent, services, syncWithStarts, world } from './world.ts';
@@ -129,8 +130,9 @@ describe('syncWithStarts', () => {
   it('runs the folder tracker start pass, keeps its cursor in the plugin folder, then syncs as a plain sync does', async () => {
     const plain = world();
     const taken = world();
-    const before = shape(await services(plain, []).run(syncIssue(small, { issue: 7 })));
-    const after = shape(await syncWithStarts(taken, services(taken, []).run, small, { issue: 7 }));
+    const asked = [[start('i1'), reply({ kind: 'ask', question: 'Which greeting?' })]];
+    const before = shape(await services(plain, asked).run(syncIssue(small, { issue: 7 })));
+    const after = shape(await syncWithStarts(taken, services(taken, asked).run, small, { issue: 7 }));
     const cursor = readFileSync(join(taken.data, 'plugins', 'folder', basename(dirname(taken.data)), 'cursor'), 'utf8');
     expect([after, Number.isNaN(Date.parse(cursor))]).toEqual([before, false]);
   });
