@@ -100,7 +100,7 @@ export {
   type Requests,
   RunView,
 } from './requests.ts';
-export { issueStatuses, sendChangedStatus, Status } from './plugins/status.ts';
+export { issueStatuses, writeChangedStatus, Status } from './plugins/status.ts';
 export type { Event, EventCall, Move, Issue };
 
 export type Trigger<W = unknown> = { settingsSchema: Schema.Codec<W, unknown> };

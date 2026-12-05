@@ -304,7 +304,7 @@ const readShown = async (dir: string) =>
     JSON.parse((await readFileUnder(dir, shownPath)) ?? '{}')
   );
 
-export const sendChangedStatus = async (
+export const writeChangedStatus = async (
   run: View,
   { call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>,
   send: (to: IssueStatus) => Promise<unknown>

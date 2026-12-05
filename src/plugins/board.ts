@@ -1,7 +1,7 @@
 import { Effect, Record, Schema } from 'effect';
 import { definePlugin } from '../plugin.ts';
 import * as github from './github/requests.ts';
-import { sendChangedStatus, Status } from './status.ts';
+import { writeChangedStatus, Status } from './status.ts';
 
 const Settings = Schema.Struct({
   project: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[^/]+\/\d+$/))),
@@ -17,7 +17,7 @@ export default definePlugin({
     'status.changed': async ({ run }, context) => {
       const { project, fields } = context.keys.board;
       if (project === undefined) return;
-      await sendChangedStatus(run, context, async to => {
+      await writeChangedStatus(run, context, async to => {
         for (const [field, values] of Record.toEntries(fields))
           await context.call(github.setField, { project, field, value: values[to] ?? null });
       });
