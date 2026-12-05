@@ -165,6 +165,11 @@ export const pickEventOutcome = (
     : undefined;
 };
 
+export const makeRunContext = (graph: Graph, plugin: string) => ({
+  claim: async (at: KeyLocation, name: string, key: string, step?: string) =>
+    graph.registry.keys[at]?.[key]?.plugin === plugin ? readClaim(graph.keys, at, name, key, step) : undefined,
+});
+
 export const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
     const subjects = yield* Subjects;
@@ -184,9 +189,8 @@ export const readHooks = (graph: Graph) =>
       signal,
       repo: graph.repo,
       tracker: subjects.tracker,
+      ...makeRunContext(graph, plugin),
       key: readKey(graph.keys, plugin, run),
-      claim: async (at: KeyLocation, name: string, key: string, step?: string) =>
-        graph.registry.keys[at]?.[key]?.plugin === plugin ? readClaim(graph.keys, at, name, key, step) : undefined,
       write: async (issue: number, proposal: Proposal) =>
         [readIssueNumber(run.subject), ...bound].includes(issue)
           ? runPromise(write(run, issue, proposal))

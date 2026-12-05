@@ -130,6 +130,12 @@ const StatusChanged = Rpc.make('status.changed', {
   error: Refused,
 });
 
+const FreezeDrafts = Rpc.make('drafts.freeze', {
+  payload: { run: RunView },
+  success: Schema.Array(Schema.Unknown),
+  error: Refused,
+});
+
 export const SessionResult = Schema.UndefinedOr(
   Schema.Struct({
     call: Schema.optionalKey(
@@ -342,6 +348,7 @@ export const sent = {
   'status.changed': { request: StatusChanged, hook: 'status' },
   'session.checked': { request: SessionChecked, hook: 'session' },
   'instances.changed': { request: InstancesChanged, hook: 'instances' },
+  'drafts.freeze': { request: FreezeDrafts, hook: 'drafts' },
 } as const;
 export type Requests = { [R in keyof typeof sent]: (typeof sent)[R]['request'] };
 

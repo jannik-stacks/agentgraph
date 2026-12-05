@@ -201,6 +201,26 @@ describe('a plugin listed with container', () => {
     ).rejects.toThrow('tooled.shout: Expected string');
   });
 
+  it('runs a served tool with the subject and instance of its run', async () => {
+    const registry = await readPlugins([], { './tooled.ts': { container: true } }, { dir, launch: makeProcessArgs });
+    const host = registry.openRequests('tooled', { data, env: {} });
+    const subject = { plugin: 'folder', id: '7' };
+    const asked: unknown[] = [];
+    const send: typeof host.send = async (tag, digest, input, signal) => {
+      if (tag !== 'run.read') return host.send!(tag, digest, input, signal);
+      asked.push(input);
+      const run = { id: 'r1', workflow: 'issue', step: 'a', status: 'running', tries: 0, rounds: {}, sessions: {} };
+      return { run: { ...run, subject, started: '2026-12-05T00:00:00.000Z', instance: 'other' } };
+    };
+    const context = { ...registry.contexts.tooled!({ data, env: {} }), ...host, send, repo: 'r', key: undefined };
+    const where = registry.tools['tooled.where']!.tool.execute!(
+      {},
+      { toolCallId: 'c', messages: [], context: { ...context, run: 'r1', instance: 'other', subject } }
+    );
+    await expect(where).resolves.toBe('other r1 on #7');
+    expect(asked).toEqual([{ id: 'r1', instance: 'other' }]);
+  });
+
   it('reads the settings key of a plugin keyed by its path under its name', () => {
     const keys: GraphKeys = [];
     splitKeys(

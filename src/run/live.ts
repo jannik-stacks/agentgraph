@@ -6,7 +6,7 @@ import { findMismatch, type Watch } from '../result.ts';
 import { sent } from '../requests.ts';
 import { startTraceWatch, Store } from '../store.ts';
 import { Subjects } from '../subjects.ts';
-import { type Run, SessionStop, type StoreError } from '../types.ts';
+import { formatCause, makeInfraError, type Run, SessionStop, type StoreError } from '../types.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';
 import { isRunDone } from '../workflow.ts';
 import { findServedInstance, makeRunView } from './watch.ts';
@@ -25,17 +25,10 @@ const isPassing = (w: Watch, value: Record<string, unknown>) => findMismatch(w.p
 type Watched = Map<string, { watch: Watch; total: Total; passing: boolean }>;
 const watched = new Map<string, Watched>();
 
-export const runStatusHooks = (
-  graph: Graph,
-  run: Run,
-  from?: { status: Run['status']; step: string },
-  only?: string
-): Effect.Effect<void, StoreError, Store | Subjects> =>
+export const readRunView = (graph: Graph, run: Run) =>
   Effect.gen(function* () {
-    const store = yield* Store;
     const { tracker } = yield* Subjects;
-    const runDir = store.getRunDir(run.id);
-    const data = dirname(runDir);
+    const data = dirname((yield* Store).getRunDir(run.id));
     const served = findServedInstance({
       name: basename(dirname(data)),
       repo: graph.repo,
@@ -44,7 +37,37 @@ export const runStatusHooks = (
       tracker: tracker.plugin,
       ...(tracker.dir !== undefined && { dir: tracker.dir }),
     });
-    const input = { run: yield* makeRunView(served, run), ...(from && { from }) };
+    return yield* makeRunView(served, run);
+  });
+
+export const runDraftHooks = (graph: Graph, run: Run) =>
+  Effect.gen(function* () {
+    const input = { run: yield* readRunView(graph, run) };
+    const frozen: { plugin: string; draft: unknown }[] = [];
+    for (const hook of yield* readHooks(graph)) {
+      if (!hook.drafts) continue;
+      const drafts = yield* runHook(
+        hook,
+        run,
+        sent['drafts.freeze'].request.successSchema,
+        hook.drafts,
+        [],
+        input
+      ).pipe(Effect.mapError(e => makeInfraError(`drafts of plugin ${hook.plugin}: ${formatCause(e)}`)));
+      frozen.push(...drafts.map(draft => ({ plugin: hook.plugin, draft })));
+    }
+    return frozen;
+  });
+
+export const runStatusHooks = (
+  graph: Graph,
+  run: Run,
+  from?: { status: Run['status']; step: string },
+  only?: string
+): Effect.Effect<void, StoreError, Store | Subjects> =>
+  Effect.gen(function* () {
+    const runDir = (yield* Store).getRunDir(run.id);
+    const input = { run: yield* readRunView(graph, run), ...(from && { from }) };
     const held: Watched = watched.get(runDir) ?? new Map();
     watched.set(runDir, held);
     for (const hook of yield* readHooks(graph)) {

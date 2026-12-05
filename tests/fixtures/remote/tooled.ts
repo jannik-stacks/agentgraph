@@ -9,5 +9,10 @@ export default definePlugin({
       input: Schema.Struct({ text: Schema.String }),
       run: async ({ text }, { run }) => `${text.toUpperCase()} in ${run.id}`,
     },
+    where: {
+      description: 'Name the subject of the run',
+      input: Schema.Struct({}),
+      run: async (_, { run, subject }) => `${run.instance} ${run.id} on #${subject?.id}`,
+    },
   },
 });

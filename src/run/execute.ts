@@ -12,7 +12,8 @@ import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getRecordedResult } from '../result.ts';
 import { startTools } from '../tools.ts';
-import { startSessionWatch } from './live.ts';
+import { readRunView, startSessionWatch } from './live.ts';
+import { makeRunContext } from './events.ts';
 import { readPluginHost } from '../plugin.ts';
 import { isRecord } from '../meta.ts';
 import { readKey } from '../keys.ts';
@@ -239,6 +240,10 @@ const openSession = <A, R>(
     const custom = spec.tools.filter(name => Object.hasOwn(graph.registry.tools, name));
     const host = custom.length ? yield* Effect.orDie(readPluginHost(graph.registry.env)) : undefined;
     const bound = custom.length && typeof into === 'string' ? yield* store.get(into) : undefined;
+    const view =
+      bound && Option.isSome(subjects)
+        ? yield* Effect.provideService(readRunView(graph, bound), Subjects, subjects.value)
+        : undefined;
     const workflow = bound?.workflow;
     const server = custom.length
       ? yield* Effect.acquireRelease(
@@ -253,14 +258,17 @@ const openSession = <A, R>(
                 {
                   repo: graph.repo,
                   ...(bound && { run: bound.id }),
+                  ...(view?.instance !== undefined && { instance: view.instance }),
                   tracker: subjects.value.tracker,
-                  open: plugin =>
-                    graph.registry.openRequests(
+                  open: plugin => ({
+                    ...graph.registry.openRequests(
                       plugin,
                       { ...host!, repo: graph.repo, tracker: subjects.value.tracker },
                       undefined,
                       bound?.subject
                     ),
+                    ...(bound && makeRunContext(graph, plugin)),
+                  }),
                   host: host!,
                   key: plugin => readKey(graph.keys, plugin, { workflow, step }),
                 },

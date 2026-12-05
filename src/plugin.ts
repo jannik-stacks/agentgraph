@@ -76,9 +76,11 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
   readonly key: K | undefined;
   readonly repo: string;
   readonly run?: string;
+  readonly instance?: string;
   readonly tracker?: RequestHost['tracker'];
   readonly readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
 } & Pick<RequestHost, 'call' | 'send'> &
+  Partial<Pick<RequestHost, 'subject' | 'claim'>> &
   Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
 export { PositiveInt } from './event.ts';
@@ -171,9 +173,13 @@ type PluginHooks<S, K> = {
     context: HookContext<S, K>
   ) => Rpc.Success<Requests['status.changed']> | Promise<Rpc.Success<Requests['status.changed']>>;
   session?: SessionHook<S, K>;
+  drafts?: (
+    input: Rpc.Payload<Requests['drafts.freeze']>,
+    context: HookContext<S, K>
+  ) => Promise<Rpc.Success<Requests['drafts.freeze']>>;
 };
 
-const hookKinds = ['status', 'session'] as const;
+const hookKinds = ['status', 'session', 'drafts'] as const;
 
 const fields = ['runner', 'triggers', 'key', 'claims'] as const;
 
@@ -224,7 +230,7 @@ const PluginFile = Schema.Struct({
       Schema.declare((value): value is Tool => isRecord(value))
     )
   ),
-  on: Schema.optional(Schema.Struct({ status: onHook, session: onHook, instances: onHook })),
+  on: Schema.optional(Schema.Struct({ status: onHook, session: onHook, instances: onHook, drafts: onHook })),
   page: Schema.optional(
     Schema.Struct({
       title: Schema.String,
@@ -456,17 +462,16 @@ export const readPlugins = async (
           execute: async (input, { context: c, abortSignal }) => {
             if (!c.run) throw new Error(`${qualified} needs a run`);
             const host = {
-              ...Struct.pick(c, ['settings', 'env', 'files', 'log', 'call', 'send', 'repo']),
+              ...Struct.pick(c, ['settings', 'env', 'files', 'log', 'call', 'send', 'repo', 'claim']),
               ...(c.tracker && { tracker: c.tracker }),
               caller: 'engine',
-              subject: undefined,
+              subject: c.subject,
               operation: randomUUID(),
               key: readKey(c.key),
               signal: abortSignal ?? new AbortController().signal,
             };
-            return runRequest(qualified, CallTool, 'encode', { id: c.run, tool, input }, payload =>
-              called!.hook(payload, host)
-            );
+            const payload = { id: c.run, ...(c.instance !== undefined && { instance: c.instance }), tool, input };
+            return runRequest(qualified, CallTool, 'encode', payload, encoded => called!.hook(encoded, host));
           },
         }),
         plugin: name,
