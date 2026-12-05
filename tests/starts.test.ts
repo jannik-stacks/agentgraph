@@ -131,8 +131,12 @@ describe('syncWithStarts', () => {
     const plain = world();
     const taken = world();
     const asked = [[start('i1'), reply({ kind: 'ask', question: 'Which greeting?' })]];
-    const before = shape(await services(plain, asked).run(syncIssue(small, { issue: 7 })));
-    const after = shape(await syncWithStarts(taken, services(taken, asked).run, small, { issue: 7 }));
+    const [before, after] = (
+      await Promise.all([
+        services(plain, asked).run(syncIssue(small, { issue: 7 })),
+        syncWithStarts(taken, services(taken, asked).run, small, { issue: 7 }),
+      ])
+    ).map(shape);
     const cursor = readFileSync(join(taken.data, 'plugins', 'folder', basename(dirname(taken.data)), 'cursor'), 'utf8');
     expect([after, Number.isNaN(Date.parse(cursor))]).toEqual([before, false]);
   });
