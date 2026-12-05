@@ -1569,10 +1569,15 @@ export const github = ({
             self: async () => `${await readAppLogin(readApp(i.repo).app)}[bot]`,
           };
           const read = async (since: string) => {
-            await writeWantedLabels(dir, openStatus(i));
-            const found = await Effect.runPromise(readGithub(host).reads.readEvents(since, findTriggerProjects(i.on)));
-            const events = await pickHeld(dir, found, files.dir);
-            await takeStartEvents(starts, events, { dir, since });
+            try {
+              const found = await Effect.runPromise(
+                readGithub(host).reads.readEvents(since, findTriggerProjects(i.on))
+              );
+              const events = await pickHeld(dir, found, files.dir);
+              await takeStartEvents(starts, events, { dir, since });
+            } finally {
+              await writeWantedLabels(dir, openStatus(i));
+            }
           };
           const from = async () =>
             [

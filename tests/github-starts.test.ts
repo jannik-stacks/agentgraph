@@ -1,5 +1,5 @@
 import { createHmac, generateKeyPairSync } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { type AddressInfo, createServer as createNetServer } from 'node:net';
 import { join } from 'node:path';
@@ -207,6 +207,33 @@ describe('github starts', () => {
       ]);
     }
   );
+
+  it('reads events before it retries the labels it still owes', async () => {
+    const github = await startFakeGithub();
+    stops.push(github.stop);
+    const env = {
+      AGENTGRAPH_APP_ID: '42',
+      AGENTGRAPH_APP_KEY: privateKey,
+      AGENTGRAPH_APP_WEBHOOK_SECRET: secret,
+      AGENTGRAPH_TEST_GITHUB: github.url,
+      AGENTGRAPH_TEST_LISTEN: String(await findFreePort()),
+    };
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    defineFakeEngine({ listRuns: () => [] });
+    rmSync(join(Effect.runSync(readDataDir), 'plugins', 'github'), { recursive: true, force: true });
+    vi.resetModules();
+    const registry = await readPlugins([(await import('./fixtures/remote/github.ts')).default]);
+    const host = { data: tmp('github-labels-data'), env: {} };
+    const dir = join(host.data, 'plugins', 'github', 'a');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'labels.json'), JSON.stringify({ 5: { wanted: { to: 'working' } } }));
+    const instances = [{ name: 'a', repo: 'o/r', every: 60, data: 'data', on: {} }];
+    stops.push(() => registry.instancesChanged.github!({ ...host, instances: [] }));
+    await registry.instancesChanged.github!({ ...host, instances });
+    const labeled = () => github.calls.findIndex(c => c.includes('/issues/5/labels'));
+    await vi.waitFor(() => expect(labeled()).toBeGreaterThan(-1), { timeout: 4000 });
+    expect(github.calls.indexOf('GET /repos/o/r/issues/events')).toBeLessThan(labeled());
+  });
 
   it.each([
     ['without its secret, in the engine process', '', /AGENTGRAPH_APP_WEBHOOK_SECRET/, false],
