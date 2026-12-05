@@ -21,7 +21,7 @@ import {
   type Workflow,
 } from './workflow.ts';
 import { Agent, Check, CommandLimits, CommandSettings, Positive, type Run, Strings } from './types.ts';
-import { isVerb } from './verbs.ts';
+import { archiveVerbs, isVerb } from './verbs.ts';
 import shippedClaims from './shipped.json' with { type: 'json' };
 
 const Limits = Schema.Struct({
@@ -270,7 +270,7 @@ const compile = (
   for (const w of Object.values(workflows))
     if (isVerb(w.name)) sayer(w.path)(`${w.name} is the verb ${w.name}; rename the workflow`);
   for (const name of Object.keys(settings?.commands ?? {}))
-    if (!isVerb(name) && !workflows[name]?.on.issue_comment)
+    if (!isVerb(name) && !archiveVerbs.includes(name) && !workflows[name]?.on.issue_comment)
       sayer('settings.yaml')(`commands.${name}: no verb or comment workflow is named ${name}`);
   if (Object.keys(workflows).length === groups.workflows.length) {
     const steps = Object.values(workflows).flatMap(w => w.steps);

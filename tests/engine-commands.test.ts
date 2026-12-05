@@ -570,6 +570,30 @@ describe('engine commands', () => {
     ]);
   });
 
+  it('keeps archive, unarchive and the workflows an archive starts to who the commands allow', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const retro = { ...merging.workflows.issue, name: 'retro', on: { archived: {}, issue_comment: {} } };
+    const lesson = { ...merging.workflows.issue, name: 'lesson', on: { archived: {}, issue_comment: {} } };
+    const graph = {
+      ...merging,
+      workflows: { ...merging.workflows, retro, lesson },
+      commands: { archive: ['morgan', 'ana'], unarchive: false, lesson: ['ana'] },
+    };
+    await run(waiting(where));
+    await run(endRun('run-7'));
+    const as = (actor: string, verb: string) =>
+      run(
+        Effect.result(runInstruction(graph, makeRunCall(verb, { source: { origin: 'cli', actor, trusted: true } })))
+      ).then(r => (Result.isFailure(r) ? r.failure.message : r.success[0]?.archived && 'archived'));
+    const seen = [await as('keeper', 'archive'), await as('morgan', 'archive'), await as('morgan', 'unarchive')];
+    const started = (await run(Effect.flatMap(Store, s => s.list()))).map(r => r.workflow).toSorted();
+    expect([seen, started]).toEqual([
+      ['Only morgan, ana may use archive.', 'archived', 'unarchive is turned off here.'],
+      ['issue', 'retro'],
+    ]);
+  });
+
   it('refuses a start at a step the workflow does not have', async () => {
     const where = world();
     const { run } = services(where, []);

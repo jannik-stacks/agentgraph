@@ -5,8 +5,8 @@ import { type Graph } from '../folder.ts';
 import { type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
-import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
-import { isVerb, verbTable } from '../verbs.ts';
+import { transition, isHumanWaitStep, isRunDone, type Workflow } from '../workflow.ts';
+import { archiveVerbs, findCommandRefusal, isVerb, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeMovedStatus, writeStatus } from './settle.ts';
@@ -132,6 +132,8 @@ const archiveRun = (graph: Graph, call: VerbCall, id = call.run ?? '') =>
     yield* store.lock(id);
     const run = yield* store.get(id);
     if (!run || !isOnSubject(run)) return yield* refuse(`no run ${id}`);
+    const refused = findCommandRefusal(graph, call.source.actor, call.verb);
+    if (refused) return yield* refuse(refused);
     const archive = call.verb === 'archive';
     if (archive === (run.archived !== undefined)) return [run];
     if (!isRunDone(run)) return yield* refuse(`run ${id} is ${run.status}; only an ended run can be archived`);
@@ -140,7 +142,9 @@ const archiveRun = (graph: Graph, call: VerbCall, id = call.run ?? '') =>
     yield* store.put(next);
     const text = `Run ${id} of ${run.workflow} was archived. It ended ${run.status}${run.reason ? `: ${run.reason}` : ''}.`;
     const { run: _run, ...start } = { ...placeOnRun(call, run), verb: 'start', input: { text } };
-    const workflows = archive ? Object.values(graph.workflows).filter(w => w.on.archived !== undefined) : [];
+    const allowed = (w: Workflow) =>
+      w.on.archived !== undefined && !findCommandRefusal(graph, call.source.actor, w.name);
+    const workflows = archive ? Object.values(graph.workflows).filter(allowed) : [];
     yield* Effect.forEach(workflows, w => startVerbRun(graph, { ...start, workflow: w.name }, {}));
     return [next];
   }).pipe(Effect.scoped);
@@ -166,7 +170,7 @@ export const runInstruction = (
     }
     const supplied = yield* parseRunMeta(meta);
     if (!call.source.trusted) return yield* refuse(`${call.source.actor} may not ${call.verb}`);
-    if (call.verb === 'archive' || call.verb === 'unarchive') return yield* archiveRun(graph, call);
+    if (archiveVerbs.includes(call.verb)) return yield* archiveRun(graph, call);
     if (call.run && (yield* Effect.flatMap(Store, s => s.get(call.run!)))?.archived)
       return yield* refuse(`run ${call.run} is archived`);
     if (call.verb === 'resume' && call.issue === undefined && call.run === undefined) {

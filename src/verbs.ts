@@ -100,6 +100,15 @@ export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event =>
   },
 });
 
+export const archiveVerbs = ['archive', 'unarchive'];
+
+export const findCommandRefusal = (graph: { commands?: typeof CommandSettings.Type }, actor: string, name: string) => {
+  const allowed = graph.commands?.[name] ?? true;
+  if (allowed === false) return `${name} is turned off here.`;
+  if (allowed !== true && !allowed.includes(actor)) return `Only ${allowed.join(', ')} may use ${name}.`;
+  return undefined;
+};
+
 export function pickVerbTarget(
   graph: { workflows: Record<string, Workflow>; commands?: typeof CommandSettings.Type },
   runs: Run[],
@@ -140,13 +149,9 @@ export function pickVerbTarget(
         workflow?.steps.map(s => s.name).join(', ') ?? 'none'
       }.`,
     };
-  const whyNot = (name: string) => {
-    const allowed = graph.commands?.[name] ?? true;
-    if (allowed === false) return `${name} is turned off here.`;
-    if (allowed !== true && !allowed.includes(m.actor)) return `Only ${allowed.join(', ')} may use ${name}.`;
-    return undefined;
-  };
-  const why = [picked?.name, verb === 'answer' ? undefined : verb].map(name => name && whyNot(name)).find(Boolean);
+  const why = [picked?.name, verb === 'answer' ? undefined : verb]
+    .map(name => name && findCommandRefusal(graph, m.actor, name))
+    .find(Boolean);
   return why ? { why } : { verb, input, run, workflow };
 }
 

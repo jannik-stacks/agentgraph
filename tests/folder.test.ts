@@ -413,9 +413,12 @@ describe('loadGraph', () => {
 
   it('reads who may use each command, and refuses a command workflow or an entry no verb or comment workflow has', async () => {
     const { dir } = fromFixture('kit');
-    writeFileSync(join(dir, 'settings.yaml'), 'commands: { restart: [ana], stop: false, plan: true }\n');
+    writeFileSync(
+      join(dir, 'settings.yaml'),
+      'commands: { restart: [ana], stop: false, plan: true, archive: [ana], unarchive: false }\n'
+    );
     const graph = await Effect.runPromise(loadShippedGraph(dir, harnesses));
-    expect(graph.commands).toEqual({ restart: ['ana'], stop: false, plan: true });
+    expect(graph.commands).toEqual({ restart: ['ana'], stop: false, plan: true, archive: ['ana'], unarchive: false });
     writeFileSync(join(dir, 'settings.yaml'), 'commands: { merge: true }\n');
     cpSync(join(dir, 'workflows/plan.md'), join(dir, 'workflows/restart.md'));
     expect(await problems(dir)).toEqual([

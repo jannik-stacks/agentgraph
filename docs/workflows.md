@@ -69,7 +69,7 @@ Plain trusted comments answer the run. Other verbs reach the engine as calls fro
 
 A label event from before the end of a run starts no other run, so a replayed event does nothing. Any trusted start gesture, an added label or a reopen with the label on, continues a run paused on an engine problem at the step where it stopped, with its earlier answers. The GitHub tracker reads a reopen as one event per label on the issue. The folder tracker has no reopen event; editing its labels works like adding and removing them. <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/plugins/starts.ts#takeStartEvents -->
 
-The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `move`, `restart`, `resume` and the session hook's `wait`. A call can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows and verbs such as `restart`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/run/pull/closed.ts#readOwnBranch src/run/sync.ts#startWorkflowRun -->
+The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `move`, `restart`, `resume` and the session hook's `wait`. A call can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows, verbs such as `restart`, and `archive` and `unarchive`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/run/pull/closed.ts#readOwnBranch src/run/sync.ts#startWorkflowRun -->
 
 ## Review events
 
@@ -164,6 +164,6 @@ steps:
 on: { schedule: { every: 48h, issue: 12 } }
 ```
 
-`archived` starts the workflow once per archive of an ended run, through `archiveRun` or `agi archive`. A repeated archive starts nothing; an unarchive and a new archive start it again. The start text names the run and how it ended. <!-- code: src/run/instruction.ts#archiveRun -->
+`archived` starts the workflow once per archive of an ended run, through `archiveRun` or `agi archive`. A repeated archive starts nothing; an unarchive and a new archive start it again. The start text names the run and how it ended. The `commands` settings apply to the archive and to each workflow it starts; a workflow the caller may not use is not started. <!-- code: src/run/instruction.ts#archiveRun src/verbs.ts#findCommandRefusal -->
 
 `closed` starts the workflow on the issue once per close by a trusted user or by the tracker's own bot, after the runs on it end, and retries a start the engine refused. A start whose answer was lost is not repeated. A run of a workflow that starts only on `closed` does not count as work on the issue. The start text names the run and how it ended. An agent with `reads: traces` gets the traces of the runs on its issue in `/input/traces.md`, so a scheduled retro sees only its own issue. An agent with read-only tools skips setup. <!-- code: src/plugins/closed.ts#startOnClose src/run/check.ts#writeTraces src/run/steps.ts#runSteps -->
