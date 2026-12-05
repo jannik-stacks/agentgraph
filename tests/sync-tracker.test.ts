@@ -285,7 +285,7 @@ describe('loop drives', () => {
     }
   });
 
-  it('reads each landed pull request once per pass, however many issues it looks at', async () => {
+  it('reads no landed pull request in a pass, however many issues it looks at', async () => {
     const loop = setup(4);
     const landed = [20, 21, 22, 23, 24, 25];
     try {
@@ -305,8 +305,7 @@ describe('loop drives', () => {
           `---\ntitle: Open ${n}\nstate: open\nauthor: morgan\nlabels: []\n---\n`
         );
       await loop.pass();
-      const pass = loop.looked.filter(n => landed.includes(n)).length;
-      expect(pass).toBe(landed.length);
+      expect(loop.looked.filter(n => landed.includes(n))).toEqual([]);
     } finally {
       loop.release();
       await loop.drives.stop();
