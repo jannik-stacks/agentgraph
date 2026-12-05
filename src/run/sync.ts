@@ -180,6 +180,7 @@ type SyncState = Effect.Success<ReturnType<typeof readSync>>;
 
 const isAnswer = (m: Event) => m.call?.verb === 'answer';
 const isCommentCall = (m: Event) => m.source !== undefined && !!m.comment?.id;
+const formatHandledKey = (m: Event) => (m.source === undefined ? formatEventKey(m.issue, m) : m.id);
 
 const writeRefusals = (s: SyncState, run: Run, comments: readonly Event[], why: string) =>
   Effect.forEach(comments.map(s.unmove), m =>
@@ -195,7 +196,7 @@ const writeRefusals = (s: SyncState, run: Run, comments: readonly Event[], why: 
         useRunLink(run),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`refusal for run ${run.id}`, e), undefined))
       );
-      if (posted?.ok) yield* writeHandled(run, [m.id], why);
+      if (posted?.ok) yield* writeHandled(run, [formatHandledKey(m)], why);
     })
   );
 
@@ -217,7 +218,7 @@ const runAsideOn = (
     for (const m of spent) yield* writeRefusals(s, run, [m], `${tries(m).at(-1)!.why.split('\n')[0]} ${asideStopped}`);
     const given = comments.filter(m => !spent.includes(m));
     if (!given.length) return undefined;
-    const events = given.map(m => m.id);
+    const events = given.map(m => formatHandledKey(s.unmove(m)));
     const settled = yield* runAside(s.graph, w, run, given.map(s.unmove), pr, r => wake(r, given));
     if ('why' in settled) return yield* Effect.as(writeRefusals(s, run, given, settled.why), undefined);
     if (!('failed' in settled)) return yield* Effect.as(writeHandled(run, events), settled);
