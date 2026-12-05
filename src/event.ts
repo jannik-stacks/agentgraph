@@ -89,7 +89,6 @@ export const Event = Schema.Struct({
   commit: Schema.optionalKey(Schema.Struct({ sha: Schema.String, title: Schema.String })),
   check: Schema.optionalKey(Schema.Struct({ name: Schema.String, conclusion: Schema.String })),
   call: Schema.optionalKey(EventCall),
-  plugin: OptionalText,
 });
 export type Event = Types.Mutable<typeof Event.Type>;
 
