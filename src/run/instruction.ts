@@ -119,6 +119,7 @@ const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
       return yield* refuse(`nothing can answer run ${run.id}`);
     const locked = yield* readLockedRun(run.id);
     if (!locked) return yield* refuse(`run ${run.id} is busy`, true);
+    if (locked.archived) return yield* refuse(`run ${run.id} is archived`);
     yield* queueVerbCall(locked, placeOnRun(call, run), meta);
     const marked = { ...locked, pendingComments: true as const };
     yield* store.put(marked);

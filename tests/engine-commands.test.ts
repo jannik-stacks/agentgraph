@@ -1,6 +1,6 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Semaphore, Stream } from 'effect';
+import { Effect, Result, Semaphore, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { readDataDir, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
@@ -8,6 +8,7 @@ import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
+import type { VerbCall } from '../src/event.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { queueVerbCall } from '../src/run/start.ts';
@@ -20,6 +21,18 @@ import { callAs, git, issuePath, makeIssueSubject, writeIssueAt } from './kit.ts
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const data = Effect.runSync(readDataDir);
+let calls = 0;
+const makeRunCall = (verb: string, more: Partial<VerbCall> = {}): VerbCall => ({
+  verb,
+  id: `call-${++calls}`,
+  at: new Date().toISOString(),
+  run: 'run-7',
+  input: {},
+  source: { origin: 'cli', actor: 'keeper', trusted: true },
+  ...more,
+});
+const endRun = (id: string) =>
+  Effect.flatMap(Store, s => Effect.flatMap(s.get(id), r => s.put({ ...r!, status: 'done', ended: r!.started })));
 
 describe('engine commands', () => {
   it.each([
@@ -529,6 +542,31 @@ describe('engine commands', () => {
       undefined,
       undefined,
       ['7', '7'],
+    ]);
+  });
+
+  it('refuses a tell that an archive overtakes between its first look and the run lock', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    await run(endRun('run-7'));
+    let fired = false;
+    const archive = runInstruction(merging, makeRunCall('archive'));
+    const told = await run(
+      Effect.flatMap(Store, store => {
+        const lock = (name: string) =>
+          name === 'run-7' && !fired && (fired = true)
+            ? Effect.andThen(Effect.orDie(archive), store.lock(name))
+            : store.lock(name);
+        const tell = makeRunCall('answer', { input: { text: 'why?', comment: 'c1' } });
+        return Effect.result(runInstruction(merging, tell).pipe(Effect.provideService(Store, { ...store, lock })));
+      })
+    );
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect([Result.isFailure(told) && told.failure.message, stored?.archived, stored?.pendingComments]).toEqual([
+      'run run-7 is archived',
+      expect.any(String),
+      undefined,
     ]);
   });
 
