@@ -162,6 +162,7 @@ export const runInstruction = (
     const placed = { ...call, issue: call.issue ?? queued.issue };
     const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
     const target = queued.run;
+    if (call.verb === 'wake' && target && !verbTable.wake.apply(target)) return [target];
     const w = target && graph.workflows[target.workflow];
     if (target && w && handler && 'apply' in handler && !handler.apply(target, call.input as never, call.source, w))
       return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);

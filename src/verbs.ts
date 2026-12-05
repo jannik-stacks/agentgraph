@@ -57,6 +57,11 @@ export const verbTable = {
           : ({ kind: 'back', why: why || 'a human sent it back' } as const)
         : undefined,
   },
+  wake: {
+    input: Schema.Struct({}),
+    apply: (run: Run): Outcome | undefined =>
+      run.status === 'waiting' && run.waiting && 'why' in run.waiting ? { kind: 'answer', text: '' } : undefined,
+  },
   wait: {
     input: Schema.Struct({ why: Schema.NonEmptyString }),
     apply: (run: Run, { why }: { why: string }, { origin }: { origin: string }): Outcome | undefined =>
@@ -109,7 +114,7 @@ export function pickVerbTarget(
   if (call.workflow !== undefined && !picked)
     return { why: `${call.workflow} is not a comment workflow. Use one of ${picks.map(w => w.name).join(', ')}.` };
   const offered = Object.keys(verbTable).filter(
-    v => v !== 'wait' && (v !== 'move' || (m.source !== undefined && m.source !== 'run'))
+    v => v !== 'wait' && ((v !== 'move' && v !== 'wake') || (m.source !== undefined && m.source !== 'run'))
   );
   if (!isVerb(call.verb) || !offered.includes(call.verb))
     return { why: `${call.verb} is not a verb. Use ${offered.join(', ')} or a workflow name.` };

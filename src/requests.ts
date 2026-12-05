@@ -205,6 +205,7 @@ export const engine = {
   moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
   restartRun: changeRun('run.restart', Step),
   resumeRun: changeRun('run.resume', {}),
+  wakeRun: changeRun('run.wake', {}),
   readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: SentRun }), error: Refused }),
   writeTrace: Rpc.make('trace.write', {
     payload: { ...RunId, data: JsonValue },
