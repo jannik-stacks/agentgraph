@@ -249,7 +249,7 @@ describe('engine commands', () => {
     expect([ended.status, ended.ended, ended.eventCursor]).toEqual(['stopped', at, at]);
   });
 
-  it('refuses a change command whose time is not an ISO time', async () => {
+  it('refuses a change command whose time is not a real UTC time, and keeps every time to the millisecond', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(waiting(where));
@@ -271,9 +271,15 @@ describe('engine commands', () => {
         () => 'told',
         () => 'refused'
       );
-    const seen = [await tell('not-a-time'), await tell('2026-10-16T02:00:00+02:00')];
+    const seen = [
+      await tell('not-a-time'),
+      await tell('2026-10-16T02:00:00+02:00'),
+      await tell('2026-02-30T00:00:00Z'),
+      await tell('2026-10-16T00:00:07Z'),
+    ];
     await watching.stop();
-    expect(seen).toEqual(['refused', 'refused']);
+    const ats = readTrace(where.data, 'run-7').flatMap(t => ('call' in t ? [t.call.at] : []));
+    expect([seen, ats]).toEqual([['refused', 'refused', 'refused', 'told'], ['2026-10-16T00:00:07.000Z']]);
   });
 
   it('places the reply where the plugin says, and reads nothing from a subject', async () => {
