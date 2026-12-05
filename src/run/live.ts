@@ -24,6 +24,7 @@ const isPassing = (w: Watch, value: Record<string, unknown>) => findMismatch(w.p
 
 type Watched = Map<string, { watch: Watch; total: Total; passing: boolean }>;
 const watched = new Map<string, Watched>();
+const failed = new Set<string>();
 
 export const readRunView = (graph: Graph, run: Run) =>
   Effect.gen(function* () {
@@ -70,6 +71,7 @@ export const runStatusHooks = (
     const input = { run: yield* readRunView(graph, run), ...(from && { from }) };
     const held: Watched = watched.get(runDir) ?? new Map();
     watched.set(runDir, held);
+    if (only === undefined) failed.delete(runDir);
     for (const hook of yield* readHooks(graph)) {
       if (!hook.status || (only !== undefined && hook.plugin !== only)) continue;
       const answer = yield* runHook(
@@ -82,7 +84,7 @@ export const runStatusHooks = (
       ).pipe(
         Effect.map(result => ({ result })),
         Effect.catch(e => {
-          watched.delete(runDir);
+          failed.add(runDir);
           return Effect.as(Effect.logWarning(`status hook of plugin ${hook.plugin} for run ${run.id}`, e), {});
         })
       );
@@ -105,12 +107,16 @@ export const runStatusHooks = (
   });
 
 export const runUnaskedStatusHooks = (graph: Graph, runs: readonly Run[]) =>
-  Effect.flatMap(Store, store =>
-    Effect.forEach(
-      runs.filter(r => !isRunDone(r) && graph.workflows[r.workflow] && !watched.has(store.getRunDir(r.id))),
-      r => runStatusHooks(graph, r, { status: r.status, step: r.step })
-    )
-  );
+  Effect.flatMap(Store, store => {
+    const isUnasked = (r: Run) =>
+      !!graph.workflows[r.workflow] &&
+      (failed.has(store.getRunDir(r.id)) || (!isRunDone(r) && !watched.has(store.getRunDir(r.id))));
+    return Effect.forEach(runs.filter(isUnasked), listed =>
+      Effect.flatMap(store.get(listed.id), r =>
+        r && isUnasked(r) ? runStatusHooks(graph, r, { status: r.status, step: r.step }) : Effect.void
+      )
+    );
+  });
 
 const foldWatches = (graph: Graph, id: string, held: Watched) =>
   Effect.gen(function* () {

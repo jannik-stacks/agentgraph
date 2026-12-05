@@ -6,7 +6,7 @@ import { readTotal } from '../src/run/totals.ts';
 import { makeNextValue, spendMeasures } from '../src/result.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { readRunSpend } from '../src/run/events.ts';
-import { runStatusHooks } from '../src/run/live.ts';
+import { runStatusHooks, runUnaskedStatusHooks } from '../src/run/live.ts';
 import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import type { SessionEvent } from '../src/types.ts';
@@ -379,6 +379,44 @@ describe('run changes', () => {
     await run(syncIssue(hooked, { issue: 7 }));
     await run(syncIssue(hooked, { issue: 7 }));
     expect(asked).toEqual([true, false]);
+  });
+
+  it('asks a status hook that failed on an ended run again on the next sync', async () => {
+    const where = world();
+    let failing = true;
+    const asked: boolean[] = [];
+    const hooked = addTestHook(graph, {
+      name: 'flaky',
+      on: {
+        status: ({ run }: { run: { id: string } }) => {
+          if (run.id !== 'run-7') return;
+          asked.push(failing);
+          if (failing) throw new Error('tracker down');
+        },
+      },
+    });
+    const { run } = services(where, []);
+    const stored = { ...fresh(), step: 'merge', status: 'done' as const, ended: '2026-10-16T00:00:09.000Z' };
+    await run(Effect.flatMap(Store, s => s.put(stored)));
+    await run(runStatusHooks(hooked, stored));
+    failing = false;
+    await run(syncIssue(hooked, { issue: 7 }));
+    await run(syncIssue(hooked, { issue: 7 }));
+    expect(asked).toEqual([true, false]);
+  });
+
+  it('asks an unasked status hook with the stored run, not the listed one', async () => {
+    const where = world();
+    const { calls, hooked } = recording();
+    const { run } = services(where, []);
+    const stored = { ...fresh(), step: 'implement', status: 'waiting' as const, reason: 'Which file?' };
+    await run(Effect.flatMap(Store, s => s.put(stored)));
+    await run(runUnaskedStatusHooks(hooked, [{ ...stored, status: 'running' }]));
+    const ended = { ...fresh(), id: 'run-8', status: 'done' as const, ended: '2026-10-16T00:00:09.000Z' };
+    await run(Effect.flatMap(Store, s => s.put(ended)));
+    await run(runUnaskedStatusHooks(hooked, [{ ...ended, status: 'running' }]));
+    const same = { step: 'implement', status: 'waiting' };
+    expect(calls).toEqual([{ ...same, from: same }]);
   });
 
   it('saves the run before it calls the status hook', async () => {
