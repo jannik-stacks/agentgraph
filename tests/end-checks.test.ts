@@ -10,7 +10,7 @@ import { Store } from '../src/store.ts';
 import { transition } from '../src/workflow.ts';
 import { result, start } from './fixtures.ts';
 import { fresh, graph, pullRequest, say, services, readChecks, w, world, syncWithStarts, takeStarts } from './world.ts';
-import { runStepChecks } from '../src/run/check.ts';
+import { runLaterChecks, runStepChecks } from '../src/run/check.ts';
 import { issuePath, makeIssueSubject } from './kit.ts';
 import { type Check, type Run, type SessionEvent } from '../src/types.ts';
 
@@ -481,6 +481,17 @@ describe('end checks', () => {
       expect.objectContaining({ check: 'lines', pass: true, value: { n: expect.any(Number) } }),
       expect.objectContaining({ check: 'files', ...file }),
     ]);
+  });
+
+  it('run no later check on an archived run, from check --runs or directly', async () => {
+    const where = world();
+    const h = ending({ lines: { ...measure('wc -l < $AGENTGRAPH_RUN_TRACE'), reads: 'traces' } });
+    const { run } = services(where, []);
+    const archived = { ...fresh(), status: 'done' as const, step: 'merge', archived: '2026-10-16T00:00:03.000Z' };
+    await run(Effect.flatMap(Store, s => s.put(archived)));
+    const listed = await run(runInstruction(h, { kind: 'check', checks: ['lines'] }));
+    const direct = await run(runLaterChecks(h, 'run-7', ['lines']));
+    expect([listed, direct, results(where.data)]).toEqual([[], undefined, []]);
   });
 
   it('run checks that read only traces in an empty folder, without the files of the run', async () => {

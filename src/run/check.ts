@@ -470,7 +470,7 @@ export const runLaterChecks = (graph: Graph, id: string, names: string[]) =>
     const store = yield* Store;
     if (!(yield* Effect.isSuccess(store.lock(id)))) return;
     const run = yield* store.getRecord(id);
-    if (!run?.ended) return;
+    if (!run?.ended || run.archived) return;
     const after = (yield* store.readChecks(id)).filter(e => e.at >= run.ended! && !e.item);
     const due = names.filter(
       name => !after.some(e => e.check.check === name && e.version === graph.checks[name]?.version)

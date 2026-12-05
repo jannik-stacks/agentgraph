@@ -156,7 +156,7 @@ export const runInstruction = (
       const unknown = checks.filter(name => !(name in graph.checks));
       if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
       const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(
-        r => isRunDone(r) && isRunOn(r, issue)
+        r => isRunDone(r) && isRunOn(r, issue) && !r.archived
       );
       const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
         concurrency: graph.limits.parallel,
