@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { Cause, Duration, Effect, Layer, Queue, Redacted, Stream } from 'effect';
 import { gitIdentity } from '../../src/git.ts';
 import { makeGitCalls, removeMirrorBranch } from '../../src/plugins/git.ts';
-import { Sandbox } from '../../src/sandbox.ts';
+import { type Replay, Sandbox } from '../../src/sandbox.ts';
 import { type Checkout } from '../../src/types.ts';
 import { type SandboxCommand, type CommandExit, SandboxError } from '../../src/exec.ts';
 
@@ -60,7 +60,7 @@ const resolveCommits = async (cwd: string, revisions: string[]) => {
 
 const attempts = 'refs/agentgraph/attempts/*';
 
-export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<Sandbox> =>
+export const hostSandbox = (repo: string, data = dirname(repo), replay?: Replay): Layer.Layer<Sandbox> =>
   Layer.sync(Sandbox, () => {
     const { open: _, ...calls } = makeGitCalls({
       data: mkdtempSync(join(tmpdir(), 'agentgraph-calls-')),
@@ -69,6 +69,7 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
     });
     return {
       ...calls,
+      ...(replay && { replay: () => Effect.succeed(replay) }),
       removeIdleBranches: () => Effect.void,
       removeBranch: ({ branch, base, head }) =>
         removeMirrorBranch(repo, branch, base === 'origin/HEAD' ? 'HEAD' : base, head, data),

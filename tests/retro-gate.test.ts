@@ -7,6 +7,8 @@ import type { Event } from '../src/event.ts';
 
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
+import { makeBlockReplay } from '../src/plugins/runners/replay.ts';
+import type { Replay } from '../src/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, loadShippedGraph } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
@@ -53,12 +55,12 @@ const implement: SessionEvent[] = [
   ),
 ];
 
-const ticks = async (where: ReturnType<typeof world>, turns: SessionEvent[][][], g = graph) => {
+const ticks = async (where: ReturnType<typeof world>, turns: SessionEvent[][][], g = graph, replay?: Replay) => {
   const layer = (sessions: SessionEvent[][]) =>
     Layer.mergeAll(
       makeFolderLayer(where.tracker),
       fileStore(where.data),
-      hostSandbox(where.origin),
+      hostSandbox(where.origin, undefined, replay),
       replaySession(sessions)
     );
   for (const sessions of turns) {
@@ -127,5 +129,11 @@ describe('a script step', () => {
   it.each(kinds)('proposes %s through its tool', async kind => {
     const [run] = await ticks(world(), [[implement]], calling(tools[kind]));
     expect([run!.step, run!.status, formatReason(run!)]).toEqual(granted[kind]);
+  });
+  it('replays the tool calls a script prints in a box', async () => {
+    const block = JSON.stringify([{ tool: 'workflow.back', input: { why: secret } }]);
+    const run = `printf '%s\\n' '\`\`\`tools' '${block}' '\`\`\`'`;
+    const [done] = await ticks(world(), [[implement]], gating(run, ['workflow.back']), makeBlockReplay());
+    expect([done!.step, done!.status]).toEqual(granted.back.slice(0, 2));
   });
 });

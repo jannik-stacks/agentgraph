@@ -32,6 +32,7 @@ export class Sandbox extends Context.Service<
     tools?: (
       dir: string
     ) => Effect.Effect<{ subnet: string } & Pick<NonNullable<SandboxCommand['tools']>, 'host'>, SandboxError>;
+    replay?: (dir: string) => Effect.Effect<Replay | undefined, SandboxError>;
     checkout: (
       at: Omit<Rpc.Payload<typeof OpenWorkspace>, 'owner'>,
       graph?: Pick<Graph, 'image' | 'network' | 'toolchain' | 'setup'> &
@@ -44,7 +45,17 @@ export class Sandbox extends Context.Service<
   }
 >()('agentgraph/Sandbox') {}
 
-export type RunnerCheckout = Pick<Sandbox['Service'], 'lines' | 'tools'> & Omit<Checkout, keyof typeof Checkout.Type>;
+type Endpoint = { url: string; secret: string };
+
+export type Replay = {
+  brief: (endpoint: Endpoint) => Effect.Effect<string, SandboxError>;
+  take: (reply: string, endpoint: Endpoint) => Effect.Effect<readonly string[], SandboxError>;
+};
+
+export type RunnerCheckout = Pick<Sandbox['Service'], 'lines' | 'tools'> & { replay?: Replay } & Omit<
+    Checkout,
+    keyof typeof Checkout.Type
+  >;
 
 export class Runner extends Context.Service<
   Runner,
@@ -70,7 +81,7 @@ export const makeSandbox = (o: {
           try: signal => o.openRequests(signal).call(request, input) as Promise<Rpc.Success<R>>,
           catch: makeRequestError(request._tag),
         });
-      const opened = new Map<string, Pick<RunnerCheckout, 'tools'>>();
+      const opened = new Map<string, Pick<RunnerCheckout, 'tools' | 'replay'>>();
 
       const checkout: Sandbox['Service']['checkout'] = (at, graph) =>
         Effect.gen(function* () {
@@ -79,9 +90,9 @@ export const makeSandbox = (o: {
             work => Effect.orDie(send(CloseWorkspace, { work: work.dir })),
             { interruptible: true }
           );
-          const { lines: _, tools, ...found } = yield* runner.open(work, graph);
+          const { lines: _, tools, replay, ...found } = yield* runner.open(work, graph);
           yield* Effect.addFinalizer(() => Effect.sync(() => opened.delete(work.dir)));
-          opened.set(work.dir, { ...(tools && { tools }) });
+          opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
           return Object.assign(work, found);
         });
 
@@ -97,7 +108,15 @@ export const makeSandbox = (o: {
         checkout,
         lines,
         tools: dir =>
-          Effect.flatMap(find(dir), box => box.tools?.(dir) ?? makeInfraError('this runner cannot serve host tools')),
+          Effect.flatMap(
+            find(dir),
+            box =>
+              box.tools?.(dir) ??
+              (box.replay
+                ? Effect.succeed({ host: '127.0.0.1', subnet: '127.0.0.0/8' })
+                : makeInfraError('this runner cannot serve host tools'))
+          ),
+        replay: dir => Effect.map(find(dir), box => box.replay),
         exec: c =>
           Effect.scoped(
             Stream.runFold(

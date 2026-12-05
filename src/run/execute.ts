@@ -132,6 +132,14 @@ export const startRunTools = (
     );
   });
 
+export const findReplay = (dir: string) =>
+  Effect.flatMap(Effect.serviceOption(Sandbox), box =>
+    Option.isSome(box) && box.value.replay ? stopOnSandbox(box.value.replay(dir)) : Effect.succeed(undefined)
+  );
+
+const stopOnSandbox = <A, R>(effect: Effect.Effect<A, SandboxError, R>) =>
+  Effect.mapError(effect, e => new SessionStop({ reason: 'sandbox', detail: e.message }));
+
 type Ended = Pick<Extract<Trace, { session: unknown }>['session'], 'ended' | 'exit' | 'used'>;
 
 type SlotRank = { stage: number; started: string };
@@ -304,10 +312,20 @@ const openSession = <A, R>(
       ...(aside && { attempt: key }),
       write,
     });
+    const replay = server ? yield* findReplay(spec.dir) : undefined;
+    const brief = replay && server ? yield* stopOnSandbox(replay.brief(server)) : '';
     const watching = typeof into === 'string' ? startSessionWatch(graph, into) : Effect.succeed(Effect.void);
     const opened = Effect.flatMap(watching, watch =>
       Stream.suspend(() =>
-        session.open(server ? { ...spec, tools: spec.tools.filter(name => !custom.includes(name)), mcp: server } : spec)
+        session.open(
+          server
+            ? {
+                ...spec,
+                tools: spec.tools.filter(name => !custom.includes(name)),
+                ...(replay ? { prompt: `${spec.prompt}\n\n${brief}` } : { mcp: server }),
+              }
+            : spec
+        )
       ).pipe(
         Stream.runForEach(event => {
           if (event.type === 'start') {
@@ -358,6 +376,7 @@ const openSession = <A, R>(
     if (!cut && end.ended !== 'stop' && /Failed to authenticate|Invalid API key|\b401\b/.test(final))
       end = { ...end, ended: 'login' };
     yield* ended(end);
+    const refused = replay && server && !cut ? yield* stopOnSandbox(replay.take(final, server)) : [];
     const output = yield* Effect.promise(() => readOutput(dirs.output));
     const unstarted = droppable && !started && !cut && end.ended !== 'stop' && end.ended !== 'login';
     return {
@@ -365,6 +384,7 @@ const openSession = <A, R>(
       id: latest.id,
       home: latest.home ?? spec.dir,
       final,
+      refused,
       result: latest.result,
       ...(output && { output }),
       ...end,

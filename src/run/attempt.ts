@@ -51,7 +51,7 @@ import {
   readFiledIssues,
   startProposedRun,
 } from './start.ts';
-import { type Services, makeAgentSessionSpec, startRunTools, runShell, runSession } from './execute.ts';
+import { type Services, makeAgentSessionSpec, findReplay, startRunTools, runShell, runSession } from './execute.ts';
 import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks, getFrozenPath } from './check.ts';
 import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';
 import {
@@ -297,7 +297,12 @@ export const runAttempt = (
           : `No pull request is open for branch ${own ?? formatTemplate(w.branch!, t.issue)}. Open one, or say what to do.`,
       });
 
-    const replies: { step: string; text: string; output?: Result.Result<string, string> | undefined }[] = [];
+    const replies: {
+      step: string;
+      text: string;
+      output?: Result.Result<string, string> | undefined;
+      refused?: readonly string[];
+    }[] = [];
     let tried = run;
     const takeCut = (cut: { outcome: Outcome; at: string; events: Event[] }) =>
       Effect.gen(function* () {
@@ -330,17 +335,21 @@ export const runAttempt = (
     if ('run' in step.does) {
       const started = Date.now();
       const { run: script, tools } = step.does;
-      const out = yield* Effect.scoped(
-        Effect.flatMap(
-          startRunTools(graph, tools, {
+      const replay = tools.length ? yield* findReplay(work.dir) : undefined;
+      const { out, refused } = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const mcp = yield* startRunTools(graph, tools, {
             id: run.id,
             step: step.name,
             key: randomUUID().slice(0, 8),
             dir: work.dir,
             write: line => store.trace(run.id, line),
-          }),
-          mcp => runShell(script, graph, work.dir, makeScriptEnv(work, run.subject), 'none', mcp)
-        )
+          });
+          const env = makeScriptEnv(work, run.subject);
+          const out = yield* runShell(script, graph, work.dir, env, 'none', replay ? undefined : mcp);
+          const refused = replay && mcp ? yield* replay.take(out.output, mcp) : [];
+          return { out, refused };
+        })
       );
       const result: CheckResult = {
         check: step.name,
@@ -360,7 +369,7 @@ export const runAttempt = (
         ...(log && { log }),
       });
       if (!result.pass) return done({ kind: 'failed', checks: [result], proposals: [], problems: [] });
-      replies.push({ step: step.name, text: out.output });
+      replies.push({ step: step.name, text: out.output, refused });
     } else {
       const alone = together.length === 1 && step.each === undefined;
       const looked = siblings.filter(
@@ -495,7 +504,7 @@ export const runAttempt = (
             ];
             const r = yield* talk(b, resume ? formatParagraphs(turn) : first, first, caught.newsCursor, resume, item);
             if (r.cut) return yield* Effect.fail(r.cut);
-            return { step: b.member.name, text: r.final, output: r.output };
+            return { step: b.member.name, text: r.final, output: r.output, refused: r.refused };
           }),
         { concurrency: briefs.length > 1 ? 'unbounded' : 1 }
       ).pipe(Effect.catchIf((e): e is Extract<typeof e, { outcome: Outcome }> => 'outcome' in e, takeCut));
@@ -510,7 +519,7 @@ export const runAttempt = (
         yield* writeTakenEvents(tried, steering);
         const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, caught.newsCursor, session);
         if (r.cut) return yield* takeCut(r.cut);
-        replies.splice(0, replies.length, { step: step.name, text: r.final, output: r.output });
+        replies.splice(0, replies.length, { step: step.name, text: r.final, output: r.output, refused: r.refused });
       }
     }
 
@@ -558,7 +567,7 @@ export const runAttempt = (
       base,
       proposals,
       drafted,
-      problems: parsed.flatMap(p => p.problems),
+      problems: [...parsed.flatMap(p => p.problems), ...replies.flatMap(r => r.refused ?? [])],
       replying,
       held,
       needsPull: !pulled,

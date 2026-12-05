@@ -11,6 +11,8 @@ import { runStatusHooks, runUnaskedStatusHooks } from '../src/run/live.ts';
 import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
+import { makeBlockReplay } from '../src/plugins/runners/replay.ts';
+import type { Replay } from '../src/sandbox.ts';
 import { addTestHook, reply, result, start, loadShippedGraph } from './fixtures.ts';
 import { findIssueDir, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { write, writePlugin, makeIssueSubject } from './kit.ts';
@@ -306,7 +308,8 @@ export default definePlugin({
     hooked: (graph: Graph) => Graph = graph => graph,
     stopAt?: number,
     ending = [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })],
-    asideCalls: typeof calls = []
+    asideCalls: typeof calls = [],
+    replay?: Replay
   ) => {
     const where = world();
     const dir = join(where.root, 'graph');
@@ -326,6 +329,7 @@ export default definePlugin({
     const workflow = graph.workflows.issue!;
     const listed: string[][] = [];
     const called: { check?: string; isError?: unknown }[] = [];
+    const prompts: string[] = [];
     let sessions = 0;
     const session = Layer.succeed(Session, {
       open: spec =>
@@ -336,6 +340,13 @@ export default definePlugin({
               Stream.fromEffect(
                 Effect.promise(async () => {
                   writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
+                  prompts.push(spec.prompt);
+                  if (!spec.mcp) {
+                    const block = JSON.stringify(calls.map(c => ({ tool: c.name, input: c.arguments })));
+                    return ending.map(e =>
+                      e.type === 'end' ? { ...e, final: `${e.final}\n\n\`\`\`tools\n${block}\n\`\`\`` } : e
+                    );
+                  }
                   const client = new Client({ name: 'agentgraph-run-test', version: '1.0.0' });
                   const asking = /A person said this|The engine refused your proposals/.test(spec.prompt);
                   try {
@@ -360,7 +371,7 @@ export default definePlugin({
     const layer = Layer.mergeAll(
       makeFolderLayer(where.tracker),
       fileStore(where.data),
-      hostSandbox(where.origin),
+      hostSandbox(where.origin, undefined, replay),
       session
     );
     const run = begin(workflow, { id, subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
@@ -416,7 +427,23 @@ export default definePlugin({
       const path = join(where.data, id, 'run.json');
       writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), ...fields }));
     };
-    return { done, listed, called, opened, issue, asked, events, retry, later, trace, aside, frozen, setRun, answer };
+    return {
+      done,
+      listed,
+      called,
+      prompts,
+      opened,
+      issue,
+      asked,
+      events,
+      retry,
+      later,
+      trace,
+      aside,
+      frozen,
+      setRun,
+      answer,
+    };
   };
 
   it('opens the pull request the agent asked for with folder_openPr once the step passes', async () => {
@@ -427,6 +454,46 @@ export default definePlugin({
     expect(opened).toEqual([{ step: 'implement', kind: 'pull_request', ok: true }]);
     expect(issue).toMatchObject({ title: 'Add hello', state: 'open', pull: { branch: 'agentgraph/7', base: 'main' } });
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
+  });
+
+  it('replays the tool calls a box session writes in its reply, with the tools listed in its prompt', async () => {
+    const calls = [{ name: 'folder_openPr', arguments: { title: 'Add hello', body: 'Closes #7' } }];
+    const ending = [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })];
+    const { done, prompts, opened, issue } = await runOpening(
+      'tool-box',
+      '  implement: { agent: implementor }',
+      calls,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ending,
+      [],
+      makeBlockReplay()
+    );
+    expect(prompts[0]).toContain('- folder_openPr: Open a pull request');
+    expect(opened).toEqual([{ step: 'implement', kind: 'pull_request', ok: true }]);
+    expect(issue).toMatchObject({ title: 'Add hello', state: 'open' });
+    expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
+  });
+
+  it('hands a refused replayed call back to the agent on its next try', async () => {
+    const calls = [{ name: 'folder_label', arguments: { add: ['agent:done'] } }];
+    const { trace } = await runOpening(
+      'tool-box-refused',
+      '  implement: { agent: implementor, tries: 1 }',
+      calls,
+      ['folder.label'],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [],
+      makeBlockReplay()
+    );
+    expect(JSON.stringify(trace())).toContain('folder_label: only a human adds or removes agent:done');
   });
 
   it('opens a required pull request itself when the agent ends the step without the call', async () => {

@@ -8,6 +8,7 @@ import { Context, Effect, Exit, Fiber, Layer, Redacted, type Scope, Stream } fro
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { boxRunner } from '../src/plugins/runners/remote.ts';
+import { makeBlockReplay } from '../src/plugins/runners/replay.ts';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';
@@ -110,7 +111,7 @@ describe('remote sandbox', () => {
         registry: { ...graph.registry, tools: { search: {} as Graph['registry']['tools'][string] } },
         agents: { [agent.name]: { ...agent, tools: ['search'] } },
       },
-      `${agent.path}: a box cannot serve host tools`,
+      undefined,
     ],
     [
       {
@@ -121,7 +122,7 @@ describe('remote sandbox', () => {
           },
         },
       },
-      `${flow.path}: a box cannot serve host tools`,
+      undefined,
     ],
   ] satisfies [Partial<Graph>, string | undefined][])(
     'refuses what a box cannot run at check time: %j',
@@ -412,5 +413,19 @@ describe('remote sandbox', () => {
     dead.closeAllConnections();
     dead.close();
     expect(JSON.stringify(exit)).toContain('timed out');
+  });
+});
+
+describe('block replay', () => {
+  it.each([
+    ['```tools\n{"tool":"x"}\n```', 'tools block: a JSON array of tool calls'],
+    ['```tools\n[{"tool":"x"}]\n```', 'tools block: each call is { "tool": name, "input": { ... } }'],
+    ['```tools\n[oops\n```', 'tools block: '],
+  ])('refuses a malformed block %j without calling the endpoint', async (reply, refusal) => {
+    const refused = await Effect.runPromise(
+      makeBlockReplay().take(reply, { url: 'http://127.0.0.1:1/x', secret: 's' })
+    );
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain(refusal);
   });
 });

@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { Duration, Effect, Exit, Layer, Schedule, Scope, Semaphore, Stream } from 'effect';
+import { makeBlockReplay } from './replay.ts';
 import { makeSandboxEnv, makeToolchainSetupCommands, readSecretValues } from './env.ts';
 import { getCachePath, useIndexLock } from '../git.ts';
 import { hostGit, makeHostEnv } from '../../git.ts';
@@ -18,12 +19,9 @@ const freshHeader = 'agentgraph-box-fresh';
 const whyBoxRefused = (graph: Graph) => {
   if (graph.image) return `a box runs one image; the graph names ${graph.image}`;
   const limits = [graph.limits, ...Object.values(graph.workflows).flatMap(w => w.steps.flatMap(s => s.limits ?? []))];
-  if (limits.some(l => l.memory !== undefined || l.cpus !== undefined))
-    return 'a box cannot enforce memory or cpus limits';
-  const owner =
-    Object.values(graph.agents).find(a => a.tools.some(name => Object.hasOwn(graph.registry.tools, name))) ??
-    Object.values(graph.workflows).find(w => w.steps.some(s => 'run' in s.does && s.does.tools.length));
-  return owner && `${owner.path}: a box cannot serve host tools`;
+  return limits.some(l => l.memory !== undefined || l.cpus !== undefined)
+    ? 'a box cannot enforce memory or cpus limits'
+    : undefined;
 };
 
 type SyncedDir = { box: string; git: Record<string, string>; tracked?: Record<string, string> };
@@ -295,7 +293,7 @@ export const makeBoxRunner = (
                 yield* provision;
               }
             }
-            return { lines };
+            return { lines, replay: makeBlockReplay() };
           }),
       };
     })
