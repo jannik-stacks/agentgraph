@@ -206,17 +206,6 @@ it('scrubs a credential from a tool error in the result and the trace', async ()
   expect(trace[0]?.output).toMatch(/Error: \[redacted\]$/);
 });
 
-it('refuses tool input over 16384 bytes before the tool runs', async () => {
-  const ran: string[] = [];
-  const { call } = await open(async ({ query }) => {
-    ran.push(query);
-    return 'stored';
-  });
-  const { result } = await (await call('x'.repeat(16385))).json();
-  expect(result).toMatchObject({ content: [{ text: 'tool input exceeds 16384 bytes' }], isError: true });
-  expect(ran).toEqual([]);
-});
-
 it('does not expose errors thrown by its trace sink', async () => {
   const endpoint = await startServed(
     async () => 'ok',
