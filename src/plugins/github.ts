@@ -53,6 +53,7 @@ import {
   writeWantedLabels,
   writeIssueStatus,
 } from './status.ts';
+import { checkOutcomes, Ensure, outcomeTools } from './outcomes.ts';
 import {
   formatWithheldNote,
   isBotLogin,
@@ -1551,10 +1552,25 @@ export const github = ({
   };
   const takeStarts = definePlugin({
     name: 'github',
-    keys: { github: { at: ['settings'], schema: StatusSettings } },
+    keys: {
+      github: {
+        at: ['settings', 'workflow', 'step'],
+        schema: Schema.Struct({ ...StatusSettings.fields, ...Ensure.fields }),
+      },
+    },
+    tools: outcomeTools,
     hooks: {
-      'status.changed': async (change, { call, files, log, keys }) =>
-        writeIssueStatus(change, { plugin: 'github', call, files, log, settings: keys.github, open: openStatus }),
+      'status.changed': async (change, { call, files, log, keys }) => {
+        await checkOutcomes(change.run, { call, files, log, ensure: keys.github.ensure });
+        return writeIssueStatus(change, {
+          plugin: 'github',
+          call,
+          files,
+          log,
+          settings: keys.github,
+          open: openStatus,
+        });
+      },
       'instances.changed': async ({ instances }, { call, files, log }) => {
         served = instances;
         const restores: (() => Promise<void>)[] = [];
@@ -1614,6 +1630,7 @@ export const github = ({
       name: 'github',
       triggers: { ...reviewTriggers, closed: closedTrigger },
       handles: {
+        ...takeStarts.handles,
         ...makeHandler(setField, async (field, { subject, write }) => {
           if (!subject || !write) throw new Refused({ reason: `field ${field.field} needs an issue` });
           const applied = await write(Number(subject.id), { kind: 'field', ...field });

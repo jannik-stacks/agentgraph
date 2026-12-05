@@ -43,6 +43,7 @@ import {
   writeIssueStatus,
 } from '../../../src/plugins/status.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
+import { checkOutcomes, Ensure, outcomeTools } from '../../../src/plugins/outcomes.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -122,10 +123,14 @@ const openStatus = ({ tracker }: { tracker?: RequestHost['tracker'] }): StatusTr
 
 const takeStarts = definePlugin({
   name: 'folder',
-  keys: { folder: { at: ['settings'], schema: StatusSettings } },
+  keys: {
+    folder: { at: ['settings', 'workflow', 'step'], schema: Schema.Struct({ ...StatusSettings.fields, ...Ensure.fields }) },
+  },
+  tools: outcomeTools,
   hooks: {
-    'status.changed': async (change, { call, files, log, keys, tracker }) =>
-      writeIssueStatus(change, {
+    'status.changed': async (change, { call, files, log, keys, tracker }) => {
+      await checkOutcomes(change.run, { call, files, log, ensure: keys.folder.ensure });
+      return writeIssueStatus(change, {
         plugin: 'folder',
         call,
         files,
@@ -139,7 +144,8 @@ const takeStarts = definePlugin({
               ...(tracker?.studio && { studio: tracker.studio }),
             },
           }),
-      }),
+      });
+    },
     'instances.changed': async ({ instances }, { call, files, log }) => {
       const restores: (() => Promise<void>)[] = [];
       const open = instances.flatMap(i => {
@@ -425,6 +431,10 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
   };
   const writeDiff = async (work: typeof Checkout.Type, k: number, base: string, head: string) =>
     writeFile(getIssuePath(dir, k, 'diff.patch'), await git(work, 'diff', `${await tip(work, base)}...${head}`));
+  const readOrigin = (...args: string[]) =>
+    Effect.runPromise(
+      Effect.mapError(readGit({ GIT_DIR: join(dir, 'origin.git') }, args), e => new TrackerError({ message: e.detail }))
+    );
   const publish = async (
     { checkout: work, call }: Workspace,
     branch: string,
@@ -563,10 +573,12 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
           if (work && p.base !== pr.pull.base) await writeDiff(work, pr.number, p.base, await tip(work, p.branch));
           return { proposal: p, ok: true, url: pr.url };
         }
-        const head = work ? await tip(work, p.branch).catch(() => '') : '';
+        const ref = `refs/heads/${p.branch}`;
+        const head = await (work ? tip(work, p.branch) : readOrigin('rev-parse', '--verify', ref)).catch(() => '');
         if (!head) return no(`branch ${p.branch} is not pushed`);
         const k = await open({ title: p.title, body, pull: { branch: p.branch, base: p.base, head } });
         if (work) await writeDiff(work, k, p.base, head);
+        else await writeFile(getIssuePath(dir, k, 'diff.patch'), await readOrigin('diff', `refs/heads/${p.base}...${head}`));
         return { proposal: p, ok: true, url: getIssuePath(dir, k) };
       }
       case 'merge': {
@@ -803,7 +815,9 @@ export const folder = () => ({
     env: ['AGENTGRAPH_TRACKER_DIR'],
     triggers: { ...reviewTriggers, closed: closedTrigger },
     cli: verbs,
-    handles: makeSubjectHandlers({
+    handles: {
+      ...takeStarts.handles,
+      ...makeSubjectHandlers({
       read: (_, { tracker, subject }) => makeFolder(tracker).read(readIssueNumber(subject)),
       find: (filter, { tracker }) => makeFolder(tracker).find(filter),
       events: ({ cursor }, { tracker }) => makeFolder(tracker).events(cursor),
@@ -826,7 +840,8 @@ export const folder = () => ({
         const mirror = join(makeFolder(tracker).dir, 'origin.git');
         return Effect.succeed({ origin: mirror, mirror, local: true as const });
       },
-    }),
+      }),
+    },
   }),
 });
 

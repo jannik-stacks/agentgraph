@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -14,6 +15,7 @@ import { reply, start, loadShippedGraph } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { write, writePlugin, makeIssueSubject } from './kit.ts';
 import { readTrace, world } from './world.ts';
+import { readSubject } from '../src/subjects.ts';
 import { type SessionSpec } from '../src/types.ts';
 
 describe('custom tools in a run', () => {
@@ -96,7 +98,7 @@ export default makePlugin({
       )
     );
     expect(done.status).toBe('done');
-    expect(Object.keys(graph.registry.tools)).toEqual(['issues', 'private']);
+    expect(Object.keys(graph.registry.tools)).toEqual(['folder.openPr', 'issues', 'private']);
     expect(listed).toEqual([['issues']]);
     expect(results).toEqual([
       expect.objectContaining({
@@ -202,5 +204,86 @@ export default makePlugin({
       )
     );
     expect(results).toEqual([expect.objectContaining({ content: [{ type: 'text', text: '7' }], isError: false })]);
+  });
+
+  const runOpening = async (id: string, steps: string, call?: { title: string; body: string }) => {
+    const where = world();
+    const dir = join(where.root, 'graph');
+    write(dir, {
+      'settings.yaml': '{}',
+      'agents/implementor.md': '---\nharness: test\ntools: [folder.openPr]\nreturns: [push]\n---\nAdd the file.\n',
+      'workflows/issue.md': `---\non: issues\nbranch: agentgraph/{issue}\nsteps:\n${steps}\n  merge: { wait: human }\n---\nDo it.\n`,
+    });
+    const graph = await Effect.runPromise(
+      loadShippedGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }]).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
+      )
+    );
+    const workflow = graph.workflows.issue!;
+    const listed: string[][] = [];
+    const session = Layer.succeed(Session, {
+      open: spec =>
+        Stream.concat(
+          Stream.make(start(`${id}-session`)),
+          Stream.fromEffect(
+            Effect.promise(async () => {
+              writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
+              const client = new Client({ name: 'agentgraph-run-test', version: '1.0.0' });
+              try {
+                await client.connect(
+                  new StreamableHTTPClientTransport(new URL(spec.mcp!.url), {
+                    fetch: readLocalHttp,
+                    requestInit: { headers: { Authorization: `Bearer ${spec.mcp!.secret}` } },
+                  }) as Parameters<Client['connect']>[0]
+                );
+                listed.push((await client.listTools()).tools.map(tool => tool.name));
+                if (call) await client.callTool({ name: 'folder_openPr', arguments: call });
+              } finally {
+                await client.close();
+              }
+              return reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' });
+            })
+          )
+        ),
+    });
+    const layer = Layer.mergeAll(
+      makeFolderLayer(where.tracker),
+      fileStore(where.data),
+      hostSandbox(where.origin),
+      session
+    );
+    const done = await Effect.runPromise(
+      runSteps(
+        workflow,
+        begin(workflow, { id, subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+        graph
+      ).pipe(Effect.provide(layer))
+    );
+    const opened = readTrace(where.data, id).flatMap(line =>
+      'plugin' in line && line.plugin === 'folder' ? [{ step: line.step, ...(line.data as object) }] : []
+    );
+    const issue = await Effect.runPromise(readSubject(makeIssueSubject(8)).pipe(Effect.provide(layer)));
+    return { done, listed, opened, issue };
+  };
+
+  it('opens the pull request the agent asked for with folder_openPr once the step passes', async () => {
+    const { done, listed, opened, issue } = await runOpening('tool-open', '  implement: { agent: implementor }', {
+      title: 'Add hello',
+      body: 'Closes #7',
+    });
+    expect(listed).toEqual([['folder_openPr']]);
+    expect(opened).toEqual([{ step: 'implement', tool: 'openPr', by: 'agent', pr: 8 }]);
+    expect(issue).toMatchObject({ title: 'Add hello', state: 'open', pull: { branch: 'agentgraph/7', base: 'main' } });
+    expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
+  });
+
+  it('opens a required pull request itself when the agent ends the step without the call', async () => {
+    const { done, opened, issue } = await runOpening(
+      'tool-ensure',
+      '  implement: { agent: implementor, plugins: { folder: { ensure: [openPr] } } }'
+    );
+    expect(opened).toEqual([{ step: 'implement', tool: 'openPr', by: 'plugin', pr: 8 }]);
+    expect(issue).toMatchObject({ body: expect.stringContaining('Closes #7'), pull: { branch: 'agentgraph/7' } });
+    expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
   });
 });
