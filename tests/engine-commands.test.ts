@@ -22,6 +22,7 @@ import { callAs, git, issuePath, makeIssueSubject, writeIssueAt } from './kit.ts
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const data = Effect.runSync(readDataDir);
+const asks = [start('i'), reply({ kind: 'ask', question: 'Which file?' })];
 let calls = 0;
 const makeRunCall = (verb: string, more: Partial<VerbCall> = {}): VerbCall => ({
   verb,
@@ -108,7 +109,7 @@ describe('engine commands', () => {
     [{ move: 'back', why: 'add a test' }, { kind: 'back', why: 'add a test' }, 'implement waiting'],
   ] as const)('moves a run waiting at a human step: %j', async (move, outcome, after) => {
     const where = world();
-    const { run } = services(where, []);
+    const { run } = services(where, [asks]);
     await run(waiting(where));
     const watching = makeWatchHost();
     await watching.serve({
@@ -134,9 +135,10 @@ describe('engine commands', () => {
 
   it('tells a run waiting at a human step, sends it back when the aside proposes back, and reads its branch', async () => {
     const where = world();
-    git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
+    git(where.origin, 'update-ref', 'refs/heads/agentgraph/7', 'main');
     const { specs, run } = services(where, [
       [start('f'), reply({ kind: 'comment', body: 'Will undo.' }, { kind: 'back', why: 'undo the greeting' })],
+      asks,
     ]);
     await run(waiting(where));
     const watching = makeWatchHost();
@@ -424,7 +426,7 @@ describe('engine commands', () => {
       issuePath(where.tracker, 8),
       '---\ntitle: Parent\nstate: open\nauthor: morgan\nlabels: []\n---\n\nP.\n'
     );
-    const { run } = services(where, [[start('a'), reply()]]);
+    const { run } = services(where, [[start('a'), reply()], asks]);
     const at = '2026-10-16T00:00:00.000Z';
     const parent = begin(small.workflows.issue!, { id: 'parent-8', subject: makeIssueSubject(8), started: at });
     const child = begin(small.workflows.issue!, { id: 'child-7', subject: makeIssueSubject(7), started: at });
