@@ -9,7 +9,8 @@ import { Cause, Duration, Effect, Layer, Queue, Redacted, Stream } from 'effect'
 import { gitIdentity } from '../../src/git.ts';
 import { makeGitCalls, removeMirrorBranch } from '../../src/plugins/git.ts';
 import { Sandbox } from '../../src/sandbox.ts';
-import { type Checkout, type SandboxCommand, type CommandExit, SandboxError } from '../../src/types.ts';
+import { type Checkout } from '../../src/types.ts';
+import { type SandboxCommand, type CommandExit, SandboxError } from '../../src/exec.ts';
 
 const git = promisify(execFile);
 

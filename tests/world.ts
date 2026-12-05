@@ -26,14 +26,8 @@ import type { ServedInstance } from '../src/run/served.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
-import {
-  type CheckEntry,
-  type SandboxCommand,
-  type Run,
-  type SessionEvent,
-  type SessionSpec,
-  type Trace,
-} from '../src/types.ts';
+import { type CheckEntry, type Run, type SessionEvent, type SessionSpec, type Trace } from '../src/types.ts';
+import { type SandboxCommand } from '../src/exec.ts';
 
 export const replyHint = 'To answer, run `agi answer 7` and your answer. To end the run, run `agi stop 7`.';
 export const graph = makeTestGraph('kit', {

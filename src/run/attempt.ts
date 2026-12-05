@@ -73,9 +73,8 @@ import {
   SessionStop,
   type StoreError,
   type TrackerError,
-  makeInfraError,
-  type SandboxError,
 } from '../types.ts';
+import { makeInfraError, type SandboxError } from '../exec.ts';
 
 const decodeProposal = Schema.decodeUnknownResult(AgentProposal, { onExcessProperty: 'error' });
 

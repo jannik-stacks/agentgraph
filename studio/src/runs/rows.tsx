@@ -20,7 +20,8 @@ import {
   splitTraceIntoVisitedSteps,
 } from './trace.ts';
 import type { sumSpend } from '../../../src/stats.ts';
-import { formatReason, type CommandExit, type RunRecord, type TimelineLine, Trace } from '../../../src/types.ts';
+import { formatReason, type RunRecord, type TimelineLine, Trace } from '../../../src/types.ts';
+import { type CommandExit } from '../../../src/exec.ts';
 
 export type Row = {
   key?: string;

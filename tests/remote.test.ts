@@ -13,7 +13,7 @@ import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';
 import { startBoxServer } from './doubles/box.ts';
 import { git, serveSandbox, tmp } from './kit.ts';
-import { type SandboxCommand } from '../src/types.ts';
+import { type SandboxCommand } from '../src/exec.ts';
 
 const origin = () => {
   const dir = tmp('origin');

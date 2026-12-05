@@ -21,7 +21,6 @@ import {
   type CheckEntry,
   type CheckResult,
   type Checkout,
-  type CommandExit,
   type Outcome,
   type Run,
   type RunRecord,
@@ -29,9 +28,8 @@ import {
   type StoreError,
   type TrackerError,
   type Trace,
-  type SandboxError,
-  makeInfraError,
 } from '../types.ts';
+import { type CommandExit, type SandboxError, makeInfraError } from '../exec.ts';
 
 const getTraceFiles = (dir: string) => ({
   AGENTGRAPH_TRACES: join(dir, 'traces.md'),

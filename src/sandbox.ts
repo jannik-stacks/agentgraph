@@ -6,7 +6,8 @@ import { type RunCommandCall, readCommandLines, makeRequestError } from './comma
 import * as git from './plugins/git/requests.ts';
 import { startHeartbeat } from './owner.ts';
 import { CloseWorkspace, OpenWorkspace, type PluginRequest } from './requests.ts';
-import { type Checkout, type SandboxCommand, type CommandExit, type SandboxError, makeInfraError } from './types.ts';
+import { type Checkout } from './types.ts';
+import { type SandboxCommand, type CommandExit, type SandboxError, makeInfraError } from './exec.ts';
 
 export const sandboxPaths = {
   work: '/work',

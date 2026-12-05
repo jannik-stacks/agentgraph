@@ -5,7 +5,8 @@ import { pickUsed } from '../trace.ts';
 import { formatSqueezed } from '../context.ts';
 import { Sandbox } from '../sandbox.ts';
 import { runShell } from './execute.ts';
-import { type Checkout, type Run, makeInfraError } from '../types.ts';
+import { type Checkout, type Run } from '../types.ts';
+import { makeInfraError } from '../exec.ts';
 
 export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'step'>) =>
   Effect.gen(function* () {

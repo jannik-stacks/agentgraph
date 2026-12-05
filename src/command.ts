@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Effect, Redacted, Stream, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { Refused, type RunCommand } from './requests.ts';
-import { type CommandExit, type SandboxCommand, makeInfraError, SandboxError } from './types.ts';
+import { type CommandExit, type SandboxCommand, makeInfraError, SandboxError } from './exec.ts';
 
 type Frame = Rpc.SuccessChunk<typeof RunCommand>;
 export type RunCommandCall = (payload: Rpc.Payload<typeof RunCommand>, signal: AbortSignal) => Promise<unknown>;

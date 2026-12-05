@@ -23,7 +23,8 @@ import { getListPriceUsd, isModelPriced, readPrices } from '../src/prices.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { harnesses, loadShippedGraph } from './fixtures.ts';
-import { type SandboxCommand, type SessionEvent, type SessionSpec, SandboxError } from '../src/types.ts';
+import { type SandboxCommand, SandboxError } from '../src/exec.ts';
+import { type SessionEvent, type SessionSpec } from '../src/types.ts';
 
 const sample = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8').split('\n');
 

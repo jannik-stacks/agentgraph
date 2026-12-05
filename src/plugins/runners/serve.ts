@@ -2,7 +2,7 @@ import { type Context, Effect, Layer, Redacted, Stream } from 'effect';
 import { makeHandler, makePlugin, type PluginContext, type RunnerHost } from '../../plugin.ts';
 import { ReadCredential, RunCommand } from '../../requests.ts';
 import { Runner, type RunnerCheckout } from '../../sandbox.ts';
-import { makeInfraError } from '../../types.ts';
+import { makeInfraError } from '../../exec.ts';
 
 const opened = new Map<string, { lines: RunnerCheckout['lines']; services: Context.Context<never> }>();
 

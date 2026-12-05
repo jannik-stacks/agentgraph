@@ -10,7 +10,7 @@ import { git, issuePath, writeIssueAt } from './kit.ts';
 import { graph, services, readTrace, type world } from './world.ts';
 
 import { parked, moved, behind, rebases, merging } from './base-moved-fixtures.ts';
-import { type SandboxCommand, SandboxError } from '../src/types.ts';
+import { type SandboxCommand, SandboxError } from '../src/exec.ts';
 describe('a base that moved', () => {
   const ran = (commands: SandboxCommand[], script: string) => commands.some(c => c.args.includes(script));
   it('keeps merge-only edits when file-tracker cannot rebase their history', async () => {

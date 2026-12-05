@@ -59,7 +59,8 @@ import {
   referenceArms,
   type Submission,
 } from '../bench/runs.ts';
-import { formatReason, type CheckEntry, type CheckResult, sandboxImage } from '../src/types.ts';
+import { formatReason, type CheckEntry, type CheckResult } from '../src/types.ts';
+import { sandboxImage } from '../src/exec.ts';
 
 type Case = {
   id: string;

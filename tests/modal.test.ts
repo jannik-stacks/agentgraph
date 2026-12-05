@@ -7,7 +7,7 @@ import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import { makeFakeModal } from './doubles/modal.ts';
 import { makeTestGraph } from './fixtures.ts';
 import { git, makeTestContext, openGitRequests, runInProcess, serveSandbox, tmp } from './kit.ts';
-import { type SandboxCommand } from '../src/types.ts';
+import { type SandboxCommand } from '../src/exec.ts';
 
 const fake = makeFakeModal(tmp('modal'));
 afterAll(() => fake.stop());

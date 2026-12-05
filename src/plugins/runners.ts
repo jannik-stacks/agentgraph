@@ -3,7 +3,7 @@ import { ensureDockerHost, dockerRunner } from './runners/docker.ts';
 import { boxRunner } from './runners/remote.ts';
 import { makeRunnerPlugin } from './runners/serve.ts';
 import { Runner } from '../sandbox.ts';
-import { makeInfraError } from '../types.ts';
+import { makeInfraError } from '../exec.ts';
 
 export const local = () =>
   makeRunnerPlugin({

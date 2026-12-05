@@ -45,7 +45,8 @@ import { readEngineVersion } from '../src/git.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { board, github, limits } from '../src/plugins/index.ts';
 import { writeRun } from '../src/run/settle.ts';
-import { type Checkout, type SandboxCommand, type Run, type SessionEvent, SandboxError } from '../src/types.ts';
+import { type Checkout, type Run, type SessionEvent } from '../src/types.ts';
+import { type SandboxCommand, SandboxError } from '../src/exec.ts';
 
 const writeStatusHook = (name: string, body: string) =>
   writePlugin(

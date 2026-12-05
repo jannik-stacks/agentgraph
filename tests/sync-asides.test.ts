@@ -35,7 +35,8 @@ import { small, merging, waiting } from './tick-fixtures.ts';
 
 const ask = (text: string, at: string) =>
   runInstruction(merging, makeCliCall('answer', { issue: 7, run: 'run-7', at, input: { text } }), undefined, true);
-import { type Agent, type SessionEvent, type SessionSpec, TrackerError, SandboxError } from '../src/types.ts';
+import { type Agent, type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
+import { SandboxError } from '../src/exec.ts';
 
 describe('syncIssue', () => {
   it('takes an approval that came before a later trace line of the waiting run, such as a rebase', async () => {

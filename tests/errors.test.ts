@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { StoreError, SandboxError } from '../src/types.ts';
+import { StoreError } from '../src/types.ts';
+import { SandboxError } from '../src/exec.ts';
 
 it.each([
   [new StoreError({ path: 'runs/1/run.json', cause: new Error('EACCES') }), 'runs/1/run.json: EACCES'],

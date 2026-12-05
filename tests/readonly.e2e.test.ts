@@ -6,7 +6,7 @@ import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { Sandbox } from '../src/sandbox.ts';
-import { sandboxImage } from '../src/types.ts';
+import { sandboxImage } from '../src/exec.ts';
 import { git, tmp } from './kit.ts';
 
 const up = () =>

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Config, Effect, Schema } from 'effect';
 import { getSha } from './hash.ts';
 import { parseJson } from './read.ts';
-import { makeInfraError, type SandboxError } from './types.ts';
+import { makeInfraError, type SandboxError } from './exec.ts';
 
 const hardened = [
   '-c',

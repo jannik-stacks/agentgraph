@@ -27,7 +27,8 @@ import {
   comment,
   syncWithStarts,
 } from './world.ts';
-import { type SandboxCommand, type Run, type SessionEvent, TrackerError } from '../src/types.ts';
+import { type SandboxCommand } from '../src/exec.ts';
+import { type Run, type SessionEvent, TrackerError } from '../src/types.ts';
 
 const refuse = (p: Proposal) => Effect.succeed({ proposal: p, ok: false, reason: 'branch moved' });
 

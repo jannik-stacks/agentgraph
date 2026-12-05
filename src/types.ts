@@ -1,21 +1,9 @@
-import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
+import { Data, Effect, Formatter, Schema, type Stream, Struct, type Types } from 'effect';
 import { Applied, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
 import { JsonValue, PluginMetadata, ownerPattern } from './meta.ts';
 import { OptionalText, ProposalKind } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
-
-export const sandboxImage = 'agentgraph-sandbox:local';
-
-export const dockerRunArgs = [
-  'run',
-  '--log-driver',
-  'none',
-  '--pull',
-  'never',
-  '--cap-drop=ALL',
-  '--security-opt',
-  'no-new-privileges=true',
-];
+import { CommandLimits, Flag, ResourceUsage } from './exec.ts';
 
 export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
@@ -48,7 +36,6 @@ export const Check = Schema.Struct({
 });
 export type Check = typeof Check.Type;
 
-export const Flag = Schema.optionalKey(Schema.Literal(true));
 const Waiting = Schema.optionalKey(
   Schema.Union([
     Schema.Struct({ on: Schema.Literal('run'), id: Schema.String }),
@@ -188,54 +175,7 @@ export const CommandSettings = Schema.Record(
   Schema.Union([Schema.Boolean, Schema.Array(Schema.String)])
 );
 
-export const CommandLimits = Schema.Struct({
-  memory: Schema.optionalKey(
-    Schema.String.check(
-      Schema.makeFilter(
-        value => {
-          const match = /^(\d+)([bkmg]?)$/i.exec(value);
-          const bytes = match ? Number(match[1]) * 1024 ** 'bkmg'.indexOf((match[2] || 'b').toLowerCase()) : 0;
-          return (bytes >= 6 * 1024 ** 2 && bytes <= 64 * 1024 ** 3) || 'expected a Docker size from 6m to 64g';
-        },
-        { representation: { id: 'docker-size', payload: { minimum: '6m', maximum: '64g' } } }
-      )
-    )
-  ),
-  cpus: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0.01, maximum: 64 }))),
-});
-
 const { TaggedError: makeErrorClass } = Schema;
-export class SandboxError extends makeErrorClass<SandboxError>()('SandboxError', {
-  reason: Schema.Literals(['timeout', 'infra', 'host']),
-  detail: Schema.String,
-}) {
-  override get message() {
-    return this.detail || this.reason;
-  }
-}
-
-export const makeInfraError = (detail: string) => new SandboxError({ reason: 'infra', detail });
-
-export type SandboxCommand = {
-  limits?: typeof CommandLimits.Type;
-  tools?: { url: string; host: string };
-  cmd: string;
-  args: string[];
-  dir: string;
-  graph?: string;
-  home?: string;
-  input?: string;
-  output?: string;
-  readonly?: boolean;
-  env: Record<string, string>;
-  secrets?: Record<string, Redacted.Redacted>;
-  network: 'none' | 'proxy' | 'open';
-  minutes: number;
-};
-
-export const ResourceUsage = Schema.optionalKey(Schema.Struct({ peak: Schema.Number, cpu: Schema.Number, oom: Flag }));
-
-export type CommandExit = { code: number; output: string; used?: typeof ResourceUsage.Type };
 
 export const Checkout = Schema.Struct({
   dir: Schema.String,

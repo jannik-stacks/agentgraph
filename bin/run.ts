@@ -64,7 +64,8 @@ import {
 } from '../src/services.ts';
 import { fileStore, Store, writeIdleRunsCompressed } from '../src/store.ts';
 import { parseLabelPatch, writeStoredRunLabels } from '../src/labels.ts';
-import { formatReason, type RunRecord, isOnSubject, sandboxImage } from '../src/types.ts';
+import { formatReason, type RunRecord, isOnSubject } from '../src/types.ts';
+import { sandboxImage } from '../src/exec.ts';
 
 const manifest = new URL('../package.json', import.meta.url);
 const { version } = parseJson(

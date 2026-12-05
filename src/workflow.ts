@@ -3,7 +3,8 @@ import { parse } from 'yaml';
 import { PositiveInt, type Event, type Issue } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { isRecord } from './meta.ts';
-import { type Agent, CommandLimits, Strings, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
+import { type Agent, Strings, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
+import { CommandLimits } from './exec.ts';
 
 export type Doc<T> = T & { name: string; path: string; body: string };
 

@@ -31,7 +31,7 @@ import { type KeyLocation, keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
 import { Handle, readDigest, Refused, RequestFailure, sent, TrackerBinding } from './requests.ts';
-import { dockerRunArgs, sandboxImage } from './types.ts';
+import { dockerRunArgs, sandboxImage } from './exec.ts';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {

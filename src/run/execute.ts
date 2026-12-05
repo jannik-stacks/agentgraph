@@ -19,15 +19,8 @@ import { isRecord } from '../meta.ts';
 import { readKey } from '../keys.ts';
 import { removeNonFilesUnder, readFileUnder } from '../read.ts';
 import { formatRedactedText, formatSqueezed } from '../context.ts';
-import {
-  type Checkout,
-  formatCause,
-  type SessionSpec,
-  SessionStop,
-  type Trace,
-  type TrackerError,
-  type SandboxError,
-} from '../types.ts';
+import { type Checkout, formatCause, type SessionSpec, SessionStop, type Trace, type TrackerError } from '../types.ts';
+import { type SandboxError } from '../exec.ts';
 
 export type Services = Subjects | Store | Session | Sandbox;
 

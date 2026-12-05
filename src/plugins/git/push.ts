@@ -1,6 +1,7 @@
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { Checkout, SandboxError } from '../../types.ts';
+import { Checkout } from '../../types.ts';
+import { SandboxError } from '../../exec.ts';
 
 const error = SandboxError;
 

@@ -17,16 +17,8 @@ import { readBaseGain, moveSavedWork } from './pull/follow.ts';
 import { findStackBase } from './pull/branch.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
-import {
-  type Outcome,
-  type Run,
-  type SessionStop,
-  type StoreError,
-  type TrackerError,
-  formatCause,
-  makeInfraError,
-  type SandboxError,
-} from '../types.ts';
+import { type Outcome, type Run, type SessionStop, type StoreError, type TrackerError, formatCause } from '../types.ts';
+import { makeInfraError, type SandboxError } from '../exec.ts';
 
 const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 

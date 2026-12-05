@@ -5,17 +5,8 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import {
-  Checkout,
-  Checkpoint,
-  CommandLimits,
-  Flag,
-  Positive,
-  ResourceUsage,
-  Run,
-  SandboxError,
-  StopReason,
-} from './types.ts';
+import { Checkout, Checkpoint, Positive, Run, StopReason } from './types.ts';
+import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
 
 const { TaggedError: makeErrorClass } = Schema;
 export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Schema.String, busy: Flag }) {

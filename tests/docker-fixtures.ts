@@ -7,7 +7,7 @@ import { delimiter, join } from 'node:path';
 import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
 import { type GitOrigin, git, openGitRequests, runInProcess, tmp } from './kit.ts';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
-import { type SandboxCommand, type CommandExit } from '../src/types.ts';
+import { type SandboxCommand, type CommandExit } from '../src/exec.ts';
 
 export const dockerSandbox = (o: GitOrigin & Parameters<typeof dockerRunner>[0]) =>
   Layer.effect(

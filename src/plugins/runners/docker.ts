@@ -29,15 +29,15 @@ import { getCheckoutPaths, readWorktreeAdmin } from '../git.ts';
 import { sandboxPaths, Runner } from '../../sandbox.ts';
 import { engineRoot, isAgentBranch, makeHostEnv, readGit } from '../../git.ts';
 import type { RunnerHost } from '../../plugin.ts';
+import { type Checkout } from '../../types.ts';
 import {
-  type Checkout,
   type SandboxCommand,
   type CommandExit,
   dockerRunArgs,
   sandboxImage,
   makeInfraError,
   SandboxError,
-} from '../../types.ts';
+} from '../../exec.ts';
 
 const networks = { egress: 'agentgraph-sandbox', models: 'agentgraph-models' } as const;
 const Names = Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String)));

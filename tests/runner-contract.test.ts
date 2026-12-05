@@ -6,12 +6,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeModalRunner } from '../examples/plugins/modal/modal.ts';
 import { boxRunner } from '../src/plugins/runners/remote.ts';
 import { Sandbox } from '../src/sandbox.ts';
-import { sandboxImage } from '../src/types.ts';
+import { sandboxImage } from '../src/exec.ts';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { startBoxServer } from './doubles/box.ts';
 import { makeFakeModal } from './doubles/modal.ts';
 import { git, serveSandbox, tmp } from './kit.ts';
-import { type SandboxCommand } from '../src/types.ts';
+import { type SandboxCommand } from '../src/exec.ts';
 
 const origin = () => {
   const dir = tmp('origin');

@@ -1,16 +1,7 @@
 import type { Types } from 'effect';
 import { sumSpend } from './stats.ts';
-import type {
-  CheckEntry,
-  CommandExit,
-  Outcome,
-  Run,
-  RunRecord,
-  SessionStop,
-  TimelineLine,
-  Trace,
-  Verdict,
-} from './types.ts';
+import type { CheckEntry, Outcome, Run, RunRecord, SessionStop, TimelineLine, Trace, Verdict } from './types.ts';
+import type { CommandExit } from './exec.ts';
 
 export const makeOutcomeLine = (step: string, outcome: Outcome, next: Run, failure?: SessionStop['reason']): Trace => ({
   at: new Date().toISOString(),

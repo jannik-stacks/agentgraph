@@ -1,7 +1,8 @@
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { Issue } from '../../event.ts';
-import { Checkout, SandboxError } from '../../types.ts';
+import { Checkout } from '../../types.ts';
+import { SandboxError } from '../../exec.ts';
 
 const Text = Schema.optional(Schema.String);
 const error = SandboxError;
