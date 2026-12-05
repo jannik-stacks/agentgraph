@@ -75,7 +75,7 @@ const findReplaced = async (run: View, call: Context['call']) => {
   return earlier && earlier !== run.branch ? (await findPr(call, earlier, 'closed'))?.number : undefined;
 };
 
-export const formatPullBody = (body: string, replaces?: number, stacksOn?: number) =>
+const formatPullBody = (body: string, replaces?: number, stacksOn?: number) =>
   formatParagraphs([
     body.replace(replaces ? /^(Stacks on|Replaces) #\d+\.?[ \t]*/gim : /^Stacks on #\d+\.?[ \t]*/gim, '').trim(),
     replaces && `Replaces #${replaces}`,
