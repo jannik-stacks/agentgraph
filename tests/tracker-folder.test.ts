@@ -140,7 +140,7 @@ describe('folder watch', () => {
     }
   });
 
-  it('wakes the live run of an issue a plain edit touched, without a sweep', async () => {
+  it('wakes the live run of an issue a new event touched once, without a sweep', async () => {
     const dir = tmp('tracker-wake');
     writeIssueAt(issuePath(dir, 7), '---\ntitle: Greet\nstate: open\nauthor: morgan\nlabels: []\n---\nHello\n');
     const work = makeRun({ id: 'work', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
@@ -158,6 +158,8 @@ describe('folder watch', () => {
       issuePath(dir, 7, 'events.jsonl'),
       `${JSON.stringify(makeTestEvent({ issue: 7, kind: 'label', label: 'docs', actor: 'morgan', trusted: true, at }))}\n`
     );
+    await registry.instancesChanged.folder!({ ...host, instances });
+    await registry.instancesChanged.folder!({ ...host, instances: [] });
     await registry.instancesChanged.folder!({ ...host, instances });
     await registry.instancesChanged.folder!({ ...host, instances: [] });
     expect(woken).toEqual(['work']);

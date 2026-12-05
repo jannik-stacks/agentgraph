@@ -18,7 +18,7 @@ import { waitForLock } from '../../../src/owner.ts';
 import { definePlugin, engine, makePlugin, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
 import { ReadComment } from '../comments.ts';
 import type { Proposal } from '../../../src/proposal.ts';
-import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../../../src/read.ts';
+import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readFileUnder, readOrUndefined, readRecordSync, writeFileUnder } from '../../../src/read.ts';
 import { formatInstanceFlags } from '../../../src/status.ts';
 import { writeFileAtomic } from '../../../src/store.ts';
 import {
@@ -173,11 +173,15 @@ const takeStarts = definePlugin({
           const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
           first = false;
           await takeStartEvents(starts, events, { dir, since });
-          for (const n of new Set(events.filter(m => m.trusted && !m.bot).map(m => m.issue)))
+          const woken = new Set<string>(JSON.parse((await readFileUnder(dir, 'woken.json')) ?? '[]'));
+          const fresh = events.filter(m => m.trusted && !m.bot && !woken.has(m.id));
+          for (const n of new Set(fresh.map(m => m.issue)))
             for (const r of await call(engine.listRuns, { instance: i.name, subject: String(n), live: true }))
               await call(engine.wakeRun, { id: r.id, instance: i.name }).catch((e: unknown) => {
                 if (!(e instanceof Refused)) throw e;
               });
+          const kept = [...found.filter(m => woken.has(m.id)), ...fresh].map(m => m.id);
+          await writeFileUnder(dir, 'woken.json', JSON.stringify([...new Set(kept)]));
         };
         const watch = (poke: () => void) => watchEdits(tracker.dir, poke);
         const from = async () =>
