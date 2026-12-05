@@ -28,7 +28,6 @@ const serveWorld = (where: ReturnType<typeof world>, more: Partial<ServedInstanc
   graph: merging,
   tracker: 'folder',
   drive: async () => [],
-  sweep: () => {},
   ...more,
 });
 

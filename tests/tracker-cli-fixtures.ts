@@ -49,7 +49,6 @@ export const takeFolderStarts = async (
     tracker: 'folder',
     instancesChanged: { folder: more => instancesChanged.folder!({ data, env: {}, ...more }) },
     drive: instruction => main({ graph: sandboxGraph, issue: 'all', data, instruction, queue: true, setup }, services),
-    sweep: () => {},
   });
   await watching.stop();
 };

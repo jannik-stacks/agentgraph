@@ -218,7 +218,6 @@ describe('coworker', () => {
       graph,
       tracker: 'folder',
       drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
-      sweep: () => {},
     });
     await test(callAs('teller')).finally(() => watching.stop());
   };

@@ -23,7 +23,6 @@ export type ServedInstance = {
   graph: Pick<Graph, 'workflows' | 'commands' | 'trust' | 'agents'>;
   data: string;
   drive: (instruction: Instruction) => Promise<RunRecord[]>;
-  sweep: () => void;
 };
 
 const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
@@ -57,7 +56,6 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     const [run] = await i.drive(instruction).catch((e: Error & { busy?: true }) => {
       throw new Refused({ reason: e.message, ...(e.busy && { busy: e.busy }) });
     });
-    i.sweep();
     if (run && isOnSubject(run)) return view(i, run);
     throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
   };

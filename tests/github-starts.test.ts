@@ -245,7 +245,6 @@ describe('github starts', () => {
       tracker: 'github',
       instancesChanged: { github: more => registry.instancesChanged.github!({ ...host, ...more }) },
       drive: async () => [],
-      sweep: () => {},
     });
     await expect(served).rejects.toThrow(/^github: instances.changed failed: /);
     await expect(served).rejects.toThrow(why);

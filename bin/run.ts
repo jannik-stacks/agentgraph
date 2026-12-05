@@ -609,8 +609,7 @@ function makeServedInstance(
   setup: Awaited<ReturnType<typeof makeTrackerSetup>>,
   scope: () => InstanceEnv,
   graph: () => Graph,
-  drive: ServedInstance['drive'],
-  more: Partial<Pick<ServedInstance, 'sweep'>> = {}
+  drive: ServedInstance['drive']
 ): ServedInstance {
   return {
     name: basename(i.dir),
@@ -626,8 +625,6 @@ function makeServedInstance(
     ...(setup.dir !== undefined && { dir: setup.dir }),
     instancesChanged: setup.instancesChanged,
     drive,
-    sweep: () => {},
-    ...more,
   };
 }
 
@@ -921,7 +918,6 @@ async function serveLocked(
     );
   const sync = () =>
     startHere({}).catch((e: unknown) => (halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])));
-  let woken: AbortController | undefined;
   let loaded: Graph | undefined;
   let unserve: (() => unknown) | undefined;
   try {
@@ -940,8 +936,7 @@ async function serveLocked(
         setup,
         () => scope,
         () => loaded!,
-        instruction => startHere({ instruction, queue: true }),
-        { sweep: () => woken?.abort() }
+        instruction => startHere({ instruction, queue: true })
       );
       if (loaded && !unserve) unserve = await watching.serve(served).catch((e: Error) => fail(tag + e.message, 1));
       if (why) console.error(tag + why);
@@ -966,11 +961,7 @@ async function serveLocked(
         }
       }
       if (values.once || stopping.signal.aborted) break;
-      woken = new AbortController();
-      await sleep(current.every * 60_000, undefined, {
-        signal: AbortSignal.any([stopping.signal, woken.signal]),
-      }).catch(() => {});
-      woken = undefined;
+      await sleep(current.every * 60_000, undefined, { signal: stopping.signal }).catch(() => {});
       if (stopping.signal.aborted) break;
       const last = scope;
       try {

@@ -211,7 +211,6 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
       graph: hooked,
       tracker: 'folder',
       drive: async () => [],
-      sweep: () => {},
     });
     const stopped = await run(driveStored(w, fresh(), hooked));
     await watching.stop();
@@ -254,7 +253,6 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
       tracker: 'folder',
       instancesChanged: { overrun: more => registry.instancesChanged.overrun!({ data: where.data, env: {}, ...more }) },
       drive: instruction => run(runInstruction(hooked, instruction, undefined, true)),
-      sweep: () => {},
     });
     await run(runSteps(w, fresh(), hooked));
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(8) })));

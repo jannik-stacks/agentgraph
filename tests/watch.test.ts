@@ -186,7 +186,6 @@ const makeServed = (plugin: string, name: string) => ({
   graph,
   tracker: plugin,
   drive: async () => [],
-  sweep: () => {},
 });
 
 describe('watch', () => {

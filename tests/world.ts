@@ -157,7 +157,6 @@ export const takeStarts = async (
     tracker: 'folder',
     instancesChanged: { folder: more => instancesChanged.folder!({ data: where.data, env: {}, ...more }) },
     drive,
-    sweep: () => {},
   });
   await watching.stop();
 };

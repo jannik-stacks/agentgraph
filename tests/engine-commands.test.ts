@@ -33,7 +33,6 @@ describe('engine commands', () => {
       rmSync(join(data, 'plugins', 'commander'), { recursive: true, force: true });
       const registry = await load();
       const { run } = services(where, []);
-      let sweeps = 0;
       const watching = makeWatchHost();
       await watching.serve({
         name: 'a',
@@ -44,7 +43,6 @@ describe('engine commands', () => {
         tracker: 'folder',
         instancesChanged: { commander: more => registry.instancesChanged.commander!({ ...host, ...more }) },
         drive: instruction => run(runInstruction(small, instruction, undefined, true)),
-        sweep: () => void sweeps++,
       });
       await watching.stop();
       const path = join(host.data, 'plugins', 'commander', 'result.json');
@@ -57,7 +55,7 @@ describe('engine commands', () => {
           Effect.map(lines => lines.flatMap(t => ('call' in t ? [[t.call.verb, t.call.source.actor]] : [])))
         )
       );
-      expect([result, sweeps, stored?.status, calls]).toEqual([
+      expect([result, stored?.status, calls]).toEqual([
         {
           started: expect.objectContaining({ workflow: 'issue', parent: 'commander', status: 'running' }),
           read: id,
@@ -65,7 +63,6 @@ describe('engine commands', () => {
           told: id,
           missing: 'no run nope',
         },
-        3,
         'stopped',
         [
           ['start', 'commander'],
@@ -93,7 +90,6 @@ describe('engine commands', () => {
       graph: merging,
       tracker: 'folder',
       drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
-      sweep: () => {},
     });
     const moved = await callAs('mover')(engine.moveRun, { id: 'run-7', ...move }).then(r => r.status);
     await watching.stop();
@@ -123,7 +119,6 @@ describe('engine commands', () => {
       graph: merging,
       tracker: 'folder',
       drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
-      sweep: () => {},
     });
     const call = callAs('asker');
     const told = await call(engine.tellRun, { id: 'run-7', text: 'please undo the greeting' });
@@ -162,7 +157,6 @@ describe('engine commands', () => {
       graph: both,
       tracker: 'folder',
       drive: instruction => run(runInstruction(both, instruction, undefined, true)),
-      sweep: () => {},
     });
     await callAs('github')(engine.stopRun, { id: 'run-7', reply: 7, why: 'closed' });
     await watching.stop();
@@ -200,7 +194,6 @@ describe('engine commands', () => {
       graph: twice,
       tracker: 'folder',
       drive: instruction => run(runInstruction(twice, instruction, undefined, true)),
-      sweep: () => {},
     });
     const move = { id: 'run-7', reply: 7, at: '2026-10-16T00:00:05.000Z', move: 'pass' } as const;
     const moveTwice = async (keys: [string, string]) => {
@@ -252,7 +245,6 @@ describe('engine commands', () => {
       graph: merging,
       tracker: 'folder',
       drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
-      sweep: () => {},
     });
     const tell = (at: string) =>
       callAs('teller')(engine.tellRun, { id: 'run-7', text: 'hi', at }).then(
@@ -283,7 +275,6 @@ describe('engine commands', () => {
       graph: merging,
       tracker: 'folder',
       drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
-      sweep: () => {},
     });
     const tell = callAs('teller');
     await tell(engine.tellRun, { id: 'run-7', text: 'one', comment: 'c1', reply: 8 } as never);
@@ -312,7 +303,6 @@ describe('engine commands', () => {
       graph: guarded,
       tracker: 'folder',
       drive: instruction => run(runInstruction(guarded, instruction, undefined, true)),
-      sweep: () => {},
     });
     const stop = (actor: string) =>
       callAs('github')(engine.stopRun, { id: 'run-7', why: 'closed', actor }).then(
@@ -360,7 +350,6 @@ describe('engine commands', () => {
         graph: merging,
         tracker: 'folder',
         drive: async () => [],
-        sweep: () => {},
       });
     await serve('b', b);
     await serve('a', a);
@@ -388,7 +377,6 @@ describe('engine commands', () => {
       graph: merging,
       tracker: 'folder',
       drive: async () => [],
-      sweep: () => {},
     });
     const write = (input: object) =>
       callAs('noter')(engine.writeTrace, input as never).catch((e: { reason: string }) => e.reason);
@@ -427,7 +415,6 @@ describe('engine commands', () => {
       graph: merging,
       tracker: 'folder',
       drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
-      sweep: () => {},
     });
     const refused = await callAs('ender')(engine.endSession, { id: 'run-7', why: 'enough' }).catch(
       (e: { reason: string }) => e.reason
