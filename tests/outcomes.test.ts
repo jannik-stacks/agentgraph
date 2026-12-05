@@ -5,6 +5,7 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Issue } from '../src/event.ts';
 import {
+  removeReplaced,
   writeOutcomes,
   takeDrafts,
   makeOutcomeTools,
@@ -343,6 +344,18 @@ describe('required outcomes', () => {
     await takeDrafts(run('merge'), w.context, true);
     await writePendingOutcomes('main', w.context);
     expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'comment', body: 'Merged.' }]);
+  });
+
+  it('cancels an older pending label write when a proposal on the same label lands', async () => {
+    let down = true;
+    const w = makeWorld({ refuse: () => (down ? 'down' : undefined) });
+    await writeOutcomes(run('implement'), w.context);
+    await w.tools.label.run({ add: ['ready'], remove: ['old'] }, w.at(run('implement')));
+    await w.pass(run('implement'), run('merge'));
+    down = false;
+    await removeReplaced({ kind: 'label', remove: ['ready'] }, { run: 'r1', issue: 7 }, w.context);
+    await writePendingOutcomes('main', w.context);
+    expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'label', add: [], remove: ['old'] }]);
   });
 
   it('merges its own ensure and status fields across settings, workflow and step', async () => {

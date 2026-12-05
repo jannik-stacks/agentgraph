@@ -43,6 +43,7 @@ import {
 } from '../../../src/plugins/status.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
 import {
+  removeReplaced,
   writeOutcomes,
   takeDrafts,
   makeOutcomeTools,
@@ -831,7 +832,14 @@ export const folder = () => ({
       events: ({ cursor }, { tracker }) => makeFolder(tracker).events(cursor),
       base: (_, { tracker }) => makeFolder(tracker).base,
       readPull: ({ branch }, { tracker, subject }) => makeFolder(tracker).readPull(readIssueNumber(subject), branch),
-      write: (payload, host) => makeFolder(host.tracker).write(payload, host),
+      write: (payload, host) =>
+        Effect.tap(makeFolder(host.tracker).write(payload, host), a =>
+          Effect.promise(async () =>
+            a.ok && payload.link
+              ? removeReplaced(payload.proposal, { run: payload.link.run, issue: Number(host.subject.id) }, host)
+              : undefined
+          )
+        ),
       findWrite: (payload, host) => makeFolder(host.tracker).findWrite(payload, host),
       setStatus: (payload, host) => makeFolder(host.tracker).setStatus(payload, host),
       setHeader: (payload, host) => makeFolder(host.tracker).setHeader(payload, host),

@@ -53,6 +53,7 @@ import {
   writeIssueStatus,
 } from './status.ts';
 import {
+  removeReplaced,
   writeOutcomes,
   takeDrafts,
   makeOutcomeTools,
@@ -1675,7 +1676,14 @@ export const github = ({
           base: (_, host) => readGithub(host).reads.base,
           write: (payload, host) =>
             Effect.tap(readGithub(host).writes.write(payload, host), a =>
-              writePullLink(host.files.dir, payload.proposal, a, host.subject.id)
+              Effect.andThen(
+                writePullLink(host.files.dir, payload.proposal, a, host.subject.id),
+                Effect.promise(async () =>
+                  a.ok && payload.link
+                    ? removeReplaced(payload.proposal, { run: payload.link.run, issue: Number(host.subject.id) }, host)
+                    : undefined
+                )
+              )
             ),
           findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
           setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),

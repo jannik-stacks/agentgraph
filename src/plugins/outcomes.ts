@@ -270,7 +270,9 @@ const trimReplaced = (older: Pending, newer: Pending): Pending[] => {
   return add.length + remove.length > 0 ? [{ ...older, input: { add, remove } }] : [];
 };
 
-const addPending = (pending: Pending[], newer: Pending) => [...pending.flatMap(o => trimReplaced(o, newer)), newer];
+const trimPending = (pending: Pending[], newer: Pending) => pending.flatMap(o => trimReplaced(o, newer));
+
+const addPending = (pending: Pending[], newer: Pending) => [...trimPending(pending, newer), newer];
 
 export const takeDrafts = async (run: View, c: Context, passed?: boolean) => {
   const { attempt } = run;
@@ -285,6 +287,18 @@ export const takeDrafts = async (run: View, c: Context, passed?: boolean) => {
     return { ...stored, pending, frozen: { attempt, step: run.step, ...(ensure && { ensure }), drafts: placed } };
   });
   return taken;
+};
+
+export const removeReplaced = async (
+  proposal: Proposal,
+  at: { run: string; issue: number },
+  c: Pick<Context, 'call' | 'files'>
+) => {
+  if (proposal.kind !== 'label' && proposal.kind !== 'field') return;
+  const { kind, ...input } = proposal;
+  const newer = { tool: kind, input, issue: at.issue } as Pending;
+  const run = (await c.call(engine.readRun, { id: at.run }).catch(() => undefined))?.run;
+  if (run) await changeStored(c.files.dir, run, s => s.pending && { ...s, pending: trimPending(s.pending, newer) });
 };
 
 export const writePendingOutcomes = async (instance: string, c: Context) => {
