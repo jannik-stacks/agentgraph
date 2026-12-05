@@ -420,13 +420,13 @@ const tools: Record<string, { summary: (input: Input) => string; Body: Component
   notes_add: { summary: i => str(i.title), Body: NoteAdd },
 };
 
-export const toolName = (tool: string) => tool.replace(/^agentgraph_/, '');
+export const formatToolName = (tool: string) => tool.replace(/^agentgraph_/, '');
 
-const known = (tool: string) => tools[toolName(tool).toLowerCase()];
+const known = (tool: string) => tools[formatToolName(tool).toLowerCase()];
 const record = (input: unknown): Input =>
   input && typeof input === 'object' && !Array.isArray(input) ? (input as Input) : { value: input };
 
-export const toolSummary = (tool: string, input: unknown) =>
+export const formatToolSummary = (tool: string, input: unknown) =>
   known(tool)?.summary(record(input)) ?? clip(JSON.stringify(input)?.replace(/\s+/g, ' ') ?? '');
 
 export const ToolBody = ({

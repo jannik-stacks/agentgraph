@@ -70,9 +70,9 @@ const typical =
     return pass;
   };
 
-const one = (when: unknown, item: () => ReturnType<typeof scenarios>[number]) => (when ? [item()] : []);
+const one = (when: unknown, item: () => ReturnType<typeof makeScenarios>[number]) => (when ? [item()] : []);
 
-export const scenarios = (w: Workflow, checks: Fixture['checks']): { label: string; next: Policy }[] => {
+export const makeScenarios = (w: Workflow, checks: Fixture['checks']): { label: string; next: Policy }[] => {
   const retried = w.steps.find(s => !waits(s) && s.tries > 1);
   const tried = retried ?? w.steps.find(s => !waits(s));
   const loop = w.steps.find(s => isAgent(s) && s.back?.rounds !== undefined);
@@ -106,7 +106,7 @@ export const scenarios = (w: Workflow, checks: Fixture['checks']): { label: stri
   ];
 };
 
-export const simulate = (
+export const runScenario = (
   w: Workflow,
   next: Policy,
   engine: Pick<typeof WorkflowModule, 'begin' | 'transition'>

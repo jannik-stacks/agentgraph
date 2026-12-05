@@ -26,7 +26,7 @@ export type WorkflowLayoutLane = {
 
 export type Start = { workflow: string; step: string; target: string };
 
-export const layout = (
+export const makeWorkflowLayout = (
   graphs: { workflow: string; graph: WorkflowGraph }[],
   starts: Start[],
   hidden: ReadonlySet<string>

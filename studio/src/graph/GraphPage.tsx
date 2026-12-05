@@ -7,10 +7,10 @@ import { fixtures } from 'virtual:fixtures';
 import { served } from 'virtual:served';
 import { isOnSubject } from '../../../src/types.ts';
 import { makeWorkflowGraph } from './graph.ts';
-import { queryParam, getRunsAtom, selectedStepAtom, shown } from '../state.ts';
+import { makeQueryParamAtom, getRunsAtom, selectedStepAtom, shown } from '../state.ts';
 import { Problems } from '../Problems.tsx';
 import { accent, AutoHeight, Combobox, Muted, Select } from '../ui.tsx';
-import { layout, type Start } from './layout.ts';
+import { makeWorkflowLayout, type Start } from './layout.ts';
 import {
   Frame,
   type FrameFlowNode,
@@ -28,9 +28,9 @@ import { StepDetails, WorkflowDetails } from './StepDetails.tsx';
 import { splitSelection } from './trail.ts';
 import { makeRunStory, makeRunTrail, makeWorkflowRunVisits } from './visits.ts';
 
-const graphParam = queryParam('graph');
-const runParam = queryParam('run');
-const hideParam = queryParam('hide');
+const graphParam = makeQueryParamAtom('graph');
+const runParam = makeQueryParamAtom('run');
+const hideParam = makeQueryParamAtom('hide');
 
 const panelAtom = atomWithStorage('agentgraph.stepPanel', 320, undefined, { getOnInit: true });
 const panelWidth = (w: number) => Math.round(Math.min(Math.max(w, 260), 720, innerWidth * 0.7));
@@ -172,7 +172,7 @@ const Canvas = ({
         ),
       ].map(({ node, target }) => ({ workflow, step: node.step, target: target.workflow }));
     });
-    return layout(graphs, starts, hidden);
+    return makeWorkflowLayout(graphs, starts, hidden);
   }, [graphs, hidden]);
   const { nodes, edges } = useMemo(() => {
     const nodes: Node[] = [];

@@ -1,6 +1,6 @@
 import { useAtom } from 'jotai';
 import { lazy, Suspense, useMemo } from 'react';
-import { queryParam } from '../state.ts';
+import { makeQueryParamAtom } from '../state.ts';
 import { usePluginData } from '../plugins.ts';
 import { ResultTable } from './ResultTable.tsx';
 import { ResultsData } from './data.ts';
@@ -9,8 +9,11 @@ import { Button, Help, Live, Loading, Muted, Select } from '../ui.tsx';
 const ResultChart = lazy(() => import('./ResultChart.tsx'));
 
 const params = Object.fromEntries(
-  ['view', 'by', 'trend', 'dead', 'y', 'x', 'color', 'facet', 'run'].map(k => [k, queryParam(k)])
-) as Record<'view' | 'by' | 'trend' | 'dead' | 'y' | 'x' | 'color' | 'facet' | 'run', ReturnType<typeof queryParam>>;
+  ['view', 'by', 'trend', 'dead', 'y', 'x', 'color', 'facet', 'run'].map(k => [k, makeQueryParamAtom(k)])
+) as Record<
+  'view' | 'by' | 'trend' | 'dead' | 'y' | 'x' | 'color' | 'facet' | 'run',
+  ReturnType<typeof makeQueryParamAtom>
+>;
 
 const optionHints: Record<string, string> = {
   none: 'All runs together.',

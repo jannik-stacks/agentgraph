@@ -5,7 +5,7 @@ import type { Step, Workflow } from '../../../src/workflow.ts';
 import { Code, Markdown } from '../Markdown.tsx';
 import { RunLine } from '../runs/rows.tsx';
 import { runAtom, getRunsAtom } from '../state.ts';
-import { atLink } from '../runs/trace.ts';
+import { makeRunLink } from '../runs/trace.ts';
 import { accent, cx, Field, Fields, Link, Live, Tooltip } from '../ui.tsx';
 import { checkModeTips, Section, Term, To } from './panel.tsx';
 import type { Fixture, RunDrawnOnWorkflow } from './scenarios.ts';
@@ -108,7 +108,7 @@ const CheckItem = ({
               >
                 {source ? (
                   <Link
-                    href={atLink(run!, source.at)}
+                    href={makeRunLink(run!, source.at)}
                     className={cx(resultLook, 'rounded hover:bg-zinc-100 dark:hover:bg-zinc-800')}
                   >
                     {resultText}

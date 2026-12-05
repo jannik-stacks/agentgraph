@@ -8,12 +8,12 @@ import { Code, Markdown } from '../Markdown.tsx';
 import { RunResultBadge, RunResultLines } from '../results/ResultTable.tsx';
 import { dataParam, makeInstanceHref, runAction, runAtom, runResultsAtom, shown } from '../state.ts';
 import { accent, Badge, cx, Disclosure, Link, Live, Tooltip } from '../ui.tsx';
-import { Raw, ToolBody, toolName, toolSummary } from './tools.tsx';
+import { Raw, ToolBody, formatToolName, formatToolSummary } from './tools.tsx';
 import {
-  atLink,
-  detail,
+  makeRunLink,
+  formatOutcome,
   formatCheckValue,
-  graphLink,
+  makeGraphLink,
   makeRunKey,
   type TraceLineWithKey,
   type SessionTraceLines,
@@ -206,9 +206,9 @@ const events: { [T in Event['type']]: (e: Extract<Event, { type: T }>) => Row } 
     summary: (
       <>
         <Tooltip tip={tips.line.tool}>
-          <Badge>{toolName(e.name)}</Badge>
+          <Badge>{formatToolName(e.name)}</Badge>
         </Tooltip>{' '}
-        {toolSummary(e.name, e.input)}
+        {formatToolSummary(e.name, e.input)}
         {e.denied && muted(' denied')}
         {e.ok === false && !e.denied && muted(' failed')}
         {e.exit !== undefined && muted(` exit ${e.exit}`)}
@@ -338,12 +338,12 @@ const lines: {
       <>
         <Pill of="outcome" kind={line.outcome.kind} />
         {muted(` then ${line.run.step}, ${line.run.status}, try ${line.run.tries}`)}
-        {detail(line.outcome) && muted(`: ${short(detail(line.outcome))}`)}
+        {formatOutcome(line.outcome) && muted(`: ${short(formatOutcome(line.outcome))}`)}
       </>
     ),
-    body: detail(line.outcome) && (
+    body: formatOutcome(line.outcome) && (
       <p className="max-w-4xl py-0.5 pl-4 break-words whitespace-pre-wrap text-zinc-600 dark:text-zinc-400">
-        {detail(line.outcome)}
+        {formatOutcome(line.outcome)}
       </p>
     ),
   }),
@@ -440,7 +440,7 @@ const sessionRow = (
   };
 };
 
-export const statusTip = (
+export const formatStatusTip = (
   run: Pick<RunRecord, 'replyTo' | 'subject' | 'status' | 'step' | 'tries' | 'reason' | 'waiting'>
 ) => {
   const at = `issue #${run.replyTo?.[0]?.issue ?? run.subject?.id}`;
@@ -505,7 +505,7 @@ const RunInfo = ({ r }: { r: ServedRun }) => {
 
 export const RunLine = ({ r }: { r: ServedRun }) => (
   <Link
-    href={atLink(r.run.id, undefined, r.data)}
+    href={makeRunLink(r.run.id, undefined, r.data)}
     instance={r.instance}
     className="flex min-w-0 items-baseline gap-x-2 rounded px-1 py-0.5 font-mono transition-colors text-[11px] hover:bg-zinc-100 dark:hover:bg-zinc-800"
   >
@@ -534,7 +534,8 @@ const makeVisitRows = (r: ServedRun, trace: TimelineLine[], expand: boolean, tar
       ...('applied' in part && {
         summary: (
           <>
-            {row.summary} <CopyLink href={atLink(run.id, part.applied.at ?? part.at, r.data)} instance={r.instance} />
+            {row.summary}{' '}
+            <CopyLink href={makeRunLink(run.id, part.applied.at ?? part.at, r.data)} instance={r.instance} />
           </>
         ),
       }),
@@ -603,12 +604,12 @@ export const runRow = (r: ServedRun, open = false, expand = false, target?: Time
           <Issue r={r} />
         </Col>
         <Col className="w-[9ch]">
-          <Link href={atLink(run.id, undefined, r.data)} instance={r.instance} className="font-medium underline">
+          <Link href={makeRunLink(run.id, undefined, r.data)} instance={r.instance} className="font-medium underline">
             {run.workflow}
           </Link>
         </Col>
         <Col className="w-[10ch]">
-          <Tooltip tip={statusTip(run)} focusable>
+          <Tooltip tip={formatStatusTip(run)} focusable>
             {flag(run.status, run.status !== 'done')}
           </Tooltip>
           {r.run.status === 'running' && (
@@ -618,7 +619,7 @@ export const runRow = (r: ServedRun, open = false, expand = false, target?: Time
           )}
         </Col>
         <Col className="w-[16ch] text-zinc-500">at {run.step}</Col>
-        <Link href={graphLink(r, target?.step ?? run.step)} instance={r.instance} className="shrink-0 underline">
+        <Link href={makeGraphLink(r, target?.step ?? run.step)} instance={r.instance} className="shrink-0 underline">
           graph
         </Link>
         <Col className="w-[13ch] text-right text-zinc-500">

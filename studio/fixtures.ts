@@ -7,7 +7,7 @@ import type { Plugin } from 'vite';
 import { Effect, Result, Stream, Struct } from 'effect';
 import { readRequestUser } from './auth.ts';
 import { makeServedGraphs, readModule, readQuery, servedIds, writeJson } from './served.ts';
-import { type Fixture, scenarios, simulate } from './src/graph/scenarios.ts';
+import { type Fixture, makeScenarios, runScenario } from './src/graph/scenarios.ts';
 import { findTraceLinks, makeRunSummary, mergeLines, pickListedRun } from './src/runs/trace.ts';
 import { findLinkedRun } from './src/runs/locate.ts';
 import type * as ResultsModule from '../bin/results.ts';
@@ -166,7 +166,10 @@ export const makeStudioDevApiPlugin = (
           id: `${graph}/${workflow.name}`,
           workflow: { ...workflow, path: `${graph}/workflows/${workflow.name}.md` },
           checks,
-          runs: scenarios(workflow, checks).map(({ label, next }) => ({ label, ...simulate(workflow, next, engine) })),
+          runs: makeScenarios(workflow, checks).map(({ label, next }) => ({
+            label,
+            ...runScenario(workflow, next, engine),
+          })),
         }));
       });
       const real: Fixture[] = (await reader.read()).flatMap(({ title, graph }) =>

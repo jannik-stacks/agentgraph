@@ -50,7 +50,7 @@ export const pageAtom = atom(get => {
   return { route, id: route && id ? decodeURIComponent(id) : null };
 });
 
-export const queryParam = (key: string) =>
+export const makeQueryParamAtom = (key: string) =>
   atom(
     get => get(locationAtom).query.get(key),
     (get, set, value: string | null) => {
@@ -62,7 +62,7 @@ export const queryParam = (key: string) =>
     }
   );
 
-export const selectedStepAtom = queryParam('step');
+export const selectedStepAtom = makeQueryParamAtom('step');
 
 const loads = new Map<() => void, { follows: readonly string[]; instance: string | undefined }>();
 
@@ -153,7 +153,7 @@ const openOnce = <T>(
 export const getRunsAtom = (instance = shown?.name) =>
   openOnce('runs', undefined, () => runAction(actions => actions.runs(), undefined, instance), instance);
 
-export const dataParam = queryParam('data');
+export const dataParam = makeQueryParamAtom('data');
 
 export const runResultsAtom = (data?: string | null, instance = shown?.name, run?: string) =>
   openOnce(

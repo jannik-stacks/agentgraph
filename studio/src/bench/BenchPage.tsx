@@ -2,7 +2,7 @@ import { useAtom } from 'jotai';
 import { Schema } from 'effect';
 import { type ReactNode, useMemo } from 'react';
 import { Button, cx, Disclosure, Live, MultiSelect, Muted, Select, Tooltip, useScrollFade } from '../ui.tsx';
-import { queryParam } from '../state.ts';
+import { makeQueryParamAtom } from '../state.ts';
 import { usePluginData } from '../plugins.ts';
 import { ResultTable } from '../results/ResultTable.tsx';
 import { getMean } from '../../../src/stats.ts';
@@ -30,17 +30,17 @@ import { Forest, BenchRunLink, BenchExcludeButton } from './Forest.tsx';
 import { Scatter } from './Scatter.tsx';
 
 const params = {
-  w: queryParam('w'),
-  x: queryParam('x'),
-  where: queryParam('where'),
-  by: queryParam('by'),
-  color: queryParam('color'),
-  cache: queryParam('cache'),
-  infra: queryParam('infra'),
-  excluded: queryParam('excluded'),
-  drop: queryParam('drop'),
-  point: queryParam('point'),
-  name: queryParam('name'),
+  w: makeQueryParamAtom('w'),
+  x: makeQueryParamAtom('x'),
+  where: makeQueryParamAtom('where'),
+  by: makeQueryParamAtom('by'),
+  color: makeQueryParamAtom('color'),
+  cache: makeQueryParamAtom('cache'),
+  infra: makeQueryParamAtom('infra'),
+  excluded: makeQueryParamAtom('excluded'),
+  drop: makeQueryParamAtom('drop'),
+  point: makeQueryParamAtom('point'),
+  name: makeQueryParamAtom('name'),
 };
 const names = Object.keys(defaultBenchScoreWeights) as (keyof typeof defaultBenchScoreWeights)[];
 const tones = [

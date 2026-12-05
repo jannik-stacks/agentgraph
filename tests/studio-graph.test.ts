@@ -14,8 +14,12 @@ type Row = {
   backs: { points: Point[] }[];
 };
 
-const { layout } = await studioModule<{
-  layout: (graphs: { workflow: string; graph: WorkflowGraph }[], starts: [], hidden: Set<string>) => { rows: Row[] };
+const { makeWorkflowLayout } = await studioModule<{
+  makeWorkflowLayout: (
+    graphs: { workflow: string; graph: WorkflowGraph }[],
+    starts: [],
+    hidden: Set<string>
+  ) => { rows: Row[] };
 }>('graph/layout.ts');
 type Chip = { kind: string; glyph?: string; label: string; tip: string };
 const { makeStepChips, splitStepChips } = await studioModule<{
@@ -42,7 +46,7 @@ const makeGraphs = (list: readonly Fixture[]) =>
 
 describe('studio graph', () => {
   it.each(SHOWN)('%s: places each step once, apart from the others, inside its own row', (_, list) => {
-    const { rows } = layout(makeGraphs(list), [], new Set());
+    const { rows } = makeWorkflowLayout(makeGraphs(list), [], new Set());
     const boxes = rows.flatMap(r => r.nodes);
     expect(
       boxes.flatMap((a, i) => boxes.slice(i + 1).flatMap(b => (overlaps(a.box, b.box) ? [`${a.id} ${b.id}`] : [])))
@@ -55,7 +59,7 @@ describe('studio graph', () => {
   });
 
   it.each(SHOWN)('%s: routes each way back inside its row without crossing a node', (_, list) => {
-    const { rows } = layout(makeGraphs(list), [], new Set());
+    const { rows } = makeWorkflowLayout(makeGraphs(list), [], new Set());
     const bad = rows.flatMap(row =>
       row.backs.flatMap(({ points }) =>
         points.flatMap((p, i) => {

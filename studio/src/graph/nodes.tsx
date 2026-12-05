@@ -13,7 +13,7 @@ import type { ReactNode } from 'react';
 import type { WorkflowGraph } from './graph.ts';
 import { formatReason } from '../../../src/types.ts';
 import type { RunDrawnOnWorkflow } from './scenarios.ts';
-import { statusTip } from '../runs/rows.tsx';
+import { formatStatusTip } from '../runs/rows.tsx';
 import { selectedStepAtom } from '../state.ts';
 import { accent, cx, TipBubble, Tooltip, useTip } from '../ui.tsx';
 import { type Chip, type ChipKind, getStepDoerKind, makeStepChips, splitStepChips } from './chips.ts';
@@ -213,7 +213,7 @@ export const StepCard = ({
         <Tooltip
           tip={
             here
-              ? statusTip(here)
+              ? formatStatusTip(here)
               : `${status}. Click the step for its runs; hover a run's status for what it waits for.`
           }
           className="block"

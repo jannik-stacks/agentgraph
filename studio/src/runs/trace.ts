@@ -36,7 +36,7 @@ export const formatCheckValue = ({ value, share }: Pick<CheckResult, 'value' | '
     ...(share === undefined ? [] : [`${Math.round(share * 100)}% of items passed`]),
   ].join(', ');
 
-export const detail = (o: Outcome) =>
+export const formatOutcome = (o: Outcome) =>
   o.kind === 'failed'
     ? [
         ...o.checks.map(c => `${c.check} failed`),
@@ -147,7 +147,7 @@ export const splitTraceIntoVisitedSteps = (trace: TimelineLine[]) => {
   return visits;
 };
 
-export const lineAt = (trace: TimelineLine[], at: string | null) =>
+export const findLineAt = (trace: TimelineLine[], at: string | null) =>
   at === null
     ? undefined
     : (trace.find(l => 'applied' in l && l.applied.at === at) ??
@@ -160,14 +160,14 @@ export const appendQueryParam = (href: string, key: string, value: string | null
 
 export const makeRunKey = (instance: string | undefined, id: string) => JSON.stringify([instance ?? '', id]);
 
-export const atLink = (run: string, at?: string, data?: string | null) =>
+export const makeRunLink = (run: string, at?: string, data?: string | null) =>
   appendQueryParam(`/runs/${encodeURIComponent(run)}${at ? `?at=${at}` : ''}`, 'data', data);
 
-export const graphLink = (r: ServedRun, step: string) =>
+export const makeGraphLink = (r: ServedRun, step: string) =>
   `/graph?run=${encodeURIComponent(`${r.fixture}:${r.run.id}`)}&step=${encodeURIComponent(`${r.run.workflow}/${step}`)}`;
 
-export const locatedLink = (found: Located) =>
-  'run' in found ? atLink(found.run, found.at) : `/runs?issue=${found.issue}`;
+export const makeLocatedLink = (found: Located) =>
+  'run' in found ? makeRunLink(found.run, found.at) : `/runs?issue=${found.issue}`;
 
 export const isGitHubRef = (text: string) =>
   /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/(?:issues|pull)\/\d+\S*$/.test(text) || /^\d{7,}$/.test(text);

@@ -33,7 +33,7 @@ Object.assign(globalThis, { location: new URL('http://localhost/runs') });
 const rows = await studioModule<{
   runRow: (r: ServedRun, open?: boolean, expand?: boolean, target?: Trace) => Row;
 }>('runs/rows.tsx');
-const { lineAt, findTraceLinks, locatedLink, isGitHubRef, makeRunSummary, detail } =
+const { findLineAt, findTraceLinks, makeLocatedLink, isGitHubRef, makeRunSummary, formatOutcome } =
   await studioModule<typeof TraceModule>('runs/trace.ts');
 const runRow = (r: ServedRun, ...rest: [open?: boolean, expand?: boolean, target?: Trace]) =>
   rows.runRow({ ...r, ...makeRunSummary(r.run as never, r.trace) }, ...rest);
@@ -81,7 +81,7 @@ describe('a run as rows', () => {
     [{ triage: 'Edit hello.txt' }, 'Edit hello.txt'],
     [{ 'review-a': 'finding A', 'review-b': 'finding B' }, 'review-a: finding A\nreview-b: finding B'],
   ])('shows what a pass reported: %o', (reported, shown) => {
-    expect(detail({ kind: 'pass', reported })).toBe(shown);
+    expect(formatOutcome({ kind: 'pass', reported })).toBe(shown);
   });
 
   const row = runRow({ fixture: 'kit/issue', repo: 'o/r', labels: {}, run, trace }, true);
@@ -296,11 +296,11 @@ describe('a deep link into a run', () => {
   const [, , push, comment] = lines.slice(-4);
 
   it('opens at the write stamped at that time, else the first write or line at or after it', () => {
-    expect(lineAt(lines, '2026-10-16T05:01:59.000Z')).toBe(comment);
-    expect(lineAt(lines, '2026-10-16T05:01:30.000Z')).toBe(push);
-    expect(lineAt(lines, '2026-10-16T05:00:30.000Z')).toBe(push);
-    expect(lineAt(lines, '2026-10-16T06:00:00.000Z')).toBeUndefined();
-    expect(lineAt(lines, null)).toBeUndefined();
+    expect(findLineAt(lines, '2026-10-16T05:01:59.000Z')).toBe(comment);
+    expect(findLineAt(lines, '2026-10-16T05:01:30.000Z')).toBe(push);
+    expect(findLineAt(lines, '2026-10-16T05:00:30.000Z')).toBe(push);
+    expect(findLineAt(lines, '2026-10-16T06:00:00.000Z')).toBeUndefined();
+    expect(findLineAt(lines, null)).toBeUndefined();
   });
 
   it('highlights that line, links each write to GitHub and to itself, and points the graph at its step', () => {
@@ -357,10 +357,10 @@ describe('a deep link into a run', () => {
   });
 
   it('turns what locate finds into a studio link, and knows a pasted GitHub link or comment id', () => {
-    expect(locatedLink({ run: 'issue-2-1', step: 'review', at: '2026-10-19T15:43:05.403Z' })).toBe(
+    expect(makeLocatedLink({ run: 'issue-2-1', step: 'review', at: '2026-10-19T15:43:05.403Z' })).toBe(
       '/runs/issue-2-1?at=2026-10-19T15:43:05.403Z'
     );
-    expect(locatedLink({ issue: '2' })).toBe('/runs?issue=2');
+    expect(makeLocatedLink({ issue: '2' })).toBe('/runs?issue=2');
     for (const text of [`${pr}#discussion_r4315833405`, pr, 'https://github.com/o/r/issues/2', '4315833405'])
       expect(isGitHubRef(text)).toBe(true);
     for (const text of ['2', 'review', 'https://github.com/o/r', 'https://example.com/o/r/pull/8'])

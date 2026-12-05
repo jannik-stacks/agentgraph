@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { Code, Markdown } from '../Markdown.tsx';
-import { atLink } from '../runs/trace.ts';
+import { makeRunLink } from '../runs/trace.ts';
 import { getVerdictsAtom } from '../state.ts';
 import { accent, cx, Disclosure, Field, Fields, Link, Live } from '../ui.tsx';
 import { Crumbs, checkModeTips, Section, Term, To } from './panel.tsx';
@@ -49,7 +49,7 @@ const VerdictList = ({ verdicts }: { verdicts: readonly (typeof Verdict.Type)[] 
                 ) : (
                   <p className="text-zinc-500">No findings.</p>
                 )}
-                <Link href={atLink(v.run, v.at)} className="block text-zinc-500 underline">
+                <Link href={makeRunLink(v.run, v.at)} className="block text-zinc-500 underline">
                   open in run {v.run}
                 </Link>
               </div>

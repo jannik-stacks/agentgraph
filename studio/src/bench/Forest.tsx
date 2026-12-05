@@ -1,7 +1,7 @@
 import { scaleLinear } from 'd3-scale';
 import { Fragment, type ReactNode, useState } from 'react';
 import { Button, cx, Link, Muted, Tooltip } from '../ui.tsx';
-import { atLink } from '../runs/trace.ts';
+import { makeRunLink } from '../runs/trace.ts';
 import { runAction } from '../state.ts';
 import { getMean } from '../../../src/stats.ts';
 import type { BenchRow } from '../../../bench/runs.ts';
@@ -28,7 +28,7 @@ export const BenchRunLink = ({
   className?: string;
 }) => (
   <Link
-    href={atLink(row.run, undefined, row.instance === undefined ? row.data : undefined)}
+    href={makeRunLink(row.run, undefined, row.instance === undefined ? row.data : undefined)}
     instance={row.instance}
     className={className}
   >
