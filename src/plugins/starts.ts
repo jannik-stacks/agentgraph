@@ -106,7 +106,7 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
   const pulled = branch ? (await call(engine.listRuns, { instance: i.name })).filter(r => r.branch === branch) : [];
   const runs = pulled.length ? pulled : await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
   const owners = runs
-    .filter(r => r.started < at)
+    .filter(r => r.started < at && r.workflow in i.on)
     .toSorted((a, b) => b.started.localeCompare(a.started) || b.id.localeCompare(a.id));
   for (const r of owners) {
     if (r.status === 'running') return false;
@@ -120,7 +120,7 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
         return e.busy && 'busy';
       }
     );
-    if (sent === 'busy' || (!sent && !isRunDone(r))) return false;
+    if (sent === 'busy') return false;
     if (!sent) continue;
     const react = { kind: 'react', comment: c.id, ...(c.path !== undefined && { review: true }) } as const;
     await write(m.issue, react)

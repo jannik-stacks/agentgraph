@@ -159,7 +159,7 @@ describe('pull request moves', () => {
     }: {
       on?: object;
       live?: boolean;
-      refuse?: boolean;
+      refuse?: boolean | string;
       busy?: boolean;
       issue?: object;
       others?: Run[];
@@ -175,10 +175,10 @@ describe('pull request moves', () => {
     const ats: string[] = [];
     const record =
       (name: string) =>
-      async ({ at, ...input }: { at: string }) => {
+      async ({ at, ...input }: { at: string; id: string }) => {
         calls.push([name, input]);
         ats.push(at);
-        if (refuse) throw new Refused({ reason: 'no', ...(busy && { busy: true as const }) });
+        if (refuse === true || refuse === input.id) throw new Refused({ reason: 'no', ...(busy && { busy: true as const }) });
         return view;
       };
     const call = fakeCall({
@@ -193,7 +193,7 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', on: { issue: on } as Record<string, Record<string, unknown>> },
+      instance: { name: 'a', on: { issue: on, router: {} } as Record<string, Record<string, unknown>> },
       write: async (n: number, p: unknown) => void written.push([n, p]),
       read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'agentgraph/7' }, ...issue }) as never,
       self: async () => 'agentgraph[bot]',
@@ -293,6 +293,19 @@ describe('pull request moves', () => {
     ],
   ] as const)('on map: %s', async (_, on, m, calls) => {
     expect((await takeMoves([m], { on })).calls).toEqual(calls);
+  });
+
+  it('tells the older work run when a newer router run refuses, and skips runs whose workflow is gone', async () => {
+    const other = (id: string, workflow: string, ms: number) => ({
+      ...begin(small.workflows.issue!, { id, subject: makeIssueSubject(7), started: ago(ms) }),
+      workflow,
+      status: 'waiting' as const,
+      branch: 'agentgraph/7',
+    });
+    const said = event('comment', review('also this', 'c'));
+    const routed = await takeMoves([said], { refuse: 'run-9', others: [other('run-9', 'router', 30_000)] });
+    const gone = await takeMoves([said], { others: [other('run-8', 'gone', 30_000)] });
+    expect([routed, gone].map(t => t.calls.map(c => (c[1] as { id: string }).id))).toEqual([['run-9', 'run-7'], ['run-7']]);
   });
 
   it('keeps a comment an ended run refuses as busy for a later pass, and tells no older run', async () => {
