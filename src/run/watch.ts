@@ -22,6 +22,7 @@ export type ServedInstance = {
   dir?: string;
   instancesChanged?: Record<string, (more: { instances: ReturnType<typeof readOn>[] }) => Promise<unknown>>;
   tracker: string;
+  ready?: boolean;
   graph: Pick<Graph, 'workflows' | 'commands' | 'trust' | 'agents'>;
   data: string;
   drive: (instruction: Instruction) => Promise<RunRecord[]>;
@@ -89,6 +90,7 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     return found[0];
   };
   const drive = async (i: ServedInstance, instruction: Instruction) => {
+    if (!i.ready) throw new Refused({ reason: 'the tracker could not give back its runs yet', busy: true });
     const [run] = await i.drive(instruction).catch((e: Error & { busy?: true }) => {
       throw new Refused({ reason: e.message, ...(e.busy && { busy: e.busy }) });
     });
@@ -146,6 +148,7 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
                     return yield* new Refused({ reason: `run ${run.id} could not be restored` });
                 yield* Effect.promise(() => rm(marker));
               }
+              i.ready ||= !needed || !!runs;
               return { needed: needed && !runs };
             })
           )
@@ -232,6 +235,7 @@ export const makeWatchHost = () => {
       dropUnserved(i);
       served.set(i.name, i);
       mine.add(i);
+      i.ready = !Object.hasOwn(i.instancesChanged ?? {}, i.tracker);
       for (const [plugin, tell] of Object.entries(i.instancesChanged ?? {}))
         if (!listeners.has(plugin)) listeners.set(plugin, { tell, last: Promise.resolve() });
       await tellInstances().catch(async (e: unknown) => {
@@ -239,6 +243,7 @@ export const makeWatchHost = () => {
         await tellLogged();
         throw e;
       });
+      i.ready = true;
       return () => (unserve(i), tellLogged());
     },
     stop: () => {

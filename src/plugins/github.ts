@@ -1557,6 +1557,7 @@ export const github = ({
         writeIssueStatus(change, { plugin: 'github', call, files, log, settings: keys.github, open: openStatus }),
       'instances.changed': async ({ instances }, { call, files, log }) => {
         served = instances;
+        const restores: (() => Promise<void>)[] = [];
         const open = instances.map(i => {
           const dir = join(files.dir, i.name);
           const host = { repo: i.repo, ...(i.tracker && { tracker: i.tracker }) };
@@ -1568,9 +1569,8 @@ export const github = ({
             read: (n: number) => Effect.runPromise(readGithub(host).reads.issue(n)),
             self: async () => `${await readAppLogin(readApp(i.repo).app)}[bot]`,
           };
-          const restore = makeRestorer(starts, () => Effect.runPromise(readGithub(host).reads.restore));
+          restores.push(makeRestorer(starts, () => Effect.runPromise(readGithub(host).reads.restore)));
           const read = async (since: string) => {
-            await restore();
             try {
               const found = await Effect.runPromise(
                 readGithub(host).reads.readEvents(since, findTriggerProjects(i.on))
@@ -1599,6 +1599,7 @@ export const github = ({
           await webhook?.stop();
           webhook = undefined;
         }
+        for (const restore of restores) await restore();
         const polled = await pollEach(files.dir, new Map(open));
         poke = name => polled.poke(join(files.dir, name));
         return { due: polled.due };

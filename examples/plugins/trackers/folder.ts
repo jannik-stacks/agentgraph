@@ -141,6 +141,7 @@ const takeStarts = definePlugin({
           }),
       }),
     'instances.changed': async ({ instances }, { call, files, log }) => {
+      const restores: (() => Promise<void>)[] = [];
       const open = instances.flatMap(i => {
         const tracker = i.tracker?.dir ? { ...i.tracker, dir: i.tracker.dir } : undefined;
         if (!tracker) return [];
@@ -174,10 +175,9 @@ const takeStarts = definePlugin({
           return asked.command !== undefined || asked.refused !== undefined || undefined;
         };
         const starts = { call, log, instance: i, write, read, self: async () => me, command };
-        const restore = makeRestorer(starts, () => Effect.runPromise(folder.restore));
+        restores.push(makeRestorer(starts, () => Effect.runPromise(folder.restore)));
         let first = true;
         const poll = async (since: string) => {
-          await restore();
           await writeWantedLabels(dir, openStatus(i)!);
           const found = await Effect.runPromise(folder.events(since));
           const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
@@ -214,6 +214,7 @@ const takeStarts = definePlugin({
             .toSorted()[0];
         return [[dir, () => ({ read: poll, from, everyMs: 60_000, watch })] as const];
       });
+      for (const restore of restores) await restore();
       return { due: (await pollEach(files.dir, new Map(open))).due };
     },
   },

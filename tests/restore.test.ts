@@ -85,6 +85,7 @@ it('skips a given record that does not decode, and replaces a stored one that do
   });
   const { specs, run } = services(where, []);
   await takeStarts(where, run, graph);
+  await run(scanIssuesAndRunningRuns(graph));
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
   expect([runs.map(r => [r.id, r.status, r.tries]), specs.length]).toEqual([[[parked.id, 'waiting', 0]], 0]);
 });
@@ -121,6 +122,7 @@ it('publishes the newest ended run and ended runs with pending checks, at their 
   mkdirSync(where.data);
   const { specs, run } = services(where, []);
   await takeStarts(where, run, graph);
+  await run(scanIssuesAndRunningRuns(graph));
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
   expect([
     published.map(r => [r.id, r.waiting]).toSorted(),
@@ -151,7 +153,7 @@ it('does not start runs from triggers while the tracker cannot give back its run
   say(where, ready);
   write(where.tracker, { '7/runs.json': '[' });
   const { specs, run } = services(where, []);
-  await takeStarts(where, run, graph);
+  await expect(takeStarts(where, run, graph)).rejects.toThrow('could not give back its runs');
   await run(scanIssuesAndRunningRuns(graph));
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
   expect([runs, specs.length]).toEqual([[], 0]);
@@ -230,4 +232,41 @@ it('does not read the tracker checkpoints while the store holds runs', async () 
   expect(runs.map(r => [r.step, r.status, r.answers])).toEqual([
     ['implement', 'waiting', [{ question: 'Hello or hi?', answer: 'hello' }]],
   ]);
+});
+
+it('refuses a start from a plugin until the tracker has answered its first instances.changed', async () => {
+  const where = world();
+  const { watching, name, serving, hook } = serveBare(where);
+  const start = () => callAs('schedule')(engine.startRun, { instance: name, workflow: 'issue', subject: '7' });
+  const early = await start().then(
+    () => 'started',
+    (e: { reason?: string }) => e.reason
+  );
+  hook.resolve();
+  await serving;
+  const late = await start().then(
+    () => 'started',
+    (e: { reason?: string }) => e.reason
+  );
+  await watching.stop();
+  expect([early, late]).toEqual([
+    expect.stringContaining('could not give back its runs'),
+    expect.not.stringContaining('could not give back'),
+  ]);
+});
+
+it('fails the instance start while the tracker cannot give back its runs, and restores on the next try', async () => {
+  const where = world();
+  writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
+  const parked = { ...fresh(), status: 'waiting' as const, reason: 'Hello or hi?' };
+  writeFileSync(issuePath(where.tracker, 7, 'runs.json'), '[');
+  const { run } = services(where, []);
+  const failed = await takeStarts(where, run, graph).then(
+    () => 'served',
+    (e: Error) => e.message
+  );
+  writeFileSync(issuePath(where.tracker, 7, 'runs.json'), JSON.stringify([parked]));
+  await takeStarts(where, run, graph);
+  const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
+  expect([failed, runs.map(r => r.id)]).toEqual([expect.stringContaining('could not give back its runs'), [parked.id]]);
 });

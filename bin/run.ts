@@ -465,21 +465,42 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
   const startInstruction = async (instruction: Instruction) => {
     const graph = await synced();
     if (!queue) await prepare(i, graph, 'Nothing was driven.');
+    const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides));
     trapInterrupt(lock?.release);
-    return start(
-      {
-        graph,
-        issue: 'all',
-        data: i.data,
-        instance: i,
-        ...overrides,
-        setup: { ...scope, tracker: trackerSetup },
-        instruction,
-        queue,
-      },
-      undefined,
-      stopping.signal
-    );
+    const drive = (instruction: Instruction) =>
+      start(
+        {
+          graph,
+          issue: 'all',
+          data: i.data,
+          instance: i,
+          ...overrides,
+          setup: { ...scope, tracker: trackerSetup },
+          instruction,
+          queue,
+        },
+        undefined,
+        stopping.signal
+      );
+    const unserve =
+      !queue && 'verb' in instruction && instruction.verb === 'start'
+        ? await makeWatchHost()
+            .serve(
+              makeServedInstance(
+                i,
+                trackerSetup,
+                () => scope,
+                () => loaded,
+                drive
+              )
+            )
+            .catch((e: Error) => fail(e.message, 1))
+        : undefined;
+    try {
+      return await drive(instruction);
+    } finally {
+      await unserve?.();
+    }
   };
   const act = <A>(call: Parameters<typeof runLocalActions<A, unknown>>[1]) =>
     Effect.runPromise(
@@ -942,7 +963,8 @@ async function serveLocked(
         () => loaded!,
         instruction => startHere({ instruction, queue: true })
       );
-      if (loaded && !unserve) unserve = await watching.serve(served).catch((e: Error) => fail(tag + e.message, 1));
+      if (loaded && !unserve)
+        unserve = await watching.serve(served).catch((e: Error) => ((why = e.message), undefined));
       if (why) console.error(tag + why);
       else {
         const decided: RunRecord[] = await sync();
