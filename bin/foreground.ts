@@ -55,3 +55,23 @@ export const runServed = async (
     await watching.stop();
   }
 };
+
+export const startServed = async (
+  watching: ReturnType<typeof makeWatchHost>,
+  served: ServedInstance,
+  start: () => Promise<RunRecord[]>
+) => {
+  let started: Promise<RunRecord[]> | undefined;
+  const startOnce = () => (started ??= start());
+  const take = served.drive;
+  served.drive = async instruction => {
+    await startOnce().catch(() => {});
+    return take(instruction);
+  };
+  const unserve = await watching.serve(served);
+  try {
+    return await startOnce();
+  } finally {
+    await unserve();
+  }
+};

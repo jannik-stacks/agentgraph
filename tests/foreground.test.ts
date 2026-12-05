@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { folder } from '../examples/plugins/trackers/folder.ts';
-import { runServed } from '../bin/foreground.ts';
+import { runServed, startServed } from '../bin/foreground.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { engine } from '../src/requests.ts';
 import { runInstruction } from '../src/run/instruction.ts';
@@ -112,5 +112,24 @@ describe('a foreground drive with its tracker served', () => {
   it('keeps the runs of every drive when a later drive changes nothing', async () => {
     const { runs } = await driveWaiting(async n => (n < 2 ? pass().catch(() => undefined) : undefined));
     expect(runs?.map(r => [r.id, r.status])).toEqual([['run-7', 'done']]);
+  });
+
+  it('applies its own start before a start its tracker polls while it serves', async () => {
+    const where = world();
+    const order: string[] = [];
+    const served = serveWorld(where, {
+      tracker: 'fake',
+      instancesChanged: {
+        fake: async more =>
+          more.instances.length
+            ? callAs('fake')(engine.startRun, { instance: served.name, workflow: 'issue', subject: '7' }).catch(
+                () => undefined
+              )
+            : undefined,
+      },
+      drive: async () => (order.push('polled'), []),
+    });
+    await startServed(makeWatchHost(), served, async () => (order.push('own'), []));
+    expect(order).toEqual(['own', 'polled']);
   });
 });

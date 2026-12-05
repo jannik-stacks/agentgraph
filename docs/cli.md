@@ -12,7 +12,7 @@ Unknown commands or misplaced flags exit with code 2. Outside a repository, `sho
 
 | Command | Action |
 | --- | --- |
-| `start --workflow <name> --issue <n> ["<text>"]` | Start that workflow on an existing issue and drive it until it waits or ends. |
+| `start --workflow <name> --issue <n> ["<text>"]` | Start that workflow on an existing issue and drive it until it waits or ends. Without a loop, the tracker gives back its runs first, and starts from its own poll wait until this start is made. |
 | `answer <n> "<text>"` | Answer the live run or start a run if none is live. |
 | `stop <n> ["<why>"]`, `cancel <n>` | Stop the run, or interrupt its session and wait for an answer. |
 | `restart <n> [<step>]`, `resume <run id>` | Start another run of the same workflow, or queue a run parked by an engine error. A loop drives queued runs. |

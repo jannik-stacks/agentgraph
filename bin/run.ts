@@ -51,7 +51,7 @@ import { removeShellSettings, readInstanceEnv, start } from '../src/main.ts';
 import { makeWatchHost, type ServedInstance } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
-import { runServed } from './foreground.ts';
+import { runServed, startServed } from './foreground.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
 import {
   makeTrackerSetup,
@@ -482,25 +482,15 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         undefined,
         stopping.signal
       );
-    const unserve =
-      !queue && 'verb' in instruction && instruction.verb === 'start'
-        ? await makeWatchHost()
-            .serve(
-              makeServedInstance(
-                i,
-                trackerSetup,
-                () => scope,
-                () => loaded,
-                drive
-              )
-            )
-            .catch((e: Error) => fail(e.message, 1))
-        : undefined;
-    try {
-      return await drive(instruction);
-    } finally {
-      await unserve?.();
-    }
+    if (queue || !('verb' in instruction) || instruction.verb !== 'start') return drive(instruction);
+    const served = makeServedInstance(
+      i,
+      trackerSetup,
+      () => scope,
+      () => loaded,
+      drive
+    );
+    return startServed(makeWatchHost(), served, () => drive(instruction));
   };
   const act = <A>(call: Parameters<typeof runLocalActions<A, unknown>>[1]) =>
     Effect.runPromise(
