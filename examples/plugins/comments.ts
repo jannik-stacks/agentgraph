@@ -101,7 +101,7 @@ export const comments = () =>
         if (verb === 'resume') {
           const parked = step ? (await call(engine.listRuns, { instance })).find(r => r.id === step) : runs.findLast(isParked);
           if (!parked || !isParked(parked)) return { refused: `no parked run to resume${step ? ` named ${step}` : ''}` };
-          return send(() => call(engine.tellRun, { ...by, id: parked.id, text: text || 'retry', ...thread }), verb);
+          return send(() => call(engine.resumeRun, { ...by, id: parked.id }), verb);
         }
         const work = runs.filter(r => r.workflow !== served?.router || r.workflow === workflow);
         const pool = work.length > 0 ? work : runs;

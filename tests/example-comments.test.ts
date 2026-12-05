@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { engine, type PluginRequest, Refused } from '../src/plugin.ts';
 import { comments, ReadComment } from '../examples/plugins/comments.ts';
+import { Effect } from 'effect';
+import { runInstruction } from '../src/run/instruction.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
+import { Store } from '../src/store.ts';
+import { begin } from '../src/workflow.ts';
+import { small } from './tick-fixtures.ts';
+import { services, world } from './world.ts';
+import { callAs, makeIssueSubject } from './kit.ts';
 
 const started = (id: string, status: string, at: string, workflow = 'issue', branch?: string) => ({
   id,
@@ -124,7 +132,7 @@ describe('the comments example', () => {
     };
     expect(
       (await read('/agent:resume', [started('run-4', 'waiting', '2026-12-02T00:00:00.000Z'), parked])).calls
-    ).toEqual([[engine.tellRun._tag, { ...to, id: 'run-3', text: 'retry' }]]);
+    ).toEqual([[engine.resumeRun._tag, { ...to, id: 'run-3' }]]);
   });
 
   it('retries the parked run a command names', async () => {
@@ -134,7 +142,7 @@ describe('the comments example', () => {
       waiting: { on: 'engine' },
     };
     expect((await read('/agent:resume:run-3', [parked])).calls).toEqual([
-      [engine.tellRun._tag, { ...to, id: 'run-3', text: 'retry' }],
+      [engine.resumeRun._tag, { ...to, id: 'run-3' }],
     ]);
   });
 
@@ -264,5 +272,40 @@ describe('the comments example', () => {
     ).rejects.toMatchObject({
       failure: { busy: true },
     });
+  });
+});
+
+describe('resumeRun', () => {
+  it('resumes a run parked by an engine error and refuses one that is not parked', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const parked = begin(small.workflows.issue!, {
+      id: 'run-7',
+      subject: makeIssueSubject(7),
+      started: '2026-10-16T00:00:01.000Z',
+    });
+    await run(
+      Effect.flatMap(Store, s => s.put({ ...parked, status: 'waiting', retried: true, waiting: { on: 'engine' } }))
+    );
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: small,
+      tracker: 'folder',
+      drive: instruction => run(runInstruction(small, instruction, undefined, true)),
+    });
+    const resumed = await callAs('comments')(engine.resumeRun, { id: 'run-7', reply: 7 });
+    const again = await callAs('comments')(engine.resumeRun, { id: 'run-7' }).catch((e: Refused) => e.reason);
+    await watching.stop();
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect([resumed.status, stored?.waiting, stored?.retried, again]).toEqual([
+      'running',
+      undefined,
+      undefined,
+      'run run-7 is not parked by an engine error',
+    ]);
   });
 });
