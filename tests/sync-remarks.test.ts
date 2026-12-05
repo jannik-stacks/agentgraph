@@ -247,6 +247,26 @@ describe('a plain comment on the pull request of a run', () => {
     });
   });
 
+  it('leaves an /agent comment to the router in a graph with one', async () => {
+    const quick = {
+      ...routed,
+      workflows: {
+        ...routed.workflows,
+        router: {
+          ...routed.workflows.router,
+          steps: [{ name: 'route', does: { agent: 'implementor' }, checks: [], tries: 1 }],
+        },
+      },
+    };
+    const { where, run } = setup([start('r'), reply()]);
+    await run(waiting(where));
+    say(where, inline(`/agent ${asked}`, '2026-10-16T00:00:05.000Z'));
+    await syncWithStarts(where, run, quick, { issue: 7, marked: true });
+    const asides = readTrace(where.data, 'run-7').filter(t => 'session' in t && t.session.aside);
+    expect(asides).toEqual([]);
+    expect((await readOutcome(run)).runs.filter(id => id.startsWith('router-'))).toHaveLength(1);
+  });
+
   it('tries an ended aside again once after it fails', async () => {
     const { where, specs, run } = setup(failed, failed);
     await run(waiting(where));

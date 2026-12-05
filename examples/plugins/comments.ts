@@ -109,7 +109,9 @@ export const comments = () =>
         const work = runs.filter(r => r.workflow !== served?.router || r.workflow === workflow);
         const pool = work.length > 0 ? work : runs;
         const ofWorkflow = workflow ? pool.filter(r => r.workflow === workflow) : pool;
-        const run = ofWorkflow.findLast(isLive) ?? (verb === 'answer' ? undefined : ofWorkflow.at(-1));
+        const hears = (r: (typeof runs)[number]) =>
+          verb !== 'answer' || !served?.router || picks.includes(r.workflow) || isParked(r);
+        const run = ofWorkflow.findLast(r => isLive(r) && hears(r)) ?? (verb === 'answer' ? undefined : ofWorkflow.at(-1));
         if (edited && ((!run && verb === 'answer') || verb === 'restart')) return {};
         if (!run && verb === 'answer') {
           if (listed.length > runs.length) return {};

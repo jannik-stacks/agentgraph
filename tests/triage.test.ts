@@ -16,18 +16,7 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { findSubjects, readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
-import {
-  harnesses,
-  reply,
-  seeded,
-  start,
-  makeTell,
-  makeCliCall,
-  loadShippedGraph,
-  spySubjects,
-  wrapRequest,
-} from './fixtures.ts';
-import { runInstruction } from '../src/run/instruction.ts';
+import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubjects, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { type Run, type SessionEvent } from '../src/types.ts';
@@ -523,11 +512,6 @@ describe('ordering', () => {
 });
 
 describe('dispatch', () => {
-  const routeTo = (g: Graph, text: string) =>
-    Effect.andThen(
-      runInstruction(g, makeCliCall('start', { workflow: 'router', issue: 1, input: { text } }), undefined, true),
-      syncIssue(g)
-    );
   const mention = (where: ReturnType<typeof world>, body: string) =>
     appendIssueAt(
       issuePath(where.tracker, 1, 'events.jsonl'),
@@ -583,7 +567,7 @@ describe('dispatch', () => {
     });
   });
 
-  it('starts the router beside a live triage, which tells the triage to stop', async () => {
+  it('hands /agent beside a live triage to the router, which tells the triage to stop', async () => {
     const where = world();
     const triage = {
       ...begin(graph.workflows.triage!, { id: 'triage-1', subject: makeIssueSubject(1), started: at(0) }),
@@ -591,11 +575,8 @@ describe('dispatch', () => {
       reason: 'Which size?',
     };
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(triage)).pipe(Effect.provide(fileStore(where.data))));
-    const first = await run(
-      where,
-      [turn(makeTell(1, ':stop not needed'))],
-      routeTo(graph, 'stop the triage, it is not needed')
-    );
+    mention(where, '/agent stop the triage, it is not needed');
+    const first = await run(where, [turn(makeTell(1, ':stop not needed'))], syncIssue(graph));
     expect(first.value.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     const trace = await Effect.runPromise(
       Effect.flatMap(Store, s => Stream.runCollect(s.read('triage-1'))).pipe(Effect.provide(fileStore(where.data)))
@@ -676,9 +657,10 @@ describe('dispatch', () => {
       reason: 'Which size?',
     };
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(triage)).pipe(Effect.provide(fileStore(where.data))));
+    mention(where, '/agent stop the triage');
     const driven = status === 'running' ? [turn({ kind: 'ask', question: 'Which size?' })] : [];
     const told = Array(3).fill(turn(makeTell(1, text)));
-    await run(where, [...driven, ...told], routeTo({ ...g, commands }, 'stop the triage'));
+    await run(where, [...driven, ...told], syncIssue({ ...g, commands }));
     const after = await runs(where);
     return [after.find(r => r.workflow === 'router')!.reason, after.find(r => r.id === 'triage-1')!.status];
   };
