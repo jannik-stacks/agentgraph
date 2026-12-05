@@ -66,18 +66,16 @@ const setupLanded = () => {
   return run;
 };
 
-const requestCleanup = async (run: ReturnType<typeof setup>, o: { launch?: string; data?: string } = {}) => {
+const requestCleanup = async (
+  run: ReturnType<typeof setup>,
+  o: { launch?: string; data?: string; other?: string } = {}
+) => {
   const registry = await readPlugins([gitPlugin, folder()]);
   const watching = makeWatchHost();
-  await watching.serve({
-    name: 'cleanup',
-    repo: run.tracker,
-    every: Infinity,
-    data: run.data,
-    graph,
-    tracker: 'folder',
-    drive: async () => [],
-  });
+  const serve = (name: string, data: string) =>
+    watching.serve({ name, repo: run.tracker, every: Infinity, data, graph, tracker: 'folder', drive: async () => [] });
+  await serve('cleanup', run.data);
+  if (o.other) await serve('other', o.other);
   const tracker = { plugin: 'folder', dir: run.tracker };
   return registry
     .openRequests('engine', { data: o.launch ?? run.data, env: {}, repo: run.tracker, tracker })
@@ -188,6 +186,23 @@ describe('landed checkout cleanup', () => {
     );
     await expect(requestCleanup(run, { data: join(run.root, 'nowhere') })).rejects.toThrow(/no served instance/);
     expect(git(run.origin, 'rev-parse', 'agentgraph/7')).toBe(run.head);
+  });
+
+  it('keeps a landed branch while a run of another instance on the same mirror uses it', async () => {
+    const run = setupLanded();
+    const other = join(run.root, 'other');
+    await services(run, []).run(
+      Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' }))
+    );
+    const elsewhere = services({ ...run, data: other }, []);
+    await elsewhere.run(Effect.flatMap(Store, s => s.put({ ...fresh(), id: 'other-7', checkout: run.checkout })));
+    await requestCleanup(run, { other });
+    expect(git(run.origin, 'rev-parse', 'agentgraph/7')).toBe(run.head);
+    await elsewhere.run(
+      Effect.flatMap(Store, s => s.put({ ...fresh(), id: 'other-7', checkout: run.checkout, status: 'done' }))
+    );
+    await requestCleanup(run, { other });
+    expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
   });
 
   it('removes a landed branch with the merged pull request the scan already read, without asking again', async () => {

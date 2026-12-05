@@ -851,21 +851,28 @@ export default definePlugin({
     'git.readHead': async (input, context) => runGit((await openMirror(context)).readHead(input), context),
     'git.removeBranch': async (input, context) => runGit((await openMirror(context)).removeBranch(input), context),
     'git.removeIdleBranches': async ({ data, branches, fetched }, context) => {
-      const instance = (await context.call(engine.readInstances, undefined)).find(i => i.data === data)?.name;
-      if (instance === undefined) throw makeInfraError(`no served instance keeps its data in ${data}`);
+      const instances = await context.call(engine.readInstances, undefined);
+      const repo = instances.find(i => i.data === data)?.repo;
+      if (repo === undefined) throw makeInfraError(`no served instance keeps its data in ${data}`);
       const calls = await openMirror(context, data);
       const ask = <A>(f: () => Promise<A>) =>
         Effect.tryPromise({
           try: f,
           catch: e => makeInfraError(readMessage(e)),
         });
+      const listRuns = async () =>
+        (
+          await Promise.all(
+            instances.filter(i => i.repo === repo).map(i => context.call(engine.listRuns, { instance: i.name }))
+          )
+        ).flat();
       await runGit(
         removeIdleMirrorBranches({
           ...calls,
           branches,
           fetched,
           readBranches: calls.readBranches(),
-          listRuns: ask(() => context.call(engine.listRuns, { instance })),
+          listRuns: ask(listRuns),
           findPulls: branch => ask(() => context.call(FindSubjects, { branch })),
         }),
         context
