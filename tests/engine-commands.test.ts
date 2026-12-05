@@ -172,7 +172,7 @@ describe('engine commands', () => {
       lap: () => {},
       sweep: () => {},
     });
-    await callAs('github')(engine.stopRun, { id: 'run-7', subject: '7', why: 'closed' });
+    await callAs('github')(engine.stopRun, { id: 'run-7', reply: 7, why: 'closed' });
     await watching.stop();
     await run(syncIssue(both, { issue: 7, marked: true }).pipe(Effect.ignore));
     const stored = await run(Effect.flatMap(Store, s => s.list()));
@@ -212,7 +212,7 @@ describe('engine commands', () => {
       lap: () => {},
       sweep: () => {},
     });
-    const move = { id: 'run-7', subject: '7', at: '2026-10-16T00:00:05.000Z', move: 'pass' } as const;
+    const move = { id: 'run-7', reply: 7, at: '2026-10-16T00:00:05.000Z', move: 'pass' } as const;
     const moveTwice = async (keys: [string, string]) => {
       await callAs('github')(engine.moveRun, { ...move, key: keys[0] });
       await run(syncIssue(twice, { issue: 7, marked: true }).pipe(Effect.ignore));
@@ -249,7 +249,7 @@ describe('engine commands', () => {
     expect([ended.status, ended.ended, ended.eventCursor]).toEqual(['stopped', at, at]);
   });
 
-  it('refuses a change command whose time is not an ISO time, and takes any subject', async () => {
+  it('refuses a change command whose time is not an ISO time', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(waiting(where));
@@ -272,9 +272,38 @@ describe('engine commands', () => {
         () => 'refused'
       );
     const seen = [await tell('not-a-time'), await tell('2026-10-16T02:00:00+02:00')];
-    const opaque = await callAs('teller')(engine.tellRun, { id: 'run-7', subject: 'pr/8', text: 'hi' }).then(r => r.id);
     await watching.stop();
-    expect([...seen, opaque]).toEqual(['refused', 'refused', 'run-7']);
+    expect(seen).toEqual(['refused', 'refused']);
+  });
+
+  it('places the reply where the plugin says, and reads nothing from a subject', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: merging,
+      tracker: 'folder',
+      readEvents: async () => [],
+      drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
+      lap: () => {},
+      sweep: () => {},
+    });
+    const tell = callAs('teller');
+    await tell(engine.tellRun, { id: 'run-7', text: 'one', comment: 'c1', reply: 8 } as never);
+    await tell(engine.tellRun, { id: 'run-7', text: 'two', comment: 'c2', subject: '1e2' } as never);
+    await watching.stop();
+    const placed = readTrace(where.data, 'run-7').flatMap(t =>
+      'call' in t ? [[t.call.input.text, t.call.issue]] : []
+    );
+    expect(placed).toEqual([
+      ['one', 8],
+      ['two', 7],
+    ]);
   });
 
   it('checks command permission against the person a plugin names, not the plugin', async () => {

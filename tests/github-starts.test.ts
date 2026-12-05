@@ -208,8 +208,8 @@ describe('github starts', () => {
         true,
         [202, 401],
         [
-          ['moveRun', { id: 'build', instance: 'a', subject: '10', actor: 'carol', move: 'pass' }],
-          ['stopRun', { id: 'build', instance: 'a', subject: '3', actor: 'carol', why: 'closed' }],
+          ['moveRun', { id: 'build', instance: 'a', reply: 10, actor: 'carol', move: 'pass' }],
+          ['stopRun', { id: 'build', instance: 'a', reply: 3, actor: 'carol', why: 'closed' }],
         ].map(m => JSON.stringify(m)),
       ]);
     }

@@ -210,7 +210,7 @@ describe('pull request moves', () => {
       waiting: JSON.parse(readFileSync(join(dir, 'starts', 'taken.json'), 'utf8')).waiting,
     };
   };
-  const id = { id: 'run-7', instance: 'a', subject: '7', actor: 'morgan' };
+  const id = { id: 'run-7', instance: 'a', reply: 7, actor: 'morgan' };
 
   it('sends a change request back with its body and its line comments, at the time of the review', async () => {
     const lines = [line('a.ts', 3, 'rename'), line('b.ts', 9, 'drop')];
@@ -260,7 +260,7 @@ describe('pull request moves', () => {
   it('passes a run whose pull request merged just after its issue closed, and does not stop it', async () => {
     const closed = event('closed', { at: ago(2000) });
     const merged = event('merged', { issue: 8, at: ago(1000) });
-    expect((await takeMoves([closed, merged])).calls).toEqual([['moveRun', { ...id, subject: '8', move: 'pass' }]]);
+    expect((await takeMoves([closed, merged])).calls).toEqual([['moveRun', { ...id, reply: 8, move: 'pass' }]]);
   });
 
   it('keeps a move while the engine holds no runs yet, so runs restored later still get it', async () => {
@@ -274,13 +274,13 @@ describe('pull request moves', () => {
       status: 'done' as const,
     };
     expect((await takeMoves([event('approved', { issue: 8 })], { others: [review] })).calls).toEqual([
-      ['moveRun', { ...id, subject: '8', move: 'pass' }],
+      ['moveRun', { ...id, reply: 8, move: 'pass' }],
     ]);
   });
 
   it('moves the run whose branch is the head of the pull request', async () => {
     expect((await takeMoves([event('approved', { issue: 8 })])).calls).toEqual([
-      ['moveRun', { ...id, subject: '8', move: 'pass' }],
+      ['moveRun', { ...id, reply: 8, move: 'pass' }],
     ]);
     expect(
       (await takeMoves([event('approved', { issue: 8 })], { issue: { pull: { branch: 'other' } } })).calls

@@ -1,6 +1,6 @@
 import { Result, Schema, SchemaRepresentation, Struct } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
-import { Event, issueStatuses, type Subject } from './event.ts';
+import { Event, issueStatuses, PositiveInt, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
@@ -161,7 +161,7 @@ const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, inp
   Rpc.make(tag, {
     payload: {
       ...RunId,
-      subject: Schema.optionalKey(Schema.NonEmptyString),
+      reply: Schema.optionalKey(PositiveInt),
       at: Schema.optionalKey(Time),
       actor: OptionalText,
       key: OptionalText,

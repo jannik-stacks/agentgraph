@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect, Struct } from 'effect';
 import { makeHandler } from '../define.ts';
 import { defineEngine } from '../dispatch.ts';
-import { type Event, readIssueNumber, type VerbCall } from '../event.ts';
+import type { Event, VerbCall } from '../event.ts';
 import type { Graph } from '../folder.ts';
 import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
@@ -88,10 +88,9 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     });
   const change = (request: PluginRequest, verb: string) =>
     makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
-      const { id, instance, subject, at, actor, key, ...input } = payload as typeof payload & Record<string, string>;
-      const issue = readIssueNumber({ plugin: caller, id: subject ?? '' });
+      const { id, instance, reply, at, actor, key, ...input } = payload as typeof payload & Record<string, string>;
       const from = {
-        ...(issue > 0 && Number.isInteger(issue) && { issue }),
+        ...(reply && { issue: Number(reply) }),
         ...(at && { at }),
         ...(key && { id: key }),
       };
