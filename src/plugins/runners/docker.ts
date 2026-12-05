@@ -111,7 +111,7 @@ export const dockerArgs = (
   '--name',
   name,
   '--network',
-  c.network === 'proxy' ? networks[network] : c.network === 'open' ? 'bridge' : 'none',
+  c.network === 'proxy' ? networks[network] : c.network === 'open' ? 'bridge' : c.tools ? `${name}-tools` : 'none',
   '--read-only',
   '--tmpfs',
   `${sandboxPaths.tmp}:rw,exec,nosuid,nodev,size=1g`,
@@ -471,12 +471,19 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
           const box = made.get(c.dir) ?? { mounts: [] };
           yield* roomy(box.image ?? image);
           if (c.network === 'proxy') yield* Cache.get(internal, networks[box.network ?? 'egress']);
+          const name = `agentgraph-${randomBytes(6).toString('hex')}`;
           if (c.tools) {
             const endpoint = yield* Effect.try({
               try: () => new URL(c.tools!.url),
               catch: error => makeInfraError(String(error)),
             });
             const relay = `agentgraph-tools-${randomBytes(6).toString('hex')}`;
+            const alone = c.network === 'none' && `${name}-tools`;
+            if (alone)
+              yield* Effect.acquireRelease(
+                docker(['network', 'create', '--label', 'com.docker.compose.project=agentgraph', '--internal', alone]),
+                () => docker(['network', 'rm', alone]).pipe(Effect.orElseSucceed(() => ''))
+              );
             yield* Effect.acquireRelease(Effect.succeed(relay), name =>
               docker(['rm', '-f', name]).pipe(Effect.orElseSucceed(() => ''))
             );
@@ -506,11 +513,10 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
               'connect',
               '--alias',
               endpoint.hostname,
-              networks[box.network ?? 'egress'],
+              alone || networks[box.network ?? 'egress'],
               relay,
             ]);
           }
-          const name = `agentgraph-${randomBytes(6).toString('hex')}`;
           const args = yield* Effect.try({
             try: () => dockerArgs(c, box.image ?? image, name, { ...box, direct: o.direct ?? [] }),
             catch: e => e as SandboxError,

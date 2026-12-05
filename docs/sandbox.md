@@ -30,7 +30,7 @@ Select a runner with `--runner` or `AGENTGRAPH_RUNNER`. Graph checks and loops r
 | `network: egress` | `agentgraph-sandbox` | Model proxy, optional Ollama relay, HTTPS allowlist and selected host tools |
 | `network: models` | `agentgraph-models` | Model proxy and selected host tools |
 
-Sessions and per-checkout setup use the graph's network. Shell steps and script checks run without network access. Environment builds use the Docker bridge. Failed setup retries once and then parks the run on an engine error. <!-- code: src/plugins/runners/docker.ts#dockerArgs src/plugins/runners/env.ts#createSandboxSetup src/run/checkout.ts#runSetup src/run/steps.ts#runSteps -->
+Sessions and per-checkout setup use the graph's network. Shell steps and script checks run without network access. A shell step with tools reaches only its tool relay. Environment builds use the Docker bridge. Failed setup retries once and then parks the run on an engine error. <!-- code: src/plugins/runners/docker.ts#dockerArgs src/plugins/runners/env.ts#createSandboxSetup src/run/checkout.ts#runSetup src/run/steps.ts#runSteps -->
 
 The [base HTTPS allowlist](../infra/local/egress/allowlist) includes GitHub downloads, npm and model login endpoints. Extend the local proxy with one host expression per line in `egress/allowlist` under the data root. Reload the proxy after editing. The Compose stack calls it `agentgraph-egress-1`. The engine calls it `agentgraph-egress`. The box uses the base list. <!-- code: infra/local/egress/start.sh src/plugins/runners/docker.ts#ensureDockerHost examples/deploy/cloudflare/worker.ts -->
 

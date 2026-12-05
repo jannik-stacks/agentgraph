@@ -8,7 +8,9 @@ import type { Event } from '../src/event.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { makeBlockReplay } from '../src/plugins/runners/replay.ts';
-import type { Replay } from '../src/sandbox.ts';
+import { Sandbox, type Replay } from '../src/sandbox.ts';
+import type { SandboxCommand } from '../src/exec.ts';
+import { runShell } from '../src/run/execute.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, loadShippedGraph } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
@@ -129,6 +131,15 @@ describe('a script step', () => {
   it.each(kinds)('proposes %s through its tool', async kind => {
     const [run] = await ticks(world(), [[implement]], calling(tools[kind]));
     expect([run!.step, run!.status, formatReason(run!)]).toEqual(granted[kind]);
+  });
+  it('gives a script with tools no network beyond its tool relay', async () => {
+    const seen: SandboxCommand[] = [];
+    const box = Layer.succeed(Sandbox, {
+      exec: (c: SandboxCommand) => Effect.sync(() => (seen.push(c), { code: 0, output: '' })),
+    } as never);
+    const mcp = { url: 'http://tools-run.internal:4321/run', secret: 's', host: '127.0.0.1' };
+    await Effect.runPromise(runShell('true', graph, '/w', {}, 'none', mcp).pipe(Effect.provide(box)));
+    expect(seen).toMatchObject([{ network: 'none', tools: { url: mcp.url, host: mcp.host } }]);
   });
   it('replays the tool calls a script prints in a box', async () => {
     const block = JSON.stringify([{ tool: 'workflow.back', input: { why: secret } }]);

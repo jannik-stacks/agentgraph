@@ -65,7 +65,7 @@ export const runShell = (
           secrets: { AGENTGRAPH_TOOL_SECRET: Redacted.make(mcp.secret) },
           tools: { url: mcp.url, host: mcp.host },
         }),
-        network: mcp ? 'proxy' : network,
+        network,
         minutes: graph.limits.minutes,
       })
     ).pipe(waitForSlot(graph, 'parallel'))

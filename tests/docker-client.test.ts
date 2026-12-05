@@ -129,6 +129,33 @@ describe('docker with a stand-in docker client', () => {
     }
   );
 
+  it('runs a command with tools and no network on an internal network that holds only its relay', async () => {
+    const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+    const before = read(`${log}.all`).length;
+    const connected = read(`${log}.network`).length;
+    const exit = await use(layer, s =>
+      s.exec(
+        command(tmp('work'), {
+          network: 'none',
+          tools: { url: 'http://tools-run.internal:4321/run', host: '127.0.0.1' },
+        })
+      )
+    );
+    expect(Exit.isSuccess(exit)).toBe(true);
+    const lines = read(`${log}.all`).slice(before).split('\n');
+    const networks = read(`${log}.network`).slice(connected).split('\n');
+    const relay = /--name (agentgraph-tools-[a-f0-9]+)/.exec(
+      lines.find(line => line.includes('--entrypoint socat'))!
+    )![1]!;
+    const box = lines.find(line => line.includes(' --init '))!;
+    const name = `${/--name (agentgraph-[a-f0-9]+)/.exec(box)![1]!}-tools`;
+    expect(networks).toContain(`network create --label com.docker.compose.project=agentgraph --internal ${name}`);
+    expect(networks).toContain(`network connect --alias tools-run.internal ${name} ${relay}`);
+    expect(box).toContain(`--network ${name} `);
+    expect(box).not.toContain('HTTPS_PROXY');
+    expect(networks).toContain(`network rm ${name}`);
+  });
+
   it.each([
     ['timeout', 'tools-session.internal', ['-c', 'sleep'], false, true],
     ['connection failure', 'tools-fail.internal', ['-c', 'echo hi'], false, true],
