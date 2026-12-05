@@ -48,7 +48,7 @@ export const Check = Schema.Struct({
 });
 export type Check = typeof Check.Type;
 
-const Flag = Schema.optionalKey(Schema.Literal(true));
+export const Flag = Schema.optionalKey(Schema.Literal(true));
 const Waiting = Schema.optionalKey(
   Schema.Union([
     Schema.Struct({ on: Schema.Literal('run'), id: Schema.String }),
@@ -423,8 +423,8 @@ export type TimelineLine = typeof TimelineLine.Type;
 export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError', {
   status: Schema.optionalKey(Schema.Number),
   message: Schema.String,
-  moved: Schema.optionalKey(Schema.Literal(true)),
-  busy: Schema.optionalKey(Schema.Literal(true)),
+  moved: Flag,
+  busy: Flag,
 }) {}
 
 export class StoreError extends Data.TaggedError('StoreError')<{ path: string; cause: unknown }> {

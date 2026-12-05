@@ -5,15 +5,12 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { Checkout, CommandLimits, Positive, ResourceUsage, Run, SandboxError, StopReason } from './types.ts';
+import { Checkout, CommandLimits, Flag, Positive, ResourceUsage, Run, SandboxError, StopReason } from './types.ts';
 
 export const Status = Schema.Literals(issueStatuses);
 
 const { TaggedError: makeErrorClass } = Schema;
-export class Refused extends makeErrorClass<Refused>()('Refused', {
-  reason: Schema.String,
-  busy: Schema.optionalKey(Schema.Literal(true)),
-}) {
+export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Schema.String, busy: Flag }) {
   override get message() {
     return this.reason;
   }
