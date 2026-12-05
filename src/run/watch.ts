@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { existsSync } from 'node:fs';
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Semaphore, Stream, Struct } from 'effect';
 import { makeHandler } from '../define.ts';
@@ -140,7 +140,7 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
             Effect.gen(function* () {
               const needed = existsSync(marker) || !(yield* store.listRecords()).length;
               if (needed && runs) {
-                yield* Effect.promise(() => writeFile(marker, ''));
+                yield* Effect.promise(() => mkdir(i.data, { recursive: true }).then(() => writeFile(marker, '')));
                 for (const run of runs)
                   if (!(yield* store.getRecord(run.id))) yield* startRun({ ...run, sessions: {} });
                 for (const run of runs)
