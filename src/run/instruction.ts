@@ -73,10 +73,16 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     const runs = yield* Effect.flatMap(Store, s => s.list());
     const { step, ...kept } = call.input.step || !w ? { step: call.input.step } : findResumedStart(runs, w, call.issue);
     const p = { kind: 'run' as const, workflow: call.workflow, issue: call.issue, ...(step && { step }) };
-    const refused = yield* findUndispatchable(graph, { id: call.source.actor }, [p], true);
+    const caller = { id: call.source.origin };
+    const refused = yield* findUndispatchable(graph, caller, [p], true);
     if (refused.length) return yield* refuse(refused[0]!.reason!);
-    const seed = { ...kept, ...(text && { replyTo: [{ issue: p.issue }] }), ...meta };
-    const child = yield* startProposedRun(graph, { id: call.source.actor }, p, seed, call.at);
+    const { comment, under } = call.input;
+    const seed = {
+      ...kept,
+      ...(text && { replyTo: [{ issue: p.issue, ...(comment && { id: comment }), ...(under && { under }) }] }),
+      ...meta,
+    };
+    const child = yield* startProposedRun(graph, caller, p, seed, call.at);
     if (!child)
       return yield* refuse(`could not start ${p.workflow} on #${p.issue}: a live run holds it or its run id was taken`);
     const store = yield* Store;

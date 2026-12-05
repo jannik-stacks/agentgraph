@@ -9,7 +9,14 @@ export const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
   run.status === 'waiting' && run.retried === true && run.waiting?.on === 'engine';
 
 export const verbTable = {
-  start: { input: Schema.Struct({ text: OptionalText, step: Step }) },
+  start: {
+    input: Schema.Struct({
+      text: OptionalText,
+      step: Step,
+      comment: Schema.optionalKey(CommentId),
+      under: Schema.optionalKey(CommentId),
+    }),
+  },
   answer: {
     input: Schema.Struct({
       text: Schema.String,

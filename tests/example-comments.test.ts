@@ -100,7 +100,7 @@ describe('the comments example', () => {
 
   it.each([
     ['/agent:plan go', { text: 'go' }],
-    ['/agent:plan', {}],
+    ['/agent:plan', { text: '/agent:plan' }],
   ])('starts the workflow a command names: %s', async (body, input) => {
     expect((await read(body, [])).calls).toEqual([
       [engine.startRun._tag, { instance: 'a', workflow: 'plan', subject: '7', ...input }],
@@ -152,7 +152,7 @@ describe('the comments example', () => {
   });
 
   it.each([
-    ['/agent', {}],
+    ['/agent', { text: '/agent' }],
     ['/agent do it', { text: 'do it' }],
   ])('starts the comment workflow when no run is live: %s', async (body, input) => {
     const done = started('run-1', 'done', '2026-12-01T00:00:00.000Z', 'plan');

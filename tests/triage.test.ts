@@ -797,7 +797,7 @@ describe('/agent after a close or merge', () => {
 });
 
 describe('router input', () => {
-  it('opens on the review comment that asked, with its thread, without the engine labels', async () => {
+  it('opens on the review comment that asked, after its thread, without the engine labels', async () => {
     const where = world();
     openPull(where, 2, 'agentgraph/1');
     git(where.origin, 'branch', 'agentgraph/1', 'main');
@@ -837,9 +837,8 @@ describe('router input', () => {
     );
     const prompt = trace.flatMap(t => ('prompt' in t ? [t.prompt.prompt] : []))[0]!;
     expect(prompt).toMatch(
-      /^## What you were asked\n\n@morgan on docs\/x.md:8, id r0: what is slot\?\n\n@morgan on docs\/x.md:8, id r0: \/agent handle all five review comments\n\n/
+      /^## What you were asked\n\n@morgan on docs\/x.md:8, id r0: \/agent handle all five review comments\n\nEarlier in its review thread:\n\n@morgan on docs\/x.md:8, id r0: what is slot\?\n\n@agentgraph\[bot\] on docs\/x.md:8, id r0: Slot is the index.\n\n/
     );
-    expect(prompt).toContain('@agentgraph[bot] on docs/x.md:8, id r0: Slot is the index.');
     expect(prompt).not.toContain('agent:needs-review');
   });
 });

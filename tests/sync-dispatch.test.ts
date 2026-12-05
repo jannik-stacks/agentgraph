@@ -213,7 +213,7 @@ describe('syncIssue', () => {
 
   it.each([
     [true, 'files changed but nothing was pushed'],
-    [false, 'no change was made'],
+    [false, 'a pass needs a pull request or an ask'],
   ])(
     'fails a commanded first try that only comments while no pull request holds its work (edits %s)',
     async (edits, why) => {

@@ -84,10 +84,11 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     });
   return {
     ...makeHandler(engine.readInstances, async () => listServed().map(readOn)),
-    ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, key, ...input }, { caller }) => {
+    ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, key, actor, ...input }, { caller }) => {
       const i = listServed().find(s => s.name === instance);
       if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
-      return call(i, caller, { verb: 'start', workflow, issue: Number(subject), input, ...readFrom(at, key) });
+      const start = { verb: 'start', workflow, issue: Number(subject), input, ...readFrom(at, key) };
+      return call(i, caller, start, actor);
     }),
     ...change(engine.tellRun, 'answer'),
     ...change(engine.endSession, 'cancel'),

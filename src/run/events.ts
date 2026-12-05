@@ -57,10 +57,16 @@ export const readIssueWithPull = (
           );
     const typed = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), false);
     const review = pull !== undefined ? yield* readSubject(pull) : undefined;
-    const add = (t: Issue & { events: Event[] }) => ({
-      ...t,
-      events: [...t.events, ...typed.filter(m => (m.issue === review?.number) === (t === review))],
-    });
+    const add = (t: Issue & { events: Event[] }) => {
+      const own = typed.filter(m => (m.issue === review?.number) === (t === review));
+      const findStart = (m: Event) =>
+        own.find(c => c.call?.verb === 'start' && c.comment?.id && c.comment.id === m.comment?.id);
+      const events = t.events.map(m => {
+        const start = findStart(m);
+        return start ? { ...m, call: start.call } : m;
+      });
+      return { ...t, events: [...events, ...own.filter(c => !t.events.some(m => findStart(m) === c))] };
+    };
     return { issue: add(issue), ...(review && { pull: add(review) }) };
   });
 
