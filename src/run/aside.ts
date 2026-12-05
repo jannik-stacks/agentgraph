@@ -78,6 +78,8 @@ const runAsideSession = (
           ...(first.comment.path !== undefined && { review: true as const }),
         }
       : {};
+    const spec = makeAgentSessionSpec(graph, agent, { dir: work.dir });
+    const tools = open && tooled ? [...new Set([...spec.tools, 'workflow.back'])] : spec.tools;
     const talk = (prompt: string, fresh: string, resume?: (typeof run.sessions)[string], fork?: boolean) =>
       Effect.flatMap(
         runSession(
@@ -85,7 +87,8 @@ const runAsideSession = (
           run.id,
           step.name,
           {
-            ...makeAgentSessionSpec(graph, agent, { dir: work.dir }),
+            ...spec,
+            tools,
             limits: { ...graph.limits, ...to.limits },
             prompt,
             ...(resume && { resume }),

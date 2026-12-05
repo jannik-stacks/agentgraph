@@ -811,6 +811,24 @@ export default definePlugin({
     expect(run).toMatchObject({ step: 'merge', status: 'waiting' });
   });
 
+  it('lets an aside on an open pull request send the run back without the back tool in its agent', async () => {
+    const opened = await runOpening(
+      'tool-aside-back',
+      '  implement: { agent: implementor }',
+      [{ name: 'folder_openPr', arguments: { title: 'Add hello', body: 'Closes #7' } }],
+      ['folder.comment', 'folder.openPr'],
+      '  merge: { wait: human, back: implement }\n',
+      {},
+      undefined,
+      undefined,
+      undefined,
+      [{ name: 'workflow_back', arguments: { why: 'rename hello first' } }]
+    );
+    const { run } = await opened.answer('please rename hello');
+    expect(opened.listed.some(names => names.includes('workflow_back'))).toBe(true);
+    expect(run.rounds).toEqual({ merge: 1 });
+  });
+
   it('refuses a part issue from an aside and files nothing', async () => {
     const opened = await runOpening(
       'tool-aside-part',
