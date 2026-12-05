@@ -91,11 +91,11 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
   const change = (request: PluginRequest, verb: string) =>
     makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
       const { id, instance, reply, at, actor, key, ...input } = payload as typeof payload & Record<string, string>;
-      if (at && new Date(Date.parse(at) || 0).toISOString().slice(0, 19) !== at.slice(0, 19))
-        throw new Refused({ reason: `${at} is not a real time` });
+      const time = at && new Date(Date.parse(at) || 0).toISOString();
+      if (time && time.slice(0, 19) !== at.slice(0, 19)) throw new Refused({ reason: `${at} is not a real time` });
       const from = {
         ...(reply && { issue: Number(reply) }),
-        ...(at && { at: new Date(at).toISOString() }),
+        ...(time && { at: time }),
         ...(key && { id: key }),
       };
       return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }, actor) as never;
@@ -194,9 +194,8 @@ export const makeWatchHost = () => {
       for (const i of mine) {
         clearTimeout(retries.get(i));
         retries.delete(i);
-        if (served.get(i.name) === i) served.delete(i.name);
+        unserve(i);
       }
-      mine.clear();
       return Promise.race([tellLogged(), sleep(10_000)]);
     },
   };
