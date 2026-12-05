@@ -299,16 +299,19 @@ export const ReadStatus = Rpc.make('subject.status', {
 
 const shownPath = 'shown.json';
 
-export const readChangedStatus = async (
+const readShown = async (dir: string) =>
+  Schema.decodeUnknownSync(Schema.Record(Schema.String, Status))(
+    JSON.parse((await readFileUnder(dir, shownPath)) ?? '{}')
+  );
+
+export const sendChangedStatus = async (
   run: View,
-  { call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>
+  { call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>,
+  send: (to: IssueStatus) => Promise<unknown>
 ) => {
   const to = await call(ReadStatus, { run });
   const key = `${run.instance}#${run.subject.id}`;
-  const shown = Schema.decodeUnknownSync(Schema.Record(Schema.String, Status))(
-    JSON.parse((await readFileUnder(files.dir, shownPath)) ?? '{}')
-  );
-  if (to === undefined || shown[key] === to) return undefined;
-  await writeFileUnder(files.dir, shownPath, JSON.stringify({ ...shown, [key]: to }));
-  return to;
+  if (to === undefined || (await readShown(files.dir))[key] === to) return;
+  await send(to);
+  await writeFileUnder(files.dir, shownPath, JSON.stringify({ ...(await readShown(files.dir)), [key]: to }));
 };

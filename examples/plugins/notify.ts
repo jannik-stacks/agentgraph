@@ -1,5 +1,5 @@
 import { appendFile } from 'node:fs/promises';
-import { definePlugin, readChangedStatus } from '@jannik-stacks/agi/plugins';
+import { definePlugin, sendChangedStatus } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 
 const Settings = Schema.Struct({ file: Schema.optionalKey(Schema.String), url: Schema.optionalKey(Schema.String) });
@@ -21,8 +21,7 @@ export default definePlugin({
   keys: { notify: Settings },
   hooks: {
     'status.changed': async ({ run }, context) => {
-      const to = await readChangedStatus(run, context);
-      if (to) await send(context.keys.notify, `${run.id} ${to}`);
+      await sendChangedStatus(run, context, to => send(context.keys.notify, `${run.id} ${to}`));
     },
   },
 });

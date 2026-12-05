@@ -24,10 +24,12 @@ const tracker = definePlugin({
   hooks: { 'subject.status': async () => shown as never },
 });
 
-const fake = async (ok = true, value: unknown = settings, plugins: unknown[] = [servedBoard(), github()]) => {
+const fake = async (given = true, value: unknown = settings, plugins: unknown[] = [servedBoard(), github()]) => {
   const calls: unknown[][] = [];
+  const state = { ok: given };
   const write: HookContext<unknown>['write'] = async (...args) => {
     calls.push(args);
+    const { ok } = state;
     return { proposal: args[1], ok, ...(!ok && { reason: 'the folder tracker has no project boards' }) };
   };
   const registry = await readPlugins([...plugins, tracker], { board: value });
@@ -35,7 +37,7 @@ const fake = async (ok = true, value: unknown = settings, plugins: unknown[] = [
     ...makeTestHookContext(value, write),
     ...registry.contexts[plugin]?.({ data: tmp('board'), env: {} }),
   }));
-  return { calls, registry, context: host('board', binding) };
+  return { calls, registry, state, context: host('board', binding) };
 };
 
 const change = (to: string, status = 'waiting') => {
@@ -70,6 +72,14 @@ describe('the board plugin', () => {
       failure: { _tag: 'Refused', reason: 'field Status: the folder tracker has no project boards' },
     });
     expect(calls).toHaveLength(1);
+  });
+
+  it('writes a status again after a failed write of it', async () => {
+    const { calls, context, state } = await fake(false);
+    await expect(board.on!.status!(change('needs-answer'), context)).rejects.toBeDefined();
+    state.ok = true;
+    await board.on!.status!(change('needs-answer'), context);
+    expect(calls).toHaveLength(3);
   });
 
   it('writes nothing without a project', async () => {
