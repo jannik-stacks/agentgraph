@@ -55,6 +55,6 @@ describe('an idle scan over many ended runs', () => {
     });
     await run(scanIssuesAndRunningRuns(merging));
     await run(scanIssuesAndRunningRuns(merging).pipe(Effect.updateService(Store, counting)));
-    expect(counts).toEqual({ lists: 2 * issues + 3, gets: 0, locks: 0 });
+    expect(counts).toEqual({ lists: 2 * issues + 2, gets: 0, locks: 0 });
   }, 120_000);
 });

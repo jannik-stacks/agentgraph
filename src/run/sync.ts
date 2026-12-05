@@ -521,7 +521,7 @@ export const syncIssue = (
     const driven = yield* driveRunningRuns(s, listed);
     const pending = [...listed.filter(r => !driven.some(d => d.id === r.id)), ...driven].filter(r => r.pendingChecks);
     const ended = yield* runEach(s, pending, r => runEndChecks(s.graph, r.id));
-    yield* runUnaskedStatusHooks(s.graph, (yield* s.store.list()).filter(s.mine));
+    yield* runUnaskedStatusHooks(s.graph, [...new Map([...listed, ...driven, ...ended].map(r => [r.id, r])).values()]);
     const moved = [...s.touched.filter(r => !driven.some(d => d.id === r.id)), ...driven];
     return [...moved.filter(r => !ended.some(e => e.id === r.id)), ...ended];
   });
