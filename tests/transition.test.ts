@@ -21,7 +21,7 @@ const failed: Outcome = {
   kind: 'failed',
   checks: [{ check: 'types', pass: false, findings: 'x.ts:1 error', ms: 10 }],
   proposals: [],
-  problems: ['no agentgraph block'],
+  problems: ['no pull request opened'],
 };
 
 describe('begin', () => {
@@ -141,7 +141,9 @@ describe('transition, running', () => {
       tries: 2,
       sessions: { implement: session('s-implement') },
     });
-    expect(next.feedback).toContain('types: x.ts:1 error\nno agentgraph block\n\nNothing from this reply was applied');
+    expect(next.feedback).toContain(
+      'types: x.ts:1 error\nno pull request opened\n\nNothing from this reply was applied'
+    );
   });
 
   it('does not say nothing was applied when a proposal landed before another failed', () => {
@@ -161,8 +163,8 @@ describe('transition, running', () => {
       status: 'waiting',
       tries: 4,
       reason:
-        'implement failed after 4 tries (checks: types).\n\ntypes: x.ts:1 error\nno agentgraph block\n\nHow should I proceed?',
-      feedback: expect.stringContaining('types: x.ts:1 error\nno agentgraph block\n\nNothing from'),
+        'implement failed after 4 tries (checks: types).\n\ntypes: x.ts:1 error\nno pull request opened\n\nHow should I proceed?',
+      feedback: expect.stringContaining('types: x.ts:1 error\nno pull request opened\n\nNothing from'),
     });
   });
 
@@ -173,9 +175,9 @@ describe('transition, running', () => {
       checks: [{ check: 'types', pass: false, findings, ms: 10 }],
     });
     expect(next.reason).toBe(
-      'implement failed after 4 tries (checks: types).\n\ntypes: x.ts:1: Missing return\nplain failure\nNo size label proposed\nno agentgraph block\n\nHow should I proceed?'
+      'implement failed after 4 tries (checks: types).\n\ntypes: x.ts:1: Missing return\nplain failure\nNo size label proposed\nno pull request opened\n\nHow should I proceed?'
     );
-    expect(next.feedback).toContain(`types: ${findings}\nno agentgraph block\n\nNothing from`);
+    expect(next.feedback).toContain(`types: ${findings}\nno pull request opened\n\nNothing from`);
   });
 
   it('failed on a step with one try: waiting at once', () => {
