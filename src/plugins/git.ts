@@ -510,14 +510,14 @@ const lockMirror = (mirror: string) =>
   mirrorLocks.get(mirror) ?? mirrorLocks.set(mirror, Semaphore.makeUnsafe(1)).get(mirror)!;
 
 const branchLocks = new Map<string, Semaphore.Semaphore>();
-export const lockBranch = (mirror: string, branch: string) => {
+export const getBranchLock = (mirror: string, branch: string) => {
   const key = `${mirror}\0${branch}`;
   return branchLocks.get(key) ?? branchLocks.set(key, Semaphore.makeUnsafe(1)).get(key)!;
 };
 
 type ListedRun = Omit<Run, 'meta'>;
 
-export const removeIdleBranches = <E, F, R>(o: {
+export const removeIdleMirrorBranches = <E, F, R>(o: {
   mirror: string;
   branches: Readonly<Record<string, string>>;
   readBranches: Effect.Effect<readonly string[], SandboxError>;
@@ -553,7 +553,7 @@ export const removeIdleBranches = <E, F, R>(o: {
       });
     for (const branch of names.filter(isAgentBranch)) {
       const using = kept.filter(uses(branch));
-      if (using.length) yield* lockBranch(o.mirror, branch).withPermits(1)(removeIdle(branch, using));
+      if (using.length) yield* getBranchLock(o.mirror, branch).withPermits(1)(removeIdle(branch, using));
     }
   });
 
@@ -784,7 +784,7 @@ export const makeGitCalls = (o: {
     ...workspaceCalls,
     mirror,
     open: (at: Rpc.Payload<typeof OpenWorkspace>) =>
-      at.branch ? lockBranch(mirror, at.branch).withPermits(1)(prepare(at)) : prepare(at),
+      at.branch ? getBranchLock(mirror, at.branch).withPermits(1)(prepare(at)) : prepare(at),
     readHead: ({ ref }) =>
       Effect.gen(function* () {
         yield* fetch;
@@ -852,7 +852,7 @@ export default definePlugin({
           catch: e => makeInfraError(readMessage(e)),
         });
       await runGit(
-        removeIdleBranches({
+        removeIdleMirrorBranches({
           ...calls,
           branches,
           readBranches: calls.readBranches(),

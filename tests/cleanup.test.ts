@@ -3,7 +3,12 @@ import { join } from 'node:path';
 import { Effect, Logger } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import gitPlugin, { getCheckoutPaths, lockBranch, readMirrorBranches, removeMirrorBranch } from '../src/plugins/git.ts';
+import gitPlugin, {
+  getBranchLock,
+  getCheckoutPaths,
+  readMirrorBranches,
+  removeMirrorBranch,
+} from '../src/plugins/git.ts';
 import { removeIdleBranches } from '../src/plugins/git/requests.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import { readPlugins } from '../src/plugin.ts';
@@ -83,7 +88,7 @@ describe('landed checkout cleanup', () => {
             ...sandbox,
             readBranches: () =>
               Effect.andThen(
-                lockBranch(run.origin, 'agentgraph/7').withPermits(1)(
+                getBranchLock(run.origin, 'agentgraph/7').withPermits(1)(
                   store
                     .put({
                       ...fresh(),

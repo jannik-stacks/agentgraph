@@ -15,7 +15,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, result, seeded, start, wrapRequest } from './fixtures.ts';
 import { findSubjects, SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
-import { removeIdleBranches } from '../src/plugins/git.ts';
+import { removeIdleMirrorBranches } from '../src/plugins/git.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { findUnansweredCalls } from '../src/run/events.ts';
@@ -218,7 +218,7 @@ export const removeIdle = (graph: Graph, mirror = '') =>
     const sandbox = yield* Sandbox;
     const store = yield* Store;
     const branches = Object.entries(graph.workflows).flatMap(([name, w]) => (w.branch ? [[name, w.branch]] : []));
-    yield* removeIdleBranches({
+    yield* removeIdleMirrorBranches({
       mirror,
       branches: Object.fromEntries(branches),
       readBranches: sandbox.readBranches(),
