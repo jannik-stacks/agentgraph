@@ -36,6 +36,7 @@ const REFUSED_CREDENTIALS = [
 const use = <A, E>(layer: Layer.Layer<Sandbox>, f: (s: Sandbox['Service']) => Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromiseExit(Sandbox.pipe(Effect.flatMap(f), Effect.scoped, Effect.provide(layer)));
 
+const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 const sortOutputLines = <A extends { output: string }, E>(exit: Exit.Exit<A, E>) =>
   Exit.map(exit, e => ({ ...e, output: e.output.split('\n').toSorted().join('\n') }));
 
@@ -130,7 +131,6 @@ describe('docker with a stand-in docker client', () => {
   );
 
   it('runs a command with tools and no network on an internal network that holds only its relay', async () => {
-    const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
     const before = read(`${log}.all`).length;
     const connected = read(`${log}.network`).length;
     const exit = await use(layer, s =>

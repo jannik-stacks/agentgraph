@@ -558,13 +558,10 @@ export default definePlugin({
     expect(events).toContain('Added hello.');
   });
 
-  it.each([
-    { throws: 1, status: 'done' },
-    { throws: 2, status: 'waiting' },
-  ])('keeps a landed draft when the tracker throws $throws times while landing it', async ({ throws, status }) => {
+  const landFlaky = (throws: number) => {
     const calls = [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }];
     let thrown = 0;
-    const { done, events, frozen } = await runOpening(
+    return runOpening(
       `tool-land-${throws}`,
       '  implement: { agent: implementor }',
       calls,
@@ -582,12 +579,19 @@ export default definePlugin({
         return Effect.fail(new TrackerError({ message: 'down' }));
       }
     );
-    expect(done).toMatchObject({ step: 'implement', status });
-    expect(events.split('Added hello.').length - 1).toBe(status === 'done' ? 1 : 0);
-    if (status === 'waiting') {
-      expect(done).toMatchObject({ waiting: { on: 'engine' }, passed: {} });
-      expect(existsSync(frozen(done!.attempt!))).toBe(true);
-    }
+  };
+
+  it('lands an accepted draft once when the tracker throws once while landing it', async () => {
+    const { done, events } = await landFlaky(1);
+    expect(done).toMatchObject({ step: 'implement', status: 'done' });
+    expect(events.split('Added hello.').length - 1).toBe(1);
+  });
+
+  it('keeps an accepted draft frozen on the run when landing it keeps failing', async () => {
+    const { done, events, frozen } = await landFlaky(2);
+    expect(done).toMatchObject({ step: 'implement', status: 'waiting', waiting: { on: 'engine' }, passed: {} });
+    expect(events).not.toContain('Added hello.');
+    expect(existsSync(frozen(done!.attempt!))).toBe(true);
   });
 
   it('lets a step check read the drafts of the attempt from AGENTGRAPH_DRAFTS', async () => {
