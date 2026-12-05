@@ -212,32 +212,33 @@ export const findTracker = async (run: View, { plugin, call, open }: Open) => {
   return instance && tracker && { instance, tracker };
 };
 
-const readIssueState = async (run: View, open: Open) => {
-  const opened = await findTracker(run, open);
+const readIssueState = async (given: View, open: Open) => {
+  const opened = await findTracker(given, open);
   const isQuiet = (r: View) => !r.steps || opened?.instance.on[r.workflow]?.conflict !== undefined;
-  if (!opened || isQuiet(run)) return undefined;
+  if (!opened || isQuiet(given)) return undefined;
   const { instance, tracker } = opened;
   const { call } = open;
-  const listed = await call(engine.listRuns, { instance: instance.name, subject: run.subject.id });
+  const listed = await call(engine.listRuns, { instance: instance.name, subject: given.subject.id });
+  const run = listed.find(r => r.id === given.id) ?? given;
   const runs = [...listed.filter(r => r.id !== run.id && !isQuiet(r)), run];
   const calls = await call(engine.listCalls, { id: run.id, instance: instance.name }).catch(() => []);
   const typed = calls.flatMap(c => (c.source.origin === 'run' ? [] : [makeCallEvent(c)]));
   const t = await Effect.runPromise(readIssueWithPull(tracker, run, instance.branches?.[run.workflow], typed));
   const pulled = (t.pull ?? t.issue.pull) !== undefined;
-  return { instance, tracker, runs, t, pulled, to: findIssueStatus(runs, pulled, instance.router)! };
+  return { run, instance, tracker, runs, t, pulled, to: findIssueStatus(runs, pulled, instance.router)! };
 };
 
 export const readIssueStatus = async (run: View, open: Open) => (await readIssueState(run, open))?.to;
 
 export const writeIssueStatus = async (
-  { run, from }: { run: View; from?: Pick<View, 'status'> },
+  { run: given, from }: { run: View; from?: Pick<View, 'status'> },
   context: Open & { files: { dir: string }; log: (line: string) => void; settings: typeof StatusSettings.Type }
 ) => {
-  const n = Number(run.subject.id);
-  await runLocked(`${join(context.files.dir, run.instance ?? '')}#${n}`, async () => {
-    const state = await readIssueState(run, context);
+  const n = Number(given.subject.id);
+  await runLocked(`${join(context.files.dir, given.instance ?? '')}#${n}`, async () => {
+    const state = await readIssueState(given, context);
     if (!state) return;
-    const { instance, tracker, runs, t, pulled, to } = state;
+    const { run, instance, tracker, runs, t, pulled, to } = state;
     if (isDone(run) && !(from && isDone(from)))
       await context
         .call(engine.writeTrace, { id: run.id, instance: instance.name, events: getEvents(t) })
@@ -291,9 +292,7 @@ export const writeIssueStatus = async (
             )
           );
         for (const k of on === n ? [on] : [on, n])
-          yield* tracker
-            .setHeader(k, { header: k === on ? header : '', ...(k === n && { runs: kept }) })
-            .pipe(Effect.catch(e => Effect.logWarning(`status header of #${k}`, e)));
+          yield* tracker.setHeader(k, { header: k === on ? header : '', ...(k === n && { runs: kept }) });
       })
     );
   });

@@ -60,6 +60,24 @@ describe('writeIssueStatus', () => {
     expect(sent).toEqual([]);
   });
 
+  it('fails when a header write fails, so the engine asks again', async () => {
+    const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
+    const { write } = fake(() => [waiting], {
+      setHeader: () => Effect.fail(new TrackerError({ message: 'tracker down' })),
+    });
+    await expect(write(waiting)).rejects.toThrow('tracker down');
+  });
+
+  it('writes the status of the stored run, not of an older view it was given', async () => {
+    const done = view('run-7', { status: 'done', ended: 'z' });
+    const { sent, write } = fake(() => [done]);
+    await write({ ...done, status: 'running' });
+    expect(sent).toEqual([
+      ['status', 'done'],
+      ['header', 7, ['run-7']],
+    ]);
+  });
+
   it('leaves runs of a deleted workflow out of the status and the checkpoints', async () => {
     const { steps: _, ...gone } = view('old', { workflow: 'gone', status: 'waiting', step: 'ask', reason: 'Which?' });
     const done = view('new', { started: 'z', ended: 'z' });
