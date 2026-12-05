@@ -147,6 +147,22 @@ describe('the comments example', () => {
     ]);
   });
 
+  it('resumes the parked run of the workflow a command names, and tells it the text a resume carries', async () => {
+    const park = (id: string, at: string, workflow: string) => ({
+      ...started(id, 'waiting', at, workflow),
+      retried: true,
+      waiting: { on: 'engine' },
+    });
+    const runs = [
+      park('run-3', '2026-12-01T00:00:00.000Z', 'plan'),
+      park('run-4', '2026-12-02T00:00:00.000Z', 'issue'),
+    ];
+    expect((await read('/agent:plan:resume', runs)).calls).toEqual([[engine.resumeRun._tag, { ...to, id: 'run-3' }]]);
+    expect((await read('/agent:resume use v2', runs)).calls).toEqual([
+      [engine.tellRun._tag, { ...to, id: 'run-4', text: 'use v2' }],
+    ]);
+  });
+
   it('refuses resume when no run is parked', async () => {
     expect(await refusing('/agent:resume')).toEqual(['no parked run to resume', []]);
   });
@@ -281,7 +297,11 @@ describe('resumeRun', () => {
     run(
       Effect.flatMap(Store, s =>
         s.put({
-          ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+          ...begin(small.workflows.issue!, {
+            id: 'run-7',
+            subject: makeIssueSubject(7),
+            started: '2026-10-16T00:00:01.000Z',
+          }),
           status: 'waiting',
           retried: true,
           waiting: { on: 'engine' },
@@ -315,7 +335,9 @@ describe('resumeRun', () => {
     await callAs('comments')(engine.resumeRun, resume);
     await run(syncIssue(small, { issue: 7, marked: true, fork: () => Effect.void }));
     const replayed = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    await run(Effect.flatMap(Store, s => s.put({ ...replayed!, retried: undefined, waiting: undefined, status: 'running' })));
+    await run(
+      Effect.flatMap(Store, s => s.put({ ...replayed!, retried: undefined, waiting: undefined, status: 'running' }))
+    );
     const again = await callAs('comments')(engine.resumeRun, { id: 'run-7' }).catch((e: Refused) => e.reason);
     await watching.stop();
     const answers = readTrace(where.data, 'run-7').filter(t => 'outcome' in t && t.outcome.kind === 'answer');
@@ -350,7 +372,10 @@ describe('resumeRun', () => {
     const sent = await callAs('comments')(engine.startRun, { ...asked, actor: 'ann' });
     await watching.stop();
     const started = await run(Effect.flatMap(Store, s => s.get(sent.id)));
-    expect([started?.id, started?.replyTo]).toEqual(['issue-7-20261016000005000', [{ issue: 7, id: 'c1', under: 'r0' }]]);
+    expect([started?.id, started?.replyTo]).toEqual([
+      'issue-7-20261016000005000',
+      [{ issue: 7, id: 'c1', under: 'r0' }],
+    ]);
   });
 });
 

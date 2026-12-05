@@ -99,8 +99,11 @@ export const comments = () =>
             }
           );
         if (verb === 'resume') {
-          const parked = step ? (await call(engine.listRuns, { instance })).find(r => r.id === step) : runs.findLast(isParked);
+          const parked = step
+            ? (await call(engine.listRuns, { instance })).find(r => r.id === step)
+            : runs.findLast(r => isParked(r) && (!workflow || r.workflow === workflow));
           if (!parked || !isParked(parked)) return { refused: `no parked run to resume${step ? ` named ${step}` : ''}` };
+          if (text) return send(() => call(engine.tellRun, { ...by, id: parked.id, text, ...thread }), verb);
           return send(() => call(engine.resumeRun, { ...by, id: parked.id }), verb);
         }
         const work = runs.filter(r => r.workflow !== served?.router || r.workflow === workflow);
