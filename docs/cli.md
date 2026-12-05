@@ -37,7 +37,7 @@ Open issues, comment, review and merge on the tracker. A plugin in the instance'
 | Instance settings | `--read-only` saves the restriction on repository writes. `--logs all\|failed\|off` sets check log retention. |
 | Models | `--provider <name>`, `--save`, `--harness <name>`, `--model <name>`. Explicit harness and model choices override agent settings. |
 | `start` | `--workflow <name>` selects a workflow. `--issue <n>` selects an existing issue. `--step <name>` starts at that step. |
-| `loop` | `--once` runs one sync. `--detach` runs in the background. Repeat `--instance` to serve several instances. `--parallel <n>` limits concurrent sandbox commands in a continuous loop. |
+| `loop` | `--once` runs one sync, and exits 1 with the reason when a plugin cannot serve the instance, such as a failed restore. `--detach` runs in the background. Repeat `--instance` to serve several instances. `--parallel <n>` limits concurrent sandbox commands in a continuous loop. |
 | `loop stop`, `loop restart` | `--force` sends SIGTERM. |
 | `resume`, `check --runs` | `resume --parked` queues all runs parked by engine errors. Filter end checks with `--issue` or `--workflow`. |
 | `prune-logs`, `import` | `--apply` deletes the reported logs. For imports, `--from <commit>` sets the base and `--meta <file>` reads JSON into `meta.engine.origin.input`. |

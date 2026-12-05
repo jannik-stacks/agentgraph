@@ -121,6 +121,27 @@ it('serves the instances to an instances.changed hook in loop --once, then stops
   ]).toEqual([0, [expect.objectContaining({ name: 'once', data: w.instances[0]!.data, on: {} })], 'true']);
 });
 
+it('exits non-zero with the reason in loop --once when a plugin cannot serve the instance', async () => {
+  const dir = tmp('loop-unserved');
+  const plugin = join(dir, 'refuse.ts');
+  writeFileSync(
+    plugin,
+    `import { definePlugin } from ${JSON.stringify(new URL('../src/plugin.ts', import.meta.url).href)};
+export default definePlugin({
+  name: 'refuse',
+  hooks: {
+    'instances.changed': async ({ instances }) => {
+      if (instances.length) throw new Error('the tracker could not give back its runs: broken');
+    },
+  },
+});
+`
+  );
+  const w = await makeLoops(['once'], false, [plugin]);
+  const result = w.agi('loop', '--once', '--instance', 'once');
+  expect([result.status, result.stderr]).toEqual([1, expect.stringContaining('could not give back its runs: broken')]);
+});
+
 it('refuses a second loop on one checkout, from another instance or the same process', async () => {
   const w = await makeLoops(['first', 'second'], true);
   const lock = await createLoopLock(w.instances[0]!.checkout);

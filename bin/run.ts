@@ -964,7 +964,9 @@ async function serveLocked(
         instruction => startHere({ instruction, queue: true })
       );
       if (loaded && !unserve)
-        unserve = await watching.serve(served).catch((e: Error) => ((why = e.message), undefined));
+        unserve = await watching
+          .serve(served)
+          .catch((e: Error) => (values.once ? fail(e.message, 1) : ((why = e.message), undefined)));
       if (why) console.error(tag + why);
       else {
         const decided: RunRecord[] = await sync();
