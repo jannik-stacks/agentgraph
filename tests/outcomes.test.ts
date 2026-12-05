@@ -53,10 +53,11 @@ const makeWorld = (o: { find?: (f: SubjectFilter) => Issue[]; ensure?: string[] 
   const context = { plugin: 'folder', call: call as never, files, log, open: () => tracker, claim };
   const tools = makeOutcomeTools({ plugin: 'folder', open: () => tracker });
   const at = (r: View) => ({ run: r, files, call: call as never });
-  const take = (r: View) => takeOutcomeDrafts(r, context);
+  const take = (r: View) => takeOutcomeDrafts(r, context, []);
+  const takeAside = (r: View) => takeOutcomeDrafts(r, context);
   const stored = (instance = 'main') =>
     JSON.parse(readFileSync(join(files.dir, 'drafts', instance, 'r1.json'), 'utf8'));
-  return { lines, at, tools, take, stored };
+  return { lines, at, tools, take, takeAside, stored };
 };
 
 describe('outcome tools', () => {
@@ -159,6 +160,14 @@ describe('required outcomes', () => {
       find: () => [{ number: 4, state: 'open', pull: { branch: 'agentgraph/7' } } as Issue],
     });
     expect(await open.take(placed('implement'))).toEqual([]);
+  });
+
+  it('fills nothing the step requires when an aside freezes its drafts', async () => {
+    const w = makeWorld({ ensure: ['openPr', 'comment'] });
+    await w.tools.comment.run({ body: 'Noted.' }, w.at(placed('merge')));
+    expect(await w.takeAside(placed('merge', { reported: { merge: 'Done.' } }))).toEqual([
+      { kind: 'comment', body: 'Noted.' },
+    ]);
   });
 
   it('fills a comment from the report of the step, once', async () => {

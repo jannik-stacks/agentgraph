@@ -126,11 +126,12 @@ export const makeOutcomeTools = (open: Omit<Open, 'call'>) => ({
   merge: makeTool('merge', open),
 });
 
-export const takeOutcomeDrafts = async (run: View, c: Context, proposed: readonly string[] = []) => {
+export const takeOutcomeDrafts = async (run: View, c: Context, proposed?: readonly string[]) => {
   const opened = run.attempt ? await findTracker(run, c) : undefined;
   if (!opened) return [];
   const { ensure = [] } = await readTrackerKey(c.plugin, run, c.claim);
   const drafts = await takeDrafts<Drafted>(c.files.dir, run);
+  if (!proposed) return drafts;
   const has = (kind: Drafted['kind']) => proposed.includes(kind) || drafts.some(d => d.kind === kind);
   const n = run.subject.id;
   const made: Drafted[] = [];
