@@ -43,7 +43,7 @@ import {
 } from '../../../src/plugins/status.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
 import {
-  ensureOutcomes,
+  writeOutcomes,
   takeDrafts,
   makeOutcomeTools,
   readTrackerKey,
@@ -133,8 +133,8 @@ const takeStarts = definePlugin({
   },
   tools: makeOutcomeTools({ plugin: 'folder', open: openStatus }),
   hooks: {
-    'drafts.freeze': ({ run }, { call, files, log }) =>
-      takeDrafts(run, { plugin: 'folder', call, files, log, open: openStatus }),
+    'drafts.freeze': ({ run, passed }, { call, files, log, claim }) =>
+      takeDrafts(run, { plugin: 'folder', call, files, log, claim, open: openStatus }, passed),
     'status.changed': async (change, { call, files, log, claim, tracker }) => {
       const key = await readTrackerKey('folder', change.run, claim);
       const open = (i: { tracker?: RequestHost['tracker'] }) =>
@@ -145,7 +145,7 @@ const takeStarts = definePlugin({
             ...(tracker?.studio && { studio: tracker.studio }),
           },
         });
-      await ensureOutcomes(change.run, { plugin: 'folder', call, files, log, open, ensure: key.ensure });
+      await writeOutcomes(change.run, { plugin: 'folder', call, files, log, open });
       return writeIssueStatus(change, { plugin: 'folder', call, files, log, open, settings: key });
     },
     'instances.changed': async ({ instances }, { call, files, log }) => {

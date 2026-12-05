@@ -53,7 +53,7 @@ import {
   writeIssueStatus,
 } from './status.ts';
 import {
-  ensureOutcomes,
+  writeOutcomes,
   takeDrafts,
   makeOutcomeTools,
   readTrackerKey,
@@ -1579,12 +1579,12 @@ export const github = ({
     },
     tools: makeOutcomeTools({ plugin: 'github', open: openStatus }),
     hooks: {
-      'drafts.freeze': ({ run }, { call, files, log }) =>
-        takeDrafts(run, { plugin: 'github', call, files, log, open: openStatus }),
+      'drafts.freeze': ({ run, passed }, { call, files, log, claim }) =>
+        takeDrafts(run, { plugin: 'github', call, files, log, claim, open: openStatus }, passed),
       'status.changed': async (change, { call, files, log, claim }) => {
         const key = await readTrackerKey('github', change.run, claim);
         const open = (i: Pick<RequestHost, 'repo' | 'tracker'>) => openStatus(i, files.dir);
-        await ensureOutcomes(change.run, { plugin: 'github', call, files, log, open, ensure: key.ensure });
+        await writeOutcomes(change.run, { plugin: 'github', call, files, log, open });
         return writeIssueStatus(change, { plugin: 'github', call, files, log, open, settings: key });
       },
       'instances.changed': async ({ instances }, { call, files, log }) => {

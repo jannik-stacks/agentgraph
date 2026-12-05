@@ -658,21 +658,20 @@ export const runAttempt = (
     const failed = [...landed, ...dispatched].filter(a => !a.ok);
     const waiting = child && { on: 'run' as const, id: child.id };
     yield* writeAppliedTrace(run.id, step.name, applied);
+    const reported = Object.fromEntries(
+      together.map(({ name }) => [
+        name,
+        formatParagraphs(replies.flatMap(r => (r.step === name ? [r.text.replace(block, '').trim()] : []))),
+      ])
+    );
+    if (!failed.length && !waiting)
+      yield* runDraftHooks(graph, { ...tried, reported: { ...tried.reported, ...reported } }, true);
     return done(
       failed.length
         ? { kind: 'failed', checks: [], proposals: failed, problems: [] }
         : waiting
           ? { kind: 'ask', question: formatReason({ waiting })!, waiting }
-          : {
-              kind: 'pass',
-              reported: Object.fromEntries(
-                together.map(({ name }) => [
-                  name,
-                  formatParagraphs(replies.flatMap(r => (r.step === name ? [r.text.replace(block, '').trim()] : []))),
-                ])
-              ),
-              ...(answered && { answered: true as const }),
-            },
+          : { kind: 'pass', reported, ...(answered && { answered: true as const }) },
       tried
     );
   });

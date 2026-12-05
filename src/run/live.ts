@@ -41,9 +41,9 @@ export const readRunView = (graph: Graph, run: Run) =>
     return yield* makeRunView(served, run);
   });
 
-export const runDraftHooks = (graph: Graph, run: Run) =>
+export const runDraftHooks = (graph: Graph, run: Run, passed?: true) =>
   Effect.gen(function* () {
-    const input = { run: yield* readRunView(graph, run) };
+    const input = { run: yield* readRunView(graph, run), ...(passed && { passed }) };
     const frozen: { plugin: string; draft: unknown }[] = [];
     for (const hook of yield* readHooks(graph)) {
       if (!hook.drafts) continue;

@@ -44,17 +44,14 @@ type Draft = { [T in Tool]: { tool: T; input: Input<T> } }[Tool];
 type Pending = { [T in Tool]: { tool: T; input?: Input<T> } }[Tool] & {
   by: 'agent' | 'plugin';
   step: string;
-  issue?: number;
+  attempt: string;
+  issue: number;
   operation: string;
 };
-type Stored = {
-  step?: string;
-  ensure?: Required;
-  drafts?: (Draft & { attempt: string })[];
-  frozen?: { attempt: string; step: string; drafts: Draft[] };
-  pending?: Pending[];
-};
-type Context = Open & Pick<RequestContext<unknown>, 'files'> & { log: (line: string) => void };
+type Frozen = { attempt: string; step: string; ensure?: Required; drafts: (Draft & { issue: number })[] };
+type Stored = { drafts?: (Draft & { attempt: string })[]; frozen?: Frozen; pending?: Pending[] };
+type Context = Open &
+  Pick<RequestContext<unknown>, 'files'> & { claim?: RequestContext<unknown>['claim']; log: (line: string) => void };
 
 const folder = 'outcomes';
 type Place = Pick<View, 'id' | 'instance'>;
@@ -63,11 +60,17 @@ const storedPath = (run: Place) => join(folder, run.instance ?? '', `${run.id}.j
 const readStored = async (dir: string, run: Place): Promise<Stored> =>
   JSON.parse((await readFileUnder(dir, storedPath(run))) ?? '{}');
 
-const writeStored = (dir: string, run: View, stored: Stored) =>
-  writeFileUnder(dir, storedPath(run), JSON.stringify(stored));
+const writeStored = (dir: string, run: Place, { pending, ...stored }: Stored) =>
+  writeFileUnder(dir, storedPath(run), JSON.stringify({ ...stored, ...(pending?.length && { pending }) }));
 
-const lockStored = <A>(dir: string, run: View, change: () => Promise<A>) =>
+const lockStored = <A>(dir: string, run: Place, change: () => Promise<A>) =>
   runLocked(`${dir}#${run.instance}#${run.id}`, change);
+
+const changeStored = (dir: string, run: Place, change: (stored: Stored) => Stored | undefined) =>
+  lockStored(dir, run, async () => {
+    const changed = change(await readStored(dir, run));
+    if (changed) await writeStored(dir, run, changed);
+  });
 
 export const readTrackerKey = async (plugin: string, run: View, claim?: RequestContext<unknown>['claim']) => {
   const levels = claim
@@ -132,9 +135,7 @@ const writePending = async (run: View, p: Pending, tracker: StatusTracker, c: Co
   const proposal = await makeProposal(run, p, tracker, c);
   if (!proposal) return;
   const link = { run: run.id, step: p.step, operation: p.operation };
-  const applied: Applied | undefined = await Effect.runPromise(
-    tracker.write(p.issue ?? Number(run.subject.id), proposal, link)
-  );
+  const applied: Applied | undefined = await Effect.runPromise(tracker.write(p.issue, proposal, link));
   if (applied && !applied.ok) throw new Error(applied.reason ?? 'refused');
 };
 
@@ -159,15 +160,15 @@ const traceLanded = async (run: View, p: Pending, tracker: StatusTracker, c: Con
     .catch((e: unknown) => c.log(`trace of ${p.tool} for run ${run.id}: ${String(e)}`));
 };
 
-const landOutcomes = async (run: View, c: Context, change: (stored: Stored) => Stored) => {
+export const writeOutcomes = async (run: View, c: Context) => {
   const opened = await findTracker(run, c);
   if (!opened) return;
   const dir = c.files.dir;
   await lockStored(dir, run, async () => {
-    const { pending = [], ...changed } = change(await readStored(dir, run));
+    const { pending = [], ...stored } = await readStored(dir, run);
     let left = run.status === 'stopped' ? [] : pending;
-    const save = () => writeStored(dir, run, { ...changed, ...(left.length > 0 && { pending: left }) });
-    await save();
+    const save = () => writeStored(dir, run, { ...stored, pending: left });
+    if (left.length < pending.length) await save();
     for (const p of left) {
       if (!(await landPending(run, p, opened.tracker, c))) continue;
       left = left.filter(o => o.operation !== p.operation);
@@ -216,12 +217,11 @@ const makeTool = <T extends Tool>(tool: T, open: Omit<Open, 'call'>) => ({
     const draft = { tool, input } as Draft;
     const reason = await findRefusal(run, draft, opened);
     if (reason) throw new Refused({ reason });
-    await lockStored(files.dir, run, async () => {
-      const stored = await readStored(files.dir, run);
+    await changeStored(files.dir, run, stored => {
       const kept = (stored.drafts ?? []).filter(
         d => d.attempt === attempt && (tool !== 'openPr' || d.tool !== 'openPr')
       );
-      await writeStored(files.dir, run, { ...stored, drafts: [...kept, { ...draft, attempt }] });
+      return { ...stored, drafts: [...kept, { ...draft, attempt }] };
     });
     return `The ${tool} lands when the ${run.step} step passes.`;
   },
@@ -237,50 +237,29 @@ export const makeOutcomeTools = (open: Omit<Open, 'call'>) => ({
   merge: makeTool('merge', open),
 });
 
-export const takeDrafts = async (run: View, c: Context) => {
-  const { attempt } = run;
-  if (!attempt || !(await findTracker(run, c))) return [];
-  return lockStored(c.files.dir, run, async () => {
-    const { drafts = [], frozen: _frozen, ...stored } = await readStored(c.files.dir, run);
-    const frozen = drafts.filter(d => d.attempt === attempt).map(({ attempt: _attempt, ...d }) => d);
-    await writeStored(c.files.dir, run, {
-      ...stored,
-      ...(frozen.length > 0 && { frozen: { attempt, step: run.step, drafts: frozen } }),
-    });
-    return frozen;
-  });
-};
+const placeDrafts = <D extends Pick<Pending, 'tool' | 'input'>>(run: View, drafts: D[]) =>
+  pickCommentPlaces(
+    run,
+    drafts.map(d => ({ kind: d.tool, ...d.input }) as Proposal)
+  ).map(([issue, { kind: _kind, ...input }], i) => ({ ...drafts[i]!, ...(drafts[i]!.input && { input }), issue }));
 
-const isPassed = ({ status, step, steps = [] }: View, from: string) =>
-  status === 'done' || steps.indexOf(step) > steps.indexOf(from);
-
-const pickPending = (run: View, step: string, { frozen, ensure = [] }: Stored, log: Context['log']) => {
-  const drafts = frozen?.attempt === run.attempt && frozen?.step === step ? frozen.drafts : [];
-  const make = (draft: Pick<Pending, 'tool' | 'input'>, by: Pending['by']) =>
-    ({ ...draft, by, step, operation: randomUUID() }) as Pending;
-  const pending = drafts.map(d => make(d, 'agent'));
+const pickPending = (run: View, { attempt, step, ensure = [], drafts }: Frozen, log: Context['log']) => {
+  const make = (draft: Pick<Pending, 'tool' | 'input' | 'issue'>, by: Pending['by']) =>
+    ({ ...draft, by, step, attempt, operation: randomUUID() }) as Pending;
   const has = (tool: Tool) => drafts.some(d => d.tool === tool);
-  if (ensure.includes('openPr') && !has('openPr')) pending.push(make({ tool: 'openPr' }, 'plugin'));
+  const made: Pick<Pending, 'tool' | 'input'>[] = [];
+  if (ensure.includes('openPr') && !has('openPr')) made.push({ tool: 'openPr' });
   const reported = run.reported?.[step]?.trim();
   if (ensure.includes('comment') && !has('comment')) {
-    if (reported) pending.push(make({ tool: 'comment', input: { body: reported } }, 'plugin'));
+    if (reported) made.push({ tool: 'comment', input: { body: reported } });
     else log(`run ${run.id} step ${step} needs a comment and reported nothing to post`);
   }
   if (ensure.includes('label') && !has('label')) log(`run ${run.id} step ${step} needs a label call and made none`);
-  const comments = pending.filter(p => p.tool === 'comment');
-  const placed = pickCommentPlaces(
-    run,
-    comments.map(p => ({ kind: 'comment', ...p.input }) as Proposal)
-  );
-  return pending.map(p => {
-    const at = placed[comments.findIndex(c => c === p)];
-    if (!at) return p;
-    const [issue, { kind: _kind, ...input }] = at;
-    return { ...p, issue, input } as Pending;
-  });
+  return [...drafts.map(d => make(d, 'agent')), ...placeDrafts(run, made).map(d => make(d, 'plugin'))];
 };
 
 const trimReplaced = (older: Pending, newer: Pending): Pending[] => {
+  if (older.issue !== newer.issue) return [older];
   if (older.tool === 'openPr' && newer.tool === 'openPr') return [];
   if (older.tool === 'field' && newer.tool === 'field')
     return older.input?.project === newer.input?.project && older.input?.field === newer.input?.field ? [] : [older];
@@ -291,26 +270,28 @@ const trimReplaced = (older: Pending, newer: Pending): Pending[] => {
   return add.length + remove.length > 0 ? [{ ...older, input: { add, remove } }] : [];
 };
 
-const addPending = (list: Pending[], p: Pending) => [...list.flatMap(o => trimReplaced(o, p)), p];
+const addPending = (pending: Pending[], newer: Pending) => [...pending.flatMap(o => trimReplaced(o, newer)), newer];
 
-export const ensureOutcomes = (run: View, c: Context & { ensure?: Required | undefined }) =>
-  landOutcomes(run, c, stored => {
-    const passed = stored.step !== undefined && isPassed(run, stored.step);
-    const fresh = passed ? pickPending(run, stored.step!, stored, c.log) : [];
-    const { drafts, frozen } = stored;
-    const pending = fresh.reduce(addPending, stored.pending ?? []);
-    return {
-      ...(run.status !== 'done' && { step: run.step, ...(c.ensure && { ensure: c.ensure }) }),
-      ...(!passed && { ...(drafts && { drafts }), ...(frozen && { frozen }) }),
-      ...(pending.length > 0 && { pending }),
-    };
+export const takeDrafts = async (run: View, c: Context, passed?: boolean) => {
+  const { attempt } = run;
+  if (!attempt || !(await findTracker(run, c))) return [];
+  const ensure = passed ? undefined : (await readTrackerKey(c.plugin, run, c.claim)).ensure;
+  let taken: Draft[] = [];
+  await changeStored(c.files.dir, run, ({ drafts = [], frozen, pending = [], ...stored }) => {
+    if (passed && frozen?.attempt !== attempt) return undefined;
+    if (passed) return { ...stored, pending: pickPending(run, frozen!, c.log).reduce(addPending, pending) };
+    taken = drafts.flatMap(({ attempt: by, ...d }) => (by === attempt ? [d as Draft] : []));
+    const placed = placeDrafts(run, taken);
+    return { ...stored, pending, frozen: { attempt, step: run.step, ...(ensure && { ensure }), drafts: placed } };
   });
+  return taken;
+};
 
 export const writePendingOutcomes = async (instance: string, c: Context) => {
   for (const name of await readdir(join(c.files.dir, folder, instance)).catch(() => [])) {
     const id = name.replace(/\.json$/, '');
     if (!(await readStored(c.files.dir, { id, instance })).pending?.length) continue;
     const { run } = await c.call(engine.readRun, { id, instance });
-    await landOutcomes(run, c, stored => stored);
+    await writeOutcomes(run, c);
   }
 };

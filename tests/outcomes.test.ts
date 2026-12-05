@@ -5,7 +5,7 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Issue } from '../src/event.ts';
 import {
-  ensureOutcomes,
+  writeOutcomes,
   takeDrafts,
   makeOutcomeTools,
   readTrackerKey,
@@ -39,7 +39,12 @@ const foreign = (step: string, more = {}) => run(step, { subject: { plugin: 'git
 const replying = (step: string) => run(step, { replyTo: [{ issue: 8, id: 'e1', under: 'c5' }] });
 
 const makeWorld = (
-  o: { refuse?: () => string | undefined; find?: (f: SubjectFilter) => Issue[]; current?: () => View } = {}
+  o: {
+    refuse?: () => string | undefined;
+    find?: (f: SubjectFilter) => Issue[];
+    current?: () => View;
+    ensure?: string[];
+  } = {}
 ) => {
   const written: { issue: number; proposal: Proposal; operation: string }[] = [];
   const posted = new Set<string>();
@@ -71,14 +76,17 @@ const makeWorld = (
   };
   const files = { dir: mkdtempSync(join(tmpdir(), 'outcomes-')) };
   const log = (line: string) => void lines.push(line);
-  const context = { plugin: 'folder', call: call as never, files, log, open: () => tracker };
+  const claim = async (at: string, _name: string, key: string) =>
+    at === 'step' && key === 'folder' && o.ensure ? { ensure: o.ensure } : undefined;
+  const context = { plugin: 'folder', call: call as never, files, log, open: () => tracker, claim };
   const tools = makeOutcomeTools({ plugin: 'folder', open: () => tracker });
   const at = (r: View) => ({ run: r, files, call: call as never });
   const stored = (instance = 'main') =>
     JSON.parse(readFileSync(join(files.dir, 'outcomes', instance, 'r1.json'), 'utf8'));
   const pass = async (from: View, to: View) => {
     await takeDrafts(from, context);
-    await ensureOutcomes(to, context);
+    await takeDrafts(from, context, true);
+    await writeOutcomes(to, context);
   };
   return { written, traced, lines, tracker, call, files, context, tools, at, stored, pass };
 };
@@ -87,7 +95,7 @@ describe('required outcomes', () => {
   it('keeps a comment that fails to post and posts it on the next poll', async () => {
     let down = true;
     const w = makeWorld({ refuse: () => (down ? 'down' : undefined) });
-    await ensureOutcomes(run('implement'), w.context);
+    await writeOutcomes(run('implement'), w.context);
     await w.tools.comment.run({ body: 'Added hello.' }, w.at(run('implement')));
     await w.pass(run('implement'), run('merge'));
     expect(w.traced).toEqual([]);
@@ -114,13 +122,14 @@ describe('required outcomes', () => {
     const call: Call = async (request, payload) =>
       request._tag === 'run.list' ? [{ ...earlier, checkout: { branch: 'agentgraph/7-a' } }] : w.call(request, payload);
     const context = { ...w.context, call: call as never };
-    await ensureOutcomes(stacked('implement'), context);
+    await writeOutcomes(stacked('implement'), context);
     await w.tools.openPr.run(
       { title: 'Add hello', body: 'Stacks on #9\nCloses #7' },
       { ...w.at(stacked('implement')), call: call as never }
     );
     await takeDrafts(stacked('implement'), context);
-    await ensureOutcomes(stacked('merge'), context);
+    await takeDrafts(stacked('implement'), context, true);
+    await writeOutcomes(stacked('merge'), context);
     expect(w.written.map(x => x.proposal)).toEqual([
       {
         kind: 'pull_request',
@@ -148,7 +157,7 @@ describe('required outcomes', () => {
   it('lands only the drafts of the attempt that passed', async () => {
     const w = makeWorld();
     const tried = (attempt: string) => run('implement', { attempt });
-    await ensureOutcomes(tried('a1'), w.context);
+    await writeOutcomes(tried('a1'), w.context);
     await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(tried('a1')));
     await takeDrafts(tried('a1'), w.context);
     await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(tried('a2')));
@@ -158,29 +167,30 @@ describe('required outcomes', () => {
 
   it('drops the drafts of an attempt that did not pass', async () => {
     const w = makeWorld();
-    await ensureOutcomes(run('implement'), w.context);
+    await writeOutcomes(run('implement'), w.context);
     await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(run('implement')));
-    await w.pass(run('implement'), run('merge', { attempt: undefined }));
+    await takeDrafts(run('implement'), w.context);
+    await writeOutcomes(run('merge', { attempt: undefined }), w.context);
     expect(w.written).toEqual([]);
   });
 
   it('writes once when a poll and a status change land at the same time', async () => {
     let down = true;
     const w = makeWorld({ refuse: () => (down ? 'down' : undefined) });
-    await ensureOutcomes(run('implement'), w.context);
+    await writeOutcomes(run('implement'), w.context);
     await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(run('implement')));
     await w.pass(run('implement'), run('merge'));
     down = false;
-    await Promise.all([writePendingOutcomes('main', w.context), ensureOutcomes(run('merge'), w.context)]);
+    await Promise.all([writePendingOutcomes('main', w.context), writeOutcomes(run('merge'), w.context)]);
     expect(w.written).toHaveLength(1);
   });
 
   it('lands the drafts of the last step when the run ends done', async () => {
     const w = makeWorld();
-    await ensureOutcomes(run('merge'), w.context);
+    await writeOutcomes(run('merge'), w.context);
     await w.tools.comment.run({ body: 'Merged.' }, w.at(run('merge')));
     await w.pass(run('merge'), run('merge', { status: 'done' }));
-    await ensureOutcomes(run('merge', { status: 'done' }), w.context);
+    await writeOutcomes(run('merge', { status: 'done' }), w.context);
     expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'comment', body: 'Merged.' }]);
   });
 
@@ -194,7 +204,7 @@ describe('required outcomes', () => {
         fail = false;
         return Effect.die(new Error('connection reset'));
       });
-    await ensureOutcomes(run('implement'), w.context);
+    await writeOutcomes(run('implement'), w.context);
     await w.tools.comment.run({ body: 'Added hello.' }, w.at(run('implement')));
     await w.pass(run('implement'), run('merge'));
     expect(w.stored().pending).toHaveLength(1);
@@ -211,9 +221,10 @@ describe('required outcomes', () => {
         if (down) throw new Error('lookup down');
         return [];
       },
+      ensure: ['openPr'],
     });
-    await ensureOutcomes(placed('implement'), { ...w.context, ensure: ['openPr'] });
-    await ensureOutcomes(placed('merge'), w.context);
+    await writeOutcomes(placed('implement'), w.context);
+    await w.pass(placed('implement'), placed('merge'));
     expect(w.written).toEqual([]);
     expect(w.stored().pending).toHaveLength(1);
     down = false;
@@ -225,7 +236,7 @@ describe('required outcomes', () => {
     let down = true;
     const w = makeWorld({ refuse: () => (down ? 'down' : undefined) });
     const steps = ['implement', 'review', 'merge'];
-    await ensureOutcomes(run('implement', { steps }), w.context);
+    await writeOutcomes(run('implement', { steps }), w.context);
     await w.tools.label.run({ add: ['ready'] }, w.at(run('implement', { steps })));
     await w.pass(run('implement', { steps }), run('review', { steps }));
     down = false;
@@ -242,7 +253,7 @@ describe('required outcomes', () => {
       refuse: () => (down ? 'down' : undefined),
       current: () => run('merge', { status: 'stopped' }),
     });
-    await ensureOutcomes(run('implement'), w.context);
+    await writeOutcomes(run('implement'), w.context);
     await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(run('implement')));
     await w.pass(run('implement'), run('merge'));
     down = false;
@@ -251,12 +262,13 @@ describe('required outcomes', () => {
   });
 
   it('refuses tools and writes nothing for a subject another tracker owns', async () => {
-    const w = makeWorld();
+    const w = makeWorld({ ensure: ['comment'] });
     await expect(w.tools.comment.run({ body: 'Hi' }, w.at(foreign('implement')))).rejects.toThrow(
       'not on a folder subject'
     );
-    await ensureOutcomes(foreign('implement'), { ...w.context, ensure: ['comment'] });
-    await ensureOutcomes(foreign('merge', { reported: { implement: 'Done.' } }), w.context);
+    await writeOutcomes(foreign('implement'), w.context);
+    const reported = { reported: { implement: 'Done.' } };
+    await w.pass(foreign('implement', reported), foreign('merge', reported));
     expect(w.written).toEqual([]);
   });
 
@@ -272,7 +284,7 @@ describe('required outcomes', () => {
 
   it('posts a reply to a review comment on the pull request it came from', async () => {
     const w = makeWorld();
-    await ensureOutcomes(replying('implement'), w.context);
+    await writeOutcomes(replying('implement'), w.context);
     await w.tools.comment.run({ body: 'Fixed.', under: 'c5' }, w.at(replying('implement')));
     await w.tools.comment.run({ body: 'Thanks.' }, w.at(replying('implement')));
     await w.pass(replying('implement'), replying('merge'));
@@ -280,6 +292,57 @@ describe('required outcomes', () => {
       [8, { kind: 'comment', body: 'Fixed.', under: 'c5' }],
       [8, { kind: 'comment', body: 'Thanks.' }],
     ]);
+  });
+
+  it('lands a passed batch when the next attempt starts before a status hook lands it', async () => {
+    const w = makeWorld();
+    const steps = ['implement', 'review', 'merge'];
+    await writeOutcomes(run('implement', { steps }), w.context);
+    await w.tools.issue.run({ title: 'First', body: '' }, w.at(run('implement', { steps })));
+    await takeDrafts(run('implement', { steps }), w.context);
+    await takeDrafts(run('implement', { steps }), w.context, true);
+    const next = run('review', { steps, attempt: 'a2' });
+    await w.tools.issue.run({ title: 'Second', body: '' }, w.at(next));
+    await takeDrafts(next, w.context);
+    await writeOutcomes(next, w.context);
+    expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'issue', title: 'First', body: '' }]);
+  });
+
+  it('posts a required comment once when an older status hook arrives after a newer one', async () => {
+    const w = makeWorld({ ensure: ['comment'] });
+    const reported = { reported: { implement: 'Done.' } };
+    await writeOutcomes(run('implement'), w.context);
+    await w.pass(run('implement', reported), run('merge', reported));
+    await writeOutcomes(run('implement', reported), w.context);
+    await writeOutcomes(run('merge', reported), w.context);
+    expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'comment', body: 'Done.' }]);
+  });
+
+  it('lands required outcomes of a step that passed before any status hook', async () => {
+    const w = makeWorld({ ensure: ['comment'] });
+    const reported = { reported: { implement: 'Done.' } };
+    await w.pass(run('implement', reported), run('merge', reported));
+    expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'comment', body: 'Done.' }]);
+  });
+
+  it('replies under the review comment even when a push dropped the threads before the step passed', async () => {
+    const w = makeWorld();
+    await writeOutcomes(replying('implement'), w.context);
+    await w.tools.comment.run({ body: 'Fixed.', under: 'c5' }, w.at(replying('implement')));
+    await takeDrafts(replying('implement'), w.context);
+    await takeDrafts(run('implement'), w.context, true);
+    await writeOutcomes(run('merge'), w.context);
+    expect(w.written.map(x => [x.issue, x.proposal])).toEqual([[8, { kind: 'comment', body: 'Fixed.', under: 'c5' }]]);
+  });
+
+  it('lands the drafts of a run that ended before its status hook, on the next poll', async () => {
+    const w = makeWorld({ current: () => run('merge', { status: 'done' }) });
+    await writeOutcomes(run('merge'), w.context);
+    await w.tools.comment.run({ body: 'Merged.' }, w.at(run('merge')));
+    await takeDrafts(run('merge'), w.context);
+    await takeDrafts(run('merge'), w.context, true);
+    await writePendingOutcomes('main', w.context);
+    expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'comment', body: 'Merged.' }]);
   });
 
   it('merges its own ensure and status fields across settings, workflow and step', async () => {

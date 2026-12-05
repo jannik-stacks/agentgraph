@@ -146,7 +146,7 @@ Run states are `running`, `waiting`, `done` and `stopped`. When a run starts or 
 
 ## Required outcomes
 
-A step can require what it must leave behind on the tracker. `ensure` under `plugins.github` or `plugins.folder` on the step, the workflow or in `settings.yaml` lists `openPr`, `comment` or `label`. When the step passes, `openPr` opens a pull request from the run branch if the agent did not call its `openPr` tool. `comment` posts the step's report as a comment on the issue if the agent did not call `comment`. `label` has no text to fall back on, so the plugin only logs a step that made no `label` call. Give the step's agent `returns: [push]` so the step passes without a `pull_request` proposal. A write that fails stays in the plugin folder and is tried again on the tracker's next poll. See [tools](plugins.md#tools). <!-- code: src/plugins/outcomes.ts#ensureOutcomes -->
+A step can require what it must leave behind on the tracker. `ensure` under `plugins.github` or `plugins.folder` on the step, the workflow or in `settings.yaml` lists `openPr`, `comment` or `label`. When the step passes, `openPr` opens a pull request from the run branch if the agent did not call its `openPr` tool. `comment` posts the step's report as a comment on the issue if the agent did not call `comment`. `label` has no text to fall back on, so the plugin only logs a step that made no `label` call. Give the step's agent `returns: [push]` so the step passes without a `pull_request` proposal. A write that fails stays in the plugin folder and is tried again on the tracker's next poll. See [tools](plugins.md#tools). <!-- code: src/plugins/outcomes.ts#takeDrafts -->
 
 ## Order and limits
 

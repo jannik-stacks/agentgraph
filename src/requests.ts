@@ -131,7 +131,7 @@ const StatusChanged = Rpc.make('status.changed', {
 });
 
 const FreezeDrafts = Rpc.make('drafts.freeze', {
-  payload: { run: RunView },
+  payload: { run: RunView, passed: Schema.optionalKey(Schema.Literal(true)) },
   success: Schema.Array(Schema.Unknown),
   error: Refused,
 });
