@@ -178,7 +178,8 @@ describe('pull request moves', () => {
       async ({ at, ...input }: { at: string; id: string }) => {
         calls.push([name, input]);
         ats.push(at);
-        if (refuse === true || refuse === input.id) throw new Refused({ reason: 'no', ...(busy && { busy: true as const }) });
+        if (refuse === true || refuse === input.id)
+          throw new Refused({ reason: 'no', ...(busy && { busy: true as const }) });
         return view;
       };
     const call = fakeCall({
@@ -305,12 +306,23 @@ describe('pull request moves', () => {
     const said = event('comment', review('also this', 'c'));
     const routed = await takeMoves([said], { refuse: 'run-9', others: [other('run-9', 'router', 30_000)] });
     const gone = await takeMoves([said], { others: [other('run-8', 'gone', 30_000)] });
-    expect([routed, gone].map(t => t.calls.map(c => (c[1] as { id: string }).id))).toEqual([['run-9', 'run-7'], ['run-7']]);
+    expect([routed, gone].map(t => t.calls.map(c => (c[1] as { id: string }).id))).toEqual([
+      ['run-9', 'run-7'],
+      ['run-7'],
+    ]);
   });
 
   it('keeps a comment an ended run refuses as busy for a later pass, and tells no older run', async () => {
-    const older = { ...begin(small.workflows.issue!, { id: 'run-6', subject: makeIssueSubject(7), started: ago(90_000) }), status: 'done' as const };
-    const told = await takeMoves([event('comment', review('also this', 'c'))], { live: false, refuse: true, busy: true, others: [older] });
+    const older = {
+      ...begin(small.workflows.issue!, { id: 'run-6', subject: makeIssueSubject(7), started: ago(90_000) }),
+      status: 'done' as const,
+    };
+    const told = await takeMoves([event('comment', review('also this', 'c'))], {
+      live: false,
+      refuse: true,
+      busy: true,
+      others: [older],
+    });
     expect([told.calls.map(c => (c[1] as { id: string }).id), told.waiting.length]).toEqual([['run-7'], 1]);
   });
 

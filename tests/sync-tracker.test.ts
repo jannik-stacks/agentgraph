@@ -119,7 +119,12 @@ const setup = (sessions: number, holdSweep = false) => {
     const events = await Effect.runPromise(
       readSubjectEvents(cursor).pipe(Effect.provide(tracker(makeFolderLayer(where.tracker))))
     );
-    await Effect.runPromise(appendInboxEvents(where.data, events.map(({ call: _, ...m }) => m)));
+    await Effect.runPromise(
+      appendInboxEvents(
+        where.data,
+        events.map(({ call: _, ...m }) => m)
+      )
+    );
     await takeStarts(where, services(where, []).run, graph);
     cursor = pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
     await Effect.runPromise(

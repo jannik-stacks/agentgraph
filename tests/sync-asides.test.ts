@@ -288,14 +288,23 @@ describe('syncIssue', () => {
     await run(waiting(where));
     const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
     const held = new Map([[7, Semaphore.makeUnsafe(0)]]);
-    const queued = await run(runGatedInstruction(merging, said, held, undefined, true).pipe(Effect.timeout('5 seconds')));
+    const queued = await run(
+      runGatedInstruction(merging, said, held, undefined, true).pipe(Effect.timeout('5 seconds'))
+    );
     expect(queued.map(r => r.id)).toEqual(['run-7']);
   });
 
   it('refuses a comment as busy while the run waits on something other than a person', async () => {
     const where = world();
     const { run } = services(where, []);
-    await run(Effect.andThen(waiting(where), Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, step: 'implement', waiting: { on: 'engine' } })))));
+    await run(
+      Effect.andThen(
+        waiting(where),
+        Effect.flatMap(Store, s =>
+          Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, step: 'implement', waiting: { on: 'engine' } }))
+        )
+      )
+    );
     const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
     const refused = await run(Effect.flip(runInstruction(merging, said, undefined, true)));
     expect(refused).toMatchObject({ busy: true });
@@ -310,7 +319,9 @@ describe('syncIssue', () => {
     await run(Effect.andThen(waiting(where), ended));
     const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
     const locked = Effect.flatMap(Store, s => s.lock('run-7'));
-    const refused = await run(Effect.scoped(Effect.andThen(locked, Effect.flip(runInstruction(merging, said, undefined, true)))));
+    const refused = await run(
+      Effect.scoped(Effect.andThen(locked, Effect.flip(runInstruction(merging, said, undefined, true))))
+    );
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
     expect([refused, stored?.pendingComments]).toMatchObject([{ busy: true }, undefined]);
   });
