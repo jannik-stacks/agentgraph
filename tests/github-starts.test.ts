@@ -163,7 +163,10 @@ describe('github starts', () => {
           started.push([workflow, subject]),
           { ...work, id: `run-${started.length}`, workflow, subject: makeIssueSubject(Number(subject)) }
         ),
-        restoreRuns: () => undefined,
+        restoreRuns: ({ runs }: { runs?: unknown[] }) => (
+          github.calls.push(runs ? 'ENGINE restore' : 'ENGINE ask'),
+          { needed: !runs }
+        ),
         writeTrace: ({ id, data }: { id: string; data: unknown }) => (traced.push([id, data]), { at: '' }),
       });
       rmSync(join(Effect.runSync(readDataDir), 'plugins', 'github'), { recursive: true, force: true });
@@ -178,17 +181,25 @@ describe('github starts', () => {
       stops.push(() => registry.instancesChanged.github!({ ...host, instances: [] }));
       await registry.instancesChanged.github!({ ...host, instances });
       await vi.waitFor(() => expect(started).toHaveLength(4), { timeout: 4000 });
+      const firstRead = github.calls.indexOf('GET /repos/o/r/issues/events');
+      const restored = github.calls.indexOf('ENGINE restore');
       const reads = () => github.calls.filter(c => c === 'GET /repos/o/r/issues/events').length;
       const before = reads();
       const accepted = [await sendWebhook(port, 'O/R'), await sendWebhook(port, 'o/r', 'wrong')];
       await vi.waitFor(() => expect(reads()).toBeGreaterThan(before), { timeout: 3000 });
       expect([
+        restored >= 0 && restored < firstRead,
+        github.calls.filter(c => c === 'ENGINE restore').length,
+        github.calls.filter(c => c === 'GET /repos/o/r/issues').length,
         started.toSorted(),
         traced.toSorted((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
         github.calls.filter(c => /reactions|labels/.test(c)).toSorted(),
         accepted,
         moved.map(m => JSON.stringify(m)).toSorted(),
       ]).toEqual([
+        true,
+        1,
+        1,
         [
           ['board', '9'],
           ['issue', '7'],
