@@ -252,6 +252,8 @@ const openSession = <A, R>(
                 tools,
                 {
                   repo: graph.repo,
+                  ...(bound && { run: bound.id }),
+                  tracker: subjects.value.tracker,
                   call: plugin =>
                     graph.registry.openRequests(
                       plugin,

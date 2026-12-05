@@ -60,7 +60,16 @@ export const SchemaDocument = Schema.declare(
 const readSchema = (document: JsonSchema.Document<'draft-2020-12'>) =>
   SchemaRepresentation.fromJsonSchemaDocument(document, { patterns: 'apply' }) as Schema.Codec<unknown, unknown>;
 
-export const Handle = Schema.Struct({ digest: Schema.String, stream: Schema.optionalKey(Schema.Literal(true)) });
+export const Handle = Schema.Struct({
+  digest: Schema.String,
+  stream: Schema.optionalKey(Schema.Literal(true)),
+  tools: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ description: Schema.String, input: Schema.Record(Schema.String, Schema.Unknown) })
+    )
+  ),
+});
 
 export const PluginDescription = Schema.Struct({
   name: Schema.String,

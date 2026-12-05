@@ -116,7 +116,7 @@ const makeFiles = (
 
 export const startTools = async (
   tools: Awaited<ReturnType<typeof readPlugins>>['tools'],
-  context: Pick<ToolContext<unknown>, 'repo'> & {
+  context: Pick<ToolContext<unknown>, 'repo' | 'run' | 'tracker'> & {
     call: (plugin: string) => ToolContext<unknown>['call'];
     host: PluginHost;
     key?: (plugin: string) => unknown;
@@ -170,6 +170,7 @@ export const startTools = async (
       })
     )
   );
+  const named = new Map(Object.keys(tools).map(name => [name.replace('.', '_'), name]));
   let origin = '';
   const server = createServer(async (request, response) => {
     const peer = request.socket.remoteAddress ?? '';
@@ -230,17 +231,18 @@ export const startTools = async (
       void mcp.close();
     });
     mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: Object.entries(tools).map(([name, entry]) => ({
-        name,
+      tools: [...named].map(([shown, name]) => ({
+        name: shown,
         description: formatRedactedText(
-          typeof entry.tool.description === 'string' ? entry.tool.description : name,
+          typeof tools[name]!.tool.description === 'string' ? tools[name]!.tool.description : shown,
           known
         ).slice(0, 2048),
         inputSchema: schemas[name] as { type: 'object' },
       })),
     }));
     const call = async (request: CallToolRequest) => {
-      const { name, arguments: input = {} } = request.params;
+      const { name: shown, arguments: input = {} } = request.params;
+      const name = named.get(shown) ?? shown;
       const call = randomUUID();
       const started = Date.now();
       let output: string;
@@ -262,6 +264,8 @@ export const startTools = async (
               ...entry.context(context.host),
               key: context.key?.(entry.plugin),
               repo: context.repo,
+              ...(context.run !== undefined && { run: context.run }),
+              ...(context.tracker && { tracker: context.tracker }),
               call: context.call(entry.plugin),
               readFile: (ref: string) => track(calls, files.read(ref, controller.signal)),
             },
@@ -295,7 +299,7 @@ export const startTools = async (
         await trace({
           type: 'tool',
           id: call,
-          name: formatRedactedText(name, known).slice(0, 128),
+          name: formatRedactedText(shown, known).slice(0, 128),
           input: recorded,
           output: output.slice(0, 2048),
           ok,
@@ -337,7 +341,7 @@ export const startTools = async (
     url,
     secret,
     host: route.host,
-    tools: Object.keys(tools),
+    tools: [...named.keys()],
     close: async () => {
       files.close();
       const closed = new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));

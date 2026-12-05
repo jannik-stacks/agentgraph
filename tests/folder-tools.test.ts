@@ -98,12 +98,17 @@ describe('agent tools', () => {
     );
   });
 
-  it.each(['missing', 'constructor', 'issues(pattern)'])('reports unknown tool %s plainly', async name => {
-    const dir = await makeGraphDir(files(['read', name]));
-    await expect(
-      readGraph(dir, [{ name: 'custom', package: 'custom', classify: name => (name === 'read' ? 'read' : undefined) }])
-    ).rejects.toThrow(`agents/a.md: tools: unknown tool ${name}`);
-  });
+  it.each(['missing', 'constructor', 'issues(pattern)', 'folder.nope'])(
+    'reports unknown tool %s plainly',
+    async name => {
+      const dir = await makeGraphDir(files(['read', name]));
+      await expect(
+        readGraph(dir, [
+          { name: 'custom', package: 'custom', classify: name => (name === 'read' ? 'read' : undefined) },
+        ])
+      ).rejects.toThrow(`agents/a.md: tools: unknown tool ${name}`);
+    }
+  );
 
   it.each([
     ['missing', undefined],

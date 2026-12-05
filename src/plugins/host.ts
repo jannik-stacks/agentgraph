@@ -16,6 +16,7 @@ import {
   startSocket,
   makeWireHandler,
   makeWireClient,
+  type Handle,
   type PluginDescription,
   pluginEnv,
   SchemaDocument,
@@ -56,7 +57,7 @@ const toDocument = (schema: Schema.Top, where: string) => {
 };
 
 const readHooks = (plugin: DefinedPlugin) => {
-  const hooks: Record<string, { stream?: true; digest: string; hook: RequestHook }> = { ...plugin.handles };
+  const hooks: Record<string, typeof Handle.Type & { hook: RequestHook }> = { ...plugin.handles };
   for (const [tag, { request, hook }] of Record.toEntries(sent)) {
     const run = plugin.on?.[hook];
     if (run) hooks[tag] = { digest: readDigest(request), hook: run };
@@ -66,7 +67,7 @@ const readHooks = (plugin: DefinedPlugin) => {
 
 const describePlugin = (plugin: DefinedPlugin): typeof PluginDescription.Type => ({
   name: plugin.name,
-  handles: Record.map(readHooks(plugin), hook => Struct.pick(hook, ['digest', 'stream'])),
+  handles: Record.map(readHooks(plugin), hook => Struct.pick(hook, ['digest', 'stream', 'tools'])),
   ...(plugin.settingsSchema && { settings: toDocument(plugin.settingsSchema, `plugin ${plugin.name} settings`) }),
   claims: (plugin.claims ?? []).map(({ at, key, schema }) => ({
     at,

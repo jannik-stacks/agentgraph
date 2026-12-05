@@ -8,27 +8,18 @@ import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { tool as aiTool, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
-import {
-  Config,
-  Effect,
-  type Layer,
-  Redacted,
-  Result,
-  Schema,
-  SchemaIssue,
-  SchemaRepresentation,
-  Struct,
-} from 'effect';
+import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, Struct } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, Subject } from './event.ts';
 import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPluginName } from './keys.ts';
 import { isRecord, ownerPattern } from './meta.ts';
-import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
+import { advertise, type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
 import { ContainerSettings, Handle, makeDockerArgs, makeProcessArgs, startGroup } from './serve.ts';
 import type { Run } from './types.ts';
 import {
+  CallTool,
   type CheckLogin,
   OpenWorkspace,
   ReadCredential,
@@ -82,6 +73,8 @@ export const readPluginHost = (env: Record<string, readonly string[]>) =>
 export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
   readonly key: K | undefined;
   readonly repo: string;
+  readonly run?: string;
+  readonly tracker?: RequestHost['tracker'];
   readonly readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
 } & Pick<RequestHost, 'call'> &
   Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
@@ -148,35 +141,6 @@ export type SessionHook<S = undefined, K = undefined> = (
   },
   context: HookContext<S, K>
 ) => typeof SessionResult.Encoded | void | Promise<typeof SessionResult.Encoded | void>;
-
-type Node = Record<string, unknown>;
-const map = (node: unknown, f: (node: Node) => unknown): unknown =>
-  Array.isArray(node)
-    ? node.map(n => map(n, f))
-    : node && Object.getPrototypeOf(node) === Object.prototype
-      ? f(Object.fromEntries(Object.entries(node).map(([k, v]) => [k, map(v, f)])))
-      : node;
-
-const { checks: finite } = SchemaRepresentation.toRepresentation(Schema.Finite.ast).representation as Extract<
-  SchemaRepresentation.Representation,
-  { _tag: 'Number' }
->;
-
-const narrow = (node: Node) => {
-  if (node._tag === 'Number') return { ...node, checks: [...(node.checks as Node[]), ...finite] };
-  if (node._tag !== 'Union') return node;
-  const types = (node.types as Node[]).filter(t => t._tag !== 'Undefined');
-  return types.length === 1 && !(node.checks as unknown[]).length && !node.annotations ? types[0] : { ...node, types };
-};
-
-const advertise = (schema: Schema.Top) => {
-  const representation = map(SchemaRepresentation.toRepresentation(schema.ast), narrow);
-  const { schema: root, definitions } = SchemaRepresentation.toJsonSchemaDocument(
-    representation as SchemaRepresentation.Document,
-    { onExcessProperty: 'error' }
-  );
-  return Object.keys(definitions).length ? { ...root, $defs: definitions } : root;
-};
 
 export const tool = <A, I, S = undefined>(definition: {
   description: string;
@@ -475,9 +439,36 @@ export const readPlugins = async (
     handling.push({
       name,
       handles: Object.fromEntries(
-        Object.entries(handles).filter(([request]) => !Object.hasOwn(picks, request) || picks[request] === name)
+        Object.entries(handles).filter(
+          ([request]) => request !== CallTool._tag && (!Object.hasOwn(picks, request) || picks[request] === name)
+        )
       ),
     });
+    const called = handles[CallTool._tag];
+    for (const [tool, listed] of Object.entries(called?.tools ?? {})) {
+      const qualified = `${name}.${tool}`;
+      tools[qualified] = {
+        tool: aiTool<unknown, unknown, ToolContext>({
+          description: listed.description,
+          inputSchema: jsonSchema(listed.input as JSONSchema7, { validate: value => ({ success: true, value }) }),
+          execute: async (input, { context: c, abortSignal }) => {
+            if (!c.run) throw new Error(`${qualified} needs a run`);
+            const host = {
+              ...Struct.pick(c, ['settings', 'env', 'files', 'log', 'call', 'repo']),
+              ...(c.tracker && { tracker: c.tracker }),
+              caller: 'engine',
+              subject: undefined,
+              operation: randomUUID(),
+              key: readKey(c.key),
+              signal: abortSignal ?? new AbortController().signal,
+            };
+            return called!.hook({ id: c.run, tool, input }, host);
+          },
+        }),
+        plugin: name,
+        context,
+      };
+    }
     if (page)
       pages[name] = {
         title: page.title,
@@ -501,6 +492,9 @@ export const readPlugins = async (
       };
     }
   }
+  const shown = Object.keys(tools).map(tool => tool.replace('.', '_'));
+  const twice = shown.find((tool, i) => shown.indexOf(tool) !== i);
+  if (twice) throw new Error(`plugins: two tools show as ${twice}`);
   const table = makeHandlers(handling);
   return {
     ...table,

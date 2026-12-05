@@ -321,6 +321,12 @@ export const CheckLogin = Rpc.make('login.check', {
   ]),
 });
 
+export const CallTool = Rpc.make('tool.call', {
+  payload: { ...RunId, tool: Schema.String, input: Schema.Unknown },
+  success: JsonValue,
+  error: Refused,
+});
+
 export const sent = {
   'status.changed': { request: StatusChanged, hook: 'status' },
   'session.checked': { request: SessionChecked, hook: 'session' },
