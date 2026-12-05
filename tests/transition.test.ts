@@ -61,7 +61,7 @@ describe('transition, running', () => {
       reported: { triage: 'summary' },
     });
     expect(next.feedback).toBeUndefined();
-    expect(next.reported).toBeUndefined();
+    expect(next.reported).toEqual({ triage: 'summary' });
   });
 
   it('passes framed reply text to the step that needs it once, replacing earlier feedback', () => {

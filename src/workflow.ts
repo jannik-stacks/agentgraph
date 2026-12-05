@@ -263,13 +263,12 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
 
   const forward = (): Run => {
     const next = w.steps[w.steps.indexOf(getStepsTogether(w.steps, step.name).at(-1)!) + 1];
-    if (!next) return { ...fresh(run), status: 'done', ...pendingChecks };
+    const given = o.kind === 'pass' ? Object.entries(o.reported ?? {}).filter(([, text]) => text) : [];
+    const reported = { ...run.reported, ...Object.fromEntries(given) };
+    const kept = given.length > 0 && { reported };
+    if (!next) return { ...fresh(run), status: 'done', ...pendingChecks, ...kept };
     const { [next.name]: dropped, ...rest } = run.sessions;
     const sessions = dropped?.same ? run.sessions : rest;
-    const needed = new Set(w.steps.flatMap(s => s.reads ?? []));
-    const given =
-      o.kind === 'pass' ? Object.entries(o.reported ?? {}).filter(([n, text]) => text && needed.has(n)) : [];
-    const reported = { ...run.reported, ...Object.fromEntries(given) };
     const report = formatReports(next, reported);
     return {
       ...fresh(run),
@@ -277,7 +276,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
       status: entered(next),
       tries: 0,
       sessions,
-      ...(given.length > 0 && { reported }),
+      ...kept,
       ...(report && { feedback: report }),
     };
   };
