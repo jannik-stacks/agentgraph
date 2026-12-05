@@ -285,7 +285,7 @@ const trapInterrupt = (release?: () => Promise<void>) => {
 
 let trackerSetup: Awaited<ReturnType<typeof makeTrackerSetup>>;
 
-const callVerbs = new Set(['stop', 'cancel', 'restart', 'answer', 'resume']);
+const callVerbs = new Set(['stop', 'cancel', 'restart', 'answer', 'resume', 'archive', 'unarchive']);
 const instruction =
   (verb === 'check' && values.runs) || callVerbs.has(verb) || verb === 'start' ? instructed() : undefined;
 const host = await readHostSettings({ data: values.data }).catch((e: Error) => fail(e.message));
@@ -388,6 +388,8 @@ function instructed() {
     if (!values.parked && rest.length === 1) return { ...call, verb, run: rest[0]!, input: {} };
     return fail('usage: agi resume <run id>|--parked');
   }
+  if (verb === 'archive' || verb === 'unarchive')
+    return rest.length === 1 ? { ...call, verb, run: rest[0]!, input: {} } : fail(`usage: agi ${verb} <run id>`);
   if (verb === 'start') {
     const issue = Number(values.issue);
     if (!isIssueNumber(issue) || !values.workflow) fail(`start takes --issue <n> and --workflow <name>\n${usage}`);
@@ -547,7 +549,9 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
     case 'cancel':
     case 'restart':
     case 'answer':
-    case 'resume': {
+    case 'resume':
+    case 'archive':
+    case 'unarchive': {
       if (verb === 'check' && !values.runs) return checkGraph(await synced(), i);
       const runs = await act(client => client.instruct(instruction!)).finally(() => lock?.release());
       if (!queue || !runs.length) return printRuns(runs);
@@ -555,7 +559,9 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
       console.log(
         verb === 'resume'
           ? `resumed ${ids}; the loop drives it`
-          : `a loop drives this repo and takes ${verb} on its next sync; queued on ${ids}`
+          : verb.endsWith('archive')
+            ? `${verb}d ${ids}`
+            : `a loop drives this repo and takes ${verb} on its next sync; queued on ${ids}`
       );
       return;
     }

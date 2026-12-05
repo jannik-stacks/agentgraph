@@ -389,6 +389,51 @@ await runLocked(dir, async () => {
     expect(invalid.stderr).toContain('usage: agi resume');
   });
 
+  it('archives and unarchives an ended run through the CLI', async () => {
+    const w = world();
+    await w.tracker('init', w.seed);
+    await w.tracker('issue', 'A task');
+    const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
+    const ended = {
+      ...begin(graph.workflows.triage!, {
+        id: 'triage-1',
+        subject: makeIssueSubject(1),
+        started: '2026-10-16T00:00:01.000Z',
+      }),
+      status: 'done' as const,
+      ended: '2026-10-16T00:00:02.000Z',
+    };
+    const store = fileStore(w.data);
+    await Effect.runPromise(Effect.flatMap(Store, s => s.put(ended)).pipe(Effect.provide(store)));
+    const flags = ['--dir', sandboxGraph, '--repo', w.seed, '--data', join(w.root, 'instances')];
+    const env = {
+      ...process.env,
+      NODE_OPTIONS: '',
+      AGENTGRAPH_TRACKER_DIR: w.dir,
+      AGENTGRAPH_PROVIDER: 'litellm',
+      AGENTGRAPH_PROXY_KEYS: '*=test',
+      AGENTGRAPH_RUNNER: 'box',
+      AGENTGRAPH_SANDBOX_URL: 'http://unused',
+    };
+    const agi = (...args: string[]) =>
+      spawnSync(process.execPath, [runTs, ...args, ...flags], { encoding: 'utf8', env });
+    const read = () => Effect.runPromise(Effect.flatMap(Store, s => s.get('triage-1')).pipe(Effect.provide(store)));
+    const archived = agi('archive', 'triage-1');
+    const kept = await read();
+    const unarchived = agi('unarchive', 'triage-1');
+    const usage = agi('archive');
+    expect([archived.status, archived.stdout, kept?.archived], archived.stderr).toEqual([
+      0,
+      expect.stringContaining('triage-1 triage done'),
+      expect.any(String),
+    ]);
+    expect([unarchived.status, (await read())?.archived, usage.stderr]).toEqual([
+      0,
+      undefined,
+      expect.stringContaining('usage: agi archive <run id>'),
+    ]);
+  });
+
   const queueBesideLoop = async (
     w: ReturnType<typeof world>,
     runs: { id: string; issue: number; status: 'waiting' | 'done'; workflow?: string; started?: string }[],
