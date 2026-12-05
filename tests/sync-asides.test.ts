@@ -267,6 +267,21 @@ describe('syncIssue', () => {
     expect(reactions(where.data, 'run-7')).toEqual([true]);
   });
 
+  it('starts one aside for a plain answer at a wait, even when the aside proposes nothing', async () => {
+    const where = world();
+    git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
+    const { specs, run } = services(where, [
+      [start('f'), reply()],
+      [start('g'), reply()],
+    ]);
+    await run(waiting(where));
+    const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'check the docs' } });
+    await run(runInstruction(merging, said, undefined, true));
+    await run(syncIssue(merging, { issue: 7 }));
+    await run(syncIssue(merging, { issue: 7 }));
+    expect(specs).toHaveLength(1);
+  });
+
   it('runs a step fresh with its full prompt once its kept session fails to resume, and traces why', async () => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');

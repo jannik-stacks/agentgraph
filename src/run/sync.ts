@@ -190,13 +190,12 @@ const writeRefusals = (s: SyncState, run: Run, comments: readonly Event[], why: 
         body: `agentgraph did not answer this: ${why}`,
         ...(under && { under }),
       } as const;
-      const key = formatEventKey(m.issue, m);
-      const op = getReplyKey(run.id, key, 'refuse');
+      const op = getReplyKey(run.id, formatEventKey(m.issue, m), 'refuse');
       const posted = yield* writeOnce(run, m.issue, op, writeSubject(m.issue, reply), reply).pipe(
         useRunLink(run),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`refusal for run ${run.id}`, e), undefined))
       );
-      if (posted?.ok) yield* writeHandled(run, [key], why);
+      if (posted?.ok) yield* writeHandled(run, [m.id], why);
     })
   );
 
@@ -212,14 +211,13 @@ const runAsideOn = (
   wake: (r: Run, given: readonly Event[]) => Effect.Effect<Run, StoreError, Services>
 ) =>
   Effect.gen(function* () {
-    const key = (m: Event) => formatEventKey(s.unmove(m).issue, m);
     const tries = (m: Event) =>
-      isCommentCall(m) ? trace.flatMap(t => ('tried' in t && t.tried.events.includes(key(m)) ? [t.tried] : [])) : [];
+      isCommentCall(m) ? trace.flatMap(t => ('tried' in t && t.tried.events.includes(m.id) ? [t.tried] : [])) : [];
     const spent = comments.filter(m => tries(m).length >= 2);
     for (const m of spent) yield* writeRefusals(s, run, [m], `${tries(m).at(-1)!.why.split('\n')[0]} ${asideStopped}`);
     const given = comments.filter(m => !spent.includes(m));
     if (!given.length) return undefined;
-    const events = given.map(key);
+    const events = given.map(m => m.id);
     const settled = yield* runAside(s.graph, w, run, given.map(s.unmove), pr, r => wake(r, given));
     if ('why' in settled) return yield* Effect.as(writeRefusals(s, run, given, settled.why), undefined);
     if (!('failed' in settled)) return yield* Effect.as(writeHandled(run, events), settled);
