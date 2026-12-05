@@ -460,7 +460,10 @@ describe('engine commands', () => {
     const { run } = services(where, []);
     const at = '2026-10-16T00:00:00.000Z';
     const parent = begin(small.workflows.issue!, { id: 'parent-8', subject: makeIssueSubject(8), started: at });
-    const child = { ...begin(small.workflows.issue!, { id: 'child-7', subject: makeIssueSubject(7), started: at }), parent: parent.id };
+    const child = {
+      ...begin(small.workflows.issue!, { id: 'child-7', subject: makeIssueSubject(7), started: at }),
+      parent: parent.id,
+    };
     await run(
       Effect.flatMap(Store, s =>
         Effect.andThen(s.put({ ...parent, status: 'waiting', waiting: { on: 'run', id: child.id } }), s.put(child))
@@ -469,7 +472,14 @@ describe('engine commands', () => {
     mkdirSync(join(where.data, '.locks'), { recursive: true });
     const release = await createLock(join(where.data, '.locks', `${child.id}.lock`));
     const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
-    const call = { verb: 'stop', run: child.id, input: { why: 'enough' }, id: 's', at: new Date().toISOString(), source };
+    const call = {
+      verb: 'stop',
+      run: child.id,
+      input: { why: 'enough' },
+      id: 's',
+      at: new Date().toISOString(),
+      source,
+    };
     const stopping = run(
       runGatedInstruction(small, call, new Map(), undefined, true, (_, effect) => Effect.asVoid(effect))
     );
@@ -763,7 +773,15 @@ describe('engine commands', () => {
     const { run } = services(where, []);
     const graph = addTestHook(small, { name: 'recorder', on: { status: () => void held.push(readdirSync(locks)) } });
     const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
-    const call = { verb: 'start', workflow: 'issue', issue: 7, input: {}, id: 'c', at: new Date().toISOString(), source };
+    const call = {
+      verb: 'start',
+      workflow: 'issue',
+      issue: 7,
+      input: {},
+      id: 'c',
+      at: new Date().toISOString(),
+      source,
+    };
     const [started] = await run(runInstruction(graph, call, undefined, true));
     expect(held.map(names => names.includes(`${started!.id}.lock`))).toEqual([true]);
   });

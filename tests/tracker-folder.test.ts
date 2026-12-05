@@ -197,7 +197,14 @@ describe('folder watch', () => {
     const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
     const kept = makeRun({ id: 'kept', subject: makeIssueSubject(7), status: 'waiting', started: ago(3_600_000) });
     writeFileSync(issuePath(dir, 7, 'runs.json'), JSON.stringify([kept]));
-    const label = makeTestEvent({ issue: 7, kind: 'label', label: 'go', actor: 'morgan', trusted: true, at: ago(1_800_000) });
+    const label = makeTestEvent({
+      issue: 7,
+      kind: 'label',
+      label: 'go',
+      actor: 'morgan',
+      trusted: true,
+      at: ago(1_800_000),
+    });
     appendIssueAt(issuePath(dir, 7, 'events.jsonl'), `${JSON.stringify(label)}\n`);
     const started: string[] = [];
     defineFakeEngine({
@@ -208,7 +215,7 @@ describe('folder watch', () => {
     const registry = await readPlugins([shipped]);
     const host = { data: tmp('tracker-restore-data'), env: {} };
     const on = { issue: { issues: { label: 'go' } } };
-    const instances = [{ name: 'a', repo: dir, every: 60, data: 'data', on, tracker: { plugin: 'folder', dir } }];
+    const instances = [{ name: 'restore', repo: dir, every: 60, data: 'data', on, tracker: { plugin: 'folder', dir } }];
     await registry.instancesChanged.folder!({ ...host, instances });
     await registry.instancesChanged.folder!({ ...host, instances: [] });
     expect(started).toEqual(['issue']);
