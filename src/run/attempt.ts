@@ -632,7 +632,11 @@ export const runAttempt = (
       ])
     );
     tried = { ...tried, reported: { ...tried.reported, ...reported } };
-    const drafts = yield* runDraftHooks(graph, tried);
+    const drafts = yield* runDraftHooks(
+      graph,
+      tried,
+      proposals.map(p => p.kind)
+    );
     const drafted = drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : []));
     const all = [...proposals, ...drafted];
     const merging = own ? all.flatMap(p => (p.kind === 'merge' ? [p.number] : [])) : [];

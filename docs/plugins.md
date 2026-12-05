@@ -20,13 +20,13 @@ export default definePlugin({
 
 This plugin logs each run change and how many runs are live. Its settings are `plugins: { notes: { prefix: status } }` in `settings.yaml`. `keys` declares schemas. `hooks` contains functions keyed by request name. `call(request, input)` sends a request to the plugin that answers it, or a command to the engine. <!-- code: src/define.ts#definePlugin src/define.ts#RequestContext src/requests.ts#sent src/run/live.ts#runStatusHooks -->
 
-| Hook or field                | Input                                                                                                              | Result                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| `hooks['instances.changed']` | `{ instances: { name, data, on, tracker? }[] }`, the served instances.                                             | No result. The hook does one pass and starts or stops the plugin's own loop. |
-| `hooks['session.checked']`   | Run id and instance, labels, events, spend, command timeout, timeout stop.                                         | `SessionResult`: optional timeout, cost note, call and measure watch.        |
-| `hooks['status.changed']`    | `{ run: RunView, from?: { status, step } }` after a run changes.                                                   | Optional `{ watch }`; the hook runs again when its pass flips.               |
-| `hooks['drafts.freeze']`     | `{ run: RunView }` after an attempt's replies, before its checks; `{ run, passed }` once the attempt passed, with its push receipt. | The drafts the plugin made in this attempt, as JSON; checks read them.       |
-| `handles`                    | A list of `Rpc.make` request contracts.                                                                            | Each request has a function under its tag in `hooks`.                        |
+| Hook or field                | Input                                                                                                                                     | Result                                                                       |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `hooks['instances.changed']` | `{ instances: { name, data, on, tracker? }[] }`, the served instances.                                                                    | No result. The hook does one pass and starts or stops the plugin's own loop. |
+| `hooks['session.checked']`   | Run id and instance, labels, events, spend, command timeout, timeout stop.                                                                | `SessionResult`: optional timeout, cost note, call and measure watch.        |
+| `hooks['status.changed']`    | `{ run: RunView, from?: { status, step } }` after a run changes.                                                                          | Optional `{ watch }`; the hook runs again when its pass flips.               |
+| `hooks['drafts.freeze']`     | `{ run: RunView, proposed }` after an attempt's replies, before its checks. `proposed` lists the kinds the step's reply already proposed. | The drafts the plugin made in this attempt, as JSON; checks read them.       |
+| `handles`                    | A list of `Rpc.make` request contracts.                                                                                                   | Each request has a function under its tag in `hooks`.                        |
 
 These hooks run in the engine process or in a plugin group. See [instances](#instances), [engine commands](#engine-commands) and [planned changes](#planned-changes). <!-- code: src/requests.ts#InstancesChanged src/requests.ts#SessionChecked src/requests.ts#SessionResult src/requests.ts#StatusChanged src/requests.ts#FreezeDrafts src/requests.ts#RunView src/define.ts#definePlugin src/plugins/schedule.ts src/serve.ts#startGroup -->
 
@@ -96,10 +96,10 @@ Host values such as `github({ listen: { port: 5188 } })` are config arguments. T
 
 ## Run hooks
 
-| Hook      | When it runs                                                                                                                                | Reply                                                                    |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `status`  | A run is written, or a returned watch flips                                                                                                 | Optional `watch`. The `board` plugin maps issue status to field values.  |
-| `session` | Before and between attempts, at session start, on a pass condition change, after a timeout or a trusted event for a run waiting on a plugin | Optional `minutes`, `costNote`, `call` and `watch`.                      |
+| Hook      | When it runs                                                                                                                                | Reply                                                                   |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `status`  | A run is written, or a returned watch flips                                                                                                 | Optional `watch`. The `board` plugin maps issue status to field values. |
+| `session` | Before and between attempts, at session start, on a pass condition change, after a timeout or a trusted event for a run waiting on a plugin | Optional `minutes`, `costNote`, `call` and `watch`.                     |
 
 For example, `plugins: { board: { project: acme/3, fields: { Status: { working: In progress, done: Done } } } }` sets two field values. An unmapped status clears the field. GitHub needs project write access. <!-- code: src/plugins/board.ts#Settings src/plugins/github.ts#readProjectToken -->
 

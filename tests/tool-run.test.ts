@@ -507,6 +507,26 @@ export default definePlugin({
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
   });
 
+  it('leaves a pull request the agent proposed itself to a step that requires one', async () => {
+    const proposed = { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 'Mine', body: 'By hand' };
+    const { opened, issue } = await runOpening(
+      'tool-explicit',
+      '  implement: { agent: implementor, plugins: { folder: { ensure: [openPr] } } }',
+      [],
+      ['folder.openPr'],
+      undefined,
+      {
+        'agents/implementor.md':
+          '---\nharness: test\ntools: [folder.openPr]\nreturns: [push, pull_request]\n---\nAdd it.\n',
+      },
+      undefined,
+      undefined,
+      [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' }, proposed)]
+    );
+    expect(opened).toEqual([{ step: 'implement', kind: 'pull_request', ok: true }]);
+    expect(issue).toMatchObject({ title: 'Mine', body: expect.stringContaining('By hand') });
+  });
+
   it('posts the comment and labels the agent asked for with folder tools once the step passes', async () => {
     const { opened, asked, events } = await runOpening(
       'tool-comment',
