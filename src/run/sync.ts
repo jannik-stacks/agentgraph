@@ -265,7 +265,7 @@ const answerRuns = (s: SyncState) =>
               queued.some(q => q.id === m.id) &&
               !used.has(m) &&
               (isParked(run)
-                ? m.at > (findLastMove(trace) ?? at)
+                ? (m.call?.verb === 'stop' && m.call.run === run.id) || m.at > (findLastMove(trace) ?? at)
                 : human || !isCommentCall(m) || m.at > (question ?? at))
           );
           const cleared = yield* readClearingEvent(graph, w, run, fresh);
