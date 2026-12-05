@@ -20,7 +20,7 @@ import { comment, readChecks, readTrace, say, takeStarts, world, driveStored } f
 import { syncIssue } from '../src/run/sync.ts';
 import type { Run } from '../src/types.ts';
 import { runLaterChecks } from '../src/run/check.ts';
-import { readSubject } from '../src/subjects.ts';
+import { readSubject, TrackerError } from '../src/subjects.ts';
 import { type SessionSpec, SessionStop } from '../src/schemas.ts';
 import type { Graph } from '../src/folder.ts';
 
@@ -309,7 +309,8 @@ export default definePlugin({
     stopAt?: number,
     ending = [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })],
     asideCalls: typeof calls = [],
-    replay?: Replay
+    replay?: Replay,
+    wrapWrite?: Parameters<typeof makeFolderLayer>[3]
   ) => {
     const where = world();
     const dir = join(where.root, 'graph');
@@ -369,7 +370,7 @@ export default definePlugin({
             ),
     });
     const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
+      makeFolderLayer(where.tracker, undefined, undefined, wrapWrite),
       fileStore(where.data),
       hostSandbox(where.origin, undefined, replay),
       session
@@ -535,6 +536,38 @@ export default definePlugin({
     expect(done).toMatchObject({ step: 'implement', status: 'done' });
     expect(opened).toEqual([{ step: 'implement', kind: 'comment', ok: true }]);
     expect(events).toContain('Added hello.');
+  });
+
+  it.each([
+    { throws: 1, status: 'done' },
+    { throws: 2, status: 'waiting' },
+  ])('keeps a landed draft when the tracker throws $throws times while landing it', async ({ throws, status }) => {
+    const calls = [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }];
+    let thrown = 0;
+    const { done, events, frozen } = await runOpening(
+      `tool-land-${throws}`,
+      '  implement: { agent: implementor }',
+      calls,
+      ['folder.comment'],
+      '',
+      {},
+      undefined,
+      undefined,
+      undefined,
+      [],
+      undefined,
+      (payload, _, send) => {
+        if (payload.proposal.kind !== 'comment' || thrown++ >= throws) return send;
+        calls.length = 0;
+        return Effect.fail(new TrackerError({ message: 'down' }));
+      }
+    );
+    expect(done).toMatchObject({ step: 'implement', status });
+    expect(events.split('Added hello.').length - 1).toBe(status === 'done' ? 1 : 0);
+    if (status === 'waiting') {
+      expect(done).toMatchObject({ waiting: { on: 'engine' }, passed: {} });
+      expect(existsSync(frozen(done!.attempt!))).toBe(true);
+    }
   });
 
   it('lets a step check read the drafts of the attempt from AGENTGRAPH_DRAFTS', async () => {

@@ -44,7 +44,7 @@ const getTraceFiles = (dir: string) => ({
 
 export const getFrozenPath = (runDir: string, attempt: string) => join(runDir, 'frozen', `${attempt}.json`);
 
-const readFrozen = (runDir: string, attempt = '') => {
+export const readFrozen = (runDir: string, attempt = '') => {
   const path = getFrozenPath(runDir, attempt);
   return Effect.tryPromise({
     try: async () => {

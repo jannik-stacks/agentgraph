@@ -52,7 +52,7 @@ import {
   startProposedRun,
 } from './start.ts';
 import { type Services, makeAgentSessionSpec, findReplay, startRunTools, runShell, runSession } from './execute.ts';
-import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks, getFrozenPath } from './check.ts';
+import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks, getFrozenPath, readFrozen } from './check.ts';
 import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';
 import {
   getOperationKey,
@@ -310,6 +310,106 @@ export const runAttempt = (
         return done(cut.outcome, tried);
       });
     let spoke: string | undefined;
+    const land = (
+      world: readonly Proposal[],
+      marked: Run,
+      reported: Record<string, string>,
+      answered: boolean,
+      tree: string
+    ) =>
+      Effect.gen(function* () {
+        const { passed, ...unmarked } = marked;
+        let tried: Run = unmarked;
+        const to = t.pull?.number;
+        const runs = world.filter(p => p.kind === 'run');
+        const tells = yield* Effect.forEach(
+          world.filter(p => p.kind === 'tell'),
+          (p, i) =>
+            Effect.gen(function* () {
+              const key = getOperationKey(tried, p.issue, p, `tell:${i}`);
+              const prior = yield* findAppliedBefore(tried, key);
+              const stored = prior?.id ? yield* store.get(prior.id) : undefined;
+              const at = new Date().toISOString();
+              const { kind: _kind, ...called } = p;
+              const call = {
+                ...called,
+                id: `tell-${key}`,
+                at,
+                source: { origin: 'run', actor: run.id, trusted: true },
+              } as const;
+              return { p, key, call, to: yield* pickCallRun(graph, call, stored) };
+            })
+        );
+        const refused = [
+          ...(yield* findUndispatchable(graph, run, runs)),
+          ...tells.flatMap(({ p, to }): Applied[] =>
+            'run' in to && to.run
+              ? []
+              : [{ proposal: p, ok: false, reason: 'why' in to ? to.why : `no live run on #${p.issue} to tell` }]
+          ),
+        ];
+        if (refused.length > 0) return done({ kind: 'failed', checks: [], proposals: refused, problems: [] }, tried);
+        const delivered = yield* Effect.forEach(tells, ({ p, key, call, to }) => {
+          const target = (to as { run: Run }).run;
+          return writeOnce(
+            tried,
+            p.issue,
+            key,
+            Effect.as(queueVerbCall(target, call), { proposal: p, ok: true, id: target.id })
+          );
+        });
+        const children = world.filter((p): p is IssueProposal => 'relation' in p);
+        const rest = world.filter(p => !('relation' in p) && p.kind !== 'run' && p.kind !== 'tell');
+        const landed = yield* Effect.gen(function* () {
+          const applied = yield* writeProposals(tried, rest, to, { work, tree });
+          if (applied.some(a => !a.ok && a.proposal.kind === 'push'))
+            return [
+              ...applied,
+              ...children.map((proposal): Applied => ({ proposal, ok: false, reason: 'push failed; not applied' })),
+            ];
+          return [...applied, ...(yield* createSubjects(graph, w, tried, children))];
+        }).pipe(
+          useRunLink(tried, spoke),
+          Effect.catchTag('TrackerError', failure => Effect.succeed({ failure }))
+        );
+        if ('failure' in landed) return { failure: landed.failure, run: { ...tried, ...(passed && { passed }) }, tree };
+        if (landed.some(a => a.ok)) tried = removeThreads(tried);
+        if (tried.onto && landed.some(a => a.ok && a.proposal.kind === 'push')) {
+          const { onto: _landed, ...rest } = tried;
+          tried = rest;
+        }
+        const proposed = runs[0] && landed.every(a => a.ok) ? runs[0] : undefined;
+        const child = proposed && (yield* startProposedRun(graph, tried, proposed));
+        const dispatched: Applied[] = !proposed
+          ? []
+          : child
+            ? [{ proposal: proposed, ok: true, id: child.id }]
+            : [{ proposal: proposed, ok: false, reason: 'a live run holds its issue or its run id was taken' }];
+        const applied = [...landed, ...delivered, ...dispatched];
+        const failed = [...landed, ...dispatched].filter(a => !a.ok);
+        const waiting = child && { on: 'run' as const, id: child.id };
+        yield* writeAppliedTrace(run.id, step.name, applied);
+        return done(
+          failed.length
+            ? { kind: 'failed', checks: [], proposals: failed, problems: [] }
+            : waiting
+              ? { kind: 'ask', question: formatReason({ waiting })!, waiting }
+              : { kind: 'pass', reported, ...(answered && { answered: true as const }) },
+          tried
+        );
+      });
+    if (run.passed) {
+      const frozen = yield* readFrozen(store.getRunDir(run.id), run.attempt);
+      tree = yield* sandbox.readSnapshot({ work });
+      const reported = Object.fromEntries(together.map(({ name }) => [name, run.reported?.[name] ?? '']));
+      return yield* land(
+        'findings' in frozen ? [] : frozen.proposals,
+        run,
+        reported,
+        run.passed.answered === true,
+        tree
+      );
+    }
     const readInterrupt = (by: Run, cursor: NewsCursor, input: string, issue = false) =>
       Effect.gen(function* () {
         const { queued: cut } = yield* readQueuedOutcome(graph, w, by, issue);
@@ -582,7 +682,7 @@ export const runAttempt = (
       return { failure: makeInfraError(`the agent is blocked: ${blocked.runner}`), run: tried, tree };
     if ('outcome' in verdict) return done(verdict.outcome, tried);
     const { world, back, problems, answered } = verdict;
-    if (!answered && run.attempt) {
+    if (run.attempt) {
       const path = getFrozenPath(store.getRunDir(run.id), run.attempt);
       yield* Effect.try({
         try: () => writeFileAtomic(path, { proposals: world, drafts }, { mode: 0o600 }),
@@ -623,81 +723,6 @@ export const runAttempt = (
     if (gated.kind !== 'pass') return done(gated, tried);
     if (back) return done({ kind: 'back', why: back.why }, tried);
 
-    const to = t.pull?.number;
-    const runs = world.filter(p => p.kind === 'run');
-    const tells = yield* Effect.forEach(
-      world.filter(p => p.kind === 'tell'),
-      (p, i) =>
-        Effect.gen(function* () {
-          const key = getOperationKey(tried, p.issue, p, `tell:${i}`);
-          const prior = yield* findAppliedBefore(tried, key);
-          const stored = prior?.id ? yield* store.get(prior.id) : undefined;
-          const at = new Date().toISOString();
-          const { kind: _kind, ...called } = p;
-          const call = {
-            ...called,
-            id: `tell-${key}`,
-            at,
-            source: { origin: 'run', actor: run.id, trusted: true },
-          } as const;
-          return { p, key, call, to: yield* pickCallRun(graph, call, stored) };
-        })
-    );
-    const refused = [
-      ...(yield* findUndispatchable(graph, run, runs)),
-      ...tells.flatMap(({ p, to }): Applied[] =>
-        'run' in to && to.run
-          ? []
-          : [{ proposal: p, ok: false, reason: 'why' in to ? to.why : `no live run on #${p.issue} to tell` }]
-      ),
-    ];
-    if (refused.length > 0) return done({ kind: 'failed', checks: [], proposals: refused, problems: [] }, tried);
-    const delivered = yield* Effect.forEach(tells, ({ p, key, call, to }) => {
-      const target = (to as { run: Run }).run;
-      return writeOnce(
-        tried,
-        p.issue,
-        key,
-        Effect.as(queueVerbCall(target, call), { proposal: p, ok: true, id: target.id })
-      );
-    });
-    const children = world.filter((p): p is IssueProposal => 'relation' in p);
-    const rest = world.filter(p => !('relation' in p) && p.kind !== 'run' && p.kind !== 'tell');
-    const landed = yield* Effect.gen(function* () {
-      const applied = yield* writeProposals(tried, rest, to, { work, tree });
-      if (applied.some(a => !a.ok && a.proposal.kind === 'push'))
-        return [
-          ...applied,
-          ...children.map((proposal): Applied => ({ proposal, ok: false, reason: 'push failed; not applied' })),
-        ];
-      return [...applied, ...(yield* createSubjects(graph, w, tried, children))];
-    }).pipe(
-      useRunLink(tried, spoke),
-      Effect.catchTag('TrackerError', failure => Effect.succeed({ failure }))
-    );
-    if ('failure' in landed) return { failure: landed.failure, run: tried, tree };
-    if (landed.some(a => a.ok)) tried = removeThreads(tried);
-    if (tried.onto && landed.some(a => a.ok && a.proposal.kind === 'push')) {
-      const { onto: _landed, ...rest } = tried;
-      tried = rest;
-    }
-    const proposed = runs[0] && landed.every(a => a.ok) ? runs[0] : undefined;
-    const child = proposed && (yield* startProposedRun(graph, tried, proposed));
-    const dispatched: Applied[] = !proposed
-      ? []
-      : child
-        ? [{ proposal: proposed, ok: true, id: child.id }]
-        : [{ proposal: proposed, ok: false, reason: 'a live run holds its issue or its run id was taken' }];
-    const applied = [...landed, ...delivered, ...dispatched];
-    const failed = [...landed, ...dispatched].filter(a => !a.ok);
-    const waiting = child && { on: 'run' as const, id: child.id };
-    yield* writeAppliedTrace(run.id, step.name, applied);
-    return done(
-      failed.length
-        ? { kind: 'failed', checks: [], proposals: failed, problems: [] }
-        : waiting
-          ? { kind: 'ask', question: formatReason({ waiting })!, waiting }
-          : { kind: 'pass', reported, ...(answered && { answered: true as const }) },
-      tried
-    );
+    yield* store.put((tried = { ...tried, passed: answered ? { answered: true } : {} }));
+    return yield* land(world, tried, reported, answered, tree);
   });
