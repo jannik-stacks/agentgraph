@@ -219,7 +219,8 @@ export const runGatedInstruction = (
         Effect.catch(e => Effect.logError(`drive #${n}`, e)),
         Effect.as(undefined)
       );
-    if (queue && fork && tag)
+    const idle = 'verb' in call && call.verb === 'wake' && run !== undefined && !verbTable.wake.apply(run);
+    if (queue && fork && tag && !idle)
       yield* Effect.forEach(new Set(runs.filter(isOnSubject).map(r => readIssueNumber(r.subject))), n =>
         fork(`${tag}:${n}`, drive(n))
       );
