@@ -42,7 +42,7 @@ registerHooks({
     }[specifier];
     if (local)
       return { url: new URL(`./${local}${extname(import.meta.filename)}`, import.meta.url).href, shortCircuit: true };
-    if (['effect', 'ai', 'jose'].some(name => specifier === name || specifier.startsWith(`${name}/`))) {
+    if (['effect', 'jose'].some(name => specifier === name || specifier.startsWith(`${name}/`))) {
       if (context.conditions.includes('require')) return { url: import.meta.resolve(specifier), shortCircuit: true };
       return nextResolve(specifier, { ...context, parentURL: import.meta.url });
     }
