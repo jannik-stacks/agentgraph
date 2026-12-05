@@ -423,6 +423,18 @@ describe('pull request moves', () => {
     expect([told.calls.map(c => (c[1] as { id: string }).id), told.waiting.length]).toEqual([['run-7'], 1]);
   });
 
+  it('keeps only the edited version of a comment a busy run refused', async () => {
+    const dir = tmp('moves');
+    const first = event('comment', { id: 'c', ...review('delete X', 'c') });
+    await takeMoves([first], { live: false, refuse: true, busy: true, dir });
+    const edited = { ...first, ...review('keep X', 'c', { edited: ago(500) }) };
+    const told = await takeMoves([edited], { live: false, dir });
+    expect([told.calls.map(c => (c[1] as { text: string }).text), told.waiting]).toEqual([
+      [`keep X\n\n${unmarkedNote}`],
+      [],
+    ]);
+  });
+
   it('keeps a refused move for a later pass while the run is live, and drops it once the run ended', async () => {
     expect((await takeMoves([event('approved')], { refuse: true })).waiting).toHaveLength(1);
     expect((await takeMoves([event('closed')], { refuse: true })).waiting).toHaveLength(1);

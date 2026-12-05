@@ -158,7 +158,8 @@ export const pollEach = async (root: string, open: ReadonlyMap<string, PollOpen>
  * Offers each item to `take` in time order until one call takes it. `take` returns a run ID or `true` when it took
  * the item, or `false` to get it again, as first read, on a later call, even when a later read no longer returns it. Each offer is
  * written as tried first; after a crash `take` gets the time of that try, so it can find the run it started
- * instead of starting another. A taken key older than `since` is forgotten once no call offers it.
+ * instead of starting another. A taken key older than `since` is forgotten once no call offers it. A waiting item gives
+ * way to a newer one with the same `slot`, which defaults to `key`.
  */
 export const takeEachOnce = <T extends { at: string }>(
   dir: string,
@@ -166,16 +167,22 @@ export const takeEachOnce = <T extends { at: string }>(
   {
     since,
     key,
+    slot = key,
     take,
-  }: { since: string; key: (item: T) => string; take: (item: T, tried?: string) => Promise<string | boolean> }
+  }: {
+    since: string;
+    key: (item: T) => string;
+    slot?: (item: T) => string;
+    take: (item: T, tried?: string) => Promise<string | boolean>;
+  }
 ) =>
   withLock('taken', dir, async () => {
     const state: { taken: Record<string, { at: string; run?: string; tried?: string }>; waiting: T[] } = JSON.parse(
       (await readFileUnder(dir, 'taken.json')) ?? '{"taken":{},"waiting":[]}'
     );
     const save = () => writeFileUnder(dir, 'taken.json', JSON.stringify(state));
-    const held = new Map(state.waiting.map(m => [key(m), m]));
-    for (const m of items) held.set(key(m), { ...held.get(key(m)), ...m });
+    const held = new Map(state.waiting.map(m => [slot(m), m]));
+    for (const m of items) held.set(slot(m), { ...held.get(slot(m)), ...m });
     const offered = [...held.values()].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const keys = new Set(offered.map(key));
     for (const [k, t] of Object.entries(state.taken))

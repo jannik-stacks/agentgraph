@@ -243,6 +243,7 @@ export const takeStartEvents = (
     {
       since,
       key: formatVersionKey,
+      slot: formatKey,
       take: m => takeEvent(starts, m, events),
     }
   ).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));
