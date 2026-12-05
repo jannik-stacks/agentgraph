@@ -620,6 +620,34 @@ export default definePlugin({
     expect([done?.status, show('human.txt'), show('hello.txt')]).toEqual(['done', 'mine\n', 'hello\n']);
   });
 
+  it('lands the pinned push when the push threw before it published and the branch did not move', async () => {
+    const { done, events } = await landFlaky(1, undefined, undefined, 'push');
+    expect([done?.status, events.split('Added hello.').length - 1]).toEqual(['done', 1]);
+  });
+
+  it('runs the attempt again when a person pushed the pinned tree after the push threw', async () => {
+    let origin = '';
+    const { done, events } = await landFlaky(
+      1,
+      graph => {
+        origin = join(graph.dir, '..', 'tracker', 'origin.git');
+        return graph;
+      },
+      () => {
+        const clone = join(origin, '..', 'person');
+        execFileSync('git', ['clone', '-q', origin, clone]);
+        execFileSync('git', ['-C', clone, 'checkout', '-qb', 'agentgraph/7']);
+        writeFileSync(join(clone, 'hello.txt'), 'hello\n');
+        const as = ['-c', 'user.name=p', '-c', 'user.email=p@x', '-c', 'commit.gpgsign=false'];
+        execFileSync('git', ['-C', clone, 'add', '.']);
+        execFileSync('git', ['-C', clone, ...as, 'commit', '-qm', 'human']);
+        execFileSync('git', ['-C', clone, 'push', '-q', 'origin', 'agentgraph/7']);
+      },
+      'push'
+    );
+    expect([done?.status, events.includes('Added hello.')]).toEqual(['done', false]);
+  });
+
   it('keeps an accepted draft frozen on the run when landing it keeps failing', async () => {
     const { done, events, frozen } = await landFlaky(2);
     expect(done).toMatchObject({ step: 'implement', status: 'waiting', waiting: { on: 'engine' }, passed: {} });

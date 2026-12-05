@@ -8,10 +8,10 @@ import { findSubjects, readCheckoutBase, readSubject, type Subjects, type Tracke
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { Sandbox } from '../sandbox.ts';
-import { readEngineVersions } from '../git.ts';
+import { readEngineVersions, readGit } from '../git.ts';
 import { readQueuedOutcome, writeTakenEvents, findRouter, runSessionHooks } from './events.ts';
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
-import { writeRun, runEndChecks } from './settle.ts';
+import { writeRun, runEndChecks, findPublished, readApplied } from './settle.ts';
 import { readOwnBranch } from './pull/closed.ts';
 import { readBaseGain, moveSavedWork } from './pull/follow.ts';
 import { findStackBase } from './pull/branch.ts';
@@ -105,8 +105,11 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       const work = onto ? Object.assign(made, { base: onto }) : made;
       current = { ...current, startCommit: work.base };
       const pin = current.passed;
-      const head = pin && work.head !== pin.head && work.head;
-      if (pin && (pin.base !== work.base || (head && (yield* sandbox.readSnapshot({ work, at: head })) !== pin.tree)))
+      const published = pin && work.head !== pin.head && findPublished(yield* readApplied(current));
+      const moved =
+        published &&
+        (yield* readGit(work.git, ['log', '-1', '--format=%T %b', published]).pipe(Effect.orElseSucceed(() => '')));
+      if (pin && (pin.base !== work.base || (work.head !== pin.head && moved !== `${pin.tree} ${work.head}`)))
         current = Struct.omit(current, ['passed']);
       while (current.status === 'running') {
         yield* store.put((current = { ...current, attempt: (current.passed && current.attempt) || randomUUID() }));
