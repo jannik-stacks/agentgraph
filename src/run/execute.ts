@@ -246,20 +246,24 @@ const openSession = <A, R>(
               return startTools(
                 tools,
                 {
-                  repo: graph.repo,
-                  ...(bound && { run: { id: bound.id, instance: getRunInstance(run) } }),
-                  tracker: subjects.value.tracker,
-                  open: plugin => ({
+                  ...(bound && {
+                    run: {
+                      id: bound.id,
+                      instance: getRunInstance(run),
+                      ...(bound.attempt && { attempt: bound.attempt }),
+                    },
+                  }),
+                  open: (plugin, operation, signal) => ({
                     ...graph.registry.openRequests(
                       plugin,
                       { ...host!, repo: graph.repo, tracker: subjects.value.tracker },
-                      undefined,
-                      bound?.subject
+                      signal,
+                      bound?.subject,
+                      operation
                     ),
                     ...(bound && makeRunContext(graph, plugin)),
+                    key: readKey(graph.keys, plugin, { workflow, step }),
                   }),
-                  host: host!,
-                  key: plugin => readKey(graph.keys, plugin, { workflow, step }),
                 },
                 event => Effect.runPromise(write({ at: new Date().toISOString(), step, sessionEvent: event, key })),
                 { save: (bytes, signal) => Effect.runPromise(store.putFile(bytes, signal)), session: key },

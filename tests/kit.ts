@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findIssueDir } from '../examples/plugins/trackers/folder.ts';
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, type Schema } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
 import gitPlugin from '../src/plugins/git.ts';
 import { definePlugin, makeHandler, type RequestHost } from '../src/define.ts';
@@ -105,6 +105,28 @@ export const makeTestHookContext = <S = undefined>(
   operation: 'test',
   call: unusedCall,
 });
+
+export const serveTestTool = async <I>(
+  input: Schema.Codec<I, unknown>,
+  run: (input: I, context: Pick<RequestHost, 'readFile' | 'signal'>) => Promise<unknown>
+) => {
+  const registry = await readPlugins([
+    definePlugin({ name: 'fixture', tools: { tool: { description: 'Test', input, run } } }),
+  ]);
+  const view = makeRun({ id: 'r1', subject: makeIssueSubject(7), started: '2026-12-05T00:00:00.000Z' });
+  return {
+    entry: registry.tools['fixture.tool']!,
+    context: {
+      run: { id: 'r1' },
+      open: (plugin: string, operation: string, signal: AbortSignal) => {
+        const host = registry.openRequests(plugin, { data: tmpdir(), env: {} }, signal, undefined, operation);
+        const call = (async (request: PluginRequest, payload: never) =>
+          request === engine.readRun ? { run: view } : host.call(request, payload)) as RequestHost['call'];
+        return { ...host, call };
+      },
+    },
+  };
+};
 
 export const makeTestTracker = (name: string, number: number) => ({
   name,

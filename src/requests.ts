@@ -321,7 +321,7 @@ export const CheckLogin = Rpc.make('login.check', {
 });
 
 export const CallTool = Rpc.make('tool.call', {
-  payload: { ...RunId, tool: Schema.String, input: Schema.Unknown },
+  payload: { ...RunId, attempt: OptionalText, session: Schema.String, tool: Schema.String, input: Schema.Unknown },
   success: JsonValue,
   error: Refused,
 });

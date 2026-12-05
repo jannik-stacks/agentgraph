@@ -3,8 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileStore, Store } from '../src/store.ts';
-import { makeTestContext, tmp } from './kit.ts';
-import { tool } from '../src/plugin.ts';
+import { serveTestTool, tmp } from './kit.ts';
 import { Effect, Schema } from 'effect';
 import { startTools } from '../src/tools.ts';
 import { readLocalHttp } from './doubles/http.ts';
@@ -15,26 +14,17 @@ const directories: string[] = [];
 const open = async (trace: Parameters<typeof startTools>[2] = () => {}) => {
   const data = tmp('uploads');
   directories.push(data);
-  const read = tool({
-    description: 'Read file',
-    inputSchema: Schema.Struct({ ref: Schema.String }),
-    execute: async ({ ref }, ctx) => {
-      const file = await ctx.readFile(ref);
-      return { bytes: [...file.bytes.subarray(0, image.length)], type: file.type };
-    },
+  const { entry, context } = await serveTestTool(Schema.Struct({ ref: Schema.String }), async ({ ref }, ctx) => {
+    const file = await ctx.readFile!(ref);
+    return { bytes: [...file.bytes.subarray(0, image.length)], type: file.type };
   });
-  const endpoint = await startTools(
-    { read: { tool: read, context: () => makeTestContext(), plugin: 'files' } },
-    { repo: 'o/r', open: () => ({ call: async () => [] as never }), host: { data: '/unused', env: {} } },
-    trace,
-    {
-      save: (bytes, signal) =>
-        Effect.runPromise(
-          Effect.flatMap(Store, store => store.putFile(bytes, signal)).pipe(Effect.provide(fileStore(data)))
-        ),
-      session: 'test-session',
-    }
-  );
+  const endpoint = await startTools({ read: entry }, context, trace, {
+    save: (bytes, signal) =>
+      Effect.runPromise(
+        Effect.flatMap(Store, store => store.putFile(bytes, signal)).pipe(Effect.provide(fileStore(data)))
+      ),
+    session: 'test-session',
+  });
   sessions.push(endpoint);
   const headers = { Authorization: `Bearer ${endpoint.secret}` };
   return {

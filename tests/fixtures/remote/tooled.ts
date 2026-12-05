@@ -20,5 +20,10 @@ export default definePlugin({
       input: Schema.Struct({}),
       run: async (_, { run, claim }) => readTrackerKey('tooled', run, claim),
     },
+    bound: {
+      description: 'Name the attempt and session of the call',
+      input: Schema.Struct({}),
+      run: async (_, { run, session }) => `${run.attempt} ${session}`,
+    },
   },
 });

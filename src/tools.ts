@@ -1,7 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { BlockList, isIP } from 'node:net';
-import { asSchema } from 'ai';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
@@ -9,10 +8,12 @@ import {
   ListToolsRequestSchema,
   type CallToolRequest,
 } from '@modelcontextprotocol/sdk/types.js';
-import { Struct } from 'effect';
 import { formatRedactedText } from './context.ts';
 import { isRecord } from './meta.ts';
-import type { PluginHost, readPlugins, ToolContext } from './plugin.ts';
+import type { RequestHost } from './define.ts';
+import type { readPlugins } from './plugin.ts';
+import type { CallTool } from './requests.ts';
+import type { Rpc } from 'effect/rpc';
 import { type SessionEvent } from './schemas.ts';
 
 export const readRequestBody = async (request: AsyncIterable<Buffer>, limit = 65_536) => {
@@ -45,7 +46,7 @@ const makeFiles = (
 ) => {
   const note = (action: 'put' | 'read', input: Record<string, unknown>) =>
     trace({ type: 'tool', id: randomUUID(), name: `file_${action}`, input: { ...input, session }, ok: true });
-  const files = new Map<string, Awaited<ReturnType<ToolContext['readFile']>> & { hash: string }>();
+  const files = new Map<string, Awaited<ReturnType<NonNullable<RequestHost['readFile']>>> & { hash: string }>();
   let pending = 0;
   let total = 0;
   let received = 0;
@@ -117,10 +118,9 @@ const makeFiles = (
 
 export const startTools = async (
   tools: Awaited<ReturnType<typeof readPlugins>>['tools'],
-  context: Pick<ToolContext<unknown>, 'repo' | 'run' | 'tracker'> & {
-    open: (plugin: string) => Pick<ToolContext<unknown>, 'call' | 'send' | 'subject' | 'claim'>;
-    host: PluginHost;
-    key?: (plugin: string) => unknown;
+  context: {
+    run?: Pick<Rpc.Payload<typeof CallTool>, 'id' | 'instance' | 'attempt'>;
+    open: (plugin: string, operation: string, signal: AbortSignal) => RequestHost;
   },
   trace: Parameters<typeof makeFiles>[0],
   storage: Parameters<typeof makeFiles>[1],
@@ -163,13 +163,11 @@ export const startTools = async (
       })
     );
   const schemas = Object.fromEntries(
-    await Promise.all(
-      Object.entries(tools).map(async ([name, entry]) => {
-        const schema = clean(await asSchema(entry.tool.inputSchema).jsonSchema);
-        if (Buffer.byteLength(JSON.stringify(schema)) > 16_384) throw new Error('tool schema exceeds 16384 bytes');
-        return [name, schema];
-      })
-    )
+    Object.entries(tools).map(([name, entry]) => {
+      const schema = clean(entry.input);
+      if (Buffer.byteLength(JSON.stringify(schema)) > 16_384) throw new Error('tool schema exceeds 16384 bytes');
+      return [name, schema];
+    })
   );
   const named = new Map(Object.keys(tools).map(name => [name.replace('.', '_'), name]));
   let origin = '';
@@ -234,10 +232,7 @@ export const startTools = async (
     mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [...named].map(([shown, name]) => ({
         name: shown,
-        description: formatRedactedText(
-          typeof tools[name]!.tool.description === 'string' ? tools[name]!.tool.description : shown,
-          known
-        ).slice(0, 2048),
+        description: formatRedactedText(tools[name]!.description, known).slice(0, 2048),
         inputSchema: schemas[name] as { type: 'object' },
       })),
     }));
@@ -253,24 +248,15 @@ export const startTools = async (
         if (running.size >= 4) throw new Error('tool concurrency limit reached');
         controller.signal.throwIfAborted();
         const entry = tools[name]!;
-        const execution = Promise.resolve().then(async () => {
-          const parsed = await asSchema(entry.tool.inputSchema).validate!(input);
-          if (!parsed.success) throw parsed.error;
-          controller.signal.throwIfAborted();
-          return entry.tool.execute!(parsed.value, {
-            toolCallId: call,
-            messages: [],
-            abortSignal: controller.signal,
-            context: {
-              ...entry.context(context.host),
-              key: context.key?.(entry.plugin),
-              repo: context.repo,
-              ...(context.run && { run: context.run }),
-              ...(context.tracker && { tracker: context.tracker }),
-              ...Struct.pick(context.open(entry.plugin), ['call', 'send', 'subject', 'claim']),
-              readFile: (ref: string) => track(calls, files.read(ref, controller.signal)),
-            },
-          });
+        const execution = Promise.resolve().then(() => {
+          if (!context.run) throw new Error(`${name} needs a run`);
+          return entry.call(
+            { ...context.run, session: storage.session, input },
+            {
+              ...context.open(entry.plugin, call, controller.signal),
+              readFile: ref => track(calls, files.read(ref, controller.signal)),
+            }
+          );
         });
         const result = await Promise.race([
           track(running, execution),

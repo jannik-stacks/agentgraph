@@ -5,19 +5,11 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { ConfigProvider, Effect, Layer, Redacted, Schema } from 'effect';
-import { asSchema } from 'ai';
 import config from '../examples/plugins/trackers/agentgraph.config.ts';
 import { loadGraph } from '../src/folder.ts';
 import { Rpc } from 'effect/rpc';
-import {
-  definePlugin,
-  makePlugin,
-  PageData,
-  readPluginEnv,
-  readPlugins,
-  type RunnerHost,
-  tool,
-} from '../src/plugin.ts';
+import { definePlugin, makePlugin, PageData, readPluginEnv, readPlugins, type RunnerHost } from '../src/plugin.ts';
+import { makeJsonSchema } from '../src/define.ts';
 import { Runner } from '../src/sandbox.ts';
 import { git, github } from '../src/plugins/index.ts';
 import { OpenWorkspace } from '../src/requests.ts';
@@ -32,16 +24,10 @@ const Limit = Schema.Struct({ limit: Schema.Finite });
 const Query = Schema.Struct({ query: Schema.String });
 
 const search = (name = 'search', toolName = 'issues') =>
-  makePlugin<typeof Limit.Type>({
+  definePlugin({
     name,
-    settingsSchema: Limit,
-    tools: {
-      [toolName]: tool<typeof Query.Type, typeof Query.Encoded, typeof Limit.Type>({
-        description: 'Search issues',
-        inputSchema: Query,
-        execute: ({ query }) => query,
-      }),
-    },
+    keys: { [name]: Limit },
+    tools: { [toolName]: { description: 'Search issues', input: Query, run: async ({ query }) => query } },
   });
 
 const makeDir = async (files: Record<string, string>) => {
@@ -92,18 +78,17 @@ it('offers the github tracker tools and the github key with ensure on steps', as
 
 it('loads settings under a hyphenated plugin name', async () => {
   const loaded = await readCheckedPlugins([search('pr-img')], { 'pr-img': { limit: 10 } });
-  expect(loaded.tools.issues!.context({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
+  expect(loaded.contexts['pr-img']!({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
+  expect(Object.keys(loaded.tools)).toEqual(['pr-img.issues']);
 });
 
 const externalSource = `
 import { Schema } from 'effect';
-import { tool as sdkTool } from 'ai';
-import { makePlugin, tool } from '@jannik-stacks/agi/plugins';
-export { sdkTool };
+import { definePlugin } from '@jannik-stacks/agi/plugins';
 export const Input = Schema.Struct({ query: Schema.String });
 export const getScalar = async () => (await import('effect/Schema')).String;
-export default makePlugin({ name: 'external', settingsSchema: Input, tools: {
-  issues: tool({ description: 'Search', inputSchema: Input, execute: input => input }),
+export default definePlugin({ name: 'external', keys: { external: Input }, tools: {
+  issues: { description: 'Search', input: Input, run: async input => input },
 } });
 `;
 
@@ -138,17 +123,15 @@ const readExternalPlugin = (dir: string) =>
         '--eval',
         `
 import { Schema } from 'effect';
-import { asSchema, tool as aiTool } from 'ai';
 await import(${JSON.stringify(pluginModule)});
 const plugin = await import(${JSON.stringify(pathToFileURL(join(dir, 'external.ts')).href)});
 console.log(JSON.stringify({
   isSharedEffect: plugin.Input.fields.query === Schema.String,
-  isSharedAi: plugin.sdkTool === aiTool,
   isSharedLazy: await plugin.getScalar() === Schema.String,
   decoded: Schema.decodeUnknownSync(plugin.Input)({ query: 'retry' }),
-  validation: await asSchema(plugin.default.tools.issues.inputSchema).validate({ query: 'retry' }),
+  advertised: plugin.default.handles['tool.call'].tools.issues.input.required,
   local: plugin.local,
-  cjs: plugin.cjsScalar && { isSharedEffect: plugin.cjsScalar === Schema.String, isSharedAi: plugin.cjsTool === aiTool },
+  cjs: plugin.cjsScalar && { isSharedEffect: plugin.cjsScalar === Schema.String },
 }));
 `,
       ],
@@ -201,10 +184,9 @@ describe('listed plugins', () => {
     await expect(access(join(dir, 'node_modules'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(readExternalPlugin(dir)).toEqual({
       isSharedEffect: true,
-      isSharedAi: true,
       isSharedLazy: true,
       decoded: { query: 'retry' },
-      validation: { success: true, value: { query: 'retry' } },
+      advertised: ['query'],
     });
   });
 
@@ -212,51 +194,49 @@ describe('listed plugins', () => {
     const dir = await makeDir({
       'external.ts':
         externalSource.replace("import { Schema } from 'effect';", "import * as Schema from 'effect/Schema';") +
-        "export { marker as local, cjsScalar, cjsTool } from 'graph-only';",
+        "export { marker as local, cjsScalar } from 'graph-only';",
       'node_modules/graph-only/package.json': '{"main":"index.cjs"}',
       'node_modules/graph-only/index.cjs': `
 exports.marker = 'graph package';
 exports.cjsScalar = require('effect/Schema').String;
-exports.cjsTool = require('ai').tool;
 `,
       'node_modules/effect/package.json': '{"type":"module","exports":{".":"./index.js","./Schema":"./index.js"}}',
       'node_modules/effect/index.js': 'throw new Error("graph Effect must not load");',
-      'node_modules/ai/package.json': '{"type":"module","exports":"./index.js"}',
-      'node_modules/ai/index.js': 'throw new Error("graph AI SDK must not load");',
       'node_modules/@jannik-stacks/agi/package.json': '{"type":"module","exports":{"./plugins":"./index.js"}}',
       'node_modules/@jannik-stacks/agi/index.js': 'throw new Error("graph engine SDK must not load");',
     });
     expect(readExternalPlugin(dir)).toMatchObject({
       isSharedEffect: true,
-      isSharedAi: true,
       isSharedLazy: true,
       decoded: { query: 'retry' },
       local: 'graph package',
-      cjs: { isSharedEffect: true, isSharedAi: true },
+      cjs: { isSharedEffect: true },
     });
   });
 
-  it('types an SDK tool input and context and refuses input with an unknown key', async () => {
+  it('types a tool input and context and refuses input with an unknown key', async () => {
     const settings = Schema.Struct({ limit: Schema.NumberFromString });
-    const plugin = makePlugin<typeof settings.Type>({
+    const plugin = definePlugin({
       name: 'search',
-      settingsSchema: settings,
+      keys: { search: settings },
       tools: {
-        issues: tool({
+        issues: {
           description: 'Search issues',
-          inputSchema: Schema.Struct({ query: Schema.String }),
-          execute: async ({ query }, ctx) => {
+          input: Schema.Struct({ query: Schema.String }),
+          run: async ({ query }, ctx) => {
             expectTypeOf(query).toEqualTypeOf<string>();
-            expectTypeOf(ctx.settings.limit).toEqualTypeOf<number>();
-            expectTypeOf(ctx.abortSignal).toEqualTypeOf<AbortSignal | undefined>();
+            expectTypeOf(ctx.keys.search.limit).toEqualTypeOf<number>();
+            expectTypeOf(ctx.signal).toEqualTypeOf<AbortSignal>();
             return query;
           },
-        }),
+        },
       },
     });
-    const schema = asSchema(plugin.tools!.issues!.inputSchema);
-    expect(await schema.validate!({ query: 'cache' })).toEqual({ success: true, value: { query: 'cache' } });
-    expect((await schema.validate!({ query: 'cache', extra: true })).success).toBe(false);
+    const registry = await readPlugins([plugin], { search: { limit: '3' } });
+    const host = registry.openRequests('search', { data: '/unused', env: {} });
+    await expect(
+      registry.tools['search.issues']!.call({ id: 'r', session: 's', input: { query: 'cache', extra: true } }, host)
+    ).rejects.toThrow('search.issues:');
   });
 
   it.each([
@@ -267,25 +247,25 @@ exports.cjsTool = require('ai').tool;
     await expect(readCheckedPlugins([search()], settings)).rejects.toThrow(error);
   });
 
-  it.each([
-    ['plugin name', search('search', 'other'), {}, 'plugin search is listed twice'],
-    ['tool name', search('other'), { other: { limit: 10 } }, 'tool issues already defined'],
-  ])('rejects a colliding %s', async (_name, second, more, error) => {
-    await expect(readCheckedPlugins([search(), second], { search: { limit: 10 }, ...more })).rejects.toThrow(error);
-  });
+  it.each([['plugin name', search('search', 'other'), {}, 'plugin search is listed twice']])(
+    'rejects a colliding %s',
+    async (_name, second, more, error) => {
+      await expect(readCheckedPlugins([search(), second], { search: { limit: 10 }, ...more })).rejects.toThrow(error);
+    }
+  );
 
   it('checks plugin settings in the graph and keeps tool schemas out of the graph data', async () => {
     const registry = await readCheckedPlugins([search()], { search: { limit: 10 } });
-    expect(registry.tools.issues!.context({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
+    expect(registry.contexts.search!({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
     const dir = await makeDir({ 'settings.yaml': 'plugins: { search: { limit: 10 } }\n' });
     const graph = await Effect.runPromise(loadGraph(dir, [], undefined, [search()]));
-    expect(JSON.stringify({ ...graph, registry: undefined })).not.toContain('inputSchema');
+    expect(JSON.stringify({ ...graph, registry: undefined })).not.toContain('Search issues');
   });
 
   it('accepts selected plugin tools without requiring a harness classification', async () => {
     const dir = await makeDir({
       'settings.yaml': 'plugins: { search: { limit: 10 } }\n',
-      'agents/reader.md': '---\nharness: custom\ntools: [read, issues]\n---\n',
+      'agents/reader.md': '---\nharness: custom\ntools: [read, search.issues]\n---\n',
       'workflows/search.md': '---\non: issues\n---\n',
     });
     const graph = await Effect.runPromise(
@@ -296,31 +276,14 @@ exports.cjsTool = require('ai').tool;
             name: 'custom',
             package: 'custom',
             classify: name => (name === 'read' ? 'read' : undefined),
-            check: agent => (agent.tools.includes('issues') ? ['plugin tool reached harness check'] : []),
+            check: agent => (agent.tools.includes('search.issues') ? ['plugin tool reached harness check'] : []),
           },
         ],
         undefined,
         [...config.plugins, search()]
       )
     );
-    expect(graph.agents.reader!.tools).toEqual(['read', 'issues']);
-  });
-
-  it('reserves tools classified by any harness during graph checks', async () => {
-    const dir = await makeDir({ 'settings.yaml': 'plugins: { search: { limit: 10 } }\n' });
-    await expect(
-      Effect.runPromise(
-        loadGraph(
-          dir,
-          [
-            { name: 'custom', package: 'custom', classify: () => undefined },
-            { name: 'reader', package: 'reader', classify: name => (name === 'read' ? 'read' : undefined) },
-          ],
-          undefined,
-          [search('search', 'read')]
-        )
-      )
-    ).rejects.toThrow('tool read is a harness built-in');
+    expect(graph.agents.reader!.tools).toEqual(['read', 'search.issues']);
   });
 
   it('rejects settings on a plugin without a schema', async () => {
@@ -420,10 +383,10 @@ describe('tool input schemas', () => {
     ['a bad nested node', { ...valid, tree: { size: 1, children: [{ size: 'big' }] } }],
     ['an extra key', { ...valid, extra: true }],
   ])('advertises what the validator accepts: %s', async (_name, value) => {
-    const schema = asSchema(tool({ description: 'Probe', inputSchema: input, execute: x => x }).inputSchema);
-    const advertised = (await schema.jsonSchema) as Json;
+    const advertised = makeJsonSchema(input) as Json;
+    const decoded = Schema.decodeUnknownResult(input, { onExcessProperty: 'error' })(value);
     expect(advertised.$defs).toHaveProperty('Node');
-    expect(matches(advertised, value)).toBe((await schema.validate!(value)).success);
+    expect(matches(advertised, value)).toBe(decoded._tag === 'Success');
   });
 });
 

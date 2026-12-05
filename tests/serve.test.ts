@@ -42,6 +42,18 @@ const readMarker = async (path: string, text = 'true') => {
   return readFileSync(path, 'utf8');
 };
 
+const openTooled = async (run: object) => {
+  const registry = await readPlugins([], { './tooled.ts': { container: true } }, { dir, launch: makeProcessArgs });
+  const host = registry.openRequests('tooled', { data, env: {} });
+  const asked: unknown[] = [];
+  const send: typeof host.send = async (tag, digest, input, signal) => {
+    if (tag !== 'run.read') return host.send!(tag, digest, input, signal);
+    asked.push(input);
+    return { run };
+  };
+  return { registry, asked, host: { ...host, send } };
+};
+
 describe('a plugin listed with container', () => {
   it('streams items while the served handler runs and stops it on abort', async () => {
     const registry = await connect();
@@ -188,54 +200,50 @@ describe('a plugin listed with container', () => {
     expect(await host.call(Bind, { caller: 'engine' })).toMatchObject({ said: 'wire' });
   });
 
+  const view = { id: 'r1', workflow: 'issue', step: 'a', status: 'running', tries: 0, rounds: {}, sessions: {} };
   it('lists the tools of a served plugin by qualified name and calls them over the wire', async () => {
     const registry = await readPlugins([], { './tooled.ts': { container: true } }, { dir, launch: makeProcessArgs });
     const shout = registry.tools['tooled.shout']!;
-    expect([shout.plugin, shout.tool.description]).toEqual(['tooled', 'Shout the text']);
+    expect([shout.plugin, shout.description]).toEqual(['tooled', 'Shout the text']);
     const host = registry.openRequests('tooled', { data, env: {} });
-    const context = { ...registry.contexts.tooled!({ data, env: {} }), ...host, repo: 'r', key: undefined };
-    await expect(
-      shout.tool.execute!(
-        { text: 'hi' },
-        { toolCallId: 'c', messages: [], context: { ...context, run: { id: 'missing' } } }
-      )
-    ).rejects.toThrow('no run missing');
-    await expect(
-      shout.tool.execute!(
-        { text: 1 },
-        { toolCallId: 'c', messages: [], context: { ...context, run: { id: 'missing' } } }
-      )
-    ).rejects.toThrow('tooled.shout: Expected string');
+    const call = { id: 'missing', session: 's1' };
+    await expect(shout.call({ ...call, input: { text: 'hi' } }, host)).rejects.toThrow('no run missing');
+    await expect(shout.call({ ...call, input: { text: 1 } }, host)).rejects.toThrow('tooled.shout: Expected string');
   });
 
   it('runs a served tool with the subject and instance of its run', async () => {
-    const registry = await readPlugins([], { './tooled.ts': { container: true } }, { dir, launch: makeProcessArgs });
-    const host = registry.openRequests('tooled', { data, env: {} });
     const subject = { plugin: 'folder', id: '7' };
-    const asked: unknown[] = [];
-    const send: typeof host.send = async (tag, digest, input, signal) => {
-      if (tag !== 'run.read') return host.send!(tag, digest, input, signal);
-      asked.push(input);
-      const run = { id: 'r1', workflow: 'issue', step: 'a', status: 'running', tries: 0, rounds: {}, sessions: {} };
-      return { run: { ...run, subject, started: '2026-12-05T00:00:00.000Z', instance: 'other' } };
-    };
-    const context = { ...registry.contexts.tooled!({ data, env: {} }), ...host, send, repo: 'r', key: undefined };
-    const where = registry.tools['tooled.where']!.tool.execute!(
-      {},
-      { toolCallId: 'c', messages: [], context: { ...context, run: { id: 'r1', instance: 'other' }, subject } }
+    const { registry, asked, host } = await openTooled({
+      ...view,
+      subject,
+      started: '2026-12-05T00:00:00.000Z',
+      instance: 'other',
+    });
+    const where = registry.tools['tooled.where']!.call(
+      { id: 'r1', instance: 'other', session: 's1', input: {} },
+      { ...host, subject }
     );
     await expect(where).resolves.toBe('other r1 on #7');
     expect(asked).toEqual([{ id: 'r1', instance: 'other' }]);
   });
 
-  it('reads its own tracker key at settings, workflow and step the same served and in process', async () => {
-    const registry = await readPlugins([], { './tooled.ts': { container: true } }, { dir, launch: makeProcessArgs });
-    const host = registry.openRequests('tooled', { data, env: {} });
+  it('binds a served tool call to the attempt and session that made it', async () => {
     const subject = { plugin: 'folder', id: '7' };
-    const run = { id: 'r1', workflow: 'issue', step: 'a', status: 'running', tries: 0, rounds: {}, sessions: {} };
-    const view = { ...run, subject, started: '2026-12-05T00:00:00.000Z', instance: 'main' };
-    const send: typeof host.send = async (tag, digest, input, signal) =>
-      tag === 'run.read' ? { run: view } : host.send!(tag, digest, input, signal);
+    const { registry, host } = await openTooled({
+      ...view,
+      subject,
+      started: '2026-12-05T00:00:00.000Z',
+      attempt: 'a2',
+    });
+    const bound = registry.tools['tooled.bound']!;
+    await expect(bound.call({ id: 'r1', attempt: 'a1', session: 's1', input: {} }, host)).resolves.toBe('a1 s1');
+    await expect(bound.call({ id: 'r1', session: 's2', input: {} }, host)).resolves.toBe('undefined s2');
+  });
+
+  it('reads its own tracker key at settings, workflow and step the same served and in process', async () => {
+    const subject = { plugin: 'folder', id: '7' };
+    const run = { ...view, subject, started: '2026-12-05T00:00:00.000Z', instance: 'main' };
+    const { registry, host } = await openTooled(run);
     const blocks: Record<string, object> = {
       'settings//': { status: { done: 'shipped' }, ensure: ['label'] },
       'workflow/issue/': { ensure: ['openPr'] },
@@ -243,19 +251,11 @@ describe('a plugin listed with container', () => {
     };
     const claim = async (at: string, name: string, key: string, step?: string) =>
       key === 'tooled' ? blocks[`${at}/${name}/${step ?? ''}`] : undefined;
-    const context = {
-      ...registry.contexts.tooled!({ data, env: {} }),
-      ...host,
-      send,
-      claim,
-      repo: 'r',
-      key: undefined,
-    };
-    const served = await registry.tools['tooled.keyed']!.tool.execute!(
-      {},
-      { toolCallId: 'c', messages: [], context: { ...context, run: { id: 'r1', instance: 'main' }, subject } }
+    const served = await registry.tools['tooled.keyed']!.call(
+      { id: 'r1', instance: 'main', session: 's1', input: {} },
+      { ...host, claim, subject }
     );
-    const local = await readTrackerKey('tooled', view as never, claim);
+    const local = await readTrackerKey('tooled', run as never, claim);
     expect(local).toEqual({ status: { done: 'shipped' }, ensure: ['comment'] });
     expect(served).toEqual(local);
   });

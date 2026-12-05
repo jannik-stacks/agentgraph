@@ -358,11 +358,6 @@ export const loadGraph = (
             readPlugins(plugins, settings.plugins ?? {}, {
               dir,
               ...(data && { data }),
-              isReserved: name =>
-                harnesses.some(
-                  harness =>
-                    typeof harness.classify === 'function' && ['read', 'write'].includes(harness.classify(name) ?? '')
-                ),
             }),
           catch: error => ({ path: 'plugins', message: (error as Error).message }),
         }).pipe(

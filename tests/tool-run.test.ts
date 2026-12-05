@@ -25,22 +25,22 @@ describe('custom tools in a run', () => {
     const dir = join(where.root, 'graph');
     write(dir, {
       'settings.yaml': '{}',
-      'agents/triager.md': '---\nharness: test\ntools: [issues]\n---\nSearch before commenting.\n',
+      'agents/triager.md': '---\nharness: test\ntools: [search.issues]\n---\nSearch before commenting.\n',
       'workflows/triage.md': '---\non: issues\n---\nFind related issues.\n',
     });
     const plugin = await writePlugin(
       'search',
       `import { Schema } from 'effect';
-import { FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
-const search = tool({
+import { definePlugin, FindSubjects } from '@jannik-stacks/agi/plugins';
+const search = {
   description: 'Search this repository',
-  inputSchema: Schema.Struct({ query: Schema.String }),
-  execute: async ({ query }, ctx) => ({
-    repo: ctx.repo,
+  input: Schema.Struct({ query: Schema.String }),
+  run: async ({ query }, ctx) => ({
+    run: ctx.run.id,
     issues: (await ctx.call(FindSubjects, { query, state: 'all' })).map(issue => issue.number),
   }),
-});
-export default makePlugin({
+};
+export default definePlugin({
   name: 'search',
   tools: { issues: search, private: search },
 });
@@ -77,7 +77,7 @@ export default makePlugin({
                   }) as Parameters<Client['connect']>[0]
                 );
                 listed.push((await client.listTools()).tools.map(tool => tool.name));
-                results.push(await client.callTool({ name: 'issues', arguments: { query: 'greeting' } }));
+                results.push(await client.callTool({ name: 'search_issues', arguments: { query: 'greeting' } }));
               } finally {
                 await client.close();
               }
@@ -101,18 +101,18 @@ export default makePlugin({
     expect(done.status).toBe('done');
     expect(Object.keys(graph.registry.tools)).toEqual([
       ...['openPr', 'comment', 'label', 'react', 'field', 'issue', 'merge'].map(t => `folder.${t}`),
-      'issues',
-      'private',
+      'search.issues',
+      'search.private',
     ]);
-    expect(listed).toEqual([['issues']]);
+    expect(listed).toEqual([['search_issues']]);
     expect(results).toEqual([
       expect.objectContaining({
-        content: [{ type: 'text', text: JSON.stringify({ repo: 'owner/repository', issues: [7] }) }],
+        content: [{ type: 'text', text: JSON.stringify({ run: 'tool-run', issues: [7] }) }],
         isError: false,
       }),
     ]);
     expect(specs[0]!.tools).toEqual([]);
-    expect(specs[0]!.mcp!.tools).toEqual(['issues']);
+    expect(specs[0]!.mcp!.tools).toEqual(['search_issues']);
     const trace = readTrace(where.data, 'tool-run');
     const calls = trace.flatMap(line => ('sessionEvent' in line && line.sessionEvent.type === 'tool' ? [line] : []));
     expect(calls).toEqual([
@@ -122,16 +122,16 @@ export default makePlugin({
         step: 'triage',
         sessionEvent: expect.objectContaining({
           type: 'tool',
-          name: 'issues',
+          name: 'search_issues',
           input: { query: 'greeting' },
           ok: true,
           ms: expect.any(Number),
-          output: JSON.stringify({ repo: 'owner/repository', issues: [7] }),
+          output: JSON.stringify({ run: 'tool-run', issues: [7] }),
         }),
       }),
     ]);
     const prompt = trace.find(line => 'prompt' in line);
-    expect(prompt).toMatchObject({ key: calls[0]!.key, prompt: { tools: ['issues'] } });
+    expect(prompt).toMatchObject({ key: calls[0]!.key, prompt: { tools: ['search.issues'] } });
     expect(prompt).not.toHaveProperty('prompt.mcp');
     expect(JSON.stringify(trace)).not.toContain(specs[0]!.mcp!.secret);
     expect(JSON.stringify(trace)).not.toContain(specs[0]!.mcp!.url);
@@ -148,21 +148,22 @@ export default makePlugin({
     const dir = join(where.root, 'graph');
     write(dir, {
       'settings.yaml': '{}',
-      'agents/triager.md': '---\nharness: test\ntools: [current]\n---\nLook at the issue.\n',
+      'agents/triager.md': '---\nharness: test\ntools: [current.current]\n---\nLook at the issue.\n',
       'workflows/triage.md': '---\non: issues\n---\nRead the issue.\n',
     });
     const plugin = await writePlugin(
       'current',
       `import { Schema } from 'effect';
-import { ReadSubject, makePlugin, tool } from '@jannik-stacks/agi/plugins';
-const current = tool({
-  description: 'Read the issue of this run',
-  inputSchema: Schema.Struct({ note: Schema.optionalKey(Schema.String) }),
-  execute: async (_, ctx) => (await ctx.call(ReadSubject, undefined)).number,
-});
-export default makePlugin({
+import { definePlugin, ReadSubject } from '@jannik-stacks/agi/plugins';
+export default definePlugin({
   name: 'current',
-  tools: { current },
+  tools: {
+    current: {
+      description: 'Read the issue of this run',
+      input: Schema.Struct({ note: Schema.optionalKey(Schema.String) }),
+      run: async (_, ctx) => (await ctx.call(ReadSubject, undefined)).number,
+    },
+  },
 });
 `
     );
@@ -188,7 +189,7 @@ export default makePlugin({
                     requestInit: { headers: { Authorization: `Bearer ${spec.mcp!.secret}` } },
                   }) as Parameters<Client['connect']>[0]
                 );
-                results.push(await client.callTool({ name: 'current', arguments: {} }));
+                results.push(await client.callTool({ name: 'current_current', arguments: {} }));
               } finally {
                 await client.close();
               }

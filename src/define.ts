@@ -50,7 +50,10 @@ type RequestHooks<K, T> = {
 type PluginTool<I, C> = {
   description: string;
   input: Schema.Codec<I, unknown>;
-  run: (input: I, context: C & { run: typeof RunView.Type }) => Promise<unknown>;
+  run: (
+    input: I,
+    context: C & { run: typeof RunView.Type; session: string } & Pick<RequestHost, 'readFile'>
+  ) => Promise<unknown>;
 };
 
 export type RequestHost = Omit<RequestContext<unknown>, 'keys'> & {
@@ -61,6 +64,7 @@ export type RequestHost = Omit<RequestContext<unknown>, 'keys'> & {
     repo: string;
     key: unknown;
     write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;
+    readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
   }>;
 export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;
 
@@ -178,13 +182,18 @@ export const definePlugin = <
       hook: runHook(
         CallTool,
         async (payload, host) => {
-          const { id, instance, tool, input } = payload as Rpc.Payload<typeof CallTool>;
+          const { id, instance, attempt, session, tool, input } = payload as Rpc.Payload<typeof CallTool>;
           const found = Object.hasOwn(tools, tool) ? tools[tool] : undefined;
           if (!found) throw new Refused({ reason: `plugin ${name} has no tool ${tool}` });
           const decoded = Schema.decodeUnknownResult(found.input, { onExcessProperty: 'error' })(input);
           if (Result.isFailure(decoded)) throw new Refused({ reason: `${name}.${tool}: ${decoded.failure.message}` });
           const { run } = await host.call(engine.readRun, { id, ...(instance !== undefined && { instance }) });
-          return found.run(decoded.success, { ...((await open(host)) as RequestContext<K>), run });
+          return found.run(decoded.success, {
+            ...((await open(host)) as RequestContext<K>),
+            run: { ...Struct.omit(run, ['attempt']), ...(attempt !== undefined && { attempt }) },
+            session,
+            ...(host.readFile && { readFile: host.readFile }),
+          });
         },
         async () => {}
       ),

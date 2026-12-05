@@ -7,12 +7,11 @@ import { homedir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { tool as aiTool, jsonSchema, type JSONSchema7, type Tool, type ToolExecutionOptions } from 'ai';
 import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, Struct } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, Subject } from './event.ts';
 import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPluginName } from './keys.ts';
 import { isRecord, ownerPattern } from './meta.ts';
-import { makeJsonSchema, type RequestHook, type RequestHost, makeHandler } from './define.ts';
+import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
@@ -72,16 +71,6 @@ export const readDataDir = Config.String('AGENTGRAPH_DATA').pipe(Config.withDefa
 export const readPluginHost = (env: Record<string, readonly string[]>) =>
   Config.all({ data: readDataDir, env: readPluginEnv(Object.values(env).flat()) });
 
-export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
-  readonly key: K | undefined;
-  readonly repo: string;
-  readonly run?: Rpc.Payload<Requests['session.checked']>['run'];
-  readonly tracker?: RequestHost['tracker'];
-  readonly readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
-} & Pick<RequestHost, 'call' | 'send'> &
-  Partial<Pick<RequestHost, 'subject' | 'claim'>> &
-  Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
-
 export { PositiveInt } from './event.ts';
 export { type RequestContext, definePlugin, makeHandler } from './define.ts';
 export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts';
@@ -130,8 +119,10 @@ export const readPicks = (env: Readonly<Record<string, string | undefined>>) => 
   'login.check': env.AGENTGRAPH_AUTH || 'token',
 });
 
-export type HookContext<S = undefined, K = undefined> = Omit<ToolContext<S, K>, 'readFile' | 'abortSignal'> &
-  Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'write'> & {
+export type HookContext<S = undefined, K = undefined> = PluginContext<S> &
+  Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'write' | 'key' | 'readFile'> & {
+    readonly key: K | undefined;
+    readonly repo: string;
     readonly write: (
       issue: number,
       proposal: Extract<Proposal, { kind: 'comment' | 'label' | 'react' | 'field' }>
@@ -144,27 +135,6 @@ export type SessionHook<S = undefined, K = undefined> = (
   },
   context: HookContext<S, K>
 ) => typeof SessionResult.Encoded | void | Promise<typeof SessionResult.Encoded | void>;
-
-export const tool = <A, I, S = undefined>(definition: {
-  description: string;
-  inputSchema: Schema.Codec<A, I>;
-  execute: (input: A, context: ToolContext<S>) => unknown;
-}): Tool<A, unknown, ToolContext<S>> => {
-  const advertised = makeJsonSchema(definition.inputSchema);
-  return aiTool<A, unknown, ToolContext<S>>({
-    description: definition.description,
-    inputSchema: jsonSchema<A>(advertised as JSONSchema7, {
-      validate: async value => {
-        const decoded = Schema.decodeUnknownResult(definition.inputSchema, { onExcessProperty: 'error' })(value);
-        return Result.isSuccess(decoded)
-          ? { success: true, value: decoded.success }
-          : { success: false, error: new Error(String(decoded.failure)) };
-      },
-    }),
-    execute: (input, { context, abortSignal }) =>
-      definition.execute(input, { ...context, ...(abortSignal && { abortSignal }) }),
-  });
-};
 
 type PluginHooks<S, K> = {
   status?: (
@@ -190,7 +160,7 @@ export const makePlugin = <
   W extends Record<string, unknown> = Record<string, unknown>,
   K = undefined,
 >(
-  definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'tools' | 'on' | 'page' | (typeof fields)[number]> & {
+  definition: Omit<typeof PluginFile.Type, 'settingsSchema' | 'on' | 'page' | (typeof fields)[number]> & {
     key?: Schema.Codec<K, unknown>;
     claims?: readonly { at: KeyLocation | 'on'; key: string; schema: Schema.Top }[];
     runner?: RunnerFactory<S, L>;
@@ -200,7 +170,6 @@ export const makePlugin = <
       read: (context: PluginContext<S> & PageHost) => Promise<D>;
       watch?: string[];
     };
-    tools?: Record<string, Tool<Parameters<NonNullable<Tool['execute']>>[0], unknown, ToolContext<S, K>>>;
     on?: PluginHooks<S, K>;
     triggers?: { [K in keyof W]: Trigger<W[K]> };
   } & ([S] extends [undefined]
@@ -222,12 +191,6 @@ const PluginFile = Schema.Struct({
   key: Schema.optional(Codec),
   claims: Schema.optional(
     Schema.Array(Schema.Struct({ at: Schema.Literals([...keyLocations, 'on']), key: Schema.String, schema: Codec }))
-  ),
-  tools: Schema.optional(
-    Schema.Record(
-      Schema.String,
-      Schema.declare((value): value is Tool => isRecord(value))
-    )
   ),
   on: Schema.optional(Schema.Struct({ status: onHook, session: onHook, instances: onHook, drafts: onHook })),
   page: Schema.optional(
@@ -288,14 +251,12 @@ export const readPlugins = async (
   list: readonly unknown[],
   settings?: Record<string, unknown>,
   {
-    isReserved = () => false,
     picks = readPicks({}),
     dir = process.cwd(),
     launch = makeDockerArgs,
     stopMs = 3000,
     data = Effect.runSync(Effect.orDie(readDataDir)),
   }: Partial<{
-    isReserved: (name: string) => boolean;
     picks: Readonly<Record<string, string>>;
     dir: string;
     launch: Parameters<typeof startGroup>[1];
@@ -342,7 +303,13 @@ export const readPlugins = async (
     if (module) loaded.push(plugin);
     else if (plugin) loaded[loaded.findIndex(other => isNamed(other) && other.name === key)] = plugin;
   }
-  const tools: Record<string, { tool: Tool; plugin: string; context: (h: PluginHost) => PluginContext<unknown> }> = {};
+  const tools: Record<
+    string,
+    NonNullable<typeof Handle.Type.tools>[string] & {
+      plugin: string;
+      call: (payload: Omit<Rpc.Payload<typeof CallTool>, 'tool'>, host: RequestHost) => Promise<unknown>;
+    }
+  > = {};
   const hooks: ({
     plugin: string;
   } & Partial<
@@ -452,53 +419,21 @@ export const readPlugins = async (
       ),
     });
     const called = handles[CallTool._tag];
-    for (const [tool, listed] of Object.entries(called?.tools ?? {})) {
-      const qualified = `${name}.${tool}`;
-      tools[qualified] = {
-        tool: aiTool<unknown, unknown, ToolContext>({
-          description: listed.description,
-          inputSchema: jsonSchema(listed.input as JSONSchema7, { validate: value => ({ success: true, value }) }),
-          execute: async (input, { context: c, abortSignal }) => {
-            if (!c.run) throw new Error(`${qualified} needs a run`);
-            const host = {
-              ...Struct.pick(c, ['settings', 'env', 'files', 'log', 'call', 'send', 'repo', 'claim']),
-              ...(c.tracker && { tracker: c.tracker }),
-              caller: 'engine',
-              subject: c.subject,
-              operation: randomUUID(),
-              key: readKey(c.key),
-              signal: abortSignal ?? new AbortController().signal,
-            };
-            const payload = { ...c.run, tool, input };
-            return runRequest(qualified, CallTool, 'encode', payload, encoded => called!.hook(encoded, host));
-          },
-        }),
+    for (const [tool, listed] of Object.entries(called?.tools ?? {}))
+      tools[`${name}.${tool}`] = {
+        ...listed,
         plugin: name,
-        context,
+        call: (payload, host) =>
+          runRequest(`${name}.${tool}`, CallTool, 'encode', { ...payload, tool }, encoded =>
+            called!.hook(encoded, { ...host, key: readKey(host.key) })
+          ),
       };
-    }
     if (page)
       pages[name] = {
         title: page.title,
         ...(page.watch && { watch: page.watch }),
         read: async h => Schema.encodeUnknownSync(page.schema)(await page.read({ ...h, ...context(h) })),
       };
-    for (const [tool, served] of Object.entries(plugin.tools ?? {})) {
-      if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(tool)) throw new Error(`plugin ${name}: invalid tool name ${tool}`);
-      if (isReserved(tool)) throw new Error(`plugin ${name}: tool ${tool} is a harness built-in`);
-      if (Object.hasOwn(tools, tool))
-        throw new Error(`plugin ${name}: tool ${tool} already defined in plugin ${tools[tool]!.plugin}`);
-      const execute = served.execute!;
-      const decodeKey = ({ context: c }: ToolExecutionOptions<unknown>) => ({
-        ...(c as ToolContext),
-        key: readKey((c as ToolContext).key),
-      });
-      tools[tool] = {
-        tool: { ...served, execute: (input, options) => execute(input, { ...options, context: decodeKey(options) }) },
-        plugin: name,
-        context,
-      };
-    }
   }
   const shown = Object.keys(tools).map(tool => tool.replace('.', '_'));
   const twice = shown.find((tool, i) => shown.indexOf(tool) !== i);

@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { readPlugins, type HookContext, type PluginHost } from '../src/plugin.ts';
+import { Schema } from 'effect';
+import { definePlugin, FindSubjects, readPlugins, type HookContext, type PluginHost } from '../src/plugin.ts';
+import { writeFileUnder } from '../src/read.ts';
+import { engine, type PluginRequest } from '../src/requests.ts';
 import { limits } from '../src/plugins/index.ts';
 import peek from './fixtures/remote/peek.ts';
-import { makeTestHookContext, makeTestTracker, tmp } from './kit.ts';
+import { makeIssueSubject, makeRun, makeTestHookContext, makeTestTracker, tmp } from './kit.ts';
 
 const saved = { ...process.env };
 const data = join(tmp('plugin-load'), 'engine-data');
@@ -17,32 +20,39 @@ afterAll(() => {
 describe('a plugin listed in the process', () => {
   it('builds the registry from its definition', async () => {
     const registry = await readPlugins([peek]);
-    expect(Object.keys(registry.tools)).toEqual(['peek']);
     expect(registry.hooks.map(h => [h.plugin, typeof h.session])).toEqual([['peek', 'function']]);
     expect(registry.env).toEqual({ peek: ['PEEK_KEY'], git: [] });
+    expect(Object.keys(registry.contexts.peek!(host).env)).toEqual(['PEEK_KEY']);
   });
 
-  it('runs the tool with its declared env and its own folder', async () => {
-    const registry = await readPlugins([peek, makeTestTracker('alpha', 4)]);
-    const { tool, context } = registry.tools.peek!;
-    const seen = (await tool.execute!(
-      { query: 'bug' },
-      {
-        toolCallId: 't',
-        messages: [],
-        context: {
-          ...context(host),
-          repo: 'acme/app',
-          call: registry.openRequests('peek', { ...host, repo: 'acme/app', tracker: { plugin: 'alpha' } }).call,
-          readFile: async () => {
-            throw new Error('no files');
+  it('runs a tool in its own folder with the requests of the engine', async () => {
+    const look = definePlugin({
+      name: 'look',
+      tools: {
+        look: {
+          description: 'Look',
+          input: Schema.Struct({ query: Schema.String }),
+          run: async ({ query }, { files, call }) => {
+            await writeFileUnder(files.dir, 'seen.txt', 'seen');
+            return (await call(FindSubjects, { query })).map(found => found.number);
           },
         },
+      },
+    });
+    const registry = await readPlugins([look, makeTestTracker('alpha', 4)]);
+    const opened = registry.openRequests('look', { ...host, repo: 'acme/app', tracker: { plugin: 'alpha' } });
+    const run = makeRun({ id: 'r1', subject: makeIssueSubject(4), started: '2026-12-05T00:00:00.000Z' });
+    const call = (async (request: PluginRequest, input: never) =>
+      request === engine.readRun ? { run } : opened.call(request, input)) as typeof opened.call;
+    const found = await registry.tools['look.look']!.call(
+      { id: 'r1', session: 's1', input: { query: 'bug' } },
+      {
+        ...opened,
+        call,
       }
-    )) as { files: string[]; found: { number: number }[] };
-    expect(seen.found.map(found => found.number)).toEqual([4]);
-    expect(Object.keys(context(host).env)).toEqual(['PEEK_KEY']);
-    expect(readFileSync(join(data, 'plugins', 'peek', 'seen.txt'), 'utf8')).toBe('seen');
+    );
+    expect(found).toEqual([4]);
+    expect(readFileSync(join(data, 'plugins', 'look', 'seen.txt'), 'utf8')).toBe('seen');
   });
 
   it('runs a hook and leaves the issue check to the engine', async () => {
