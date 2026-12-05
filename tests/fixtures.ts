@@ -3,7 +3,7 @@ import { limits } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';
 import { Subjects } from '../src/subjects.ts';
-import { ReadEvents } from '../src/plugins/subjects.ts';
+import { ReadEvents } from '../src/plugins/requests.ts';
 import type { Rpc } from 'effect/rpc';
 import type { PluginRequest } from '../src/requests.ts';
 import { type TrackerError, type Check, type SessionEvent } from '../src/types.ts';

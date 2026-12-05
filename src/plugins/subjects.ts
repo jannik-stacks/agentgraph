@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { Effect, Record, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { makeHandler, type RequestHost } from '../define.ts';
-import { Event, type Issue, type Subject } from '../event.ts';
+import type { Issue, Subject } from '../event.ts';
 import {
   FindSubjects,
   FindWrite,
@@ -20,15 +20,7 @@ import { TrackerError } from '../types.ts';
 import { PullExport, PullMerge, PullRead, PullReview } from './pulls.ts';
 import { ReadStatus, SetHeader, SetStatus } from './status.ts';
 import type { Binding } from '../requests.ts';
-
-export const ReadEvents = Rpc.make('subjects.events', {
-  payload: {
-    cursor: Schema.String,
-    on: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
-  },
-  success: Schema.mutable(Schema.Array(Event)),
-  error: TrackerError,
-});
+import { ReadEvents } from './requests.ts';
 
 export const ReadTrackerNotes = Rpc.make('tracker.notes', {
   success: Schema.Array(Schema.String),
