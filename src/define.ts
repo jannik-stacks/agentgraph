@@ -2,12 +2,12 @@ import { Predicate, type Redacted, Record, Result, Schema, SchemaRepresentation,
 import type { Rpc } from 'effect/rpc';
 import type { Applied } from './event.ts';
 import type { KeyLocation } from './keys.ts';
-import type { Handle } from './serve.ts';
 import type { FieldProposal } from './proposal.ts';
 import {
   type Binding,
   CallTool,
   engine,
+  type Handle,
   readDigest,
   readRequest,
   runRequest,

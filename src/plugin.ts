@@ -16,11 +16,12 @@ import { makeJsonSchema, type RequestHook, type RequestHost, makeHandler } from 
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
-import { ContainerSettings, Handle, makeDockerArgs, makeProcessArgs, startGroup } from './serve.ts';
+import { ContainerSettings, makeDockerArgs, makeProcessArgs, startGroup } from './serve.ts';
 import type { Run } from './types.ts';
 import {
   CallTool,
   type CheckLogin,
+  Handle,
   OpenWorkspace,
   ReadCredential,
   type Requests,

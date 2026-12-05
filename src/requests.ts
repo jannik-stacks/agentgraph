@@ -327,6 +327,17 @@ export const CallTool = Rpc.make('tool.call', {
   error: Refused,
 });
 
+export const Handle = Schema.Struct({
+  digest: Schema.String,
+  stream: Schema.optionalKey(Schema.Literal(true)),
+  tools: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ description: Schema.String, input: Schema.Record(Schema.String, Schema.Unknown) })
+    )
+  ),
+});
+
 export const sent = {
   'status.changed': { request: StatusChanged, hook: 'status' },
   'session.checked': { request: SessionChecked, hook: 'session' },

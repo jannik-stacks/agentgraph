@@ -7,7 +7,7 @@ import { Record, Schema, type SchemaAST, Struct } from 'effect';
 import type { definePlugin, RequestHook, RequestHost } from '../define.ts';
 import { isRecord } from '../meta.ts';
 import { parseJson } from '../read.ts';
-import { readDigest, readRequest, runRequest, sent } from '../requests.ts';
+import { type Handle, readDigest, readRequest, runRequest, sent } from '../requests.ts';
 import {
   CallContext,
   callHeader,
@@ -16,7 +16,6 @@ import {
   startSocket,
   makeWireHandler,
   makeWireClient,
-  type Handle,
   type PluginDescription,
   pluginEnv,
   SchemaDocument,

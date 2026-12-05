@@ -30,7 +30,7 @@ import { Subject } from './event.ts';
 import { keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
-import { readDigest, Refused, RequestFailure, sent, TrackerBinding } from './requests.ts';
+import { Handle, readDigest, Refused, RequestFailure, sent, TrackerBinding } from './requests.ts';
 import { dockerRunArgs, sandboxImage } from './types.ts';
 
 registerHooks({
@@ -59,17 +59,6 @@ export const SchemaDocument = Schema.declare(
 
 const readSchema = (document: JsonSchema.Document<'draft-2020-12'>) =>
   SchemaRepresentation.fromJsonSchemaDocument(document, { patterns: 'apply' }) as Schema.Codec<unknown, unknown>;
-
-export const Handle = Schema.Struct({
-  digest: Schema.String,
-  stream: Schema.optionalKey(Schema.Literal(true)),
-  tools: Schema.optionalKey(
-    Schema.Record(
-      Schema.String,
-      Schema.Struct({ description: Schema.String, input: Schema.Record(Schema.String, Schema.Unknown) })
-    )
-  ),
-});
 
 export const PluginDescription = Schema.Struct({
   name: Schema.String,
