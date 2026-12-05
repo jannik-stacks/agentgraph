@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, rmSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Logger } from 'effect';
@@ -6,7 +7,9 @@ import { dockerSandbox } from './docker-fixtures.ts';
 import gitPlugin, {
   getBranchLock,
   getCheckoutPaths,
+  makeGitCalls,
   readMirrorBranches,
+  removeIdleMirrorBranches,
   removeMirrorBranch,
 } from '../src/plugins/git.ts';
 import { removeIdleBranches } from '../src/plugins/git/requests.ts';
@@ -16,8 +19,9 @@ import { makeWatchHost } from '../src/run/watch.ts';
 import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
-import { Subjects } from '../src/subjects.ts';
-import { readIssueNumber } from '../src/event.ts';
+import { findSubjects, Subjects } from '../src/subjects.ts';
+import { type Issue, readIssueNumber } from '../src/event.ts';
+import type { Checkout, Run, StoreError, TrackerError } from '../src/types.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { commit, git, issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -86,6 +90,27 @@ const requestCleanup = async (
     })
     .finally(() => watching.stop());
 };
+
+const removeIdleWith = (
+  run: ReturnType<typeof setup>,
+  o: {
+    listRuns?: (store: Store['Service']) => Effect.Effect<readonly Run[], StoreError>;
+    findPulls?: (store: Store['Service'], branch: string) => Effect.Effect<readonly Issue[], TrackerError, Subjects>;
+  }
+) =>
+  Effect.gen(function* () {
+    const sandbox = yield* Sandbox;
+    const store = yield* Store;
+    yield* removeIdleMirrorBranches({
+      mirror: run.origin,
+      branches: { issue: graph.workflows.issue!.branch! },
+      fetched: [],
+      readBranches: sandbox.readBranches(),
+      removeBranch: sandbox.removeBranch,
+      listRuns: o.listRuns?.(store) ?? store.list(),
+      findPulls: branch => o.findPulls?.(store, branch) ?? findSubjects({ branch }),
+    });
+  });
 
 const observe =
   (on: { read?: (n: number) => void; branch?: (name: string) => void }) => (subjects: Subjects['Service']) =>
@@ -203,6 +228,52 @@ describe('landed checkout cleanup', () => {
     );
     await requestCleanup(run, { other });
     expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
+  });
+
+  it('keeps a branch for a run created while the cleanup looks up its pull request', async () => {
+    const run = setupLanded();
+    const engine = services(run, []);
+    await engine.run(Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' })));
+    await engine.run(
+      removeIdleWith(run, {
+        findPulls: (store, branch) =>
+          Effect.andThen(
+            store.put({ ...fresh(), id: 'late-7', checkout: run.checkout }).pipe(Effect.orDie),
+            findSubjects({ branch })
+          ),
+      })
+    );
+    expect(git(run.origin, 'rev-parse', 'agentgraph/7')).toBe(run.head);
+  });
+
+  it('opens a run created after the final reread from its base once the branch is gone', async () => {
+    const run = setupLanded();
+    const engine = services(run, []);
+    await engine.run(Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' })));
+    const calls = makeGitCalls({ data: run.data, origin: run.origin, mirror: run.origin });
+    const owner = `${spawnSync('true').pid}:0123456789ab`;
+    let reads = 0;
+    const opened: Promise<Checkout>[] = [];
+    await engine.run(
+      removeIdleWith(run, {
+        listRuns: store =>
+          Effect.tap(store.list(), () =>
+            ++reads === 2
+              ? Effect.andThen(
+                  store.put({ ...fresh(), id: 'late-7', checkout: run.checkout }),
+                  Effect.sync(() =>
+                    opened.push(
+                      Effect.runPromise(calls.open({ run: 'late-7', from: 'main', branch: 'agentgraph/7', owner }))
+                    )
+                  )
+                )
+              : Effect.void
+          ),
+      })
+    );
+    const work = await opened[0]!;
+    expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
+    expect([work.base, work.head]).toEqual([git(run.origin, 'rev-parse', 'main'), undefined]);
   });
 
   it('removes a landed branch with the merged pull request the scan already read, without asking again', async () => {

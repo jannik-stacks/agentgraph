@@ -535,31 +535,28 @@ export const removeIdleMirrorBranches = <E, F, R>(o: {
       const template = o.branches[r.workflow];
       return !!template && isTemplateBranch(template, branch, readIssueNumber(r.subject));
     };
-    const removeIdle = (branch: string, using: readonly ListedRun[]) =>
-      Effect.gen(function* () {
-        if ((yield* o.listRuns).filter(uses(branch)).some(r => !isRunDone(r) || r.pendingChecks)) return;
-        const isLanded = (t: Pulled) => t.state === 'merged' && t.pull?.branch === branch;
-        const pull = (
-          o.fetched.find(isLanded) ??
-          (yield* o
-            .findPulls(branch)
-            .pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped PR lookup ${branch}`, e), [])))).find(
-            isLanded
-          )
-        )?.pull;
-        yield* o
-          .removeBranch({
-            branch,
-            base: using.some(r => !r.checkout)
-              ? undefined
-              : (pull?.base ?? using.reduce((a, b) => (a.started > b.started ? a : b)).checkout!.base),
-            head: pull?.head,
-          })
-          .pipe(Effect.catch(e => Effect.logWarning(`checkout cleanup ${branch}`, e)));
-      });
+    const isLive = (r: ListedRun) => !isRunDone(r) || !!r.pendingChecks;
     for (const branch of names.filter(isAgentBranch)) {
       const using = kept.filter(uses(branch));
-      if (using.length) yield* getBranchLock(o.mirror, branch).withPermits(1)(removeIdle(branch, using));
+      if (!using.length || using.some(isLive)) continue;
+      const isLanded = (t: Pulled) => t.state === 'merged' && t.pull?.branch === branch;
+      const pull = (
+        o.fetched.find(isLanded) ??
+        (yield* o
+          .findPulls(branch)
+          .pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped PR lookup ${branch}`, e), [])))).find(isLanded)
+      )?.pull;
+      const base = using.some(r => !r.checkout)
+        ? undefined
+        : (pull?.base ?? using.reduce((a, b) => (a.started > b.started ? a : b)).checkout!.base);
+      yield* getBranchLock(o.mirror, branch).withPermits(1)(
+        Effect.gen(function* () {
+          if ((yield* o.listRuns).filter(uses(branch)).some(isLive)) return;
+          yield* o
+            .removeBranch({ branch, base, head: pull?.head })
+            .pipe(Effect.catch(e => Effect.logWarning(`checkout cleanup ${branch}`, e)));
+        })
+      );
     }
   });
 
