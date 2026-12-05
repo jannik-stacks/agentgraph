@@ -350,7 +350,7 @@ describe('resumeRun', () => {
       1,
       true,
       { on: 'engine' },
-      'resume does not apply to run run-7 while it is running',
+      'run run-7 is not parked by an engine error',
     ]);
   });
 

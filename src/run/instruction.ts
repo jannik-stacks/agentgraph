@@ -1,12 +1,12 @@
 import { join } from 'node:path';
-import { Effect, type Semaphore } from 'effect';
+import { Effect, type Semaphore, Stream } from 'effect';
 import { findSubjects, readSubject } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
-import { archiveVerbs, isVerb, verbTable } from '../verbs.ts';
+import { archiveVerbs, findCommandRefusal, isVerb, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeArchive } from './archive.ts';
@@ -19,7 +19,7 @@ import {
   queueVerbCall,
   startProposedRun,
 } from './start.ts';
-import { findRouter, runCallWaiters, writeReceivedEvents } from './events.ts';
+import { findCallEvents, findRouter, runCallWaiters, writeHandled, writeReceivedEvents } from './events.ts';
 import { formatCause, isOnSubject, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
@@ -27,18 +27,23 @@ import { findRunPull } from './pull/branch.ts';
 import { type DriveFork, parseRunMeta, syncIssue } from './sync.ts';
 import { getGate } from './scan.ts';
 
-const resumeRun = (graph: Graph, id: string) =>
+const resumeRun = (graph: Graph, id: string, call?: VerbCall) =>
   Effect.gen(function* () {
     const store = yield* Store;
     yield* store.lock(id);
     const run = yield* store.get(id);
     const outcome = run && verbTable.resume.apply(run);
     if (!run) return yield* new TrackerError({ message: `no run ${id}` });
+    const refused = call && findCommandRefusal(graph, call.source.actor, 'resume');
+    if (refused) return yield* new TrackerError({ message: refused });
+    if (call && findCallEvents(yield* Stream.runCollect(store.read(id))).some(m => m.id === call.id)) return run;
     if (!outcome) return yield* new TrackerError({ message: `run ${id} is not parked by an engine error` });
     const workflow = graph.workflows[run.workflow];
     if (!workflow?.steps.some(s => s.name === run.step))
       return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
     const next = pickMovedRun(run, transition(workflow, run, outcome));
+    if (call) yield* queueVerbCall(run, { ...call, issue: call.issue ?? readIssueNumber(run.subject) });
+    if (call) yield* writeHandled(run, [call.id]);
     yield* store.trace(run.id, makeOutcomeLine(run.step, outcome, next));
     return yield* writeRun(graph, next);
   }).pipe(Effect.scoped);
@@ -143,7 +148,8 @@ export const runInstruction = (
     if (archiveVerbs.includes(call.verb)) return yield* writeArchive(graph, call);
     if (call.run && (yield* Effect.flatMap(Store, s => s.get(call.run!)))?.archived)
       return yield* refuse(`run ${call.run} is archived`);
-    if (call.verb === 'resume' && call.issue === undefined && call.run === undefined) {
+    if (call.verb === 'resume' && call.run !== undefined) return [yield* resumeRun(graph, call.run, call)];
+    if (call.verb === 'resume' && call.issue === undefined) {
       const parked = (yield* Effect.flatMap(Store, s => s.list())).filter(r => verbTable.resume.apply(r));
       return yield* Effect.forEach(parked, r => resumeRun(graph, r.id));
     }
