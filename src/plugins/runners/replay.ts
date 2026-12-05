@@ -7,8 +7,6 @@ type Endpoint = Parameters<Replay['brief']>[0];
 type Listed = { tools: { name: string; description?: string; inputSchema: unknown }[] };
 type Called = { content: { text?: string }[]; isError?: boolean };
 
-const block = /^(`{3,}|~{3,})[ \t]*tools[ \t]*\r?\n([\s\S]*?)^\1[ \t]*$/gm;
-
 const send = <A>(endpoint: Endpoint, method: string, params: object) =>
   Effect.tryPromise({
     try: () =>
@@ -43,9 +41,30 @@ const send = <A>(endpoint: Endpoint, method: string, params: object) =>
     catch: e => makeInfraError(`tool endpoint ${method}: ${e instanceof Error ? e.message : String(e)}`),
   });
 
-const readCalls = (reply: string): { tool: string; input: Record<string, unknown> }[] | string => {
-  const source = [...reply.matchAll(block)].at(-1)?.[2]?.trim();
-  if (source === undefined) return [];
+const findFinalBlock = (reply: string) => {
+  const lines = reply.split('\n');
+  let open: { fence: string; info: string; at: number } | undefined;
+  let last: { from: number; to: number } | undefined;
+  for (const [i, line] of lines.entries()) {
+    if (!open) {
+      const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (m) open = { fence: m[1]!, info: m[2]!.trim(), at: i };
+      else if (line.trim()) last = undefined;
+      continue;
+    }
+    const m = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
+    if (!m || m[1]![0] !== open.fence[0] || m[1]!.length < open.fence.length) continue;
+    last = open.info === 'tools' ? { from: open.at, to: i } : undefined;
+    open = undefined;
+  }
+  if (!last || open) return undefined;
+  return {
+    source: lines.slice(last.from + 1, last.to).join('\n'),
+    reply: lines.slice(0, last.from).join('\n').trimEnd(),
+  };
+};
+
+const readCalls = (source: string): { tool: string; input: Record<string, unknown> }[] | string => {
   try {
     const items: unknown = JSON.parse(source);
     if (!Array.isArray(items)) return 'tools block: a JSON array of tool calls';
@@ -62,20 +81,22 @@ export const makeBlockReplay = (): Replay => ({
   brief: endpoint =>
     Effect.map(send<Listed>(endpoint, 'tools/list', {}), ({ tools }) =>
       [
-        'Your tools cannot be called directly in this sandbox. To call them, end your reply with a fenced tools block holding a JSON array of calls, each { "tool": name, "input": { ... } }. The engine makes the calls when the session ends and tells you on the next try which it refused.',
+        'Your tools cannot be called directly in this sandbox. To call them, end your reply with a fenced tools block, with nothing after it, holding a JSON array of calls, each { "tool": name, "input": { ... } }. The engine makes the calls when the session ends and tells you on the next try which it refused.',
         ...tools.map(t => `- ${t.name}: ${t.description ?? ''} Input schema: ${JSON.stringify(t.inputSchema)}`),
       ].join('\n')
     ),
   take: (reply, endpoint) => {
-    const calls = readCalls(reply);
-    if (typeof calls === 'string') return Effect.succeed([calls]);
+    const found = findFinalBlock(reply);
+    if (!found) return Effect.succeed({ refused: [], reply });
+    const calls = readCalls(found.source);
+    if (typeof calls === 'string') return Effect.succeed({ refused: [calls], reply: found.reply });
     return Effect.map(
       Effect.forEach(calls, ({ tool, input }) =>
         Effect.map(send<Called>(endpoint, 'tools/call', { name: tool, arguments: input }), r =>
           r.isError ? [`${tool}: ${r.content.map(c => c.text ?? '').join('\n')}`] : []
         )
       ),
-      refused => refused.flat()
+      refused => ({ refused: refused.flat(), reply: found.reply })
     );
   },
 });

@@ -49,7 +49,10 @@ type Endpoint = { url: string; secret: string };
 
 export type Replay = {
   brief: (endpoint: Endpoint) => Effect.Effect<string, SandboxError>;
-  take: (reply: string, endpoint: Endpoint) => Effect.Effect<readonly string[], SandboxError>;
+  take: (
+    reply: string,
+    endpoint: Endpoint
+  ) => Effect.Effect<{ refused: readonly string[]; reply: string }, SandboxError>;
 };
 
 export type RunnerCheckout = Pick<Sandbox['Service'], 'lines' | 'tools'> & { replay?: Replay } & Omit<

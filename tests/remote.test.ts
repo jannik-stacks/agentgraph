@@ -417,15 +417,25 @@ describe('remote sandbox', () => {
 });
 
 describe('block replay', () => {
+  const take = (reply: string) => makeBlockReplay().take(reply, { url: 'http://127.0.0.1:1/x', secret: 's' });
   it.each([
     ['```tools\n{"tool":"x"}\n```', 'tools block: a JSON array of tool calls'],
     ['```tools\n[{"tool":"x"}]\n```', 'tools block: each call is { "tool": name, "input": { ... } }'],
     ['```tools\n[oops\n```', 'tools block: '],
   ])('refuses a malformed block %j without calling the endpoint', async (reply, refusal) => {
-    const refused = await Effect.runPromise(
-      makeBlockReplay().take(reply, { url: 'http://127.0.0.1:1/x', secret: 's' })
-    );
+    const { refused } = await Effect.runPromise(take(reply));
     expect(refused).toHaveLength(1);
     expect(refused[0]).toContain(refusal);
+  });
+
+  it.each([
+    ['quoted inside a longer fence', 'An example:\n````md\n```tools\n[{"tool":"x","input":{}}]\n```\n````\nDone.'],
+    ['followed by more text', '```tools\n[{"tool":"x","input":{}}]\n```\nDo not call this.'],
+  ])('calls nothing from a tools block %s', async (_, reply) => {
+    expect(await Effect.runPromise(take(reply))).toEqual({ refused: [], reply });
+  });
+
+  it('takes only the final top-level tools block and leaves it out of the reply', async () => {
+    expect(await Effect.runPromise(take('Done.\n\n~~~ tools\n[]\n~~~\n  \n'))).toEqual({ refused: [], reply: 'Done.' });
   });
 });

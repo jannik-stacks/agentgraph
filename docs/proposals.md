@@ -1,8 +1,10 @@
 # Proposals
 
-A session proposes by calling tools. Each call drafts a proposal under the current attempt, and the engine acts on the drafts when the step passes. A tool name without its plugin, such as `comment`, names the one plugin tool of that name. On `box`, which cannot reach the tools, the session ends its reply with a fenced `tools` block that holds a JSON array of `{ "tool": name, "input": { ... } }` calls, and the engine makes the calls when the session ends. <!-- code: src/plugins/drafts.ts#makeDraftTool src/folder.ts#loadGraph src/plugins/runners/replay.ts#makeBlockReplay src/plugins/runners/remote.ts#boxRunner -->
+A session proposes by calling tools. Each call drafts a proposal under the current attempt, and the engine acts on the drafts when the step passes. A tool name without its plugin, such as `comment`, names the one plugin tool of that name; when a harness tool or a second plugin tool has the same name, the graph asks for the qualified name. On `box`, which cannot reach the tools, the session ends its reply with a fenced `tools` block that holds a JSON array of `{ "tool": name, "input": { ... } }` calls, with nothing after it. The engine makes the calls when the session ends and leaves the block out of the reply. <!-- code: src/plugins/drafts.ts#makeDraftTool src/folder.ts#loadGraph src/plugins/runners/replay.ts#makeBlockReplay src/plugins/runners/remote.ts#boxRunner -->
 
 ## Kinds
+
+The kinds a step may write follow from its tools. See `ProposalKind` in src/proposal.ts.
 
 | `kind` | Tool | Fields | Effect |
 | --- | --- | --- | --- |

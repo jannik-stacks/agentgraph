@@ -476,6 +476,7 @@ export default definePlugin({
       makeBlockReplay()
     );
     expect(prompts[0]).toContain('- folder_openPr: Open a pull request');
+    expect(done?.reported?.implement).toBe('Done.');
     expect(opened).toEqual([{ step: 'implement', kind: 'pull_request', ok: true }]);
     expect(issue).toMatchObject({ title: 'Add hello', state: 'open' });
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });

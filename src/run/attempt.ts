@@ -327,7 +327,7 @@ export const runAttempt = (
       const started = Date.now();
       const { run: script, tools } = step.does;
       const replay = tools.length ? yield* findReplay(work.dir) : undefined;
-      const { out, refused } = yield* Effect.scoped(
+      const { out, refused, reply } = yield* Effect.scoped(
         Effect.gen(function* () {
           const mcp = yield* startRunTools(graph, tools, {
             id: run.id,
@@ -338,8 +338,9 @@ export const runAttempt = (
           });
           const env = makeScriptEnv(work, run.subject);
           const out = yield* runShell(script, graph, work.dir, env, 'none', replay ? undefined : mcp);
-          const refused = replay && mcp ? yield* replay.take(out.output, mcp) : [];
-          return { out, refused };
+          const { refused, reply } =
+            replay && mcp ? yield* replay.take(out.output, mcp) : { refused: [], reply: out.output };
+          return { out, refused, reply };
         })
       );
       const result: CheckResult = {
@@ -360,7 +361,7 @@ export const runAttempt = (
         ...(log && { log }),
       });
       if (!result.pass) return done({ kind: 'failed', checks: [result], proposals: [], problems: [] });
-      replies.push({ step: step.name, text: out.output, refused });
+      replies.push({ step: step.name, text: reply, refused });
     } else {
       const alone = together.length === 1 && step.each === undefined;
       const looked = siblings.filter(

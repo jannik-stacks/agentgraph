@@ -376,14 +376,15 @@ const openSession = <A, R>(
     if (!cut && end.ended !== 'stop' && /Failed to authenticate|Invalid API key|\b401\b/.test(final))
       end = { ...end, ended: 'login' };
     yield* ended(end);
-    const refused = replay && server && !cut ? yield* stopOnSandbox(replay.take(final, server)) : [];
+    const { refused, reply } =
+      replay && server && !cut ? yield* stopOnSandbox(replay.take(final, server)) : { refused: [], reply: final };
     const output = yield* Effect.promise(() => readOutput(dirs.output));
     const unstarted = droppable && !started && !cut && end.ended !== 'stop' && end.ended !== 'login';
     return {
       key,
       id: latest.id,
       home: latest.home ?? spec.dir,
-      final,
+      final: reply,
       refused: output && Result.isFailure(output) ? [...refused, output.failure] : refused,
       result: latest.result,
       ...(output && { output }),
