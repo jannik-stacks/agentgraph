@@ -1,5 +1,5 @@
 import { Data, Effect, Formatter, type Redacted, Schema, type Stream, Struct, type Types } from 'effect';
-import { Applied, PositiveInt, Event, VerbCall, Subject } from './event.ts';
+import { Applied, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
 import { JsonValue, PluginMetadata, ownerPattern } from './meta.ts';
 import { OptionalText, ProposalKind } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
@@ -109,9 +109,7 @@ export const Checkpoint = Schema.Struct({
   waiting: Waiting,
   restarted: Flag,
   retried: Flag,
-  replyTo: Schema.optionalKey(
-    Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, id: OptionalText, under: OptionalText })))
-  ),
+  replyTo: Schema.optionalKey(Schema.mutable(Schema.Array(ReplyPlace))),
   stackBase: Schema.optionalKey(
     Schema.Struct({
       pull: PositiveInt,

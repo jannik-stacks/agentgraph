@@ -1,6 +1,5 @@
 import { Schema, Struct, type Types } from 'effect';
 import { type AgentProposal, FieldProposal, OptionalText, Proposal } from './proposal.ts';
-import type { Run } from './types.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -157,16 +156,19 @@ export const formatEventKey = (
   m: { readonly id?: string; readonly comment?: { readonly id: string } }
 ) => `${issue}:${m.comment?.id || m.id}`;
 
-export const findAnswered = ({ replyTo = [] }: Pick<Run, 'replyTo'>, key?: string) =>
+export const ReplyPlace = Schema.Struct({ issue: PositiveInt, id: OptionalText, under: OptionalText });
+type Replies = { readonly replyTo?: readonly (typeof ReplyPlace.Type)[] };
+
+export const findAnswered = ({ replyTo = [] }: Replies, key?: string) =>
   replyTo.find(s => (key === undefined ? replyTo.length === 1 : formatEventKey(s.issue, s) === key));
 
-export const findAnsweredKey = (run: Pick<Run, 'replyTo'>, key?: string) => {
+export const findAnsweredKey = (run: Replies, key?: string) => {
   const a = findAnswered(run, key);
   return a && formatEventKey(a.issue, a);
 };
 
 export const pickCommentPlaces = (
-  run: Pick<Run, 'replyTo' | 'subject'>,
+  run: Replies & { readonly subject: Subject },
   proposals: readonly Proposal[],
   to?: number,
   aside?: boolean
