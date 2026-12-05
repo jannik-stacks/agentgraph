@@ -8,6 +8,7 @@ import { startTraceWatch, Store } from '../store.ts';
 import { Subjects } from '../subjects.ts';
 import { type Run, SessionStop, type StoreError } from '../types.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';
+import { isRunDone } from '../workflow.ts';
 import { findServedInstance, makeRunView } from './watch.ts';
 
 const askHooks = (graph: Graph, id: string, services: Context.Context<Subjects>) =>
@@ -76,6 +77,14 @@ export const runStatusHooks = (
       )
     );
   });
+
+export const runUnaskedStatusHooks = (graph: Graph, runs: readonly Run[]) =>
+  Effect.flatMap(Store, store =>
+    Effect.forEach(
+      runs.filter(r => !isRunDone(r) && graph.workflows[r.workflow] && !watched.has(store.getRunDir(r.id))),
+      r => runStatusHooks(graph, r, { status: r.status, step: r.step })
+    )
+  );
 
 const foldWatches = (graph: Graph, id: string, held: Watched) =>
   Effect.gen(function* () {

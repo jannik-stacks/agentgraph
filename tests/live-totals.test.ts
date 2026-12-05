@@ -14,6 +14,7 @@ import { fakeDocker, addTestHook, reply, start, withLimits } from './fixtures.ts
 import { driveStored, fresh, graph, readTrace, services, w, world } from './world.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { runInstruction } from '../src/run/instruction.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import overrun from './fixtures/remote/overrun.ts';
 import { callAs, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -335,6 +336,26 @@ describe('run changes', () => {
     expect(calls.map(c => c.step)).toContain('implement');
     expect(order.indexOf('status implement')).toBeGreaterThan(order.indexOf('session 1'));
     expect(order.indexOf('status implement')).toBeLessThan(order.indexOf('session 2'));
+  });
+
+  it('asks the status hook on a sync about a live run it was never asked about, so its watch survives a restart', async () => {
+    const where = world();
+    const { calls, hooked } = recording({
+      measures: { usage: { op: 'count', where: { 'sessionEvent.type': 'usage' } } },
+      pass: { properties: { usage: { maximum: 0 } } },
+    });
+    const { run } = services(where, []);
+    const stored = { ...fresh(), step: 'implement', status: 'waiting' as const, reason: 'Which file?' };
+    await run(Effect.flatMap(Store, s => s.put(stored)));
+    await run(syncIssue(hooked, { issue: 7 }));
+    await run(syncIssue(hooked, { issue: 7 }));
+    const at = new Date().toISOString();
+    await run(Effect.flatMap(Store, s => s.trace(stored.id, { at, step: stored.step, sessionEvent: usage(0.1) })));
+    const same = { step: 'implement', status: 'waiting' };
+    expect(calls).toEqual([
+      { ...same, from: same },
+      { ...same, from: same },
+    ]);
   });
 
   it('saves the run before it calls the status hook', async () => {

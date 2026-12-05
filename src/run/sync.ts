@@ -41,7 +41,7 @@ import {
   findUnansweredCalls,
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
-import { runStatusHooks } from './live.ts';
+import { runStatusHooks, runUnaskedStatusHooks } from './live.ts';
 import { findResumedStart, formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
@@ -524,6 +524,7 @@ export const syncIssue = (
     const driven = yield* driveRunningRuns(s, listed);
     const pending = [...listed.filter(r => !driven.some(d => d.id === r.id)), ...driven].filter(r => r.pendingChecks);
     const ended = yield* runEach(s, pending, r => runEndChecks(s.graph, r.id));
+    yield* runUnaskedStatusHooks(s.graph, (yield* s.store.list()).filter(s.mine));
     const moved = [...s.touched.filter(r => !driven.some(d => d.id === r.id)), ...driven];
     return [...moved.filter(r => !ended.some(e => e.id === r.id)), ...ended];
   });
