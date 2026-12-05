@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createLock } from '../src/owner.ts';
 import { join } from 'node:path';
 import { Effect, Result, Semaphore, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -414,6 +415,36 @@ describe('engine commands', () => {
     await run(runGatedInstruction(small, call, new Map(), undefined, true, (_, effect) => Effect.asVoid(effect)));
     const woken = readTrace(where.data, parent.id).filter(t => 'outcome' in t && t.outcome.kind === 'answer');
     expect([(await run(Effect.flatMap(Store, s => s.get(child.id))))?.status, woken.length]).toEqual(['stopped', 1]);
+  });
+
+  it('drives the parent once the session that holds a stopped child ends it', async () => {
+    const where = world();
+    writeIssueAt(
+      issuePath(where.tracker, 8),
+      '---\ntitle: Parent\nstate: open\nauthor: morgan\nlabels: []\n---\n\nP.\n'
+    );
+    const { run } = services(where, []);
+    const at = '2026-10-16T00:00:00.000Z';
+    const parent = begin(small.workflows.issue!, { id: 'parent-8', subject: makeIssueSubject(8), started: at });
+    const child = { ...begin(small.workflows.issue!, { id: 'child-7', subject: makeIssueSubject(7), started: at }), parent: parent.id };
+    await run(
+      Effect.flatMap(Store, s =>
+        Effect.andThen(s.put({ ...parent, status: 'waiting', waiting: { on: 'run', id: child.id } }), s.put(child))
+      )
+    );
+    mkdirSync(join(where.data, '.locks'), { recursive: true });
+    const release = await createLock(join(where.data, '.locks', `${child.id}.lock`));
+    const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
+    const call = { verb: 'stop', run: child.id, input: { why: 'enough' }, id: 's', at: new Date().toISOString(), source };
+    const stopping = run(
+      runGatedInstruction(small, call, new Map(), undefined, true, (_, effect) => Effect.asVoid(effect))
+    );
+    await new Promise(done => setTimeout(done, 300));
+    await run(Effect.flatMap(Store, s => s.put({ ...child, status: 'stopped', ended: new Date().toISOString() })));
+    await release();
+    await stopping;
+    const woken = readTrace(where.data, parent.id).filter(t => 'outcome' in t && t.outcome.kind === 'answer');
+    expect(woken).toHaveLength(1);
   });
 
   it('refuses a run id two instances share unless the call names the instance', async () => {

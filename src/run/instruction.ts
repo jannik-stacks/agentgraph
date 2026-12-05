@@ -1,9 +1,10 @@
 import { join } from 'node:path';
-import { Effect, type Semaphore, Stream } from 'effect';
+import { Effect, Schedule, type Semaphore, Stream } from 'effect';
 import { findSubjects, readSubject } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store } from '../store.ts';
+import { LockHeldError } from '../owner.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
 import { archiveVerbs, findCommandRefusal, isVerb, verbTable } from '../verbs.ts';
@@ -58,6 +59,15 @@ const findPullOwner = (graph: Graph, issue: number) =>
     });
     return owner ? readIssueNumber(owner.subject) : issue;
   });
+
+const readUnlockedRun = (id: string) =>
+  Effect.flatMap(Store, s =>
+    s.lock(id).pipe(
+      Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('50 millis') }),
+      Effect.andThen(s.get(id)),
+      Effect.scoped
+    )
+  );
 
 const refuse = (why: string, busy?: true) => new TrackerError({ message: why, ...(busy && { busy }) });
 
@@ -210,10 +220,20 @@ export const runGatedInstruction = (
         const parents = yield* Effect.forEach(ended, r => store.get(r.parent!));
         return parents.filter(p => p?.status === 'waiting' && isOnSubject(p)).map(p => readIssueNumber(p!.subject));
       });
+    const stopped = 'verb' in call && call.verb === 'stop' ? runs.filter(r => r.parent !== undefined) : [];
+    const readStopped = (touched: readonly RunRecord[]) =>
+      Effect.map(
+        Effect.forEach(
+          stopped.filter(r => !touched.some(t => t.id === r.id && isRunDone(t))),
+          r => readUnlockedRun(r.id)
+        ),
+        late => [...touched, ...late.filter(r => r !== undefined)]
+      );
     const tag = 'id' in call ? call.id : undefined;
-    const drive = (n: number): Effect.Effect<undefined, never, Services> =>
+    const drive = (n: number, first = false): Effect.Effect<undefined, never, Services> =>
       syncIssue(graph, { issue: n, marked: true, fork }).pipe(
         getGate(gates, n).withPermits(1),
+        Effect.flatMap(touched => (first ? readStopped(touched) : Effect.succeed(touched))),
         Effect.flatMap(findParentIssues),
         Effect.flatMap(parents => Effect.forEach(new Set(parents), p => fork!(`${tag}:${p}`, drive(p)))),
         Effect.catch(e => Effect.logError(`drive #${n}`, e)),
@@ -222,7 +242,7 @@ export const runGatedInstruction = (
     const idle = 'verb' in call && call.verb === 'wake' && run !== undefined && !verbTable.wake.apply(run);
     if (queue && fork && tag && !idle)
       yield* Effect.forEach(new Set(runs.filter(isOnSubject).map(r => readIssueNumber(r.subject))), n =>
-        fork(`${tag}:${n}`, drive(n))
+        fork(`${tag}:${n}`, drive(n, true))
       );
     return runs;
   });
