@@ -188,8 +188,10 @@ export const definePlugin = <
           const decoded = Schema.decodeUnknownResult(found.input, { onExcessProperty: 'error' })(input);
           if (Result.isFailure(decoded)) throw new Refused({ reason: `${name}.${tool}: ${decoded.failure.message}` });
           const { run } = await host.call(engine.readRun, { id, ...(instance !== undefined && { instance }) });
+          const context = (await open(host)) as RequestContext<K>;
+          host.signal.throwIfAborted();
           return found.run(decoded.success, {
-            ...((await open(host)) as RequestContext<K>),
+            ...context,
             run: { ...Struct.omit(run, ['attempt']), ...(attempt !== undefined && { attempt }) },
             session,
             ...(host.readFile && { readFile: host.readFile }),

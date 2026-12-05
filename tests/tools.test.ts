@@ -20,11 +20,12 @@ const startServed = async (
   route?: Parameters<typeof startTools>[4],
   hidden?: Parameters<typeof startTools>[5],
   timeout?: Parameters<typeof startTools>[6],
-  shown: Partial<Pick<Awaited<ReturnType<typeof serveTestTool>>['entry'], 'description' | 'input'>> = {}
+  shown: Partial<Pick<Awaited<ReturnType<typeof serveTestTool>>['entry'], 'description' | 'input'>> = {},
+  lookup?: () => Promise<void>
 ) => {
   const dir = tmp('endpoint');
   directories.push(dir);
-  const { entry, context } = await serveTestTool(Query, run);
+  const { entry, context } = await serveTestTool(Query, run, lookup);
   return startTools(
     { issues: { ...entry, ...shown } },
     context,
@@ -41,7 +42,7 @@ const startServed = async (
     timeout
   );
 };
-const open = async (run: Run, timeout = 30000) => {
+const open = async (run: Run, timeout = 30000, lookup?: () => Promise<void>) => {
   const trace: Parameters<Parameters<typeof startTools>[2]>[0][] = [];
   const endpoint = await startServed(
     run,
@@ -50,7 +51,9 @@ const open = async (run: Run, timeout = 30000) => {
     },
     undefined,
     [credential],
-    timeout
+    timeout,
+    {},
+    lookup
   );
   endpoints.push(endpoint);
   const request = (body: unknown, headers: Record<string, string> = {}, method = 'POST') =>
@@ -314,6 +317,37 @@ it.each(['', '0.0.0.0', '::', '::0', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0'])(
     ).rejects.toThrow('tools need a specific IP listen address');
   }
 );
+
+it('does not run a tool whose run lookup finishes after cancellation', async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let lookups = 0;
+  const run = vi.fn(async () => 'executed');
+  const { call } = await open(run, 60, async () => {
+    if (++lookups === 4) started();
+    await gate;
+  });
+  const pending = Promise.all(Array.from({ length: 4 }, () => call('wait')));
+  await ready;
+  await pending;
+  expect((await (await call('blocked')).json()).result).toMatchObject({
+    isError: true,
+    content: [{ text: 'tool concurrency limit reached' }],
+  });
+  expect(run).not.toHaveBeenCalled();
+  release();
+  expect((await (await call('fresh')).json()).result).toMatchObject({
+    isError: false,
+    content: [{ text: 'executed' }],
+  });
+  expect(run).toHaveBeenCalledTimes(1);
+});
 
 it('finishes cancellation tracing before closing without waiting for native work', async () => {
   let started!: () => void;

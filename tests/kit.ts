@@ -108,7 +108,8 @@ export const makeTestHookContext = <S = undefined>(
 
 export const serveTestTool = async <I>(
   input: Schema.Codec<I, unknown>,
-  run: (input: I, context: Pick<RequestHost, 'readFile' | 'signal'>) => Promise<unknown>
+  run: (input: I, context: Pick<RequestHost, 'readFile' | 'signal'>) => Promise<unknown>,
+  lookup = async () => {}
 ) => {
   const registry = await readPlugins([
     definePlugin({ name: 'fixture', tools: { tool: { description: 'Test', input, run } } }),
@@ -121,7 +122,9 @@ export const serveTestTool = async <I>(
       open: (plugin: string, operation: string, signal: AbortSignal) => {
         const host = registry.openRequests(plugin, { data: tmpdir(), env: {} }, signal, undefined, operation);
         const call = (async (request: PluginRequest, payload: never) =>
-          request === engine.readRun ? { run: view } : host.call(request, payload)) as RequestHost['call'];
+          request === engine.readRun
+            ? lookup().then(() => ({ run: view }))
+            : host.call(request, payload)) as RequestHost['call'];
         return { ...host, call };
       },
     },
