@@ -2,6 +2,7 @@ import { Schema } from 'effect';
 import { parse } from 'yaml';
 import { PositiveInt, type Event, type Issue } from './event.ts';
 import { isRecord } from './meta.ts';
+import { ProposalKind } from './proposal.ts';
 import { type Agent, Strings } from './schemas.ts';
 import { formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
 import { CommandLimits } from './exec.ts';
@@ -39,10 +40,16 @@ export const getStepReturns = (
 ): Agent['returns'] => [
   ...new Set(
     (w ? getStepsTogether(w.steps, step.name) : [step]).flatMap(({ does }) =>
-      'agent' in does ? (agents[does.agent]?.returns ?? []) : []
+      'agent' in does ? (agents[does.agent]?.returns ?? []) : 'run' in does ? does.tools.flatMap(readToolKind) : []
     )
   ),
 ];
+
+const readToolKind = (tool: string) => {
+  const name = tool.slice(tool.lastIndexOf('.') + 1);
+  const kind = name === 'openPr' ? 'pull_request' : name === 'start' ? 'run' : name;
+  return Schema.is(ProposalKind)(kind) ? [kind] : [];
+};
 
 export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status === 'stopped';
 

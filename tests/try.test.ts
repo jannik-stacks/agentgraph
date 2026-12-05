@@ -5,6 +5,7 @@ import type { Step } from '../src/workflow.ts';
 import { parseProposals, pickTryOutcome } from '../src/run/attempt.ts';
 
 const step: Step = { name: 'code', does: { agent: 'coder' }, checks: [], tries: 1 };
+const script: Step = { name: 'code', does: { run: 'make', tools: ['git.push'] }, checks: [], tries: 1 };
 const graph = {
   agents: { coder: { returns: ['comment', 'push', 'pull_request', 'merge', 'issue'] } },
 } as unknown as Graph;
@@ -49,6 +50,16 @@ describe('pickTryOutcome', () => {
     [
       'refuses a try that changed nothing',
       { proposals: [], held: false, diff: '' },
+      ['no change was made: change the files the issue needs and push them, or ask'],
+    ],
+    [
+      'refuses changed files without a push from a script with the push tool',
+      { step: script, proposals: [], dirty: true },
+      ['files changed but nothing was pushed: end with a push proposal, which the engine commits and pushes, or ask'],
+    ],
+    [
+      'refuses a script with the push tool that changed nothing',
+      { step: script, proposals: [], held: false, diff: '' },
       ['no change was made: change the files the issue needs and push them, or ask'],
     ],
   ])('%s', (_, given, problems) => {
