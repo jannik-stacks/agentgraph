@@ -283,7 +283,7 @@ describe('landed checkout cleanup', () => {
       Effect.flatMap(Store, s =>
         Effect.andThen(
           s.put({ ...fresh(), checkout: run.checkout, status: 'done' }),
-          s.put({ ...fresh(), id: 'run-8', subject: makeIssueSubject(8), status: 'done', pendingComments: true })
+          s.put({ ...fresh(), id: 'run-8', subject: makeIssueSubject(8) })
         )
       )
     );
