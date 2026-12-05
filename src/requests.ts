@@ -149,7 +149,11 @@ const ServedInstances = Schema.Array(
   })
 );
 
-const InstancesChanged = Rpc.make('instances.changed', { payload: { instances: ServedInstances }, error: Refused });
+const InstancesChanged = Rpc.make('instances.changed', {
+  payload: { instances: ServedInstances },
+  success: Schema.Union([Schema.Void, Schema.Struct({ due: Schema.optional(Schema.Finite) })]),
+  error: Refused,
+});
 
 const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) };
 const SentRun = Run.mapFields(f => ({ ...Struct.omit(f, ['meta']), branch: Schema.optionalKey(Schema.String) }));

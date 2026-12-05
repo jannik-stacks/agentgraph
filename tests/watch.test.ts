@@ -33,7 +33,7 @@ describe('pollEach', () => {
     const open = (name: string) =>
       [join(root, name), () => ({ read: async () => void reads.push(name), everyMs: 3_600_000, gapMs: 5 })] as const;
     await pollEach(root, new Map([open('a'), open('b')]));
-    const poke = await pollEach(root, new Map([open('a')]));
+    const { poke } = await pollEach(root, new Map([open('a')]));
     poke(join(root, 'b'));
     poke(join(root, 'a'));
     await vi.waitFor(() => expect(reads.filter(r => r === 'a')).toHaveLength(2));

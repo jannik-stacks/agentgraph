@@ -641,30 +641,29 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string, l
   }
   const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides));
   const stop = watchRuns(i, issue);
-  const driven = await runServed(
+  const runs = await runServed(
     makeWatchHost(),
-    commanded =>
-      makeServedInstance(
-        i,
-        trackerSetup,
-        () => scope,
-        () => loaded,
-        instruction =>
-          start(
-            {
-              graph,
-              issue: 'all',
-              data: i.data,
-              instance: i,
-              ...overrides,
-              setup: { ...scope, tracker: trackerSetup },
-              instruction,
-              queue: true,
-            },
-            undefined,
-            stopping.signal
-          ).then(r => (commanded(), r))
-      ),
+    makeServedInstance(
+      i,
+      trackerSetup,
+      () => scope,
+      () => loaded,
+      instruction =>
+        start(
+          {
+            graph,
+            issue: 'all',
+            data: i.data,
+            instance: i,
+            ...overrides,
+            setup: { ...scope, tracker: trackerSetup },
+            instruction,
+            queue: true,
+          },
+          undefined,
+          stopping.signal
+        )
+    ),
     () =>
       start(
         {
@@ -684,7 +683,6 @@ async function runIssueInForeground(i: Instance, issue: number, graph: string, l
         return undefined;
       })
   );
-  const runs = driven.includes(undefined) ? undefined : driven.at(-1);
   await stop();
   if (!runs) {
     console.log(Object.hasOwn(verbs, 'say') ? `stopped; agi say ${issue} "go on"${selected} resumes it` : 'stopped');

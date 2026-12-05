@@ -110,14 +110,14 @@ const takeStarts = definePlugin({
         let first = true;
         const poll = async (since: string) => {
           const found = await Effect.runPromise(folder.events(since));
-          const events = first ? found : await pickReadyEvents(dir, found, { debounceMs: 1000 });
+          const events = await pickReadyEvents(dir, found, { debounceMs: first ? 0 : 1000 });
           first = false;
           await takeStartEvents(starts, events, { dir, since });
         };
         const watch = (poke: () => void) => watchEdits(tracker.dir, () => (poke(), sweep()));
         return [[dir, () => ({ read: poll, everyMs: 60_000, watch })] as const];
       });
-      await pollEach(files.dir, new Map(open));
+      return { due: (await pollEach(files.dir, new Map(open))).due };
     },
   },
 });

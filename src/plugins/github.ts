@@ -1557,8 +1557,9 @@ export const github = ({
           await webhook?.stop();
           webhook = undefined;
         }
-        const pokeDir = await pollEach(files.dir, new Map(open));
-        poke = name => pokeDir(join(files.dir, name));
+        const polled = await pollEach(files.dir, new Map(open));
+        poke = name => polled.poke(join(files.dir, name));
+        return { due: polled.due };
       },
     },
   });

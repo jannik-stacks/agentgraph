@@ -119,7 +119,7 @@ const polls = new Map<string, { poll: ReturnType<typeof pollEvery>; close: () =>
 /**
  * Keeps one `pollEvery` for each folder of `open` under `root`: starts the new ones and waits for their first read,
  * and stops the polls under `root` that `open` no longer lists. `watch` may poke its poll and returns how to stop
- * watching. Returns a function that pokes the poll of a folder.
+ * watching. Returns a function that pokes the poll of a folder, and when the earliest held events are due.
  */
 export const pollEach = async (root: string, open: ReadonlyMap<string, PollOpen>) => {
   for (const [dir, { poll, close }] of polls)
@@ -135,7 +135,11 @@ export const pollEach = async (root: string, open: ReadonlyMap<string, PollOpen>
     polls.set(dir, { poll, close: watch?.(poll.poke) ?? (() => {}) });
     await poll.first;
   }
-  return (dir: string) => polls.get(dir)?.poll.poke();
+  const held = await Promise.all(
+    [...open.keys()].map(async dir => parseHeld(await readFileUnder(dir, heldPath).catch(() => undefined)).due)
+  );
+  const due = Math.min(...held.map(d => d ?? Infinity));
+  return { poke: (dir: string) => polls.get(dir)?.poll.poke(), due: Number.isFinite(due) ? due : undefined };
 };
 
 /**

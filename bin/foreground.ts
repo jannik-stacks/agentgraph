@@ -1,23 +1,57 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { makeWatchHost, ServedInstance } from '../src/run/watch.ts';
+import type { RunRecord } from '../src/types.ts';
 
-export const runServed = async <A>(
+export const runServed = async (
   watching: ReturnType<typeof makeWatchHost>,
-  makeServed: (commanded: () => void) => ServedInstance,
-  drive: () => Promise<A>
+  served: ServedInstance,
+  drive: () => Promise<RunRecord[] | undefined>
 ) => {
+  const flying = new Set<Promise<unknown>>();
   let commanded = false;
-  const served = makeServed(() => (commanded = true));
-  const driven: A[] = [];
+  let due: number | undefined;
+  const take = served.drive;
+  served.drive = instruction => {
+    commanded = true;
+    const sent = take(instruction);
+    const land = () => flying.delete(sent);
+    flying.add(sent);
+    sent.then(land, land);
+    return sent;
+  };
+  served.instancesChanged = Object.fromEntries(
+    Object.entries(served.instancesChanged ?? {}).map(([plugin, tell]) => [
+      plugin,
+      async more => {
+        const told = (await tell(more)) as { due?: number } | undefined;
+        if (told?.due !== undefined) due = Math.min(due ?? Infinity, told.due);
+        return told;
+      },
+    ])
+  );
+  const stop = async () => {
+    await watching.stop();
+    await Promise.allSettled(flying);
+  };
+  const driven: RunRecord[][] = [];
   try {
     await watching.serve(served);
-    do {
+    for (;;) {
       commanded = false;
-      driven.push(await drive());
-      await watching.stop();
+      const runs = await drive();
+      if (!runs) return undefined;
+      driven.push(runs);
+      await stop();
+      while (!commanded) {
+        due = undefined;
+        await watching.serve(served);
+        await stop();
+        if (!commanded && due === undefined) return driven.at(-1);
+        if (!commanded) await sleep(Math.max(0, due! - Date.now()));
+      }
       await watching.serve(served);
-    } while (commanded);
+    }
   } finally {
     await watching.stop();
   }
-  return driven;
 };
