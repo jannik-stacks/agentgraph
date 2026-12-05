@@ -8,6 +8,7 @@ const script = resolve(import.meta.dirname, '../bin/ratchets.mjs');
 const limits = {
   'internal-tags': 0,
   'tracker-words': 1,
+  'engine-tracker-lines': 1,
   'studio-cli-tracker-words': 0,
   'engine-lines': 9,
   'paragraph-join': 0,
@@ -56,6 +57,7 @@ it('fails on a count over its limit with three examples and the fix, and lowers 
   expect(JSON.parse(readFileSync(join(dir, 'bin/ratchets.json'), 'utf8'))).toEqual({
     ...limits,
     'tracker-words': 0,
+    'engine-tracker-lines': 0,
     'engine-lines': 1,
   });
   expect(ratchet(dir).status).toBe(0);
