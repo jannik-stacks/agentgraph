@@ -97,7 +97,7 @@ const narrow = (node: Node) => {
   return types.length === 1 && !(node.checks as unknown[]).length && !node.annotations ? types[0] : { ...node, types };
 };
 
-export const advertise = (schema: Schema.Top) => {
+export const makeJsonSchema = (schema: Schema.Top) => {
   const representation = map(SchemaRepresentation.toRepresentation(schema.ast), narrow);
   const { schema: root, definitions } = SchemaRepresentation.toJsonSchemaDocument(
     representation as SchemaRepresentation.Document,
@@ -172,7 +172,7 @@ export const definePlugin = <
       ...describeRequest(CallTool),
       tools: Record.map(tools, t => ({
         description: t.description,
-        input: advertise(t.input) as Record<string, unknown>,
+        input: makeJsonSchema(t.input) as Record<string, unknown>,
       })),
       hook: runHook(
         CallTool,

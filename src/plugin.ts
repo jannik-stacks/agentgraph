@@ -12,7 +12,7 @@ import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, Stru
 import type { Applied, Event, EventCall, Move, Issue, Subject } from './event.ts';
 import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPluginName } from './keys.ts';
 import { isRecord, ownerPattern } from './meta.ts';
-import { advertise, type RequestHook, type RequestHost, makeHandler } from './define.ts';
+import { makeJsonSchema, type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
@@ -148,7 +148,7 @@ export const tool = <A, I, S = undefined>(definition: {
   inputSchema: Schema.Codec<A, I>;
   execute: (input: A, context: ToolContext<S>) => unknown;
 }): Tool<A, unknown, ToolContext<S>> => {
-  const advertised = advertise(definition.inputSchema);
+  const advertised = makeJsonSchema(definition.inputSchema);
   return aiTool<A, unknown, ToolContext<S>>({
     description: definition.description,
     inputSchema: jsonSchema<A>(advertised as JSONSchema7, {

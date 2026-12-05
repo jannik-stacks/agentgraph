@@ -63,7 +63,7 @@ export const outcomeTools = {
   },
 };
 
-export const checkOutcomes = async (
+export const ensureOutcomes = async (
   run: View,
   context: Context & { ensure?: readonly 'openPr'[] | undefined; log: (line: string) => void }
 ) => {

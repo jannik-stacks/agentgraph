@@ -53,7 +53,7 @@ import {
   writeWantedLabels,
   writeIssueStatus,
 } from './status.ts';
-import { checkOutcomes, Ensure, outcomeTools } from './outcomes.ts';
+import { ensureOutcomes, Ensure, outcomeTools } from './outcomes.ts';
 import {
   formatWithheldNote,
   isBotLogin,
@@ -1561,7 +1561,7 @@ export const github = ({
     tools: outcomeTools,
     hooks: {
       'status.changed': async (change, { call, files, log, keys }) => {
-        await checkOutcomes(change.run, { call, files, log, ensure: keys.github.ensure });
+        await ensureOutcomes(change.run, { call, files, log, ensure: keys.github.ensure });
         return writeIssueStatus(change, {
           plugin: 'github',
           call,

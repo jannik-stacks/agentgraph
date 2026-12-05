@@ -228,6 +228,28 @@ The tracker exports the pull request branch into your repository and leaves the 
 ## Tools
 
 ```ts
+import { definePlugin, FindSubjects } from '@jannik-stacks/agi/plugins';
+import { Schema } from 'effect';
+
+export default definePlugin({
+  name: 'issues',
+  tools: {
+    search: {
+      description: 'Search issues in this repository by keywords',
+      input: Schema.Struct({ query: Schema.String }),
+      run: async ({ query }, { call }) => call(FindSubjects, { query, limit: 10 }),
+    },
+  },
+});
+```
+
+An agent selects this tool by its plugin-qualified name: `tools: [read, issues.search]`. The load fails on a name the plugin does not list. The harness sees `issues_search`, since model function names allow no dots, and the engine's MCP server maps it back. `definePlugin` adds one `tool.call` handler and lists each tool's description and JSON Schema input on it, so a plugin in a group or container offers tools too. `run` gets the decoded input and the request context with the run view as `run`; a wrong input is refused with the schema message. The result is JSON and lands in the trace like any tool call. <!-- code: src/define.ts#definePlugin src/requests.ts#CallTool src/plugin.ts#readPlugins src/tools.ts#startTools -->
+
+The github and folder trackers offer `openPr`. The agent gives a title and body; the plugin keeps them in its folder and opens or updates the pull request from the run branch into the run base when the step passes. A plugin can also make an outcome required: `ensure: [openPr]` under the tracker's own key, in `settings.yaml`, a workflow or a step (`steps: { implement: { plugins: { github: { ensure: [openPr] } } } }`). The closest block wins whole, so a step block that sets `ensure` also replaces `status` from `settings.yaml`. When the step passes and no pull request is open for the run branch, the plugin opens one with the issue title and `Closes #<n>`. Either way it writes one trace line `{ tool: 'openPr', by: 'agent' | 'plugin', pr }`, before the next step starts. A pull request that cannot open is logged by the plugin and the run goes on. <!-- code: src/plugins/outcomes.ts#ensureOutcomes src/plugins/outcomes.ts#outcomeTools src/plugins/github.ts#github examples/plugins/trackers/folder.ts#folder -->
+
+Plugins made with `makePlugin` offer tools by bare name:
+
+```ts
 import { FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 

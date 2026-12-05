@@ -64,7 +64,7 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 
 ## Agents
 
-An agent's body supplies its system prompt. Set `harness` and `model` to choose how it runs. A forced harness takes precedence. Otherwise an agent without a harness uses the first configured harness in provider order. `tools` defaults to an empty list. `returns` defaults to `[comment]`. Use `reads: traces` with a file-reading tool to inspect run history. [Harnesses](sandbox.md#harnesses) <!-- code: src/types.ts#Agent src/folder.ts#compile src/harnesses.ts#readHarnessFile -->
+An agent's body supplies its system prompt. Set `harness` and `model` to choose how it runs. A forced harness takes precedence. Otherwise an agent without a harness uses the first configured harness in provider order. `tools` defaults to an empty list; a plugin tool is named with its plugin, as in `github.openPr`. `returns` defaults to `[comment]`. Use `reads: traces` with a file-reading tool to inspect run history. [Harnesses](sandbox.md#harnesses) <!-- code: src/types.ts#Agent src/folder.ts#compile src/harnesses.ts#readHarnessFile -->
 
 ### Sessions
 

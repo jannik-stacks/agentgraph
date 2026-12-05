@@ -43,7 +43,7 @@ import {
   writeIssueStatus,
 } from '../../../src/plugins/status.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
-import { checkOutcomes, Ensure, outcomeTools } from '../../../src/plugins/outcomes.ts';
+import { ensureOutcomes, Ensure, outcomeTools } from '../../../src/plugins/outcomes.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -129,7 +129,7 @@ const takeStarts = definePlugin({
   tools: outcomeTools,
   hooks: {
     'status.changed': async (change, { call, files, log, keys, tracker }) => {
-      await checkOutcomes(change.run, { call, files, log, ensure: keys.folder.ensure });
+      await ensureOutcomes(change.run, { call, files, log, ensure: keys.folder.ensure });
       return writeIssueStatus(change, {
         plugin: 'folder',
         call,
