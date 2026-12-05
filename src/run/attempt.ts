@@ -297,7 +297,8 @@ export const runAttempt = (
       });
     if (run.passed) {
       const frozen = yield* readFrozen(store.getRunDir(run.id), run.attempt);
-      tree = yield* sandbox.readSnapshot({ work });
+      tree = run.passed.tree;
+      yield* sandbox.restoreWorkspace({ work, to: tree });
       return yield* land('findings' in frozen ? [] : frozen.proposals, run, tree);
     }
     const readInterrupt = (by: Run, cursor: NewsCursor, input: string, issue = false) =>
@@ -602,6 +603,7 @@ export const runAttempt = (
     if (gated.kind !== 'pass') return done(gated, tried);
     if (back) return done({ kind: 'back', why: back.why }, tried);
 
-    yield* store.put((tried = { ...tried, passed: answered ? { answered: true } : {} }));
-    return yield* land(world, tried, tree);
+    yield* sandbox.saveWorkspace({ run: run.id, work, tree });
+    yield* store.put((tried = { ...tried, passed: { ...(answered && { answered: true }), tree } }));
+    return { ...(yield* land(world, tried, tree)), saved: true as const };
   });

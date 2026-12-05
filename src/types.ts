@@ -92,7 +92,7 @@ const RunFields = {
   judges: Schema.optionalKey(Schema.Record(Schema.String, SavedSession)),
   feedback: OptionalText,
   attempt: OptionalText,
-  passed: Schema.optionalKey(Schema.Struct({ answered: Flag })),
+  passed: Schema.optionalKey(Schema.Struct({ answered: Flag, tree: Schema.String })),
   reported: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   answers: Schema.optionalKey(
     Schema.mutable(Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String, retried: Flag })))

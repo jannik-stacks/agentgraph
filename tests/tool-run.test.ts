@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
@@ -549,17 +550,17 @@ export default definePlugin({
     expect(events).toContain('Added hello.');
   });
 
-  const landFlaky = (throws: number) => {
+  const landFlaky = (throws: number, hooked?: (graph: Graph) => Graph) => {
     const calls = [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }];
     let thrown = 0;
     return runOpening(
-      `tool-land-${throws}`,
+      `tool-land-${throws}${hooked ? '-hooked' : ''}`,
       '  implement: { agent: implementor }',
       calls,
       ['folder.comment'],
       '',
       {},
-      undefined,
+      hooked,
       undefined,
       undefined,
       [],
@@ -576,6 +577,20 @@ export default definePlugin({
     const { done, events } = await landFlaky(1);
     expect(done).toMatchObject({ step: 'implement', status: 'done' });
     expect(events.split('Added hello.').length - 1).toBe(1);
+  });
+
+  it('lands a recovered push from the tree the checks saw, not one a later setup changed', async () => {
+    let origin = '';
+    const { done, trace } = await landFlaky(1, graph => {
+      origin = join(graph.dir, '..', 'tracker', 'origin.git');
+      const count = join(graph.dir, '..', 'setups');
+      const { readonly: _, ...implementor } = graph.agents.implementor!;
+      const setup = `echo x >> ${count}; [ $(wc -l < ${count}) -lt 2 ] || echo setup >> hello.txt`;
+      return { ...graph, setup, agents: { ...graph.agents, implementor } };
+    });
+    const pushes = trace().flatMap(t => ('applied' in t && t.applied.proposal.kind === 'push' ? [t.applied.ok] : []));
+    expect([done?.status, pushes]).toEqual(['done', [true]]);
+    expect(execFileSync('git', ['-C', origin, 'show', 'agentgraph/7:hello.txt'], { encoding: 'utf8' })).toBe('hello\n');
   });
 
   it('keeps an accepted draft frozen on the run when landing it keeps failing', async () => {
