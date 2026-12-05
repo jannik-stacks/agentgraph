@@ -145,3 +145,17 @@ it('lets a run on a conflict workflow take a stop call and still ignore comments
   );
   expect(heard?.outcome).toEqual({ kind: 'stop', why: 'enough' });
 });
+
+it('steers with an unhandled answer even when another read moved the cursor past its time', async () => {
+  const run = fresh();
+  const before = new Date(Date.parse(run.started) + 1000).toISOString();
+  const moved = { ...run, eventCursor: new Date(Date.parse(run.started) + 2000).toISOString() };
+  const heard = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* startRun(run);
+      yield* queueVerbCall(run, makeCliCall('answer', { issue: 7, run: run.id, at: before, input: { text: 'go' } }));
+      return yield* readEventOutcome(graph, w, moved);
+    }).pipe(Effect.provide([fileStore(tmp('late-answer')), makeFolderLayer(tmp('late-answer-tracker'))]))
+  );
+  expect(heard?.outcome).toMatchObject({ kind: 'answer', text: 'go' });
+});

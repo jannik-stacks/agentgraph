@@ -1546,7 +1546,7 @@ describe('a plain comment on the pull request of a run', () => {
     expect(marks).toEqual([true]);
   });
 
-  it('keeps a comment said while a step ran for later when the step then asks a question', async () => {
+  it('holds a comment said while a step ran until its question is answered, then gives it to that session', async () => {
     const { where, run } = setup([start('f'), reply({ kind: 'ask', question: 'Which file?' })]);
     pullRequest(where);
     const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
@@ -1566,6 +1566,6 @@ describe('a plain comment on the pull request of a run', () => {
     say(where, comment(7, 'morgan', true, 'hello.txt', '2026-10-16T00:10:30.000Z'));
     await syncWithStarts(where, later.run, merging, { issue: 7, marked: true });
     expect(later.specs.map(s => s.prompt.includes('hello.txt'))).toEqual([true]);
-    expect(readPendingKeys(where)).toEqual(['7:2026-10-16T00:00:05.000Z']);
+    expect([later.specs.map(s => s.prompt.includes(asked)), readPendingKeys(where)]).toEqual([[true], []]);
   });
 });
