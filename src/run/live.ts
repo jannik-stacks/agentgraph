@@ -47,7 +47,6 @@ export const runStatusHooks = (
     const input = { run: yield* makeRunView(served, run), ...(from && { from }) };
     const held: Watched = watched.get(runDir) ?? new Map();
     watched.set(runDir, held);
-    let failed = false;
     for (const hook of yield* readHooks(graph)) {
       if (!hook.status || (only !== undefined && hook.plugin !== only)) continue;
       const answer = yield* runHook(
@@ -60,7 +59,7 @@ export const runStatusHooks = (
       ).pipe(
         Effect.map(result => ({ result })),
         Effect.catch(e => {
-          failed = true;
+          watched.delete(runDir);
           return Effect.as(Effect.logWarning(`status hook of plugin ${hook.plugin} for run ${run.id}`, e), {});
         })
       );
@@ -72,7 +71,6 @@ export const runStatusHooks = (
         held.set(hook.plugin, { watch, total, passing: isPassing(watch, total.value) });
       }
     }
-    if (failed) watched.delete(runDir);
     if (held.size === 0) return;
     const context = yield* Effect.context<Store | Subjects>();
     startTraceWatch(runDir, () =>
