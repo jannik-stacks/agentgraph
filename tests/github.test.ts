@@ -2170,6 +2170,20 @@ describe('githubTracker', () => {
       });
     });
 
+    it('records the published head again when a push that landed is retried after its reply was lost', async () => {
+      const { dir, work } = repo();
+      writeFileSync(join(dir, 'a.txt'), 'two\n');
+      const f = dataApi(work);
+      const first = await pushTo(f, work);
+      const lost: Checkout = { ...work };
+      delete lost.published;
+      const retried = await pushTo(f, lost);
+      expect(retried).toMatchObject({ ok: true, url: first.url });
+      expect(lost.published).toBeTruthy();
+      expect(retried.id).toBe(lost.published);
+      expect(f.calls.filter(c => c.path === '/repos/o/r/git/commits')).toHaveLength(1);
+    });
+
     it('builds the next push on the last pushed commit, so it is a fast-forward', async () => {
       const { dir, base, work } = repo();
       const f = dataApi(work);

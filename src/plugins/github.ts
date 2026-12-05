@@ -979,7 +979,10 @@ export const makeGithub = (
           const commit = { message, tree, parents };
           head = (yield* gitData<{ sha: string }>('POST', 'commits', commit)).sha;
         }
-        if (head === tip) return makePushResult(commitUrl(head), left, reported);
+        if (head === tip) {
+          work.checkout.published = yield* sendGit(work, 'writePublished', { tree, head });
+          return makePushResult(commitUrl(head), left, reported);
+        }
         const force = !!follow && !merge;
         if (force && (yield* readTip(ref)) !== tip)
           return yield* refuse(`${branch} moved while the commit was built`, true);
