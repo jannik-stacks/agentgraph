@@ -551,7 +551,7 @@ export default definePlugin({
     expect(events).toContain('Added hello.');
   });
 
-  const landFlaky = (throws: number, hooked?: (graph: Graph) => Graph) => {
+  const landFlaky = (throws: number, hooked?: (graph: Graph) => Graph, failing?: () => void, kind = 'comment') => {
     const calls = [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }];
     let thrown = 0;
     return runOpening(
@@ -567,8 +567,9 @@ export default definePlugin({
       [],
       undefined,
       (payload, _, send) => {
-        if (payload.proposal.kind !== 'comment' || thrown++ >= throws) return send;
+        if (payload.proposal.kind !== kind || thrown++ >= throws) return send;
         calls.length = 0;
+        failing?.();
         return Effect.fail(new TrackerError({ message: 'down' }));
       }
     );
@@ -592,6 +593,31 @@ export default definePlugin({
     const pushes = trace().flatMap(t => ('applied' in t && t.applied.proposal.kind === 'push' ? [t.applied.ok] : []));
     expect([done?.status, pushes]).toEqual(['done', [true]]);
     expect(execFileSync('git', ['-C', origin, 'show', 'agentgraph/7:hello.txt'], { encoding: 'utf8' })).toBe('hello\n');
+  });
+
+  it('keeps a commit a person pushed while landing failed and checks again before it lands', async () => {
+    let origin = '';
+    const { done } = await landFlaky(
+      1,
+      graph => {
+        origin = join(graph.dir, '..', 'tracker', 'origin.git');
+        return graph;
+      },
+      () => {
+        const clone = join(origin, '..', 'person');
+        execFileSync('git', ['clone', '-q', origin, clone]);
+        execFileSync('git', ['-C', clone, 'checkout', '-qb', 'agentgraph/7']);
+        writeFileSync(join(clone, 'human.txt'), 'mine\n');
+        const as = ['-c', 'user.name=p', '-c', 'user.email=p@x', '-c', 'commit.gpgsign=false'];
+        execFileSync('git', ['-C', clone, 'add', '.']);
+        execFileSync('git', ['-C', clone, ...as, 'commit', '-qm', 'human']);
+        execFileSync('git', ['-C', clone, 'push', '-q', 'origin', 'agentgraph/7']);
+      },
+      'push'
+    );
+    const show = (file: string) =>
+      execFileSync('git', ['-C', origin, 'show', `agentgraph/7:${file}`], { encoding: 'utf8' });
+    expect([done?.status, show('human.txt'), show('hello.txt')]).toEqual(['done', 'mine\n', 'hello\n']);
   });
 
   it('keeps an accepted draft frozen on the run when landing it keeps failing', async () => {

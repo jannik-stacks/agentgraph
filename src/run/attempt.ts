@@ -593,6 +593,12 @@ export const runAttempt = (
     if (back) return done({ kind: 'back', why: back.why }, tried);
 
     yield* sandbox.saveWorkspace({ run: run.id, work, tree });
-    yield* store.put((tried = { ...tried, passed: { ...(answered && { answered: true }), tree } }));
+    const pin = {
+      ...(answered && { answered: true as const }),
+      tree,
+      ...(work.head && { head: work.head }),
+      base: work.base,
+    };
+    yield* store.put((tried = { ...tried, passed: pin }));
     return { ...(yield* land(world, tried, tree)), saved: true as const };
   });
