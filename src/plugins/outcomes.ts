@@ -3,13 +3,12 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
 import type { RequestContext } from '../define.ts';
-import { type Applied, findBranchPull, findLabelRefusal, findMergeRefusal } from '../event.ts';
+import { type Applied, findBranchPull, findLabelRefusal, findMergeRefusal, pickCommentPlaces } from '../event.ts';
 import { isRecord } from '../meta.ts';
 import { CommentId, type Proposal } from '../proposal.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 import { engine, Refused, type RunView } from '../requests.ts';
 import { formatParagraphs } from '../workflow.ts';
-import { pickCommentPlaces } from './posts.ts';
 import { type Open, findTracker, runLocked, type StatusTracker, StatusSettings } from './status.ts';
 
 const Names = Schema.optionalKey(Schema.Array(Schema.String));

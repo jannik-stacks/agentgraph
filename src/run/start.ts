@@ -4,6 +4,7 @@ import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.t
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
 import {
   type Applied,
+  findAnsweredKey,
   type Issue,
   type VerbCall,
   isRunOn,
@@ -16,7 +17,6 @@ import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
 import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
-import { findAnsweredKey } from '../plugins/posts.ts';
 import { findRouter, isDeliveredTo } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
