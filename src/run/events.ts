@@ -178,7 +178,7 @@ export const pickEventOutcome = (
   m: Event
 ) => {
   const delivered = { ...m, issue: readIssueNumber(run.subject) };
-  const own = m.source === undefined ? undefined : run;
+  const own = m.source === undefined || m.at <= run.started ? undefined : run;
   const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, own);
   return m.source !== undefined || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m)
     ? (getEventOutcome(w, run, delivered, target) ?? (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
