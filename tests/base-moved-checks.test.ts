@@ -296,12 +296,12 @@ describe('a base that moved', () => {
 });
 
 describe('runStepChecks', () => {
-  it('lets a check read the pending proposals from AGENTGRAPH_PROPOSALS', async () => {
+  it('lets a check read the drafts of the attempt from AGENTGRAPH_DRAFTS', async () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
     mkdirSync(join(where.root, 'input'));
-    const small = makeTestGraph('graph', { types: { run: 'cat "$AGENTGRAPH_PROPOSALS"; exit 1' } });
+    const small = makeTestGraph('graph', { types: { run: 'cat "$AGENTGRAPH_DRAFTS"; exit 1' } });
     const step = small.workflows.issue!.steps.find(s => s.checks.includes('types'))!;
     const { run } = services(where, []);
     const left = {
@@ -314,10 +314,11 @@ describe('runStepChecks', () => {
       git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
       input: join(where.root, 'input'),
       proposals: [push, pull],
+      drafts: [{ plugin: 'folder', draft: pull }],
     };
     const { outcome } = await run(runStepChecks(step, left, small));
     const findings = outcome.kind === 'failed' ? outcome.checks[0]!.findings : undefined;
-    expect(JSON.parse(findings!)).toEqual([push, pull]);
+    expect(JSON.parse(findings!)).toEqual([{ plugin: 'folder', draft: pull }]);
   });
 
   it('passes a check whose each command finds no items as empty, saying it judged nothing', async () => {

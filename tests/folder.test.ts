@@ -364,7 +364,7 @@ describe('loadGraph', () => {
     ]);
   });
 
-  it('fails on a check and an agent no step names, and on a body naming a kind the engine lacks', async () => {
+  it('fails on a check and an agent no step names, and leaves a kind named in a body alone', async () => {
     const dir = graphDir({
       'agents/a.md': '---\nharness: opencode\n---\n',
       'agents/idle.md': '---\nharness: opencode\n---\nEnd with a `comment`.\n',
@@ -375,7 +375,6 @@ describe('loadGraph', () => {
       'workflows/w.md': '---\non: issues\nsteps:\n  x: { agent: a, skill: s, checks: [used] }\n---\n',
     });
     expect(await problems(dir)).toEqual([
-      'skills/s.md: names the proposal kind merge-request, which the engine does not have',
       'checks/idle.md: no step or workflow names idle in its checks; name it in one or remove it',
       'agents/idle.md: no step or check names idle as its agent; name it in a step or remove it',
     ]);

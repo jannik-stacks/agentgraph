@@ -59,7 +59,6 @@ export const readFrozen = (runDir: string, attempt = '') => {
 };
 
 const getCheckFiles = (dir: string) => ({
-  AGENTGRAPH_PROPOSALS: join(dir, 'proposals.json'),
   AGENTGRAPH_DRAFTS: join(dir, 'drafts.json'),
   AGENTGRAPH_CONTEXT: join(dir, 'context.md'),
   AGENTGRAPH_REPLY: join(dir, 'reply.md'),
@@ -149,7 +148,6 @@ const writeCheckFiles = (left: AttemptOutput, traces: boolean) =>
     const files = getCheckFiles(left.input);
     yield* Effect.promise(() =>
       Promise.all([
-        writeFile(files.AGENTGRAPH_PROPOSALS, JSON.stringify(left.proposals)),
         writeFile(files.AGENTGRAPH_DRAFTS, JSON.stringify(left.drafts ?? [])),
         writeFile(files.AGENTGRAPH_CONTEXT, formatParagraphs([left.context, formatAnswers(left.answers)])),
         writeFile(files.AGENTGRAPH_REPLY, left.reply),

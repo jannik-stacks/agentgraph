@@ -9,10 +9,10 @@ const examples = join(import.meta.dirname, '..', 'examples');
 const graphs = readdirSync(examples).filter(graph => existsSync(join(examples, graph, 'scripts', 'sized.mjs')));
 
 const check = (graph: string, proposals: object[]) => {
-  const file = join(mkdtempSync(join(tmpdir(), 'sized-')), 'proposals.json');
-  writeFileSync(file, JSON.stringify(proposals));
+  const file = join(mkdtempSync(join(tmpdir(), 'sized-')), 'drafts.json');
+  writeFileSync(file, JSON.stringify(proposals.map(draft => ({ plugin: 'folder', draft }))));
   const out = spawnSync('node', [join(examples, graph, 'scripts', 'sized.mjs')], {
-    env: { ...process.env, AGENTGRAPH_PROPOSALS: file },
+    env: { ...process.env, AGENTGRAPH_DRAFTS: file },
     encoding: 'utf8',
   });
   return { code: out.status, out: out.stdout.trim() };

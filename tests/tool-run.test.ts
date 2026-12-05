@@ -614,7 +614,7 @@ export default definePlugin({
     expect(events).toContain('Added hello.');
   });
 
-  it('keeps the drafts and proposals a step froze for checks run after the run ended', async () => {
+  it('keeps the drafts a step froze for checks run after the run ended', async () => {
     const { done, later } = await runOpening(
       'tool-later',
       '  implement: { agent: implementor, checks: [drafted] }',
@@ -623,7 +623,7 @@ export default definePlugin({
       '',
       {
         'checks/drafted.md':
-          '---\nrun: grep -q Added "$AGENTGRAPH_DRAFTS" && grep -q push "$AGENTGRAPH_PROPOSALS"\nmode: block\n---\n',
+          '---\nrun: grep -q Added "$AGENTGRAPH_DRAFTS" && grep -q push "$AGENTGRAPH_DRAFTS"\nmode: block\n---\n',
       }
     );
     expect(done).toMatchObject({ status: 'done' });

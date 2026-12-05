@@ -5,7 +5,6 @@ import { basename, join, relative, resolve } from 'node:path';
 import { Data, Effect, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { parse } from 'yaml';
 import { PositiveInt } from './event.ts';
-import { ProposalKind } from './proposal.ts';
 import { readPlugins } from './plugin.ts';
 import { compileKeys, type EngineKeys, type GraphKeys, splitKeys, splitWorkflowKeys } from './keys.ts';
 import { isRecord } from './meta.ts';
@@ -95,15 +94,6 @@ const folders = new Set(['agents', 'skills', 'checks', 'workflows', 'scripts', '
 
 const reads = (texts: string[], name: string) =>
   texts.some(text => new RegExp(`AGENTGRAPH_DIR[^\\n]*['"\`/]${name.replace(/\W/g, '\\$&')}['"\`/]`).test(text));
-
-const unknownKinds = (body: string, say: (message: string) => void) => {
-  const known = new Set<string>();
-  for (const [, name] of body.matchAll(/"kind":\s*"([\w-]+)"/g)) {
-    if (known.has(name!) || Schema.is(ProposalKind)(name)) continue;
-    known.add(name!);
-    say(`names the proposal kind ${name}, which the engine does not have`);
-  }
-};
 
 export const retiredIn = (text: string, say: (message: string) => void) => {
   for (const retired of retiredWords) {
@@ -245,8 +235,6 @@ const compile = (
     return check;
   });
 
-  for (const doc of [...Object.values(agents), ...Object.values(skills), ...Object.values(checks)])
-    unknownKinds(doc.body, sayer(doc.path));
   for (const file of Object.values(groups).flat()) retiredIn(file.text, sayer(file.path));
 
   const names = {
