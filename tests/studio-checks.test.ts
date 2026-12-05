@@ -15,6 +15,7 @@ const fixture = {
   workflow: { name: 'issue', path: 'issue.md', body: '', on: {}, checks: [], steps: [step] },
   checks,
   runs: [],
+  roles: { implementor: { returns: ['comment', 'push', 'back'], model: 'smart' } },
 };
 
 let render: (component: string, props: object) => string;
@@ -70,5 +71,11 @@ describe('check explanations', () => {
   it('says so when the opened check is not in the graph', () => {
     const html = render('CheckDetails', { fixture, path: 'issue/implement/check:gone', name: 'gone' });
     expect(text(html)).toBe('The graph has no check gone.');
+  });
+
+  it("names the step agent's model and tracker writes with the file that sets them", () => {
+    const html = text(render('StepDetails', { fixture, step }));
+    expect(html).toContain('smart, set by model in agents/implementor.md');
+    expect(html).toContain('comment, push, set by returns in agents/implementor.md');
   });
 });

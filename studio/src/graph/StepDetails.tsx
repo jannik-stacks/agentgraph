@@ -249,7 +249,6 @@ export const StepDetails = ({
   const { trigger } = graph;
   const agent = graph.nodes.find(n => n.step === step)?.agent;
   const writes = agent && getTrackerWrites(agent);
-  const model = agent?.model;
   const waits = 'wait' in does;
   return (
     <div className="space-y-5 p-4 text-xs">
@@ -282,9 +281,9 @@ export const StepDetails = ({
             )}
           </Term>
         </Field>
-        {'agent' in does && model !== undefined && (
+        {'agent' in does && agent?.model !== undefined && (
           <Field name={<Term tip="The model alias the agent asks the proxy for.">model</Term>}>
-            {model}, set by <span className="font-mono">model</span> in{' '}
+            {agent.model}, set by <span className="font-mono">model</span> in{' '}
             <span className="font-mono">agents/{does.agent}.md</span>
           </Field>
         )}
