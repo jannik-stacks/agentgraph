@@ -41,6 +41,19 @@ describe('pollEvery', () => {
     expect(reads).toHaveLength(2);
   });
 
+  it.each([
+    ['before its first pass started', 0],
+    ['as its first pass starts', 1],
+  ])('settles its first read only after a read, also when poked %s', async (_, ticks) => {
+    const reads: string[] = [];
+    const poll = pollEvery(tmp(), async since => void reads.push(since), { everyMs: 3_600_000, gapMs: 5 });
+    for (let i = 0; i < ticks; i++) await Promise.resolve();
+    poll.poke();
+    await poll.first;
+    expect(reads).toHaveLength(1);
+    await poll.stop();
+  });
+
   it('reads back to the time a poll gives when it has no cursor, and from its cursor after that', async () => {
     const reads: string[] = [];
     const oldest = '2026-10-01T00:00:00.000Z';

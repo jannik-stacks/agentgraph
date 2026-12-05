@@ -20,24 +20,33 @@ const withLock = async <A>(name: string, dir: string, f: () => Promise<A>) => {
   }
 };
 
-const loops = new Map<string, { controller: AbortController; ended: Promise<unknown> }>();
+type Loop = { controller: AbortController; ended: Promise<unknown>; unstarted?: Promise<number | undefined> };
+
+const loops = new Map<string, Loop>();
 
 /**
  * Aborts the loop under `key` and waits for its current pass to end. When `running`, starts a new loop: runs `pass`,
  * waits for it, then runs it again after the milliseconds it returned. A pass that throws ends the loop;
- * the first pass throws to the caller.
+ * the first pass throws to the caller. A running call while the first pass of a running loop has not started waits
+ * for that pass instead.
  */
 export const repeatPass = async (key: string, running: boolean, pass: (signal: AbortSignal) => Promise<number>) => {
   const old = loops.get(key);
+  if (running && old?.unstarted) return void (await old.unstarted);
   old?.controller.abort();
   const controller = new AbortController();
   const { signal } = controller;
-  const first = (old?.ended ?? Promise.resolve()).then(() => (running && !signal.aborted ? pass(signal) : undefined));
-  const ended = (async () => {
+  const loop: Loop = { controller, ended: Promise.resolve() };
+  const first = (old?.ended ?? Promise.resolve()).then(() => {
+    delete loop.unstarted;
+    return running && !signal.aborted ? pass(signal) : undefined;
+  });
+  if (running) loop.unstarted = first;
+  loop.ended = (async () => {
     let ms = await first;
     while (ms !== undefined && (await sleep(ms, true, { signal }).catch(() => false))) ms = await pass(signal);
   })().catch(() => undefined);
-  loops.set(key, { controller, ended });
+  loops.set(key, loop);
   await first;
 };
 
@@ -107,7 +116,8 @@ export const pollEvery = (
 ) => {
   let last = -Infinity;
   const pass = async (signal: AbortSignal) => {
-    if (!(await sleep(Math.max(0, last + gapMs - Date.now()), true, { signal }).catch(() => false))) return 0;
+    const gap = last + gapMs - Date.now();
+    if (gap > 0 && !(await sleep(gap, true, { signal }).catch(() => false))) return 0;
     const start = (last = Date.now());
     await readSince(dir, read, lookbackMs, from).catch((e: Error) => console.error(`poll ${dir}: ${e.message}`));
     const due = parseHeld(await readFileUnder(dir, heldPath).catch(() => undefined)).due ?? Infinity;
