@@ -1,4 +1,4 @@
-import { Struct } from 'effect';
+import { Option, Schema, Struct } from 'effect';
 import { listedRunFields, type OpenedRun, type RunLineCount, type ServedRun } from '../../../src/actions.ts';
 import type { Located } from './locate.ts';
 import { getRunSpend } from '../../../src/trace.ts';
@@ -58,8 +58,24 @@ export const findTraceLinks = (trace: Trace[]): { pull?: string; branch?: string
   return { ...(pull && { pull }), ...(branch && { branch }) };
 };
 
+const LimitLine = Schema.Struct({
+  plugin: Schema.Literal('limits'),
+  data: Schema.Struct({
+    usdPerRun: Schema.Struct({
+      label: Schema.optionalKey(Schema.Struct({ name: Schema.String, actor: Schema.String })),
+    }),
+  }),
+});
+
+export const findLimitSource = (lines: TimelineLine[]) => {
+  const line = lines.flatMap(l => Option.toArray(Schema.decodeUnknownOption(LimitLine)(l))).at(-1);
+  const label = line?.data.usdPerRun.label;
+  return line && (label ? `usd-per-run from ${label.name}, added by ${label.actor}` : 'usd-per-run from settings.yaml');
+};
+
 export const makeRunSummary = (run: RunRecord, lines: TimelineLine[]) => ({
   ...getRunSpend(lines),
+  ...(findLimitSource(lines) && { limit: findLimitSource(lines)! }),
   ...(lines.length > 0 && { lastAt: lines.at(-1)!.at }),
   trail: isOnSubject(run) ? makeRunTrail(lines) : [],
   urls: lines.flatMap(line =>

@@ -77,4 +77,21 @@ describe('a plugin listed in the process', () => {
       call: { verb: 'wait', input: { why: 'usd-per-run 20 is over limits-max 10.' } },
     });
   });
+
+  it('writes where the usd-per-run limit came from to the run trace once', async () => {
+    const registry = await readPlugins([limits()]);
+    const [hook] = registry.hooks;
+    const sent: unknown[] = [];
+    const context = {
+      ...makeTestHookContext(),
+      ...registry.contexts[hook!.plugin]!(host),
+      key: { 'usd-per-run': 20 },
+      claim: async () => undefined,
+      call: async (_: unknown, input: unknown) => (sent.push(input), { at: 'now' }),
+    } as unknown as HookContext<unknown>;
+    const input = { run: { id: 'run-2' }, minutes: 30, spend: { usd: 0, input: 0, output: 0 } };
+    await hook!.session!(input, context);
+    await hook!.session!(input, context);
+    expect(sent).toEqual([{ id: 'run-2', data: { usdPerRun: { value: 20 } } }]);
+  });
 });

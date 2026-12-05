@@ -159,13 +159,15 @@ describe("a run's pull request and branch", () => {
     ).not.toMatch(/pull\/|tree\//);
   });
 
-  it('shows the spend against usd-per-run', () => {
+  it('shows the spend against usd-per-run, with the label that set it', () => {
+    const label = { name: 'agent:usd-per-run:40', actor: 'morgan' };
     const limited = { ...run, costNote: 'of $40' };
+    const lines = [...trace, { at, step: 'implement', plugin: 'limits', data: { usdPerRun: { value: 40, label } } }];
     const head = renderToStaticMarkup(
-      runRow({ fixture: 'kit/issue', repo: 'o/r', labels: {}, run: limited, trace }).summary as never
+      runRow({ fixture: 'kit/issue', repo: 'o/r', labels: {}, run: limited, trace: lines }).summary as never
     );
     expect(head).toContain('of $40');
-    expect(head).toContain('usd-per-run limit');
+    expect(head).toContain('usd-per-run from agent:usd-per-run:40, added by morgan');
   });
 
   it('shows the run labels on the run line', () => {

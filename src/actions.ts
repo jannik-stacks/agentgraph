@@ -38,6 +38,7 @@ export const ServedRun = Schema.Struct({
   pull: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
   usd: Schema.Number,
+  limit: Schema.optionalKey(Schema.String),
   lastAt: Schema.optionalKey(Schema.String),
   urls: Schema.Array(Schema.String),
 });

@@ -623,7 +623,7 @@ export const runRow = (r: ServedRun, open = false, expand = false, target?: Time
         </Link>
         <Col className="w-[13ch] text-right text-zinc-500">
           {run.costNote ? (
-            <Tooltip tip="usd-per-run limit">
+            <Tooltip tip={r.limit ?? 'usd-per-run from settings.yaml'}>
               {usd(r)} {run.costNote}
             </Tooltip>
           ) : (

@@ -1,7 +1,7 @@
 import { Option, Schema } from 'effect';
 import { type Event, labelPrefix } from '../event.ts';
 import { findMismatch, spendMeasures } from '../result.ts';
-import { definePlugin } from '../plugin.ts';
+import { definePlugin, engine } from '../plugin.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 import { formatSpend } from '../trace.ts';
 import { findTrustedLabel } from '../workflow.ts';
@@ -74,7 +74,7 @@ export default definePlugin({
     'limits-max': { at: ['settings'], schema: Values },
   },
   hooks: {
-    'session.checked': async ({ run, labels, events, spend, minutes, stop }, { keys, files }) => {
+    'session.checked': async ({ run, labels, events, spend, minutes, stop }, { keys, files, call: send, log }) => {
       const { limits: key, 'limits-max': max } = keys;
       const file = `${run.id}.json`;
       const before = Option.getOrUndefined(
@@ -106,6 +106,10 @@ export default definePlugin({
             )
           : undefined;
       await writeFileUnder(files.dir, file, JSON.stringify(next));
+      if (JSON.stringify(next.usdPerRun) !== JSON.stringify(before?.usdPerRun))
+        await send(engine.writeTrace, { id: run.id, data: { usdPerRun: next.usdPerRun } }).catch(e =>
+          log(`limit trace of run ${run.id}: ${e}`)
+        );
       return { ...shown(next), ...(call ? { call } : { watch }) };
     },
   },
