@@ -7,6 +7,9 @@ import data from './primitives.json'
 
 type P = (typeof data.primitives)[number]
 const byName = new Map(data.primitives.map((p) => [p.name, p]))
+const topOf = (n: string): string => (byName.get(n)?.under && byName.has(byName.get(n)!.under!) ? topOf(byName.get(n)!.under!) : n)
+const rolled = new Map<string, number>()
+for (const l of data.links) if (l.kind === 'imports' && topOf(l.from) !== topOf(l.to)) rolled.set(`${topOf(l.from)}\0${topOf(l.to)}`, (rolled.get(`${topOf(l.from)}\0${topOf(l.to)}`) ?? 0) + l.count)
 const fanIn = new Map(data.primitives.map((p) => [p.name, data.links.filter((l) => l.to === p.name).length]))
 
 const DEFAULTS = { imports: 0.3, relies: 0.1, parent: 0.3, push: 300, size: 2, busy: 0.5, levels: 0.1 }
@@ -48,10 +51,11 @@ function configure(v: V) {
     .force('levels', forceY<S>((s) => s.p.level * 160).strength(v.levels))
 }
 
+let topOnly = false
 const make = (s: S): Node => {
   const p = s.p
   return {
-    id: p.name, position: { x: (s.x ?? 0) - s.w / 2, y: (s.y ?? 0) - s.h / 2 }, width: s.w, height: s.h,
+    id: p.name, hidden: topOnly && p.level > 0, position: { x: (s.x ?? 0) - s.w / 2, y: (s.y ?? 0) - s.h / 2 }, width: s.w, height: s.h,
     data: { label: <div><b>{p.name}</b> <small>({fanIn.get(p.name)} in)</small><br /><small>{p.lines} lines, tests {p.testLines}</small></div> },
     style: { width: s.w, height: s.h, fontSize: 12, padding: 4, border: `${typeof s.fx === 'number' ? 3 : p.level === 0 ? 2 : 1}px ${p.docs.length || !p.files.length ? 'solid' : 'dashed'} ${p.level === 0 ? '#2563eb' : '#888'}`, background: p.level === 0 ? '#eff6ff' : '#fff' },
   }
@@ -91,6 +95,7 @@ function App() {
   const [sel, setSel] = useState<string | null>(null)
   const [imports, setImports] = useState(true)
   const [relies, setRelies] = useState(true)
+  const [top, setTop] = useState(false)
   useEffect(() => {
     sim.on('tick', () => setNodes(sn.map(make)))
     return () => void sim.on('tick', null)
@@ -101,7 +106,18 @@ function App() {
     sim.alpha(0.6).restart()
   }, [v])
   useEffect(() => {
+    topOnly = top
+    setNodes(sn.map(make))
     const e: Edge[] = []
+    if (top) {
+      for (const [k, n] of rolled) {
+        const [a, b] = k.split('\0')
+        const back = rolled.get(`${b}\0${a}`)
+        e.push({ id: `top:${k}`, source: a, target: b, label: back ? `${n} and ${back} back` : `${n}`, style: back ? { stroke: '#dc2626', strokeWidth: 2 + Math.min(n, back) / 4 } : { stroke: '#2563eb', strokeWidth: 1 + Math.min(n, 30) / 6 } })
+      }
+      setEdges(e)
+      return
+    }
     for (const p of data.primitives) if (p.under && byName.has(p.under)) e.push({ id: `u:${p.name}`, source: p.under, target: p.name, style: { stroke: '#bbb', strokeWidth: 1 } })
     for (const l of data.links) {
       if (l.kind === 'imports' ? !imports : !relies) continue
@@ -111,7 +127,7 @@ function App() {
       })
     }
     setEdges(e.map((x) => (sel && x.source !== sel && x.target !== sel ? { ...x, style: { ...x.style, opacity: 0.1 } } : x)))
-  }, [imports, relies, sel, setEdges])
+  }, [imports, relies, sel, top, setEdges, setNodes])
   const p = sel ? byName.get(sel) : undefined
   const group = (title: string, items: { name: string; count: number }[]) => items.length > 0 && (
     <div><b>{title}</b><ul style={{ margin: '2px 0' }}>{items.map((i) => <li key={i.name}><a href="#" onClick={(ev) => { ev.preventDefault(); setSel(i.name) }}>{i.name}</a> ({i.count})</li>)}</ul></div>
@@ -122,6 +138,7 @@ function App() {
     <div style={{ display: 'flex', height: '100vh' }}>
       <div style={{ flex: 1, position: 'relative' }}>
         <div style={{ position: 'absolute', zIndex: 5, top: 8, left: 8, background: '#fffe', padding: 6, fontSize: 13 }}>
+          <label><input type="checkbox" checked={top} onChange={(e) => setTop(e.target.checked)} /> top level, red = imports both ways</label>{' '}
           <label><input type="checkbox" checked={imports} onChange={(e) => setImports(e.target.checked)} /> show import links</label>{' '}
           <label><input type="checkbox" checked={relies} onChange={(e) => setRelies(e.target.checked)} /> show relies links</label>
           <div style={{ marginTop: 6 }}>

@@ -45,6 +45,7 @@ Run from the root of the repo to map, or pass the root as the first argument.
 ```
 node <skill>/primitives.ts [root]            write primitives/primitives.json
 node <skill>/primitives.ts [root] --check    fail on problems or an outdated json, write nothing
+node <skill>/primitives.ts [root] --pairs    list top-level pairs that import each other both ways, with counts
 npx vite <skill>/viewer                      open the viewer on primitives/primitives.json, port 5199
 ```
 

@@ -5,6 +5,7 @@ import { parse } from 'yaml'
 
 const args = process.argv.slice(2)
 const check = args.includes('--check')
+const pairs = args.includes('--pairs')
 const ROOT = resolve(args.find((a) => !a.startsWith('--')) ?? '.')
 const SKIP = new Set(['node_modules', '.git', '.claude', 'dist', 'coverage'])
 const problems: string[] = []
@@ -122,6 +123,16 @@ const primitives = recs.map((r) => {
 const undocumented = primitives.filter((p) => p.files.length && !p.docs.length).map((p) => p.name)
 const next = { primitives, links, problems, undocumented, unplaced: [...new Set(hits.filter((h) => !h.name).map((h) => h.page))] }
 const file = join(ROOT, 'primitives/primitives.json')
+if (pairs) {
+  const topOf = (n: string): string => (byName.get(n)?.under && byName.has(byName.get(n)!.under!) ? topOf(byName.get(n)!.under!) : n)
+  const sums = new Map<string, number>()
+  for (const l of links) if (l.kind === 'imports' && topOf(l.from) !== topOf(l.to)) sums.set(`${topOf(l.from)}\0${topOf(l.to)}`, (sums.get(`${topOf(l.from)}\0${topOf(l.to)}`) ?? 0) + l.count)
+  for (const [k, n] of sums) {
+    const [a, b] = k.split('\0')
+    if (a < b && sums.has(`${b}\0${a}`)) console.log(`${a} <-> ${b}: ${n} and ${sums.get(`${b}\0${a}`)}`)
+  }
+  process.exit(0)
+}
 if (!check) {
   writeFileSync(file, JSON.stringify(next, null, 2))
   console.log(`${primitives.length} primitives, ${links.length} links, ${problems.length} problems`)
