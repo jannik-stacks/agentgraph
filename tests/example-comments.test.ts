@@ -340,6 +340,18 @@ describe('resumeRun', () => {
     await watching.stop();
     expect(refused).toBe('Only ann may use resume.');
   });
+
+  it('starts a run at the comment that asked, so its first reply lands in that thread', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const watching = await serve(where, run);
+    const at = '2026-10-16T00:00:05.000Z';
+    const asked = { instance: 'a', workflow: 'issue', subject: '7', text: 'go', comment: 'c1', under: 'r0', at };
+    const sent = await callAs('comments')(engine.startRun, { ...asked, actor: 'ann' });
+    await watching.stop();
+    const started = await run(Effect.flatMap(Store, s => s.get(sent.id)));
+    expect([started?.id, started?.replyTo]).toEqual(['issue-7-20261016000005000', [{ issue: 7, id: 'c1', under: 'r0' }]]);
+  });
 });
 
 describe('the comments example on a backlog', () => {
