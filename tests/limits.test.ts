@@ -4,7 +4,6 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { makeRunGraph, type Graph } from '../src/folder.ts';
 import { formatRaise, readLimits } from '../src/plugins/limits.ts';
 import type { Event } from '../src/event.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
 import type { HookContext } from '../src/plugin.ts';
@@ -16,7 +15,7 @@ import { transition } from '../src/workflow.ts';
 import { readClearingEvent } from '../src/run/events.ts';
 import { fakeDocker, addTestHook, reply, start, withLimits } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
-import { driveStored, fresh, graph, makeTestEvent, services, syncWithStarts, w, world } from './world.ts';
+import { driveStored, fresh, graph, makeTestEvent, readTrace, services, syncWithStarts, w, world } from './world.ts';
 
 const base = { usdPerRun: 10, minutes: 30 };
 const readStored = (where: ReturnType<typeof world>) => {
@@ -137,17 +136,20 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
   it('waits instead of stopping once its spend reaches usd-per-run, and records the limits it ran with', async () => {
     const where = world();
     const { specs, run } = services(where, [spent]);
-    const waited = await run(runSteps(w, fresh(), capped));
+    const waited = await run(driveStored(w, fresh(), capped));
     expect(waited).toMatchObject({ step: 'triage', status: 'waiting', waiting: { on: 'limits', why: over } });
     expect(readStored(where)).toEqual({ usdPerRun: { value: 0.4 }, minutes: { value: 1 } });
     expect([waited.minutes, waited.costNote]).toEqual([1, 'of $0.4']);
     expect(specs).toHaveLength(1);
+    expect(
+      readTrace(where.data, 'run-7').flatMap(t => ('plugin' in t && t.plugin === 'limits' ? [t.data] : []))
+    ).toEqual([{ usdPerRun: { value: 0.4 } }]);
   });
 
   it('goes on in the same run once a trusted label raises the limit', async () => {
     const where = world();
     const { specs, run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
-    const waited = await run(runSteps(w, fresh(), capped));
+    const waited = await run(driveStored(w, fresh(), capped));
     const raised = await label(where, 'agent:usd-per-run:3');
     expect(await run(readClearingEvent(capped, w, waited, [raised]))).toBe(raised.id);
     for (const other of [
@@ -174,7 +176,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
   ])('resumes on the next sync when a label changes, trusted %s', async (trusted, status, reason) => {
     const where = world();
     const { run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
-    await run(runSteps(w, fresh(), capped));
+    await run(driveStored(w, fresh(), capped));
     await label(where, 'agent:usd-per-run:3', trusted ? 'morgan' : 'agentgraph[bot]');
     await syncWithStarts(where, run, capped);
     const after = await run(Effect.flatMap(Store, s => s.get('run-7')));
@@ -184,7 +186,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
   it('waits again without a session when a reply changed nothing', async () => {
     const where = world();
     const { specs, run } = services(where, [spent]);
-    const waited = await run(runSteps(w, fresh(), capped));
+    const waited = await run(driveStored(w, fresh(), capped));
     const again = await run(driveStored(w, transition(w, waited, { kind: 'answer', text: 'go on' }), capped));
     expect(again).toMatchObject({ status: 'waiting', waiting: { on: 'limits', why: over }, feedback: 'go on' });
     expect(specs).toHaveLength(1);
@@ -194,7 +196,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const where = world();
     await label(where, 'agent:usd-per-run:9');
     const { specs, commands, run } = services(where, []);
-    const waited = await run(runSteps(w, fresh(), capped));
+    const waited = await run(driveStored(w, fresh(), capped));
     expect(waited).toMatchObject({
       status: 'waiting',
       waiting: {
@@ -209,7 +211,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const where = world();
     await label(where, 'agent:usd-per-run:80');
     const { run } = services(where, [spent]);
-    const ran = await run(runSteps(w, fresh(), withLimits(graph, { 'usd-per-run': 0.4 })));
+    const ran = await run(driveStored(w, fresh(), withLimits(graph, { 'usd-per-run': 0.4 })));
     expect(ran.waiting?.on).not.toBe('limits');
     expect(readStored(where)).toMatchObject({ usdPerRun: { value: 80, label: { name: 'agent:usd-per-run:80' } } });
   });
@@ -218,7 +220,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const where = world();
     const quiet = { ...w, on: { ...w.on, conflict: {} } };
     const { run } = services(where, [spent]);
-    const stopped = await run(runSteps(quiet, fresh(), capped));
+    const stopped = await run(driveStored(quiet, fresh(), capped));
     expect(stopped).toMatchObject({ status: 'stopped', reason: over });
   });
 
@@ -278,7 +280,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const where = world();
     const { specs, run } = services(where, []);
     const low = withLimits(graph, { 'usd-per-run': 10 }, { minutes: 0.5 });
-    const waited = await run(runSteps(w, fresh(), low));
+    const waited = await run(driveStored(w, fresh(), low));
     expect(waited.waiting).toEqual({ on: 'limits', why: 'limits-max minutes is below limits.minutes 1.' });
     expect(specs).toHaveLength(0);
   });
@@ -294,7 +296,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     };
     const { specs, run } = services(where, [spent]);
     const written = withHook(capped, writer);
-    const waited = await run(runSteps(w, fresh(), written));
+    const waited = await run(driveStored(w, fresh(), written));
     const again = await run(driveStored(w, transition(w, waited, { kind: 'answer', text: '' }), written));
     const labels = await run(readSubject(7));
     expect(labels.labels).toContain('agent:usd-per-run:5');
@@ -313,7 +315,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       },
     };
     const { specs, run } = services(where, [spent]);
-    const waited = await run(runSteps(w, fresh(), withHook(graph, broken)));
+    const waited = await run(driveStored(w, fresh(), withHook(graph, broken)));
     expect(waited).toMatchObject({
       status: 'waiting',
       waiting: { on: 'broken', why: expect.stringMatching(/^the broken plugin failed: .*boom/) },
@@ -328,7 +330,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     };
     const where = world();
     const { run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
-    const asked = await run(runSteps(w, fresh(), off));
+    const asked = await run(driveStored(w, fresh(), off));
     expect([asked.status, asked.reason, asked.minutes, readStored(where)]).toEqual([
       'waiting',
       'Done?',

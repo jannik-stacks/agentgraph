@@ -22,7 +22,8 @@ import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { findUnansweredCalls } from '../src/run/events.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { makeWatchHost, type ServedInstance } from '../src/run/watch.ts';
+import type { ServedInstance } from '../src/run/served.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {

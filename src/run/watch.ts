@@ -7,26 +7,13 @@ import { Effect, Semaphore, Stream, Struct } from 'effect';
 import { makeHandler } from '../define.ts';
 import { defineEngine } from '../dispatch.ts';
 import type { Instruction, VerbCall } from '../event.ts';
-import type { Graph } from '../folder.ts';
 import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, startRun, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { findRouter, pickTriggerSettings, readRunSpend, writeReceivedEvents } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
-
-export type ServedInstance = {
-  name: string;
-  repo: string;
-  every: number;
-  dir?: string;
-  instancesChanged?: Record<string, (more: { instances: ReturnType<typeof readOn>[] }) => Promise<unknown>>;
-  tracker: string;
-  unready?: string;
-  graph: Pick<Graph, 'workflows' | 'commands' | 'trust' | 'agents'>;
-  data: string;
-  drive: (instruction: Instruction) => Promise<RunRecord[]>;
-};
+import { removeUnserved, served, type ServedInstance } from './served.ts';
 
 const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
   ...Struct.pick(i, ['name', 'repo', 'every', 'data']),
@@ -39,7 +26,6 @@ const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
 
 const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
 
-const served = new Map<string, ServedInstance>();
 const restoring = new Map<string, Semaphore.Semaphore>();
 
 export const makeRunView = <R extends RunRecord>(i: Pick<ServedInstance, 'name' | 'graph' | 'data'>, run: R) =>
@@ -55,27 +41,6 @@ export const makeRunView = <R extends RunRecord>(i: Pick<ServedInstance, 'name' 
       ...(spend && { spend }),
     };
   }).pipe(Effect.provide(fileStore(i.data)));
-
-const unserved = new WeakSet<ServedInstance>();
-const dropUnserved = (i: Pick<ServedInstance, 'name' | 'data'>) => {
-  for (const [key, s] of served) if (unserved.has(s) && (s.name === i.name || s.data === i.data)) served.delete(key);
-};
-
-export const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
-  const known = [...served.values()].find(s => s.data === i.data && !unserved.has(s));
-  if (known) return known;
-  const local: ServedInstance = {
-    ...i,
-    every: Infinity,
-    drive: async () => {
-      throw new Error(`the engine does not serve ${i.name}`);
-    },
-  };
-  unserved.add(local);
-  dropUnserved(i);
-  served.set(i.data, local);
-  return local;
-};
 
 const makeEngine = (listServed: () => ServedInstance[]) => {
   const view = <R extends RunRecord>(i: ServedInstance, run: R) => Effect.runPromise(makeRunView(i, run));
@@ -233,7 +198,7 @@ export const makeWatchHost = () => {
   const unserve = (i: ServedInstance) => (served.get(i.name) === i && served.delete(i.name), mine.delete(i));
   return {
     serve: async (i: ServedInstance) => {
-      dropUnserved(i);
+      removeUnserved(i);
       served.set(i.name, i);
       mine.add(i);
       if (Object.hasOwn(i.instancesChanged ?? {}, i.tracker))

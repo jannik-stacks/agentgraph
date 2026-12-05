@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { makeWatchHost, ServedInstance } from '../src/run/watch.ts';
+import type { ServedInstance } from '../src/run/served.ts';
+import type { makeWatchHost } from '../src/run/watch.ts';
 import type { RunRecord } from '../src/types.ts';
 
 export const runServed = async (

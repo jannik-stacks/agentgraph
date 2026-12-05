@@ -1,15 +1,15 @@
-import { dirname } from 'node:path';
 import { Context, Effect, Option } from 'effect';
 import type { Graph } from '../folder.ts';
 import { readTotal, readTotalTail, type Total, writeTotal } from './totals.ts';
 import { findMismatch, type Watch } from '../result.ts';
 import { sent } from '../requests.ts';
-import { getRunInstance, startTraceWatch, Store } from '../store.ts';
+import { startTraceWatch, Store } from '../store.ts';
 import { Subjects } from '../subjects.ts';
 import { formatCause, makeInfraError, type Run, SessionStop, type StoreError } from '../types.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';
 import { isRunDone } from '../workflow.ts';
-import { findServedInstance, makeRunView } from './watch.ts';
+import { findRunInstance } from './served.ts';
+import { makeRunView } from './watch.ts';
 
 const askHooks = (graph: Graph, id: string, services: Context.Context<Subjects>) =>
   Effect.gen(function* () {
@@ -27,19 +27,7 @@ const watched = new Map<string, Watched>();
 const failed = new Set<string>();
 
 export const readRunView = (graph: Graph, run: Run) =>
-  Effect.gen(function* () {
-    const { tracker } = yield* Subjects;
-    const runDir = (yield* Store).getRunDir(run.id);
-    const served = findServedInstance({
-      name: getRunInstance(runDir),
-      repo: graph.repo,
-      data: dirname(runDir),
-      graph,
-      tracker: tracker.plugin,
-      ...(tracker.dir !== undefined && { dir: tracker.dir }),
-    });
-    return yield* makeRunView(served, run);
-  });
+  Effect.flatMap(findRunInstance(graph, run.id), served => makeRunView(served, run));
 
 export const runDraftHooks = (graph: Graph, run: Run, passed?: true) =>
   Effect.gen(function* () {

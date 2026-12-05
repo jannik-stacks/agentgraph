@@ -9,12 +9,13 @@ import { type Workflow, isRunDone, getStepReturns, isHumanWaitStep } from '../wo
 import { getEventOutcome, isCommand, isParked, makeCallEvent, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
 import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
-import { getRunInstance, Store } from '../store.ts';
+import { Store } from '../store.ts';
 import { type KeyLocation, readClaim, readKey } from '../keys.ts';
 import { makeDispatch } from '../dispatch.ts';
 import { spendMeasures, type Watch } from '../result.ts';
 import { readTotal } from './totals.ts';
 import { findRunPull } from './pull/branch.ts';
+import { findRunInstance } from './served.ts';
 import { formatCause, type Run, type StoreError, type Trace, type TrackerError } from '../types.ts';
 
 export const pickTriggerSettings = (graph: Pick<Graph, 'workflows'>) =>
@@ -237,7 +238,7 @@ type SessionFacts = Pick<Parameters<SessionHook>[0], 'labels' | 'events' | 'stop
 export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
   Effect.gen(function* () {
     const { minutes: _minutes, costNote: _costNote, ...rest } = run;
-    const instance = getRunInstance((yield* Store).getRunDir(run.id));
+    const { name: instance } = yield* findRunInstance(graph, run.id);
     const spend = yield* readRunSpend(run.id);
     const hookInput = { ...input, spend, minutes: graph.limits.minutes, run: { id: run.id, instance } };
     const current: Run = rest;

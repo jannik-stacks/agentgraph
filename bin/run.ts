@@ -48,7 +48,8 @@ import {
 import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, start } from '../src/main.ts';
-import { makeWatchHost, type ServedInstance } from '../src/run/watch.ts';
+import type { ServedInstance } from '../src/run/served.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
 import { runServed, startServed } from './foreground.ts';

@@ -7,15 +7,15 @@ import { runServed, startServed } from '../bin/foreground.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { engine } from '../src/requests.ts';
 import { runInstruction } from '../src/run/instruction.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { makeWatchHost, type ServedInstance } from '../src/run/watch.ts';
+import type { ServedInstance } from '../src/run/served.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { reply, start, wrote } from './fixtures.ts';
 import { callAs, git, makeIssueSubject } from './kit.ts';
 import { merging, waiting } from './tick-fixtures.ts';
-import { closing, pullRequest, push, say, services, world } from './world.ts';
+import { closing, pullRequest, push, say, services, world, driveStored } from './world.ts';
 
 const flow = merging.workflows.issue;
 
@@ -54,7 +54,7 @@ const driveSaying = async (event: Parameters<typeof say>[1]) => {
     if (!first) return run(syncIssue(merging, { issue: 7, marked: true }));
     first = false;
     driving = true;
-    const worked = await run(runSteps(flow, begun, merging));
+    const worked = await run(driveStored(flow, begun, merging));
     await vi.waitFor(() => expect(told).toContain(true), { timeout: 10_000 });
     driving = false;
     return [worked];
