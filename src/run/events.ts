@@ -1,3 +1,4 @@
+import { basename, dirname } from 'node:path';
 import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, formatEventKey, isSameSubject, readIssueNumber } from '../event.ts';
 import { type HookContext, type SessionHook, readPluginHost } from '../plugin.ts';
@@ -237,7 +238,9 @@ type SessionFacts = Pick<Parameters<SessionHook>[0], 'labels' | 'events' | 'stop
 export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
   Effect.gen(function* () {
     const { minutes: _minutes, costNote: _costNote, ...rest } = run;
-    const hookInput = { ...input, spend: yield* readRunSpend(run.id), minutes: graph.limits.minutes, run };
+    const instance = basename(dirname(dirname((yield* Store).getRunDir(run.id))));
+    const spend = yield* readRunSpend(run.id);
+    const hookInput = { ...input, spend, minutes: graph.limits.minutes, run: { id: run.id, instance } };
     const current: Run = rest;
     let call: (NonNullable<NonNullable<typeof SessionResult.Type>['call']> & { origin: string }) | undefined;
     const watches: Record<string, Watch> = {};

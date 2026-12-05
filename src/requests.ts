@@ -153,7 +153,7 @@ export const SessionResult = Schema.UndefinedOr(
 
 const SessionChecked = Rpc.make('session.checked', {
   payload: {
-    run: Schema.Struct({ id: Schema.String }),
+    run: Schema.Struct({ id: Schema.String, instance: Schema.optionalKey(Schema.String) }),
     labels: Schema.optionalKey(Schema.Array(Schema.String)),
     events: Schema.optionalKey(Schema.Array(Event)),
     spend: Spend,

@@ -23,7 +23,7 @@ This plugin logs each run change and how many runs are live. Its settings are `p
 | Hook or field                | Input                                                                       | Result                                                                          |
 | ---------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `hooks['instances.changed']` | `{ instances: { name, data, on, tracker? }[] }`, the served instances.      | No result. The hook does one pass and starts or stops the plugin's own loop.    |
-| `hooks['session.checked']`   | Run id, labels, events, spend, command timeout and optional timeout stop.   | `SessionResult`: optional timeout, cost note, call and measure watch.           |
+| `hooks['session.checked']`   | Run id and instance, labels, events, spend, command timeout, timeout stop.  | `SessionResult`: optional timeout, cost note, call and measure watch.           |
 | `hooks['status.changed']`    | `{ run: RunView, from?: { status, step } }` after a run changes.            | Optional `{ watch }`; the hook runs again when its pass flips.                  |
 | `hooks['drafts.freeze']`     | `{ run: RunView }` after an attempt's replies, before its checks.           | The drafts the plugin made in this attempt, as JSON; checks read them.          |
 | `handles`                    | A list of `Rpc.make` request contracts.                                     | Each request has a function under its tag in `hooks`.                           |

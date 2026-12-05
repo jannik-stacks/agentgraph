@@ -1,11 +1,11 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Effect } from 'effect';
 import { readTotal } from '../src/run/totals.ts';
 import { makeNextValue, spendMeasures } from '../src/result.ts';
 import { runSteps } from '../src/run/steps.ts';
-import { readRunSpend } from '../src/run/events.ts';
+import { readRunSpend, runSessionHooks } from '../src/run/events.ts';
 import { runStatusHooks, runUnaskedStatusHooks } from '../src/run/live.ts';
 import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
@@ -417,6 +417,18 @@ describe('run changes', () => {
     await run(runUnaskedStatusHooks(hooked, [{ ...ended, status: 'running' }]));
     const same = { step: 'implement', status: 'waiting' };
     expect(calls).toEqual([{ ...same, from: same }]);
+  });
+
+  it('gives the session hooks the instance of the run', async () => {
+    const where = world();
+    const seen: unknown[] = [];
+    const hooked = addTestHook(graph, {
+      name: 'reader',
+      on: { session: ({ run }: { run: unknown }) => void seen.push(run) },
+    });
+    const { run } = services(where, []);
+    await run(runSessionHooks(hooked, fresh(), {}));
+    expect(seen).toEqual([{ id: 'run-7', instance: basename(dirname(where.data)) }]);
   });
 
   it('saves the run before it calls the status hook', async () => {

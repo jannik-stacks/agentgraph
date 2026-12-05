@@ -94,4 +94,25 @@ describe('a plugin listed in the process', () => {
     await hook!.session!(input, context);
     expect(sent).toEqual([{ id: 'run-2', data: { usdPerRun: { value: 20 } } }]);
   });
+
+  it('names the instance in the limit trace and writes it again after a failed write', async () => {
+    const registry = await readPlugins([limits()]);
+    const [hook] = registry.hooks;
+    const sent: unknown[] = [];
+    const context = {
+      ...makeTestHookContext(),
+      ...registry.contexts[hook!.plugin]!(host),
+      key: { 'usd-per-run': 20 },
+      claim: async () => undefined,
+      call: async (_: unknown, input: unknown) => {
+        sent.push(input);
+        if (sent.length === 1) throw new Error('two runs named run-3');
+        return { at: 'now' };
+      },
+    } as unknown as HookContext<unknown>;
+    const input = { run: { id: 'run-3', instance: 'a' }, minutes: 30, spend: { usd: 0, input: 0, output: 0 } };
+    for (let i = 0; i < 3; i++) await hook!.session!(input, context);
+    const line = { id: 'run-3', instance: 'a', data: { usdPerRun: { value: 20 } } };
+    expect(sent).toEqual([line, line]);
+  });
 });

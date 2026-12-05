@@ -106,9 +106,11 @@ export default definePlugin({
             )
           : undefined;
       await writeFileUnder(files.dir, file, JSON.stringify(next));
-      if (JSON.stringify(next.usdPerRun) !== JSON.stringify(before?.usdPerRun))
-        await send(engine.writeTrace, { id: run.id, data: { usdPerRun: next.usdPerRun } }).catch(e =>
-          log(`limit trace of run ${run.id}: ${e}`)
+      const traced = JSON.stringify(next.usdPerRun);
+      if (traced !== (await readFileUnder(files.dir, `${run.id}.traced`)))
+        await send(engine.writeTrace, { ...run, data: { usdPerRun: next.usdPerRun } }).then(
+          () => writeFileUnder(files.dir, `${run.id}.traced`, traced),
+          e => log(`limit trace of run ${run.id}: ${e}`)
         );
       return { ...shown(next), ...(call ? { call } : { watch }) };
     },
