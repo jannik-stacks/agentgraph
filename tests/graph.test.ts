@@ -1,6 +1,6 @@
 import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
-import { makeWorkflowGraph } from '../studio/src/graph/graph.ts';
+import { formatStepDoer, getTrackerWrites, makeWorkflowGraph } from '../studio/src/graph/graph.ts';
 import { begin } from '../src/workflow.ts';
 import { fixture, graphs } from './fixtures.ts';
 import { type Run } from '../src/types.ts';
@@ -12,7 +12,7 @@ describe('makeWorkflowGraph', () => {
       const { workflows, checks } = fixture(graph);
       for (const w of Object.values(workflows)) {
         const g = makeWorkflowGraph(w, checks);
-        expect(g.nodes.map(n => n.step)).toEqual(w.steps.map(s => s.name));
+        expect(g.nodes.map(n => n.step)).toEqual(w.steps);
         expect(g.edges.filter(e => e.kind === 'next')).toHaveLength(w.steps.length - 1);
         expect(g.edges.filter(e => e.kind === 'back')).toHaveLength(w.steps.filter(s => s.back).length);
       }
@@ -28,8 +28,8 @@ describe('makeWorkflowGraph', () => {
       reviewer: { returns: ['comment' as const], reads: 'traces' as const },
     };
     const [triage, implement] = makeWorkflowGraph(issue, checks, undefined, agents).nodes;
-    expect(triage!.traces).toBeUndefined();
-    expect(implement!.traces).toBe(true);
+    expect(triage!.agent).toBeUndefined();
+    expect(implement!.agent!.reads).toBe('traces');
     expect(implement!.checks.find(c => c.name === 'docs-tone')).toMatchObject({ agent: 'reviewer', traces: true });
     expect(implement!.checks.find(c => c.name === 'safety')!.traces).toBeUndefined();
   });
@@ -52,7 +52,7 @@ describe('makeWorkflowGraph', () => {
       step: 'review-b',
     };
     const g = makeWorkflowGraph(flow, checks, run);
-    expect(g.nodes.map(n => [n.step, n.beside, n.run?.current])).toEqual([
+    expect(g.nodes.map(n => [n.step.name, n.beside, n.run?.current])).toEqual([
       ['implement', undefined, false],
       ['review-a', ['review-b'], true],
       ['review-b', ['review-a'], true],
@@ -67,7 +67,7 @@ describe('makeWorkflowGraph', () => {
       implementor: { returns: ['comment' as const, 'push' as const, 'pull_request' as const, 'ask' as const] },
     };
     const g = makeWorkflowGraph(workflows.issue!, checks, undefined, agents);
-    const by = Object.fromEntries(g.nodes.map(n => [n.step, n.writes]));
+    const by = Object.fromEntries(g.nodes.map(n => [n.step.name, n.agent && getTrackerWrites(n.agent)]));
     expect(by).toEqual({
       triage: ['label'],
       implement: ['comment', 'push', 'pull_request', 'ask'],
@@ -80,8 +80,8 @@ describe('makeWorkflowGraph', () => {
     const { workflows, checks } = fixture('kit');
     const agents = { triager: { returns: [], model: 'gemini' }, implementor: { returns: [] } };
     const [triage, implement] = makeWorkflowGraph(workflows.issue!, checks, undefined, agents).nodes;
-    expect(triage!.model).toBe('gemini');
-    expect(implement!.model).toBeUndefined();
+    expect(triage!.agent!.model).toBe('gemini');
+    expect(implement!.agent!.model).toBeUndefined();
   });
 
   it('counts the worst case of the user loop as 29 sessions', () => {
@@ -104,25 +104,29 @@ describe('makeWorkflowGraph', () => {
     expect(g.edges.find(e => e.from === 'merge')).toEqual({ from: 'merge', to: 'implement', kind: 'back' });
   });
 
-  it('names the trigger, the doer, the checks with their modes and kinds, the tries and the fan-out', () => {
+  it('names the trigger, the doer and the checks with their modes and kinds', () => {
     const { workflows, checks } = fixture('kit');
     const g = makeWorkflowGraph(workflows.issue!, checks);
     expect(g.trigger).toBe('a comment to the agent');
     const [triage, implement, review, merge] = g.nodes;
-    expect(triage).toEqual({ step: 'triage', doer: 'triager / triage', checks: [], tries: 1 });
+    expect(triage).toEqual({ step: workflows.issue!.steps[0], checks: [] });
+    expect(formatStepDoer(triage!.step)).toBe('triager / triage');
     expect(implement!.checks[0]).toEqual({ name: 'safety', mode: 'stop' });
     expect(implement!.checks.find(c => c.name === 'docs-tone')).toEqual({
       name: 'docs-tone',
       mode: 'warn',
       agent: 'reviewer',
     });
-    expect(review).toMatchObject({ doer: 'reviewer / review-hunk', each: 'hunks' });
-    expect(merge!.doer).toBe('human');
-    expect(merge!.asides).toBe(true);
-    expect(implement!.asides).toBeUndefined();
-    expect(makeWorkflowGraph(workflows.merge!, checks).nodes[0]!.doer).toBe('script');
-    expect(makeWorkflowGraph(fixture('agentgraph').workflows.retro!, {}).nodes[0]!.each).toBe(
-      'node "$AGENTGRAPH_DIR/scripts/retro-items.mjs"'
+    expect(formatStepDoer(review!.step)).toBe('reviewer / review-hunk');
+    expect(formatStepDoer(merge!.step)).toBe('human');
+    expect(formatStepDoer(workflows.merge!.steps[0]!)).toBe('script');
+  });
+
+  it('refuses a step that names a check the graph does not have', () => {
+    const { workflows, checks } = fixture('kit');
+    const { safety: _, ...rest } = checks;
+    expect(() => makeWorkflowGraph(workflows.issue!, rest)).toThrow(
+      'step implement names the check safety, which the graph does not have'
     );
   });
 

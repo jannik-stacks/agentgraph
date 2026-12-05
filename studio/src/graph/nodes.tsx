@@ -10,13 +10,13 @@ import {
 } from '@xyflow/react';
 import { useSetAtom } from 'jotai';
 import type { ReactNode } from 'react';
-import type { WorkflowGraph } from './graph.ts';
+import { type WorkflowGraph, formatStepDoer, getStepKind } from './graph.ts';
 import { formatReason } from '../../../src/types.ts';
 import type { RunDrawnOnWorkflow } from './scenarios.ts';
 import { formatStatusTip } from '../runs/rows.tsx';
 import { selectedStepAtom } from '../state.ts';
 import { accent, cx, TipBubble, Tooltip, useTip } from '../ui.tsx';
-import { type Chip, type ChipKind, getStepDoerKind, makeStepChips, splitStepChips } from './chips.ts';
+import { type Chip, type ChipKind, makeStepChips, splitStepChips } from './chips.ts';
 import { chipRoom, type CanvasPoint } from './layout.ts';
 
 type GraphNode = WorkflowGraph['nodes'][number];
@@ -158,14 +158,15 @@ const statusLine = (node: GraphNode, run: RunDrawnOnWorkflow['run']) =>
         : run.status === 'stopped'
           ? 'stopped'
           : node.run && node.run.tries > 0
-            ? `try ${Math.min(node.run.tries + 1, node.tries)} of ${node.tries}`
+            ? `try ${Math.min(node.run.tries + 1, node.step.tries)} of ${node.step.tries}`
             : 'working';
 
 export const StepCard = ({
   id,
   data: { node, overlay, runCountsByStatus, hidden, selected },
 }: NodeProps<StepFlowNode>) => {
-  const kind = getStepDoerKind(node.doer);
+  const kind = getStepKind(node.step);
+  const { tries } = node.step;
   const here = overlay?.here;
   const refused = !!here && !!node.run && node.run.tries > 0;
   const running = here ? here.status === 'running' : !!runCountsByStatus?.running;
@@ -183,7 +184,7 @@ export const StepCard = ({
         here || runCountsByStatus
           ? cx(accent.border, accent.tint, 'text-zinc-800 dark:text-zinc-200')
           : 'border-zinc-200 bg-white text-zinc-700 dark:text-zinc-300 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-zinc-700',
-        node.each !== undefined
+        node.step.each !== undefined
           ? 'shadow-[3px_3px_0_-1px_var(--color-white),3px_3px_0_0_var(--color-zinc-200),6px_6px_0_-1px_var(--color-white),6px_6px_0_0_var(--color-zinc-200)] dark:shadow-[3px_3px_0_-1px_var(--color-zinc-950),3px_3px_0_0_var(--color-zinc-800),6px_6px_0_-1px_var(--color-zinc-950),6px_6px_0_0_var(--color-zinc-800)]'
           : 'shadow-xs'
       )}
@@ -202,7 +203,7 @@ export const StepCard = ({
       <Handle type="source" position={Position.Right} isConnectable={false} className={handle} />
       <div className="flex min-w-0 items-center gap-1.5">
         <Glyph name={kind === 'human' ? 'person' : kind} className="size-3.5 opacity-60" />
-        <span className="truncate text-[13px] font-semibold">{node.step}</span>
+        <span className="truncate text-[13px] font-semibold">{node.step.name}</span>
         {title && (
           <span className="ml-auto">
             <StepChip {...title} />
@@ -224,7 +225,7 @@ export const StepCard = ({
           </div>
         </Tooltip>
       ) : (
-        <div className="mb-1 truncate opacity-70">{kind === 'human' ? 'waits for you' : node.doer}</div>
+        <div className="mb-1 truncate opacity-70">{kind === 'human' ? 'waits for you' : formatStepDoer(node.step)}</div>
       )}
       <div className="flex flex-col gap-0.5">
         {rows.map((line, i) => (
@@ -235,16 +236,16 @@ export const StepCard = ({
           </div>
         ))}
       </div>
-      {kind !== 'human' && (node.tries > 1 || node.checks.length > 0) && (
+      {kind !== 'human' && (tries > 1 || node.checks.length > 0) && (
         <Bubble
           tip={
             refused
-              ? `Try ${Math.min(node.run!.tries + 1, node.tries)} of ${node.tries}; the last try failed its checks.`
-              : triesTip(node.tries)
+              ? `Try ${Math.min(node.run!.tries + 1, tries)} of ${tries}; the last try failed its checks.`
+              : triesTip(tries)
           }
           className={cx('-top-2.5 -right-2.5', refused ? '[&>span]:bg-sky-600' : '[&>span]:bg-zinc-600')}
         >
-          {refused ? `${Math.min(node.run!.tries + 1, node.tries)}/${node.tries}` : node.tries}
+          {refused ? `${Math.min(node.run!.tries + 1, tries)}/${tries}` : tries}
         </Bubble>
       )}
       {here?.status === 'waiting' && here.reason !== undefined && (

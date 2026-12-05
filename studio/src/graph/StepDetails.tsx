@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useState } from 'react';
-import { makeWorkflowGraph } from './graph.ts';
+import { getTrackerWrites, makeWorkflowGraph } from './graph.ts';
 import type { Step, Workflow } from '../../../src/workflow.ts';
 import { Code, Markdown } from '../Markdown.tsx';
 import { RunLine } from '../runs/rows.tsx';
@@ -266,7 +266,9 @@ export const StepDetails = ({
   );
   const graph = makeWorkflowGraph(workflow, checks, undefined, fixture.roles);
   const { trigger } = graph;
-  const { writes, model } = graph.nodes.find(n => n.step === step.name) ?? {};
+  const agent = graph.nodes.find(n => n.step === step)?.agent;
+  const writes = agent && getTrackerWrites(agent);
+  const model = agent?.model;
   const waits = 'wait' in does;
   return (
     <div className="space-y-5 p-4 text-xs">

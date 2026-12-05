@@ -1,5 +1,4 @@
 import type { WorkflowGraph } from './graph.ts';
-import { getStepDoerKind } from './chips.ts';
 import { makeTrailOutcome, type RunDrawnOnWorkflow } from './scenarios.ts';
 import type { Trail } from '../../../src/actions.ts';
 import { formatReason, type TimelineLine } from '../../../src/types.ts';
@@ -31,14 +30,12 @@ export type End =
   | { kind: 'waiting' }
   | { kind: 'running'; try: number };
 
-const isAgent = (n: Node) => getStepDoerKind(n.doer) === 'agent';
-
 export function makeWorkflowRunVisits(
   graph: WorkflowGraph,
   trail: Trail,
   run: RunDrawnOnWorkflow['run']
 ): { visits: Visit[]; end: End; missing: string[] } {
-  const find = (step: string) => graph.nodes.find(n => n.step === step);
+  const find = (step: string) => graph.nodes.find(n => n.step.name === step);
   const missing = [...new Set([...trail.map(entry => entry.at.step), run.step].filter(step => !find(step)))];
   const visits: Visit[] = [];
   let here: Visit | undefined;
@@ -110,19 +107,19 @@ const collapse = (groups: string[][]): string[] => {
 
 export function makeRunStory({ visits, end, missing = [] }: { visits: Visit[]; end: End; missing?: string[] }): string {
   const groups = visits.map((v, i): string[] => {
-    const step = v.node.step;
+    const step = v.node.step.name;
     const failed = v.failed.length > 0 ? [`${step} failed its checks ${times(v.failed.length)}`] : [];
     const isLast = i === visits.length - 1;
     if (v.left === 'pass') return [...failed, failed.length ? 'then passed' : `${step} passed`];
     if (v.left === 'back') {
       return [
         ...failed,
-        `${isAgent(v.node) ? v.node.doer.split(' / ')[0] : step} sent it back${v.to ? ` to ${v.to}` : ''}`,
+        `${'agent' in v.node.step.does ? v.node.step.does.agent : step} sent it back${v.to ? ` to ${v.to}` : ''}`,
       ];
     }
     if (v.left === 'stop' || !isLast) return failed;
     if (end.kind === 'running')
-      return [...failed, failed.length ? `now on try ${end.try} of ${v.node.tries}` : `${step} working`];
+      return [...failed, failed.length ? `now on try ${end.try} of ${v.node.step.tries}` : `${step} working`];
     if (end.kind === 'waiting') return [...failed, `${step} waiting for you`];
     if (v.outOfRounds) return [...failed, `${step} wanted another round but had none left`];
     return failed;
@@ -130,7 +127,7 @@ export function makeRunStory({ visits, end, missing = [] }: { visits: Visit[]; e
   const parts = collapse(groups);
   if (end.kind === 'done') parts.push('done');
   if (end.kind === 'stopped') parts.push(`stopped, ${end.why}`);
-  if (end.kind === 'asking') parts.push(`${visits.at(-1)?.node.step ?? 'the run'} is asking you`);
+  if (end.kind === 'asking') parts.push(`${visits.at(-1)?.node.step.name ?? 'the run'} is asking you`);
   const text = parts.join(', ');
   const gone = missing.length
     ? [
