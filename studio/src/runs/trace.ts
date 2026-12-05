@@ -155,13 +155,13 @@ export const lineAt = (trace: TimelineLine[], at: string | null) =>
       trace.find(l => 'applied' in l && l.at >= at) ??
       trace.find(l => l.at >= at));
 
-export const makeDataHref = (href: string, data: string | null | undefined) =>
-  data ? `${href}${href.includes('?') ? '&' : '?'}data=${encodeURIComponent(data)}` : href;
+export const appendQueryParam = (href: string, key: string, value: string | null | undefined) =>
+  value ? `${href}${href.includes('?') ? '&' : '?'}${key}=${encodeURIComponent(value)}` : href;
 
 export const makeRunKey = (instance: string | undefined, id: string) => JSON.stringify([instance ?? '', id]);
 
 export const atLink = (run: string, at?: string, data?: string | null) =>
-  makeDataHref(`/runs/${encodeURIComponent(run)}${at ? `?at=${at}` : ''}`, data);
+  appendQueryParam(`/runs/${encodeURIComponent(run)}${at ? `?at=${at}` : ''}`, 'data', data);
 
 export const graphLink = (r: ServedRun, step: string) =>
   `/graph?run=${encodeURIComponent(`${r.fixture}:${r.run.id}`)}&step=${encodeURIComponent(`${r.run.workflow}/${step}`)}`;

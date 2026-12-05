@@ -1,9 +1,8 @@
 import { scaleLinear } from 'd3-scale';
 import { Fragment, type ReactNode, useState } from 'react';
-import { Effect } from 'effect';
 import { Button, cx, Link, Muted, Tooltip } from '../ui.tsx';
 import { atLink } from '../runs/trace.ts';
-import { runActions } from '../../../src/actions.ts';
+import { runAction } from '../state.ts';
 import { getMean } from '../../../src/stats.ts';
 import type { BenchRow } from '../../../bench/runs.ts';
 import {
@@ -46,13 +45,7 @@ export const BenchExcludeButton = ({ row }: { row: BenchRow }) => {
           () => setNote(`copied: ${command}`),
           () => setNote(command)
         )
-      : Effect.runPromise(
-          runActions(
-            new URL(`/api/actions?instance=${encodeURIComponent(row.instance)}`, location.href).href,
-            (input, init) => fetch(input, init),
-            actions => actions.label({ id: row.run, patch: { exclude: why } })
-          )
-        ).then(
+      : runAction(actions => actions.label({ id: row.run, patch: { exclude: why } }), undefined, row.instance).then(
           () => setNote(''),
           (e: Error) => setNote(e.message)
         );
