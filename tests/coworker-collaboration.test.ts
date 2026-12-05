@@ -258,6 +258,27 @@ describe('coworker', () => {
     });
   });
 
+  it('steers a session with a tellRun only and keeps a comment of the same session to answer the try', () => {
+    const where = world();
+    return serving(where, async call => {
+      const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+      const both = async () => {
+        say(where, comment(7, 'ana', true, '/agent say bye too', later(1)));
+        await takeStarts(where, services(where, []).run, small);
+        await call(engine.tellRun, { id: 'run-7', text: 'wave as well' });
+      };
+      const { specs, go } = during(where, both, [asks, asks, greet]);
+      const done = await go(flow);
+      expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
+      expect(specs.map(s => s.prompt.split('\n\n')[1])).toEqual([
+        expect.anything(),
+        '@teller: wave as well',
+        expect.anything(),
+      ]);
+      expect(specs[2]!.prompt.startsWith('say bye too')).toBe(true);
+    });
+  });
+
   it('queue: a tellRun between sessions is in the next session of the step, once', () => {
     const where = world();
     return serving(where, async call => {
