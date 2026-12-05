@@ -24,6 +24,7 @@ const facts = {
   merges: {},
   diff: 'diff --git a/x b/x\n+++ b/x\n+x',
   untouched: false,
+  drafted: false,
   dirty: false,
 };
 
@@ -116,6 +117,11 @@ describe('pickTryOutcome', () => {
       true,
     ],
     ['does not answer when the files changed', { proposals: [comment], replying: true, untouched: false }, false],
+    [
+      'does not answer when the agent drafted a tool write',
+      { proposals: [], replying: true, untouched: true, drafted: true },
+      false,
+    ],
   ])('%s', (_, given, answered) => {
     expect(pickTryOutcome({ ...facts, ...given })).toMatchObject({ answered });
   });

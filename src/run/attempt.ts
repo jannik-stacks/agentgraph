@@ -199,6 +199,7 @@ export const pickTryOutcome = (o: {
   merges: Record<number, string | undefined>;
   diff: string;
   untouched: boolean;
+  drafted: boolean;
   dirty: boolean;
   replaces?: number;
 }) => {
@@ -239,7 +240,7 @@ export const pickTryOutcome = (o: {
     });
   const commentsOnly = !back && world.every(p => p.kind === 'comment');
   const commented = commentsOnly && world.length > 0;
-  const answered = commentsOnly && o.replying && o.held && o.untouched;
+  const answered = commentsOnly && o.replying && o.held && o.untouched && !o.drafted;
   const unpushed = !answered && !back && returns.includes('push') && !world.some(p => p.kind === 'push') && o.dirty;
   if (
     unpushed ||
@@ -545,6 +546,7 @@ export const runAttempt = (
       merges,
       diff,
       untouched: tree === before,
+      drafted: drafts.length > 0,
       dirty: tree !== published,
     });
     const blocked = isQuiet(w) && proposals.find(p => p.kind === 'ask' && 'runner' in p);
