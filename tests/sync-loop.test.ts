@@ -143,6 +143,7 @@ describe('syncIssue', () => {
       [
         ['folder', { kind: 'react' }],
         ['folder', { kind: 'label', add: ['agent:ready'] }],
+        ['limits', { usdPerRun: { value: 10 } }],
       ],
     ]);
   });
@@ -156,7 +157,10 @@ describe('syncIssue', () => {
     await syncWithStarts(where, run, { ...small, workflows: { issue } }, { issue: 7 });
     const [started] = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     const lines = readTrace(where.data, started!.id).flatMap(t => ('plugin' in t ? [[t.plugin, t.data]] : []));
-    expect(lines).toEqual([['folder', { kind: 'react' }]]);
+    expect(lines).toEqual([
+      ['folder', { kind: 'react' }],
+      ['limits', { usdPerRun: { value: 10 } }],
+    ]);
   });
 
   it('answers a waiting run started by a label on a command, without starting the command workflow', async () => {
