@@ -227,17 +227,23 @@ describe('a plugin listed with container', () => {
     expect(asked).toEqual([{ id: 'r1', instance: 'other' }]);
   });
 
-  it('binds a served tool call to the attempt and session that made it', async () => {
+  it('binds a served tool call to its attempt only while that attempt is in progress', async () => {
     const subject = { plugin: 'folder', id: '7' };
-    const { registry, host } = await openTooled({
-      ...view,
-      subject,
-      started: '2026-12-05T00:00:00.000Z',
-      attempt: 'a2',
-    });
-    const bound = registry.tools['tooled.bound']!;
-    await expect(bound.call({ id: 'r1', attempt: 'a1', session: 's1', input: {} }, host)).resolves.toBe('a1 s1');
-    await expect(bound.call({ id: 'r1', session: 's2', input: {} }, host)).resolves.toBe('undefined s2');
+    const open = (status: string) =>
+      openTooled({ ...view, status, subject, started: '2026-12-05T00:00:00.000Z', attempt: 'a2' });
+    const running = await open('running');
+    const bound = running.registry.tools['tooled.bound']!;
+    await expect(bound.call({ id: 'r1', attempt: 'a2', session: 's1', input: {} }, running.host)).resolves.toBe(
+      'a2 s1'
+    );
+    await expect(bound.call({ id: 'r1', attempt: 'a1', session: 's1', input: {} }, running.host)).resolves.toBe(
+      'undefined s1'
+    );
+    await expect(bound.call({ id: 'r1', session: 's2', input: {} }, running.host)).resolves.toBe('undefined s2');
+    const ended = await open('done');
+    await expect(
+      ended.registry.tools['tooled.bound']!.call({ id: 'r1', attempt: 'a2', session: 's3', input: {} }, ended.host)
+    ).resolves.toBe('undefined s3');
   });
 
   it('gives a served tool its declared env, the repo and its own files', async () => {

@@ -526,11 +526,29 @@ export default definePlugin({
   });
 
   it('gives no earlier snapshot to checks on an attempt that failed before any session', async () => {
-    const { done, later, setRun } = await runDrafting('tool-shell', '\n  build: { run: exit 1 }');
-    expect(done).toMatchObject({ step: 'build', status: 'waiting' });
-    expect(done).not.toHaveProperty('attempt');
+    const { done, later, frozen, setRun } = await runDrafting('tool-shell', '\n  build: { run: exit 1 }');
+    expect(done).toMatchObject({ step: 'build', status: 'waiting', attempt: expect.any(String) });
+    expect(existsSync(frozen(done!.attempt!))).toBe(false);
     setRun({ status: 'stopped', ended: new Date().toISOString() });
     expect(await later(['drafted'])).toMatchObject([{ check: 'drafted', pass: false, findings: stale }]);
+  });
+
+  it('gives checks on a run whose last attempt failed after freezing that attempt’s snapshot', async () => {
+    const { done, later, frozen, setRun } = await runOpening(
+      'tool-failed',
+      '  implement: { agent: implementor, checks: [strict, drafted] }',
+      [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }],
+      ['folder.comment'],
+      '',
+      {
+        'checks/strict.md': '---\nrun: exit 1\nmode: block\n---\n',
+        'checks/drafted.md': '---\nrun: grep -q Added "$AGENTGRAPH_DRAFTS"\nmode: block\n---\n',
+      }
+    );
+    expect(done).toMatchObject({ step: 'implement', status: 'waiting', attempt: expect.any(String) });
+    expect(existsSync(frozen(done!.attempt!))).toBe(true);
+    setRun({ status: 'stopped', ended: new Date().toISOString() });
+    expect(await later(['drafted'])).toMatchObject([{ check: 'drafted', pass: true }]);
   });
 
   it('lands the drafts of a step once when a status hook fails on that step and is asked again', async () => {

@@ -200,7 +200,10 @@ export const definePlugin = <
           host.signal.throwIfAborted();
           return found.run(decoded.success, {
             ...context,
-            run: { ...Struct.omit(run, ['attempt']), ...(attempt !== undefined && { attempt }) },
+            run: {
+              ...Struct.omit(run, ['attempt']),
+              ...(attempt !== undefined && run.status === 'running' && run.attempt === attempt && { attempt }),
+            },
             session,
             ...Struct.pick(host, ['env', 'files', 'repo', 'readFile']),
           });

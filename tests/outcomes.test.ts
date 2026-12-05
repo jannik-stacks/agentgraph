@@ -185,6 +185,13 @@ describe('required outcomes', () => {
     expect(w.written).toEqual([]);
   });
 
+  it('refuses a tool call whose attempt is no longer in progress', async () => {
+    const w = makeWorld();
+    await expect(
+      w.tools.issue.run({ title: 'Late', body: '' }, w.at(run('implement', { attempt: undefined })))
+    ).rejects.toThrow('has no attempt in progress');
+  });
+
   it('writes once when a poll and a status change land at the same time', async () => {
     let down = true;
     const w = makeWorld({ refuse: () => (down ? 'down' : undefined) });

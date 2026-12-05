@@ -107,9 +107,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       while (current.status === 'running') {
         const attempt = { ...current, attempt: randomUUID() };
         yield* store.put(attempt);
-        const ran = yield* runAttempt({ ...w, base }, attempt, makeRunGraph(graph, current), work, own);
-        const { attempt: _attempt, ...left } = ran.run;
-        const tried = { ...ran, run: 'outcome' in ran && ran.outcome.kind === 'pass' ? ran.run : left };
+        const tried = yield* runAttempt({ ...w, base }, attempt, makeRunGraph(graph, current), work, own);
         yield* sandbox.saveWorkspace({ run: run.id, work, ...(tried.tree && { tree: tried.tree }) });
         if ('failure' in tried) {
           current = tried.run;
