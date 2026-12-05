@@ -67,21 +67,22 @@ describe('merge grants check', () => {
   it('fails merge grants in files with CRLF line endings', () => {
     const files = {
       'agents/merger.md': 'returns: [merge]',
-      'workflows/issue.md': 'on: issues\nsteps:\n  gate: { run: node land.mjs, returns: [merge] }',
+      'workflows/issue.md': 'on: issues\nsteps:\n  gate: { run: node land.mjs, tools: [folder.merge] }',
     };
     expect(checkFiles(files, '\r\n')).toEqual({
       status: 1,
       stderr:
         'demo/agents/merger.md:2: an agent may return merge; only a human merges\n' +
-        'demo/workflows/issue.md:4: step gate may return merge; only a human merges\n',
+        'demo/workflows/issue.md:4: step gate may merge; only a human merges\n',
     });
   });
 
-  it('fails a run step that may return merge, naming its file and line', () => {
-    const steps = 'steps:\n  gate:\n    run: node land.mjs\n    returns: [run, merge]\n  merge: { wait: human }';
+  it('fails a run step that may merge, naming its file and line', () => {
+    const steps =
+      'steps:\n  gate:\n    run: node land.mjs\n    tools:\n      - workflow.start\n      - github.merge\n  merge: { wait: human }';
     expect(checkFiles({ 'workflows/issue.md': `on: issues\n${steps}` })).toEqual({
       status: 1,
-      stderr: 'demo/workflows/issue.md:6: step gate may return merge; only a human merges\n',
+      stderr: 'demo/workflows/issue.md:8: step gate may merge; only a human merges\n',
     });
   });
 });

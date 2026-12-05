@@ -6,10 +6,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-const runFile = async (args: string[]) => {
+const runAgi = async (args: string[]) => {
   const { stdout } = await promisify(execFile)(
     process.execPath,
-    [join(import.meta.dirname, '../infra/local/sandbox/agi.mjs'), 'file', ...args],
+    [join(import.meta.dirname, '../infra/local/sandbox/agi.mjs'), ...args],
     {
       env: {
         PATH: process.env.PATH,
@@ -20,6 +20,7 @@ const runFile = async (args: string[]) => {
   );
   return stdout.trim();
 };
+const runFile = (args: string[]) => runAgi(['file', ...args]);
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -61,4 +62,13 @@ it('fails explicitly outside a local tool session', async () => {
     'File /tmp/image.png: file passing needs a local sandbox tool session'
   );
   await expect(runFile(['other', '/tmp/image.png'])).rejects.toThrow('usage: agi file put');
+});
+
+it('calls a tool only inside a sandbox tool session', async () => {
+  vi.stubEnv('AGENTGRAPH_TOOL_URL', '');
+  await expect(runAgi(['tool', 'workflow.ask', '{"question":"Ship it?"}'])).rejects.toThrow(
+    'Tool workflow.ask: tool calls need a sandbox tool session'
+  );
+  await expect(runAgi(['tool'])).rejects.toThrow("usage: agi tool <name> '<json>'");
+  await expect(runAgi(['other'])).rejects.toThrow('usage: agi file put <path> | agi tool');
 });

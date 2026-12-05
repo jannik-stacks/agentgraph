@@ -592,7 +592,7 @@ describe('landed checkout cleanup', () => {
       branch,
       base,
       checks: [],
-      steps: [{ name: 'work', does: { run: 'true', returns: [] }, checks: [], tries: 1 }],
+      steps: [{ name: 'work', does: { run: 'true', tools: [] }, checks: [], tries: 1 }],
     };
     const selected = { ...graph, workflows: { issue: flow } };
     const engine = services(run, []);

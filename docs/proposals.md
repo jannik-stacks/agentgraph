@@ -21,7 +21,7 @@ A session ends its reply with an `agentgraph` block. It can return one JSON obje
 | `run` | `workflow`, `issue`, optional `step` | Start a child and wait. [Dispatch](workflows.md#dispatch) |
 | `tell` | `issue`, `verb`, `input`, optional `workflow` | Send a verb call to a live run. |
 
-An agent's `returns` grants proposal kinds. It can also ask or use a configured return step. A script step must grant every kind it uses and defaults to `[run]`. The host can also write `react`, `field` and `rebase` proposals. <!-- code: src/proposal.ts#AgentProposal src/proposal.ts#Proposal src/run/attempt.ts#findUngranted src/run/check.ts#runStepChecks src/run/settle.ts#writeProposals -->
+An agent's `returns` grants proposal kinds. It can also ask or use a configured return step. A script step proposes through the tools its `tools` lists, so a block from a script is refused. The host can also write `react`, `field` and `rebase` proposals. <!-- code: src/proposal.ts#AgentProposal src/proposal.ts#Proposal src/run/attempt.ts#findUngranted src/run/check.ts#runStepChecks src/run/settle.ts#writeProposals -->
 
 ## Proposal order
 

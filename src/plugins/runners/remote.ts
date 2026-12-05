@@ -20,8 +20,10 @@ const whyBoxRefused = (graph: Graph) => {
   const limits = [graph.limits, ...Object.values(graph.workflows).flatMap(w => w.steps.flatMap(s => s.limits ?? []))];
   if (limits.some(l => l.memory !== undefined || l.cpus !== undefined))
     return 'a box cannot enforce memory or cpus limits';
-  const agent = Object.values(graph.agents).find(a => a.tools.some(name => Object.hasOwn(graph.registry.tools, name)));
-  return agent && `${agent.path}: a box cannot serve host tools`;
+  const owner =
+    Object.values(graph.agents).find(a => a.tools.some(name => Object.hasOwn(graph.registry.tools, name))) ??
+    Object.values(graph.workflows).find(w => w.steps.some(s => 'run' in s.does && s.does.tools.length));
+  return owner && `${owner.path}: a box cannot serve host tools`;
 };
 
 type SyncedDir = { box: string; git: Record<string, string>; tracked?: Record<string, string> };

@@ -328,7 +328,7 @@ describe('coworker', () => {
 
   it('stops a run whose last step passes after a stop was acknowledged', () => {
     const where = world();
-    const script = { ...flow, steps: [{ name: 'work', does: { run: 'sleep 2', returns: [] }, checks: [], tries: 1 }] };
+    const script = { ...flow, steps: [{ name: 'work', does: { run: 'sleep 2', tools: [] }, checks: [], tries: 1 }] };
     const graph = { ...small, workflows: { issue: script } };
     return serving(
       where,

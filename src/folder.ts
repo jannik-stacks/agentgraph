@@ -386,6 +386,9 @@ export const loadGraph = (
     }
     for (const w of Object.values(parts.workflows))
       for (const step of w.steps) {
+        for (const name of 'run' in step.does ? step.does.tools : [])
+          if (registry && !Object.hasOwn(registry.tools, name))
+            problems.push({ path: w.path, message: `steps.${step.name}.tools: unknown tool ${name}` });
         const agent = 'agent' in step.does ? agents[step.does.agent] : undefined;
         const why = !agent?.readonly
           ? 'give it only tools that read'

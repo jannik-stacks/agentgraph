@@ -13,7 +13,7 @@ import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, issuePath, writeIssueAt } from './kit.ts';
 import { services, takeStarts } from './world.ts';
 import { formatReason } from '../src/types.ts';
-import type { SessionEvent, Agent } from '../src/schemas.ts';
+import type { SessionEvent } from '../src/schemas.ts';
 
 const graph = await Effect.runPromise(loadShippedGraph(join(import.meta.dirname, 'fixtures', 'retro-gate'), harnesses));
 
@@ -68,16 +68,21 @@ const ticks = async (where: ReturnType<typeof world>, turns: SessionEvent[][][],
   return Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
 };
 
+const gating = (run: string, tools: readonly string[] = []) => {
+  const issue = graph.workflows.issue!;
+  const back = { to: 'implement', until: 'the gate passes', rounds: 1 };
+  const steps = issue.steps.map(s => (s.name === 'gate' ? { ...s, does: { run, tools }, back } : s));
+  return { ...graph, workflows: { ...graph.workflows, issue: { ...issue, steps } } };
+};
+
 describe('a script step', () => {
   const head = `'"$(git ls-remote origin refs/heads/agentgraph/1 | cut -f1)"'`;
   const secret = 'checkout secret 42';
-  const printing = (proposal: object, returns: Agent['returns'] = ['run']) => {
-    const issue = graph.workflows.issue!;
-    const run = `printf '%s\\n' '\`\`\`agentgraph' '${JSON.stringify([proposal]).replace('HEAD', head)}' '\`\`\`'`;
-    const back = { to: 'implement', until: 'the gate passes', rounds: 1 };
-    const steps = issue.steps.map(s => (s.name === 'gate' ? { ...s, does: { run, returns }, back } : s));
-    return { ...graph, workflows: { ...graph.workflows, issue: { ...issue, steps } } };
-  };
+  const agi = `node --import "${join(import.meta.dirname, 'doubles/internal-dns.mjs')}" "${join(import.meta.dirname, '../infra/local/sandbox/agi.mjs')}"`;
+  const printing = (proposal: object) =>
+    gating(`printf '%s\\n' '\`\`\`agentgraph' '${JSON.stringify([proposal]).replace('HEAD', head)}' '\`\`\`'`);
+  const calling = ([tool, input]: readonly [string, object]) =>
+    gating(`${agi} tool ${tool} '${JSON.stringify(input).replace('HEAD', head)}'`, [tool]);
   const proposals = {
     merge: { kind: 'merge', number: 2, head: 'HEAD' },
     push: { kind: 'push', branch: 'agentgraph/1', message: 'again' },
@@ -92,19 +97,16 @@ describe('a script step', () => {
       .map(f => readFileSync(join(f.parentPath, f.name), 'utf8'))
       .join('\n');
 
-  it.each(kinds.flatMap(kind => [[kind, undefined] as const, [kind, [] as Agent['returns']] as const]))(
-    'may not propose %s with returns %j',
-    async (kind, returns) => {
-      const where = world();
-      const [run] = await ticks(where, [[implement]], printing(proposals[kind], returns));
-      expect([run!.step, run!.status, run!.reason, trackerText(where).includes(secret)]).toEqual([
-        'gate',
-        'waiting',
-        expect.stringContaining(`gate may not propose ${kind}`),
-        false,
-      ]);
-    }
-  );
+  it.each(kinds)('may not propose %s in a block', async kind => {
+    const where = world();
+    const [run] = await ticks(where, [[implement]], printing(proposals[kind]));
+    expect([run!.step, run!.status, run!.reason, trackerText(where).includes(secret)]).toEqual([
+      'gate',
+      'waiting',
+      expect.stringContaining(`gate may not propose ${kind}`),
+      false,
+    ]);
+  });
 
   const granted = {
     merge: ['merge', 'waiting', undefined],
@@ -114,8 +116,16 @@ describe('a script step', () => {
     back: ['implement', 'waiting', expect.any(String)],
   };
 
-  it.each(kinds)('proposes %s when its returns list it', async kind => {
-    const [run] = await ticks(world(), [[implement]], printing(proposals[kind], [kind]));
+  const tools = {
+    merge: ['folder.merge', { number: 2, head: 'HEAD' }],
+    push: ['git.push', { message: 'again' }],
+    pull_request: ['folder.openPr', { title: 'Hello', body: 'Closes #1' }],
+    ask: ['workflow.ask', { question: secret }],
+    back: ['workflow.back', { why: secret }],
+  } as const;
+
+  it.each(kinds)('proposes %s through its tool', async kind => {
+    const [run] = await ticks(world(), [[implement]], calling(tools[kind]));
     expect([run!.step, run!.status, formatReason(run!)]).toEqual(granted[kind]);
   });
 });

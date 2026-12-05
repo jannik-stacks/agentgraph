@@ -106,6 +106,16 @@ describe('agent tools', () => {
     }
   );
 
+  it('reports an unknown tool on a run step', async () => {
+    const dir = await makeGraphDir({
+      ...files(['read']),
+      'workflows/w.md': '---\non: issues\nsteps:\n  x: { run: "true", tools: [search.issues, search.nope] }\n---\n',
+    });
+    await expect(readGraph(dir, [{ name: 'custom', package: 'custom', classify: () => 'read' }])).rejects.toThrow(
+      'workflows/w.md: steps.x.tools: unknown tool search.nope'
+    );
+  });
+
   it.each([
     ['missing', undefined],
     ['not a function', 'read'],

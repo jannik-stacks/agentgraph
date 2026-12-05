@@ -634,7 +634,7 @@ describe('drive', () => {
       ...w,
       steps: [
         { name: 'screenshots', does: { agent: 'reviewer' }, checks: ['types'], tries: 1, limits: { memory: '8g' } },
-        { name: 'script', does: { run: 'true', returns: ['run' as const] }, checks: [], tries: 1, limits: { cpus: 4 } },
+        { name: 'script', does: { run: 'true', tools: [] }, checks: [], tries: 1, limits: { cpus: 4 } },
         { name: 'describe', does: { agent: 'reviewer' }, checks: [], tries: 1 },
         w.steps.at(-1)!,
       ],

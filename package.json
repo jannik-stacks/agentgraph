@@ -14,6 +14,7 @@
     "examples/starter",
     "infra/local/sandbox/Dockerfile",
     "infra/local/sandbox/file.ts",
+    "infra/local/sandbox/tool.ts",
     "infra/local/sandbox/agi.mjs",
     "infra/local/egress",
     "infra/local/prices.json.gz",

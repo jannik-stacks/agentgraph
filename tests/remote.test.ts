@@ -99,6 +99,7 @@ describe('remote sandbox', () => {
 
   const graph = makeTestGraph('graph');
   const agent = Object.values(graph.agents)[0]!;
+  const flow = Object.values(graph.workflows)[0]!;
   it.each([
     [{}, undefined],
     [{ image: 'custom:1' }, 'a box runs one image; the graph names custom:1'],
@@ -110,6 +111,17 @@ describe('remote sandbox', () => {
         agents: { [agent.name]: { ...agent, tools: ['search'] } },
       },
       `${agent.path}: a box cannot serve host tools`,
+    ],
+    [
+      {
+        workflows: {
+          [flow.name]: {
+            ...flow,
+            steps: [{ name: 'gate', does: { run: 'true', tools: ['search'] }, checks: [], tries: 1 }],
+          },
+        },
+      },
+      `${flow.path}: a box cannot serve host tools`,
     ],
   ] satisfies [Partial<Graph>, string | undefined][])(
     'refuses what a box cannot run at check time: %j',

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Schema, Result, Effect } from 'effect';
@@ -50,7 +51,7 @@ import {
   readFiledIssues,
   startProposedRun,
 } from './start.ts';
-import { type Services, makeAgentSessionSpec, runShell, runSession } from './execute.ts';
+import { type Services, makeAgentSessionSpec, startRunTools, runShell, runSession } from './execute.ts';
 import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks, getFrozenPath } from './check.ts';
 import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';
 import {
@@ -201,7 +202,7 @@ export const pickTryOutcome = (o: {
     ...findUngranted(
       step.name,
       o.drafted.filter(p => p.kind === 'back'),
-      granted
+      step.back ? ['back'] : []
     ),
   ];
   const proposals = [...o.proposals, ...o.drafted];
@@ -328,7 +329,19 @@ export const runAttempt = (
     const answering = replying && held;
     if ('run' in step.does) {
       const started = Date.now();
-      const out = yield* runShell(step.does.run, graph, work.dir, makeScriptEnv(work, run.subject));
+      const { run: script, tools } = step.does;
+      const out = yield* Effect.scoped(
+        Effect.flatMap(
+          startRunTools(graph, tools, {
+            id: run.id,
+            step: step.name,
+            key: randomUUID().slice(0, 8),
+            dir: work.dir,
+            write: line => store.trace(run.id, line),
+          }),
+          mcp => runShell(script, graph, work.dir, makeScriptEnv(work, run.subject), 'none', mcp)
+        )
+      );
       const result: CheckResult = {
         check: step.name,
         pass: out.code === 0,

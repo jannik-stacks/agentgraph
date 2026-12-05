@@ -42,7 +42,7 @@ const check = (at, line, own) => {
   for (const [, path, rest] of line.matchAll(/(node bin\/[\w.-]+|\bagi(?= ))([^`]*)/g)) {
     const file =
       path === 'agi'
-        ? /^ file(?: |$)/.test(rest)
+        ? /^ (?:file|tool)(?: |$)/.test(rest)
           ? '../infra/local/sandbox/agi.mjs'
           : 'run.ts'
         : path.slice('node bin/'.length);

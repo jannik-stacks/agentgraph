@@ -1,7 +1,6 @@
 import { Schema } from 'effect';
 import { parse } from 'yaml';
 import { PositiveInt, type Event, type Issue } from './event.ts';
-import { ProposalKind } from './proposal.ts';
 import { isRecord } from './meta.ts';
 import { type Agent, Strings } from './schemas.ts';
 import { formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
@@ -20,10 +19,7 @@ export type Workflow = Doc<{
 
 export type Step = Pick<typeof StepFile.Type, 'limits' | 'follow' | 'conflict' | 'each'> & {
   name: string;
-  does:
-    | { agent: string; skill?: string }
-    | { run: string; returns: NonNullable<(typeof StepFile.Type)['returns']> }
-    | { wait: 'human' };
+  does: { agent: string; skill?: string } | { run: string; tools: readonly string[] } | { wait: 'human' };
   checks: string[];
   tries: number;
   reads?: string[];
@@ -43,7 +39,7 @@ export const getStepReturns = (
 ): Agent['returns'] => [
   ...new Set(
     (w ? getStepsTogether(w.steps, step.name) : [step]).flatMap(({ does }) =>
-      'agent' in does ? (agents[does.agent]?.returns ?? []) : 'run' in does ? does.returns : []
+      'agent' in does ? (agents[does.agent]?.returns ?? []) : []
     )
   ),
 ];
@@ -53,7 +49,7 @@ export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status
 export const StepFile = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   run: Schema.optionalKey(Schema.String),
-  returns: Schema.optionalKey(Schema.mutable(Schema.Array(ProposalKind))),
+  tools: Schema.optionalKey(Strings),
   wait: Schema.optionalKey(Schema.Literal('human')),
   follow: Schema.optionalKey(Schema.Literals(['merge', 'rebase', 'none'])),
   conflict: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())),
@@ -129,8 +125,8 @@ export function compileWorkflow(
     if (s.conflict !== undefined && s.wait === undefined) say(`${key}.conflict`, 'only a wait step follows its base');
     if (s.conflict === 'back' && s.back === undefined) say(`${key}.conflict`, 'back needs back');
     if (s.each === 'merged') say(`${key}.each`, 'only a check fans out over what the base gained');
-    if (s.returns !== undefined && s.run === undefined)
-      say(`${key}.returns`, "only a run step lists returns; an agent's returns are in its file");
+    if (s.tools !== undefined && s.run === undefined)
+      say(`${key}.tools`, "only a run step lists tools; an agent's tools are in its file");
     const before = order[i - 1];
     for (const need of s.needs ?? []) {
       const at = order.indexOf(need);
@@ -149,7 +145,7 @@ export function compileWorkflow(
     const skill = s.skill ?? (names.skills.includes(stepName) ? stepName : undefined);
     const does: Step['does'] =
       s.run !== undefined
-        ? { run: s.run, returns: s.returns ?? ['run'] }
+        ? { run: s.run, tools: s.tools ?? [] }
         : s.wait !== undefined
           ? { wait: 'human' }
           : { agent: s.agent ?? '', ...(skill !== undefined && { skill }) };
