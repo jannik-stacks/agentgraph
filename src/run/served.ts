@@ -24,8 +24,11 @@ export type ServedInstance = {
 export const serving = new Map<string, ServedInstance>();
 const unserved = new WeakSet<ServedInstance>();
 
-export const removeUnserved = (i: Pick<ServedInstance, 'name' | 'data'>) => {
-  for (const [key, s] of serving) if (unserved.has(s) && (s.name === i.name || s.data === i.data)) serving.delete(key);
+export const getServed = () => {
+  const all = [...serving.values()];
+  return all.filter(
+    s => !unserved.has(s) || !all.some(o => !unserved.has(o) && (o.name === s.name || o.data === s.data))
+  );
 };
 
 const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
@@ -39,7 +42,6 @@ const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
     },
   };
   unserved.add(local);
-  removeUnserved(i);
   serving.set(i.data, local);
   return local;
 };

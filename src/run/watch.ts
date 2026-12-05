@@ -13,7 +13,7 @@ import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { findRouter, pickTriggerSettings, readRunSpend, writeReceivedEvents } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
-import { removeUnserved, serving, type ServedInstance } from './served.ts';
+import { getServed, serving, type ServedInstance } from './served.ts';
 
 const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
   ...Struct.pick(i, ['name', 'repo', 'every', 'data']),
@@ -173,7 +173,7 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
   };
 };
 
-defineEngine(makeEngine(() => [...serving.values()]));
+defineEngine(makeEngine(getServed));
 
 export const makeWatchHost = () => {
   const mine = new Set<ServedInstance>();
@@ -198,7 +198,6 @@ export const makeWatchHost = () => {
   const unserve = (i: ServedInstance) => (serving.get(i.name) === i && serving.delete(i.name), mine.delete(i));
   return {
     serve: async (i: ServedInstance) => {
-      removeUnserved(i);
       serving.set(i.name, i);
       mine.add(i);
       if (Object.hasOwn(i.instancesChanged ?? {}, i.tracker))

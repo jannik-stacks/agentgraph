@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Subjects } from '../src/subjects.ts';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { findRunInstance, serving } from '../src/run/served.ts';
 import { makeSlots, slotRankRef, slotsRef, waitForSlot } from '../src/run/execute.ts';
 import { runGatedInstruction } from '../src/run/instruction.ts';
 import { Session } from '../src/session.ts';
@@ -261,6 +262,14 @@ describe('loop drives', () => {
       loop.release();
       await loop.drives.stop();
     }
+  });
+
+  it('keeps a local run reachable by its tools after a watch host served the same data and stopped', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(findRunInstance(small, 'run-7'));
+    await takeStarts(where, run, small);
+    expect([...serving.values()].some(i => i.data === where.data)).toBe(true);
   });
 
   it('keeps limits.sessions across passes and drives a run once', async () => {
