@@ -8,7 +8,8 @@ import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import type { Graph } from '../src/folder.ts';
 import { Store } from '../src/store.ts';
 import { transition } from '../src/workflow.ts';
-import { result, start } from './fixtures.ts';
+import { addTestHook, result, start } from './fixtures.ts';
+import { runEndChecks } from '../src/run/settle.ts';
 import { fresh, graph, pullRequest, say, services, readChecks, w, world, syncWithStarts, takeStarts } from './world.ts';
 import { runLaterChecks, runStepChecks } from '../src/run/check.ts';
 import { issuePath, makeIssueSubject } from './kit.ts';
@@ -413,6 +414,20 @@ describe('end checks', () => {
       }),
       expect.objectContaining({ check: 'lines', empty: true, na: true, findings: 'the run kept no change' }),
     ]);
+  });
+
+  it('publish the run to the status hooks once after they ran, though its status did not change', async () => {
+    const where = world();
+    const seen: unknown[] = [];
+    const h = addTestHook(ending({ lines: measure('echo 3') }), {
+      name: 'recorder',
+      on: { status: ({ run }: { run: Run }) => void seen.push([run.status, run.pendingChecks]) },
+    });
+    const { run } = services(where, []);
+    const stopped = { ...fresh(), status: 'stopped' as const, step: 'merge', pendingChecks: ['lines'] };
+    await run(Effect.flatMap(Store, s => s.put(stopped)));
+    await run(runEndChecks(h, 'run-7'));
+    expect(seen).toEqual([['stopped', undefined]]);
   });
 
   it('run again later on stored runs that ended, each on the files setup left, and refuse a check the graph lacks', async () => {
