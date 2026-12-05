@@ -207,6 +207,22 @@ describe('coworker', () => {
     expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
   });
 
+  it('hears a stop posted during the session before applying the session reply', async () => {
+    const where = world();
+    const stop = async () => {
+      say(where, comment(7, 'morgan', true, '/agent:stop', later(1)));
+      await takeStarts(where, services(where, []).run, small);
+    };
+    const { go } = during(where, stop, [[start('a'), reply({ kind: 'ask', question: 'Late question' })]]);
+    const done = await go(flow);
+    expect(done.status).toBe('stopped');
+    expect(
+      readTrace(where.data, done.id).filter(
+        t => 'applied' in t && t.applied.proposal.kind === 'comment' && t.applied.proposal.body === 'Late question'
+      )
+    ).toEqual([]);
+  });
+
   const serving = async (
     where: ReturnType<typeof world>,
     test: (call: ReturnType<typeof callAs>) => Promise<void>,
