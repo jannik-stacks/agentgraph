@@ -31,7 +31,7 @@ describe('custom tools in a run', () => {
     const plugin = await writePlugin(
       'search',
       `import { Schema } from 'effect';
-import { FindSubjects, makePlugin, tool, ReadSubject } from '@jannik-stacks/agi/plugins';
+import { FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
 const search = tool({
   description: 'Search this repository',
   inputSchema: Schema.Struct({ query: Schema.String }),
@@ -154,6 +154,7 @@ export default makePlugin({
     const plugin = await writePlugin(
       'current',
       `import { Schema } from 'effect';
+import { ReadSubject, makePlugin, tool } from '@jannik-stacks/agi/plugins';
 const current = tool({
   description: 'Read the issue of this run',
   inputSchema: Schema.Struct({ note: Schema.optionalKey(Schema.String) }),

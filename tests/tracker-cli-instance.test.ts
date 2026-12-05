@@ -218,6 +218,7 @@ await Promise.all(Array.from({ length: 50 }, (_, i) => writeTimelineEvent(proces
         '--input-type=module',
         '-e',
         `import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
 import { runLocked } from ${tracker};
 const dir = process.argv[1];
 await runLocked(dir, async () => {
