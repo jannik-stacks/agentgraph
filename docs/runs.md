@@ -57,7 +57,7 @@ The loader rejects unknown fields. <!-- code: src/settings.ts#InstanceFile src/i
 | `archived`, `pendingStarts`                            | Time the run was archived, and the `on: archived` workflows this archive has not started yet. Commands on an archived run are refused.                                                                                                                                   |
 | `meta`                                                 | Public [metadata](#metadata) the caller supplied when the run started.                                                                                                                                                                                                   |
 
-The engine locks a run for its first save. The store checks record schemas on read. Run lists report invalid records as skips. JSONL readers report an incomplete final row with its file and line. <!-- code: src/types.ts#Run src/run/start.ts#startRun src/store.ts#fileStore src/read.ts#parseJsonlRows src/run/steps.ts#runSteps src/git.ts#readEngineVersions -->
+The engine locks a run for its first save. The store checks record schemas on read. Run lists report invalid records as skips. JSONL readers report an incomplete final row with its file and line. <!-- code: src/types.ts#Run src/store.ts#startRun src/store.ts#fileStore src/read.ts#parseJsonlRows src/run/steps.ts#runSteps src/git.ts#readEngineVersions -->
 
 ## Imported runs
 
