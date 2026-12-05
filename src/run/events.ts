@@ -63,7 +63,7 @@ export const readIssueWithPull = (
         own.find(c => c.call?.verb === 'start' && c.comment?.id && c.comment.id === m.comment?.id);
       const events = t.events.map(m => {
         const start = findStart(m);
-        return start ? { ...m, call: start.call } : m;
+        return start?.call ? { ...m, call: start.call } : m;
       });
       return { ...t, events: [...events, ...own.filter(c => !t.events.some(m => findStart(m) === c))] };
     };

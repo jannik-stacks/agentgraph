@@ -293,7 +293,7 @@ describe('the comments example', () => {
 });
 
 describe('resumeRun', () => {
-  const parkAt = (where: ReturnType<typeof world>, run: ReturnType<typeof services>['run']) =>
+  const parkAt = (run: ReturnType<typeof services>['run']) =>
     run(
       Effect.flatMap(Store, s =>
         s.put({
@@ -325,18 +325,21 @@ describe('resumeRun', () => {
   it('resumes a parked run once per key through the command queue, and refuses one that is not parked', async () => {
     const where = world();
     const { run } = services(where, []);
-    await parkAt(where, run);
+    await parkAt(run);
     const watching = await serve(where, run);
     const resume = { id: 'run-7', reply: 7, actor: 'ann', key: '7:c1' };
     await callAs('comments')(engine.resumeRun, resume);
     await run(syncIssue(small, { issue: 7, marked: true, fork: () => Effect.void }));
     const resumed = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    await parkAt(where, run);
+    await parkAt(run);
     await callAs('comments')(engine.resumeRun, resume);
     await run(syncIssue(small, { issue: 7, marked: true, fork: () => Effect.void }));
     const replayed = await run(Effect.flatMap(Store, s => s.get('run-7')));
     await run(
-      Effect.flatMap(Store, s => s.put({ ...replayed!, retried: undefined, waiting: undefined, status: 'running' }))
+      Effect.flatMap(Store, s => {
+        const { retried: _retried, waiting: _waiting, ...rest } = replayed!;
+        return s.put({ ...rest, status: 'running' });
+      })
     );
     const again = await callAs('comments')(engine.resumeRun, { id: 'run-7' }).catch((e: Refused) => e.reason);
     await watching.stop();
@@ -354,7 +357,7 @@ describe('resumeRun', () => {
   it('checks the resume command setting against the person the plugin names', async () => {
     const where = world();
     const { run } = services(where, []);
-    await parkAt(where, run);
+    await parkAt(run);
     const watching = await serve(where, run, { ...small, commands: { resume: ['ann'] } });
     const refused = await callAs('comments')(engine.resumeRun, { id: 'run-7', reply: 7, actor: 'bob' }).catch(
       (e: Refused) => e.reason
