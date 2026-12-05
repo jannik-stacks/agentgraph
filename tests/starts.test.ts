@@ -387,6 +387,10 @@ describe('pull request moves', () => {
   it('keeps a refused move for a later pass while the run is live, and drops it once the run ended', async () => {
     expect((await takeMoves([event('approved')], { refuse: true })).waiting).toHaveLength(1);
     expect((await takeMoves([event('closed')], { refuse: true })).waiting).toHaveLength(1);
+    const dir = tmp('moves');
+    await takeMoves([event('closed')], { refuse: true, dir });
+    const retried = await takeMoves([], { dir });
+    expect([retried.calls, retried.waiting]).toEqual([[['stopRun', { ...id, why: 'closed' }]], []]);
     expect((await takeMoves([event('approved')], { live: false })).calls).toEqual([]);
   });
 
