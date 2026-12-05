@@ -68,6 +68,7 @@ export const hostSandbox = (repo: string, data = dirname(repo)): Layer.Layer<San
     });
     return {
       ...calls,
+      removeIdleBranches: () => Effect.void,
       removeBranch: ({ branch, base, head }) =>
         removeMirrorBranch(repo, branch, base === 'origin/HEAD' ? 'HEAD' : base, head, data),
       readHead: ({ ref }) =>

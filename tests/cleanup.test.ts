@@ -1,9 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, symlinkSync, rmSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Logger, Semaphore } from 'effect';
+import { Effect, Logger } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { getCheckoutPaths, readMirrorBranches, removeMirrorBranch } from '../src/plugins/git.ts';
+import gitPlugin, { getCheckoutPaths, lockBranch, readMirrorBranches, removeMirrorBranch } from '../src/plugins/git.ts';
+import { removeIdleBranches } from '../src/plugins/git/requests.ts';
+import { folder } from '../examples/plugins/trackers/folder.ts';
+import { readPlugins } from '../src/plugin.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
@@ -12,7 +16,7 @@ import { readIssueNumber } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { commit, git, issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { fresh, graph, say, services, world } from './world.ts';
+import { fresh, graph, removeIdle, say, scanAndRemoveIdle, services, world } from './world.ts';
 
 const setup = () => {
   const where = world();
@@ -45,7 +49,7 @@ const cleanOldRun = async (exact: boolean) => {
   write(run.tracker, { '8/pull.json': JSON.stringify({ branch: 'agentgraph/7', base: 'main', head }) });
   const engine = services(run, []);
   await engine.run(Effect.flatMap(Store, s => s.put({ ...fresh(), status: 'done' })));
-  await engine.run(scanIssuesAndRunningRuns(graph));
+  await engine.run(scanAndRemoveIdle(graph));
   return run;
 };
 
@@ -70,26 +74,29 @@ describe('landed checkout cleanup', () => {
     writeIssueAt(issuePath(run.tracker, 7), '---\ntitle: Done\nstate: closed\nauthor: morgan\nlabels: []\n---\n');
     const engine = services(run, []);
     await engine.run(Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' })));
-    const locks = new Map([[7, Semaphore.makeUnsafe(1)]]);
     await engine.run(
       Effect.flatMap(Store, store =>
-        Effect.updateService(scanIssuesAndRunningRuns(graph, undefined, undefined, locks), Sandbox, sandbox => ({
-          ...sandbox,
-          readBranches: () =>
-            Effect.andThen(
-              locks.get(7)!.withPermits(1)(
-                store
-                  .put({
-                    ...fresh(),
-                    id: `replacement-${issue}`,
-                    subject: makeIssueSubject(issue),
-                    checkout: run.checkout,
-                  })
-                  .pipe(Effect.orDie)
+        Effect.updateService(
+          Effect.andThen(scanIssuesAndRunningRuns(graph), removeIdle(graph, run.origin)),
+          Sandbox,
+          sandbox => ({
+            ...sandbox,
+            readBranches: () =>
+              Effect.andThen(
+                lockBranch(run.origin, 'agentgraph/7').withPermits(1)(
+                  store
+                    .put({
+                      ...fresh(),
+                      id: `replacement-${issue}`,
+                      subject: makeIssueSubject(issue),
+                      checkout: run.checkout,
+                    })
+                    .pipe(Effect.orDie)
+                ),
+                sandbox.readBranches()
               ),
-              sandbox.readBranches()
-            ),
-        }))
+          })
+        )
       )
     );
     expect(git(run.origin, 'rev-parse', 'agentgraph/7')).toBe(run.head);
@@ -118,7 +125,7 @@ describe('landed checkout cleanup', () => {
     );
     write(run.tracker, { '8/pull.json': JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: run.head }) });
     say(run, { issue: 8, kind: 'merged', actor: 'morgan', trusted: true, at: '2026-10-16T00:01:00.000Z' });
-    await engine.run(scanIssuesAndRunningRuns(graph));
+    await engine.run(scanAndRemoveIdle(graph));
     expect(existsSync(run.path)).toBe(false);
     expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
     expect(git(run.origin, 'rev-parse', 'refs/agentgraph/attempts/run-7/1')).toBe(run.head);
@@ -130,6 +137,34 @@ describe('landed checkout cleanup', () => {
     expect(readFileSync(join(run.data, 'run-7/logs/output'), 'utf8')).toBe('log');
     expect(readFileSync(join(shared, 'dependency.js'), 'utf8')).toBe('shared');
     await run.clean();
+  });
+
+  it('removes a landed branch through the git plugin request of a served instance', async () => {
+    const run = setup();
+    writeIssueAt(issuePath(run.tracker, 7), '---\ntitle: Done\nstate: closed\nauthor: morgan\nlabels: []\n---\n');
+    writeIssueAt(issuePath(run.tracker, 8), '---\ntitle: Landed\nstate: merged\nauthor: morgan\nlabels: []\n---\n');
+    write(run.tracker, { '8/pull.json': JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: run.head }) });
+    await services(run, []).run(
+      Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' }))
+    );
+    const registry = await readPlugins([gitPlugin, folder()]);
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'cleanup',
+      repo: run.tracker,
+      every: Infinity,
+      data: run.data,
+      graph,
+      tracker: 'folder',
+      drive: async () => [],
+    });
+    const tracker = { plugin: 'folder', dir: run.tracker };
+    await registry
+      .openRequests('engine', { data: run.data, env: {}, repo: run.tracker, tracker })
+      .call(removeIdleBranches, { branches: { issue: graph.workflows.issue!.branch! } })
+      .finally(() => watching.stop());
+    expect(existsSync(run.path)).toBe(false);
+    expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
   });
 
   it('cleans an idle repository with only ended runs and their merged PR, looking up each branch once', async () => {
@@ -149,7 +184,7 @@ describe('landed checkout cleanup', () => {
     const branches: string[] = [];
     await engine.run(
       Effect.updateService(
-        Effect.andThen(scanIssuesAndRunningRuns(graph), scanIssuesAndRunningRuns(graph)),
+        Effect.andThen(scanAndRemoveIdle(graph), scanAndRemoveIdle(graph)),
         Subjects,
         observe({ branch: b => branches.push(b) })
       )
@@ -173,7 +208,7 @@ describe('landed checkout cleanup', () => {
         )
       )
     );
-    await engine.run(scanIssuesAndRunningRuns(graph));
+    await engine.run(scanAndRemoveIdle(graph));
     expect(existsSync(run.path)).toBe(false);
     expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
     expect((await engine.run(Effect.flatMap(Store, s => s.get('waiting-9'))))?.status).toBe('waiting');
@@ -319,9 +354,7 @@ describe('landed checkout cleanup', () => {
     const engine = services(run, []);
     await engine.run(Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' })));
     const fetched: number[] = [];
-    await engine.run(
-      Effect.updateService(scanIssuesAndRunningRuns(graph), Subjects, observe({ read: n => fetched.push(n) }))
-    );
+    await engine.run(Effect.updateService(scanAndRemoveIdle(graph), Subjects, observe({ read: n => fetched.push(n) })));
     expect(fetched).toEqual([]);
   });
 
@@ -385,7 +418,7 @@ describe('landed checkout cleanup', () => {
         other: { ...graph.workflows.issue!, name: 'other', branch: 'agentgraph/{parent}' },
       },
     };
-    await engine.run(scanIssuesAndRunningRuns(shared));
+    await engine.run(scanAndRemoveIdle(shared));
     expect(existsSync(run.path)).toBe(true);
     expect(git(run.origin, 'rev-parse', 'agentgraph/42')).toBe(run.head);
     await engine.run(
@@ -400,7 +433,7 @@ describe('landed checkout cleanup', () => {
         })
       )
     );
-    await engine.run(scanIssuesAndRunningRuns(shared));
+    await engine.run(scanAndRemoveIdle(shared));
     expect(existsSync(run.path)).toBe(false);
     expect(git(run.origin, 'branch', '--list', 'agentgraph/42')).toBe('');
   });
@@ -440,7 +473,7 @@ describe('landed checkout cleanup', () => {
       issuePath(run.tracker, 7),
       readFileSync(issuePath(run.tracker, 7), 'utf8').replace('state: open', 'state: closed')
     );
-    await engine.run(scanIssuesAndRunningRuns(selected));
+    await engine.run(scanAndRemoveIdle(selected));
     expect(existsSync(path)).toBe(false);
     expect(git(run.origin, 'branch', '--list', resolvedBranch)).toBe('');
   });
@@ -500,7 +533,7 @@ describe('landed checkout cleanup', () => {
     const fetched: number[] = [];
     await engine.run(
       Effect.updateService(
-        Effect.andThen(scanIssuesAndRunningRuns(graph), scanIssuesAndRunningRuns(graph)),
+        Effect.andThen(scanAndRemoveIdle(graph), scanAndRemoveIdle(graph)),
         Subjects,
         observe({ read: n => fetched.push(n) })
       )
@@ -570,7 +603,7 @@ describe('landed checkout cleanup', () => {
     const looked: string[] = [];
     const removed: string[] = [];
     const pass = Effect.updateService(
-      Effect.updateService(scanIssuesAndRunningRuns(graph), Subjects, observe({ branch: b => looked.push(b) })),
+      Effect.updateService(scanAndRemoveIdle(graph), Subjects, observe({ branch: b => looked.push(b) })),
       Sandbox,
       sandbox => ({
         ...sandbox,

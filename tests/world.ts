@@ -14,7 +14,9 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, result, seeded, start, wrapRequest } from './fixtures.ts';
-import { SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
+import { findSubjects, SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
+import { removeIdleBranches } from '../src/plugins/git.ts';
+import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { findUnansweredCalls } from '../src/run/events.ts';
 import { runInstruction } from '../src/run/instruction.ts';
@@ -210,6 +212,23 @@ export const driveStored = (flow: typeof w, r: Run, h: Graph) =>
 
 export const settleLongAgo = (id: string) =>
   Effect.flatMap(Store, s => Effect.flatMap(s.get(id), r => s.put({ ...r!, ended: '2026-10-16T00:00:02.000Z' })));
+
+export const removeIdle = (graph: Graph, mirror = '') =>
+  Effect.gen(function* () {
+    const sandbox = yield* Sandbox;
+    const store = yield* Store;
+    const branches = Object.entries(graph.workflows).flatMap(([name, w]) => (w.branch ? [[name, w.branch]] : []));
+    yield* removeIdleBranches({
+      mirror,
+      branches: Object.fromEntries(branches),
+      readBranches: sandbox.readBranches(),
+      removeBranch: sandbox.removeBranch,
+      listRuns: store.list(),
+      findPulls: branch => findSubjects({ branch }),
+    });
+  });
+
+export const scanAndRemoveIdle = (graph: Graph) => Effect.andThen(scanIssuesAndRunningRuns(graph), removeIdle(graph));
 
 export const fresh = (): Run =>
   begin(w, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });

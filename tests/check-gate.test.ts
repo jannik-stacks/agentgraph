@@ -61,6 +61,7 @@ const measureChecks = async (sessions: number, judged = false) => {
     readBranches: () => Effect.die('unexpected branch listing'),
     readHead: () => Effect.die('unexpected readHead'),
     removeBranch: () => Effect.die('unexpected cleanup'),
+    removeIdleBranches: () => Effect.die('unexpected cleanup'),
     writeGraph: () => Effect.die('unexpected graph save'),
     saveWorkspace: () => Effect.die('unexpected workspace save'),
     checkout: () => Effect.die('unexpected checkout'),

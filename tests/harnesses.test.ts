@@ -73,6 +73,7 @@ const session = (
     readBranches: () => Effect.die('unexpected branch listing'),
     readHead: () => Effect.die('readHead'),
     removeBranch: () => Effect.die('cleanup'),
+    removeIdleBranches: () => Effect.die('cleanup'),
     writeGraph: () => Effect.die('unexpected graph save'),
     saveWorkspace: () => Effect.die('unexpected workspace save'),
     checkout: () => Effect.die('checkout'),

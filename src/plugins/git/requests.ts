@@ -11,6 +11,10 @@ export const removeBranch = Rpc.make('git.removeBranch', {
   payload: { branch: Schema.String, base: Text, head: Text },
   error,
 });
+export const removeIdleBranches = Rpc.make('git.removeIdleBranches', {
+  payload: { branches: Schema.Record(Schema.String, Schema.String) },
+  error,
+});
 export const writeGraph = Rpc.make('git.writeGraph', {
   payload: { dir: Schema.String },
   success: Schema.String,

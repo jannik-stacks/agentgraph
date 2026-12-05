@@ -15,14 +15,16 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { Cause, Effect, Exit, Schema, type Scope, Semaphore } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { definePlugin, type RequestContext } from '../define.ts';
-import { CheckoutCredential, ReadCheckoutToken, ReadTracker } from '../subjects.ts';
-import { branchPrefix, gitIdentity, hostGit, readGit } from '../git.ts';
+import { CheckoutCredential, FindSubjects, ReadCheckoutToken, ReadTracker } from '../subjects.ts';
+import { type Issue, readIssueNumber } from '../event.ts';
+import { branchPrefix, gitIdentity, hostGit, isAgentBranch, readGit } from '../git.ts';
 import { createLock, isOwnerRunning, LockHeldError } from '../owner.ts';
 import { makePluginFiles } from '../plugin.ts';
 import { readDirOrEmpty, readOrUndefined, readSyncOrUndefined } from '../read.ts';
 import type { Sandbox } from '../sandbox.ts';
-import { CloseWorkspace, OpenWorkspace, Refused } from '../requests.ts';
-import { type Checkout, type SandboxError, makeInfraError } from '../types.ts';
+import { CloseWorkspace, engine, OpenWorkspace, Refused } from '../requests.ts';
+import { type Checkout, type Run, type SandboxError, makeInfraError } from '../types.ts';
+import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import * as push from './git/push.ts';
 import * as requests from './git/requests.ts';
 
@@ -507,6 +509,54 @@ const mirrorLocks = new Map<string, Semaphore.Semaphore>();
 const lockMirror = (mirror: string) =>
   mirrorLocks.get(mirror) ?? mirrorLocks.set(mirror, Semaphore.makeUnsafe(1)).get(mirror)!;
 
+const branchLocks = new Map<string, Semaphore.Semaphore>();
+export const lockBranch = (mirror: string, branch: string) => {
+  const key = `${mirror}\0${branch}`;
+  return branchLocks.get(key) ?? branchLocks.set(key, Semaphore.makeUnsafe(1)).get(key)!;
+};
+
+type ListedRun = Omit<Run, 'meta'>;
+
+export const removeIdleBranches = <E, F, R>(o: {
+  mirror: string;
+  branches: Readonly<Record<string, string>>;
+  readBranches: Effect.Effect<readonly string[], SandboxError>;
+  removeBranch: (input: Rpc.Payload<typeof requests.removeBranch>) => Effect.Effect<void, SandboxError>;
+  listRuns: Effect.Effect<readonly ListedRun[], E, R>;
+  findPulls: (branch: string) => Effect.Effect<readonly Pick<Issue, 'state' | 'pull'>[], F, R>;
+}) =>
+  Effect.gen(function* () {
+    const kept = yield* o.listRuns;
+    const names = yield* o.readBranches.pipe(Effect.catch(e => Effect.as(Effect.logWarning('local branches', e), [])));
+    const uses = (branch: string) => (r: ListedRun) => {
+      if (r.checkout) return r.checkout.branch === branch;
+      const template = o.branches[r.workflow];
+      return !!template && isTemplateBranch(template, branch, readIssueNumber(r.subject));
+    };
+    const removeIdle = (branch: string, using: readonly ListedRun[]) =>
+      Effect.gen(function* () {
+        if ((yield* o.listRuns).filter(uses(branch)).some(r => !isRunDone(r) || r.pendingChecks)) return;
+        const pull = (yield* o
+          .findPulls(branch)
+          .pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped PR lookup ${branch}`, e), [])))).find(
+          t => t.state === 'merged' && t.pull?.branch === branch
+        )?.pull;
+        yield* o
+          .removeBranch({
+            branch,
+            base: using.some(r => !r.checkout)
+              ? undefined
+              : (pull?.base ?? using.reduce((a, b) => (a.started > b.started ? a : b)).checkout!.base),
+            head: pull?.head,
+          })
+          .pipe(Effect.catch(e => Effect.logWarning(`checkout cleanup ${branch}`, e)));
+      });
+    for (const branch of names.filter(isAgentBranch)) {
+      const using = kept.filter(uses(branch));
+      if (using.length) yield* lockBranch(o.mirror, branch).withPermits(1)(removeIdle(branch, using));
+    }
+  });
+
 const configured = new Set<string>();
 
 const removeOpened = (data: string, { dir, mirror }: typeof Opened.Type) =>
@@ -732,7 +782,9 @@ export const makeGitCalls = (o: {
 
   return {
     ...workspaceCalls,
-    open: prepare,
+    mirror,
+    open: (at: Rpc.Payload<typeof OpenWorkspace>) =>
+      at.branch ? lockBranch(mirror, at.branch).withPermits(1)(prepare(at)) : prepare(at),
     readHead: ({ ref }) =>
       Effect.gen(function* () {
         yield* fetch;
@@ -743,7 +795,7 @@ export const makeGitCalls = (o: {
     removeBranch: ({ branch, base, head }) =>
       lock.withPermits(1)(removeMirrorBranch(mirror, branch, toRef(base), head, o.data)),
     writeGraph: ({ dir }) => ensureGraphRef(mirror, dir),
-  } satisfies Partial<Sandbox['Service']> & Record<'open', unknown>;
+  } satisfies Partial<Sandbox['Service']> & Record<'open' | 'mirror', unknown>;
 };
 
 const runGit = <A>(effect: Effect.Effect<A, SandboxError>, { signal }: { signal: AbortSignal }) =>
@@ -789,6 +841,27 @@ export default definePlugin({
     'git.readBranches': async (_, context) => runGit((await openMirror(context)).readBranches(), context),
     'git.readHead': async (input, context) => runGit((await openMirror(context)).readHead(input), context),
     'git.removeBranch': async (input, context) => runGit((await openMirror(context)).removeBranch(input), context),
+    'git.removeIdleBranches': async ({ branches }, context) => {
+      const data = readDataDir(context.files);
+      const instance = (await context.call(engine.readInstances, undefined)).find(i => i.data === data)?.name;
+      if (instance === undefined) return;
+      const calls = await openMirror(context);
+      const ask = <A>(f: () => Promise<A>) =>
+        Effect.tryPromise({
+          try: f,
+          catch: e => makeInfraError(readMessage(e)),
+        });
+      await runGit(
+        removeIdleBranches({
+          ...calls,
+          branches,
+          readBranches: calls.readBranches(),
+          listRuns: ask(() => context.call(engine.listRuns, { instance })),
+          findPulls: branch => ask(() => context.call(FindSubjects, { branch })),
+        }),
+        context
+      );
+    },
     'git.writeGraph': async (input, context) => runGit((await openMirror(context)).writeGraph(input), context),
     'git.saveWorkspace': (input, context) => runGit(workspaceCalls.saveWorkspace(input), context),
     'git.readSnapshot': (input, context) => runGit(workspaceCalls.readSnapshot(input), context),
