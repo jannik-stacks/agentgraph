@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { Icon } from '../icons.tsx';
 import { selectedStepAtom } from '../state.ts';
 import { cx, IconButton, Tooltip } from '../ui.tsx';
-import type { Check } from '../../../src/types.ts';
+import type { Check } from '../../../src/schemas.ts';
 
 export const Section = ({ title, tip, children }: { title: string; tip?: string; children: React.ReactNode }) => (
   <section className="space-y-1.5">
