@@ -61,7 +61,7 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offe
   if (m.kind === 'closed' && issue?.state === 'merged') return [];
   const pull = issue?.pull?.branch;
   const runs = pull ? all.filter(r => r.branch === pull) : own;
-  const merges = m.kind === 'closed' ? events.filter(n => n.kind === 'merged' && n.trusted && n.at >= m.at) : [];
+  const merges = m.kind === 'closed' ? events.filter(n => n.kind === 'merged' && n.trusted) : [];
   const merged = await Promise.all(merges.map(async n => (await read(n.issue)).pull?.branch));
   let taken = true;
   for (const r of runs) {

@@ -257,10 +257,15 @@ describe('pull request moves', () => {
     expect(merged.calls).toEqual([]);
   });
 
-  it('passes a run whose pull request merged just after its issue closed, and does not stop it', async () => {
+  it('passes a run whose pull request merged in the same pass as its issue closed, in either order, and does not stop it', async () => {
     const closed = event('closed', { at: ago(2000) });
     const merged = event('merged', { issue: 8, at: ago(1000) });
     expect((await takeMoves([closed, merged])).calls).toEqual([['moveRun', { ...id, reply: 8, move: 'pass' }]]);
+    const mergedFirst = event('merged', { issue: 8, at: ago(2000) });
+    const closedAfter = event('closed', { at: ago(1000) });
+    expect((await takeMoves([mergedFirst, closedAfter])).calls).toEqual([
+      ['moveRun', { ...id, reply: 8, move: 'pass' }],
+    ]);
   });
 
   it('keeps a move while the engine holds no runs yet, so runs restored later still get it', async () => {
