@@ -12,6 +12,8 @@ import workflow from '../src/plugins/workflow.ts';
 
 type View = typeof RunView.Type;
 
+const done = 'Text.\n\n## Done when\n\nIt is there.';
+
 const run = (step: string, more: object = {}) =>
   ({
     id: 'r1',
@@ -32,10 +34,12 @@ const placed = (step: string, more: object = {}) =>
   run(step, { branch: 'agentgraph/7', checkout: { base: 'main' }, title: 'Add hello', ...more });
 const foreign = (step: string, more = {}) => run(step, { subject: { plugin: 'github', id: '7' }, ...more });
 
-const makeWorld = (o: { find?: (f: SubjectFilter) => Issue[]; ensure?: string[] } = {}) => {
+const makeWorld = (
+  o: { find?: (f: SubjectFilter) => Issue[]; ensure?: string[]; read?: (n: number) => Partial<Issue> } = {}
+) => {
   const lines: string[] = [];
   const tracker: StatusTracker = {
-    read: () => Effect.die('unused'),
+    read: n => Effect.sync(() => ({ number: n, ...o.read?.(n) }) as never),
     find: f => Effect.sync(() => o.find?.(f) ?? []),
     setStatus: () => Effect.void,
     setHeader: () => Effect.void,
@@ -74,6 +78,26 @@ describe('outcome tools', () => {
     await expect(w.tools.merge.run({ number: 4, head: 'abc' }, at)).resolves.toContain('lands');
   });
 
+  it('refuses an issue without relation that a filed part would be refused for, or with a protected label', async () => {
+    const parents: Record<number, number> = { 9: 8, 8: 6, 6: 5 };
+    const w = makeWorld({ read: n => (n === 7 ? {} : { ...(parents[n] && { parent: parents[n] }) }) });
+    const at = w.at(run('implement'));
+    await expect(w.tools.issue.run({ title: 'Loose', body: 'Text.' }, at)).rejects.toThrow(
+      'Loose: say when it is done under a "## Done when" heading'
+    );
+    await expect(w.tools.issue.run({ title: 'Loose', body: done, labels: ['agent'] }, at)).rejects.toThrow(
+      'only a human adds or removes agent'
+    );
+    await expect(w.tools.issue.run({ title: 'Loose', body: done, parent: 9 }, at)).rejects.toThrow(
+      '#9 sits 3 issues deep; split it by hand'
+    );
+    await expect(w.tools.issue.run({ title: 'Loose', body: done, parent: 8 }, at)).resolves.toContain('lands');
+    const hidden = makeWorld({ read: n => (n === 7 ? { withheld: true } : {}) });
+    await expect(hidden.tools.issue.run({ title: 'Loose', body: done }, hidden.at(run('implement')))).rejects.toThrow(
+      '#7 is withheld text from an outsider'
+    );
+  });
+
   it('freezes only the drafts of the attempt in progress', async () => {
     const w = makeWorld();
     const tried = (attempt: string) => run('implement', { attempt });
@@ -101,8 +125,8 @@ describe('outcome tools', () => {
 
   it('keeps the drafts of two instances with the same run id apart', async () => {
     const w = makeWorld();
-    await w.tools.issue.run({ title: 'Main', body: '' }, w.at(run('implement')));
-    await w.tools.issue.run({ title: 'Other', body: '' }, w.at(run('implement', { instance: 'other' })));
+    await w.tools.issue.run({ title: 'Main', body: done }, w.at(run('implement')));
+    await w.tools.issue.run({ title: 'Other', body: done }, w.at(run('implement', { instance: 'other' })));
     const titles = (instance: string) => w.stored(instance).map((d: { draft: { title: string } }) => d.draft.title);
     expect(titles('main')).toEqual(['Main']);
     expect(titles('other')).toEqual(['Other']);

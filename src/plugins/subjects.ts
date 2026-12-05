@@ -136,7 +136,7 @@ const findWriteFirst =
         )
       : write(payload, host);
 
-const deepest = 3;
+export const deepest = 3;
 
 const isPart = (p: IssueProposal): p is Extract<IssueProposal, { relation: 'part' }> => p.relation === 'part';
 

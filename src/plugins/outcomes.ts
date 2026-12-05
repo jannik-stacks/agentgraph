@@ -5,6 +5,7 @@ import { isRecord } from '../meta.ts';
 import { CommentId, Drafted, IssueProposal } from '../proposal.ts';
 import { Refused, type RunView } from '../requests.ts';
 import { takeDrafts, writeDraft } from './drafts.ts';
+import { deepest } from './subjects.ts';
 import { type Open, findTracker, type StatusTracker, StatusSettings } from './status.ts';
 
 const Names = Schema.optionalKey(Schema.Array(Schema.String));
@@ -80,7 +81,27 @@ const makeDraft = (run: View, tool: Tool, input: Input<Tool>) => {
   throw new Refused({ reason: tool === 'issue' ? issueShape : `${tool}: ${decoded.failure.message}` });
 };
 
-const findRefusal = async (run: View, draft: Drafted, opened: NonNullable<Awaited<ReturnType<typeof findTracker>>>) => {
+type Opened = NonNullable<Awaited<ReturnType<typeof findTracker>>>;
+
+const findIssueRefusal = async (
+  run: View,
+  draft: Exclude<Extract<Drafted, { kind: 'issue' }>, { relation: unknown }>,
+  opened: Opened
+) => {
+  if (!/^## Done when[ \t]*\r?$/im.test(draft.body))
+    return `${draft.title}: say when it is done under a "## Done when" heading`;
+  const labels = findLabelRefusal({ kind: 'label', add: draft.labels ?? [] }, readMarks(opened.instance.on));
+  if (labels) return labels;
+  const read = (n: number) => Effect.runPromise(opened.tracker.read(n));
+  if ((await read(Number(run.subject.id))).withheld) return `#${run.subject.id} is withheld text from an outsider`;
+  let depth = 0;
+  for (let k = draft.parent && (await read(draft.parent)).parent; k !== undefined && depth < deepest; depth++)
+    k = (await read(k)).parent;
+  return depth >= deepest ? `#${draft.parent} sits ${depth} issues deep; split it by hand` : undefined;
+};
+
+const findRefusal = async (run: View, draft: Drafted, opened: Opened) => {
+  if (draft.kind === 'issue' && !('relation' in draft)) return findIssueRefusal(run, draft, opened);
   if (draft.kind === 'label') return findLabelRefusal(draft, readMarks(opened.instance.on));
   if (draft.kind !== 'merge') return undefined;
   const own = run.branch ? (await findPr(opened.tracker, run.branch))?.number : undefined;
