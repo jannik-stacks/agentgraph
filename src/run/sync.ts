@@ -302,8 +302,7 @@ const answerRuns = (s: SyncState) =>
             return yield* writeRun(graph, run.retried ? parked : { ...settled.run, retried: true });
           }
           const next = transition(w, settled.run, settled.outcome ?? outcome);
-          const moved = { ...next, ...(isRunDone(next) && { ended: last }) };
-          yield* s.record(run, outcome, pickMovedRun(run, moved));
+          yield* s.record(run, outcome, pickMovedRun(run, { ...next, ...(isRunDone(next) && { ended: last }) }));
           if (!aside) yield* writeTakenEvents(run, took);
         })
       );
