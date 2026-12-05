@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { runSteps } from '../src/run/steps.ts';
 
 import { Session } from '../src/session.ts';
-import { fileStore } from '../src/store.ts';
+import { fileStore, startRun } from '../src/store.ts';
+import { runStatusHooks } from '../src/run/live.ts';
 import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
@@ -264,12 +265,12 @@ export default makePlugin({
       hostSandbox(where.origin),
       session
     );
+    const run = begin(workflow, { id, subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     const done = await Effect.runPromise(
-      runSteps(
-        workflow,
-        begin(workflow, { id, subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
-        graph
-      ).pipe(Effect.provide(layer))
+      startRun(run, r => Effect.as(runStatusHooks(graph, r), r)).pipe(
+        Effect.andThen(runSteps(workflow, run, graph)),
+        Effect.provide(layer)
+      )
     );
     const opened = readTrace(where.data, id).flatMap(line =>
       'plugin' in line && line.plugin === 'folder' ? [{ step: line.step, ...(line.data as object) }] : []

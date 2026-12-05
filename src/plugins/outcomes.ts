@@ -155,7 +155,7 @@ const traceLanded = async (run: View, p: Pending, tracker: StatusTracker, c: Con
     .call(engine.writeTrace, {
       id: run.id,
       ...(run.instance !== undefined && { instance: run.instance }),
-      data: { tool: p.tool, by: p.by, ...(pr && { pr }) },
+      data: { tool: p.tool, by: p.by, step: p.step, ...(pr && { pr }) },
     })
     .catch((e: unknown) => c.log(`trace of ${p.tool} for run ${run.id}: ${String(e)}`));
 };

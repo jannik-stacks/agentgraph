@@ -97,7 +97,7 @@ describe('required outcomes', () => {
     down = false;
     await writePendingOutcomes('main', w.context);
     expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'comment', body: 'Added hello.' }]);
-    expect(w.traced).toEqual([{ tool: 'comment', by: 'agent' }]);
+    expect(w.traced).toEqual([{ tool: 'comment', by: 'agent', step: 'implement' }]);
     expect(w.stored().pending).toBeUndefined();
   });
 
