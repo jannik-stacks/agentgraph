@@ -40,6 +40,8 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     return graph.workflows[run.workflow] ? yield* writeRun(graph, run) : run;
   }).pipe(Effect.scoped);
 
+const readShown = (r: Run) => JSON.stringify([r.status, r.step, r.waiting, r.reason]);
+
 export const writeRun = (graph: Graph, given: Run) =>
   Effect.gen(function* () {
     const store = yield* Store;
@@ -53,8 +55,9 @@ export const writeRun = (graph: Graph, given: Run) =>
       ...(isRunDone(given) && !given.ended && { ended: new Date().toISOString() }),
       ...(pending && { pendingComments: true as const }),
     };
-    yield* runStatusHooks(graph, run, before && { status: before.status, step: before.step });
     yield* store.put(run);
+    if (!before || readShown(before) !== readShown(run))
+      yield* runStatusHooks(graph, run, before && { status: before.status, step: before.step });
     return run;
   }).pipe(useRunLink(given));
 

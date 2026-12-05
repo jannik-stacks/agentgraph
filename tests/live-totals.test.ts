@@ -336,4 +336,39 @@ describe('run changes', () => {
     expect(order.indexOf('status implement')).toBeGreaterThan(order.indexOf('session 1'));
     expect(order.indexOf('status implement')).toBeLessThan(order.indexOf('session 2'));
   });
+
+  it('saves the run before it calls the status hook', async () => {
+    const where = world();
+    const saved: string[] = [];
+    const hooked = addTestHook(graph, {
+      name: 'reader',
+      on: {
+        status: async ({ run }: { run: { id: string; step: string; status: string } }) => {
+          const read = Effect.flatMap(Store, s => s.get(run.id));
+          const stored = await Effect.runPromise(Effect.provide(read, fileStore(where.data)));
+          saved.push(`${run.step} ${run.status}: ${stored?.step} ${stored?.status}`);
+        },
+      },
+    });
+    const { run } = services(where, [
+      [start('t1'), reply({ kind: 'comment', body: 'Brief' })],
+      [start('i1'), reply({ kind: 'ask', question: 'Which file?' })],
+    ]);
+    await run(driveStored(w, fresh(), hooked));
+    expect(saved).toEqual(['implement running: implement running', 'implement waiting: implement waiting']);
+  });
+
+  it('calls the status hook only when the status or the step changes', async () => {
+    const where = world();
+    const { calls, hooked } = recording();
+    const { run } = services(where, [
+      [start('t1'), reply({ kind: 'comment', body: 'Brief' })],
+      [start('i1'), reply({ kind: 'ask', question: 'Which file?' })],
+    ]);
+    await run(driveStored(w, fresh(), hooked));
+    expect(calls).toEqual([
+      { step: 'implement', status: 'running', from: { step: 'triage', status: 'running' } },
+      { step: 'implement', status: 'waiting', from: { step: 'implement', status: 'running' } },
+    ]);
+  });
 });
