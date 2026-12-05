@@ -170,9 +170,6 @@ export const findAnswerer = (w: Workflow, step: string) => {
   return to && 'agent' in to.does ? { wait, to, agent: to.does.agent } : undefined;
 };
 
-export const isAnsweredBy = (w: Workflow, r: Run, m: Pick<Event, 'at'>) =>
-  !isRunDone(r) || w.steps.some(isHumanWaitStep) || m.at <= (r.ended ?? '');
-
 export const pickEventOutcome = (
   graph: Graph,
   w: Workflow,

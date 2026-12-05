@@ -18,7 +18,7 @@ import {
   queueVerbCall,
   startProposedRun,
 } from './start.ts';
-import { findRouter, isAnsweredBy, runCallWaiters, writeReceivedEvents } from './events.ts';
+import { findRouter, runCallWaiters, writeReceivedEvents } from './events.ts';
 import { formatCause, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 
@@ -101,9 +101,10 @@ const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
     if (run.workflow === findRouter(graph)?.name) return yield* refuse(`the router run ${run.id} takes no answer`);
     const step = w.steps.find(s => s.name === run.step);
     const human = step !== undefined && isHumanWaitStep(step);
-    if (run.status === 'waiting' && run.waiting && !human) return yield* refuse(`run ${run.id} takes no answer now`, true);
+    if (run.status === 'waiting' && run.waiting && !human) return yield* refuse(`run ${run.id} is busy`, true);
     if (!isRunDone(run)) return undefined;
-    if (!isAnsweredBy(w, run, call)) return yield* refuse(`nothing can answer run ${run.id}`);
+    if (!w.steps.some(isHumanWaitStep) && call.at > (run.ended ?? ''))
+      return yield* refuse(`nothing can answer run ${run.id}`);
     const locked = yield* readLockedRun(run.id);
     if (!locked) return yield* refuse(`run ${run.id} is busy`, true);
     yield* queueVerbCall(locked, { ...call, issue: call.issue ?? readIssueNumber(run.subject) }, meta);
