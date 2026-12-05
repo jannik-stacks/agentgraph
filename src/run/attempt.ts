@@ -27,7 +27,7 @@ import { Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
 import { readSubject, type TrackerError } from '../subjects.ts';
-import { Store, type StoreError } from '../store.ts';
+import { Store, StoreError, writeFileAtomic } from '../store.ts';
 import { type Applied, type Event, findMergeRefusal } from '../event.ts';
 import {
   pickNewest,
@@ -53,7 +53,7 @@ import {
   startProposedRun,
 } from './start.ts';
 import { type Services, makeAgentSessionSpec, runShell, runSession } from './execute.ts';
-import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks } from './check.ts';
+import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks, getFrozenPath } from './check.ts';
 import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';
 import {
   getOperationKey,
@@ -545,12 +545,14 @@ export const runAttempt = (
       return { failure: makeInfraError(`the agent is blocked: ${blocked.runner}`), run: tried, tree };
     if ('outcome' in verdict) return done(verdict.outcome, tried);
     const { world, back, problems, answered } = verdict;
-    if (!answered)
-      yield* store.trace(run.id, {
-        at: new Date().toISOString(),
-        step: step.name,
-        frozen: { proposals: world, drafts },
+    if (!answered && run.attempt) {
+      const path = getFrozenPath(store.getRunDir(run.id), run.attempt);
+      yield* Effect.try({
+        try: () => writeFileAtomic(path, { proposals: world, drafts }),
+        catch: cause => new StoreError({ path, cause }),
       });
+      yield* store.trace(run.id, { at: new Date().toISOString(), step: step.name, frozen: { attempt: run.attempt } });
+    }
     const checked = answered
       ? { outcome: { kind: 'pass' } as const }
       : yield* Effect.raceFirst(

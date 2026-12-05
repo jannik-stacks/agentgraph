@@ -1,6 +1,6 @@
 import { join } from 'node:path';
-import { writeFile } from 'node:fs/promises';
-import { Effect, Stream, Result } from 'effect';
+import { readFile, writeFile } from 'node:fs/promises';
+import { Effect, Schema, Stream, Result } from 'effect';
 import {
   type Result as ResultValue,
   defaultReturns,
@@ -11,7 +11,7 @@ import {
 } from '../result.ts';
 import { sandboxPaths, Sandbox } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
-import { Store, type StoreError } from '../store.ts';
+import { Store, StoreError } from '../store.ts';
 import { transcript, formatSqueezed } from '../context.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Step, type Workflow, getStepReturns, formatParagraphs } from '../workflow.ts';
@@ -24,7 +24,15 @@ import { readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
 import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
 import { type Check, SessionStop } from '../schemas.ts';
-import { type CheckEntry, type Checkout, type Outcome, type Run, type RunRecord, type Trace } from '../types.ts';
+import {
+  type CheckEntry,
+  type Checkout,
+  Frozen,
+  type Outcome,
+  type Run,
+  type RunRecord,
+  type Trace,
+} from '../types.ts';
 import { type TrackerError } from '../subjects.ts';
 import { type CommandExit, type SandboxError, makeInfraError } from '../exec.ts';
 
@@ -32,6 +40,21 @@ const getTraceFiles = (dir: string) => ({
   AGENTGRAPH_TRACES: join(dir, 'traces.md'),
   AGENTGRAPH_RUN_TRACE: join(dir, 'trace.jsonl'),
 });
+
+export const getFrozenPath = (runDir: string, attempt: string) => join(runDir, 'frozen', `${attempt}.json`);
+
+const readFrozen = (runDir: string, lines: readonly Trace[]) => {
+  const last = lines.findLastIndex(t => 'frozen' in t);
+  const line = lines[last];
+  if (!line || !('frozen' in line)) return Effect.succeed({ proposals: [], drafts: [] });
+  if (lines.slice(last).some(t => 'prompt' in t))
+    return Effect.succeed({ findings: 'the last attempt froze no proposals or drafts' });
+  const path = getFrozenPath(runDir, line.frozen.attempt);
+  return Effect.tryPromise({
+    try: async () => Schema.decodeUnknownSync(Frozen)(JSON.parse(await readFile(path, 'utf8'))),
+    catch: cause => new StoreError({ path, cause }),
+  });
+};
 
 const getCheckFiles = (dir: string) => ({
   AGENTGRAPH_PROPOSALS: join(dir, 'proposals.json'),
@@ -393,7 +416,7 @@ const caught = <A, R>(e: Effect.Effect<A, SandboxError | SessionStop | TrackerEr
     err._tag === 'StoreError' ? Effect.fail(err) : Effect.succeed({ findings: formatFailure(err) })
   );
 
-const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string, lines: readonly Trace[]) =>
+const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string, frozen: typeof Frozen.Type) =>
   Effect.gen(function* () {
     const sandbox = yield* Sandbox;
     const made = yield* sandbox.checkout(traces ? {} : { run: run.id }, graph);
@@ -406,8 +429,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string, li
       ...(run.subject && { subject: run.subject }),
       context: formatParagraphs([run.title, run.body]),
       reply,
-      proposals: [],
-      ...lines.flatMap(t => ('frozen' in t ? [t.frozen] : [])).at(-1),
+      ...frozen,
       ...(run.answers && { answers: run.answers }),
     };
     yield* writeCheckFiles(left, true);
@@ -427,14 +449,17 @@ export const runChecksOnEndedRun = (
     const reply =
       lines.flatMap(t => ('sessionEvent' in t && t.sessionEvent.type === 'end' ? [t.sessionEvent.final] : [])).at(-1) ??
       '';
+    const frozen = yield* readFrozen(store.getRunDir(run.id), lines);
+    const snapshot = 'findings' in frozen ? { proposals: [], drafts: [] } : frozen;
     const opened = {
-      traces: yield* Effect.cached(caught(reopen(graph, run, true, reply, lines))),
-      files: yield* Effect.cached(caught(reopen(graph, run, false, reply, lines))),
+      traces: yield* Effect.cached(caught(reopen(graph, run, true, reply, snapshot))),
+      files: yield* Effect.cached(caught(reopen(graph, run, false, reply, snapshot))),
     };
     const traced = lines.some(t => 'session' in t);
     const runEnded = (check: Graph['checks'][string] | undefined, name: string) =>
       Effect.gen(function* () {
         if (!check) return { findings: `the graph has no check ${name}` };
+        if ('findings' in frozen) return frozen;
         if (check.reads === 'traces' && !traced) return { na: true as const, findings: 'the run has no trace' };
         if (check.reads !== 'traces' && run.startCommit === undefined)
           return { na: true as const, findings: 'the run kept no change' };

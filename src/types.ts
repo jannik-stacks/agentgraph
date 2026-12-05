@@ -145,6 +145,11 @@ export type Checkout = typeof Checkout.Type & {
 
 const LineFields = { at: Schema.String, step: Schema.String };
 
+export const Frozen = Schema.Struct({
+  proposals: Schema.Array(Proposal),
+  drafts: Schema.Array(Schema.Struct({ plugin: Schema.String, draft: Schema.Unknown })),
+});
+
 export const Trace = Schema.Union([
   Schema.Struct({
     ...LineFields,
@@ -182,13 +187,7 @@ export const Trace = Schema.Union([
   }),
   Schema.Struct({ ...LineFields, applied: Applied }),
   Schema.Struct({ ...LineFields, plugin: Schema.NonEmptyString, data: JsonValue }),
-  Schema.Struct({
-    ...LineFields,
-    frozen: Schema.Struct({
-      proposals: Schema.Array(Proposal),
-      drafts: Schema.Array(Schema.Struct({ plugin: Schema.String, draft: Schema.Unknown })),
-    }),
-  }),
+  Schema.Struct({ ...LineFields, frozen: Schema.Struct({ attempt: Schema.String }) }),
   Schema.Struct({
     ...LineFields,
     outcome: Outcome,

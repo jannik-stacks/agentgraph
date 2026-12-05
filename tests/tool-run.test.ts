@@ -1,6 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -297,9 +297,15 @@ export default definePlugin({
     };
     const later = async (names: string[]) => {
       await Effect.runPromise(runLaterChecks(graph, id, names).pipe(Effect.provide(layer)));
-      return readChecks(where.data, id).flatMap(e => (e.later ? [{ check: e.check.check, pass: e.check.pass }] : []));
+      return readChecks(where.data, id).flatMap(e => (e.later ? [e.check] : []));
     };
-    return { done, listed, opened, issue, asked, events, retry, later };
+    const trace = () => readTrace(where.data, id);
+    const startAnother = () =>
+      appendFileSync(
+        join(where.data, id, 'trace.jsonl'),
+        JSON.stringify({ ...trace().find(t => 'prompt' in t), at: new Date().toISOString() }) + '\n'
+      );
+    return { done, listed, opened, issue, asked, events, retry, later, trace, startAnother };
   };
 
   it('opens the pull request the agent asked for with folder_openPr once the step passes', async () => {
@@ -379,7 +385,24 @@ export default definePlugin({
       }
     );
     expect(done).toMatchObject({ status: 'done' });
-    expect(await later(['drafted'])).toEqual([{ check: 'drafted', pass: true }]);
+    expect(await later(['drafted'])).toMatchObject([{ check: 'drafted', pass: true }]);
+  });
+
+  it('keeps a frozen snapshot out of the trace and refuses to mix it into a later attempt', async () => {
+    const { done, later, trace, startAnother } = await runOpening(
+      'tool-stale',
+      '  implement: { agent: implementor, checks: [drafted] }',
+      [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }],
+      ['folder.comment'],
+      '',
+      { 'checks/drafted.md': '---\nrun: grep -q Added "$AGENTGRAPH_DRAFTS"\nmode: block\n---\n' }
+    );
+    expect(done).toMatchObject({ status: 'done' });
+    expect(trace().flatMap(t => ('frozen' in t ? [t.frozen] : []))).toEqual([{ attempt: expect.any(String) }]);
+    startAnother();
+    expect(await later(['drafted'])).toMatchObject([
+      { check: 'drafted', pass: false, findings: 'the last attempt froze no proposals or drafts' },
+    ]);
   });
 
   it('lands the drafts of a step once when a status hook fails on that step and is asked again', async () => {
