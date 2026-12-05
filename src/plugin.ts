@@ -75,8 +75,7 @@ export const readPluginHost = (env: Record<string, readonly string[]>) =>
 export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
   readonly key: K | undefined;
   readonly repo: string;
-  readonly run?: string;
-  readonly instance?: string;
+  readonly run?: Rpc.Payload<Requests['session.checked']>['run'];
   readonly tracker?: RequestHost['tracker'];
   readonly readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
 } & Pick<RequestHost, 'call' | 'send'> &
@@ -470,7 +469,7 @@ export const readPlugins = async (
               key: readKey(c.key),
               signal: abortSignal ?? new AbortController().signal,
             };
-            const payload = { id: c.run, ...(c.instance !== undefined && { instance: c.instance }), tool, input };
+            const payload = { ...c.run, tool, input };
             return runRequest(qualified, CallTool, 'encode', payload, encoded => called!.hook(encoded, host));
           },
         }),

@@ -151,9 +151,11 @@ export const SessionResult = Schema.UndefinedOr(
   })
 );
 
+const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) };
+
 const SessionChecked = Rpc.make('session.checked', {
   payload: {
-    run: Schema.Struct({ id: Schema.String, instance: Schema.optionalKey(Schema.String) }),
+    run: Schema.Struct(RunId),
     labels: Schema.optionalKey(Schema.Array(Schema.String)),
     events: Schema.optionalKey(Schema.Array(Event)),
     spend: Spend,
@@ -191,7 +193,6 @@ const InstancesChanged = Rpc.make('instances.changed', {
   error: Refused,
 });
 
-const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) };
 const Why = { why: Schema.NonEmptyString };
 const Step = { step: Schema.optionalKey(Schema.NonEmptyString) };
 const SubjectNumber = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/));

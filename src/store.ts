@@ -73,6 +73,8 @@ export const writeFileAtomic = (path: string, v: unknown, o: { mode?: number; si
 
 export const checkLogs = ['all', 'failed', 'off'] as const;
 
+export const getRunInstance = (runDir: string) => basename(dirname(dirname(runDir)));
+
 export class Store extends Context.Service<
   Store,
   InstanceHost['store'] & {

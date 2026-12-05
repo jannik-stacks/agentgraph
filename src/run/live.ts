@@ -1,10 +1,10 @@
-import { basename, dirname } from 'node:path';
+import { dirname } from 'node:path';
 import { Context, Effect, Option } from 'effect';
 import type { Graph } from '../folder.ts';
 import { readTotal, readTotalTail, type Total, writeTotal } from './totals.ts';
 import { findMismatch, type Watch } from '../result.ts';
 import { sent } from '../requests.ts';
-import { startTraceWatch, Store } from '../store.ts';
+import { getRunInstance, startTraceWatch, Store } from '../store.ts';
 import { Subjects } from '../subjects.ts';
 import { formatCause, makeInfraError, type Run, SessionStop, type StoreError } from '../types.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';
@@ -29,11 +29,11 @@ const failed = new Set<string>();
 export const readRunView = (graph: Graph, run: Run) =>
   Effect.gen(function* () {
     const { tracker } = yield* Subjects;
-    const data = dirname((yield* Store).getRunDir(run.id));
+    const runDir = (yield* Store).getRunDir(run.id);
     const served = findServedInstance({
-      name: basename(dirname(data)),
+      name: getRunInstance(runDir),
       repo: graph.repo,
-      data,
+      data: dirname(runDir),
       graph,
       tracker: tracker.plugin,
       ...(tracker.dir !== undefined && { dir: tracker.dir }),

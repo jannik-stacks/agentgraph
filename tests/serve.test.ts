@@ -194,10 +194,16 @@ describe('a plugin listed with container', () => {
     const host = registry.openRequests('tooled', { data, env: {} });
     const context = { ...registry.contexts.tooled!({ data, env: {} }), ...host, repo: 'r', key: undefined };
     await expect(
-      shout.tool.execute!({ text: 'hi' }, { toolCallId: 'c', messages: [], context: { ...context, run: 'missing' } })
+      shout.tool.execute!(
+        { text: 'hi' },
+        { toolCallId: 'c', messages: [], context: { ...context, run: { id: 'missing' } } }
+      )
     ).rejects.toThrow('no run missing');
     await expect(
-      shout.tool.execute!({ text: 1 }, { toolCallId: 'c', messages: [], context: { ...context, run: 'missing' } })
+      shout.tool.execute!(
+        { text: 1 },
+        { toolCallId: 'c', messages: [], context: { ...context, run: { id: 'missing' } } }
+      )
     ).rejects.toThrow('tooled.shout: Expected string');
   });
 
@@ -215,7 +221,7 @@ describe('a plugin listed with container', () => {
     const context = { ...registry.contexts.tooled!({ data, env: {} }), ...host, send, repo: 'r', key: undefined };
     const where = registry.tools['tooled.where']!.tool.execute!(
       {},
-      { toolCallId: 'c', messages: [], context: { ...context, run: 'r1', instance: 'other', subject } }
+      { toolCallId: 'c', messages: [], context: { ...context, run: { id: 'r1', instance: 'other' }, subject } }
     );
     await expect(where).resolves.toBe('other r1 on #7');
     expect(asked).toEqual([{ id: 'r1', instance: 'other' }]);
