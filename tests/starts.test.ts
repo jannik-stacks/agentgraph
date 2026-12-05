@@ -252,6 +252,17 @@ describe('pull request moves', () => {
     expect((await takeMoves([event('comment', review('also this', 'c'))], { live: false })).keys).toEqual(['7:c']);
   });
 
+  it('takes a comment again once its body, edit marker or trust verdict changes', async () => {
+    const dir = tmp('moves');
+    const said = event('comment', { id: 'c', trusted: false, ...review('also this', 'c') });
+    const trusted = { ...said, trusted: true };
+    const edited = { ...trusted, ...review('also that', 'c', { edited: ago(500) }) };
+    const keys = [];
+    for (const m of [said, trusted, trusted, edited, edited])
+      keys.push((await takeMoves([m], { live: false, dir })).keys);
+    expect(keys).toEqual([[], ['7:c'], [], [`7:c:${edited.comment.edited}`], []]);
+  });
+
   it('stops on a close, and not on the close of a merged pull request', async () => {
     expect((await takeMoves([event('closed')])).calls).toEqual([['stopRun', { ...id, why: 'closed' }]]);
     const merged = await takeMoves([event('closed', { issue: 8 })], { issue: { state: 'merged' } });

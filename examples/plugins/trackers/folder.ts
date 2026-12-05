@@ -115,7 +115,7 @@ const takeStarts = definePlugin({
             actor: m.actor,
             comment: c.id,
             at: m.at,
-            ...(c.edited && { edited: true }),
+            ...(c.edited && { edited: c.edited }),
             ...(under && { under }),
             ...(branch && { branch }),
           }).catch((e: unknown): { command?: string; refused?: string } | undefined => {

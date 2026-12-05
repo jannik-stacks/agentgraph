@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { Schema } from 'effect';
 import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
@@ -14,6 +15,14 @@ export const settledLookbackMs = 86_400_000;
 type Write = (issue: number, proposal: Proposal) => Promise<unknown>;
 
 const formatKey = (m: Event) => `${m.issue}:${m.kind}:${m.id}`;
+
+const formatVersionKey = (m: Event) =>
+  m.comment
+    ? `${formatKey(m)}:${createHash('sha256')
+        .update(JSON.stringify([m.comment.body, m.comment.edited, m.trusted]))
+        .digest('hex')
+        .slice(0, 16)}`
+    : formatKey(m);
 
 type Instance = { name: string; on: Record<string, Record<string, unknown>> };
 
@@ -114,7 +123,14 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
   for (const r of owners) {
     if (r.status === 'running' && i.on[r.workflow]?.conflict !== undefined) return false;
     if (isRunDone(r) && Date.parse(m.at) < Date.now() - settledLookbackMs) continue;
-    const id = { id: r.id, instance: i.name, reply: m.issue, at, actor: m.actor, key: `${m.issue}:${c.id}` };
+    const id = {
+      id: r.id,
+      instance: i.name,
+      reply: m.issue,
+      at,
+      actor: m.actor,
+      key: `${m.issue}:${c.id}${c.edited ? `:${c.edited}` : ''}`,
+    };
     const under = c.path === undefined ? c.under : (c.under ?? c.id);
     const text = `${c.path === undefined ? c.body : `${formatPlace(c)}: ${c.body}`}\n\n${unmarkedNote}`;
     const sent = await call(engine.tellRun, { ...id, text, comment: c.id, ...(under && { under }) }).catch(
@@ -218,7 +234,7 @@ export const takeStartEvents = (
     }),
     {
       since,
-      key: formatKey,
+      key: formatVersionKey,
       take: m => takeEvent(starts, m, events),
     }
   ).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));

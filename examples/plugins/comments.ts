@@ -11,7 +11,7 @@ export const ReadComment = Rpc.make('comments.readComment', {
     comment: Schema.optionalKey(Schema.String),
     under: Schema.optionalKey(Schema.String),
     at: Schema.optionalKey(Schema.String),
-    edited: Schema.optionalKey(Schema.Boolean),
+    edited: Schema.optionalKey(Schema.String),
     branch: Schema.optionalKey(Schema.String),
   },
   success: Schema.Struct({ command: Schema.optionalKey(Schema.String), refused: Schema.optionalKey(Schema.String) }),
@@ -86,7 +86,7 @@ export const comments = () =>
           instance,
           ...(actor && { actor }),
           ...(at && { at }),
-          ...(comment && { key: `${subject}:${comment}` }),
+          ...(comment && { key: `${subject}:${comment}${edited ? `:${edited}` : ''}` }),
           ...(/^[1-9]\d*$/.test(subject) && { reply: Number(subject) }),
         };
         const thread = { ...(comment && { comment }), ...(under && { under }) };
