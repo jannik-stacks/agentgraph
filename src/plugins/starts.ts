@@ -133,11 +133,12 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
 
 const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], tried?: string) => {
   const { call, instance: i } = starts;
-  const moved = isMove(m) ? await takeMove(starts, m, events) : [];
-  if (moved === false) return false;
-  if (isRemark(m) && (m.kind !== 'changes_requested' || moved.every(isRunDone)))
-    return events.some(n => n.kind === 'changes_requested' && isLineNote(m, n, '')) || tellOwner(starts, m);
   const workflows = Object.keys(i.on);
+  const starting = workflows.filter(w => isStart(readIssues(i, w), m));
+  const moved = isMove(m) ? await takeMove(starts, m, events) : [];
+  if (moved === false && !starting.length) return false;
+  if (moved && isRemark(m) && (m.kind !== 'changes_requested' || moved.every(isRunDone)))
+    return events.some(n => n.kind === 'changes_requested' && isLineNote(m, n, '')) || tellOwner(starts, m);
   const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
   if (m.kind === 'unlabel') {
     const marked = new Set(workflows.filter(w => m.label !== undefined && readIssues(i, w)?.label === m.label));
@@ -157,11 +158,10 @@ const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], t
       (n.at > m.at || (m.kind === 'reopened' && n.at === m.at)) &&
       (n.kind === 'label' || n.kind === 'unlabel')
   );
-  if (relabelled) return true;
+  if (relabelled) return moved !== false;
   const took = [];
-  for (const workflow of workflows.filter(w => isStart(readIssues(i, w), m)))
-    took.push(await startWorkflow(starts, m, runs, workflow, tried));
-  return took.includes(false) ? false : (took.find(t => typeof t === 'string') ?? true);
+  for (const workflow of starting) took.push(await startWorkflow(starts, m, runs, workflow, tried));
+  return moved === false || took.includes(false) ? false : (took.find(t => typeof t === 'string') ?? true);
 };
 
 const startWorkflow = async (

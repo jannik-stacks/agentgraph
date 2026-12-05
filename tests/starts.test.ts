@@ -268,6 +268,49 @@ describe('pull request moves', () => {
     expect([bare.calls, bare.waiting.length]).toEqual([[], 1]);
   });
 
+  it('starts from a move label on an empty engine, and moves the run restored after it once', async () => {
+    const dir = tmp('moves');
+    const restored = {
+      ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: ago(60_000) }),
+      status: 'waiting' as const,
+      branch: 'agentgraph/7',
+    };
+    let runs: Run[] = [];
+    const calls: string[][] = [];
+    const call = fakeCall({
+      listRuns: async ({ subject }: { subject?: string }) =>
+        runs.filter(r => subject === undefined || r.subject.id === subject),
+      startRun: async ({ workflow }: { workflow: string }) => {
+        calls.push(['startRun', workflow]);
+        const started = { ...restored, id: 'review-1', workflow, started: ago(0) };
+        runs = [...runs, started];
+        return started;
+      },
+      moveRun: async ({ id }: { id: string }) => (calls.push(['moveRun', id]), restored),
+      writeTrace: async () => ({ at: ago(0) }),
+    });
+    const starts = {
+      call,
+      log: () => {},
+      instance: { name: 'a', on: { issue: {}, review: { issues: { label: 'approved' } } } },
+      write: async () => {},
+      read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'agentgraph/7' } }) as never,
+      self: async () => 'agentgraph[bot]',
+    };
+    await takeStartEvents(starts, [event('label', { label: 'approved' })], { dir, since: ago(300_000) });
+    const empty = [...calls];
+    runs = [...runs, restored];
+    await takeStartEvents(starts, [], { dir, since: ago(300_000) });
+    await takeStartEvents(starts, [], { dir, since: ago(300_000) });
+    expect([empty, calls]).toEqual([
+      [['startRun', 'review']],
+      [
+        ['startRun', 'review'],
+        ['moveRun', 'run-7'],
+      ],
+    ]);
+  });
+
   it('finds the run on the branch of a pull request that also has an ended run of its own', async () => {
     const review = {
       ...begin(small.workflows.issue!, { id: 'review-8', subject: makeIssueSubject(8), started: ago(90_000) }),
