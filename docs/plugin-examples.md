@@ -48,15 +48,30 @@ export default { ...config, plugins: [...config.plugins, dryRun] };
 
 ## Comments
 
-[comments](../examples/plugins/comments.ts) turns `/agent` and `@agent` commands in a comment into engine calls. The engine reads no commands from comments. The plugin handles one request, `comments.readComment` with `{ instance, subject, body }`, so a tracker plugin or a script that holds a trusted comment asks it with `call(ReadComment, { ... })`. It skips quoted lines and fenced code, makes one call: `startRun` when the first word is a workflow name, else a command on the newest live run of the subject, else its newest run. The answer is `{ command }` with the word it ran, or `{}` when the comment holds no command. A command it cannot run is a `Refused` with the reason, which the caller can post. It is an example, not a default; a real setup controls runs with [labels](workflows.md#commands-and-gestures). The [folder tracker config](../examples/plugins/trackers/agentgraph.config.ts) lists it in the host config.
+[comments](../examples/plugins/comments.ts) turns `/agent` and `@agent` commands in a comment into engine calls. The engine reads no commands from comments. The plugin handles one request:
 
-| Comment                        | Call                               |
-| ------------------------------ | ---------------------------------- |
-| `/agent <text>`                | `tellRun` with the text.           |
-| `/agent:stop [why]`            | `stopRun`.                         |
-| `/agent:cancel [why]`          | `endSession`.                      |
-| `/agent:restart[:<step>]`      | `restartRun`.                      |
-| `/agent:move pass\|back [why]` | `moveRun`.                         |
-| `/agent:<workflow> [text]`     | `startRun` for the named workflow. |
+```ts
+call(ReadComment, { instance, subject, body, actor?, comment?, under?, at?, branch? }) // { command?, refused? }
+```
 
-<!-- code: examples/plugins/comments.ts#comments examples/plugins/trackers/agentgraph.config.ts tests/example-comments.test.ts -->
+- `command` is the word it ran. `refused` is the reason it ran nothing, for the caller to post once. Neither means the comment holds no command.
+- The command settings and the router come from `engine.readInstances`, so the caller passes only what the comment says.
+- Runs come from `branch` when a run owns it, else from `subject`, and only runs started before `at` count.
+- Each call carries `actor`, `at` and the key `<subject>:<comment>`, so the engine checks the actor and takes a repeated comment once.
+- A busy run is a `Refused` with `busy`, so the caller tries again later.
+
+It skips quoted lines and fenced code. The [folder tracker](../examples/plugins/trackers/folder.ts) asks it for each trusted comment and posts the refusal on the issue. It is an example, not a default; a real setup controls runs with [labels](workflows.md#commands-and-gestures).
+
+| Comment                        | Call                                           |
+| ------------------------------ | ---------------------------------------------- |
+| `/agent <text>`                | `tellRun` with the text.                       |
+| `/agent:stop [why]`            | `stopRun`.                                     |
+| `/agent:cancel [why]`          | `endSession`.                                  |
+| `/agent:restart[:<step>]`      | `restartRun`, a new run from the step.         |
+| `/agent:resume[:<run>] [text]` | `tellRun` on a parked run, `retry` by default. |
+| `/agent:move pass\|back [why]` | `moveRun`.                                     |
+| `/agent:<workflow> [text]`     | `startRun` for the named workflow.             |
+
+The engine has no command that resumes a parked run, and `tellRun` refuses a run that waits on the engine as busy, so `resume` does not yet resume.
+
+<!-- code: examples/plugins/comments.ts#comments examples/plugins/trackers/folder.ts examples/plugins/trackers/agentgraph.config.ts tests/example-comments.test.ts tests/sync-remarks.test.ts -->
