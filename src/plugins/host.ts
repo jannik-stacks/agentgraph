@@ -6,8 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Effect, Record, Redacted, Schema, type SchemaAST, Struct } from 'effect';
 import type { definePlugin, RequestHook, RequestHost } from '../define.ts';
 import { isRecord } from '../meta.ts';
-import { readPluginEnv } from '../plugin.ts';
-import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
+import { parseJson, readFileUnder, readPluginEnv, writeFileUnder } from '../read.ts';
 import { type Handle, readDigest, readRequest, runRequest, sent } from '../requests.ts';
 import {
   CallContext,

@@ -118,7 +118,7 @@ The harness receives its proxy key through its environment, such as `AGENTGRAPH_
 
 ## Secrets on the host
 
-`AGENTGRAPH_PROXY_KEYS`, model credentials listed in `AGENTGRAPH_SESSION_ENV` and plugin-declared environment names accept a `_FILE` source, as do the GitHub plugin's own App settings. Host subprocesses receive selected system, TLS and Docker settings. Bench holds keys in memory. <!-- code: src/main.ts#readEngineEnv src/plugin.ts#readPluginEnv src/git.ts#makeHostEnv bin/bench.ts#readBenchKeys -->
+`AGENTGRAPH_PROXY_KEYS`, model credentials listed in `AGENTGRAPH_SESSION_ENV` and plugin-declared environment names accept a `_FILE` source, as do the GitHub plugin's own App settings. Host subprocesses receive selected system, TLS and Docker settings. Bench holds keys in memory. <!-- code: src/main.ts#readEngineEnv src/read.ts#readPluginEnv src/git.ts#makeHostEnv bin/bench.ts#readBenchKeys -->
 
 Selected tools use authenticated Streamable HTTP. `AGENTGRAPH_TOOL_SECRET` holds the session bearer. File uploads use it with `AGENTGRAPH_TOOL_URL`. The local runner opens a relay for the session and closes it afterwards. The engine redacts known credentials and common secret patterns before it stores session output. <!-- code: src/tools.ts#startTools infra/local/sandbox/file.ts#runFile src/plugins/runners/docker.ts#dockerRunner src/context.ts#formatRedactedText -->
 

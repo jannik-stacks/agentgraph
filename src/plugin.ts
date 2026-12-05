@@ -1,6 +1,6 @@
-import { readFileUnder, writeFileUnder } from './read.ts';
+import { readFileUnder, readPluginEnv, writeFileUnder } from './read.ts';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -51,16 +51,6 @@ export const makePluginFiles = (data: string, name: string): PluginFiles => {
     write: (path, text) => writeFileUnder(root, path, text),
   };
 };
-
-export const readPluginEnv = (names: readonly string[]) =>
-  Config.all(
-    names.map(name =>
-      Config.String(name).pipe(
-        Config.orElse(() => Config.String(`${name}_FILE`).pipe(Config.map(file => readFileSync(file, 'utf8')))),
-        Config.withDefault('')
-      )
-    )
-  ).pipe(Config.map(values => Object.fromEntries(names.flatMap((name, i) => (values[i] ? [[name, values[i]]] : [])))));
 
 export const readDataDir = Config.String('AGENTGRAPH_DATA').pipe(Config.withDefault(join(homedir(), '.agentgraph')));
 

@@ -21,10 +21,10 @@ import {
   type PluginHost,
   readDataDir,
   readPicks,
-  readPluginEnv,
   readPlugins,
   type RunnerHost,
 } from './plugin.ts';
+import { readPluginEnv } from './read.ts';
 import { makeSandbox, Runner } from './sandbox.ts';
 import { makeInfraError, SandboxError, sandboxImage } from './exec.ts';
 import { readPricesPath } from './prices.ts';
