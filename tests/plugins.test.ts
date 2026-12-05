@@ -81,12 +81,13 @@ it('fails the load on a request with two handlers', async () => {
   );
 });
 
-it('offers github.openPr and the github key with ensure on steps', async () => {
+it('offers the github tracker tools and the github key with ensure on steps', async () => {
   const loaded = await readPlugins([github()]);
-  expect(Object.keys(loaded.tools)).toEqual(['github.openPr']);
-  expect(Schema.decodeUnknownSync(loaded.keys.step!.github!.schema)({ ensure: ['openPr'] })).toEqual({
-    ensure: ['openPr'],
-  });
+  expect(Object.keys(loaded.tools)).toEqual(
+    ['openPr', 'comment', 'label', 'react', 'field', 'issue', 'merge'].map(t => `github.${t}`)
+  );
+  const ensure = ['openPr', 'comment', 'label'];
+  expect(Schema.decodeUnknownSync(loaded.keys.step!.github!.schema)({ ensure })).toEqual({ ensure });
 });
 
 it('loads settings under a hyphenated plugin name', async () => {

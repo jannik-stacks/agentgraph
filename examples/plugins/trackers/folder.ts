@@ -43,7 +43,7 @@ import {
   writeIssueStatus,
 } from '../../../src/plugins/status.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
-import { ensureOutcomes, Ensure, outcomeTools } from '../../../src/plugins/outcomes.ts';
+import { ensureOutcomes, Ensure, outcomeTools, writeOwedOutcomes } from '../../../src/plugins/outcomes.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -187,6 +187,7 @@ const takeStarts = definePlugin({
         let first = true;
         const poll = async (since: string) => {
           await writeWantedLabels(dir, openStatus(i)!);
+          await writeOwedOutcomes(i.name, write, { call, files, log });
           const found = await Effect.runPromise(folder.events(since));
           const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
           first = false;

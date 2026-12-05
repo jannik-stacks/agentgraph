@@ -169,7 +169,7 @@ const readLabels = async (dir: string) =>
   Schema.decodeUnknownSync(Labels)(JSON.parse((await readFileUnder(dir, labelsPath).catch(() => undefined)) ?? '{}'));
 
 const locks = new Map<string, Promise<unknown>>();
-const lock = <A>(key: string, run: () => Promise<A>) => {
+export const lock = <A>(key: string, run: () => Promise<A>) => {
   const next = (locks.get(key) ?? Promise.resolve()).then(run, run);
   locks.set(
     key,

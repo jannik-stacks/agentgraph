@@ -1,6 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -12,7 +12,7 @@ import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { reply, start, loadShippedGraph } from './fixtures.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import { findIssueDir, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { write, writePlugin, makeIssueSubject } from './kit.ts';
 import { readTrace, world } from './world.ts';
 import { readSubject } from '../src/subjects.ts';
@@ -98,7 +98,11 @@ export default makePlugin({
       )
     );
     expect(done.status).toBe('done');
-    expect(Object.keys(graph.registry.tools)).toEqual(['folder.openPr', 'issues', 'private']);
+    expect(Object.keys(graph.registry.tools)).toEqual([
+      ...['openPr', 'comment', 'label', 'react', 'field', 'issue', 'merge'].map(t => `folder.${t}`),
+      'issues',
+      'private',
+    ]);
     expect(listed).toEqual([['issues']]);
     expect(results).toEqual([
       expect.objectContaining({
@@ -206,12 +210,17 @@ export default makePlugin({
     expect(results).toEqual([expect.objectContaining({ content: [{ type: 'text', text: '7' }], isError: false })]);
   });
 
-  const runOpening = async (id: string, steps: string, call?: { title: string; body: string }) => {
+  const runOpening = async (
+    id: string,
+    steps: string,
+    calls: { name: string; arguments: Record<string, unknown> }[] = [],
+    tools = ['folder.openPr']
+  ) => {
     const where = world();
     const dir = join(where.root, 'graph');
     write(dir, {
       'settings.yaml': '{}',
-      'agents/implementor.md': '---\nharness: test\ntools: [folder.openPr]\nreturns: [push]\n---\nAdd the file.\n',
+      'agents/implementor.md': `---\nharness: test\ntools: [${tools.join(', ')}]\nreturns: [push]\n---\nAdd the file.\n`,
       'workflows/issue.md': `---\non: issues\nbranch: agentgraph/{issue}\nsteps:\n${steps}\n  merge: { wait: human }\n---\nDo it.\n`,
     });
     const graph = await Effect.runPromise(
@@ -237,7 +246,7 @@ export default makePlugin({
                   }) as Parameters<Client['connect']>[0]
                 );
                 listed.push((await client.listTools()).tools.map(tool => tool.name));
-                if (call) await client.callTool({ name: 'folder_openPr', arguments: call });
+                for (const call of calls) await client.callTool(call);
               } finally {
                 await client.close();
               }
@@ -262,15 +271,21 @@ export default makePlugin({
     const opened = readTrace(where.data, id).flatMap(line =>
       'plugin' in line && line.plugin === 'folder' ? [{ step: line.step, ...(line.data as object) }] : []
     );
-    const issue = await Effect.runPromise(readSubject(makeIssueSubject(8)).pipe(Effect.provide(layer)));
-    return { done, listed, opened, issue };
+    const issue = await Effect.runPromise(
+      readSubject(makeIssueSubject(8)).pipe(
+        Effect.provide(layer),
+        Effect.orElseSucceed(() => undefined)
+      )
+    );
+    const asked = await Effect.runPromise(readSubject(makeIssueSubject(7)).pipe(Effect.provide(layer)));
+    const events = readFileSync(join(findIssueDir(where.tracker, 7), 'events.jsonl'), 'utf8');
+    return { done, listed, opened, issue, asked, events };
   };
 
   it('opens the pull request the agent asked for with folder_openPr once the step passes', async () => {
-    const { done, listed, opened, issue } = await runOpening('tool-open', '  implement: { agent: implementor }', {
-      title: 'Add hello',
-      body: 'Closes #7',
-    });
+    const { done, listed, opened, issue } = await runOpening('tool-open', '  implement: { agent: implementor }', [
+      { name: 'folder_openPr', arguments: { title: 'Add hello', body: 'Closes #7' } },
+    ]);
     expect(listed).toEqual([['folder_openPr']]);
     expect(opened).toEqual([{ step: 'implement', tool: 'openPr', by: 'agent', pr: 8 }]);
     expect(issue).toMatchObject({ title: 'Add hello', state: 'open', pull: { branch: 'agentgraph/7', base: 'main' } });
@@ -285,5 +300,32 @@ export default makePlugin({
     expect(opened).toEqual([{ step: 'implement', tool: 'openPr', by: 'plugin', pr: 8 }]);
     expect(issue).toMatchObject({ body: expect.stringContaining('Closes #7'), pull: { branch: 'agentgraph/7' } });
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
+  });
+
+  it('posts the comment and labels the agent asked for with folder tools once the step passes', async () => {
+    const { opened, asked, events } = await runOpening(
+      'tool-comment',
+      '  implement: { agent: implementor }',
+      [
+        { name: 'folder_comment', arguments: { body: 'Added hello.' } },
+        { name: 'folder_label', arguments: { add: ['ready'] } },
+      ],
+      ['folder.comment', 'folder.label']
+    );
+    expect(opened).toEqual([
+      { step: 'implement', tool: 'comment', by: 'agent' },
+      { step: 'implement', tool: 'label', by: 'agent' },
+    ]);
+    expect(asked.labels).toContain('ready');
+    expect(events).toContain('Added hello.');
+  });
+
+  it('posts the step report as the required comment when the agent makes no comment call', async () => {
+    const { opened, events } = await runOpening(
+      'tool-ensure-comment',
+      '  implement: { agent: implementor, plugins: { folder: { ensure: [comment] } } }'
+    );
+    expect(opened).toEqual([{ step: 'implement', tool: 'comment', by: 'plugin' }]);
+    expect(events).toContain('Done.');
   });
 });
