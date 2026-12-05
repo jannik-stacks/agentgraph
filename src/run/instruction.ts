@@ -9,7 +9,7 @@ import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
 import { archiveVerbs, isVerb, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
-import { archiveRun } from './archive.ts';
+import { writeArchive } from './archive.ts';
 import { writeMovedStatus, writeStatus } from './settle.ts';
 import {
   findResumedStart,
@@ -143,7 +143,7 @@ export const runInstruction = (
     }
     const supplied = yield* parseRunMeta(meta);
     if (!call.source.trusted) return yield* refuse(`${call.source.actor} may not ${call.verb}`);
-    if (archiveVerbs.includes(call.verb)) return yield* archiveRun(graph, call);
+    if (archiveVerbs.includes(call.verb)) return yield* writeArchive(graph, call);
     if (call.run && (yield* Effect.flatMap(Store, s => s.get(call.run!)))?.archived)
       return yield* refuse(`run ${call.run} is archived`);
     if (call.verb === 'resume' && call.issue === undefined && call.run === undefined) {
