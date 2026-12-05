@@ -69,9 +69,9 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offe
   const all = await call(engine.listRuns, { instance: i.name });
   if (!all.length) return false;
   const own = all.filter(r => r.subject.id === String(m.issue));
-  const issue = own.some(r => !isRunDone(r)) ? undefined : await read(m.issue);
-  if (m.kind === 'closed' && issue?.state === 'merged') return [];
-  const pull = issue?.pull?.branch;
+  const issue = await read(m.issue);
+  if (m.kind === 'closed' && issue.state === 'merged') return [];
+  const pull = issue.pull?.branch;
   const runs = pull ? all.filter(r => r.branch === pull) : own;
   const merges = m.kind === 'closed' ? events.filter(n => n.kind === 'merged' && n.trusted) : [];
   const merged = await Promise.all(merges.map(async n => (await read(n.issue)).pull?.branch));
@@ -153,7 +153,8 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
 const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[]) => {
   const { call, instance: i } = starts;
   const workflows = Object.keys(i.on);
-  const starting = workflows.filter(w => isStart(readIssues(i, w), m));
+  const triggered = workflows.filter(w => isStart(readIssues(i, w), m));
+  const starting = triggered.length && (await starts.read(m.issue)).pull ? [] : triggered;
   const moved = isMove(m) ? await takeMove(starts, m, events) : [];
   if (moved === false && !starting.length) return false;
   if (moved && isRemark(m) && (m.kind !== 'changes_requested' || moved.every(isRunDone)))

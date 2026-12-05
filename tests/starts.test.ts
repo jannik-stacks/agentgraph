@@ -98,9 +98,7 @@ describe('a tracker poll that takes what it reads', () => {
       log: () => {},
       instance: { name: 'a', on: { issue: { issues: { label: 'go' } } } },
       write: async () => {},
-      read: async () => {
-        throw new Error('reads no issue');
-      },
+      read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
     };
     const poll = pollEvery(
@@ -285,6 +283,24 @@ describe('pull request moves', () => {
     expect([bare.calls, bare.waiting.length]).toEqual([[], 1]);
   });
 
+  it('starts nothing on a pull request from the label of an issue trigger', async () => {
+    const started: string[] = [];
+    const call = fakeCall({
+      listRuns: async () => [],
+      startRun: async ({ workflow }: { workflow: string }) => (started.push(workflow), {}) as never,
+    });
+    const starts = {
+      call,
+      log: () => {},
+      instance: { name: 'a', on: { issue: { issues: { label: 'go' } } } },
+      write: async () => {},
+      read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'b' } }) as never,
+      self: async () => 'agentgraph[bot]',
+    };
+    await takeStartEvents(starts, [event('label', { label: 'go' })], { dir: tmp('moves'), since: ago(300_000) });
+    expect(started).toEqual([]);
+  });
+
   it('starts from a move label on an empty engine, and moves the run restored after it once', async () => {
     const dir = tmp('moves');
     const restored = {
@@ -311,7 +327,7 @@ describe('pull request moves', () => {
       log: () => {},
       instance: { name: 'a', on: { issue: {}, review: { issues: { label: 'approved' } } } },
       write: async () => {},
-      read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'agentgraph/7' } }) as never,
+      read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
     };
     await takeStartEvents(starts, [event('label', { label: 'approved' })], { dir, since: ago(300_000) });
@@ -334,6 +350,17 @@ describe('pull request moves', () => {
       status: 'done' as const,
     };
     expect((await takeMoves([event('approved', { issue: 8 })], { others: [review] })).calls).toEqual([
+      ['moveRun', { ...id, reply: 8, move: 'pass' }],
+    ]);
+  });
+
+  it('finds the run on the branch of a pull request that has a live router run of its own', async () => {
+    const router = {
+      ...begin(small.workflows.issue!, { id: 'router-8', subject: makeIssueSubject(8), started: ago(90_000) }),
+      workflow: 'router',
+      status: 'waiting' as const,
+    };
+    expect((await takeMoves([event('approved', { issue: 8 })], { others: [router] })).calls).toEqual([
       ['moveRun', { ...id, reply: 8, move: 'pass' }],
     ]);
   });
