@@ -367,8 +367,17 @@ export const loadGraph = (
           })
         )
       : undefined;
-    const agents: Graph['agents'] = { ...parts.agents };
-    for (const agent of Object.values(parts.agents)) {
+    const qualify = (names: readonly string[], path: string, field: string) =>
+      names.map(name => {
+        const found =
+          registry && !name.includes('.') ? Object.keys(registry.tools).filter(k => k.endsWith(`.${name}`)) : [];
+        if (found.length > 1) problems.push({ path, message: `${field}: ${name} names ${found.join(' and ')}` });
+        return found.length === 1 ? found[0]! : name;
+      });
+    const agents: Graph['agents'] = {};
+    for (const listed of Object.values(parts.agents)) {
+      const agent = { ...listed, tools: qualify(listed.tools, listed.path, 'tools') };
+      agents[agent.name] = agent;
       const harness = harnesses.find(harness => harness.name === agent.harness);
       if (!harness) continue;
       const builtins = agent.tools.filter(name => !registry || !Object.hasOwn(registry.tools, name));
@@ -384,9 +393,13 @@ export const loadGraph = (
       for (const message of harness.check?.({ ...agent, tools: checked }) ?? [])
         problems.push({ path: agent.path, message: `harness: ${harness.name} ${message}` });
     }
-    for (const w of Object.values(parts.workflows))
-      for (const step of w.steps) {
-        for (const name of 'run' in step.does ? step.does.tools : [])
+    const workflows = { ...parts.workflows };
+    for (const [key, w] of Object.entries(parts.workflows))
+      for (const [i, step] of w.steps.entries()) {
+        const tools = 'run' in step.does ? qualify(step.does.tools, w.path, `steps.${step.name}.tools`) : [];
+        if ('run' in step.does)
+          workflows[key] = { ...w, steps: workflows[key]!.steps.with(i, { ...step, does: { ...step.does, tools } }) };
+        for (const name of tools)
           if (registry && !Object.hasOwn(registry.tools, name))
             problems.push({ path: w.path, message: `steps.${step.name}.tools: unknown tool ${name}` });
         const agent = 'agent' in step.does ? agents[step.does.agent] : undefined;
@@ -399,7 +412,7 @@ export const loadGraph = (
             message: `steps.${step.name}.agent: ${agent.name} runs beside other steps, so ${why}`,
           });
       }
-    if (registry) compileTriggers(parts.workflows, registry.triggers, problems);
+    if (registry) compileTriggers(workflows, registry.triggers, problems);
     compileKeys(parts.keys, registry?.keys ?? {}, engineKeys, problems);
     if (problems.length > 0 || !settings || !registry) return yield* new GraphError({ problems });
     const { plugins: _plugins, ...rest } = settings;
@@ -438,6 +451,7 @@ export const loadGraph = (
       registry,
       ...parts,
       agents,
+      workflows,
       checks,
     };
   });

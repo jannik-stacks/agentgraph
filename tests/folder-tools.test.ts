@@ -6,9 +6,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { loadShippedGraph } from './fixtures.ts';
 import { definePlugin } from '../src/plugin.ts';
 
-const search = () =>
+const search = (name = 'search') =>
   definePlugin({
-    name: 'search',
+    name,
     tools: Object.fromEntries(
       ['issues', 'other'].map(name => [
         name,
@@ -33,9 +33,9 @@ const files = (tools: string[]) => ({
   'workflows/w.md': '---\non: issues\n---\n',
 });
 
-const readGraph = (dir: string, harnesses: Parameters<typeof loadShippedGraph>[1]) =>
+const readGraph = (dir: string, harnesses: Parameters<typeof loadShippedGraph>[1], plugins = [search()]) =>
   Effect.runPromise(
-    loadShippedGraph(dir, harnesses, undefined, [search()]).pipe(
+    loadShippedGraph(dir, harnesses, undefined, plugins).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
     )
   );
@@ -105,6 +105,23 @@ describe('agent tools', () => {
       ).rejects.toThrow(`agents/a.md: tools: unknown tool ${name}`);
     }
   );
+
+  it('resolves a short tool name to the one plugin tool of that name', async () => {
+    const dir = await makeGraphDir({
+      ...files(['read', 'issues']),
+      'workflows/w.md': '---\non: issues\nsteps:\n  x: { agent: a }\n  y: { run: "true", tools: [other] }\n---\n',
+    });
+    const graph = await readGraph(dir, [{ name: 'custom', package: 'custom', classify: () => 'read' }]);
+    expect(graph.agents.a!.tools).toEqual(['read', 'search.issues']);
+    expect(graph.workflows.w!.steps[1]!.does).toMatchObject({ tools: ['search.other'] });
+  });
+
+  it('reports a short tool name that several plugins define', async () => {
+    const dir = await makeGraphDir(files(['issues']));
+    await expect(
+      readGraph(dir, [{ name: 'custom', package: 'custom', classify: () => 'read' }], [search(), search('find')])
+    ).rejects.toThrow('agents/a.md: tools: issues names search.issues and find.issues');
+  });
 
   it('reports an unknown tool on a run step', async () => {
     const dir = await makeGraphDir({
