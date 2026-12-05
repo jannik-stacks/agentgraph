@@ -225,6 +225,36 @@ describe('folder watch', () => {
     expect(started).toEqual(['issue']);
   });
 
+  it('gives back its runs on a later poll when the engine lost them while it served', async () => {
+    const dir = tmp('tracker-lost');
+    writeIssueAt(issuePath(dir, 7), '---\ntitle: Greet\nstate: open\nauthor: morgan\nlabels: []\n---\nHello\n');
+    const kept = makeRun({ id: 'kept', subject: makeIssueSubject(7), status: 'waiting' });
+    writeFileSync(issuePath(dir, 7, 'runs.json'), JSON.stringify([kept]));
+    let lost = false;
+    const given: string[][] = [];
+    defineFakeEngine({
+      restoreRuns: ({ runs }: { runs?: { id: string }[] }) => {
+        if (runs) given.push(runs.map(r => r.id));
+        return { needed: lost && !runs };
+      },
+      listRuns: () => [],
+    });
+    rmSync(join(Effect.runSync(readDataDir), 'plugins', 'folder'), { recursive: true, force: true });
+    const registry = await readPlugins([shipped]);
+    const host = { data: tmp('tracker-lost-data'), env: {} };
+    const instances = [{ name: 'a', repo: dir, every: 60, data: 'data', on: {}, tracker: { plugin: 'folder', dir } }];
+    const at = new Date().toISOString();
+    try {
+      await registry.instancesChanged.folder!({ ...host, instances });
+      lost = true;
+      const said = makeTestEvent({ issue: 7, kind: 'comment', actor: 'morgan', trusted: true, at });
+      appendIssueAt(issuePath(dir, 7, 'events.jsonl'), `${JSON.stringify(said)}\n`);
+      await vi.waitFor(() => expect(given).toEqual([['kept']]), { timeout: 4000 });
+    } finally {
+      await registry.instancesChanged.folder!({ ...host, instances: [] });
+    }
+  });
+
   it('catches up after downtime from its own cursor and starts a missed label once', async () => {
     const dir = tmp('tracker-catch-up');
     writeIssueAt(issuePath(dir, 7), '---\ntitle: Greet\nstate: open\nauthor: morgan\nlabels: []\n---\nHello\n');

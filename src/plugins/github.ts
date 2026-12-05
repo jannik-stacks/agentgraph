@@ -1604,8 +1604,10 @@ export const github = ({
           let kept: Promise<readonly (typeof Checkpoint.Type)[]> | undefined;
           const readKept = () => (kept ??= Effect.runPromise(readGithub(host).reads.restore));
           restores.push(makeRestorer(starts, readKept));
+          const restore = makeRestorer(starts, () => Effect.runPromise(readGithub(host).reads.restore));
           const read = async (since: string) => {
             try {
+              await restore();
               const found = await Effect.runPromise(
                 readGithub(host).reads.readEvents(since, findTriggerProjects(i.on))
               );

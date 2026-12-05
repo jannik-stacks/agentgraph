@@ -165,7 +165,7 @@ describe('github starts', () => {
         ),
         restoreRuns: ({ runs }: { runs?: unknown[] }) => (
           github.calls.push(runs ? 'ENGINE restore' : 'ENGINE ask'),
-          { needed: !runs }
+          { needed: !github.calls.includes('ENGINE restore') }
         ),
         writeTrace: ({ id, data }: { id: string; data: unknown }) => (traced.push([id, data]), { at: '' }),
       });

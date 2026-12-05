@@ -186,8 +186,10 @@ const takeStarts = definePlugin({
         let kept: Promise<readonly (typeof Checkpoint.Type)[]> | undefined;
         const readKept = () => (kept ??= Effect.runPromise(folder.restore));
         restores.push(makeRestorer(starts, readKept));
+        const restore = makeRestorer(starts, () => Effect.runPromise(folder.restore));
         let first = true;
         const poll = async (since: string) => {
+          await restore();
           await writeWantedLabels(dir, openStatus(i)!);
           await writePendingOutcomes(i.name, { plugin: 'folder', call, files, log, open: openStatus });
           const found = await Effect.runPromise(folder.events(since));
