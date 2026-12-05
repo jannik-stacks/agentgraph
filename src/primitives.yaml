@@ -43,17 +43,19 @@
   relies: [workflows]
 
 - name: plugin system
-  what: Code outside the engine that adds tools, trackers, runners and other pieces through one plugin file.
-  files: [plugin.ts, define.ts, serve.ts, dispatch.ts, tools.ts]
+  what: Code outside the engine that adds tools, hooks, keys, requests, pages and runners through one plugin file. Trackers, sign-in, triggers, watching, commands, settings and comment syntax are built from those.
+  files: [serve.ts, dispatch.ts]
 
 - name: "what a plugin can add: tools"
   what: Functions an agent can call during a step.
   under: plugin system
+  files: [tools.ts]
   relies: [agents]
 
 - name: "what a plugin can add: hooks"
   what: Functions the engine calls on events, status changes, deliveries and sessions.
   under: plugin system
+  files: [define.ts, plugin.ts]
 
 - name: "what a plugin can add: pages"
   what: Pages that read data and show it in the studio.
@@ -67,45 +69,11 @@
   files: [runners.ts]
   relies: [sandbox]
 
-- name: "what a plugin can add: trackers"
-  what: A connection to an issue tracker that supplies subjects and events.
-  under: plugin system
-  relies: [trackers]
-
-- name: "what a plugin can add: syntax"
-  what: How comments in a tracker are read as commands and written back.
-  under: plugin system
-  relies: [verbs]
-
-- name: "what a plugin can add: settings"
-  what: A settings schema and environment names the plugin needs.
-  under: plugin system
-  relies: [instance]
-
-- name: "what a plugin can add: auth"
-  what: A login check that decides who may use the studio or the engine.
-  under: plugin system
-
 - name: "what a plugin can add: keys"
   what: Extra keys a plugin claims in settings, workflows, steps, agents or checks.
   under: plugin system
   files: [keys.ts]
   relies: [graph folder]
-
-- name: "what a plugin can add: triggers"
-  what: Named ways for a workflow to start from a tracker event.
-  under: plugin system
-  relies: [workflows]
-
-- name: "what a plugin can add: watch"
-  what: A background loop that polls a source and delivers events to the engine.
-  under: plugin system
-  relies: [events]
-
-- name: "what a plugin can add: commands"
-  what: Extra command line verbs a plugin brings with it.
-  under: plugin system
-  relies: [command line]
 
 - name: "what a plugin can add: requests"
   what: Calls a plugin answers for others, such as reading subjects or checking a login.
@@ -114,7 +82,7 @@
 
 - name: sandbox
   what: The isolated workspace where an agent step runs commands on a checkout.
-  files: [sandbox.ts, command.ts, mirror.ts, git.ts, session.ts]
+  files: [sandbox.ts, command.ts, git.ts, session.ts]
   relies: [harnesses]
 
 - name: trackers
@@ -135,7 +103,7 @@
 - name: run store
   what: The files on disk that hold every run, its trace and its labels.
   under: runs
-  files: [store.ts, read.ts, labels.ts, owner.ts]
+  files: [store.ts, labels.ts]
 
 - name: run states
   what: The statuses a run moves through and the ones that wait on people.
@@ -164,8 +132,8 @@
   relies: [checks]
 
 - name: shared helpers
-  what: Small pieces used everywhere, such as hashing, JSON types and retired words.
-  files: [hash.ts, meta.ts, retired.ts]
+  what: Small pieces used everywhere, such as hashing, JSON types, file reads, run locks and retired words.
+  files: [hash.ts, meta.ts, retired.ts, read.ts, owner.ts]
 
 
 - name: harness interface

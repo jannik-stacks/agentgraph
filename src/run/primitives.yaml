@@ -3,15 +3,15 @@
   under: runs
   files: [scan.ts, pool.ts, sync.ts]
   relies: [trackers]
-- name: run inbox
-  what: Stores incoming tracker events until a run picks them up and acknowledges them.
+- name: event delivery
+  what: Writes received events to a run, routes them to the step that waits for them and runs the plugin hooks.
   under: runs
-  files: [inbox.ts, events.ts]
+  files: [events.ts]
   relies: [events, trackers]
 - name: starting runs
-  what: Creates a run for an issue, files the issues a run proposes, and builds the data each item carries.
+  what: Creates a run for an issue, files the issues a run proposes, and starts runs again from the archive.
   under: runs
-  files: [start.ts, item.ts]
+  files: [start.ts, archive.ts]
   relies: [run store, workflows]
 - name: step driver
   what: Walks a run through its workflow one step at a time and picks the next step and status.
@@ -46,7 +46,7 @@
 - name: live watching
   what: Streams a running session and serves live instances to watchers.
   under: runs
-  files: [live.ts, watch.ts]
+  files: [live.ts, watch.ts, served.ts]
   relies: [events]
 - name: pull request follow-up
   what: Keeps a run's branch and pull request current by catching up, moving work and spotting closed pulls.

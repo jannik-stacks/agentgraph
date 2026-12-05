@@ -1,6 +1,6 @@
 - name: command line
   what: The agentgraph command people type to start, inspect and resume runs.
-  files: [run.ts, cli.ts, env.ts]
+  files: [run.ts, cli.ts, env.ts, foreground.ts]
   relies: [engine, instance]
 
 - name: command line reports

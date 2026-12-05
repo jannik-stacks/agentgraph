@@ -41,7 +41,7 @@
   what: Serves the app in development, loads sample data and applies sign-in.
   under: studio
   files: [auth.ts, dev.ts, fixtures.ts, served.ts, vite.config.ts, watch.ts]
-  relies: ["what a plugin can add: auth"]
+  relies: [plugin system]
 - name: shared interface parts
   what: Common widgets, icons, markdown, problem lists and the stylesheet.
   under: studio

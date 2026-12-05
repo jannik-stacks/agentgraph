@@ -5,33 +5,47 @@
 - name: github tracker
   what: Reads and writes GitHub issues, tokens and repository access, and finds the subjects a run works on.
   under: built-in plugins
-  files: [github.ts, subjects.ts]
-  relies: [trackers, "what a plugin can add: trackers"]
+  files: [github.ts, subjects.ts, requests.ts, github/requests.ts]
+  relies: [trackers]
 - name: pull requests
   what: Reads, reviews, merges and exports pull requests and finds the pull behind a branch.
   under: built-in plugins
   files: [pulls.ts]
-  relies: [trackers, "what a plugin can add: trackers"]
+  relies: [trackers]
 - name: posts
   what: Turns proposals into comments, labels and pushed trees on the tracker.
   under: built-in plugins
   files: [posts.ts]
-  relies: [trackers, proposals, "what a plugin can add: trackers"]
+  relies: [trackers, proposals]
 - name: webhook and polling
   what: Delivers GitHub events by webhook or by polling on an interval.
   under: built-in plugins
   files: [webhook.ts, poll.ts]
-  relies: [trackers, events, "what a plugin can add: trackers"]
+  relies: [trackers, events]
 - name: default triggers
-  what: Maps labels, columns and review events to the moves that start or advance a run.
+  what: Maps labels, columns, closes and review events to the moves that start or advance a run, and starts the runs.
   under: built-in plugins
-  files: [defaults.ts]
-  relies: ["what a plugin can add: syntax", "what a plugin can add: settings"]
+  files: [defaults.ts, starts.ts, closed.ts]
 - name: board plugin
   what: Sets project board fields when a run changes status.
   under: built-in plugins
   files: [board.ts]
-  relies: ["what a plugin can add: hooks", "what a plugin can add: settings", run states]
+  relies: ["what a plugin can add: hooks", run states]
+- name: issue status
+  what: Sets the status header and label on an issue from the state of its runs.
+  under: built-in plugins
+  files: [status.ts]
+  relies: [trackers, run states]
+- name: outcome tools
+  what: The tools an agent calls to draft a pull request, comment, label, reaction, field, issue or merge, and the posting of what a step must leave behind.
+  under: built-in plugins
+  files: [outcomes.ts]
+  relies: [trackers, proposals, "what a plugin can add: tools"]
+- name: git plugin
+  what: Answers requests for branches, workspaces, pushed trees, diffs and merges of the repo's git mirror.
+  under: built-in plugins
+  files: [git.ts, git/*.ts]
+  relies: [sandbox]
 - name: limits plugin
   what: Reads the usage limits and says when to raise them.
   under: built-in plugins
@@ -41,17 +55,11 @@
   what: Starts a run for an issue every so often or on a cron time.
   under: built-in plugins
   files: [schedule.ts]
-  relies: ["what a plugin can add: settings", runs]
-- name: eyes plugin
-  what: Reacts to incoming labels, columns and comments so people see they were received.
-  under: built-in plugins
-  files: [eyes.ts]
-  relies: ["what a plugin can add: hooks", events]
+  relies: [runs]
 - name: auth choices
   what: The ready-made ways to sign in, which are none, a token or a password.
   under: built-in plugins
   files: [auths.ts]
-  relies: ["what a plugin can add: auth"]
 - name: runner plugins
   what: The local and box plugins that offer a sandbox runner.
   under: built-in plugins
