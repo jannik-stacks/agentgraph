@@ -44,8 +44,9 @@ const usualMoves: Partial<Record<Event['kind'], Move>> = {
 const isMove = (m: Event) =>
   m.kind === 'closed' || m.kind in usualMoves || (m.kind === 'label' && m.label === 'approved');
 
-const formatLineNote = ({ comment: c }: Event) =>
-  `${c!.path}${c!.line ? `:${c!.line}` : ''}, id ${c!.under ?? c!.id}: ${c!.body}`;
+const formatPlace = (c: NonNullable<Event['comment']>) => `${c.path}${c.line ? `:${c.line}` : ''}`;
+
+const formatLineNote = ({ comment: c }: Event) => `${formatPlace(c!)}, id ${c!.under ?? c!.id}: ${c!.body}`;
 
 const isLineNote = (l: Event, m: Event, since: string) =>
   l.issue === m.issue && l.trusted && !!l.comment?.path && l.at > since && l.at <= m.at;
@@ -110,9 +111,10 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
   for (const r of owners) {
     if (r.status === 'running') return false;
     if (isRunDone(r) && Date.parse(m.at) < Date.now() - settledLookbackMs) continue;
-    const id = { id: r.id, instance: i.name, subject: String(m.issue), at };
+    const id = { id: r.id, instance: i.name, subject: String(m.issue), at, actor: m.actor };
     const under = c.path === undefined ? c.under : (c.under ?? c.id);
-    const sent = await call(engine.tellRun, { ...id, text: c.body, comment: c.id, ...(under && { under }) }).catch(
+    const text = c.path === undefined ? c.body : `${formatPlace(c)}: ${c.body}`;
+    const sent = await call(engine.tellRun, { ...id, text, comment: c.id, ...(under && { under }) }).catch(
       (e: unknown) => {
         if (!(e instanceof Refused)) throw e;
       }
