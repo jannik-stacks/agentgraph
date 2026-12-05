@@ -48,12 +48,18 @@ import {
   type SetHeader,
   type SetStatus,
   type StatusTracker,
-  StatusSettings,
   readIssueStatus,
   writeWantedLabels,
   writeIssueStatus,
 } from './status.ts';
-import { ensureOutcomes, Ensure, outcomeTools, writePendingOutcomes } from './outcomes.ts';
+import {
+  ensureOutcomes,
+  takeDrafts,
+  makeOutcomeTools,
+  readTrackerKey,
+  TrackerKey,
+  writePendingOutcomes,
+} from './outcomes.ts';
 import {
   formatWithheldNote,
   isBotLogin,
@@ -1507,21 +1513,34 @@ const writeIssue = (host: Pick<RequestHost, 'repo' | 'tracker'>) => (issue: numb
     )
   );
 
-const openStatus = (i: Pick<RequestHost, 'repo' | 'tracker'>): StatusTracker => {
+const writePullLink = (dir: string, proposal: Proposal, applied: Applied, issue: string) =>
+  applied.ok && applied.url && proposal.kind === 'pull_request'
+    ? Effect.tryPromise(async () =>
+        writeFileUnder(
+          dir,
+          pullsPath,
+          JSON.stringify({ ...(await readPulls(dir)), [applied.url!.split('/').at(-1)!]: Number(issue) })
+        )
+      ).pipe(Effect.catch(e => Effect.logWarning(`pull link for #${issue}`, e)))
+    : Effect.void;
+
+const makeIssueTarget = (n: number) => ({ subject: { plugin: 'github', id: String(n) }, operation: '' });
+
+const openStatus = (i: Pick<RequestHost, 'repo' | 'tracker'>, dir?: string): StatusTracker => {
   const { reads, writes } = readGithub(i);
-  const on = (n: number) => ({ subject: { plugin: 'github', id: String(n) }, operation: '' });
   const studio = process.env.AGENTGRAPH_STUDIO_URL;
   return {
     read: reads.issue,
     find: reads.find,
-    setStatus: (n, payload) => writes.setStatus(payload, on(n)),
-    setHeader: (n, payload) => writes.setHeader(payload, on(n)),
-    comment: (n, body, link) =>
+    setStatus: (n, payload) => writes.setStatus(payload, makeIssueTarget(n)),
+    setHeader: (n, payload) => writes.setHeader(payload, makeIssueTarget(n)),
+    write: (n, proposal, link) =>
       Effect.gen(function* () {
-        const proposal: Proposal = { kind: 'comment', body };
-        const at = { ...on(n), operation: link.operation };
-        if (!(yield* writes.findWrite({ proposal }, at))) return yield* writes.write({ proposal, link }, at);
-        return undefined;
+        const at = { ...makeIssueTarget(n), operation: link.operation };
+        if (yield* writes.findWrite({ proposal }, at)) return undefined;
+        const applied = yield* writes.write({ proposal, link }, at);
+        if (dir) yield* writePullLink(dir, proposal, applied, String(n));
+        return applied;
       }),
     ...(studio && { studio }),
   };
@@ -1555,21 +1574,18 @@ export const github = ({
     keys: {
       github: {
         at: ['settings', 'workflow', 'step'],
-        schema: Schema.Struct({ ...StatusSettings.fields, ...Ensure.fields }),
+        schema: TrackerKey,
       },
     },
-    tools: outcomeTools,
+    tools: makeOutcomeTools({ plugin: 'github', open: openStatus }),
     hooks: {
-      'status.changed': async (change, { call, files, log, keys }) => {
-        await ensureOutcomes(change.run, { call, files, log, ensure: keys.github.ensure });
-        return writeIssueStatus(change, {
-          plugin: 'github',
-          call,
-          files,
-          log,
-          settings: keys.github,
-          open: openStatus,
-        });
+      'drafts.freeze': ({ run }, { call, files, log }) =>
+        takeDrafts(run, { plugin: 'github', call, files, log, open: openStatus }),
+      'status.changed': async (change, { call, files, log, claim }) => {
+        const key = await readTrackerKey('github', change.run, claim);
+        const open = (i: Pick<RequestHost, 'repo' | 'tracker'>) => openStatus(i, files.dir);
+        await ensureOutcomes(change.run, { plugin: 'github', call, files, log, open, ensure: key.ensure });
+        return writeIssueStatus(change, { plugin: 'github', call, files, log, open, settings: key });
       },
       'instances.changed': async ({ instances }, { call, files, log }) => {
         served = instances;
@@ -1597,7 +1613,13 @@ export const github = ({
               await takeStartEvents(starts, events, { dir, since });
             } finally {
               await writeWantedLabels(dir, openStatus(i));
-              await writePendingOutcomes(i.name, starts.write, { call, files, log });
+              await writePendingOutcomes(i.name, {
+                plugin: 'github',
+                call,
+                files,
+                log,
+                open: o => openStatus(o, files.dir),
+              });
             }
           };
           const from = async () =>
@@ -1651,18 +1673,7 @@ export const github = ({
           base: (_, host) => readGithub(host).reads.base,
           write: (payload, host) =>
             Effect.tap(readGithub(host).writes.write(payload, host), a =>
-              a.ok && a.url && payload.proposal.kind === 'pull_request'
-                ? Effect.tryPromise(async () =>
-                    writeFileUnder(
-                      host.files.dir,
-                      pullsPath,
-                      JSON.stringify({
-                        ...(await readPulls(host.files.dir)),
-                        [a.url!.split('/').at(-1)!]: Number(host.subject.id),
-                      })
-                    )
-                  ).pipe(Effect.catch(e => Effect.logWarning(`pull link for #${host.subject.id}`, e)))
-                : Effect.void
+              writePullLink(host.files.dir, payload.proposal, a, host.subject.id)
             ),
           findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
           setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),

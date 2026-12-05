@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Effect } from 'effect';
 import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { type Event, type Issue } from '../event.ts';
@@ -110,7 +111,11 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       const work = onto ? Object.assign(made, { base: onto }) : made;
       current = { ...current, startCommit: work.base };
       while (current.status === 'running') {
-        const tried = yield* runAttempt({ ...w, base }, current, makeRunGraph(graph, current), work, own);
+        const attempt = { ...current, attempt: randomUUID() };
+        yield* store.put(attempt);
+        const ran = yield* runAttempt({ ...w, base }, attempt, makeRunGraph(graph, current), work, own);
+        const { attempt: _attempt, ...left } = ran.run;
+        const tried = { ...ran, run: 'outcome' in ran && ran.outcome.kind === 'pass' ? ran.run : left };
         yield* sandbox.saveWorkspace({ run: run.id, work, ...(tried.tree && { tree: tried.tree }) });
         if ('failure' in tried) {
           current = tried.run;

@@ -1,12 +1,24 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { ensureOutcomes, outcomeTools, writePendingOutcomes } from '../src/plugins/outcomes.ts';
+import type { Issue } from '../src/event.ts';
+import {
+  ensureOutcomes,
+  takeDrafts,
+  makeOutcomeTools,
+  readTrackerKey,
+  writePendingOutcomes,
+} from '../src/plugins/outcomes.ts';
+import type { StatusTracker } from '../src/plugins/status.ts';
 import type { Proposal } from '../src/proposal.ts';
 import type { RunView } from '../src/requests.ts';
+import type { SubjectFilter } from '../src/subjects.ts';
 
-const run = (step: string) =>
+type View = typeof RunView.Type;
+
+const run = (step: string, more: object = {}) =>
   ({
     id: 'r1',
     instance: 'main',
@@ -16,74 +28,100 @@ const run = (step: string) =>
     steps: ['implement', 'merge'],
     status: 'running',
     started: '2026-12-05T00:00:00.000Z',
-  }) as unknown as typeof RunView.Type;
+    attempt: 'a1',
+    ...more,
+  }) as unknown as View;
 
-const makeCall = (traced: unknown[], refuse: () => boolean) =>
-  (async (request: { _tag: string }, payload: { proposal?: Proposal; data?: unknown }) => {
-    if (request._tag === 'run.read') return { run: run('merge') };
-    if (request._tag === 'trace.write') {
-      traced.push(payload.data);
-      return { at: '' };
-    }
-    if (request._tag === 'subject.write')
-      return refuse()
-        ? { proposal: payload.proposal, ok: false, reason: 'down' }
-        : { proposal: payload.proposal, ok: true };
+type Call = (request: { _tag: string }, payload: unknown) => Promise<unknown>;
+
+const placed = (step: string) => run(step, { branch: 'agentgraph/7', checkout: { base: 'main' } });
+const foreign = (step: string, more = {}) => run(step, { subject: { plugin: 'github', id: '7' }, ...more });
+const replying = (step: string) => run(step, { replyTo: [{ issue: 8, id: 'e1', under: 'c5' }] });
+
+const makeWorld = (
+  o: { refuse?: () => string | undefined; find?: (f: SubjectFilter) => Issue[]; current?: () => View } = {}
+) => {
+  const written: { issue: number; proposal: Proposal; operation: string }[] = [];
+  const posted = new Set<string>();
+  const traced: unknown[] = [];
+  const lines: string[] = [];
+  const tracker: StatusTracker = {
+    read: () => Effect.die('unused'),
+    find: f => Effect.sync(() => o.find?.(f) ?? []),
+    setStatus: () => Effect.void,
+    setHeader: () => Effect.void,
+    write: (issue, proposal, { operation }) =>
+      Effect.promise(async () => {
+        if (posted.has(operation)) return undefined;
+        await new Promise(r => setTimeout(r, 1));
+        const reason = o.refuse?.();
+        if (reason) return { proposal, ok: false, reason };
+        posted.add(operation);
+        written.push({ issue, proposal, operation });
+        return { proposal, ok: true };
+      }),
+  };
+  const on = { issue: { issues: { label: 'agent' } } };
+  const call: Call = async (request, payload) => {
+    if (request._tag === 'instances.read')
+      return ['main', 'other'].map(name => ({ name, repo: 'r', every: 1, data: '', on }));
+    if (request._tag === 'run.read') return { run: o.current?.() ?? run('merge') };
+    if (request._tag === 'trace.write') return traced.push((payload as { data: unknown }).data) && { at: '' };
     return [];
-  }) as never;
+  };
+  const files = { dir: mkdtempSync(join(tmpdir(), 'outcomes-')) };
+  const log = (line: string) => void lines.push(line);
+  const context = { plugin: 'folder', call: call as never, files, log, open: () => tracker };
+  const tools = makeOutcomeTools({ plugin: 'folder', open: () => tracker });
+  const at = (r: View) => ({ run: r, files, call: call as never });
+  const stored = (instance = 'main') =>
+    JSON.parse(readFileSync(join(files.dir, 'outcomes', instance, 'r1.json'), 'utf8'));
+  const pass = async (from: View, to: View) => {
+    await takeDrafts(from, context);
+    await ensureOutcomes(to, context);
+  };
+  return { written, traced, lines, tracker, call, files, context, tools, at, stored, pass };
+};
 
 describe('required outcomes', () => {
   it('keeps a comment that fails to post and posts it on the next poll', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'outcomes-'));
-    const files = { dir } as never;
-    const traced: unknown[] = [];
-    const lines: string[] = [];
-    const log = (line: string) => void lines.push(line);
-    await ensureOutcomes(run('implement'), { call: makeCall(traced, () => true), files, log });
-    await outcomeTools.comment.run({ body: 'Added hello.' }, { run: run('implement'), files });
-    await ensureOutcomes(run('merge'), { call: makeCall(traced, () => true), files, log });
-    expect(traced).toEqual([]);
-    expect(lines).toEqual(['comment for run r1: down; tried again on the next poll']);
-    expect(JSON.parse(readFileSync(join(dir, 'outcomes', 'r1.json'), 'utf8')).pending).toHaveLength(1);
+    let down = true;
+    const w = makeWorld({ refuse: () => (down ? 'down' : undefined) });
+    await ensureOutcomes(run('implement'), w.context);
+    await w.tools.comment.run({ body: 'Added hello.' }, w.at(run('implement')));
+    await w.pass(run('implement'), run('merge'));
+    expect(w.traced).toEqual([]);
+    expect(w.lines).toEqual(['comment for run r1: down; tried again on the next poll']);
+    expect(w.stored().pending).toHaveLength(1);
 
-    const written: Proposal[] = [];
-    const write = async (_: number, proposal: Proposal) => (written.push(proposal), { proposal, ok: true });
-    await writePendingOutcomes('main', write, { call: makeCall(traced, () => false), files, log });
-    expect(written).toEqual([{ kind: 'comment', body: 'Added hello.' }]);
-    expect(traced).toEqual([{ tool: 'comment', by: 'agent' }]);
-    expect(JSON.parse(readFileSync(join(dir, 'outcomes', 'r1.json'), 'utf8')).pending).toEqual([]);
+    down = false;
+    await writePendingOutcomes('main', w.context);
+    expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'comment', body: 'Added hello.' }]);
+    expect(w.traced).toEqual([{ tool: 'comment', by: 'agent' }]);
+    expect(w.stored().pending).toBeUndefined();
   });
 
   it('adds Stacks on and Replaces to the pull request the agent asked for', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'outcomes-'));
-    const files = { dir } as never;
     const stacked = (step: string) =>
-      ({
-        ...run(step),
+      run(step, {
         branch: 'agentgraph/7',
         checkout: { base: 'main' },
         stackBase: { pull: 3, branch: 'agentgraph/3', sha: 'abc' },
-      }) as typeof RunView.Type;
-    const written: Proposal[] = [];
-    const call = (async (request: { _tag: string }, payload: { proposal?: Proposal; state?: string }) => {
-      if (request._tag === 'run.list')
-        return [
-          { ...run('merge'), id: 'r0', started: '2026-12-04T00:00:00.000Z', checkout: { branch: 'agentgraph/7-a' } },
-        ];
-      if (request._tag === 'subjects.find')
-        return payload.state === 'closed' ? [{ number: 5, state: 'closed', pull: { branch: 'agentgraph/7-a' } }] : [];
-      if (request._tag === 'subject.write')
-        return written.push(payload.proposal!) && { proposal: payload.proposal, ok: true };
-      return { at: '' };
-    }) as never;
-    const log = () => {};
-    await ensureOutcomes(stacked('implement'), { call, files, log });
-    await outcomeTools.openPr.run(
+      });
+    const closed = { number: 5, state: 'closed', pull: { branch: 'agentgraph/7-a' } } as Issue;
+    const w = makeWorld({ find: f => (f.state === 'closed' ? [closed] : []) });
+    const earlier = { ...run('merge'), id: 'r0', started: '2026-12-04T00:00:00.000Z' };
+    const call: Call = async (request, payload) =>
+      request._tag === 'run.list' ? [{ ...earlier, checkout: { branch: 'agentgraph/7-a' } }] : w.call(request, payload);
+    const context = { ...w.context, call: call as never };
+    await ensureOutcomes(stacked('implement'), context);
+    await w.tools.openPr.run(
       { title: 'Add hello', body: 'Stacks on #9\nCloses #7' },
-      { run: stacked('implement'), files }
+      { ...w.at(stacked('implement')), call: call as never }
     );
-    await ensureOutcomes(stacked('merge'), { call, files, log });
-    expect(written).toEqual([
+    await takeDrafts(stacked('implement'), context);
+    await ensureOutcomes(stacked('merge'), context);
+    expect(w.written.map(x => x.proposal)).toEqual([
       {
         kind: 'pull_request',
         branch: 'agentgraph/7',
@@ -92,5 +130,168 @@ describe('required outcomes', () => {
         body: 'Closes #7\n\nReplaces #5\n\nStacks on #3',
       },
     ]);
+  });
+
+  it('refuses a protected label and a merge of a pull request from another branch', async () => {
+    const w = makeWorld({ find: () => [{ number: 4, state: 'open', pull: { branch: 'agentgraph/7' } } as Issue] });
+    const at = w.at(run('implement', { branch: 'agentgraph/7' }));
+    await expect(w.tools.label.run({ add: ['agent:done'] }, at)).rejects.toThrow(
+      'only a human adds or removes agent:done'
+    );
+    await expect(w.tools.label.run({ remove: ['agent'] }, at)).rejects.toThrow('only a human adds or removes agent');
+    await expect(w.tools.merge.run({ number: 9, head: 'abc' }, at)).rejects.toThrow(
+      "merge #9 is not from this run's branch"
+    );
+    await expect(w.tools.merge.run({ number: 4, head: 'abc' }, at)).resolves.toContain('lands');
+  });
+
+  it('lands only the drafts of the attempt that passed', async () => {
+    const w = makeWorld();
+    const tried = (attempt: string) => run('implement', { attempt });
+    await ensureOutcomes(tried('a1'), w.context);
+    await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(tried('a1')));
+    await takeDrafts(tried('a1'), w.context);
+    await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(tried('a2')));
+    await w.pass(tried('a2'), run('merge', { attempt: 'a2' }));
+    expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'issue', title: 'Follow up', body: '' }]);
+  });
+
+  it('drops the drafts of an attempt that did not pass', async () => {
+    const w = makeWorld();
+    await ensureOutcomes(run('implement'), w.context);
+    await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(run('implement')));
+    await w.pass(run('implement'), run('merge', { attempt: undefined }));
+    expect(w.written).toEqual([]);
+  });
+
+  it('writes once when a poll and a status change land at the same time', async () => {
+    let down = true;
+    const w = makeWorld({ refuse: () => (down ? 'down' : undefined) });
+    await ensureOutcomes(run('implement'), w.context);
+    await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(run('implement')));
+    await w.pass(run('implement'), run('merge'));
+    down = false;
+    await Promise.all([writePendingOutcomes('main', w.context), ensureOutcomes(run('merge'), w.context)]);
+    expect(w.written).toHaveLength(1);
+  });
+
+  it('lands the drafts of the last step when the run ends done', async () => {
+    const w = makeWorld();
+    await ensureOutcomes(run('merge'), w.context);
+    await w.tools.comment.run({ body: 'Merged.' }, w.at(run('merge')));
+    await w.pass(run('merge'), run('merge', { status: 'done' }));
+    await ensureOutcomes(run('merge', { status: 'done' }), w.context);
+    expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'comment', body: 'Merged.' }]);
+  });
+
+  it('finds a post whose write failed after posting instead of posting it again', async () => {
+    const w = makeWorld();
+    const write = w.tracker.write;
+    let fail = true;
+    w.tracker.write = (n, p, link) =>
+      Effect.flatMap(write(n, p, link), applied => {
+        if (!fail) return Effect.succeed(applied);
+        fail = false;
+        return Effect.die(new Error('connection reset'));
+      });
+    await ensureOutcomes(run('implement'), w.context);
+    await w.tools.comment.run({ body: 'Added hello.' }, w.at(run('implement')));
+    await w.pass(run('implement'), run('merge'));
+    expect(w.stored().pending).toHaveLength(1);
+    await writePendingOutcomes('main', w.context);
+    expect(w.written).toHaveLength(1);
+    expect(w.stored().pending).toBeUndefined();
+  });
+
+  it('keeps a required pull request when the lookup fails and opens it on the next poll', async () => {
+    let down = true;
+    const w = makeWorld({
+      current: () => placed('merge'),
+      find: () => {
+        if (down) throw new Error('lookup down');
+        return [];
+      },
+    });
+    await ensureOutcomes(placed('implement'), { ...w.context, ensure: ['openPr'] });
+    await ensureOutcomes(placed('merge'), w.context);
+    expect(w.written).toEqual([]);
+    expect(w.stored().pending).toHaveLength(1);
+    down = false;
+    await writePendingOutcomes('main', w.context);
+    expect(w.written.map(x => x.proposal.kind)).toEqual(['pull_request']);
+  });
+
+  it('lets a newer label write replace an older pending one', async () => {
+    let down = true;
+    const w = makeWorld({ refuse: () => (down ? 'down' : undefined) });
+    const steps = ['implement', 'review', 'merge'];
+    await ensureOutcomes(run('implement', { steps }), w.context);
+    await w.tools.label.run({ add: ['ready'] }, w.at(run('implement', { steps })));
+    await w.pass(run('implement', { steps }), run('review', { steps }));
+    down = false;
+    const next = run('review', { steps, attempt: 'a2' });
+    await w.tools.label.run({ remove: ['ready'] }, w.at(next));
+    await w.pass(next, run('merge', { steps, attempt: 'a2' }));
+    await writePendingOutcomes('main', w.context);
+    expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'label', remove: ['ready'] }]);
+  });
+
+  it('replays nothing for a stopped run', async () => {
+    let down = true;
+    const w = makeWorld({
+      refuse: () => (down ? 'down' : undefined),
+      current: () => run('merge', { status: 'stopped' }),
+    });
+    await ensureOutcomes(run('implement'), w.context);
+    await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(run('implement')));
+    await w.pass(run('implement'), run('merge'));
+    down = false;
+    await writePendingOutcomes('main', w.context);
+    expect(w.written).toEqual([]);
+  });
+
+  it('refuses tools and writes nothing for a subject another tracker owns', async () => {
+    const w = makeWorld();
+    await expect(w.tools.comment.run({ body: 'Hi' }, w.at(foreign('implement')))).rejects.toThrow(
+      'not on a folder subject'
+    );
+    await ensureOutcomes(foreign('implement'), { ...w.context, ensure: ['comment'] });
+    await ensureOutcomes(foreign('merge', { reported: { implement: 'Done.' } }), w.context);
+    expect(w.written).toEqual([]);
+  });
+
+  it('keeps the drafts of two instances with the same run id apart', async () => {
+    const w = makeWorld();
+    await w.tools.issue.run({ title: 'Main', body: '' }, w.at(run('implement')));
+    await w.tools.issue.run({ title: 'Other', body: '' }, w.at(run('implement', { instance: 'other' })));
+    const titles = (instance: string) =>
+      w.stored(instance).drafts.map((d: { input: { title: string } }) => d.input.title);
+    expect(titles('main')).toEqual(['Main']);
+    expect(titles('other')).toEqual(['Other']);
+  });
+
+  it('posts a reply to a review comment on the pull request it came from', async () => {
+    const w = makeWorld();
+    await ensureOutcomes(replying('implement'), w.context);
+    await w.tools.comment.run({ body: 'Fixed.', under: 'c5' }, w.at(replying('implement')));
+    await w.tools.comment.run({ body: 'Thanks.' }, w.at(replying('implement')));
+    await w.pass(replying('implement'), replying('merge'));
+    expect(w.written.map(x => [x.issue, x.proposal])).toEqual([
+      [8, { kind: 'comment', body: 'Fixed.', under: 'c5' }],
+      [8, { kind: 'comment', body: 'Thanks.' }],
+    ]);
+  });
+
+  it('merges its own ensure and status fields across settings, workflow and step', async () => {
+    const blocks: Record<string, object> = {
+      settings: { status: { done: 'shipped' }, ensure: ['label'] },
+      workflow: { ensure: ['openPr'] },
+      step: { ensure: ['comment'] },
+    };
+    const claim = async (at: string, _name: string, key: string) => (key === 'folder' ? blocks[at] : undefined);
+    expect(await readTrackerKey('folder', run('implement'), claim)).toEqual({
+      status: { done: 'shipped' },
+      ensure: ['comment'],
+    });
   });
 });

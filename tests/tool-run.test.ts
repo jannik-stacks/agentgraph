@@ -214,14 +214,17 @@ export default makePlugin({
     id: string,
     steps: string,
     calls: { name: string; arguments: Record<string, unknown> }[] = [],
-    tools = ['folder.openPr']
+    tools = ['folder.openPr'],
+    end = '  merge: { wait: human }\n',
+    files: Record<string, string> = {}
   ) => {
     const where = world();
     const dir = join(where.root, 'graph');
     write(dir, {
       'settings.yaml': '{}',
       'agents/implementor.md': `---\nharness: test\ntools: [${tools.join(', ')}]\nreturns: [push]\n---\nAdd the file.\n`,
-      'workflows/issue.md': `---\non: issues\nbranch: agentgraph/{issue}\nsteps:\n${steps}\n  merge: { wait: human }\n---\nDo it.\n`,
+      'workflows/issue.md': `---\non: issues\nbranch: agentgraph/{issue}\nsteps:\n${steps}\n${end}---\nDo it.\n`,
+      ...files,
     });
     const graph = await Effect.runPromise(
       loadShippedGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }]).pipe(
@@ -317,6 +320,32 @@ export default makePlugin({
       { step: 'implement', tool: 'label', by: 'agent' },
     ]);
     expect(asked.labels).toContain('ready');
+    expect(events).toContain('Added hello.');
+  });
+
+  it('lands the drafts of the last step when the run ends without a human wait', async () => {
+    const { done, opened, events } = await runOpening(
+      'tool-last',
+      '  implement: { agent: implementor }',
+      [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }],
+      ['folder.comment'],
+      ''
+    );
+    expect(done).toMatchObject({ step: 'implement', status: 'done' });
+    expect(opened).toEqual([{ step: 'implement', tool: 'comment', by: 'agent' }]);
+    expect(events).toContain('Added hello.');
+  });
+
+  it('lets a step check read the drafts of the attempt from AGENTGRAPH_DRAFTS', async () => {
+    const { done, events } = await runOpening(
+      'tool-drafts',
+      '  implement: { agent: implementor, checks: [drafted] }',
+      [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }],
+      ['folder.comment'],
+      undefined,
+      { 'checks/drafted.md': '---\nrun: grep -q Added "$AGENTGRAPH_DRAFTS"\nmode: block\n---\n' }
+    );
+    expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(events).toContain('Added hello.');
   });
 

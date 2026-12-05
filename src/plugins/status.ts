@@ -6,6 +6,7 @@ import type { RequestContext } from '../define.ts';
 import { getEvents, type IssueWithPull } from '../context.ts';
 import { type Applied, type Event, findBranchPull, type Issue, makeStudioRunUrl, type RunLink } from '../event.ts';
 import { getSha } from '../hash.ts';
+import type { Proposal } from '../proposal.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 import { engine, RunView } from '../requests.ts';
 import type { SubjectFilter } from '../subjects.ts';
@@ -41,7 +42,7 @@ export type StatusTracker = {
   find: (filter: SubjectFilter) => Sent<Issue[]>;
   setStatus: (n: number, payload: RpcType.Payload<typeof SetStatus>) => Sent;
   setHeader: (n: number, payload: RpcType.Payload<typeof SetHeader>) => Sent;
-  comment: (n: number, body: string, link: RunLink & { operation: string }) => Sent<Applied | undefined>;
+  write: (n: number, proposal: Proposal, link: RunLink & { operation: string }) => Sent<Applied | undefined>;
   studio?: string;
 };
 
@@ -199,17 +200,24 @@ export const writeWantedLabels = async (dir: string, tracker: StatusTracker) => 
     if (shown !== wanted.to) await writeLabel(dir, tracker, Number(n));
 };
 
-type Open = {
+export type Open = {
   plugin: string;
   call: RequestContext<unknown>['call'];
   open: (instance: Instance) => StatusTracker | undefined;
 };
 
-const readIssueState = async (run: View, { plugin, call, open }: Open) => {
+export const findTracker = async (run: View, { plugin, call, open }: Open) => {
   const instance = (await call(engine.readInstances, undefined)).find(i => i.name === run.instance);
-  const isQuiet = (r: View) => !r.steps || instance?.on[r.workflow]?.conflict !== undefined;
-  const tracker = instance && run.subject.plugin === plugin && !isQuiet(run) ? open(instance) : undefined;
-  if (!instance || !tracker) return undefined;
+  const tracker = instance && run.subject.plugin === plugin ? open(instance) : undefined;
+  return instance && tracker && { instance, tracker };
+};
+
+const readIssueState = async (run: View, open: Open) => {
+  const opened = await findTracker(run, open);
+  const isQuiet = (r: View) => !r.steps || opened?.instance.on[r.workflow]?.conflict !== undefined;
+  if (!opened || isQuiet(run)) return undefined;
+  const { instance, tracker } = opened;
+  const { call } = open;
   const listed = await call(engine.listRuns, { instance: instance.name, subject: run.subject.id });
   const runs = [...listed.filter(r => r.id !== run.id && !isQuiet(r)), run];
   const calls = await call(engine.listCalls, { id: run.id, instance: instance.name }).catch(() => []);
@@ -248,7 +256,7 @@ export const writeIssueStatus = async (
         );
         for (const { body } of proposeQuestion(undefined, run, t, runs, tracker.studio)) {
           const link = { run: run.id, step: run.step, ...(session && { session }), operation };
-          const applied = yield* tracker.comment(thread, body, link);
+          const applied = yield* tracker.write(thread, { kind: 'comment', body }, link);
           const line = applied && {
             id: run.id,
             instance: instance.name,

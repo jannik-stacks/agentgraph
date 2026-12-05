@@ -37,13 +37,19 @@ import {
   type SetHeader,
   type SetStatus,
   type StatusTracker,
-  StatusSettings,
   writeWantedLabels,
   readIssueStatus,
   writeIssueStatus,
 } from '../../../src/plugins/status.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
-import { ensureOutcomes, Ensure, outcomeTools, writePendingOutcomes } from '../../../src/plugins/outcomes.ts';
+import {
+  ensureOutcomes,
+  takeDrafts,
+  makeOutcomeTools,
+  readTrackerKey,
+  TrackerKey,
+  writePendingOutcomes,
+} from '../../../src/plugins/outcomes.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -110,9 +116,8 @@ const openStatus = ({ tracker }: { tracker?: RequestHost['tracker'] }): StatusTr
     find: folder.find,
     setStatus: (n, payload) => folder.setStatus(payload, on(n)),
     setHeader: (n, payload) => folder.setHeader(payload, on(n)),
-    comment: (n, body, link) =>
+    write: (n, proposal, link) =>
       Effect.gen(function* () {
-        const proposal: Proposal = { kind: 'comment', body };
         const at = { ...on(n), operation: link.operation };
         if (!(yield* folder.findWrite({ proposal }, at))) return yield* folder.write({ proposal, link }, at);
         return undefined;
@@ -124,27 +129,24 @@ const openStatus = ({ tracker }: { tracker?: RequestHost['tracker'] }): StatusTr
 const takeStarts = definePlugin({
   name: 'folder',
   keys: {
-    folder: { at: ['settings', 'workflow', 'step'], schema: Schema.Struct({ ...StatusSettings.fields, ...Ensure.fields }) },
+    folder: { at: ['settings', 'workflow', 'step'], schema: TrackerKey },
   },
-  tools: outcomeTools,
+  tools: makeOutcomeTools({ plugin: 'folder', open: openStatus }),
   hooks: {
-    'status.changed': async (change, { call, files, log, keys, tracker }) => {
-      await ensureOutcomes(change.run, { call, files, log, ensure: keys.folder.ensure });
-      return writeIssueStatus(change, {
-        plugin: 'folder',
-        call,
-        files,
-        log,
-        settings: keys.folder,
-        open: i =>
-          openStatus({
-            tracker: i.tracker && {
-              ...i.tracker,
-              ...(tracker?.as && { as: tracker.as }),
-              ...(tracker?.studio && { studio: tracker.studio }),
-            },
-          }),
-      });
+    'drafts.freeze': ({ run }, { call, files, log }) =>
+      takeDrafts(run, { plugin: 'folder', call, files, log, open: openStatus }),
+    'status.changed': async (change, { call, files, log, claim, tracker }) => {
+      const key = await readTrackerKey('folder', change.run, claim);
+      const open = (i: { tracker?: RequestHost['tracker'] }) =>
+        openStatus({
+          tracker: i.tracker && {
+            ...i.tracker,
+            ...(tracker?.as && { as: tracker.as }),
+            ...(tracker?.studio && { studio: tracker.studio }),
+          },
+        });
+      await ensureOutcomes(change.run, { plugin: 'folder', call, files, log, open, ensure: key.ensure });
+      return writeIssueStatus(change, { plugin: 'folder', call, files, log, open, settings: key });
     },
     'instances.changed': async ({ instances }, { call, files, log }) => {
       const restores: (() => Promise<void>)[] = [];
@@ -187,7 +189,7 @@ const takeStarts = definePlugin({
         let first = true;
         const poll = async (since: string) => {
           await writeWantedLabels(dir, openStatus(i)!);
-          await writePendingOutcomes(i.name, write, { call, files, log });
+          await writePendingOutcomes(i.name, { plugin: 'folder', call, files, log, open: openStatus });
           const found = await Effect.runPromise(folder.events(since));
           const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
           first = false;

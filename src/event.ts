@@ -1,9 +1,29 @@
 import { Schema, Struct, type Types } from 'effect';
-import { FieldProposal, OptionalText, Proposal } from './proposal.ts';
+import { type AgentProposal, FieldProposal, OptionalText, Proposal } from './proposal.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
 export const labelPrefix = 'agent:';
+
+export const findLabelRefusal = (
+  p: { readonly kind: string; readonly add?: readonly string[]; readonly remove?: readonly string[] },
+  marks: readonly string[]
+) => {
+  const human =
+    p.kind === 'label'
+      ? [...(p.add ?? []), ...(p.remove ?? [])].filter(l => marks.includes(l) || l.startsWith(labelPrefix))
+      : [];
+  return human.length > 0 ? `only a human adds or removes ${human.join(', ')}` : undefined;
+};
+
+export const findMergeRefusal = (
+  p: Proposal | AgentProposal,
+  own: string | undefined,
+  merges: Record<number, string | undefined>
+) =>
+  p.kind === 'merge' && (!own || merges[p.number] !== own)
+    ? `merge #${p.number} is not from this run's branch ${own ?? '(none)'}`
+    : undefined;
 
 export const Subject = Schema.Struct({ plugin: Schema.String, id: Schema.String });
 export type Subject = typeof Subject.Type;

@@ -12,7 +12,7 @@ import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getSha } from '../hash.ts';
 import type { Session } from '../session.ts';
-import { type Applied, labelPrefix, type Subject } from '../event.ts';
+import { type Applied, findLabelRefusal, type Subject } from '../event.ts';
 import { readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
 import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
@@ -40,6 +40,7 @@ const getTraceFiles = (dir: string) => ({
 
 const getCheckFiles = (dir: string) => ({
   AGENTGRAPH_PROPOSALS: join(dir, 'proposals.json'),
+  AGENTGRAPH_DRAFTS: join(dir, 'drafts.json'),
   AGENTGRAPH_CONTEXT: join(dir, 'context.md'),
   AGENTGRAPH_REPLY: join(dir, 'reply.md'),
   ...getTraceFiles(dir),
@@ -81,6 +82,7 @@ type AttemptOutput = Checkout & {
   context: string;
   reply: string;
   proposals: Proposal[];
+  drafts?: readonly unknown[];
   answers?: Run['answers'];
   moved?: { from: string; text: string };
   judges?: Run['judges'];
@@ -128,6 +130,7 @@ const writeCheckFiles = (left: AttemptOutput, traces: boolean) =>
     yield* Effect.promise(() =>
       Promise.all([
         writeFile(files.AGENTGRAPH_PROPOSALS, JSON.stringify(left.proposals)),
+        writeFile(files.AGENTGRAPH_DRAFTS, JSON.stringify(left.drafts ?? [])),
         writeFile(files.AGENTGRAPH_CONTEXT, formatParagraphs([left.context, formatAnswers(left.answers)])),
         writeFile(files.AGENTGRAPH_REPLY, left.reply),
       ])
@@ -375,13 +378,9 @@ export const runStepChecks = (
     const error = settled.find(Result.isFailure);
     if (error) return yield* error.failure;
     const returns = getStepReturns(step, graph.agents, w);
-    const marks = new Set(Object.values(graph.workflows).flatMap(w => w.on.issues?.label ?? []));
-    const isHumanLabel = (l: string) => marks.has(l) || l.startsWith(labelPrefix);
-    const refusal = (p: Proposal) => {
-      if (!returns.some(k => k === p.kind)) return `${step.name} may not propose ${p.kind}`;
-      const human = p.kind === 'label' ? [...(p.add ?? []), ...(p.remove ?? [])].filter(isHumanLabel) : [];
-      return human.length > 0 ? `only a human adds or removes ${human.join(', ')}` : undefined;
-    };
+    const marks = Object.values(graph.workflows).flatMap(w => w.on.issues?.label ?? []);
+    const refusal = (p: Proposal) =>
+      returns.some(k => k === p.kind) ? findLabelRefusal(p, marks) : `${step.name} may not propose ${p.kind}`;
     const proposals: Applied[] = left.proposals.flatMap(p => {
       const reason = refusal(p);
       return reason === undefined ? [] : [{ proposal: p, ok: false, reason }];

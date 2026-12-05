@@ -28,7 +28,7 @@ import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
 import { readSubject } from '../subjects.ts';
 import { Store } from '../store.ts';
-import type { Applied, Event } from '../event.ts';
+import { type Applied, type Event, findMergeRefusal } from '../event.ts';
 import {
   pickNewest,
   readIssueWithPull,
@@ -40,6 +40,7 @@ import {
   isDeliveredTo,
 } from './events.ts';
 import { readTotal } from './totals.ts';
+import { runDraftHooks } from './live.ts';
 import { readEarlierBranch } from './pull/branch.ts';
 import {
   isPart,
@@ -214,8 +215,8 @@ export const pickTryOutcome = (o: {
       problems.push(`branch ${p.branch} is not this run's branch ${own ?? '(none)'}`);
     if (p.kind === 'pull_request' && !run.stackBase && p.base !== o.base)
       problems.push(`pull request base ${p.base} is not this run's base ${o.base}`);
-    if (p.kind === 'merge' && (!own || o.merges[p.number] !== own))
-      problems.push(`merge #${p.number} is not from this run's branch ${own ?? '(none)'}`);
+    const merge = findMergeRefusal(p, own, o.merges);
+    if (merge) problems.push(merge);
   }
   const marked = proposals.some(p => p.kind === 'push') ? findMarkedFiles(o.diff) : [];
   if (marked.length > 0) problems.push(`conflict markers left in ${marked.join(', ')}`);
@@ -505,6 +506,7 @@ export const runAttempt = (
 
     const parsed = replies.map(r => parseProposals(r.text, !('run' in step.does), r.output));
     const proposals = parsed.flatMap(p => p.proposals);
+    const drafts = yield* runDraftHooks(graph, tried);
     const merging = own ? proposals.flatMap(p => (p.kind === 'merge' ? [p.number] : [])) : [];
     const merges = yield* Effect.all(
       Object.fromEntries(
@@ -562,6 +564,7 @@ export const runAttempt = (
               context: context(t),
               reply: replies.map(r => r.text).join('\n\n'),
               proposals: world,
+              drafts,
               ...(run.answers && { answers: run.answers }),
               ...(run.judges && { judges: run.judges }),
             },

@@ -34,6 +34,7 @@ The engine can reuse a passing judgment for the same run, prompt, diff and judge
 | `AGENTGRAPH_BASE`, `AGENTGRAPH_DIR` | Base commit and mounted graph directory. Setup and step scripts can use them too. |
 | `AGENTGRAPH_ISSUE`, `AGENTGRAPH_FROM` | Issue number when present and previous base during [base changes](workflows.md#base-and-graph-changes). |
 | `AGENTGRAPH_PROPOSALS`, `AGENTGRAPH_CONTEXT`, `AGENTGRAPH_REPLY` | Paths to proposed writes in JSON, issue context with answers, and the step reply. |
+| `AGENTGRAPH_DRAFTS` | Path to the drafts plugin tools made in this attempt, in JSON, each `{ plugin, draft }`. |
 | `AGENTGRAPH_ITEM` | Current item from `each`. |
 | `AGENTGRAPH_TRACES`, `AGENTGRAPH_RUN_TRACE` | Issue transcript and this run's trace. |
 

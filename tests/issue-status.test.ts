@@ -32,7 +32,7 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}) => {
     find: () => Effect.succeed([]),
     setStatus: (_, { to }) => Effect.sync(() => void sent.push(['status', to])),
     setHeader: (n, { runs }) => Effect.sync(() => void sent.push(['header', n, runs?.map(r => r.id)])),
-    comment: (_, body) => Effect.sync(() => void sent.push(['comment', body])),
+    write: (_, p) => Effect.sync(() => void sent.push(['comment', 'body' in p ? p.body : p])),
     ...more,
   };
   const call = (async (request: unknown) => {
