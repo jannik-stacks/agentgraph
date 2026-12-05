@@ -50,7 +50,7 @@ const setup = (sessions: number, holdSweep = false) => {
     Effect.map(Session, s => ({
       open: (spec: SessionSpec) => {
         opened.push(spec);
-        return opened.length === 1
+        return holdSweep || opened.length === 1
           ? Stream.unwrap(
               Effect.as(
                 Effect.promise(() => held),
@@ -162,6 +162,7 @@ const setup = (sessions: number, holdSweep = false) => {
     drives,
     pass,
     begin,
+    runsOn,
     poll,
     read,
     status,
@@ -171,8 +172,6 @@ const setup = (sessions: number, holdSweep = false) => {
     listings: () => listings,
     reads: () => reads,
     holding,
-    withStore: <A, E>(f: (s: Store['Service']) => Effect.Effect<A, E>) =>
-      Effect.runPromise(Effect.flatMap(Store, f).pipe(Effect.provide(fileStore(where.data)))),
   };
 };
 
@@ -191,7 +190,10 @@ describe('loop drives', () => {
       await loop.holding;
       loop.ask(kind);
       await loop.poll();
-      await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
+      await vi.waitFor(() => expect(loop.opened).toHaveLength(2), { timeout: 20_000 });
+      const starts = () => Promise.all([7, 9].map(async n => (await loop.runsOn(n)).map(r => r.started)));
+      const each = [['2026-10-16T00:00:00.000Z'], ['2026-10-16T00:01:00.000Z']];
+      expect(await starts()).toEqual(each);
       const before = [...loop.looked];
       const listings = loop.listings();
       await loop.poll();
@@ -199,10 +201,10 @@ describe('loop drives', () => {
       loop.releaseSweep();
       await sweep;
       await loop.pass();
-      const second = await loop.withStore(s => s.list({ subject: makeIssueSubject(9) }));
-      expect(second).toHaveLength(1);
+      expect([await starts(), loop.opened.length]).toEqual([each, 2]);
+      const [labelled] = await loop.runsOn(9);
       expect([
-        readTrace(loop.where.data, second[0]!.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')
+        readTrace(loop.where.data, labelled!.id).filter(t => 'applied' in t && t.applied.proposal.kind === 'react')
           .length,
         readFileSync(issuePath(loop.where.tracker, 9, 'reactions'), 'utf8'),
       ]).toEqual([0, 'eyes #9\n']);
