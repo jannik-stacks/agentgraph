@@ -240,7 +240,7 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
     const { minutes: _minutes, costNote: _costNote, ...rest } = run;
     const spend = yield* readRunSpend(run.id);
     const hookInput = { ...input, spend, minutes: graph.limits.minutes, run };
-    let current: Run = rest;
+    const current: Run = rest;
     let call: (NonNullable<NonNullable<typeof SessionResult.Type>['call']> & { origin: string }) | undefined;
     const watches: Record<string, Watch> = {};
     for (const hook of yield* readHooks(graph)) {
@@ -252,11 +252,10 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
           return Effect.succeed(failed);
         })
       );
-      current = {
-        ...current,
+      Object.assign(current, {
         ...(patch?.minutes !== undefined && { minutes: Math.min(patch.minutes, current.minutes ?? Infinity) }),
         ...(patch?.costNote !== undefined && { costNote: patch.costNote }),
-      };
+      });
       if (patch?.call) call = { ...patch.call, origin: hook.plugin };
       if (patch?.watch) watches[hook.plugin] = patch.watch;
     }
