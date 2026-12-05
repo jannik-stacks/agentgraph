@@ -25,15 +25,15 @@ The host imports these factories in `agentgraph.config.ts`. At this HEAD, the li
 
 ## Run
 
-| Part              | Input                                                   | Work                                                                                                                     |
-| ----------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Graph loader      | Graph files and plugin registry                         | Check keys and references. Compile each workflow into ordered steps and transitions.                                     |
-| Scheduler         | Tracker scan, [inbox events](events.md) and stored runs | Find work by issue. Start or wake a run. Keep one drive per run in the loop and limit concurrent checkouts and sessions. |
-| Run state machine | Workflow, current run and step outcome                  | Choose the next step and status. Set `running`, `waiting`, `done` or `stopped`.                                          |
-| Run driver        | Current step                                            | Open the checkout, run the agent or command, evaluate checks and apply allowed proposals. Save the transition.           |
-| Store             | Run updates, checks and trace lines                     | Replace `run.json` and append to `checks.jsonl` and `trace.jsonl`. Read the saved state on the next drive.               |
+| Part              | Input                                                      | Work                                                                                                                     |
+| ----------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Graph loader      | Graph files and plugin registry                            | Check keys and references. Compile each workflow into ordered steps and transitions.                                     |
+| Scheduler         | Tracker scan, [engine commands](events.md) and stored runs | Find work by issue. Start or wake a run. Keep one drive per run in the loop and limit concurrent checkouts and sessions. |
+| Run state machine | Workflow, current run and step outcome                     | Choose the next step and status. Set `running`, `waiting`, `done` or `stopped`.                                          |
+| Run driver        | Current step                                               | Open the checkout, run the agent or command, evaluate checks and apply allowed proposals. Save the transition.           |
+| Store             | Run updates, checks and trace lines                        | Replace `run.json` and append to `checks.jsonl` and `trace.jsonl`. Read the saved state on the next drive.               |
 
-<!-- code: src/workflow.ts#compileWorkflow src/main.ts#start src/run/scan.ts#scanInbox src/run/pool.ts#syncTracker src/workflow.ts#transition src/run/steps.ts#runSteps src/run/execute.ts#waitForSlot src/run/settle.ts#writeProposals src/store.ts#fileStore -->
+<!-- code: src/workflow.ts#compileWorkflow src/main.ts#start src/run/scan.ts#scanIssuesAndRunningRuns src/run/pool.ts#syncTracker src/workflow.ts#transition src/run/steps.ts#runSteps src/run/execute.ts#waitForSlot src/run/settle.ts#writeProposals src/store.ts#fileStore -->
 
 ## Plugins
 
@@ -69,6 +69,6 @@ The selected tracker handles `subject.read`. `command.run` handlers execute comm
 ## Documentation
 
 - Define a graph with the [file reference](reference.md), [workflow rules](workflows.md), [checks](checks.md) and [proposals](proposals.md).
-- Review [events and inbox](events.md), the [plugin interfaces](plugins.md), [sandbox and harnesses](sandbox.md), [stored runs](runs.md) and [Bench](bench.md).
+- Review [events](events.md), the [plugin interfaces](plugins.md), [sandbox and harnesses](sandbox.md), [stored runs](runs.md) and [Bench](bench.md).
 - Run an instance with the [local guide](local.md), [CLI](cli.md), [GitHub tracker](github.md) or [hosting guide](hosting.md).
 - Work on the repository with the [development tools](patterns.md).

@@ -62,16 +62,14 @@ call(ReadComment, { instance, subject, body, actor?, comment?, under?, at?, bran
 
 It skips quoted lines and fenced code. The [folder tracker](../examples/plugins/trackers/folder.ts) asks it for each trusted comment and posts the refusal on the issue. It is an example, not a default; a real setup controls runs with [labels](workflows.md#commands-and-gestures).
 
-| Comment                        | Call                                           |
-| ------------------------------ | ---------------------------------------------- |
-| `/agent <text>`                | `tellRun` with the text.                       |
-| `/agent:stop [why]`            | `stopRun`.                                     |
-| `/agent:cancel [why]`          | `endSession`.                                  |
-| `/agent:restart[:<step>]`      | `restartRun`, a new run from the step.         |
-| `/agent:resume[:<run>] [text]` | `tellRun` on a parked run, `retry` by default. |
-| `/agent:move pass\|back [why]` | `moveRun`.                                     |
-| `/agent:<workflow> [text]`     | `startRun` for the named workflow.             |
-
-The engine has no command that resumes a parked run, and `tellRun` refuses a run that waits on the engine as busy, so `resume` does not yet resume.
+| Comment                        | Call                                   |
+| ------------------------------ | -------------------------------------- |
+| `/agent <text>`                | `tellRun` with the text.               |
+| `/agent:stop [why]`            | `stopRun`.                             |
+| `/agent:cancel [why]`          | `endSession`.                          |
+| `/agent:restart[:<step>]`      | `restartRun`, a new run from the step. |
+| `/agent:resume[:<run>]`        | `resumeRun` on a parked run.           |
+| `/agent:move pass\|back [why]` | `moveRun`.                             |
+| `/agent:<workflow> [text]`     | `startRun` for the named workflow.     |
 
 <!-- code: examples/plugins/comments.ts#comments examples/plugins/trackers/folder.ts examples/plugins/trackers/agentgraph.config.ts tests/example-comments.test.ts tests/sync-remarks.test.ts -->
