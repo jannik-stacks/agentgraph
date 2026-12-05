@@ -148,7 +148,7 @@ const readSync = (
       traceAsk: (r: Run, question: string) => store.trace(r.id, makeOutcomeLine(r.step, { kind: 'ask', question }, r)),
       findReplyThreads: (ms: readonly Event[]): NonNullable<Run['replyTo']> => {
         const places = ms.map(m => {
-          const c = m.kind === 'comment' ? m.comment : undefined;
+          const c = m.comment;
           return {
             issue: origin.get(m) ?? m.issue,
             id: c?.id || m.id,
@@ -174,8 +174,7 @@ const readSync = (
 type SyncState = Effect.Success<ReturnType<typeof readSync>>;
 
 const isAnswer = (m: Event) => m.call?.verb === 'answer';
-const isCommentCall = (m: Event) => m.source !== undefined && !!m.comment?.id;
-const formatHandledKey = (m: Event) => (m.source === undefined ? formatEventKey(m.issue, m) : m.id);
+const isCommentCall = (m: Event) => !!m.comment?.id;
 
 const writeRefusals = (s: SyncState, run: Run, comments: readonly Event[], why: string) =>
   Effect.forEach(comments.map(s.unmove), m =>
@@ -191,7 +190,7 @@ const writeRefusals = (s: SyncState, run: Run, comments: readonly Event[], why: 
         useRunLink(run),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`refusal for run ${run.id}`, e), undefined))
       );
-      if (posted?.ok) yield* writeHandled(run, [formatHandledKey(m)], why);
+      if (posted?.ok) yield* writeHandled(run, [m.id], why);
     })
   );
 
@@ -213,7 +212,7 @@ const runAsideOn = (
     for (const m of spent) yield* writeRefusals(s, run, [m], `${tries(m).at(-1)!.why.split('\n')[0]} ${asideStopped}`);
     const given = comments.filter(m => !spent.includes(m));
     if (!given.length) return undefined;
-    const events = given.map(m => formatHandledKey(s.unmove(m)));
+    const events = given.map(m => m.id);
     const settled = yield* runAside(s.graph, w, run, given.map(s.unmove), pr, r => wake(r, given));
     if ('why' in settled) return yield* Effect.as(writeRefusals(s, run, given, settled.why), undefined);
     if (!('failed' in settled)) return yield* Effect.as(writeHandled(run, events), settled);
@@ -368,8 +367,8 @@ const startTriggeredRuns = (s: SyncState) =>
       if (target && (['stop', 'cancel', 'resume'].includes(target.verb) || (target.verb === 'answer' && target.run)))
         continue;
       const restart = target?.verb === 'restart' ? (target.input.step ?? '') : undefined;
-      const w = m.call !== undefined ? (target?.workflow ?? s.triggered[0]) : undefined;
-      if (!w || m.comment?.edited || (s.used.has(m) && restart === undefined) || !m.trusted) continue;
+      const w = target?.workflow ?? s.triggered[0];
+      if (!w || (s.used.has(m) && restart === undefined) || !m.trusted) continue;
       const old =
         restart === undefined &&
         runs.some(r => isRunOn(r, m.issue) && isDeliveredTo(graph, r.workflow, m) && m.at <= r.started);
