@@ -21,7 +21,7 @@ const flow = {
   steps: [{ ...implement, name: 'plan' }, implement],
 };
 const graph = { ...small, workflows: { issue: flow } };
-const ended = (id: string, at: string) => ({ ...fresh(), id, status: 'done' as const, eventCursor: at, ended: at });
+const ended = (id: string, at: string) => ({ ...fresh(), id, status: 'done' as const, ended: at });
 const asks = (session: string, question: string) => [start(session), reply({ kind: 'ask', question })];
 
 it('rebuilds a parked run from the tracker after the data folder is lost, and goes on at its step', async () => {
@@ -49,6 +49,8 @@ it('rebuilds a parked run from the tracker after the data folder is lost, and go
   mkdirSync(where.data);
   say(where, comment(7, 'morgan', true, '/agent hello', '2099-01-01T00:00:01.000Z'));
   const { specs, run } = services(where, [asks('c', 'Which file?')]);
+  await run(scanIssuesAndRunningRuns(graph));
+  await takeStarts(where, run, graph);
   await run(scanIssuesAndRunningRuns(graph));
 
   const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));

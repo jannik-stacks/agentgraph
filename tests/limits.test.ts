@@ -3,12 +3,11 @@ import { makeRunGraph, type Graph } from '../src/folder.ts';
 import { formatRaise, readLimits } from '../src/plugins/limits.ts';
 import type { Event } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
-import { syncIssue } from '../src/run/sync.ts';
 import { Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
 import type { HookContext } from '../src/plugin.ts';
 import { readSubject, writeSubject } from '../src/subjects.ts';
-import { fileStore, Store } from '../src/store.ts';
+import { fileStore } from '../src/store.ts';
 import { SessionStop } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { transition } from '../src/workflow.ts';
@@ -165,19 +164,6 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       },
     });
     expect(specs.map(s => s.agent).slice(0, 2)).toEqual(['triager', 'triager']);
-  });
-
-  it.each([
-    [true, 'waiting', 'Done?'],
-    [false, 'waiting', undefined],
-  ])('resumes on the next sync when a label changes, trusted %s', async (trusted, status, reason) => {
-    const where = world();
-    const { run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
-    await run(runSteps(w, fresh(), capped));
-    await label(where, 'agent:usd-per-run:3', trusted ? 'morgan' : 'agentgraph[bot]');
-    await run(syncIssue(capped));
-    const after = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect([after?.status, after?.reason, after?.waiting?.on]).toEqual([status, reason, reason ? undefined : 'limits']);
   });
 
   it('waits again without a session when a reply changed nothing', async () => {

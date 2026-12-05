@@ -207,7 +207,7 @@ export const findUndispatchable = (
             ? `${p.workflow} has no step ${p.step}`
             : !isHuman && !w.on.dispatch
               ? `${p.workflow} is not a workflow with on: dispatch`
-              : !issue || issue.pull
+              : !issue || (issue.pull && !isHuman)
                 ? `#${p.issue} is not an issue`
                 : held
                   ? `a live run holds #${p.issue}`

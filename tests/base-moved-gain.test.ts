@@ -6,7 +6,7 @@ import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
 import { compileWorkflowText, reply, result, start, wrote } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
-import { graph, judged, services, say, comment } from './world.ts';
+import { graph, judged, services, say, comment, syncWithStarts } from './world.ts';
 import { parked, merging, behind } from './base-moved-fixtures.ts';
 
 const removal = async (file = 'hex.ts') => {
@@ -105,8 +105,8 @@ describe('what the base gained', () => {
     await run(syncIssue(merging({ checks: ['upstream'] }, upstream)));
     expect(specs).toHaveLength(0);
     expect((await stored(run)).moved?.onto).toBe(git(where.origin, 'rev-parse', 'main'));
-    say(where, comment(7, 'morgan', true, '/agent formal', new Date(Date.now() - 60_000).toISOString()));
-    await run(syncIssue(merging({ checks: ['upstream'] }, upstream)));
+    say(where, comment(7, 'morgan', true, '/agent formal', new Date().toISOString()));
+    await syncWithStarts(where, run, merging({ checks: ['upstream'] }, upstream));
     expect(specs[0]!.prompt).toMatch(said);
     expect((await stored(run)).moved).toBeUndefined();
   });

@@ -25,15 +25,6 @@ export const FindSubjects = Rpc.make('subjects.find', {
   error: TrackerError,
 });
 
-export const ReadEvents = Rpc.make('subjects.events', {
-  payload: {
-    cursor: Schema.String,
-    on: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
-  },
-  success: Schema.mutable(Schema.Array(Event)),
-  error: TrackerError,
-});
-
 export const ReadBase = Rpc.make('checkout.base', { success: Schema.String, error: TrackerError });
 
 export const CheckoutCredential = Schema.Struct({
@@ -117,7 +108,6 @@ export class Subjects extends Context.Service<
     handles: (request: PluginRequest) => boolean;
     read: (subject: Subject) => Sent<typeof ReadSubject>;
     find: (filter: SubjectFilter) => Sent<typeof FindSubjects>;
-    events: (cursor: string, on?: Rpc.Payload<typeof ReadEvents>['on']) => Sent<typeof ReadEvents>;
     base: Sent<typeof ReadBase>;
     tracker: NonNullable<RequestHost['tracker']>;
   }
@@ -146,7 +136,6 @@ export const makeSubjectsLayer = (
       handles,
       read: subject => send(ReadSubject, undefined, subject),
       find: filter => send(FindSubjects, filter),
-      events: (cursor, on) => send(ReadEvents, { cursor, ...(on && { on }) }),
       base: send(ReadBase, undefined),
     })
   );
@@ -162,8 +151,6 @@ export const runSubjectRequest = <R extends PluginRequest>(
 export const readSubject = (n: Subject | number) =>
   Effect.flatMap(Subjects, s => s.read(typeof n === 'number' ? makeSubject(s.tracker, n) : n));
 export const findSubjects = (filter: SubjectFilter = {}) => Effect.flatMap(Subjects, s => s.find(filter));
-export const readSubjectEvents = (cursor: string, on?: Rpc.Payload<typeof ReadEvents>['on']) =>
-  Effect.flatMap(Subjects, s => s.events(cursor, on));
 export const readCheckoutBase = Effect.flatMap(Subjects, s => s.base);
 
 export const writeSubject = (issue: number, proposal: Proposal, work?: Checkout) =>

@@ -13,7 +13,7 @@ import type { Graph } from '../src/folder.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, markCall, readCalls, result, seeded, start, wrapRequest } from './fixtures.ts';
+import { makeTestGraph, result, seeded, start, wrapRequest } from './fixtures.ts';
 import { SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { findUnansweredCalls } from '../src/run/events.ts';
@@ -60,7 +60,7 @@ export const world = () => {
   const human = (body: string, at: string) =>
     appendIssueAt(
       issuePath(tracker, 7, 'events.jsonl'),
-      `${JSON.stringify(markCall({ id: at, issue: 7, kind: 'comment', actor: 'morgan', bot: false, trusted: true, at, comment: { id: at, author: 'morgan', body, at } }))}\n`
+      `${JSON.stringify({ id: at, issue: 7, kind: 'comment', actor: 'morgan', bot: false, trusted: true, at, comment: { id: at, author: 'morgan', body, at } })}\n`
     );
   human('/agent', '2026-10-16T00:00:00.000Z');
   return { root, origin: join(tracker, 'origin.git'), tracker, data, human };
@@ -107,7 +107,6 @@ export const services = (
     Subjects,
     Effect.map(Subjects, s =>
       [
-        readCalls,
         wrapRequest(WriteSubject, (payload, _, send) =>
           Effect.andThen(
             Effect.andThen(
@@ -222,7 +221,7 @@ export const makeTestEvent = (m: Omit<Event, 'id' | 'bot'> & Partial<Pick<Event,
 });
 
 export const say = (where: ReturnType<typeof world>, m: Parameters<typeof makeTestEvent>[0]) =>
-  appendIssueAt(issuePath(where.tracker, m.issue, 'events.jsonl'), `${JSON.stringify(markCall(makeTestEvent(m)))}\n`);
+  appendIssueAt(issuePath(where.tracker, m.issue, 'events.jsonl'), `${JSON.stringify(makeTestEvent(m))}\n`);
 
 export const comment = (issue: number, actor: string, trusted: boolean, body: string, at: string): Event =>
   makeTestEvent({

@@ -8,7 +8,6 @@ import { Store } from '../store.ts';
 import { restoreRuns } from './start.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { type Services } from './execute.ts';
-import { pickNewest, pickTriggerSettings } from './events.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
 import { syncIssue, type DriveFork } from './sync.ts';
@@ -34,15 +33,6 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
     const closed = yield* Cache.make({ lookup: readFresh, capacity: Number.MAX_SAFE_INTEGER });
     const read = (n: number) => (listed.some(t => t.number === n) ? readFresh(n) : Cache.get(closed, n));
     const all = yield* Effect.flatMap(Store, s => s.list());
-    const cursor =
-      all.length
-        ? new Date(
-            Date.parse(all.flatMap(r => [r.started, r.eventCursor ?? r.started]).toSorted()[0]!) - 1
-          ).toISOString()
-        : '';
-    const on = pickTriggerSettings(graph);
-    const latest = yield* Effect.cached(subjects.events(cursor, on));
-    const history = cursor ? yield* Effect.cached(subjects.events('', on)) : latest;
     const look = (n: number, meta?: Run['meta']) =>
       syncIssue(graph, {
         issue: n,
@@ -65,11 +55,10 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
             subject.plugin === subjects.tracker.plugin ? read(readIssueNumber(subject)) : subjects.read(subject),
           find: filter =>
             Object.keys(filter).join() === 'state' && filter.state === 'open' ? listing : subjects.find(filter),
-          events: at => Effect.map(at < cursor ? history : latest, events => events.filter(m => m.at >= at)),
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
       );
-    return { all, listed, latest, fetched, look, read };
+    return { all, listed, fetched, look };
   });
 
 export const scanIssuesAndRunningRuns = (
@@ -79,14 +68,11 @@ export const scanIssuesAndRunningRuns = (
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, fork);
+    const { all, listed, fetched, look } = yield* readIssueScan(graph, fork);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks || r.pendingComments);
-    const from = pickNewest(...all.map(r => r.started));
     const open = listed.filter(t => !t.pull);
-    const recent = from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from));
-    const requested = recent.filter(m => m.call !== undefined).map(m => m.issue);
     const held = runs.map(r => readIssueNumber(r.subject));
-    const issues = [...new Set([...held, ...requested, ...open.map(t => t.number)])];
+    const issues = [...new Set([...held, ...open.map(t => t.number)])];
     const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n, meta)), {
       concurrency: graph.limits.parallel,
     })).flat();

@@ -431,7 +431,7 @@ describe('getEventOutcome', () => {
       source: 'folder',
       call: { verb: 'answer', input: { text: 'looks good' } },
     };
-    expect(getEventOutcome(w, asked, told)).toEqual({ kind: 'answer', text: `looks good\n\n${unmarkedNote}` });
+    expect(getEventOutcome(w, asked, told)).toEqual({ kind: 'answer', text: 'looks good' });
     expect(getEventOutcome(w, asked, { ...comment('/agent v2'), trusted: false })).toBeUndefined();
     expect(getEventOutcome(w, asked, { ...comment('/agent v2'), issue: 8 })).toBeUndefined();
     expect(getEventOutcome(w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();

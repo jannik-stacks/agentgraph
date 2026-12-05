@@ -1,9 +1,10 @@
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { readIssueNumber } from '../src/event.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, FiberMap, Layer, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { SetStatus, Subjects } from '../src/subjects.ts';
+import { Subjects } from '../src/subjects.ts';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeSlots, slotRankRef, slotsRef, waitForSlot } from '../src/run/execute.ts';
@@ -13,7 +14,7 @@ import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, spySubjects, wrapRequest, makeCallLayer } from './fixtures.ts';
+import { makeTestGraph, reply, start, spySubjects } from './fixtures.ts';
 import { issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Graph } from '../src/folder.ts';
 import {
@@ -63,27 +64,29 @@ const setup = (sessions: number, holdSweep = false) => {
   const { promise: sweepHeld, resolve: releaseSweep } = Promise.withResolvers<void>();
   const looked: number[] = [];
   let listings = 0;
-  const cursors: string[] = [];
+  let sweeping = false;
   const { promise: holding, resolve: hold } = Promise.withResolvers<void>();
   const tracker = (base: Layer.Layer<Subjects>) =>
     Layer.effect(
       Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(SetStatus, (_, subject, send) =>
-          Effect.gen(function* () {
-            if (Number(subject?.id) === 7 && holdSweep) {
-              hold();
-              yield* Effect.promise(() => sweepHeld);
-            }
-            return yield* send;
-          })
-        )(s)
-      )
+      Effect.map(Subjects, s => ({
+        ...s,
+        find: filter =>
+          Effect.suspend(() =>
+            holdSweep && !sweeping && (sweeping = true)
+              ? Effect.andThen(
+                  Effect.andThen(
+                    Effect.sync(hold),
+                    Effect.promise(() => sweepHeld)
+                  ),
+                  s.find(filter)
+                )
+              : s.find(filter)
+          ),
+      }))
     ).pipe(
       Layer.provideMerge(
-        spySubjects((tag, subject, payload) => {
-          if (tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload)
-            cursors.push(String(payload.cursor));
+        spySubjects((tag, subject) => {
           if (tag === 'subjects.find') listings++;
           if (tag === 'subject.read' && subject) looked.push(Number(subject.id));
         })
@@ -102,7 +105,7 @@ const setup = (sessions: number, holdSweep = false) => {
         }),
     }))
   ).pipe(Layer.provide(fileStore(where.data)));
-  const layer = Layer.mergeAll(tracker(makeCallLayer(where.tracker)), store, hostSandbox(where.origin), session);
+  const layer = Layer.mergeAll(tracker(makeFolderLayer(where.tracker)), store, hostSandbox(where.origin), session);
   const drives = makeDrivePool();
   const slots = { sessions: makeSlots(), parallel: makeSlots() };
   const pass = (g: Graph = graph) =>
@@ -121,6 +124,15 @@ const setup = (sessions: number, holdSweep = false) => {
         )
       )
     );
+  const runsOn = (n: number) =>
+    Effect.runPromise(
+      Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(n) })).pipe(Effect.provide(fileStore(where.data)))
+    );
+  const begin = async (n: number, g: Graph = graph) => {
+    await takeStarts(where, services(where, []).run, g);
+    await pass(g);
+    return (await runsOn(n)).toSorted((a, b) => a.started.localeCompare(b.started)).at(-1)!;
+  };
   const read = (id: string) => Effect.runPromise(Effect.flatMap(Store, s => s.get(id)).pipe(Effect.provide(layer)));
   const status = (id: string) => read(id).then(r => r?.status);
   const ask = (kind: 'comment' | 'label' = 'comment') => {
@@ -149,12 +161,12 @@ const setup = (sessions: number, holdSweep = false) => {
     release,
     drives,
     pass,
+    begin,
     poll,
     read,
     status,
     ask,
     looked,
-    cursors,
     releaseSweep,
     listings: () => listings,
     reads: () => reads,
@@ -232,10 +244,10 @@ describe('loop drives', () => {
   it('answers a second issue within a pass while a long drive holds the first', async () => {
     const loop = setup(2);
     try {
-      const [first] = await loop.pass();
+      const first = await loop.begin(7);
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
       loop.ask();
-      const [second] = await loop.pass();
+      const second = await loop.begin(9);
       await vi.waitFor(async () => expect(await loop.status(second!.id)).toBe('waiting'), { timeout: 20_000 });
       expect([
         readIssueNumber(first!.subject),
@@ -252,10 +264,10 @@ describe('loop drives', () => {
   it('keeps limits.sessions across passes and drives a run once', async () => {
     const loop = setup(1);
     try {
-      const [first] = await loop.pass();
+      const first = await loop.begin(7);
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
       loop.ask();
-      const [second] = await loop.pass();
+      const second = await loop.begin(9);
       await loop.pass();
       const during = [
         loop.opened.length,
@@ -290,10 +302,10 @@ describe('loop drives', () => {
       agents: { ...loop.graph.agents, reviewer: { ...reviewer, returns: [...reviewer.returns, 'tell' as const] } },
     };
     try {
-      const [first] = await loop.pass();
+      const first = await loop.begin(7);
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
       loop.ask();
-      const [second] = await loop.pass(routed);
+      const second = await loop.begin(9, routed);
       await vi.waitFor(async () => expect(await loop.status(second!.id)).toBe('waiting'), { timeout: 10_000 });
       expect([second!.workflow, await loop.status(first!.id), loop.opened.length]).toEqual(['router', 'running', 2]);
     } finally {
@@ -302,26 +314,12 @@ describe('loop drives', () => {
     }
   });
 
-  it('hears a stop posted during a foreground scan before applying the session reply', async () => {
-    const where = world();
-    const engine = services(where, [[start('foreground'), reply({ kind: 'ask', question: 'Late question' })]], () =>
-      say(where, comment(7, 'morgan', true, '/agent:stop', '2026-10-16T00:02:00.000Z'))
-    );
-    const [run] = await engine.run(scanIssuesAndRunningRuns({ ...small, workflows: { issue: flow } }));
-    expect(run?.status).toBe('stopped');
-    expect(
-      readTrace(where.data, run!.id).filter(
-        t => 'applied' in t && t.applied.proposal.kind === 'comment' && t.applied.proposal.body === 'Late question'
-      )
-    ).toEqual([]);
-  });
-
   it('lets a driven run hear a stop said while a pass skipped it', async () => {
     const loop = setup(2);
     try {
-      const [first] = await loop.pass();
+      const first = await loop.begin(7);
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
-      say(loop.where, closing(7, '2026-10-16T00:02:00.000Z'));
+      say(loop.where, closing(7, new Date().toISOString()));
       await takeStarts(loop.where, services(loop.where, []).run, loop.graph);
       await loop.pass();
       const during = await loop.status(first!.id);
@@ -338,14 +336,14 @@ describe('loop drives', () => {
   it('stops a queued run on a stop said while it waited for a permit, before any session', async () => {
     const loop = setup(1);
     try {
-      await loop.pass();
+      await loop.begin(7);
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
       loop.ask();
-      const [second] = await loop.pass();
+      const second = await loop.begin(9);
       await vi.waitFor(() => expect(readTrace(loop.where.data, second!.id).some(t => 'prompt' in t)).toBe(true), {
         timeout: 20_000,
       });
-      say(loop.where, closing(9, '2026-10-16T00:03:00.000Z'));
+      say(loop.where, closing(9, new Date().toISOString()));
       await takeStarts(loop.where, services(loop.where, []).run, loop.graph);
       loop.release();
       await vi.waitFor(() => expect(Effect.runSync(FiberMap.size(loop.drives.drives))).toBe(0), { timeout: 20_000 });
@@ -377,9 +375,9 @@ describe('loop drives', () => {
     try {
       loop.release();
       loop.ask();
-      const [, second] = await loop.pass();
+      const second = await loop.begin(9);
       await vi.waitFor(() => expect(Effect.runSync(FiberMap.size(loop.drives.drives))).toBe(0), { timeout: 20_000 });
-      say(loop.where, closing(9, '2026-10-16T00:03:00.000Z'));
+      say(loop.where, closing(9, new Date().toISOString()));
       await takeStarts(loop.where, services(loop.where, []).run, loop.graph);
       await loop.pass(later);
       await vi.waitFor(() => expect(Effect.runSync(FiberMap.size(loop.drives.drives))).toBe(0), { timeout: 20_000 });
@@ -394,7 +392,7 @@ describe('loop drives', () => {
 
   it('interrupts its drives on stop and leaves no run lock', async () => {
     const loop = setup(2);
-    const [first] = await loop.pass();
+    const first = await loop.begin(7);
     await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
     const held = locks(loop.where.data);
     await loop.drives.stop();
@@ -493,7 +491,7 @@ describe('loop drives', () => {
     await Effect.runPromise(
       runSteps({ ...flow, steps }, run, { ...small, workflows: { issue: { ...flow, steps } } }).pipe(
         Effect.provide(
-          Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
+          Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
         )
       )
     );

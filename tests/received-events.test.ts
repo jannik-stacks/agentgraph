@@ -139,23 +139,8 @@ it('lets a run on a conflict workflow take a stop call and still ignore comments
     Effect.gen(function* () {
       yield* startRun(run);
       yield* queueVerbCall(run, makeCliCall('stop', { issue: 7, at: later, input: { why: 'enough' } }));
-      const t = { number: 7, title: 't', body: '', state: 'open' as const, labels: [], author: 'm', url: '' };
-      return yield* readEventOutcome(graph, quiet, run, { issue: { ...t, events: [said('c', 'stop it', later)] } });
+      return yield* readEventOutcome(graph, quiet, run);
     }).pipe(Effect.provide([fileStore(tmp('quiet-call')), makeFolderLayer(tmp('quiet-call-tracker'))]))
   );
   expect(heard?.outcome).toEqual({ kind: 'stop', why: 'enough' });
-});
-
-it('steers with an unhandled answer even when another read moved the cursor past its time', async () => {
-  const run = fresh();
-  const before = new Date(Date.parse(run.started) + 1000).toISOString();
-  const moved = { ...run, eventCursor: new Date(Date.parse(run.started) + 2000).toISOString() };
-  const heard = await Effect.runPromise(
-    Effect.gen(function* () {
-      yield* startRun(run);
-      yield* queueVerbCall(run, makeCliCall('answer', { issue: 7, run: run.id, at: before, input: { text: 'go' } }));
-      return yield* readEventOutcome(graph, w, moved);
-    }).pipe(Effect.provide([fileStore(tmp('late-answer')), makeFolderLayer(tmp('late-answer-tracker'))]))
-  );
-  expect(heard?.outcome).toMatchObject({ kind: 'answer', text: 'go' });
 });

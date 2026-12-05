@@ -109,7 +109,6 @@ const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
     handles: request => request._tag in handlers,
     read: () => Effect.die('unused'),
     find: () => Effect.die('unused'),
-    events: () => Effect.die('unused'),
     base: Effect.die('unused'),
     tracker: { plugin: 'github' },
   });

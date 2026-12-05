@@ -23,7 +23,6 @@ import {
 import type { Proposal } from '../src/proposal.ts';
 import { ensureGraph, ensureInstance, ensureBase } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted, writeInstanceProvider } from '../bin/instance.ts';
-import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 
 import { begin } from '../src/workflow.ts';
 
@@ -35,17 +34,7 @@ import { type RunRecord, type SessionEvent } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { findSubjects } from '../src/subjects.ts';
-import {
-  harnesses,
-  reply,
-  start,
-  wrote,
-  makeCliCall,
-  readTestSetup,
-  loadShippedGraph,
-  makeCallLayer,
-} from './fixtures.ts';
-import type { Services } from '../src/run/execute.ts';
+import { harnesses, reply, start, wrote, makeCliCall, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import { findStatus, git, issuePath, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Settings } from '../src/services.ts';
 
@@ -649,57 +638,6 @@ await runLocked(dir, async () => {
       .split('\n')
       .map(l => JSON.parse(l));
     expect(trace.find(t => t.prompt).prompt.prompt).toMatch(/^## What you were asked\n\n@cli: what is left\?\n/);
-  });
-
-  it('recovers a PR review command passed by the repo cursor with a per-issue sweep', async () => {
-    const w = world();
-    await w.tracker('init', w.seed);
-    await w.tracker('issue', 'Add a greeting');
-    await w.tracker('label', '1', 'agent:ready');
-    const [waiting] = await w.run([
-      [
-        start('i'),
-        wrote('hello.txt', 'hello\n'),
-        reply(
-          { kind: 'push', branch: 'agentgraph/1', message: 'feat: hello' },
-          { kind: 'pull_request', branch: 'agentgraph/1', base: 'main', title: 'Hello', body: 'Hello' }
-        ),
-      ],
-      [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
-    ]);
-    await w.tracker('comment', '2', '/agent explain this line', '--line', 'hello.txt:1');
-    const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
-    const run = <A, E>(effect: Effect.Effect<A, E, Services>) =>
-      Effect.runPromise(
-        effect.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              makeCallLayer(w.dir),
-              fileStore(w.data),
-              hostSandbox(w.origin),
-              replaySession([[start('router'), reply({ kind: 'comment', body: 'Here is why.' })]])
-            )
-          )
-        )
-      );
-    await w.tracker('issue', 'Newer work');
-    const [newer] = await w.run([], 3, makeCliCall('start', { workflow: 'triage', issue: 3 }));
-    await run(
-      Effect.flatMap(Store, store =>
-        Effect.andThen(
-          store.put({ ...newer!, status: 'done' }),
-          store.trace(waiting!.id, {
-            at: newer!.started,
-            step: waiting!.step,
-            outcome: { kind: 'ask', question: 'Waiting at merge' },
-            run: { step: waiting!.step, status: 'waiting', tries: waiting!.tries, rounds: waiting!.rounds },
-          })
-        )
-      )
-    );
-    const recovered = await run(scanIssuesAndRunningRuns(graph));
-    expect(recovered.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
-    expect(await w.tracker('show', '2')).toContain('Here is why.');
   });
 
   it('seeds only the given commit with --at, so a later commit is not in the origin', async () => {

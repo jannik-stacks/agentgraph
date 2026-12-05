@@ -2,7 +2,7 @@ import type { Event, EventCall, Subject, VerbCall } from '../src/event.ts';
 import { limits } from '../src/plugins/index.ts';
 import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';
 import { Subjects } from '../src/subjects.ts';
-import { isVerb } from '../src/verbs.ts';
+import { ReadEvents } from '../src/plugins/subjects.ts';
 import type { Rpc } from 'effect/rpc';
 import type { PluginRequest } from '../src/requests.ts';
 import { type TrackerError, type Check, type SessionEvent } from '../src/types.ts';
@@ -13,7 +13,6 @@ import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
 import settings from '../examples/plugins/trackers/agentgraph.config.ts';
 import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src/folder.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { readInstanceEnv } from '../src/main.ts';
 import type { makeTrackerSetup } from '../src/services.ts';
 import type { Result } from '../src/result.ts';
@@ -346,11 +345,6 @@ export const spySubjects = (
             Effect.suspend(() => spy('subjects.find', undefined, filter) ?? Effect.void),
             s.find(filter)
           ),
-        events: (cursor, columns) =>
-          Effect.andThen(
-            Effect.suspend(() => spy('subjects.events', undefined, { cursor, columns }) ?? Effect.void),
-            s.events(cursor, columns)
-          ),
       })
     )
   );
@@ -372,16 +366,4 @@ export const wrapRequest =
         : s.send(sent, payload, subject, operation),
   });
 
-export const markCall = (m: Event): Event => {
-  const call = m.trusted && !m.call && m.comment ? readCall(m.comment.body, name => !isVerb(name)) : undefined;
-  return call ? { ...m, call } : m;
-};
-
-export const readCalls = (s: Subjects['Service']): Subjects['Service'] => ({
-  ...s,
-  read: subject => Effect.map(s.read(subject), found => ({ ...found, events: found.events.map(markCall) })),
-  events: (cursor, on) => Effect.map(s.events(cursor, on), found => found.map(markCall)),
-});
-
-export const makeCallLayer = (...args: Parameters<typeof makeFolderLayer>) =>
-  Layer.effect(Subjects, Effect.map(Subjects, readCalls)).pipe(Layer.provide(makeFolderLayer(...args)));
+export const readSubjectEvents = (cursor: string) => Effect.flatMap(Subjects, s => s.send(ReadEvents, { cursor }));

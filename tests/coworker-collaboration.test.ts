@@ -1,3 +1,4 @@
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
@@ -12,7 +13,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeCallLayer, makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { callAs, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
@@ -144,7 +145,7 @@ describe('coworker', () => {
               ).pipe(Stream.flatMap(() => Stream.fromIterable([start('a'), reply(push, pull)]))),
       });
       const layer = Layer.mergeAll(
-        makeCallLayer(where.tracker),
+        makeFolderLayer(where.tracker),
         fileStore(where.data),
         hostSandbox(where.origin),
         session
@@ -181,7 +182,7 @@ describe('coworker', () => {
       }))
     ).pipe(Layer.provide(replaySession(turns)));
     const layer = Layer.mergeAll(
-      makeCallLayer(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       hostSandbox(where.origin),
       session
@@ -190,18 +191,7 @@ describe('coworker', () => {
       Effect.runPromise(runSteps(w, begun(), small).pipe(Effect.provide(layer), Effect.provide(TestClock.layer())));
     return { specs, go };
   };
-  const bye = comment(7, 'ana', true, '/agent say bye too', later(1));
   const greet = [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)];
-
-  it('queue: a comment made while the session works applies once the try ends, as an answer would', async () => {
-    const where = world();
-    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
-    const { specs, go } = during(where, bye, [asks, greet]);
-    const done = await go(flow);
-    expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
-    expect(specs).toHaveLength(2);
-    expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
-  });
 
   const serving = async (
     where: ReturnType<typeof world>,
@@ -276,9 +266,9 @@ describe('coworker', () => {
     const where = world();
     return serving(where, async call => {
       const { run } = services(where, []);
-      await run(Effect.flatMap(Store, s => s.put({ ...begun(), eventCursor: later(5) })));
+      await run(Effect.flatMap(Store, s => s.put(begun())));
       await call(engine.stopRun, { id: 'run-7', why: 'late but taken' });
-      const stopped = await run(runSteps(flow, { ...begun(), eventCursor: later(5) }, small));
+      const stopped = await run(runSteps(flow, begun(), small));
       expect(stopped).toMatchObject({ status: 'stopped', reason: 'late but taken' });
     });
   });
@@ -496,7 +486,6 @@ describe('coworker', () => {
       waiting: { on: 'engine' as const },
       retried: true as const,
       answers,
-      eventCursor: '2026-10-16T00:00:01.000Z',
     };
     await run(Effect.flatMap(Store, s => s.put(parked)));
     say(where, { ...marked('morgan', true, later(1)), kind: 'unlabel' });
@@ -513,7 +502,7 @@ describe('coworker', () => {
   it('still starts a mention workflow on /agent when it also starts on a label', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect((await run(scanIssuesAndRunningRuns(ready))).map(r => [readIssueNumber(r.subject), r.status])).toEqual([
+    expect((await scanWithIntake(where, run, ready)).map(r => [readIssueNumber(r.subject), r.status])).toEqual([
       [7, 'waiting'],
     ]);
   });
@@ -531,9 +520,10 @@ describe('coworker', () => {
             ? Effect.fail(new TrackerError({ status: 404, message: 'Not Found' }))
             : f.read(subject),
       }))
-    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const session = replaySession([[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), session);
+    await takeStarts(where, services(where, []).run, ready);
     const runs = await Effect.runPromise(scanIssuesAndRunningRuns(ready).pipe(Effect.provide(layer)));
     expect(runs.map(r => [readIssueNumber(r.subject), r.status])).toEqual([[7, 'waiting']]);
   });
@@ -644,9 +634,8 @@ describe('coworker', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     await run(runSteps(flow, begun(), small));
     where.human('/agent hi', new Date().toISOString());
-    await services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]).run(
-      syncIssue(small, { issue: 7 })
-    );
+    const next = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]);
+    await syncWithStarts(where, next.run, small, { issue: 7 });
     expect(bodies(await run(readSubject(7)))).toEqual([
       '/agent',
       `@morgan Hello or hi?\n\n${replyHint}`,
@@ -723,15 +712,16 @@ describe('coworker', () => {
     ]);
     const at = () => new Date(Date.now() + 1).toISOString();
     let review = comment(8, 'morgan', true, '/agent yes, bye too', '');
+    const intake = Effect.promise(() => takeStarts(where, run, small));
     const [again, done] = await run(
       Effect.gen(function* () {
         yield* runSteps(flow, begun(), small);
         say(where, comment(8, 'morgan', true, '/agent hello', at()));
-        const [again] = yield* syncIssue(small, { issue: 7 });
+        const [again] = yield* Effect.andThen(intake, syncIssue(small, { issue: 7 }));
         const now = at();
         review = { ...review, at: now, comment: { ...review.comment!, at: now, id: 'r2' } };
         say(where, { ...review, comment: { ...review.comment!, path: 'hello.txt', line: 1 } });
-        const [done] = yield* syncIssue(small, { issue: 7 });
+        const [done] = yield* Effect.andThen(intake, syncIssue(small, { issue: 7 }));
         return [again, done];
       })
     );

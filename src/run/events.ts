@@ -6,7 +6,7 @@ import type { Proposal } from '../proposal.ts';
 import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
-import { type Workflow, isRunDone, isQuiet, getStepReturns, isHumanWaitStep } from '../workflow.ts';
+import { type Workflow, isRunDone, getStepReturns, isHumanWaitStep } from '../workflow.ts';
 import { getEventOutcome, isCommand, isParked, makeCallEvent, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
 import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
@@ -323,21 +323,16 @@ export const readClearingEvent = (graph: Graph, w: Workflow, run: Run, events: r
     return result.call ? undefined : newest.id;
   });
 
-export const readEventOutcome = (graph: Graph, w: Workflow, run: Run, t?: IssueWithPull) =>
+export const readEventOutcome = (graph: Graph, w: Workflow, run: Run) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const all = yield* store.list();
-    const runs = all.filter(r => isSameSubject(r, run));
-    const since = run.eventCursor ?? run.started;
-    const events = t
-      ? getEvents(t).filter(m => m.source === undefined && m.at > since && (!isQuiet(w) || m.call !== undefined))
-      : [];
-    const fresh = [...events, ...findUntakenCalls(yield* Stream.runCollect(store.read(run.id)))];
+    const runs = (yield* store.list()).filter(r => isSameSubject(r, run));
+    const fresh = findUntakenCalls(yield* Stream.runCollect(store.read(run.id)));
     const cleared = yield* readClearingEvent(graph, w, run, fresh);
     const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, cleared }, m);
     const kept = fresh.filter(m => take(m));
     const outcome = mergeOutcomes(kept.map(m => take(m)!));
-    const at = pickNewest(since, ...kept.flatMap(m => (m.source === 'run' ? [] : [m.at])))!;
+    const at = pickNewest(run.started, ...kept.flatMap(m => (m.source === 'run' ? [] : [m.at])))!;
     return outcome && { outcome, at, events: kept };
   });
 
@@ -345,5 +340,5 @@ export const readQueuedOutcome = (graph: Graph, w: Workflow, run: Run, issue: bo
   Effect.gen(function* () {
     const t = issue ? Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run))) : undefined;
     if (t) yield* writeReceivedEvents(run, getEvents(t));
-    return { t, queued: yield* readEventOutcome(graph, w, run, t) };
+    return { t, queued: yield* readEventOutcome(graph, w, run) };
   });

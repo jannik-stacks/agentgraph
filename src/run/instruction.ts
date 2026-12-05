@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { Effect, type Semaphore } from 'effect';
-import { findSubjects, readSubject, Subjects } from '../subjects.ts';
+import { findSubjects, readSubject } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store } from '../store.ts';
@@ -101,7 +101,8 @@ const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
     if (run.workflow === findRouter(graph)?.name) return yield* refuse(`the router run ${run.id} takes no answer`);
     const step = w.steps.find(s => s.name === run.step);
     const human = step !== undefined && isHumanWaitStep(step);
-    if (run.status === 'waiting' && run.waiting && !human) return yield* refuse(`run ${run.id} is busy`, true);
+    if (run.status === 'waiting' && run.waiting && run.waiting.on !== 'engine' && !human)
+      return yield* refuse(`run ${run.id} is busy`, true);
     if (!isRunDone(run)) return undefined;
     if (!w.steps.some(isHumanWaitStep) && call.at > (run.ended ?? ''))
       return yield* refuse(`nothing can answer run ${run.id}`);
@@ -148,7 +149,6 @@ export const runInstruction = (
     const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };
     const queued = yield* pickCallRun(graph, owned);
     if ('why' in queued) return yield* refuse(queued.why);
-    const subjects = yield* Subjects;
     if (call.input.under !== undefined) {
       const issue = yield* readSubject(call.issue ?? queued.issue);
       if (!issue.pull || !issue.events.some(m => m.comment?.id === call.input.under && m.comment?.path !== undefined))
@@ -167,9 +167,7 @@ export const runInstruction = (
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
     if (queue && queued.run) return [queued.run];
     const sync = { issue: queued.issue, marked: true, meta: supplied.meta, calls: [placed] };
-    return yield* syncIssue(graph, queue ? { ...sync, fork: () => Effect.void } : sync).pipe(
-      Effect.provideService(Subjects, { ...subjects, events: () => Effect.succeed([]) })
-    );
+    return yield* syncIssue(graph, queue ? { ...sync, fork: () => Effect.void } : sync);
   });
 
 export const runGatedInstruction = (

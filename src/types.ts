@@ -109,7 +109,6 @@ export const Checkpoint = Schema.Struct({
   waiting: Waiting,
   restarted: Flag,
   retried: Flag,
-  eventCursor: OptionalText,
   replyTo: Schema.optionalKey(
     Schema.mutable(Schema.Array(Schema.Struct({ issue: PositiveInt, id: OptionalText, under: OptionalText })))
   ),

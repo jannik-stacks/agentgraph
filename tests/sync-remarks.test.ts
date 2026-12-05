@@ -101,8 +101,6 @@ const failing = <A, E, R>(effect: Effect.Effect<A, E, R>, fails: (p: Proposal) =
       fails(payload.proposal) ? Effect.fail(new TrackerError({ message: 'down' })) : send
     )
   );
-const moveCursor = (eventCursor: string) =>
-  Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, eventCursor })));
 const readPendingKeys = (where: ReturnType<typeof world>) => readPending(where.data, 'run-7');
 const readBodies = (where: ReturnType<typeof world>, n: number) =>
   readComments(where, n).map(m => m.comment!.body.split('\n\n⁂')[0]!);
@@ -246,28 +244,7 @@ describe('a plain comment on the pull request of a run', () => {
     expect(specs).toHaveLength(1);
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
       status: 'waiting',
-      eventCursor: '2026-10-16T00:00:05.000Z',
     });
-  });
-
-  it('leaves an /agent comment to the router in a graph with one', async () => {
-    const quick = {
-      ...routed,
-      workflows: {
-        ...routed.workflows,
-        router: {
-          ...routed.workflows.router,
-          steps: [{ name: 'route', does: { agent: 'implementor' }, checks: [], tries: 1 }],
-        },
-      },
-    };
-    const { where, run } = setup([start('r'), reply()]);
-    await run(waiting(where));
-    say(where, inline(`/agent ${asked}`, '2026-10-16T00:00:05.000Z'));
-    await syncWithStarts(where, run, quick, { issue: 7, marked: true });
-    const asides = readTrace(where.data, 'run-7').filter(t => 'session' in t && t.session.aside);
-    expect(asides).toEqual([]);
-    expect((await readOutcome(run)).runs.filter(id => id.startsWith('router-'))).toHaveLength(1);
   });
 
   it('tries an ended aside again once after it fails', async () => {
@@ -321,12 +298,10 @@ describe('a plain comment on the pull request of a run', () => {
     await run(waiting(where));
     land(where, '2026-10-16T00:00:25.000Z');
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
-    const before = (await run(Effect.flatMap(Store, s => s.get('run-7'))))!.eventCursor;
     say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     expect(await readOutcome(run)).toMatchObject({ replies: [], filed: [] });
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
-      eventCursor: before,
       pendingComments: true,
     });
     const applied = readTrace(where.data, 'run-7').filter(t => 'applied' in t);
@@ -338,13 +313,12 @@ describe('a plain comment on the pull request of a run', () => {
     await run(waiting(where));
     land(where, '2026-10-16T00:00:25.000Z');
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
-    const before = (await run(Effect.flatMap(Store, s => s.get('run-7'))))!.eventCursor!;
+    const before = '2026-10-16T00:00:25.000Z';
     const m = comment(8, 'morgan', true, asked, before);
     say(where, { ...m, id: 'same-time', comment: { ...m.comment!, id: 'same-time' } });
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
-    expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))!.eventCursor! >= before).toBe(true);
   });
 
   it('answers a comment on the issue of an ended run without a pull request', async () => {
@@ -355,7 +329,6 @@ describe('a plain comment on the pull request of a run', () => {
           ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
           step: 'merge',
           status: 'done',
-          eventCursor: '2026-10-16T00:00:02.000Z',
         })
       )
     );
@@ -473,7 +446,7 @@ describe('a plain comment on the pull request of a run', () => {
 
   it('answers a plain comment that shares its time with the waiting cursor', async () => {
     const { where, specs, run } = setup();
-    await run(Effect.andThen(waiting(where), moveCursor('2026-10-16T00:00:05.000Z')));
+    await run(waiting(where));
     say(where, inline(asked, '2026-10-16T00:00:05.000Z'));
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     expect(specs.map(s => s.prompt.includes(asked))).toEqual([true]);
@@ -496,12 +469,7 @@ describe('a plain comment on the pull request of a run', () => {
     say(where, inline('one more thing', '2026-10-17T02:00:00.000Z'));
     const again = services(where, [[start('f'), reply(answer)]]);
     await takeStarts(where, run, merging);
-    await again.run(
-      Effect.updateService(syncIssue(merging, { issue: 7, marked: true }), Subjects, s => ({
-        ...s,
-        events: (_, columns) => s.events('2026-10-17T01:00:00.000Z', columns),
-      }))
-    );
+    await again.run(syncIssue(merging, { issue: 7, marked: true }));
     expect(again.specs.map(s => [s.prompt.includes(asked), s.prompt.includes('one more thing')])).toEqual([
       [false, true],
     ]);
@@ -518,11 +486,6 @@ describe('a plain comment on the pull request of a run', () => {
         .split('\n')
         .filter(l => !l.includes('"applied"') && !l.includes('"handled"'))
         .join('\n')
-    );
-    await run(
-      Effect.flatMap(Store, s =>
-        Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, eventCursor: '2026-10-16T00:00:25.000Z' }))
-      )
     );
     const again = services(where, [[start('f'), reply(followUp, answer)]]);
     await syncWithStarts(where, again.run, merging, { issue: 7, marked: true });
@@ -836,12 +799,7 @@ describe('a plain comment on the pull request of a run', () => {
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     say(where, inline('later C', '2026-10-16T00:00:07.000Z'));
     await takeStarts(where, run, merging);
-    await run(
-      Effect.updateService(syncIssue(merging, { issue: 7, marked: true }), Subjects, s => ({
-        ...s,
-        events: (_, columns) => s.events('2026-10-16T00:00:05.500Z', columns),
-      }))
-    );
+    await run(syncIssue(merging, { issue: 7, marked: true }));
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     const said = specs.map(p => p.prompt.split('A person said this')[1]!.split('This checkout is')[0]!);
     expect([...new Set(said.map(p => ['first A', 'then B', 'later C'].filter(t => p.includes(t)).join()))]).toEqual([
@@ -876,6 +834,7 @@ describe('a plain comment on the pull request of a run', () => {
           open: () => Stream.die(new Error('spawn E2BIG')),
         }))
       );
+    await takeStarts(where, run, merging);
     for (const minutes of [0, 11, 32, 73, 154]) await run(dying(minutes));
     const id = (await run(Effect.flatMap(Store, s => s.list())))[0]!.id;
     const trace = readTrace(where.data, id);
@@ -1109,7 +1068,7 @@ describe('a plain comment on the pull request of a run', () => {
 
   it('answers a review that requests changes at the time of the waiting cursor', async () => {
     const { where, specs, run } = setup();
-    await run(Effect.andThen(waiting(where), moveCursor('2026-10-16T00:00:05.000Z')));
+    await run(waiting(where));
     say(where, { ...comment(8, 'morgan', true, asked, '2026-10-16T00:00:05.000Z'), kind: 'changes_requested' });
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
@@ -1226,7 +1185,7 @@ describe('a plain comment on the pull request of a run', () => {
       await services(where, [[start('g'), reply(answer)]]).run(syncIssue(merging, { issue: 7, marked: true }));
     }
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect([stored!.eventCursor, readPendingKeys(where)]).toEqual(['2026-10-16T01:30:00.000Z', []]);
+    expect([stored!.status, readPendingKeys(where)]).toEqual(['waiting', []]);
     expect(readBodies(where, 8).map(b => b.split(':')[0])).toEqual([
       'agentgraph did not answer this',
       answer.body,
@@ -1427,12 +1386,7 @@ describe('a plain comment on the pull request of a run', () => {
     vi.setSystemTime(Date.parse('2026-10-18T00:00:00.000Z'));
     const later = services(where, [[start('g'), reply(answer)]]);
     await takeStarts(where, run, bare);
-    await later.run(
-      Effect.updateService(syncIssue(bare, { issue: 7, marked: true }), Subjects, s => ({
-        ...s,
-        events: (_, columns) => s.events('2026-10-17T00:00:00.000Z', columns),
-      }))
-    );
+    await later.run(syncIssue(bare, { issue: 7, marked: true }));
     expect(later.specs.map(s => s.prompt.includes(asked))).toEqual([true]);
     expect(readBodies(where, 7)).toContain(answer.body);
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).not.toHaveProperty('pendingComments');

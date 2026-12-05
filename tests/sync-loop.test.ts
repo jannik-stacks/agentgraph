@@ -1,3 +1,4 @@
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -25,7 +26,6 @@ import {
   wrote,
   readTestSetup,
   spySubjects,
-  makeCallLayer,
 } from './fixtures.ts';
 import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { readRunLabels, writeRunLabels } from '../src/labels.ts';
@@ -250,7 +250,7 @@ describe('syncIssue', () => {
     const said = new Date().toISOString();
     where.human('/agent hello', said);
     const [done] = await syncWithStarts(where, run, small);
-    expect(done!.eventCursor).toBe(said);
+    expect(done!.status).toBe('done');
     expect(await syncWithStarts(where, run, small)).toEqual([]);
     expect(specs).toHaveLength(1);
   });
@@ -271,7 +271,8 @@ describe('syncIssue', () => {
         reply({ kind: 'comment', body: 'No, README.md only says demo.' }),
       ],
     ]);
-    const touched = await run(Effect.andThen(waiting(where), syncIssue(merging, { issue: 7 })));
+    await run(waiting(where));
+    const touched = await syncWithStarts(where, run, merging, { issue: 7 });
     expect(touched).toMatchObject([{ id: 'run-7', step: 'merge', status: 'waiting' }]);
     expect(touched[0]!.sessions).toEqual({ implement: { id: 'a', home: '/homes/a' } });
     expect(specs).toHaveLength(1);
@@ -325,7 +326,7 @@ describe('syncIssue', () => {
     where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
     const touched = await syncWithStarts(where, run, twice);
     expect(touched.map(r => [r.id, r.status, r.replyTo])).toEqual([
-      ['issue-7-20261016000005000', 'done', [{ issue: 7 }]],
+      [expect.stringMatching(/^issue-7-/), 'done', [{ issue: 7 }]],
     ]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('@morgan: /agent where is the PR?');
@@ -346,7 +347,7 @@ describe('syncIssue', () => {
     };
     where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
     const touched = await syncWithStarts(where, run, twice);
-    expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261016000005000', 'done']]);
+    expect(touched.map(r => [r.id, r.status])).toEqual([[expect.stringMatching(/^issue-7-/), 'done']]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('When a later reply already settles it, propose nothing');
   });
@@ -488,7 +489,7 @@ describe('start with one issue', () => {
     const doubles = (s: Settings) => {
       seen.push(s);
       return Layer.mergeAll(
-        makeCallLayer(where.tracker),
+        makeFolderLayer(where.tracker),
         fileStore(s.data),
         hostSandbox(where.origin),
         replaySession(turns)
@@ -645,12 +646,9 @@ describe('scanIssuesAndRunningRuns', () => {
         `---\ntitle: Issue ${n}\nstate: open\nauthor: morgan\nlabels: []\n---\nBody.\n`
       );
     let listings = 0;
-    const cursors: string[] = [];
-    const observed = spySubjects((tag, _, payload) => {
+    const observed = spySubjects(tag => {
       if (tag === 'subjects.find') listings++;
-      if (tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload)
-        cursors.push(String(payload.cursor));
-    }).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
+    }).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(observed, fileStore(where.data), hostSandbox(where.origin), replaySession([]));
     const unmarked = { ...small, workflows: {} };
     const started = '2026-10-16T00:00:00.000Z';
@@ -665,7 +663,6 @@ describe('scanIssuesAndRunningRuns', () => {
       );
     await Effect.runPromise(scanIssuesAndRunningRuns(unmarked).pipe(Effect.provide(layer)));
     expect(listings).toBe(1);
-    expect(cursors).toEqual(prior ? ['2026-10-15T23:59:59.999Z', ''] : ['']);
   });
 
   it('drives a commanded issue and a parked one with a new answer, and skips an unmarked one and one waiting with nothing new', async () => {
@@ -701,6 +698,7 @@ describe('scanIssuesAndRunningRuns', () => {
       mkdirSync(join(where.data, r.id), { recursive: true });
       writeFileSync(join(where.data, r.id, 'run.json'), JSON.stringify(r));
     }
+    await takeStarts(where, run, small);
     const touched = await run(scanIssuesAndRunningRuns(small));
     expect(touched.map(r => readIssueNumber(r.subject)).sort()).toEqual([7, 8]);
     expect(touched.find(r => readIssueNumber(r.subject) === 9)).toBeUndefined();
@@ -711,7 +709,7 @@ describe('scanIssuesAndRunningRuns', () => {
     expect(nine.filter(t => !('inputs' in t))).toHaveLength(0);
   });
 
-  it('resumes a finished run on a comment that the repo-wide look has already passed', async () => {
+  it('resumes a finished run on a later comment', async () => {
     const where = world();
     writeIssueAt(
       issuePath(where.tracker, 9),
@@ -728,9 +726,8 @@ describe('scanIssuesAndRunningRuns', () => {
       )
     );
     where.human('/agent use gh-pages', '2026-10-17T00:00:00.000Z');
-    expect(await syncWithStarts(where, run, small)).toEqual([]);
-    const touched = await run(scanIssuesAndRunningRuns(small));
-    expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261017000000000', 'done']]);
+    const touched = await syncWithStarts(where, run, small);
+    expect(touched.map(r => [r.id, r.status])).toEqual([[expect.stringMatching(/^issue-7-/), 'done']]);
     expect(specs[0]!.prompt).toContain('use gh-pages');
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).toContain('gh-pages it is.');
   });
@@ -755,7 +752,13 @@ describe('scanIssuesAndRunningRuns', () => {
           )
         ).pipe(Stream.flatMap(() => Stream.make(start('s'), reply({ kind: 'ask', question: 'Which file?' })))),
     });
-    const layer = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), slow);
+    const layer = Layer.mergeAll(
+      makeFolderLayer(where.tracker),
+      fileStore(where.data),
+      hostSandbox(where.origin),
+      slow
+    );
+    await takeStarts(where, services(where, []).run, small);
     const touched = await Effect.runPromise(scanIssuesAndRunningRuns(small).pipe(Effect.provide(layer)));
     expect(touched.map(r => [readIssueNumber(r.subject), r.status]).sort()).toEqual([
       [7, 'waiting'],
@@ -777,7 +780,13 @@ describe('scanIssuesAndRunningRuns', () => {
           ? Stream.die(new Error('spawn E2BIG'))
           : Stream.make(start('s'), reply({ kind: 'ask', question: 'Which file?' })),
     });
-    const layer = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), dying);
+    const layer = Layer.mergeAll(
+      makeFolderLayer(where.tracker),
+      fileStore(where.data),
+      hostSandbox(where.origin),
+      dying
+    );
+    await takeStarts(where, services(where, []).run, small);
     const touched = await Effect.runPromise(scanIssuesAndRunningRuns(small).pipe(Effect.provide(layer)));
     expect(touched.map(r => [readIssueNumber(r.subject), r.status, r.reason ?? r.waiting?.on]).toSorted()).toEqual([
       [7, 'waiting', 'Which file?'],

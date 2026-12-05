@@ -1,3 +1,4 @@
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { makeIssueSubject } from './kit.ts';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,27 +15,17 @@ import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeCallLayer, makeCliCall, makeTell, reply, start } from './fixtures.ts';
+import { makeCliCall, makeTell, reply, start } from './fixtures.ts';
 import { closing, comment, fresh, readTrace, say, services, syncWithStarts, world } from './world.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import type { SessionSpec } from '../src/types.ts';
 
 const asks = (id: string) => [start(id), reply({ kind: 'ask', question: 'Continue?' })];
-const stopAt = '2026-10-16T00:00:05.000Z';
 
-const replayStop = Effect.gen(function* () {
-  const subjects = yield* Subjects;
-  return yield* syncIssue(small, { issue: 7 }).pipe(
-    Effect.provideService(Subjects, {
-      ...subjects,
-      events: (cursor, columns) =>
-        Effect.map(subjects.events(cursor, columns), events => events.filter(m => m.at === stopAt)),
-    })
-  );
-});
+const replayStop = syncIssue(small, { issue: 7 });
 
 const makeEngine = (where: ReturnType<typeof world>, during: (spec: SessionSpec) => boolean) => {
-  const base = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
+  const base = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
   const session = Layer.effect(
     Session,
     Effect.gen(function* () {
@@ -65,11 +56,12 @@ describe('verbs', () => {
       if (now) replayed.push(spec.prompt);
       return now;
     });
-    await run(syncIssue(small, { issue: 7 }));
-    say(where, comment(7, 'morgan', true, '/agent:stop', stopAt));
-    await run(syncIssue(small, { issue: 7 }));
-    where.human('/agent go again', '2026-10-16T00:00:10.000Z');
-    await run(syncIssue(small, { issue: 7 }));
+    await syncWithStarts(where, run, small, { issue: 7 });
+    const later = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+    say(where, comment(7, 'morgan', true, '/agent:stop', later(5)));
+    await syncWithStarts(where, run, small, { issue: 7 });
+    where.human('/agent go again', later(10));
+    await syncWithStarts(where, run, small, { issue: 7 });
     if (mode === 'sync') await run(replayStop);
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
     const [first, second] = runs.toSorted((a, b) => a.started.localeCompare(b.started));
@@ -125,7 +117,7 @@ describe('the stop paths', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     say(where, comment(7, 'morgan', true, '/agent:stop not needed', said));
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
   });
 
@@ -151,7 +143,7 @@ describe('the stop paths', () => {
     await run(
       runSteps(router, begin(router, { id: 'router-7', subject: makeIssueSubject(7), started: fresh().started }), kit)
     );
-    await run(syncIssue(kit, { issue: 7 }));
+    await syncWithStarts(where, run, kit, { issue: 7 });
     expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
   });
 });
@@ -198,8 +190,8 @@ describe('a tell queued twice', () => {
         Effect.flatMap(r => Effect.andThen(queueVerbCall(r!, call), queueVerbCall(r!, call)))
       )
     );
-    await run(syncIssue(merging, { issue: 7 }));
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect([tells(where.data).length, answers(where.data)]).toEqual([1, ['merge it']]);
   });
 
@@ -241,7 +233,7 @@ describe('a tell queued twice', () => {
         Effect.flatMap(r => Effect.andThen(queueVerbCall(r!, tell), queueVerbCall(r!, cli)))
       )
     );
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     expect(await stopped(where, run)).toEqual(['stopped', ['from the CLI']]);
   });
 });

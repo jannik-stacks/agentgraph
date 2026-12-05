@@ -229,7 +229,7 @@ describe('engine commands', () => {
       )
     );
     const ended = await run(runSteps(flow, begun, merging));
-    expect([ended.status, ended.ended, ended.eventCursor]).toEqual(['stopped', at, at]);
+    expect([ended.status, ended.ended]).toEqual(['stopped', at]);
   });
 
   it('refuses a change command whose time is not a real UTC time, and keeps every time to the millisecond', async () => {

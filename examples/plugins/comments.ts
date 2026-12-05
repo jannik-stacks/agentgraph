@@ -11,6 +11,7 @@ export const ReadComment = Rpc.make('comments.readComment', {
     comment: Schema.optionalKey(Schema.String),
     under: Schema.optionalKey(Schema.String),
     at: Schema.optionalKey(Schema.String),
+    edited: Schema.optionalKey(Schema.Boolean),
     branch: Schema.optionalKey(Schema.String),
   },
   success: Schema.Struct({ command: Schema.optionalKey(Schema.String), refused: Schema.optionalKey(Schema.String) }),
@@ -56,7 +57,7 @@ export const comments = () =>
     name: 'comments',
     handles: [ReadComment],
     hooks: {
-      'comments.readComment': async ({ instance, subject, body, actor, comment, under, at, branch }, { call }) => {
+      'comments.readComment': async ({ instance, subject, body, actor, comment, under, at, edited, branch }, { call }) => {
         const command = parseCommand(body);
         if (!command) return {};
         const served = (await call(engine.readInstances, undefined)).find(i => i.name === instance);
@@ -77,7 +78,8 @@ export const comments = () =>
         if (denied) return { refused: denied };
         const { text } = command;
         const pulled = branch ? (await call(engine.listRuns, { instance })).filter(r => r.branch === branch) : [];
-        const runs = (pulled.length ? pulled : await call(engine.listRuns, { instance, subject }))
+        const listed = pulled.length ? pulled : await call(engine.listRuns, { instance, subject });
+        const runs = listed
           .filter(r => at === undefined || r.started < at)
           .toSorted((a, b) => a.started.localeCompare(b.started));
         const by = {
@@ -105,7 +107,9 @@ export const comments = () =>
         const pool = work.length > 0 ? work : runs;
         const ofWorkflow = workflow ? pool.filter(r => r.workflow === workflow) : pool;
         const run = ofWorkflow.findLast(isLive) ?? (verb === 'answer' ? undefined : ofWorkflow.at(-1));
+        if (edited && ((!run && verb === 'answer') || verb === 'restart')) return {};
         if (!run && verb === 'answer') {
+          if (listed.length > runs.length) return {};
           const start = workflow ?? picks.find(name => name === pool.at(-1)?.workflow) ?? picks[0];
           if (!start) return { refused: 'there is no comment workflow to start' };
           return send(() => call(engine.startRun, { instance, workflow: start, subject, ...(text && { text }) }), start);

@@ -88,7 +88,8 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
 
 export { issueStatuses, PositiveInt } from './event.ts';
 export { type RequestContext, definePlugin, makeHandler } from './define.ts';
-export { FindSubjects, findSubjects, ReadBase, ReadEvents, ReadSubject } from './subjects.ts';
+export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts';
+export { ReadEvents } from './plugins/subjects.ts';
 export {
   CheckLogin,
   engine,

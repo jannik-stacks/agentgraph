@@ -22,7 +22,7 @@ import { Sandbox } from '../src/sandbox.ts';
 import type { Settings } from '../src/services.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { harnesses, loadShippedGraph, seeded, readTestSetup, makeCallLayer, markCall } from './fixtures.ts';
+import { harnesses, loadShippedGraph, seeded, readTestSetup } from './fixtures.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { git, issuePath } from './kit.ts';
@@ -141,7 +141,7 @@ export const makeTrackerWorld = () => {
           : writeComment(dir, as, n, body));
         const events = issuePath(dir, n, 'events.jsonl');
         const lines = readFileSync(events, 'utf8').split('\n').filter(Boolean);
-        writeFileSync(events, lines.map(l => `${JSON.stringify(markCall(JSON.parse(l)))}\n`).join(''));
+        writeFileSync(events, lines.map(l => `${JSON.stringify(JSON.parse(l))}\n`).join(''));
         return '';
       }
       case 'review':
@@ -185,7 +185,7 @@ export const makeTrackerWorld = () => {
       seen.push(s);
       const { trackerDir } = s;
       return Layer.mergeAll(
-        makeCallLayer(trackerDir),
+        makeFolderLayer(trackerDir),
         fileStore(s.data),
         Layer.effect(
           Sandbox,

@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { readPlugins } from '../src/plugin.ts';
 import { pickTracker } from '../src/services.ts';
-import { FindSubjects, ReadEvents, ReadSubject } from '../src/subjects.ts';
+import { FindSubjects, ReadSubject } from '../src/subjects.ts';
+import { ReadEvents } from '../src/plugins/subjects.ts';
 import { tmp } from './kit.ts';
 
 it('serves subjects from one JSON file each', async () => {

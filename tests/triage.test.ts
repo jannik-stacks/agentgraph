@@ -22,12 +22,12 @@ import {
   seeded,
   start,
   makeTell,
+  makeCliCall,
   loadShippedGraph,
   spySubjects,
   wrapRequest,
-  makeCallLayer,
-  markCall,
 } from './fixtures.ts';
+import { runInstruction } from '../src/run/instruction.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { type Run, type SessionEvent } from '../src/types.ts';
@@ -96,7 +96,7 @@ const run = async <A, E>(
   effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>
 ) => {
   const layer = Layer.mergeAll(
-    makeCallLayer(where.tracker),
+    makeFolderLayer(where.tracker),
     fileStore(where.data),
     hostSandbox(where.origin),
     replaySession(turns)
@@ -106,9 +106,9 @@ const run = async <A, E>(
 };
 
 const issues = (where: ReturnType<typeof world>) =>
-  Effect.runPromise(findSubjects().pipe(Effect.provide(makeCallLayer(where.tracker))));
+  Effect.runPromise(findSubjects().pipe(Effect.provide(makeFolderLayer(where.tracker))));
 const issue = (where: ReturnType<typeof world>, n: number) =>
-  Effect.runPromise(readSubject(n).pipe(Effect.provide(makeCallLayer(where.tracker))));
+  Effect.runPromise(readSubject(n).pipe(Effect.provide(makeFolderLayer(where.tracker))));
 const runs = (where: ReturnType<typeof world>) =>
   Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
 
@@ -176,7 +176,7 @@ describe('triage', () => {
                 )
               )(s)
             )
-          ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
+          ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
           const layer = Layer.mergeAll(
             stopping,
             fileStore(where.data),
@@ -235,7 +235,7 @@ describe('triage', () => {
     expect(filed.body).toMatch(/## Done when[\s\S]*\n\nFound while working on #1$/);
     expect((await issue(where, 1)).events.some(m => m.comment?.body.startsWith('Split into'))).toBe(false);
 
-    const bot = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data));
+    const bot = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data));
     await Effect.runPromise(
       Effect.all([
         writeSubject(2, { kind: 'label', add: ['triage'] }),
@@ -523,10 +523,15 @@ describe('ordering', () => {
 });
 
 describe('dispatch', () => {
+  const routeTo = (g: Graph, text: string) =>
+    Effect.andThen(
+      runInstruction(g, makeCliCall('start', { workflow: 'router', issue: 1, input: { text } }), undefined, true),
+      syncIssue(g)
+    );
   const mention = (where: ReturnType<typeof world>, body: string) =>
     appendIssueAt(
       issuePath(where.tracker, 1, 'events.jsonl'),
-      `${JSON.stringify(markCall(makeTestEvent({ issue: 1, kind: 'comment', actor: 'morgan', trusted: true, at: at(1), comment: { id: 'c1', author: 'morgan', body, at: at(1) } })))}\n`
+      `${JSON.stringify(makeTestEvent({ issue: 1, kind: 'comment', actor: 'morgan', trusted: true, at: at(1), comment: { id: 'c1', author: 'morgan', body, at: at(1) } }))}\n`
     );
 
   it('starts triage from the router, which waits on it quietly and decides once it is done', async () => {
@@ -578,7 +583,7 @@ describe('dispatch', () => {
     });
   });
 
-  it('hands /agent beside a live triage to the router, which tells the triage to stop', async () => {
+  it('starts the router beside a live triage, which tells the triage to stop', async () => {
     const where = world();
     const triage = {
       ...begin(graph.workflows.triage!, { id: 'triage-1', subject: makeIssueSubject(1), started: at(0) }),
@@ -586,8 +591,11 @@ describe('dispatch', () => {
       reason: 'Which size?',
     };
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(triage)).pipe(Effect.provide(fileStore(where.data))));
-    mention(where, '/agent stop the triage, it is not needed');
-    const first = await run(where, [turn(makeTell(1, ':stop not needed'))], syncIssue(graph));
+    const first = await run(
+      where,
+      [turn(makeTell(1, ':stop not needed'))],
+      routeTo(graph, 'stop the triage, it is not needed')
+    );
     expect(first.value.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     const trace = await Effect.runPromise(
       Effect.flatMap(Store, s => Stream.runCollect(s.read('triage-1'))).pipe(Effect.provide(fileStore(where.data)))
@@ -668,10 +676,9 @@ describe('dispatch', () => {
       reason: 'Which size?',
     };
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(triage)).pipe(Effect.provide(fileStore(where.data))));
-    mention(where, '/agent stop the triage');
     const driven = status === 'running' ? [turn({ kind: 'ask', question: 'Which size?' })] : [];
     const told = Array(3).fill(turn(makeTell(1, text)));
-    await run(where, [...driven, ...told], syncIssue({ ...g, commands }));
+    await run(where, [...driven, ...told], routeTo({ ...g, commands }, 'stop the triage'));
     const after = await runs(where);
     return [after.find(r => r.workflow === 'router')!.reason, after.find(r => r.id === 'triage-1')!.status];
   };
@@ -733,7 +740,7 @@ const openPull = (where: ReturnType<typeof world>, n: number, branch: string) =>
   );
 };
 const sayOn = (where: ReturnType<typeof world>, m: Parameters<typeof makeTestEvent>[0]) =>
-  appendIssueAt(issuePath(where.tracker, m.issue, 'events.jsonl'), `${JSON.stringify(markCall(makeTestEvent(m)))}\n`);
+  appendIssueAt(issuePath(where.tracker, m.issue, 'events.jsonl'), `${JSON.stringify(makeTestEvent(m))}\n`);
 const command = (issue: number, body: string, s: number): Event =>
   makeTestEvent({
     issue,
@@ -787,31 +794,10 @@ describe('/agent after a close or merge', () => {
     const { value } = await run(where, [filed], scanIssuesAndRunningRuns(graph));
     expect(value.map(r => [r.workflow, readIssueNumber(r.subject), r.status])).toEqual([['router', 2, 'done']]);
   });
-
-  it('hands a command said before the merge to the router once the merge ends the run', async () => {
-    const where = world();
-    openPull(where, 2, 'agentgraph/1');
-    await putRun(where, {
-      ...begin(graph.workflows.issue!, { id: 'issue-1', subject: makeIssueSubject(1), started: at(0) }),
-      step: 'merge',
-      status: 'waiting',
-    });
-    sayOn(where, command(2, '/agent file a follow-up for the docs', 5));
-    sayOn(where, { issue: 2, kind: 'merged', actor: 'morgan', trusted: true, at: at(6) });
-    sayOn(where, { issue: 1, kind: 'closed', actor: 'morgan', trusted: true, at: at(6) });
-    shut(where, 1, 'closed');
-    shut(where, 2, 'merged');
-    const { value } = await run(where, [filed], scanIssuesAndRunningRuns(graph));
-    expect(value.map(r => [r.workflow, readIssueNumber(r.subject), r.status]).toSorted()).toEqual([
-      ['issue', 1, 'done'],
-      ['router', 2, 'done'],
-    ]);
-    expect(value.find(r => r.workflow === 'router')!.replyTo).toEqual([{ issue: 2 }]);
-  });
 });
 
 describe('router input', () => {
-  it('opens on the review comment that asked, after its thread, without the engine labels', async () => {
+  it('opens on the review comment that asked, with its thread, without the engine labels', async () => {
     const where = world();
     openPull(where, 2, 'agentgraph/1');
     git(where.origin, 'branch', 'agentgraph/1', 'main');
@@ -851,8 +837,9 @@ describe('router input', () => {
     );
     const prompt = trace.flatMap(t => ('prompt' in t ? [t.prompt.prompt] : []))[0]!;
     expect(prompt).toMatch(
-      /^## What you were asked\n\n@morgan on docs\/x.md:8, id r0: \/agent handle all five review comments\n\nEarlier in its review thread:\n\n@morgan on docs\/x.md:8, id r0: what is slot\?\n\n@agentgraph\[bot\] on docs\/x.md:8, id r0: Slot is the index.\n\n/
+      /^## What you were asked\n\n@morgan on docs\/x.md:8, id r0: what is slot\?\n\n@morgan on docs\/x.md:8, id r0: \/agent handle all five review comments\n\n/
     );
+    expect(prompt).toContain('@agentgraph[bot] on docs/x.md:8, id r0: Slot is the index.');
     expect(prompt).not.toContain('agent:needs-review');
   });
 });
@@ -906,11 +893,11 @@ describe('a pass', () => {
       )
     );
     const slowLook = Effect.runSync(Deferred.make<void>());
-    const stalled = spySubjects((tag, _, payload) =>
-      tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload && !payload.cursor
+    const stalled = spySubjects((tag, subject) =>
+      tag === 'subject.read' && subject?.id === '1'
         ? Effect.andThen(Deferred.succeed(slowLook, undefined), Effect.never)
         : undefined
-    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(
       stalled,
       fileStore(where.data),

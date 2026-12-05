@@ -1,3 +1,4 @@
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
@@ -11,7 +12,7 @@ import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { readSubject, Subjects, writeSubject } from '../src/subjects.ts';
-import { reply, start, wrote, makeCliCall, makeCallLayer } from './fixtures.ts';
+import { reply, start, wrote, makeCliCall } from './fixtures.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
   world,
@@ -27,6 +28,7 @@ import {
   closing,
   pullRequest,
   takeStarts,
+  syncWithStarts,
 } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 
@@ -49,7 +51,7 @@ describe('syncIssue', () => {
         },
       },
     };
-    const base = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
+    const base = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
     const turns = replaySession([[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     let during: Run['status'] | undefined;
     const session = Layer.effect(
@@ -167,19 +169,20 @@ describe('syncIssue', () => {
     expect(await run(Effect.flatMap(Store, store => store.list()))).toEqual([]);
   });
 
-  it('refreshes the status header and keeps one 👀 per comment when a new run picks the issue up before it is driven', async () => {
+  it('keeps one 👀 per comment when a new run picks the issue up before it is driven', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
-    expect((await run(syncIssue(small))).map(r => r.status)).toEqual(['done']);
+    expect((await syncWithStarts(where, run, small)).map(r => r.status)).toEqual(['done']);
     const header = () => readFileSync(issuePath(where.tracker, 8), 'utf8').match(/\n> ※ .*/)?.[0];
     expect(header()).toBe('\n> ※ Done');
-    where.human('/agent once more', '2026-10-17T00:00:00.000Z');
-    const [picked] = await run(syncIssue(small, { fork: () => Effect.void }));
+    const later = new Date(Date.now() + 1000).toISOString();
+    where.human('/agent once more', later);
+    await syncWithStarts(where, run, small, { fork: () => Effect.void });
+    const picked = (await run(Effect.flatMap(Store, store => store.list()))).find(r => r.status !== 'done');
     expect(picked).toMatchObject({ status: 'running', step: 'implement' });
-    expect(header()).toBe('\n> ※ Working on implement');
-    await run(writeSubject(7, { kind: 'react', comment: '2026-10-17T00:00:00.000Z' }));
-    await run(writeSubject(7, { kind: 'react', comment: '2026-10-17T00:00:00.000Z' }));
-    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe('eyes 2026-10-17T00:00:00.000Z\n');
+    await run(writeSubject(7, { kind: 'react', comment: later }));
+    await run(writeSubject(7, { kind: 'react', comment: later }));
+    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe(`eyes ${later}\n`);
   });
 
   it('begins a run from a trusted command, drives it, and begins again only on a new command', async () => {
@@ -197,20 +200,21 @@ describe('syncIssue', () => {
       [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
       [start('b'), reply({ kind: 'comment', body: 'Nothing left to do.' })],
     ]);
-    const first = await run(syncIssue(small));
-    expect(first.map(r => [r.id, r.status])).toEqual([['issue-7-20261016000000000', 'done']]);
+    const first = await syncWithStarts(where, run, small);
+    expect(first.map(r => [r.id, r.status])).toEqual([[expect.stringMatching(/^issue-7-/), 'done']]);
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
-    expect(await run(syncIssue(small))).toEqual([]);
-    where.human('/agent once more', '2026-10-17T00:00:00.000Z');
-    const second = await run(syncIssue(small));
-    expect(second.map(r => [r.id, r.status])).toEqual([['issue-7-20261017000000000', 'done']]);
+    expect(await syncWithStarts(where, run, small)).toEqual([]);
+    const later = new Date(Date.now() + 1000).toISOString();
+    where.human('/agent once more', later);
+    const second = await syncWithStarts(where, run, small);
+    expect(second.map(r => [r.id, r.status])).toEqual([[expect.stringMatching(/^issue-7-/), 'done']]);
     expect(specs).toHaveLength(2);
     expect(specs[1]!.prompt).toContain('@morgan: /agent once more');
   });
 
   it.each([
     [true, 'files changed but nothing was pushed'],
-    [false, 'a pass needs a pull request or an ask'],
+    [false, 'no change was made'],
   ])(
     'fails a commanded first try that only comments while no pull request holds its work (edits %s)',
     async (edits, why) => {
@@ -219,7 +223,7 @@ describe('syncIssue', () => {
         [start('a'), ...(edits ? [wrote('hello.txt', 'hello\n')] : []), reply({ kind: 'comment', body: 'Looked.' })],
         [start('a'), reply({ kind: 'ask', question: 'Push it?' })],
       ]);
-      const [asked] = await run(syncIssue(small));
+      const [asked] = await syncWithStarts(where, run, small);
       expect(asked).toMatchObject({ status: 'waiting', reason: 'Push it?' });
       expect(specs[0]!.prompt).not.toContain('answer it with comment proposals only');
       expect(specs[1]!.prompt).toContain(why);
@@ -232,7 +236,7 @@ describe('syncIssue', () => {
       [start('a'), wrote('hello.txt', 'TODO\n'), reply(push, pull)],
       [start('a'), wrote('hello.txt', 'hello\n'), reply(push, { kind: 'comment', body: 'Dropped the TODO.' })],
     ]);
-    const [parked] = await run(syncIssue(small));
+    const [parked] = await syncWithStarts(where, run, small);
     expect(parked).toMatchObject({ status: 'waiting', reason: 'a pass needs a pull request or an ask' });
     expect(specs[1]!.prompt).toContain('answer them by changing the code, not with a comment');
     expect(bodies(await run(readSubject(7)))).not.toContain('Dropped the TODO.');
@@ -258,7 +262,7 @@ describe('syncIssue', () => {
       [start('a'), reply({ kind: 'comment', body: 'Looks like a parser bug.' })],
       [start('b'), reply({ kind: 'ask', question: 'Which parser?' })],
     ]);
-    const [asked] = await run(syncIssue(triaged));
+    const [asked] = await syncWithStarts(where, run, triaged);
     expect(asked).toMatchObject({ step: 'implement', status: 'waiting', reason: 'Which parser?' });
     expect(specs[0]!.prompt).not.toContain('answer it with comment proposals only');
   });
@@ -269,7 +273,7 @@ describe('syncIssue', () => {
       [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull, { kind: 'reply', body: 'Done.' } as never)],
       [start('a'), reply({ kind: 'ask', question: 'Again?' })],
     ]);
-    await run(syncIssue(small));
+    await syncWithStarts(where, run, small);
     expect(specs[1]!.prompt).toContain('use comment, it is posted under the thread you are answering');
     expect(specs[1]!.prompt).toContain('Nothing from this reply was applied');
     expect(git(where.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
@@ -387,17 +391,8 @@ describe('syncIssue', () => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
     say(where, comment(8, 'morgan', true, '/agent why?', '2026-10-16T00:00:05.000Z'));
-    const kit = {
-      ...merging,
-      agents: {
-        ...merging.agents,
-        implementor: {
-          ...merging.agents.implementor!,
-          returns: [...merging.agents.implementor!.returns, 'tell' as const],
-        },
-      },
-    };
-    const base = Layer.mergeAll(makeCallLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
+    const kit = merging;
+    const base = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin));
     const session = Layer.effect(
       Session,
       Effect.gen(function* () {
@@ -426,26 +421,29 @@ describe('syncIssue', () => {
     ).pipe(
       Layer.provide(Layer.mergeAll(base, replaySession([[start('f'), reply({ kind: 'comment', body: 'Answer.' })]])))
     );
-    const final = await Effect.runPromise(
+    const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>) =>
+      Effect.runPromise(Effect.provide(effect, Layer.mergeAll(base, session)));
+    await run(waiting(where));
+    writeIssueAt(
+      issuePath(where.tracker, 8, 'pull.json'),
+      JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: git(where.origin, 'rev-parse', 'agentgraph/7') })
+    );
+    await takeStarts(where, run, kit);
+    const final = await run(
       Effect.gen(function* () {
-        yield* waiting(where);
-        writeIssueAt(
-          issuePath(where.tracker, 8, 'pull.json'),
-          JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: git(where.origin, 'rev-parse', 'agentgraph/7') })
-        );
         yield* syncIssue(kit, { issue: 7 });
         expect((yield* Effect.flatMap(Store, store => store.get('run-7')))?.status).toBe('waiting');
         yield* syncIssue(kit, { issue: 7 });
         return yield* Effect.flatMap(Store, store => store.get('run-7'));
-      }).pipe(Effect.provide(Layer.mergeAll(base, session)))
+      })
     );
     expect(final?.status).toBe('stopped');
     const trace = readTrace(where.data, 'run-7');
     expect(
       trace.filter(t => 'call' in t && t.call.source.origin === 'cli').map(t => 'call' in t && t.call.verb)
     ).toEqual(['stop']);
-    const spoken = trace.flatMap(t => ('event' in t && t.event.issue === 8 ? [t.event] : []));
-    expect(spoken.map(m => [m.actor, m.comment?.body])).toContainEqual(['morgan', '/agent why?']);
+    const spoken = trace.flatMap(t => ('call' in t && t.call.issue === 8 ? [t.call] : []));
+    expect(spoken.map(c => [c.source.actor, c.input.text])).toContainEqual(['morgan', 'why?']);
   });
 });
 
@@ -495,6 +493,7 @@ describe('a tell to a run parked by an engine error', () => {
         )
       )
     );
+    if (said) await takeStarts(where, run, routed);
     await run(syncIssue(said ? routed : small, { issue: 7 }));
     const answers = readTrace(where.data, 'run-7').flatMap(t =>
       'outcome' in t && t.outcome.kind === 'answer' ? [t.outcome.text] : []

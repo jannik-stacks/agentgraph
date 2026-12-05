@@ -46,10 +46,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
           const next = transition(w, current, queued.outcome);
           yield* settle(
             queued.outcome,
-            yield* readContinuedRun(
-              { ...next, eventCursor: queued.at, ...(isRunDone(next) && { ended: queued.at }) },
-              queued.events
-            )
+            yield* readContinuedRun({ ...next, ...(isRunDone(next) && { ended: queued.at }) }, queued.events)
           );
           yield* writeTakenEvents(current, queued.events);
         }
@@ -135,7 +132,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
 
         const { queued } = yield* readQueuedOutcome(graph, w, tried.run, true);
         if (queued && queued.outcome.kind !== 'answer') {
-          yield* settle(tried.outcome, { ...transition(w, tried.run, queued.outcome), eventCursor: queued.at });
+          yield* settle(tried.outcome, transition(w, tried.run, queued.outcome));
           yield* writeTakenEvents(current, queued.events);
         } else yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
         if (!isRunDone(current)) yield* deliverEvents(true);

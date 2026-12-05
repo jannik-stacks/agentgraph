@@ -1,8 +1,8 @@
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Deferred, Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { syncIssue } from '../src/run/sync.ts';
 import type { Rpc } from 'effect/rpc';
 import { readSubject, findSubjects, Subjects, WriteSubject } from '../src/subjects.ts';
 import type { Proposal } from '../src/proposal.ts';
@@ -11,7 +11,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote, makeTell, wrapRequest, makeCallLayer } from './fixtures.ts';
+import { makeTestGraph, reply, start, wrote, makeTell, wrapRequest } from './fixtures.ts';
 import { git, issuePath, makeIssueSubject } from './kit.ts';
 import {
   world,
@@ -25,6 +25,7 @@ import {
   pullRequest,
   say,
   comment,
+  syncWithStarts,
 } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { type SandboxCommand, type Run, type SessionEvent, TrackerError } from '../src/types.ts';
@@ -60,7 +61,7 @@ describe('a run branch that moved', () => {
           return send;
         })(s)
       )
-    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const proposals: Proposal[] = [
       makeTell(8, 'Remember this'),
       push,
@@ -151,7 +152,7 @@ describe('a run branch that moved', () => {
           return send;
         })(s)
       )
-    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const proposals = ['First part', 'Second part'].map(title => ({
       kind: 'issue',
       title,
@@ -223,7 +224,7 @@ describe('a run branch that moved', () => {
       })
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(
-      makeCallLayer(where.tracker),
+      makeFolderLayer(where.tracker),
       fileStore(where.data),
       sandbox,
       replaySession([[start('a'), wrote('hello.txt', 'hi'), reply(push, pull)]])
@@ -273,7 +274,7 @@ describe('a run branch that moved', () => {
     appendFileSync(join(where.data, 'run-7', 'trace.jsonl'), '{"at":"unfinished');
     where.human('/agent this one', '2026-10-16T00:00:05.000Z');
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Follow up?' })]]);
-    await run(syncIssue(small, { issue: 7 }));
+    await syncWithStarts(where, run, small, { issue: 7 });
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
       status: 'waiting',
       reason: 'Follow up?',
@@ -389,7 +390,7 @@ describe('a run branch that moved', () => {
           return p.kind === 'push' ? pushed(p, send) : send;
         })(s)
       )
-    ).pipe(Layer.provideMerge(makeCallLayer(where.tracker)));
+    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(failing, fileStore(where.data), hostSandbox(where.origin), replaySession(turns));
     const drive = (replyTo?: Run['replyTo']) =>
       Effect.runPromise(

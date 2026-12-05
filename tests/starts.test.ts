@@ -5,6 +5,7 @@ import { type Event, Refused } from '../src/plugin.ts';
 import { takeStartEvents } from '../src/plugins/starts.ts';
 import { pickReadyEvents, pollEvery, takeEachOnce } from '../src/plugins/poll.ts';
 import { begin } from '../src/workflow.ts';
+import { unmarkedNote } from '../src/verbs.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { fakeCall, makeIssueSubject, tmp } from './kit.ts';
 import type { Run } from '../src/types.ts';
@@ -396,14 +397,14 @@ describe('pull request moves', () => {
 
   it('tells an ended run who wrote a line comment and where it sits', async () => {
     expect((await takeMoves([line('a.ts', 3, 'rename')], { live: false })).calls).toEqual([
-      ['tellRun', { ...id, text: 'a.ts:3: rename', comment: 'l', under: 'l' }],
+      ['tellRun', { ...id, text: `a.ts:3: rename\n\n${unmarkedNote}`, comment: 'l', under: 'l' }],
     ]);
   });
 
   it('tells an ended run the body of a change request as a remark', async () => {
     const requested = event('changes_requested', review('also rename the helper'));
     expect((await takeMoves([requested], { live: false })).calls).toEqual([
-      ['tellRun', { ...id, text: 'also rename the helper', comment: 'r' }],
+      ['tellRun', { ...id, text: `also rename the helper\n\n${unmarkedNote}`, comment: 'r' }],
     ]);
     expect((await takeMoves([requested])).calls).toEqual([
       ['moveRun', { ...id, move: 'back', why: 'also rename the helper' }],

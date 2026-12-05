@@ -1,13 +1,15 @@
 import { join } from 'node:path';
 import { Schema } from 'effect';
-import { settledLookbackMs } from '../event.ts';
 import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
 import type { Run } from '../types.ts';
+import { unmarkedNote } from '../verbs.ts';
 import { isRunDone } from '../workflow.ts';
 import { startOnClose } from './closed.ts';
 import { IssueTrigger } from './defaults.ts';
 import { takeEachOnce } from './poll.ts';
+
+export const settledLookbackMs = 86_400_000;
 
 type Write = (issue: number, proposal: Proposal) => Promise<unknown>;
 
@@ -66,7 +68,7 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offe
   const merged = await Promise.all(merges.map(async n => (await read(n.issue)).pull?.branch));
   let taken = true;
   for (const r of runs) {
-    const since = r.eventCursor ?? r.started;
+    const since = r.started;
     if (isRunDone(r) || m.at < since || merged.includes(r.branch)) continue;
     const set = m.bot ? undefined : (i.on[r.workflow]?.[m.kind] as Move | undefined);
     const move = m.kind === 'closed' ? 'stop' : m.kind === 'label' ? 'pass' : (set ?? usualMoves[m.kind]!);
@@ -110,11 +112,11 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
     .filter(r => r.started < at && r.workflow in i.on)
     .toSorted((a, b) => b.started.localeCompare(a.started) || b.id.localeCompare(a.id));
   for (const r of owners) {
-    if (r.status === 'running') return false;
+    if (r.status === 'running' && i.on[r.workflow]?.conflict !== undefined) return false;
     if (isRunDone(r) && Date.parse(m.at) < Date.now() - settledLookbackMs) continue;
     const id = { id: r.id, instance: i.name, reply: m.issue, at, actor: m.actor, key: `${m.issue}:${c.id}` };
     const under = c.path === undefined ? c.under : (c.under ?? c.id);
-    const text = c.path === undefined ? c.body : `${formatPlace(c)}: ${c.body}`;
+    const text = `${c.path === undefined ? c.body : `${formatPlace(c)}: ${c.body}`}\n\n${unmarkedNote}`;
     const sent = await call(engine.tellRun, { ...id, text, comment: c.id, ...(under && { under }) }).catch(
       (e: unknown) => {
         if (!(e instanceof Refused)) throw e;
@@ -146,7 +148,7 @@ const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], t
   const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
   if (m.kind === 'unlabel') {
     const marked = new Set(workflows.filter(w => m.label !== undefined && readIssues(i, w)?.label === m.label));
-    for (const r of runs.filter(r => marked.has(r.workflow) && !isRunDone(r) && m.at > (r.eventCursor ?? r.started)))
+    for (const r of runs.filter(r => marked.has(r.workflow) && !isRunDone(r) && m.at > r.started))
       await call(engine.stopRun, {
         id: r.id,
         instance: i.name,
@@ -178,8 +180,7 @@ const startWorkflow = async (
   const taken = tried && runs.find(r => r.workflow === workflow && Date.parse(r.started) >= Date.parse(tried));
   if (taken) return taken.id;
   const old = runs.some(
-    r =>
-      r.workflow === workflow && (m.at <= (r.eventCursor ?? r.started) || Date.parse(m.at) <= Date.parse(r.ended ?? ''))
+    r => r.workflow === workflow && (m.at <= r.started || Date.parse(m.at) <= Date.parse(r.ended ?? ''))
   );
   if (old) return true;
   if (runs.some(r => r.workflow === workflow && !isRunDone(r))) return false;

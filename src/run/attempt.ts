@@ -153,8 +153,6 @@ export const parseProposals = (
   return { proposals, problems };
 };
 
-const pickLastReceived = (t: IssueWithPull) => pickNewest(...getEvents(t).flatMap(m => (m.trusted ? m.at : [])));
-
 const findMarkedFiles = (diff: string) => {
   const files = new Set<string>();
   let file = '';
@@ -306,7 +304,7 @@ export const runAttempt = (
     const takeCut = (cut: { outcome: Outcome; at: string; events: Event[] }) =>
       Effect.gen(function* () {
         yield* writeTakenEvents(tried, cut.events);
-        return done(cut.outcome, yield* readContinuedRun({ ...tried, eventCursor: cut.at }, cut.events));
+        return done(cut.outcome, yield* readContinuedRun(tried, cut.events));
       });
     let spoke: string | undefined;
     const readInterrupt = (by: Run, cursor: NewsCursor, input: string, issue = false) =>
@@ -358,7 +356,7 @@ export const runAttempt = (
       const looked = siblings.filter(
         r => r.started < run.started && isDeliveredTo(graph, r.workflow, { kind: 'comment' })
       );
-      const request = formatRequest(t, run, pickNewest(...looked.map(r => r.eventCursor ?? r.started)) ?? '');
+      const request = formatRequest(t, run, pickNewest(...looked.map(r => r.ended ?? r.started)) ?? '');
       const brief = (member: Step & { does: { agent: string; skill?: string } }) =>
         Effect.gen(function* () {
           const agent = graph.agents[member.does.agent]!;
@@ -421,7 +419,6 @@ export const runAttempt = (
       const jobs =
         briefs.length > 1 ? briefs.map(b => ({ b, item: undefined })) : items.map(item => ({ b: lead, item }));
       const caught = formatNews(t, kept ? (kept.newsCursor ?? { at: run.started }) : { at: '' });
-      tried = { ...tried, eventCursor: pickNewest(run.eventCursor, run.started, pickLastReceived(t))! };
       const talk = (
         { member, agent }: (typeof briefs)[number],
         prompt: string,
@@ -453,7 +450,7 @@ export const runAttempt = (
           spoke = r.id ?? spoke;
           tried = yield* readContinuedRun(
             tried,
-            getEvents(t).filter(m => m.at > (run.eventCursor ?? run.started))
+            getEvents(t).filter(m => m.at > run.started)
           );
           tried = {
             ...tried,
@@ -576,7 +573,7 @@ export const runAttempt = (
             graph,
             w
           ),
-          Effect.map(watch(tried, { at: tried.eventCursor ?? run.started }, work.input), cut => ({ cut }))
+          Effect.map(watch(tried, { at: run.started }, work.input), cut => ({ cut }))
         );
     if (!answered && step.checks.length > 0) tree = yield* sandbox.readSnapshot({ work });
     if ('cut' in checked) return yield* takeCut(checked.cut);

@@ -47,14 +47,12 @@ describe('triggers', () => {
       ...fresh(),
       status: 'waiting' as const,
       reason: 'Which greeting?',
-      eventCursor: '2026-10-16T00:00:01.000Z',
     };
     await run(Effect.flatMap(Store, s => s.put(waiting)));
     say(where, edited('/agent use hi', '2026-10-16T00:00:05.000Z'));
     const [answered] = await syncWithStarts(where, run, graph, { issue: 7 });
     expect(answered).toMatchObject({
       id: waiting.id,
-      eventCursor: '2026-10-16T00:00:05.000Z',
     });
   });
 

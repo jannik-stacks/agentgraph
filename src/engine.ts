@@ -7,7 +7,8 @@ import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
 import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
-import { findSubjects, readSubject, readSubjectEvents, Subjects, writeProposal } from './subjects.ts';
+import { findSubjects, readSubject, Subjects, writeProposal } from './subjects.ts';
+import { ReadEvents } from './plugins/subjects.ts';
 import { PullRead, runPullRequest } from './trackers.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
@@ -94,7 +95,7 @@ export const makeInstanceHost = (
     ...(config.checks && { checks: config.checks }),
     store,
     tracker: {
-      readEvents: (cursor: string) => provided(readSubjectEvents(cursor)),
+      readEvents: (cursor: string) => provided(Effect.flatMap(Subjects, s => s.send(ReadEvents, { cursor }))),
     },
     actions,
   };

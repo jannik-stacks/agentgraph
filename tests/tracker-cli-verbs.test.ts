@@ -1,3 +1,4 @@
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
@@ -5,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { Proposal } from '../src/proposal.ts';
 
 import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
-import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph, makeCallLayer } from './fixtures.ts';
+import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
 import { makeTrackerWorld as world } from './tracker-cli-fixtures.ts';
@@ -110,18 +111,18 @@ describe('the human verbs on a tracker folder', () => {
     await w.tracker('init', w.seed);
     const graph = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
     await expect(
-      writeTriggeringIssue(graph, makeCallLayer(w.dir, 'morgan'), 'Add a greeting', 'morgan', 'router')
+      writeTriggeringIssue(graph, makeFolderLayer(w.dir, 'morgan'), 'Add a greeting', 'morgan', 'router')
     ).rejects.toThrow('name one workflow with a label: --workflow <name>');
     await expect(
-      writeTriggeringIssue(graph, makeCallLayer(w.dir, 'morgan'), 'Add a greeting', 'morgan')
+      writeTriggeringIssue(graph, makeFolderLayer(w.dir, 'morgan'), 'Add a greeting', 'morgan')
     ).rejects.toThrow('issue|triage');
     await expect(
-      writeTriggeringIssue(graph, makeCallLayer(w.dir, 'morgan'), 'Add a greeting', 'x[bot]', 'issue')
+      writeTriggeringIssue(graph, makeFolderLayer(w.dir, 'morgan'), 'Add a greeting', 'x[bot]', 'issue')
     ).rejects.toThrow('x[bot] may not');
     await expect(
       writeTriggeringIssue(
         { ...graph, trust: ['ann'] },
-        makeCallLayer(w.dir, 'morgan'),
+        makeFolderLayer(w.dir, 'morgan'),
         'Add a greeting',
         'morgan',
         'issue'
@@ -130,7 +131,7 @@ describe('the human verbs on a tracker folder', () => {
     expect(
       await writeTriggeringIssue(
         graph,
-        makeCallLayer(w.dir, 'morgan'),
+        makeFolderLayer(w.dir, 'morgan'),
         'Add a greeting\n\nAdd hello.txt.',
         'morgan',
         'issue'

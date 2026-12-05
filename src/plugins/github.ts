@@ -20,15 +20,7 @@ import {
   Semaphore,
   Struct,
 } from 'effect';
-import {
-  type Applied,
-  type Comment,
-  type Event,
-  type Issue,
-  labelPrefix,
-  readIssueNumber,
-  settledLookbackMs,
-} from '../event.ts';
+import { type Applied, type Comment, type Event, type Issue, labelPrefix, readIssueNumber } from '../event.ts';
 import {
   getStatusHeader,
   isPostedBy,
@@ -44,7 +36,7 @@ import { setField } from './github/requests.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
 import { closedTrigger } from './closed.ts';
 import { splitApprovalNote } from './pulls.ts';
-import { takeStartEvents } from './starts.ts';
+import { settledLookbackMs, takeStartEvents } from './starts.ts';
 import { pickReadyEvents, pollEach } from './poll.ts';
 import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { JsonValue } from '../meta.ts';

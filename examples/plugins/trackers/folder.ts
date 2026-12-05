@@ -107,14 +107,16 @@ const takeStarts = definePlugin({
         const command = async (m: Event) => {
           const c = m.comment!;
           const branch = (await read(m.issue)).pull?.branch;
+          const under = c.path === undefined ? c.under : (c.under ?? c.id);
           const asked = await call(ReadComment, {
             instance: i.name,
             subject: String(m.issue),
             body: c.body,
             actor: m.actor,
             comment: c.id,
-            at: c.at || m.at,
-            ...(c.under && { under: c.under }),
+            at: m.at,
+            ...(c.edited && { edited: true }),
+            ...(under && { under }),
             ...(branch && { branch }),
           }).catch((e: unknown): { command?: string; refused?: string } | undefined => {
             if (!(e instanceof Refused)) throw e;

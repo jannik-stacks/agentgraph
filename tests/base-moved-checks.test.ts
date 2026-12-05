@@ -12,7 +12,7 @@ import type { Graph } from '../src/folder.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { makeTestGraph, reply, result, start, stop, wrote } from './fixtures.ts';
 import { git, issuePath, makeIssueSubject } from './kit.ts';
-import { graph, w, world, push, pull, judged, services, readChecks, say, comment } from './world.ts';
+import { graph, w, world, push, pull, judged, services, readChecks, say, comment, syncWithStarts } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
 
 import { parked, moved, behind, rebases, merging } from './base-moved-fixtures.ts';
@@ -198,7 +198,7 @@ describe('a base that moved', () => {
     const line = { id: 'r1', author: 'morgan', body: '/agent why hello?', at, path: 'hello.txt', line: 1 };
     say(where, { ...comment(8, 'morgan', true, '/agent why hello?', at), comment: line });
     const { run } = services(where, [[start('f'), reply({ kind: 'comment', body: 'Asked for.' })]]);
-    await run(syncIssue(graph));
+    await syncWithStarts(where, run, graph);
     const mover = join(where.root, 'mover');
     git(where.root, 'clone', '-q', where.origin, mover);
     writeFileSync(join(mover, 'hello.txt'), 'upstream\n');
