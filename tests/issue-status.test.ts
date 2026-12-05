@@ -39,7 +39,10 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}) => {
     return { at: '' };
   }) as never;
   const write = (run: View) =>
-    writeIssueStatus(run, { plugin: 'folder', call, open: () => tracker, files: { dir }, settings: {} });
+    writeIssueStatus(
+      { run },
+      { plugin: 'folder', call, log: () => {}, open: () => tracker, files: { dir }, settings: {} }
+    );
   return { sent, write, dir, tracker };
 };
 
@@ -63,5 +66,25 @@ describe('writeIssueStatus', () => {
       ['status', 'done'],
       ['header', 7, ['new']],
     ]);
+  });
+
+  it('reads the runs under the issue lock, so the last of two finishing runs writes the final status', async () => {
+    const a = view('a', { status: 'done', ended: 'a' });
+    const b = view('b', { started: 'b' });
+    let runs = [a, { ...b, status: 'running' as const }];
+    let release = () => {};
+    const held = new Promise<void>(resolve => (release = resolve));
+    let reads = 0;
+    const { sent, write } = fake(() => runs, {
+      read: () => Effect.promise(async () => (reads++ === 0 && (await held), issue as never)),
+    });
+    const first = write(a);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    runs = [a, { ...b, status: 'done', ended: 'b' }];
+    const second = write(runs[1]!);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    release();
+    await Promise.all([first, second]);
+    expect(sent.filter(s => (s as unknown[])[0] === 'status').at(-1)).toEqual(['status', 'done']);
   });
 });

@@ -225,16 +225,16 @@ export const writeIssueStatus = async (
   context: Open & { files: { dir: string }; log: (line: string) => void; settings: typeof StatusSettings.Type }
 ) => {
   const n = Number(run.subject.id);
-  const state = await readIssueState(run, context);
-  if (!state) return;
-  const { instance, tracker, runs, t, pulled, to } = state;
-  if (isDone(run) && !(from && isDone(from)))
-    await context
-      .call(engine.writeTrace, { id: run.id, instance: instance.name, events: getEvents(t) })
-      .catch((e: unknown) => context.log(`events of run ${run.id}: ${String(e)}`));
-  const dir = join(context.files.dir, instance.name);
-  await lock(`${dir}#${n}`, () =>
-    Effect.runPromise(
+  await lock(`${join(context.files.dir, run.instance ?? '')}#${n}`, async () => {
+    const state = await readIssueState(run, context);
+    if (!state) return;
+    const { instance, tracker, runs, t, pulled, to } = state;
+    if (isDone(run) && !(from && isDone(from)))
+      await context
+        .call(engine.writeTrace, { id: run.id, instance: instance.name, events: getEvents(t) })
+        .catch((e: unknown) => context.log(`events of run ${run.id}: ${String(e)}`));
+    const dir = join(context.files.dir, instance.name);
+    await Effect.runPromise(
       Effect.gen(function* () {
         const { status } = context.settings;
         if (status !== false)
@@ -286,8 +286,8 @@ export const writeIssueStatus = async (
             .setHeader(k, { header: k === on ? header : '', ...(k === n && { runs: kept }) })
             .pipe(Effect.catch(e => Effect.logWarning(`status header of #${k}`, e)));
       })
-    )
-  );
+    );
+  });
 };
 
 export const ReadStatus = Rpc.make('subject.status', {
