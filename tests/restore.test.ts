@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
@@ -202,4 +202,32 @@ it('completes a restore that stopped halfway on the next attempt, and refuses to
   await serving;
   await watching.stop();
   expect([held, middle.map(r => r.id), await ids()]).toEqual([expect.stringContaining(b.id), [a.id], [a.id, b.id]]);
+});
+
+it('does not read the tracker checkpoints while the store holds runs', async () => {
+  const where = world();
+  writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
+  say(where, {
+    issue: 7,
+    kind: 'label',
+    label: 'agent:ready',
+    actor: 'morgan',
+    trusted: true,
+    at: '2026-10-16T00:00:03.000Z',
+  });
+  const first = services(where, [
+    [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
+    asks('b', 'Hello or hi?'),
+  ]);
+  await takeStarts(where, first.run, graph);
+  await first.run(scanIssuesAndRunningRuns(graph));
+  writeFileSync(issuePath(where.tracker, 7, 'runs.json'), '[');
+  say(where, comment(7, 'morgan', true, '/agent hello', '2099-01-01T00:00:01.000Z'));
+  const { run } = services(where, [asks('c', 'Which file?')]);
+  await takeStarts(where, run, graph);
+  await run(scanIssuesAndRunningRuns(graph));
+  const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
+  expect(runs.map(r => [r.step, r.status, r.answers])).toEqual([
+    ['implement', 'waiting', [{ question: 'Hello or hi?', answer: 'hello' }]],
+  ]);
 });
