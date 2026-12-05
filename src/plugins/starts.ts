@@ -248,14 +248,13 @@ export const takeStartEvents = (
     }
   ).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));
 
-export const makeRestorer = (
-  { call, instance }: Pick<Starts, 'call' | 'instance'>,
-  read: () => Promise<readonly (typeof Checkpoint.Type)[]>
-) => {
-  let given = false;
-  return async () => {
-    if (given) return;
-    await call(engine.restoreRuns, { instance: instance.name, runs: await read() });
-    given = true;
+export const makeRestorer =
+  ({ call, instance }: Pick<Starts, 'call' | 'instance'>, read: () => Promise<readonly (typeof Checkpoint.Type)[]>) =>
+  async () => {
+    try {
+      if ((await call(engine.restoreRuns, { instance: instance.name })).needed)
+        await call(engine.restoreRuns, { instance: instance.name, runs: await read() });
+    } catch (e) {
+      throw new Error(`the tracker could not give back its runs: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
-};

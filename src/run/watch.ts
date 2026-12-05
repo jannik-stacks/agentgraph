@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Effect, Stream, Struct } from 'effect';
+import { existsSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Effect, Semaphore, Stream, Struct } from 'effect';
 import { makeHandler } from '../define.ts';
 import { defineEngine } from '../dispatch.ts';
 import type { Instruction, VerbCall } from '../event.ts';
@@ -36,6 +39,7 @@ const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
 const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
 
 const served = new Map<string, ServedInstance>();
+const restoring = new Map<string, Semaphore.Semaphore>();
 
 export const makeRunView = <R extends RunRecord>(i: Pick<ServedInstance, 'name' | 'graph' | 'data'>, run: R) =>
   Effect.gen(function* () {
@@ -126,10 +130,26 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       const i = listServed().find(s => s.name === instance);
       if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
       const store = readStore(i);
-      await Effect.runPromise(
-        Effect.flatMap(store.listRecords(), kept =>
-          kept.length ? Effect.void : Effect.forEach(runs, run => startRun({ ...run, sessions: {} }))
-        ).pipe(Effect.provideService(Store, store))
+      const marker = join(i.data, 'restoring');
+      const gate = restoring.get(i.data) ?? restoring.set(i.data, Semaphore.makeUnsafe(1)).get(i.data)!;
+      return await Effect.runPromise(
+        gate
+          .withPermits(1)(
+            Effect.gen(function* () {
+              const needed = existsSync(marker) || !(yield* store.listRecords()).length;
+              if (needed && runs) {
+                yield* Effect.promise(() => writeFile(marker, ''));
+                for (const run of runs)
+                  if (!(yield* store.getRecord(run.id))) yield* startRun({ ...run, sessions: {} });
+                for (const run of runs)
+                  if (!(yield* store.getRecord(run.id)))
+                    return yield* new Refused({ reason: `run ${run.id} could not be restored` });
+                yield* Effect.promise(() => rm(marker));
+              }
+              return { needed: needed && !runs };
+            })
+          )
+          .pipe(Effect.provideService(Store, store))
       );
     }),
     ...change(engine.tellRun, 'answer'),

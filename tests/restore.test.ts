@@ -1,13 +1,16 @@
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import type { Event } from '../src/event.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
+import { engine } from '../src/requests.ts';
 import { Store } from '../src/store.ts';
 import { writeRun } from '../src/run/settle.ts';
 import { Checkpoint, type Run } from '../src/types.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
-import { issuePath, makeIssueSubject, write, writeIssueAt } from './kit.ts';
+import { callAs, issuePath, makeIssueSubject, write, writeIssueAt } from './kit.ts';
 import { comment, fresh, makeTestEvent, pull, push, say, services, takeStarts, world } from './world.ts';
 
 const small = makeTestGraph('graph', {
@@ -152,4 +155,51 @@ it('does not start runs from triggers while the tracker cannot give back its run
   await run(scanIssuesAndRunningRuns(graph));
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
   expect([runs, specs.length]).toEqual([[], 0]);
+});
+
+const serveBare = (where: ReturnType<typeof world>, tracker = 'folder') => {
+  const watching = makeWatchHost();
+  const name = basename(dirname(where.data));
+  const hook = Promise.withResolvers<void>();
+  const serving = watching.serve({
+    name,
+    repo: 'acme/app',
+    every: Infinity,
+    data: where.data,
+    graph,
+    tracker,
+    instancesChanged: { [tracker]: () => hook.promise },
+    drive: async () => [],
+  });
+  return { watching, name, serving, hook };
+};
+
+it('completes a restore that stopped halfway on the next attempt, and refuses to call it done before', async () => {
+  const where = world();
+  const a = { ...fresh(), id: 'issue-7-1', status: 'waiting' as const, reason: 'one' };
+  const b = { ...a, id: 'issue-7-2', reason: 'two' };
+  const { watching, name, serving, hook } = serveBare(where);
+  const { run } = services(where, []);
+  const restore = () => callAs('folder')(engine.restoreRuns, { instance: name, runs: [a, b] });
+  const held = await run(
+    Effect.scoped(
+      Effect.flatMap(
+        Effect.flatMap(Store, s => s.lock(b.id)),
+        () =>
+          Effect.promise(() =>
+            restore().then(
+              () => 'done',
+              (e: { reason?: string }) => e.reason ?? 'failed'
+            )
+          )
+      )
+    )
+  );
+  const middle = await run(Effect.flatMap(Store, s => s.listRecords()));
+  await restore();
+  const ids = async () => (await run(Effect.flatMap(Store, s => s.listRecords()))).map(r => r.id).toSorted();
+  hook.resolve();
+  await serving;
+  await watching.stop();
+  expect([held, middle.map(r => r.id), await ids()]).toEqual([expect.stringContaining(b.id), [a.id], [a.id, b.id]]);
 });

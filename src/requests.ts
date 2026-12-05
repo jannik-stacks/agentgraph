@@ -223,7 +223,8 @@ export const engine = {
     error: Refused,
   }),
   restoreRuns: Rpc.make('runs.restore', {
-    payload: { instance: Schema.String, runs: Schema.Array(Checkpoint) },
+    payload: { instance: Schema.String, runs: Schema.optionalKey(Schema.Array(Checkpoint)) },
+    success: Schema.Struct({ needed: Schema.Boolean }),
     error: Refused,
   }),
   tellRun: changeRun('run.tell', {
