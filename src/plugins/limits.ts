@@ -2,6 +2,7 @@ import { Option, Schema } from 'effect';
 import { type Event, labelPrefix } from '../event.ts';
 import { findMismatch, spendMeasures } from '../result.ts';
 import { definePlugin } from '../plugin.ts';
+import { readFileUnder, writeFileUnder } from '../read.ts';
 import { formatSpend } from '../trace.ts';
 import { findTrustedLabel } from '../workflow.ts';
 
@@ -73,9 +74,12 @@ export default definePlugin({
     'limits-max': { at: ['settings'], schema: Values },
   },
   hooks: {
-    'session.checked': async ({ labels, events, spend, minutes, stop }, { keys, meta }) => {
+    'session.checked': async ({ run, labels, events, spend, minutes, stop }, { keys, files }) => {
       const { limits: key, 'limits-max': max } = keys;
-      const before = Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(meta.read()));
+      const file = `${run.id}.json`;
+      const before = Option.getOrUndefined(
+        Schema.decodeUnknownOption(Schema.fromJsonString(Meta))(await readFileUnder(files.dir, file))
+      );
       const shown = (m?: Meta) => m && { minutes: m.minutes.value, costNote: `of $${m.usdPerRun.value}` };
       const base = { usdPerRun: key.usdPerRun ?? 10, minutes: Math.min(key.minutes ?? minutes, minutes) };
       const ceiling = { usdPerRun: max.usdPerRun ?? Infinity, minutes: max.minutes ?? minutes };
@@ -101,7 +105,8 @@ export default definePlugin({
               `Spent ${formatSpend(spend)} of the $${next.usdPerRun.value} usd-per-run limit, ${formatRaise(ceiling, next, 'usd-per-run')}`
             )
           : undefined;
-      return { meta: next, ...shown(next), ...(call ? { call } : { watch }) };
+      await writeFileUnder(files.dir, file, JSON.stringify(next));
+      return { ...shown(next), ...(call ? { call } : { watch }) };
     },
   },
 });

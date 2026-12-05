@@ -27,7 +27,6 @@ export type RequestContext<K> = Binding & {
   };
   call: <R extends PluginRequest>(request: R, input: Rpc.Payload<R>) => Promise<Awaited<Answer<R>>>;
   files: { dir: string };
-  meta: { read(): unknown };
   log(line: string): void;
   signal: AbortSignal;
   tracker?: typeof TrackerBinding.Type;
@@ -42,14 +41,13 @@ type RequestHooks<K, T> = {
   ) => Answer<T[R]>;
 };
 
-export type RequestHost = Omit<RequestContext<unknown>, 'keys' | 'meta'> & {
+export type RequestHost = Omit<RequestContext<unknown>, 'keys'> & {
   settings: unknown;
   env: Readonly<Record<string, Redacted.Redacted>>;
 } & Partial<{
     send: (request: string, digest: string, input: unknown, signal?: AbortSignal) => Promise<unknown>;
     repo: string;
     key: unknown;
-    meta: RequestContext<unknown>['meta'];
     claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
     write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;
   }>;
@@ -103,7 +101,6 @@ export const definePlugin = <
     if (!Object.hasOwn(given, request)) throw new Error(`plugin ${name} lists ${request} in handles without a hook`);
   const open = async (host: RequestHost, tag?: string) => ({
     ...Struct.pick(host, ['caller', 'subject', 'operation', 'files', 'log', 'signal', 'call', 'tracker']),
-    meta: { read: () => host.meta?.read() },
     keys: Record.fromEntries(
       await Promise.all(
         Record.collect(tag === 'instances.changed' ? Record.filter(own, Schema.isSchema) : own, async (key, value) => {

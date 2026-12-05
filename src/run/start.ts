@@ -291,10 +291,10 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
     return run && !isRunDone(run) ? { issue, run } : { issue };
   });
 
-export const queueVerbCall = (run: Run, call: VerbCall, meta?: Run['meta']) =>
+export const queueVerbCall = (run: Run, call: VerbCall) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const trace = yield* Stream.runCollect(store.read(run.id));
     if (!trace.some(t => 'call' in t && t.call.id === call.id))
-      yield* store.trace(run.id, { at: call.at, step: run.step, call, ...(meta && { meta }) });
+      yield* store.trace(run.id, { at: call.at, step: run.step, call });
   });

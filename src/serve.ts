@@ -77,7 +77,6 @@ export const CallContext = Schema.Struct({
   operation: Schema.String,
   repo: Schema.optionalKey(Schema.String),
   tracker: Schema.optionalKey(TrackerBinding),
-  meta: Schema.optionalKey(Schema.Unknown),
   key: Schema.optionalKey(Schema.Unknown),
   claims: Schema.Record(Schema.String, Schema.Unknown),
 });
@@ -406,7 +405,6 @@ const makeServedPlugin = (
       const context: typeof CallContext.Encoded = {
         ...Struct.pick(host, ['caller', 'operation', 'repo', 'tracker']),
         subject: host.subject ?? null,
-        meta: host.meta?.read(),
         key: host.key,
         claims: Record.fromEntries(
           await Promise.all(keys.map(async key => [key, await host.claim?.('settings', '', key)] as const))

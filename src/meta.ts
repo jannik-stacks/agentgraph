@@ -26,7 +26,6 @@ const Origin = Schema.Struct({
 });
 const EngineMetadata = Schema.Struct({
   origin: Schema.optionalKey(Origin),
-  continued: Schema.optionalKey(Schema.Struct({ ...Origin.fields, at: Schema.String })),
 });
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -53,7 +52,7 @@ export const PluginMetadata = JsonValue.check(
         !Object.hasOwn(meta, 'engine') ||
         Option.isSome(Schema.decodeUnknownOption(EngineMetadata, { onExcessProperty: 'error' })(meta.engine))
           ? true
-          : 'meta.engine must contain engine origin or continuation data'
+          : 'meta.engine must contain engine origin data'
       )
     )
   )
@@ -65,14 +64,4 @@ export const getRunOrigin = (meta: PluginMetadata | undefined) => {
   if (origin === undefined) return;
   const json = JSON.stringify(origin);
   return Schema.decodeUnknownSync(Origin)(JSON.parse(json));
-};
-
-export const makeContinuedMeta = (
-  before: PluginMetadata | undefined,
-  input: PluginMetadata,
-  at: string
-): PluginMetadata => {
-  const engine = before?.engine === undefined ? {} : Schema.decodeUnknownSync(EngineMetadata)(before.engine);
-  const origin = getRunOrigin(input);
-  return { ...before, ...input, engine: { ...engine, ...(origin && { continued: { ...origin, at } }) } };
 };

@@ -29,7 +29,6 @@ import {
   findRouter,
   pickNewest,
   isDeliveredTo,
-  readContinuedRun,
   pickEventOutcome,
   findCallEvents,
   readClearingEvent,
@@ -160,7 +159,7 @@ const readSync = (
       },
       writeCallLine: (run: Run, m: Event) => {
         const call = calls.find(c => c.id === m.id);
-        return call ? queueVerbCall(run, call, supplied.meta) : Effect.void;
+        return call ? queueVerbCall(run, call) : Effect.void;
       },
       current: (r: Run) => touched.find(t => t.id === r.id) ?? r,
       record: (run: Run, outcome: Outcome, next: Run) =>
@@ -240,7 +239,7 @@ const answerDoneRun = (s: SyncState, w: Workflow, run: Run, trace: readonly Trac
 
 const answerRuns = (s: SyncState) =>
   Effect.gen(function* () {
-    const { graph, store, events, unmove, used, issues } = s;
+    const { graph, store, events, used, issues } = s;
     const due = (r: Run) => !isRunDone(r) || !!r.pendingComments;
     const answerRun = (id: string, ended = false) =>
       withLockedRun(id, run =>
@@ -303,7 +302,7 @@ const answerRuns = (s: SyncState) =>
             return yield* writeRun(graph, run.retried ? parked : { ...settled.run, retried: true });
           }
           const next = transition(w, settled.run, settled.outcome ?? outcome);
-          const moved = yield* readContinuedRun({ ...next, ...(isRunDone(next) && { ended: last }) }, took.map(unmove));
+          const moved = { ...next, ...(isRunDone(next) && { ended: last }) };
           yield* s.record(run, outcome, pickMovedRun(run, moved));
           if (!aside) yield* writeTakenEvents(run, took);
         })

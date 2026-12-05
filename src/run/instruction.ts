@@ -109,11 +109,11 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
       })
     );
     yield* writeReceivedEvents(child, [], child.started);
-    if (text) yield* queueVerbCall(child, { ...traced, at: child.started }, meta.meta);
+    if (text) yield* queueVerbCall(child, { ...traced, at: child.started });
     return [child];
   });
 
-const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
+const tellRun = (graph: Graph, call: VerbCall) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const run = yield* store.get(call.run!);
@@ -130,7 +130,7 @@ const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
     const locked = yield* readLockedRun(run.id);
     if (!locked) return yield* refuse(`run ${run.id} is busy`, true);
     if (locked.archived) return yield* refuse(`run ${run.id} is archived`);
-    yield* queueVerbCall(locked, { ...call, issue: call.issue ?? readIssueNumber(run.subject) }, meta);
+    yield* queueVerbCall(locked, { ...call, issue: call.issue ?? readIssueNumber(run.subject) });
     const marked = { ...locked, pendingComments: true as const };
     yield* store.put(marked);
     return [marked];
@@ -168,7 +168,7 @@ export const runInstruction = (
     if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
     if (call.files) return yield* refuse(`${call.verb} takes no files`);
     if (call.verb === 'answer' && call.run !== undefined) {
-      const changed = yield* tellRun(graph, call, supplied.meta);
+      const changed = yield* tellRun(graph, call);
       if (changed) return changed;
     }
     const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };
@@ -187,7 +187,7 @@ export const runInstruction = (
     if (target && w && handler && 'apply' in handler && !handler.apply(target, call.input as never, call.source, w))
       return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);
     if (queued.run) {
-      yield* queueVerbCall(queued.run, placed, supplied.meta);
+      yield* queueVerbCall(queued.run, placed);
       runCallWaiters((yield* Store).getRunDir(queued.run.id));
     } else if (call.verb !== 'restart' && (call.verb !== 'answer' || call.run !== undefined))
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);

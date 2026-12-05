@@ -122,7 +122,6 @@ const StatusChanged = Rpc.make('status.changed', {
 
 export const SessionResult = Schema.UndefinedOr(
   Schema.Struct({
-    meta: Schema.optionalKey(JsonValue),
     call: Schema.optionalKey(
       Schema.Struct({
         verb: Schema.Literals(['wait', 'stop', 'cancel']),
@@ -138,6 +137,7 @@ export const SessionResult = Schema.UndefinedOr(
 
 const SessionChecked = Rpc.make('session.checked', {
   payload: {
+    run: Schema.Struct({ id: Schema.String }),
     labels: Schema.optionalKey(Schema.Array(Schema.String)),
     events: Schema.optionalKey(Schema.Array(Event)),
     spend: Spend,

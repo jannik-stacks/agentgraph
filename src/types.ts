@@ -393,7 +393,7 @@ export const Trace = Schema.Union([
     cleared: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Literals(Struct.keys(Run.fields))))),
   }),
   Schema.Struct({ ...LineFields, event: Event }),
-  Schema.Struct({ ...LineFields, call: VerbCall, meta: RunFields.meta }),
+  Schema.Struct({ ...LineFields, call: VerbCall }),
   Schema.Struct({ ...LineFields, inputs: Schema.Struct({ since: Schema.String }) }),
   Schema.Struct({ ...LineFields, handled: Schema.Struct({ events: Strings, why: OptionalText }) }),
   Schema.Struct({ ...LineFields, tried: Schema.Struct({ events: Strings, why: Schema.String }) }),

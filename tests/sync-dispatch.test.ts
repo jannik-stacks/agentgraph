@@ -122,44 +122,6 @@ describe('syncIssue', () => {
     expect(readTrace(other.data, ticked!.id)[0]).toMatchObject({ saved: { meta } });
   });
 
-  it.each(['waiting', 'running'] as const)('keeps pending input metadata until acceptance while %s', async status => {
-    const where = world();
-    const origin = { plugin: 'bench', version: 'v1', job: 'smoke', input: null };
-    const caller = { plugin: 'tune', version: 'v2', job: 'candidate', input: { answer: 1 } };
-    const at = '2026-10-17T00:00:00.000Z';
-    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Next?' })]]);
-    await run(
-      Effect.flatMap(Store, store =>
-        store.put({
-          ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
-          status,
-          reason: 'Continue?',
-          meta: { engine: { origin } },
-        })
-      )
-    );
-    await run(
-      Effect.flatMap(Store, store =>
-        store.trace('run-7', {
-          at,
-          step: 'implement',
-          meta: { engine: { origin: caller }, tune: { candidate: 'next' } },
-          call: makeCliCall('answer', { id: 'said', issue: 7, at, input: { text: 'continue' } }),
-        })
-      )
-    );
-    const before = await run(Effect.flatMap(Store, store => store.get('run-7')));
-    expect(before!.meta).toEqual({ engine: { origin } });
-    await run(syncIssue(small, { issue: 7 }));
-    const after = await run(Effect.flatMap(Store, store => store.get('run-7')));
-    expect(after!.meta).toEqual({
-      engine: { origin, continued: { ...caller, at } },
-      tune: { candidate: 'next' },
-      limits: { minutes: { value: 1 }, usdPerRun: { value: 10 } },
-    });
-    expect(await run(syncIssue(small, { issue: 7 }))).toEqual([]);
-  });
-
   it('rejects invalid metadata before dispatch records anything', async () => {
     const where = world();
     const { run } = services(where, []);

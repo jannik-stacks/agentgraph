@@ -54,8 +54,11 @@ describe('a plugin listed in the process', () => {
       ...registry.contexts[hook.plugin]!(host),
       write: async (issue, proposal) => (writes.push(issue), { proposal, ok: true }),
     };
-    const patch = await hook.session!({ issue: 7, minutes: 30, spend: { usd: 0, input: 0, output: 0 } }, context);
-    expect((patch as { meta: object }).meta).toMatchObject({ own: true, other: { ok: true } });
+    await hook.session!({ issue: 7, minutes: 30, spend: { usd: 0, input: 0, output: 0 } }, context);
+    expect(JSON.parse(readFileSync(join(data, 'plugins', 'peek', 'hook.json'), 'utf8'))).toMatchObject({
+      own: true,
+      other: { ok: true },
+    });
     expect(writes).toEqual([7, 8]);
   });
 
@@ -69,7 +72,7 @@ describe('a plugin listed in the process', () => {
       claim: async () => ({ 'usd-per-run': 10 }),
     };
     await expect(
-      hook!.session!({ issue: 7, minutes: 30, spend: { usd: 0, input: 0, output: 0 } }, context)
+      hook!.session!({ run: { id: 'run-1' }, minutes: 30, spend: { usd: 0, input: 0, output: 0 } }, context)
     ).resolves.toMatchObject({
       call: { verb: 'wait', input: { why: 'usd-per-run 20 is over limits-max 10.' } },
     });

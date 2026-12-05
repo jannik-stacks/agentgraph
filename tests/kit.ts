@@ -96,7 +96,6 @@ export const makeTestHookContext = <S = undefined>(
 ): HookContext<S> => ({
   ...makeTestContext(settings),
   repo: 'acme/app',
-  meta: { read: () => undefined },
   signal: new AbortController().signal,
   key: undefined,
   claim: async () => undefined,

@@ -1,9 +1,8 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, isSameSubject, readIssueNumber } from '../event.ts';
-import { type HookContext, type Patch, type SessionHook, readPluginHost } from '../plugin.ts';
+import { type HookContext, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import type { Proposal } from '../proposal.ts';
-import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import { type Workflow, isRunDone, getStepReturns, isHumanWaitStep } from '../workflow.ts';
@@ -102,22 +101,6 @@ export const writeReceivedEvents = (run: Pick<Run, 'id' | 'step'>, events: reado
 
 export const pickNewest = (...times: (string | undefined)[]) => times.toSorted().findLast(t => t !== undefined);
 
-export const readContinuedRun = (run: Run, events: Event[]) =>
-  Effect.gen(function* () {
-    const typed = events.filter(event => event.source !== undefined && event.source !== 'run');
-    if (!typed.length) return run;
-    const lines = yield* Stream.runCollect((yield* Store).read(run.id));
-    const accepted = lines
-      .flatMap(line =>
-        'call' in line && line.meta && typed.some(event => event.id === line.call.id)
-          ? [{ meta: line.meta, at: line.call.at }]
-          : []
-      )
-      .toSorted((a, b) => a.at.localeCompare(b.at))
-      .at(-1);
-    return accepted ? { ...run, meta: makeContinuedMeta(run.meta, accepted.meta, accepted.at) } : run;
-  });
-
 export const findRouter = (graph: Pick<Graph, 'workflows' | 'agents'>) =>
   Object.values(graph.workflows).find(
     w => w.on.issue_comment && w.steps.some(s => getStepReturns(s, graph.agents).includes('tell'))
@@ -206,7 +189,6 @@ export const readHooks = (graph: Graph) =>
       signal,
       repo: graph.repo,
       tracker: subjects.tracker,
-      meta: { read: () => run.meta?.[plugin] },
       key: readKey(graph.keys, plugin, run),
       claim: async (at: KeyLocation, name: string, key: string, step?: string) =>
         graph.registry.keys[at]?.[key]?.plugin === plugin ? readClaim(graph.keys, at, name, key, step) : undefined,
@@ -251,14 +233,6 @@ export const runHook = <A, I>(
     Effect.flatMap(Schema.decodeUnknownEffect(result, { onExcessProperty: 'error' }))
   );
 
-const applyPatch = (plugin: string, run: Run, patch: Patch | undefined) =>
-  patch?.meta === undefined
-    ? Effect.succeed(run)
-    : Effect.map(Schema.decodeUnknownEffect(PluginMetadata)({ ...run.meta, [plugin]: patch.meta }), meta => ({
-        ...run,
-        meta,
-      }));
-
 type SessionFacts = Pick<Parameters<SessionHook>[0], 'labels' | 'events' | 'stop'>;
 
 export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
@@ -271,16 +245,15 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
     const watches: Record<string, Watch> = {};
     for (const hook of yield* readHooks(graph)) {
       if (!hook.session) continue;
-      const { patch, run: next } = yield* runHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(
-        Effect.flatMap(patch => Effect.map(applyPatch(hook.plugin, current, patch), run => ({ patch, run }))),
+      const patch = yield* runHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(
         Effect.catch(e => {
           const why = `the ${hook.plugin} plugin failed: ${formatCause(e)}`;
           const failed: typeof SessionResult.Type = { call: { verb: 'wait', input: { why } } };
-          return Effect.succeed({ patch: failed, run: current });
+          return Effect.succeed(failed);
         })
       );
       current = {
-        ...next,
+        ...current,
         ...(patch?.minutes !== undefined && { minutes: Math.min(patch.minutes, current.minutes ?? Infinity) }),
         ...(patch?.costNote !== undefined && { costNote: patch.costNote }),
       };

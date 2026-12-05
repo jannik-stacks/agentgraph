@@ -34,7 +34,6 @@ import {
   readIssueWithPull,
   readEventOutcome,
   readQueuedOutcome,
-  readContinuedRun,
   writeReceivedEvents,
   writeTakenEvents,
   waitForCall,
@@ -304,7 +303,7 @@ export const runAttempt = (
     const takeCut = (cut: { outcome: Outcome; at: string; events: Event[] }) =>
       Effect.gen(function* () {
         yield* writeTakenEvents(tried, cut.events);
-        return done(cut.outcome, yield* readContinuedRun(tried, cut.events));
+        return done(cut.outcome, tried);
       });
     let spoke: string | undefined;
     const readInterrupt = (by: Run, cursor: NewsCursor, input: string, issue = false) =>
@@ -448,10 +447,6 @@ export const runAttempt = (
             }
           );
           spoke = r.id ?? spoke;
-          tried = yield* readContinuedRun(
-            tried,
-            getEvents(t).filter(m => m.at > run.started)
-          );
           tried = {
             ...tried,
             ...((alone || keeps) &&
@@ -505,7 +500,6 @@ export const runAttempt = (
         const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, caught.newsCursor, session);
         if (r.cut) return yield* takeCut(r.cut);
         replies.splice(0, replies.length, { step: step.name, text: r.final, output: r.output });
-        tried = yield* readContinuedRun(tried, steering);
       }
     }
 

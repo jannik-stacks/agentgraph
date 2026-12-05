@@ -12,7 +12,6 @@ describe('run metadata', () => {
     { bench: [true, 1, 'a', { nested: false }] },
     { bench: Object.create(null) },
     { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: {} } } },
-    { engine: { continued: { plugin: 'tune', version: 'v1', job: 'round1', input: null, at: 'now' } } },
   ])('accepts public JSON %j', value => {
     expect(Schema.decodeUnknownSync(PluginMetadata)(value)).toEqual(value);
   });
@@ -34,6 +33,7 @@ describe('run metadata', () => {
     { Bench: {} },
     { engine: { origin: { plugin: 'bench' } } },
     { engine: { anything: true } },
+    { engine: { continued: { plugin: 'tune', version: 'v1', job: 'round1', input: null, at: 'now' } } },
     { bench: 'é'.repeat(4096) },
     Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`owner${i}`, 'x'.repeat(7000)])),
     { bench: Array.from({ length: 34 }).reduce<unknown>(value => [value], null) },

@@ -21,7 +21,7 @@ import {
 } from 'effect';
 import type { Applied, Event, EventCall, Move, Issue, Subject } from './event.ts';
 import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPluginName } from './keys.ts';
-import { JsonValue, isRecord, ownerPattern } from './meta.ts';
+import { isRecord, ownerPattern } from './meta.ts';
 import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Proposal } from './proposal.ts';
@@ -135,16 +135,12 @@ export const readPicks = (env: Readonly<Record<string, string | undefined>>) => 
 });
 
 export type HookContext<S = undefined, K = undefined> = Omit<ToolContext<S, K>, 'readFile' | 'abortSignal'> &
-  Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'meta' | 'write'> & {
-    readonly meta: { readonly read: () => JsonValue | undefined };
+  Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'write'> & {
     readonly write: (
       issue: number,
       proposal: Extract<Proposal, { kind: 'comment' | 'label' | 'react' | 'field' }>
     ) => Promise<Applied>;
   };
-
-export const Patch = Schema.Struct({ meta: Schema.optionalKey(JsonValue) });
-export type Patch = typeof Patch.Type;
 
 export type SessionHook<S = undefined, K = undefined> = (
   input: Rpc.Payload<Requests['session.checked']> & {

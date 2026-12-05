@@ -8,7 +8,7 @@ import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readEngineVersions } from '../git.ts';
-import { readQueuedOutcome, readContinuedRun, writeTakenEvents, findRouter, runSessionHooks } from './events.ts';
+import { readQueuedOutcome, writeTakenEvents, findRouter, runSessionHooks } from './events.ts';
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { writeRun, runEndChecks } from './settle.ts';
 import { readOwnBranch } from './pull/closed.ts';
@@ -43,10 +43,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         const { t, queued } = yield* readQueuedOutcome(graph, w, current, true);
         if (queued && (all || queued.outcome.kind !== 'answer' || queued.events.every(m => m.source !== undefined))) {
           const next = transition(w, current, queued.outcome);
-          yield* settle(
-            queued.outcome,
-            yield* readContinuedRun({ ...next, ...(isRunDone(next) && { ended: queued.at }) }, queued.events)
-          );
+          yield* settle(queued.outcome, { ...next, ...(isRunDone(next) && { ended: queued.at }) });
           yield* writeTakenEvents(current, queued.events);
         }
         if (current.status === 'running') yield* admit(t?.issue);

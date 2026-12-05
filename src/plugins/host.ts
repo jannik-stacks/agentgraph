@@ -99,7 +99,6 @@ const serveGroup = async (modules: string[]) => {
         signal,
         settings: decoded,
         env: {},
-        meta: { read: () => context.meta },
         claim: async (_at, _name, key) => context.claims[key],
         call: ((request, input) =>
           runRequest(`${request._tag} from plugin ${plugin.name}`, request, 'encode', input, encoded =>
