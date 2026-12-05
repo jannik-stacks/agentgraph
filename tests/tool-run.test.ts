@@ -213,6 +213,82 @@ export default definePlugin({
     expect(results).toEqual([expect.objectContaining({ content: [{ type: 'text', text: '7' }], isError: false })]);
   });
 
+  it('scrubs a declared env value loaded from a file out of tool results, errors and the trace', async () => {
+    const where = world();
+    const probeKey = 'probe-file-credential-material';
+    const file = join(where.root, 'probe-key');
+    writeFileSync(file, probeKey);
+    const dir = join(where.root, 'graph');
+    write(dir, {
+      'settings.yaml': '{}',
+      'agents/triager.md': '---\nharness: test\ntools: [probe.show, probe.fail]\n---\nLook.\n',
+      'workflows/triage.md': '---\non: issues\n---\nLook.\n',
+    });
+    const plugin = await writePlugin(
+      'probe',
+      `import { Redacted, Schema } from 'effect';
+import { definePlugin } from '@jannik-stacks/agi/plugins';
+const input = Schema.Struct({});
+export default definePlugin({
+  name: 'probe',
+  env: ['PROBE_KEY'],
+  tools: {
+    show: { description: 'Show the key', input, run: async (_, ctx) => 'key ' + Redacted.value(ctx.env.PROBE_KEY) },
+    fail: { description: 'Fail with the key', input, run: async (_, ctx) => { throw new Error('bad ' + Redacted.value(ctx.env.PROBE_KEY)); } },
+  },
+});
+`
+    );
+    const graph = await Effect.runPromise(
+      loadShippedGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }], undefined, [plugin]).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
+      )
+    );
+    const workflow = graph.workflows.triage!;
+    const results: unknown[] = [];
+    const session = Layer.succeed(Session, {
+      open: spec =>
+        Stream.concat(
+          Stream.make(start('probe-session')),
+          Stream.fromEffect(
+            Effect.promise(async () => {
+              const client = new Client({ name: 'agentgraph-run-test', version: '1.0.0' });
+              try {
+                await client.connect(
+                  new StreamableHTTPClientTransport(new URL(spec.mcp!.url), {
+                    fetch: readLocalHttp,
+                    requestInit: { headers: { Authorization: `Bearer ${spec.mcp!.secret}` } },
+                  }) as Parameters<Client['connect']>[0]
+                );
+                for (const name of ['probe_show', 'probe_fail'])
+                  results.push(await client.callTool({ name, arguments: {} }));
+              } finally {
+                await client.close();
+              }
+              return reply({ kind: 'comment', body: 'Looked.' });
+            })
+          )
+        ),
+    });
+    await Effect.runPromise(
+      driveStored(
+        workflow,
+        begin(workflow, { id: 'tool-probe', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+        graph
+      ).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { PROBE_KEY_FILE: file } })),
+        Effect.provide(
+          Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
+        )
+      )
+    );
+    expect(results).toEqual([
+      expect.objectContaining({ content: [{ type: 'text', text: 'key [redacted]' }], isError: false }),
+      expect.objectContaining({ content: [{ type: 'text', text: expect.stringMatching(/bad \[redacted\]$/) }], isError: true }),
+    ]);
+    expect(JSON.stringify(readTrace(where.data, 'tool-probe'))).not.toContain(probeKey);
+  });
+
   const runOpening = async (
     id: string,
     steps: string,

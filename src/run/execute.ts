@@ -267,7 +267,8 @@ const openSession = <A, R>(
                 },
                 event => Effect.runPromise(write({ at: new Date().toISOString(), step, sessionEvent: event, key })),
                 { save: (bytes, signal) => Effect.runPromise(store.putFile(bytes, signal)), session: key },
-                route
+                route,
+                Object.values(host!.env).flatMap(value => (value ? [value] : []))
               );
             },
             catch: error =>
