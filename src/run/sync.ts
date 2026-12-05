@@ -463,7 +463,7 @@ const catchUpWaitingRuns = (s: SyncState) =>
           );
           const next = caught?.outcome && transition(w, caught.run, caught.outcome);
           if (caught?.outcome && next) yield* s.record(caught.run, caught.outcome, next);
-          else if (caught) yield* store.put(caught.run);
+          else if (caught) yield* writeRun(graph, caught.run);
         })
       ).pipe(
         Effect.catch(e => (e._tag === 'StoreError' ? Effect.fail(e) : Effect.logError(`catch up run ${before.id}`, e)))
