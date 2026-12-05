@@ -80,7 +80,7 @@ export const comments = () =>
         const pulled = branch ? (await call(engine.listRuns, { instance })).filter(r => r.branch === branch) : [];
         const listed = pulled.length ? pulled : await call(engine.listRuns, { instance, subject });
         const runs = listed
-          .filter(r => at === undefined || r.started < at)
+          .filter(r => at === undefined || Date.parse(r.started) < Date.parse(at))
           .toSorted((a, b) => a.started.localeCompare(b.started));
         const by = {
           instance,
@@ -112,7 +112,8 @@ export const comments = () =>
           if (listed.length > runs.length) return {};
           const start = workflow ?? picks.find(name => name === pool.at(-1)?.workflow) ?? picks[0];
           if (!start) return { refused: 'there is no comment workflow to start' };
-          return send(() => call(engine.startRun, { instance, workflow: start, subject, ...(text && { text }) }), start);
+          const from = { ...(at && { at }), ...(by.key && { key: by.key }) };
+          return send(() => call(engine.startRun, { instance, workflow: start, subject, ...(text && { text }), ...from }), start);
         }
         if (!run) return { refused: `there is no run on ${subject}` };
         const to = { ...by, id: run.id };

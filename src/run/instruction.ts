@@ -76,7 +76,7 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     const refused = yield* findUndispatchable(graph, { id: call.source.actor }, [p], true);
     if (refused.length) return yield* refuse(refused[0]!.reason!);
     const seed = { ...kept, ...(text && { replyTo: [{ issue: p.issue }] }), ...meta };
-    const child = yield* startProposedRun(graph, { id: call.source.actor }, p, seed);
+    const child = yield* startProposedRun(graph, { id: call.source.actor }, p, seed, call.at);
     if (!child)
       return yield* refuse(`could not start ${p.workflow} on #${p.issue}: a live run holds it or its run id was taken`);
     const store = yield* Store;

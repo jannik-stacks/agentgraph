@@ -219,7 +219,8 @@ export const startProposedRun = (
   graph: Graph,
   run: Pick<Run, 'id'>,
   p: Extract<Proposal, { kind: 'run' }>,
-  seed?: Pick<Run, 'onto' | 'feedback' | 'replyTo' | 'meta' | 'checkout' | 'reported' | 'answers'>
+  seed?: Pick<Run, 'onto' | 'feedback' | 'replyTo' | 'meta' | 'checkout' | 'reported' | 'answers'>,
+  at?: string
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
@@ -234,11 +235,11 @@ export const startProposedRun = (
       )
     )
       return undefined;
-    for (let tries = 0; tries < 3; tries++) {
+    for (let tries = 0; tries < (at ? 1 : 3); tries++) {
       const child: Run = {
         ...begin(
           w,
-          { ...makeRunStart(w, subject, new Date().toISOString()), ...seed },
+          { ...makeRunStart(w, subject, at ?? new Date().toISOString()), ...seed },
           w.steps.find(s => s.name === p.step)
         ),
         parent: run.id,

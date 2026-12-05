@@ -134,7 +134,7 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
   return true;
 };
 
-const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], tried?: string) => {
+const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[]) => {
   const { call, instance: i } = starts;
   const workflows = Object.keys(i.on);
   const starting = workflows.filter(w => isStart(readIssues(i, w), m));
@@ -166,7 +166,7 @@ const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], t
   );
   if (relabelled) return moved !== false;
   const took = [];
-  for (const workflow of starting) took.push(await startWorkflow(starts, m, runs, workflow, tried));
+  for (const workflow of starting) took.push(await startWorkflow(starts, m, runs, workflow));
   return moved === false || took.includes(false) ? false : (took.find(t => typeof t === 'string') ?? true);
 };
 
@@ -174,22 +174,21 @@ const startWorkflow = async (
   { call, log, instance: i, write }: Starts,
   m: Event,
   runs: readonly Run[],
-  workflow: string,
-  tried?: string
+  workflow: string
 ) => {
-  const taken = tried && runs.find(r => r.workflow === workflow && Date.parse(r.started) >= Date.parse(tried));
+  const at = Date.parse(m.at);
+  const taken = runs.find(r => r.workflow === workflow && Date.parse(r.started) === at);
   if (taken) return taken.id;
   const old = runs.some(
-    r => r.workflow === workflow && (m.at <= r.started || Date.parse(m.at) <= Date.parse(r.ended ?? ''))
+    r => r.workflow === workflow && (at <= Date.parse(r.started) || at <= Date.parse(r.ended ?? ''))
   );
   if (old) return true;
   if (runs.some(r => r.workflow === workflow && !isRunDone(r))) return false;
-  const started = await call(engine.startRun, { instance: i.name, workflow, subject: String(m.issue) }).catch(
-    (e: unknown) => {
-      if (!(e instanceof Refused)) throw e;
-      log(`${i.name} #${m.issue}: ${e.reason}`);
-    }
-  );
+  const start = { instance: i.name, workflow, subject: String(m.issue), at: m.at, key: formatKey(m) };
+  const started = await call(engine.startRun, start).catch((e: unknown) => {
+    if (!(e instanceof Refused)) throw e;
+    log(`${i.name} #${m.issue}: ${e.reason}`);
+  });
   const mark = readIssues(i, workflow)?.label;
   const writes: Proposal[] = [
     { kind: 'react' },
@@ -220,6 +219,6 @@ export const takeStartEvents = (
     {
       since,
       key: formatKey,
-      take: (m, tried) => takeEvent(starts, m, events, tried),
+      take: m => takeEvent(starts, m, events),
     }
   ).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));

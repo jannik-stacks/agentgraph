@@ -8,7 +8,7 @@ import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { small } from './tick-fixtures.ts';
-import { readTrace, services, world } from './world.ts';
+import { graph, readTrace, services, takeStarts, world } from './world.ts';
 import { callAs, makeIssueSubject } from './kit.ts';
 
 const started = (id: string, status: string, at: string, workflow = 'issue', branch?: string) => ({
@@ -339,5 +339,19 @@ describe('resumeRun', () => {
     );
     await watching.stop();
     expect(refused).toBe('Only ann may use resume.');
+  });
+});
+
+describe('the comments example on a backlog', () => {
+  it('starts at the time of the start comment, so a later stop in the same read finds the run', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    where.human('/agent:stop', '2026-10-16T00:00:02.000Z');
+    await takeStarts(where, run, graph);
+    await run(syncIssue(graph, { issue: 7, marked: true, fork: () => Effect.void }));
+    const runs = await run(Effect.flatMap(Store, s => s.list()));
+    expect(runs.map(r => [r.id, r.started, r.status])).toEqual([
+      ['issue-7-20261016000000000', '2026-10-16T00:00:00.000Z', 'stopped'],
+    ]);
   });
 });

@@ -185,6 +185,8 @@ export const engine = {
       workflow: Schema.String,
       subject: SubjectNumber,
       text: Schema.optionalKey(Schema.NonEmptyString),
+      at: Schema.optionalKey(Time),
+      key: OptionalText,
       ...Step,
     },
     success: SentRun,

@@ -326,7 +326,7 @@ describe('syncIssue', () => {
     where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
     const touched = await syncWithStarts(where, run, twice);
     expect(touched.map(r => [r.id, r.status, r.replyTo])).toEqual([
-      [expect.stringMatching(/^issue-7-/), 'done', [{ issue: 7 }]],
+      ['issue-7-20261016000005000', 'done', [{ issue: 7 }]],
     ]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('@morgan: /agent where is the PR?');
@@ -347,7 +347,7 @@ describe('syncIssue', () => {
     };
     where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
     const touched = await syncWithStarts(where, run, twice);
-    expect(touched.map(r => [r.id, r.status])).toEqual([[expect.stringMatching(/^issue-7-/), 'done']]);
+    expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261016000005000', 'done']]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('When a later reply already settles it, propose nothing');
   });
@@ -727,7 +727,7 @@ describe('scanIssuesAndRunningRuns', () => {
     );
     where.human('/agent use gh-pages', '2026-10-17T00:00:00.000Z');
     const touched = await syncWithStarts(where, run, small);
-    expect(touched.map(r => [r.id, r.status])).toEqual([[expect.stringMatching(/^issue-7-/), 'done']]);
+    expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261017000000000', 'done']]);
     expect(specs[0]!.prompt).toContain('use gh-pages');
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).toContain('gh-pages it is.');
   });

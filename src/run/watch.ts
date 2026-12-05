@@ -71,24 +71,23 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       ...c,
       source: { origin: caller, actor, trusted: true },
     });
+  const readFrom = (at?: string, key?: string) => {
+    const time = at && new Date(Date.parse(at) || 0).toISOString();
+    if (time && time.slice(0, 19) !== at.slice(0, 19)) throw new Refused({ reason: `${at} is not a real time` });
+    return { ...(time && { at: time }), ...(key && { id: key }) };
+  };
   const change = (request: PluginRequest, verb: string) =>
     makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
       const { id, instance, reply, at, actor, key, ...input } = payload as typeof payload & Record<string, string>;
-      const time = at && new Date(Date.parse(at) || 0).toISOString();
-      if (time && time.slice(0, 19) !== at.slice(0, 19)) throw new Refused({ reason: `${at} is not a real time` });
-      const from = {
-        ...(reply && { issue: Number(reply) }),
-        ...(time && { at: time }),
-        ...(key && { id: key }),
-      };
+      const from = { ...(reply && { issue: Number(reply) }), ...readFrom(at, key) };
       return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }, actor) as never;
     });
   return {
     ...makeHandler(engine.readInstances, async () => listServed().map(readOn)),
-    ...makeHandler(engine.startRun, async ({ instance, workflow, subject, ...input }, { caller }) => {
+    ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, key, ...input }, { caller }) => {
       const i = listServed().find(s => s.name === instance);
       if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
-      return call(i, caller, { verb: 'start', workflow, issue: Number(subject), input });
+      return call(i, caller, { verb: 'start', workflow, issue: Number(subject), input, ...readFrom(at, key) });
     }),
     ...change(engine.tellRun, 'answer'),
     ...change(engine.endSession, 'cancel'),
