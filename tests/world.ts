@@ -5,7 +5,7 @@ import type { Rpc } from 'effect/rpc';
 import { onTestFinished } from 'vitest';
 import { comments } from '../examples/plugins/comments.ts';
 import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
-import type { Event, IssueStatus, RunLink } from '../src/event.ts';
+import type { Event, RunLink } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
@@ -15,7 +15,7 @@ import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, result, seeded, start, wrapRequest } from './fixtures.ts';
-import { findSubjects, SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
+import { findSubjects, Subjects, WriteSubject } from '../src/subjects.ts';
 import { removeIdleMirrorBranches } from '../src/plugins/git.ts';
 import type { removeIdleBranches } from '../src/plugins/git/requests.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
@@ -32,7 +32,6 @@ import {
   type SessionEvent,
   type SessionSpec,
   type Trace,
-  TrackerError,
 } from '../src/types.ts';
 
 export const replyHint = 'To answer, run `agi answer 7` and your answer. To end the run, run `agi stop 7`.';
@@ -86,8 +85,7 @@ export const judged: SessionEvent[] = [
 export const services = (
   where: Pick<ReturnType<typeof world>, 'origin' | 'tracker' | 'data'>,
   turns: SessionEvent[][],
-  opened: (spec: SessionSpec) => unknown = () => undefined,
-  refuse: (status: IssueStatus) => boolean = () => false
+  opened: (spec: SessionSpec) => unknown = () => undefined
 ) => {
   const specs: SessionSpec[] = [];
   const commands: SandboxCommand[] = [];
@@ -122,9 +120,6 @@ export const services = (
             ),
             send
           )
-        ),
-        wrapRequest(SetStatus, (payload, _, send) =>
-          refuse(payload.to) ? Effect.fail(new TrackerError({ message: 'refused' })) : send
         ),
       ].reduce((service, wrap) => wrap(service), s)
     )

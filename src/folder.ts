@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import { Data, Effect, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt, issueStatuses } from './event.ts';
+import { PositiveInt } from './event.ts';
 import { ProposalKind } from './proposal.ts';
 import { readPlugins } from './plugin.ts';
 import { compileKeys, type EngineKeys, type GraphKeys, splitKeys, splitWorkflowKeys } from './keys.ts';
@@ -58,12 +58,6 @@ export const GraphSettings = Schema.Struct({
   network: Schema.optionalKey(Schema.Literals(['egress', 'models'])),
   stacks: Schema.optionalKey(Schema.Boolean),
   commands: Schema.optionalKey(CommandSettings),
-  status: Schema.optionalKey(
-    Schema.Union([
-      Schema.Literal(false),
-      Schema.Record(Schema.Literals(issueStatuses), Schema.optionalKey(Schema.String)),
-    ])
-  ),
   limits: Limits.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 

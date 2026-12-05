@@ -25,8 +25,6 @@ import {
   type FindWrite,
   makeSubjectsLayer,
   makeTrackerError,
-  type SetHeader,
-  type SetStatus,
   type SubjectClose,
   type SubjectFilter,
   type WriteSubject,
@@ -35,6 +33,15 @@ import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
 import { takeStartEvents } from '../../../src/plugins/starts.ts';
+import {
+  type SetHeader,
+  type SetStatus,
+  type StatusTracker,
+  StatusSettings,
+  retryLabels,
+  readIssueStatus,
+  writeIssueStatus,
+} from '../../../src/plugins/status.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
 import {
   getStatusHeader,
@@ -93,9 +100,30 @@ const watchEdits = (dir: string, changed: () => void) => {
   return () => watcher.close();
 };
 
+const openStatus = ({ tracker }: { tracker?: RequestHost['tracker'] }): StatusTracker | undefined => {
+  if (!tracker?.dir) return undefined;
+  const folder = makeFolder(tracker);
+  const on = (n: number) => ({ subject: { plugin: 'folder', id: String(n) }, operation: '' });
+  return {
+    read: folder.read,
+    find: folder.find,
+    setStatus: (n, payload) => folder.setStatus(payload, on(n)),
+    setHeader: (n, payload) => folder.setHeader(payload, on(n)),
+    comment: (n, body, link) =>
+      Effect.gen(function* () {
+        const proposal: Proposal = { kind: 'comment', body };
+        const at = { ...on(n), operation: link.operation };
+        if (!(yield* folder.findWrite({ proposal }, at))) yield* folder.write({ proposal, link }, at);
+      }),
+  };
+};
+
 const takeStarts = definePlugin({
   name: 'folder',
+  keys: { folder: { at: ['settings'], schema: StatusSettings } },
   hooks: {
+    'status.changed': async ({ run }, { call, files, log, keys }) =>
+      writeIssueStatus(run, { plugin: 'folder', call, files, log, settings: keys.folder, open: openStatus }),
     'instances.changed': async ({ instances }, { call, files, log }) => {
       const open = instances.flatMap(i => {
         const tracker = i.tracker?.dir ? { ...i.tracker, dir: i.tracker.dir } : undefined;
@@ -132,6 +160,7 @@ const takeStarts = definePlugin({
         const starts = { call, log, instance: i, write, read, self: async () => me, command };
         let first = true;
         const poll = async (since: string) => {
+          await retryLabels(dir, openStatus(i)!);
           const found = await Effect.runPromise(folder.events(since));
           const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
           first = false;
@@ -743,6 +772,11 @@ export const folder = () => ({
       findWrite: (payload, host) => makeFolder(host.tracker).findWrite(payload, host),
       setStatus: (payload, host) => makeFolder(host.tracker).setStatus(payload, host),
       setHeader: (payload, host) => makeFolder(host.tracker).setHeader(payload, host),
+      status: ({ run }, { call }) =>
+        Effect.tryPromise({
+          try: () => readIssueStatus(run, { plugin: 'folder', call, open: openStatus }),
+          catch: e => new TrackerError({ message: `status of run ${run.id}: ${String(e)}` }),
+        }),
       restore: (_, { tracker }) => makeFolder(tracker).restore,
       reviewPull: (payload, host) => makeFolder(host.tracker).reviewPull(payload, host),
       mergePull: (payload, host) => makeFolder(host.tracker).mergePull(payload, host),

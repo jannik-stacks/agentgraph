@@ -2,10 +2,11 @@ import { Effect, Layer } from 'effect';
 import { expect, test } from 'vitest';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { readSubject, Subjects, writeSubject } from '../src/subjects.ts';
-import { getOperationKey, useRunLink, writeOnce, writeStatus } from '../src/run/settle.ts';
+import { getOperationKey, useRunLink, writeOnce, writeRun } from '../src/run/settle.ts';
 import { transition } from '../src/workflow.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { bodies, fresh, graph, w, world } from './world.ts';
+import { findStatus } from './kit.ts';
 
 test('a retry after a crash between the post and its receipt posts once', async () => {
   const where = world();
@@ -34,15 +35,15 @@ test('a retry after a crash between the post and its receipt posts once', async 
 
 test('a replayed status of a waiting run posts its question once before the run is saved', async () => {
   const where = world();
-  const { statusUnsynced: _shown, ...running } = fresh();
+  const running = fresh();
   const asked = transition(w, running, { kind: 'ask', question: 'Which greeting?' });
   expect(asked.status).toBe('waiting');
   const layer = Layer.merge(makeFolderLayer(where.tracker), fileStore(where.data));
   const issue = await Effect.runPromise(
     Effect.gen(function* () {
       yield* Effect.flatMap(Store, s => s.put(running));
-      yield* writeStatus(w, asked, graph);
-      yield* writeStatus(w, asked, graph);
+      yield* writeRun(graph, asked);
+      yield* writeRun(graph, asked);
       return yield* readSubject(7);
     }).pipe(Effect.provide(layer))
   );
@@ -55,8 +56,6 @@ test('a status goes to the tracker that holds the run subject, not the one selec
     Subjects,
     Effect.map(Subjects, s => ({ ...s, tracker: { ...s.tracker, plugin: 'other' } }))
   ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
-  const saved = await Effect.runPromise(
-    writeStatus(w, fresh(), graph).pipe(Effect.provide(Layer.merge(switched, fileStore(where.data))))
-  );
-  expect(saved.statusUnsynced).toBeUndefined();
+  await Effect.runPromise(writeRun(graph, fresh()).pipe(Effect.provide(Layer.merge(switched, fileStore(where.data)))));
+  expect(findStatus(where.tracker, 7)).toBe('working');
 });

@@ -12,14 +12,13 @@ import {
   ReadSubject,
   ReadTracker,
   RestoreRuns,
-  SetHeader,
-  SetStatus,
   SubjectClose,
   type SubjectFilter,
   WriteSubject,
 } from '../subjects.ts';
 import { TrackerError } from '../types.ts';
 import { PullExport, PullMerge, PullRead, PullReview } from './pulls.ts';
+import { ReadStatus, SetHeader, SetStatus } from './status.ts';
 import type { Binding } from '../requests.ts';
 
 export const ReadEvents = Rpc.make('subjects.events', {
@@ -44,6 +43,7 @@ const scoped = {
   findWrite: FindWrite,
   setStatus: SetStatus,
   setHeader: SetHeader,
+  status: ReadStatus,
   readPull: PullRead,
   reviewPull: PullReview,
   mergePull: PullMerge,

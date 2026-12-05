@@ -6,6 +6,7 @@ import { readTotal } from '../src/run/totals.ts';
 import { makeNextValue, spendMeasures } from '../src/result.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { readRunSpend } from '../src/run/events.ts';
+import { callStatusHooks } from '../src/run/live.ts';
 import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import type { SessionEvent } from '../src/types.ts';
@@ -277,5 +278,62 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     const restarted = Effect.provide(readRunSpend('run-7'), fileStore(where.data));
     expect(await Effect.runPromise(restarted)).toEqual({ usd: 0.7, input: 3000, output: 30 });
     expect(JSON.parse(readFileSync(join(totals, name), 'utf8')).read.trace).toBe(size());
+  });
+});
+
+describe('run changes', () => {
+  const recording = (watch?: object) => {
+    const calls: { step: string; status: string; from?: { status: string; step: string } }[] = [];
+    const hook = {
+      name: 'recorder',
+      on: {
+        status: ({ run, from }: { run: { step: string; status: string }; from?: { status: string; step: string } }) => {
+          calls.push({ step: run.step, status: run.status, ...(from && { from }) });
+          return watch && { watch };
+        },
+      },
+    };
+    return { calls, hooked: addTestHook(graph, hook) };
+  };
+
+  it('calls the status hook once when a plugin measure flips on a trace append', async () => {
+    const where = world();
+    const { calls, hooked } = recording({
+      measures: { usage: { op: 'count', where: { 'sessionEvent.type': 'usage' } } },
+      pass: { properties: { usage: { maximum: 0 } } },
+    });
+    const { run } = services(where, []);
+    const stored = fresh();
+    await run(Effect.flatMap(Store, s => s.put(stored)));
+    await run(callStatusHooks(hooked, stored));
+    const at = new Date().toISOString();
+    for (const usd of [0.1, 0.2, 0.3])
+      await run(Effect.flatMap(Store, s => s.trace(stored.id, { at, step: stored.step, sessionEvent: usage(usd) })));
+    expect(calls).toEqual([
+      { step: stored.step, status: stored.status },
+      { step: stored.step, status: stored.status, from: { step: stored.step, status: stored.status } },
+    ]);
+  });
+
+  it('calls the status hook on a step entry before the first session of that step', async () => {
+    const where = world();
+    const { calls, hooked } = recording();
+    const order: string[] = [];
+    const { run } = services(
+      where,
+      [
+        [start('t1'), reply({ kind: 'comment', body: 'Brief' })],
+        [start('i1'), reply({ kind: 'ask', question: 'Which file?' })],
+      ],
+      () => order.push(`session ${order.filter(o => o.startsWith('session')).length + 1}`)
+    );
+    const seen = addTestHook(hooked, {
+      name: 'order',
+      on: { status: ({ run }: { run: { step: string } }) => void order.push(`status ${run.step}`) },
+    });
+    await run(runSteps(w, fresh(), seen));
+    expect(calls.map(c => c.step)).toContain('implement');
+    expect(order.indexOf('status implement')).toBeGreaterThan(order.indexOf('session 1'));
+    expect(order.indexOf('status implement')).toBeLessThan(order.indexOf('session 2'));
   });
 });

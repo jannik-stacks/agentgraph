@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import type { Event } from '../src/event.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { Store } from '../src/store.ts';
-import { writeStatus } from '../src/run/settle.ts';
+import { writeRun } from '../src/run/settle.ts';
 import { Checkpoint, type Run } from '../src/types.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { issuePath, makeIssueSubject, write, writeIssueAt } from './kit.ts';
@@ -110,7 +110,7 @@ it('publishes the newest ended run and ended runs with pending checks, at their 
   writeIssueAt(issuePath(where.tracker, 8), '---\ntitle: Review\nstate: open\nauthor: morgan\nlabels: []\n---\n');
   const first = services(where, []);
   await first.run(Effect.flatMap(Store, s => Effect.andThen(s.put(oldest), s.put(checking))));
-  await first.run(Effect.andThen(writeStatus(flow, newer, graph), writeStatus(flow, held, graph)));
+  await first.run(Effect.andThen(writeRun(graph, newer), writeRun(graph, held)));
   const published = [7, 8].flatMap(
     n => JSON.parse(readFileSync(issuePath(where.tracker, n, 'runs.json'), 'utf8')) as Run[]
   );

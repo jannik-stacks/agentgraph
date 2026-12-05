@@ -238,7 +238,6 @@ export function begin(
     tries: 0,
     rounds: {},
     sessions: {},
-    statusUnsynced: true,
     ...(report && { feedback: report }),
   };
 }

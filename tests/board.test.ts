@@ -7,7 +7,8 @@ import { board as servedBoard, github } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import { definePlugin, type HookContext, readPlugins, Refused } from '../src/plugin.ts';
 import { makeDispatch } from '../src/dispatch.ts';
-import { makeTestHookContext, tmp } from './kit.ts';
+import { ReadStatus } from '../src/plugins/status.ts';
+import { makeIssueSubject, makeRun, makeTestHookContext, tmp } from './kit.ts';
 
 const settings = {
   project: 'acme/3',
@@ -16,13 +17,16 @@ const settings = {
 
 const binding = { caller: 'engine', subject: { plugin: 'tracker', id: '7' }, operation: 'status' };
 
+let shown: string | undefined;
+const tracker = definePlugin({ name: 'tracker', handles: [ReadStatus], hooks: { 'subject.status': async () => shown as never } });
+
 const fake = async (ok = true, value: unknown = settings, plugins: unknown[] = [servedBoard(), github()]) => {
   const calls: unknown[][] = [];
   const write: HookContext<unknown>['write'] = async (...args) => {
     calls.push(args);
     return { proposal: args[1], ok, ...(!ok && { reason: 'the folder tracker has no project boards' }) };
   };
-  const registry = await readPlugins(plugins, { board: value });
+  const registry = await readPlugins([...plugins, tracker], { board: value });
   const host = makeDispatch(registry, plugin => ({
     ...makeTestHookContext(value, write),
     ...registry.contexts[plugin]?.({ data: tmp('board'), env: {} }),
@@ -30,12 +34,15 @@ const fake = async (ok = true, value: unknown = settings, plugins: unknown[] = [
   return { calls, registry, context: host('board', binding) };
 };
 
-const change = (to: string, from?: string) => ({ run: 'run-7', issue: 7, repo: 'acme/app', to, ...(from && { from }) });
+const change = (to: string, status = 'waiting') => {
+  shown = to;
+  return { run: { ...makeRun({ id: 'run-7', status: status as 'waiting' }), subject: makeIssueSubject(7), instance: 'app' } };
+};
 
 describe('the board plugin', () => {
   it('writes the mapped option of each field', async () => {
     const { calls, context } = await fake();
-    await board.on!.status!(change('needs-answer', 'working'), context);
+    await board.on!.status!(change('needs-answer'), context);
     expect(calls).toEqual([
       [7, { kind: 'field', project: 'acme/3', field: 'Status', value: null }],
       [7, { kind: 'field', project: 'acme/3', field: 'Needs', value: 'Stuck' }],
@@ -44,7 +51,7 @@ describe('the board plugin', () => {
 
   it('clears a field that has no option for the status', async () => {
     const { calls, context } = await fake();
-    await board.on!.status!(change('done', 'needs-answer'), context);
+    await board.on!.status!(change('done'), context);
     expect(calls).toEqual([
       [7, { kind: 'field', project: 'acme/3', field: 'Status', value: null }],
       [7, { kind: 'field', project: 'acme/3', field: 'Needs', value: null }],
@@ -111,7 +118,7 @@ describe('definePlugin', () => {
       keys: { typed: Schema.Struct({ limit: Schema.Int }) },
       hooks: {
         'status.changed': async (payload, { keys, call }) => {
-          expectTypeOf(payload.to).toEqualTypeOf<'working' | 'needs-review' | 'needs-answer' | 'done' | 'stopped'>();
+          expectTypeOf(payload.run.status).toEqualTypeOf<'running' | 'waiting' | 'done' | 'stopped'>();
           expectTypeOf(keys.typed.limit).toEqualTypeOf<number>();
           expectTypeOf(call<typeof SetField>)
             .parameter(1)
@@ -134,10 +141,10 @@ describe('definePlugin', () => {
   it('refuses an invalid payload before the hook runs', async () => {
     let ran = false;
     const plugin = definePlugin({ name: 'strict', hooks: { 'status.changed': async () => void (ran = true) } });
-    const failed = await plugin.on!.status!(change('bogus'), makeTestHookContext()).catch((e: Error) => e.message);
+    const failed = await plugin.on!.status!(change('done', 'bogus'), makeTestHookContext()).catch((e: Error) => e.message);
     expect([ran, failed]).toEqual([
       false,
-      expect.stringMatching(/the payload does not match the request: Expected "working" \| /),
+      expect.stringMatching(/the payload does not match the request: Expected "running" \| /),
     ]);
   });
 

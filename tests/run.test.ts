@@ -1,10 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { Effect, Exit, Fiber, Layer, Redacted, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { syncIssue } from '../src/run/sync.ts';
 import { harnessSession } from '../src/harnesses.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -12,7 +11,7 @@ import { begin, transition } from '../src/workflow.ts';
 import { getEventOutcome, isParked } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { findSubjects, readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
 import {
   fakeDocker,
   harnesses,
@@ -44,8 +43,8 @@ import {
 import { runSteps } from '../src/run/steps.ts';
 import { readEngineVersion } from '../src/git.ts';
 import { readPlugins } from '../src/plugin.ts';
-import { board, github } from '../src/plugins/index.ts';
-import { writeStatus } from '../src/run/settle.ts';
+import { board, github, limits } from '../src/plugins/index.ts';
+import { writeRun } from '../src/run/settle.ts';
 import { type Checkout, type SandboxCommand, type Run, type SessionEvent, SandboxError } from '../src/types.ts';
 
 const writeStatusHook = (name: string, body: string) =>
@@ -247,12 +246,12 @@ describe('drive', () => {
     expect(readFileSync(lock, 'utf8')).toBe('replacement');
   });
 
-  it('tells status hooks about the label change, and a failing hook does not stop the run', async () => {
+  it('tells status hooks about the run change, and a failing hook does not stop the run', async () => {
     const where = world();
     const a = await writeStatusHook('a', "throw new Error('board down');");
     const b = await writeStatusHook(
       'b',
-      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.call(FindSubjects, { query: 'hello' }) })); await ctx.write(Number(ctx.subject.id), { kind: 'field', project: 'acme/3', field: 'Status', value: change.to }); await ctx.files.write('stray.json', JSON.stringify(await ctx.write(Number(ctx.subject.id) + 1, { kind: 'field', project: 'acme/3', field: 'Status', value: 'stray' })));"
+      "await ctx.files.write('seen.json', JSON.stringify({ change, found: await ctx.call(FindSubjects, { query: 'hello' }) })); await ctx.write(Number(ctx.subject.id), { kind: 'field', project: 'acme/3', field: 'Status', value: change.run.status }); await ctx.files.write('stray.json', JSON.stringify(await ctx.write(Number(ctx.subject.id) + 1, { kind: 'field', project: 'acme/3', field: 'Status', value: 'stray' })));"
     );
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
@@ -277,14 +276,17 @@ describe('drive', () => {
       )
     );
     expect(asked).toMatchObject({ status: 'waiting', reason: 'Continue?' });
-    expect(fields.at(-1)).toEqual([7, { kind: 'field', project: 'acme/3', field: 'Status', value: 'needs-answer' }]);
+    expect(fields.at(-1)).toEqual([7, { kind: 'field', project: 'acme/3', field: 'Status', value: 'waiting' }]);
     expect(fields).not.toContainEqual([8, expect.anything()]);
     expect(JSON.parse(readFileSync(join(where.data, 'plugins', 'b', 'stray.json'), 'utf8'))).toMatchObject({
       ok: false,
       reason: 'issue 8 is outside this call',
     });
     const seen = JSON.parse(readFileSync(join(where.data, 'plugins', 'b', 'seen.json'), 'utf8'));
-    expect(seen.change).toEqual({ run: asked.id, repo: graph.repo, from: 'working', to: 'needs-answer' });
+    expect(seen.change).toMatchObject({
+      run: { id: asked.id, instance: expect.any(String), status: 'waiting', reason: 'Continue?' },
+      from: { status: 'running', step: asked.step },
+    });
     expect(seen.found).toEqual(expect.any(Array));
   });
 
@@ -293,7 +295,7 @@ describe('drive', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
     const settings = { board: { project: 'acme/3', fields: { Status: { 'needs-answer': 'Stuck' } } } };
-    const registry = await readPlugins([board(), github()], settings);
+    const registry = await readPlugins([folder(), board(), github()], settings);
     await run(
       Effect.flatMap(Subjects, s =>
         runSteps(w, fresh(), { ...graph, registry }).pipe(
@@ -603,7 +605,12 @@ describe('drive', () => {
       ['comment', landed('triage', 't1')],
       ['push', landed('implement', 'i1')],
       ['pull_request', landed('implement', 'i1')],
-      ['comment', landed('implement', 'i1')],
+    ]);
+    const review = (await run(findSubjects({}))).find(t => t.pull)!;
+    const raw = execFileSync('grep', ['-rhoE', 'agentgraph run=run-7 [^>]*', dirname(issuePath(where.tracker, review.number))]);
+    expect(String(raw).trim().split('\n')).toEqual([
+      expect.stringMatching(/^agentgraph run=run-7 step=implement session=i1 operation=\w+ at=\S+ --$/),
+      expect.stringMatching(/^agentgraph run=run-7 step=implement session=i1 operation=\w+ at=\S+ --$/),
     ]);
   });
 
@@ -829,55 +836,62 @@ describe('drive', () => {
     const quiet = { ...graph, workflows: { ...graph.workflows, retro } };
     const { run } = services(where, []);
     const comments = async () => bodies(await run(readSubject(7)));
-    const settle = async (of: typeof w, r: Run) => {
-      const shown = await run(writeStatus(of, r, quiet));
-      await run(Effect.flatMap(Store, s => s.put(shown)));
-    };
-    await settle(w, { ...fresh(), status: 'waiting', reason: 'Which one?' });
+    const settle = async (r: Run) => void (await run(writeRun(quiet, r)));
+    await settle({ ...fresh(), status: 'waiting', reason: 'Which one?' });
     const asked = await comments();
     const working = {
       ...begin(retro, { id: 'retro-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:02.000Z' }),
       parent: 'run-7',
     };
-    await settle(retro, working);
-    await run(writeStatus(retro, { ...working, status: 'stopped', reason: 'nothing to learn' }, quiet));
+    await settle(working);
+    await settle({ ...working, status: 'stopped', reason: 'nothing to learn' });
     expect([findStatus(where.tracker, 7), await comments()]).toEqual(['needs-answer', asked]);
-    await settle(w, { ...fresh(), status: 'done' });
+    await settle({ ...fresh(), status: 'done' });
     expect(findStatus(where.tracker, 7)).toBe('done');
   });
 
-  it('shows a status the tracker refused on the next sync, with no new transition', async () => {
-    const where = world();
-    let refusals = 1;
-    const { run } = services(
-      where,
-      [
-        [start('t1'), reply({ kind: 'comment', body: 'Brief' })],
-        [start('i1'), wrote('secret.txt', 'key\n'), reply(push, pull)],
-        judged,
-      ],
-      undefined,
-      to => to === 'stopped' && refusals-- > 0
-    );
-    const stopped = await run(runSteps(w, fresh(), graph));
-    expect(findStatus(where.tracker, 7)).toBe('working');
-    expect((await run(Effect.flatMap(Store, s => s.get(stopped.id))))?.statusUnsynced).toBe(true);
-    await run(syncIssue(graph));
-    expect(findStatus(where.tracker, 7)).toBe('stopped');
-    expect((await run(Effect.flatMap(Store, s => s.get(stopped.id))))?.statusUnsynced).toBeUndefined();
-  });
-
-  it.each([
-    [{ stopped: 'halted', done: 'shipped' }, 'halted'],
-    [false, ''],
-  ] as const)('shows the status by the names in status: %j', async (status, folder) => {
+  it('shows a status the tracker refused on the next poll of the tracker plugin, with no new transition', async () => {
     const where = world();
     const { run } = services(where, [
       [start('t1'), reply({ kind: 'comment', body: 'Brief' })],
       [start('i1'), wrote('secret.txt', 'key\n'), reply(push, pull)],
       judged,
     ]);
-    await run(runSteps(w, fresh(), { ...graph, status }));
+    const registry = await readPlugins([limits(), folder()]);
+    const refusing = join(where.tracker, 'stopped');
+    mkdirSync(refusing);
+    chmodSync(refusing, 0o555);
+    await run(runSteps(w, fresh(), { ...graph, registry }));
+    expect(findStatus(where.tracker, 7)).toBe('working');
+    chmodSync(refusing, 0o755);
+    const host = { data: where.data, env: {} };
+    const instance = {
+      name: basename(dirname(where.data)),
+      repo: graph.repo,
+      every: 1,
+      data: where.data,
+      on: {},
+      tracker: { plugin: 'folder', dir: where.tracker },
+    };
+    await registry.instancesChanged.folder!({ ...host, instances: [instance] });
+    await registry.instancesChanged.folder!({ ...host, instances: [] });
+    expect(findStatus(where.tracker, 7)).toBe('stopped');
+  });
+
+  it.each([
+    [{ stopped: 'halted', done: 'shipped' }, 'halted'],
+    [false, ''],
+  ] as const)('shows the status by the names in the folder plugin status: %j', async (status, folder) => {
+    const where = world();
+    const { run } = services(where, [
+      [start('t1'), reply({ kind: 'comment', body: 'Brief' })],
+      [start('i1'), wrote('secret.txt', 'key\n'), reply(push, pull)],
+      judged,
+    ]);
+    await run(runSteps(w, fresh(), {
+      ...graph,
+      keys: [{ at: 'settings', name: '', path: 'settings.yaml', blocks: { plugins: { folder: { status } } } }],
+    }));
     expect(findStatus(where.tracker, 7)).toBe(folder);
   });
 

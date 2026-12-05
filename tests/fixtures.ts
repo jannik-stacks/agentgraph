@@ -1,5 +1,6 @@
 import type { Event, EventCall, Subject, VerbCall } from '../src/event.ts';
 import { limits } from '../src/plugins/index.ts';
+import { folder } from '../examples/plugins/trackers/folder.ts';
 import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';
 import { Subjects } from '../src/subjects.ts';
 import { ReadEvents } from '../src/plugins/subjects.ts';
@@ -138,8 +139,7 @@ export const addTestHook = (
   },
 });
 
-const sharedHost = { data: tmp('plugins'), env: {} };
-const shared = await readPlugins([limits()]);
+const shared = await readPlugins([limits(), folder()]);
 
 export const withLimits = (graph: Graph, key: Record<string, number>, max: Record<string, number> = {}): Graph => ({
   ...graph,
@@ -171,9 +171,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     keys: [],
     registry: {
       handlers: new Map(),
-      contexts: Object.fromEntries(
-        Object.entries(shared.contexts).map(([name, context]) => [name, () => context(sharedHost)])
-      ),
+      contexts: shared.contexts,
       tools: {},
       pages: {},
       verbs: {},

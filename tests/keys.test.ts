@@ -6,7 +6,7 @@ import { loadGraph, type Graph } from '../src/folder.ts';
 import settings from '../examples/plugins/trackers/agentgraph.config.ts';
 import { type GraphKeys, readKey } from '../src/keys.ts';
 import { limits } from '../src/plugins/index.ts';
-import { runHooks } from '../src/run/events.ts';
+import { runSessionHooks } from '../src/run/events.ts';
 import { claimKey, harnesses } from './fixtures.ts';
 import { makePlugin, readPlugins } from '../src/plugin.ts';
 import { tmp } from './kit.ts';
@@ -133,7 +133,7 @@ describe('plugin data in its own folder', () => {
     name: 'probe',
     key: Usd,
     on: {
-      status: async (_, { key, claim, files, subject }) => {
+      session: async (_, { key, claim, files, subject }) => {
         const seen = {
           key,
           claim: await claim!('workflow', 'issue', 'probe'),
@@ -179,11 +179,7 @@ describe('plugin data in its own folder', () => {
     const where = world();
     const { run } = services(where, []);
     await run(
-      runHooks(await readProbed(), { ...fresh(), workflow: 'issue', step: 'triage' }, 'status', {
-        issue: 7,
-        repo: 'acme/kit',
-        to: 'done',
-      })
+      runSessionHooks(await readProbed(), { ...fresh(), workflow: 'issue', step: 'triage' }, { labels: [], events: [] })
     );
     const seen = JSON.parse(readFileSync(join(where.data, 'plugins/probe/folder-7.json'), 'utf8'));
     expect(seen).toEqual({

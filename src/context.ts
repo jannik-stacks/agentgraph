@@ -1,8 +1,8 @@
 import { formatSpend } from './trace.ts';
-import { makeStudioRunUrl, type Event, type Issue, type IssueStatus, type Subject } from './event.ts';
+import { type Event, type Issue, type Subject } from './event.ts';
 import { formatFailedTryFeedback, formatParagraphs, formatOutcomeDetail } from './workflow.ts';
 import { isCommand, unmarkedNote } from './verbs.ts';
-import { formatReason, type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
+import { type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
 
 export type IssueWithPull = { issue: Issue & { events: Event[] }; pull?: Issue & { events: Event[] } };
 
@@ -120,101 +120,6 @@ export function formatNews(t: IssueWithPull, cursor: NewsCursor): { text: string
     newsCursor: { at, ...(pull?.baseSha !== undefined && { base: pull.baseSha }) },
   };
 }
-
-const findRunStatus = (run: Run, runs: Run[], pulled: boolean): IssueStatus =>
-  run.status === 'running' ||
-  runs.some(r => r.parent === run.id && run.waiting && 'id' in run.waiting && run.waiting.id === r.id)
-    ? 'working'
-    : run.status === 'waiting'
-      ? run.reason || run.waiting || !pulled
-        ? 'needs-answer'
-        : 'needs-review'
-      : run.status;
-
-const sortWorkLast = (runs: Run[], router?: string) =>
-  runs.toSorted((a, b) => +(a.workflow !== router) - +(b.workflow !== router) || a.started.localeCompare(b.started));
-
-export const findIssueStatus = (runs: Run[], pulled: boolean, router?: string): IssueStatus | undefined => {
-  const all = sortWorkLast(runs, router).map(r => findRunStatus(r, runs, pulled));
-  return (['needs-answer', 'needs-review', 'working'] as const).find(s => all.includes(s)) ?? all.at(-1);
-};
-
-const formatUpdate = (text: string, run: Run, pull?: string, studio?: string) =>
-  formatParagraphs([
-    text,
-    [pull && `Pull request: ${pull}`, studio && `Run: ${makeStudioRunUrl(studio, run.id)}`].filter(Boolean).join('\n'),
-  ]);
-
-export function proposeQuestion(before: Run | undefined, run: Run, t: IssueWithPull, runs: Run[], studio?: string) {
-  const reason = formatReason(run);
-  if (
-    run.status !== 'waiting' ||
-    reason === undefined ||
-    findRunStatus(run, runs, true) !== 'needs-answer' ||
-    (before?.status === 'waiting' && formatReason(before) === reason)
-  )
-    return [];
-  const events = getEvents(t).filter(m => m.trusted && !m.bot);
-  const pull = (t.pull ?? (t.issue.pull ? t.issue : undefined))?.url;
-  const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
-  const act = (verb: string, tail = '') => `run \`agi ${verb} ${verb === 'resume' ? run.id : run.subject.id}\`${tail}`;
-  const hint =
-    run.waiting && 'why' in run.waiting
-      ? `${reason}\n\nTo end the run, ${act('stop')}.`
-      : run.waiting
-        ? `Paused on an agentgraph problem, not this change. To retry, ${act('resume')}.`
-        : `${reason}\n\nTo answer, ${act('answer', ' and your answer')}. To end the run, ${act('stop')}.`;
-  return [{ kind: 'comment' as const, body: formatUpdate(`@${who} ${hint}`, run, pull, studio) }];
-}
-
-const statusWords: Record<IssueStatus, string> = {
-  working: 'Working on',
-  'needs-review': 'Waiting for review at',
-  'needs-answer': 'Waiting for an answer at',
-  done: 'Done',
-  stopped: 'Stopped at',
-};
-
-export const formatStatusHeader = (
-  runs: Run[],
-  pulled: boolean,
-  steps: (run: Run) => string[],
-  spend: (run: Run) => Parameters<typeof formatSpend>[0],
-  links: { pull?: string; studio?: string } = {},
-  router?: string
-) => {
-  const status = findIssueStatus(runs, pulled, router);
-  if (!status) return '';
-  const shown = sortWorkLast(runs, router).findLast(r => findRunStatus(r, runs, pulled) === status)!;
-  const names = steps(shown);
-  const at = names.indexOf(shown.step) + 1;
-  const line =
-    status === 'done'
-      ? names.length > 1
-        ? `${names.length} of ${names.length} steps done`
-        : 'Done'
-      : `${statusWords[status]} ${shown.step}${names.length > 1 && at > 0 ? `, step ${at} of ${names.length}` : ''}`;
-  const rows = sortWorkLast(runs).map(r =>
-    [
-      r.workflow,
-      r.step,
-      r.status,
-      `${formatSpend(spend(r))}${r.costNote ? ` ${r.costNote}` : ''}`,
-      (r.checkout && links.pull) ?? '',
-      links.studio ? `[${r.id}](${makeStudioRunUrl(links.studio, r.id)})` : r.id,
-    ].join(' | ')
-  );
-  return [
-    `> ${links.studio ? `[※](${makeStudioRunUrl(links.studio, shown.id)})` : '※'} ${line}`,
-    '<details><summary>Runs</summary>',
-    [
-      '| Workflow | Step | State | Cost | Pull request | Studio |',
-      '| --- | --- | --- | --- | --- | --- |',
-      ...rows.map(r => `| ${r} |`),
-    ].join('\n'),
-    '</details>',
-  ].join('\n\n');
-};
 
 const secrets = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,

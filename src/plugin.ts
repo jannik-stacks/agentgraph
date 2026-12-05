@@ -19,7 +19,7 @@ import {
   SchemaRepresentation,
   Struct,
 } from 'effect';
-import type { Applied, Event, EventCall, Move, Issue, IssueStatus, Subject } from './event.ts';
+import type { Applied, Event, EventCall, Move, Issue, Subject } from './event.ts';
 import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPluginName } from './keys.ts';
 import { JsonValue, isRecord, ownerPattern } from './meta.ts';
 import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
@@ -86,7 +86,7 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
 } & Pick<RequestHost, 'call'> &
   Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
-export { issueStatuses, PositiveInt } from './event.ts';
+export { PositiveInt } from './event.ts';
 export { type RequestContext, definePlugin, makeHandler } from './define.ts';
 export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts';
 export { ReadEvents } from './plugins/subjects.ts';
@@ -98,8 +98,9 @@ export {
   RunCommand,
   type PluginRequest,
   type Requests,
-  Status,
+  RunView,
 } from './requests.ts';
+export { issueStatuses, readChangedStatus, Status } from './plugins/status.ts';
 export type { Event, EventCall, Move, Issue };
 
 export type Trigger<W = unknown> = { settingsSchema: Schema.Codec<W, unknown> };
@@ -133,7 +134,6 @@ export const readPicks = (env: Readonly<Record<string, string | undefined>>) => 
   'login.check': env.AGENTGRAPH_AUTH || 'token',
 });
 
-export type StatusChange = { repo: string; from?: IssueStatus; to: IssueStatus };
 
 export type HookContext<S = undefined, K = undefined> = Omit<ToolContext<S, K>, 'readFile' | 'abortSignal'> &
   Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'meta' | 'write'> & {
@@ -146,11 +146,6 @@ export type HookContext<S = undefined, K = undefined> = Omit<ToolContext<S, K>, 
 
 export const Patch = Schema.Struct({ meta: Schema.optionalKey(JsonValue) });
 export type Patch = typeof Patch.Type;
-
-type RunHook<I, S, K> = (
-  input: I & { run: string },
-  context: HookContext<S, K>
-) => Patch | void | Promise<Patch | void>;
 
 export type SessionHook<S = undefined, K = undefined> = (
   input: Rpc.Payload<Requests['session.checked']> & {
@@ -210,7 +205,10 @@ export const tool = <A, I, S = undefined>(definition: {
 };
 
 type PluginHooks<S, K> = {
-  status?: RunHook<StatusChange, S, K>;
+  status?: (
+    input: Rpc.Payload<Requests['status.changed']>,
+    context: HookContext<S, K>
+  ) => Rpc.Success<Requests['status.changed']> | Promise<Rpc.Success<Requests['status.changed']>>;
   session?: SessionHook<S, K>;
 };
 

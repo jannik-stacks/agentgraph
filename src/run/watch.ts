@@ -9,7 +9,7 @@ import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone } from '../workflow.ts';
-import { findRouter, pickTriggerSettings } from './events.ts';
+import { findRouter, pickTriggerSettings, readRunSpend } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
 import type { Instruction } from './instruction.ts';
 
@@ -37,16 +37,44 @@ const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provid
 
 const served = new Map<string, ServedInstance>();
 
-const makeEngine = (listServed: () => ServedInstance[]) => {
-  const view = <R extends RunRecord>(i: ServedInstance, run: R) => {
-    const branch = formatRunBranch(i.graph.workflows[run.workflow], run);
-    return { ...run, ...(branch !== undefined && { branch }) };
+export const viewRun = <R extends RunRecord>(i: Pick<ServedInstance, 'name' | 'graph' | 'data'>, run: R) =>
+  Effect.gen(function* () {
+    const w = i.graph.workflows[run.workflow];
+    const branch = formatRunBranch(w, run);
+    const spend = isOnSubject(run) ? yield* readRunSpend(run.id) : undefined;
+    return {
+      ...run,
+      instance: i.name,
+      ...(branch !== undefined && { branch }),
+      ...(w && { steps: w.steps.map(s => s.name) }),
+      ...(spend && { spend }),
+    };
+  }).pipe(Effect.provide(fileStore(i.data)));
+
+const unserved = new WeakSet<ServedInstance>();
+
+export const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
+  const known = [...served.values()].find(s => s.data === i.data && !unserved.has(s));
+  if (known) return known;
+  const local: ServedInstance = {
+    ...i,
+    every: Infinity,
+    drive: async () => {
+      throw new Error(`the engine does not serve ${i.name}`);
+    },
   };
+  unserved.add(local);
+  served.set(i.data, local);
+  return local;
+};
+
+const makeEngine = (listServed: () => ServedInstance[]) => {
+  const view = <R extends RunRecord>(i: ServedInstance, run: R) => Effect.runPromise(viewRun(i, run));
   const listNamed = (instance?: string) => listServed().filter(i => (instance ?? i.name) === i.name);
   const findRun = async ({ id, instance }: { id: string; instance?: string | undefined }) => {
     const found = (
       await Promise.all(listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).get(id)) })))
-    ).flatMap(({ i, run }) => (run ? [{ i, run: view(i, run) }] : []));
+    ).flatMap(({ i, run }) => (run ? [{ i, run }] : []));
     if (found.length > 1)
       throw new Refused({ reason: `run ${id} is in ${found.map(f => f.i.name).join(' and ')}; name the instance` });
     if (!found[0]) throw new Refused({ reason: `no run ${id}` });
@@ -56,7 +84,7 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     const [run] = await i.drive(instruction).catch((e: Error & { busy?: true }) => {
       throw new Refused({ reason: e.message, ...(e.busy && { busy: e.busy }) });
     });
-    if (run && isOnSubject(run)) return view(i, run);
+    if (run && isOnSubject(run)) return await view(i, run);
     throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
   };
   const call = (
@@ -99,7 +127,10 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     ...change(engine.wakeRun, 'wake'),
     ...change(engine.archiveRun, 'archive'),
     ...change(engine.unarchiveRun, 'unarchive'),
-    ...makeHandler(engine.readRun, async given => ({ run: (await findRun(given)).run })),
+    ...makeHandler(engine.readRun, async given => {
+      const { i, run } = await findRun(given);
+      return { run: await view(i, run) };
+    }),
     ...makeHandler(engine.writeTrace, async ({ id, instance, data }, { caller }) => {
       if (Buffer.byteLength(JSON.stringify(data)) > 16_384)
         throw new Refused({ reason: `trace data from plugin ${caller} is over 16 KiB` });
@@ -112,14 +143,17 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       (
         await Promise.all(
           listNamed(instance).map(async i =>
-            (await Effect.runPromise(readStore(i).list(workflow ? { workflow } : {}))).map(r => view(i, r))
+            Promise.all(
+              (await Effect.runPromise(readStore(i).list(workflow ? { workflow } : {})))
+                .filter(
+                  r =>
+                    (subject === undefined || r.subject.id === subject) && (live === undefined || live !== isRunDone(r))
+                )
+                .map(r => view(i, r))
+            )
           )
         )
-      )
-        .flat()
-        .filter(
-          r => (subject === undefined || r.subject.id === subject) && (live === undefined || live !== isRunDone(r))
-        )
+      ).flat()
     ),
   };
 };
@@ -149,6 +183,7 @@ export const makeWatchHost = () => {
   const unserve = (i: ServedInstance) => (served.get(i.name) === i && served.delete(i.name), mine.delete(i));
   return {
     serve: async (i: ServedInstance) => {
+      served.delete(i.data);
       served.set(i.name, i);
       mine.add(i);
       for (const [plugin, tell] of Object.entries(i.instancesChanged ?? {}))

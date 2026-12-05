@@ -1,11 +1,14 @@
+import { basename, dirname } from 'node:path';
 import { Context, Effect, Option } from 'effect';
 import type { Graph } from '../folder.ts';
-import { readTotal, readTotalTail, writeTotal } from './totals.ts';
+import { readTotal, readTotalTail, type Total, writeTotal } from './totals.ts';
 import { findMismatch, type Watch } from '../result.ts';
-import { Store } from '../store.ts';
+import { sent } from '../requests.ts';
+import { listenTrace, Store } from '../store.ts';
 import { Subjects } from '../subjects.ts';
-import { SessionStop, type StoreError } from '../types.ts';
-import { runSessionHooks } from './events.ts';
+import { type Run, SessionStop, type StoreError } from '../types.ts';
+import { callHook, readHooks, runSessionHooks } from './events.ts';
+import { findServedInstance, viewRun } from './watch.ts';
 
 const askHooks = (graph: Graph, id: string, services: Context.Context<Subjects>) =>
   Effect.gen(function* () {
@@ -14,6 +17,71 @@ const askHooks = (graph: Graph, id: string, services: Context.Context<Subjects>)
     if (result?.call)
       return yield* new SessionStop({ reason: result.call.reason ?? 'stalled', detail: result.call.input.why });
     return result?.watches ?? {};
+  });
+
+const isPassing = (w: Watch, value: Record<string, unknown>) => findMismatch(w.pass, value) === undefined;
+
+type Watched = Map<string, { watch: Watch; total: Total; passing: boolean }>;
+const watched = new Map<string, Watched>();
+
+export const callStatusHooks = (
+  graph: Graph,
+  run: Run,
+  from?: { status: Run['status']; step: string },
+  only?: string
+): Effect.Effect<void, StoreError, Store | Subjects> =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const { tracker } = yield* Subjects;
+    const runDir = store.getRunDir(run.id);
+    const data = dirname(runDir);
+    const served = findServedInstance({
+      name: basename(dirname(data)),
+      repo: graph.repo,
+      data,
+      graph,
+      tracker: tracker.plugin,
+      ...(tracker.dir !== undefined && { dir: tracker.dir }),
+    });
+    const input = { run: yield* viewRun(served, run), ...(from && { from }) };
+    const held: Watched = watched.get(runDir) ?? new Map();
+    watched.set(runDir, held);
+    for (const hook of yield* readHooks(graph)) {
+      if (!hook.status || (only !== undefined && hook.plugin !== only)) continue;
+      const answer = yield* callHook(hook, run, sent['status.changed'].request.successSchema, hook.status, [], input).pipe(
+        Effect.map(result => ({ result })),
+        Effect.catch(e => Effect.as(Effect.logWarning(`status hook of plugin ${hook.plugin} for run ${run.id}`, e), {}))
+      );
+      if (!('result' in answer)) continue;
+      const watch = answer.result?.watch;
+      if (!watch) held.delete(hook.plugin);
+      else {
+        const total = yield* readTotal(runDir, watch.measures);
+        held.set(hook.plugin, { watch, total, passing: isPassing(watch, total.value) });
+      }
+    }
+    if (held.size === 0) return;
+    const context = yield* Effect.context<Store | Subjects>();
+    listenTrace(runDir, () =>
+      foldWatches(graph, run.id, held).pipe(
+        Effect.provide(context),
+        Effect.catch(e => Effect.logWarning(`watches of run ${run.id}`, e))
+      )
+    );
+  });
+
+const foldWatches = (graph: Graph, id: string, held: Watched) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const runDir = store.getRunDir(id);
+    for (const [plugin, w] of held) {
+      w.total = yield* readTotalTail(runDir, w.total);
+      if (isPassing(w.watch, w.total.value) === w.passing) continue;
+      w.passing = !w.passing;
+      yield* writeTotal(runDir, w.total);
+      const run = yield* store.get(id);
+      if (run) yield* callStatusHooks(graph, run, { status: run.status, step: run.step }, plugin);
+    }
   });
 
 type Live<A> = Effect.Effect<A, SessionStop | StoreError, Store>;
@@ -25,7 +93,6 @@ export const startSessionWatch = (graph: Graph, id: string): Live<Live<unknown>>
     if (Option.isNone(subjects)) return Effect.void;
     const services = Context.make(Subjects, subjects.value);
     const watches = yield* askHooks(graph, id, services);
-    const isPassing = (w: Watch, value: Record<string, unknown>) => findMismatch(w.pass, value) === undefined;
     const watched = yield* Effect.forEach(Object.values(watches), w =>
       Effect.map(readTotal(runDir, w.measures), total => ({ ...w, total, passing: isPassing(w, total.value) }))
     );

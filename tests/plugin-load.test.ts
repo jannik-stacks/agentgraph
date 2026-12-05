@@ -18,7 +18,7 @@ describe('a plugin listed in the process', () => {
   it('builds the registry from its definition', async () => {
     const registry = await readPlugins([peek]);
     expect(Object.keys(registry.tools)).toEqual(['peek']);
-    expect(registry.hooks.map(h => [h.plugin, typeof h.status])).toEqual([['peek', 'function']]);
+    expect(registry.hooks.map(h => [h.plugin, typeof h.session])).toEqual([['peek', 'function']]);
     expect(registry.env).toEqual({ peek: ['PEEK_KEY'], git: [] });
   });
 
@@ -54,7 +54,7 @@ describe('a plugin listed in the process', () => {
       ...registry.contexts[hook.plugin]!(host),
       write: async (issue, proposal) => (writes.push(issue), { proposal, ok: true }),
     };
-    const patch = await hook.status!({ run: 'run-7', issue: 7, repo: 'acme/app', to: 'done' }, context);
+    const patch = await hook.session!({ issue: 7, minutes: 30, spend: { usd: 0, input: 0, output: 0 } }, context);
     expect((patch as { meta: object }).meta).toMatchObject({ own: true, other: { ok: true } });
     expect(writes).toEqual([7, 8]);
   });

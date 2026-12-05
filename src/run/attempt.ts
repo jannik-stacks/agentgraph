@@ -636,7 +636,7 @@ export const runAttempt = (
           ...applied,
           ...children.map((proposal): Applied => ({ proposal, ok: false, reason: 'push failed; not applied' })),
         ];
-      return [...applied, ...(yield* createIssues(w, tried, children))];
+      return [...applied, ...(yield* createIssues(graph, w, tried, children))];
     }).pipe(
       useRunLink(tried, spoke),
       Effect.catchTag('TrackerError', failure => Effect.succeed({ failure }))

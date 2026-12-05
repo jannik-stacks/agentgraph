@@ -1,11 +1,5 @@
-import {
-  type Applied,
-  type IssueStatus,
-  issueStatuses,
-  labelPrefix,
-  makeStudioRunUrl,
-  type RunLink,
-} from '../event.ts';
+import { type Applied, labelPrefix, makeStudioRunUrl, type RunLink } from '../event.ts';
+import { type IssueStatus, issueStatuses } from './status.ts';
 import type { Proposal } from '../proposal.ts';
 
 const makeStudioRunUrlAt = (studio: string, run: string, at: string) => `${makeStudioRunUrl(studio, run)}?at=${at}`;

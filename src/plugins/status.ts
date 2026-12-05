@@ -1,0 +1,272 @@
+import { join } from 'node:path';
+import { Effect, Schema } from 'effect';
+import { Rpc } from 'effect/rpc';
+import type { Rpc as RpcType } from 'effect/rpc';
+import type { RequestContext } from '../define.ts';
+import { getEvents, type IssueWithPull } from '../context.ts';
+import { findBranchPull, type Issue, makeStudioRunUrl, type RunLink } from '../event.ts';
+import { getSha } from '../hash.ts';
+import { readFileUnder, writeFileUnder } from '../read.ts';
+import { engine, RunView } from '../requests.ts';
+import type { SubjectFilter } from '../subjects.ts';
+import { formatSpend } from '../trace.ts';
+import { Checkpoint, formatReason, TrackerError } from '../types.ts';
+import { formatParagraphs } from '../workflow.ts';
+
+export const issueStatuses = ['working', 'needs-review', 'needs-answer', 'done', 'stopped'] as const;
+export const Status = Schema.Literals(issueStatuses);
+export type IssueStatus = typeof Status.Type;
+const Names = Schema.Record(Status, Schema.optionalKey(Schema.String));
+
+export const SetStatus = Rpc.make('subject.setStatus', {
+  payload: { to: Status, names: Schema.optionalKey(Names) },
+  error: TrackerError,
+});
+
+export const SetHeader = Rpc.make('subject.setHeader', {
+  payload: { header: Schema.String, runs: Schema.optionalKey(Schema.Array(Checkpoint)) },
+  error: TrackerError,
+});
+
+export const StatusSettings = Schema.Struct({ status: Schema.optionalKey(Schema.Union([Schema.Literal(false), Names])) });
+
+type View = typeof RunView.Type;
+type Instance = RpcType.Success<typeof engine.readInstances>[number];
+type Sent<A = void> = Effect.Effect<A, TrackerError>;
+export type StatusTracker = {
+  read: (n: number) => Sent<IssueWithPull['issue']>;
+  find: (filter: SubjectFilter) => Sent<Issue[]>;
+  setStatus: (n: number, payload: RpcType.Payload<typeof SetStatus>) => Sent;
+  setHeader: (n: number, payload: RpcType.Payload<typeof SetHeader>) => Sent;
+  comment: (n: number, body: string, link: RunLink & { operation: string }) => Sent;
+  studio?: string;
+};
+
+const findRunStatus = (run: View, runs: View[], pulled: boolean): IssueStatus =>
+  run.status === 'running' ||
+  runs.some(r => r.parent === run.id && run.waiting && 'id' in run.waiting && run.waiting.id === r.id)
+    ? 'working'
+    : run.status === 'waiting'
+      ? run.reason || run.waiting || !pulled
+        ? 'needs-answer'
+        : 'needs-review'
+      : run.status;
+
+const sortWorkLast = (runs: View[], router?: string) =>
+  runs.toSorted((a, b) => +(a.workflow !== router) - +(b.workflow !== router) || a.started.localeCompare(b.started));
+
+export const findIssueStatus = (runs: View[], pulled: boolean, router?: string): IssueStatus | undefined => {
+  const all = sortWorkLast(runs, router).map(r => findRunStatus(r, runs, pulled));
+  return (['needs-answer', 'needs-review', 'working'] as const).find(s => all.includes(s)) ?? all.at(-1);
+};
+
+const formatUpdate = (text: string, run: View, pull?: string, studio?: string) =>
+  formatParagraphs([
+    text,
+    [pull && `Pull request: ${pull}`, studio && `Run: ${makeStudioRunUrl(studio, run.id)}`].filter(Boolean).join('\n'),
+  ]);
+
+export function proposeQuestion(before: View | undefined, run: View, t: IssueWithPull, runs: View[], studio?: string) {
+  const reason = formatReason(run);
+  if (
+    run.status !== 'waiting' ||
+    reason === undefined ||
+    findRunStatus(run, runs, true) !== 'needs-answer' ||
+    (before?.status === 'waiting' && formatReason(before) === reason)
+  )
+    return [];
+  const events = getEvents(t).filter(m => m.trusted && !m.bot);
+  const pull = (t.pull ?? (t.issue.pull ? t.issue : undefined))?.url;
+  const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
+  const act = (verb: string, tail = '') => `run \`agi ${verb} ${verb === 'resume' ? run.id : run.subject.id}\`${tail}`;
+  const hint =
+    run.waiting && 'why' in run.waiting
+      ? `${reason}\n\nTo end the run, ${act('stop')}.`
+      : run.waiting
+        ? `Paused on an agentgraph problem, not this change. To retry, ${act('resume')}.`
+        : `${reason}\n\nTo answer, ${act('answer', ' and your answer')}. To end the run, ${act('stop')}.`;
+  return [{ kind: 'comment' as const, body: formatUpdate(`@${who} ${hint}`, run, pull, studio) }];
+}
+
+const statusWords: Record<IssueStatus, string> = {
+  working: 'Working on',
+  'needs-review': 'Waiting for review at',
+  'needs-answer': 'Waiting for an answer at',
+  done: 'Done',
+  stopped: 'Stopped at',
+};
+
+export const formatStatusHeader = (
+  runs: View[],
+  pulled: boolean,
+  steps: (run: View) => readonly string[],
+  spend: (run: View) => Parameters<typeof formatSpend>[0],
+  links: { pull?: string; studio?: string } = {},
+  router?: string
+) => {
+  const status = findIssueStatus(runs, pulled, router);
+  if (!status) return '';
+  const shown = sortWorkLast(runs, router).findLast(r => findRunStatus(r, runs, pulled) === status)!;
+  const names = steps(shown);
+  const at = names.indexOf(shown.step) + 1;
+  const line =
+    status === 'done'
+      ? names.length > 1
+        ? `${names.length} of ${names.length} steps done`
+        : 'Done'
+      : `${statusWords[status]} ${shown.step}${names.length > 1 && at > 0 ? `, step ${at} of ${names.length}` : ''}`;
+  const rows = sortWorkLast(runs).map(r =>
+    [
+      r.workflow,
+      r.step,
+      r.status,
+      `${formatSpend(spend(r))}${r.costNote ? ` ${r.costNote}` : ''}`,
+      (r.checkout && links.pull) ?? '',
+      links.studio ? `[${r.id}](${makeStudioRunUrl(links.studio, r.id)})` : r.id,
+    ].join(' | ')
+  );
+  return [
+    `> ${links.studio ? `[※](${makeStudioRunUrl(links.studio, shown.id)})` : '※'} ${line}`,
+    '<details><summary>Runs</summary>',
+    [
+      '| Workflow | Step | State | Cost | Pull request | Studio |',
+      '| --- | --- | --- | --- | --- | --- |',
+      ...rows.map(r => `| ${r} |`),
+    ].join('\n'),
+    '</details>',
+  ].join('\n\n');
+};
+
+const isDone = (r: View) => r.status === 'done' || r.status === 'stopped';
+
+const readIssueWithPull = (tracker: StatusTracker, run: View) =>
+  Effect.gen(function* () {
+    const n = Number(run.subject.id);
+    const issue = yield* tracker.read(n);
+    const pull = issue.pull
+      ? undefined
+      : run.branch === undefined
+        ? run.replyTo?.find(s => s.issue !== n)?.issue
+        : findBranchPull(yield* tracker.find(isDone(run) ? {} : { state: 'open' }), run.branch)?.number;
+    return { issue, ...(pull !== undefined && { pull: yield* tracker.read(pull) }) };
+  });
+
+const Labels = Schema.Record(Schema.String, Schema.Struct({ shown: Schema.optionalKey(Status), wanted: SetStatus.payloadSchema }));
+const labelsPath = 'labels.json';
+const readLabels = async (dir: string) =>
+  Schema.decodeUnknownSync(Labels)(JSON.parse((await readFileUnder(dir, labelsPath).catch(() => undefined)) ?? '{}'));
+
+const locks = new Map<string, Promise<unknown>>();
+const lock = <A>(key: string, run: () => Promise<A>) => {
+  const next = (locks.get(key) ?? Promise.resolve()).then(run, run);
+  locks.set(key, next.catch(() => {}));
+  return next;
+};
+
+const writeLabel = (dir: string, tracker: StatusTracker, n: number, wanted: RpcType.Payload<typeof SetStatus>) =>
+  lock(dir, async () => {
+    const labels = await readLabels(dir);
+    const held = labels[n];
+    if (held?.shown === wanted.to && held.wanted.to === wanted.to) return;
+    const shown = await Effect.runPromise(
+      tracker.setStatus(n, wanted).pipe(
+        Effect.as(true),
+        Effect.catch(() => Effect.succeed(false))
+      )
+    );
+    const entry = { ...(shown ? { shown: wanted.to } : held?.shown && { shown: held.shown }), wanted };
+    await writeFileUnder(dir, labelsPath, JSON.stringify({ ...labels, [n]: entry }));
+  });
+
+export const retryLabels = async (dir: string, tracker: StatusTracker) => {
+  for (const [n, { shown, wanted }] of Object.entries(await readLabels(dir)))
+    if (shown !== wanted.to) await writeLabel(dir, tracker, Number(n), wanted);
+};
+
+type Open = { plugin: string; call: RequestContext<unknown>['call']; open: (instance: Instance) => StatusTracker | undefined };
+
+const readIssueState = async (run: View, { plugin, call, open }: Open) => {
+  const instance = (await call(engine.readInstances, undefined)).find(i => i.name === run.instance);
+  const isQuiet = (r: View) => instance?.on[r.workflow]?.conflict !== undefined;
+  const tracker = instance && run.subject.plugin === plugin && !isQuiet(run) ? open(instance) : undefined;
+  if (!instance || !tracker) return undefined;
+  const listed = await call(engine.listRuns, { instance: instance.name, subject: run.subject.id });
+  const runs = [...listed.filter(r => r.id !== run.id && !isQuiet(r)), run];
+  const t = await Effect.runPromise(readIssueWithPull(tracker, run));
+  const pulled = (t.pull ?? t.issue.pull) !== undefined;
+  return { instance, tracker, runs, t, pulled, to: findIssueStatus(runs, pulled, instance.router)! };
+};
+
+export const readIssueStatus = async (run: View, open: Open) => (await readIssueState(run, open))?.to;
+
+export const writeIssueStatus = async (
+  run: View,
+  context: Open & { files: { dir: string }; log: (line: string) => void; settings: typeof StatusSettings.Type }
+) => {
+  const n = Number(run.subject.id);
+  const state = await readIssueState(run, context).catch((e: unknown) => void context.log(`status of run ${run.id}: ${String(e)}`));
+  if (!state) return;
+  const { instance, tracker, runs, t, pulled, to } = state;
+  const dir = join(context.files.dir, instance.name);
+  await lock(`${dir}#${n}`, () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const { status } = context.settings;
+        if (status !== false)
+          yield* Effect.promise(() => writeLabel(dir, tracker, n, { to, ...(status && { names: status }) }));
+        const thread = (t.pull ?? t.issue).number;
+        const session = run.sessions[run.step]?.id;
+        const answered = run.answers?.filter(a => !a.retried).length ?? 0;
+        const operation = getSha(JSON.stringify([run.id, run.step, 'question', formatReason(run), answered, run.rounds]));
+        for (const { body } of proposeQuestion(undefined, run, t, runs, tracker.studio))
+          yield* tracker.comment(thread, body, { run: run.id, step: run.step, ...(session && { session }), operation });
+        const pull = t.pull ?? (t.issue.pull ? t.issue : undefined);
+        const header = formatStatusHeader(
+          runs,
+          pulled,
+          r => r.steps ?? [],
+          r => r.spend ?? { usd: 0 },
+          { ...(pull && { pull: pull.url }), ...(tracker.studio && { studio: tracker.studio }) },
+          instance.router
+        );
+        const on = pull?.number ?? n;
+        const last = runs
+          .filter(isDone)
+          .map(r => r.ended)
+          .filter(e => e !== undefined)
+          .toSorted()
+          .at(-1);
+        const kept = runs
+          .filter(r => !isDone(r) || r.pendingChecks || r.ended === last)
+          .map(r =>
+            Schema.decodeUnknownSync(Checkpoint)(
+              r.waiting && 'why' in r.waiting ? { ...r, waiting: { ...r.waiting, why: '' } } : r
+            )
+          );
+        for (const k of on === n ? [on] : [on, n])
+          yield* tracker
+            .setHeader(k, { header: k === on ? header : '', ...(k === n && { runs: kept }) })
+            .pipe(Effect.catch(e => Effect.logWarning(`status header of #${k}`, e)));
+      }).pipe(Effect.catch(e => Effect.logWarning(`status of run ${run.id}`, e)))
+    )
+  );
+};
+
+export const ReadStatus = Rpc.make('subject.status', {
+  payload: { run: RunView },
+  success: Schema.UndefinedOr(Status),
+  error: TrackerError,
+});
+
+const shownPath = 'shown.json';
+
+export const readChangedStatus = async (run: View, { call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>) => {
+  const to = await call(ReadStatus, { run });
+  const key = `${run.instance}#${run.subject.id}`;
+  const shown = Schema.decodeUnknownSync(Schema.Record(Schema.String, Status))(
+    JSON.parse((await readFileUnder(files.dir, shownPath)) ?? '{}')
+  );
+  if (to === undefined || shown[key] === to) return undefined;
+  await writeFileUnder(files.dir, shownPath, JSON.stringify({ ...shown, [key]: to }));
+  return to;
+};

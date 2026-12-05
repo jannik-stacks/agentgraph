@@ -10,7 +10,7 @@ import { Sandbox } from '../sandbox.ts';
 import { readEngineVersions } from '../git.ts';
 import { readQueuedOutcome, readContinuedRun, writeTakenEvents, findRouter, runSessionHooks } from './events.ts';
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
-import { writeStatus, runEndChecks } from './settle.ts';
+import { writeRun, runEndChecks } from './settle.ts';
 import { readOwnBranch } from './pull/closed.ts';
 import { readBaseGain, moveSavedWork } from './pull/follow.ts';
 import { findStackBase } from './pull/branch.ts';
@@ -36,8 +36,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
     const settle = (outcome: Outcome, next: Run, failure?: SessionStop['reason']) =>
       Effect.gen(function* () {
         yield* store.trace(next.id, makeOutcomeLine(current.step, outcome, next, failure));
-        current = yield* writeStatus(w, next, graph);
-        yield* store.put(current);
+        current = yield* writeRun(graph, next);
       });
     const deliverEvents = (all: boolean) =>
       Effect.gen(function* () {
@@ -67,8 +66,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
     const walk = Effect.gen(function* () {
       const base = w.base ?? (yield* readCheckoutBase);
       const issue = yield* readSubject(run.subject);
-      current = yield* writeStatus(w, { ...current, title: issue.title, body: issue.body, graph: graph.sha }, graph);
-      yield* store.put(current);
+      current = yield* writeRun(graph, { ...current, title: issue.title, body: issue.body, graph: graph.sha });
       const stacked =
         graph.stacks &&
         !current.stackBase &&
@@ -158,7 +156,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       if (!current.retried && !host) return settle({ kind: 'ask', question: why }, { ...current, retried: true });
       return settle(
         { kind: 'ask', question: why },
-        { ...removeThreads(current), status: 'waiting', waiting: { on: 'engine' }, retried: true }
+        { ...removeThreads(current), status: 'waiting', waiting: { on: 'engine' }, retried: true, reason: why }
       );
     };
     const routes = w.name === findRouter(graph)?.name;

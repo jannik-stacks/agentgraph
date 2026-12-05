@@ -4,7 +4,7 @@ import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
 import { Proposal } from './proposal.ts';
-import { type PluginRequest, Status } from './requests.ts';
+import type { PluginRequest } from './requests.ts';
 import { Checkout, Checkpoint, TrackerError } from './types.ts';
 
 export const ReadSubject = Rpc.make('subject.read', {
@@ -60,16 +60,6 @@ export const WriteSubject = Rpc.make('subject.write', {
 export const FindWrite = Rpc.make('subject.findWrite', {
   payload: { proposal: Proposal },
   success: Schema.UndefinedOr(Applied),
-  error: TrackerError,
-});
-
-export const SetStatus = Rpc.make('subject.setStatus', {
-  payload: { to: Status, names: Schema.optionalKey(Schema.Record(Status, Schema.optionalKey(Schema.String))) },
-  error: TrackerError,
-});
-
-export const SetHeader = Rpc.make('subject.setHeader', {
-  payload: { header: Schema.String, runs: Schema.optionalKey(Schema.Array(Checkpoint)) },
   error: TrackerError,
 });
 

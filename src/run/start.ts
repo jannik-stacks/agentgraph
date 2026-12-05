@@ -17,6 +17,7 @@ import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
 import { findAnsweredKey, findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
 import { findRouter, isDeliveredTo } from './events.ts';
+import { callStatusHooks } from './live.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run, type RunRecord, type TrackerError } from '../types.ts';
 
@@ -70,7 +71,7 @@ const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerErro
     )
   );
 
-export const createIssues = (w: Workflow, run: Run, children: IssueProposal[], aside?: boolean) =>
+export const createIssues = (graph: Graph, w: Workflow, run: Run, children: IssueProposal[], aside?: boolean) =>
   Effect.gen(function* () {
     if (children.length === 0) return [];
     const { tracker } = yield* Subjects;
@@ -154,7 +155,8 @@ export const createIssues = (w: Workflow, run: Run, children: IssueProposal[], a
     for (const [i, k] of numbers.entries()) {
       const p = children[i]!;
       if (!isPart(p) || p.size !== 'XL' || depth + 1 >= deepest) continue;
-      yield* startRun(begin(w, makeRunStart(w, makeSubject(tracker, k), new Date().toISOString())));
+      const child = yield* startRun(begin(w, makeRunStart(w, makeSubject(tracker, k), new Date().toISOString())));
+      if (child) yield* callStatusHooks(graph, child);
     }
     return applied;
   }).pipe(useRunLink(run));
@@ -246,7 +248,7 @@ export const startProposedRun = (
         ...seed,
       };
       const started = yield* startRun(child);
-      if (started) return started;
+      if (started) return yield* Effect.as(callStatusHooks(graph, started), started);
       yield* Effect.sleep('1 millis');
     }
     return undefined;

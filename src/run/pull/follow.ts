@@ -16,7 +16,7 @@ import { findBranchPull, type Issue, type Applied, readIssueNumber } from '../..
 import type { Proposal } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
-import { writeAppliedTrace, writeStatus, useRunLink } from '../settle.ts';
+import { writeAppliedTrace, writeRun, useRunLink } from '../settle.ts';
 import { startProposedRun } from '../start.ts';
 import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
@@ -124,18 +124,12 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
             ? { from, ...((!failed.moved || refused >= 3) && { tip: tipSha }) }
             : !clean && tipSha && { tip: tipSha }),
         };
-    yield* store.put(
-      yield* writeStatus(
-        w,
-        {
-          ...kept,
-          ...(text && { reason: text }),
-          ...(next && { stackBase: next }),
-          ...(landed && run.checkout && { checkout: { ...run.checkout, base: to.branch } }),
-        },
-        graph
-      )
-    );
+    yield* writeRun(graph, {
+      ...kept,
+      ...(text && { reason: text }),
+      ...(next && { stackBase: next }),
+      ...(landed && run.checkout && { checkout: { ...run.checkout, base: to.branch } }),
+    });
   }).pipe(Effect.scoped);
 
 export const readBaseGain = (work: Checkout, base: string, from: string, onto: string) =>
@@ -227,7 +221,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       if (!applied.ok) {
         const body = `${branch} no longer ${verb} ${pull.base}: ${applied.reason}. Update it by hand.`;
         const reason = waits ? body : formatParagraphs([current.reason, body]);
-        return { run: yield* writeStatus(w, { ...current, reason }, graph) };
+        return { run: { ...current, reason } };
       }
       since = run.moved?.from ?? from;
       const head = work.published && (yield* readGit(work.git, ['log', '-1', '--format=%b', work.published]));

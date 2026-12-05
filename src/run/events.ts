@@ -1,6 +1,6 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, isSameSubject, readIssueNumber } from '../event.ts';
-import { type HookContext, Patch, type SessionHook, readPluginHost } from '../plugin.ts';
+import { type HookContext, type Patch, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import type { Proposal } from '../proposal.ts';
 import { PluginMetadata, makeContinuedMeta } from '../meta.ts';
@@ -187,7 +187,7 @@ export const pickEventOutcome = (
     : undefined;
 };
 
-const readHooks = (graph: Graph) =>
+export const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
     const subjects = yield* Subjects;
     const host = yield* Effect.orDie(readPluginHost(graph.registry.env));
@@ -236,7 +236,7 @@ export const readRunSpend = (id: string) =>
     }))
   );
 
-const callHook = <A, I>(
+export const callHook = <A, I>(
   hook: {
     context: (run: Run, signal: AbortSignal, bound: readonly number[], input: I) => HookContext<unknown, unknown>;
   },
@@ -258,27 +258,6 @@ const applyPatch = (plugin: string, run: Run, patch: Patch | undefined) =>
         ...run,
         meta,
       }));
-
-export const runHooks = <K extends 'status'>(
-  graph: Graph,
-  run: Run,
-  key: K,
-  input: Omit<Parameters<NonNullable<Graph['registry']['hooks'][number][K]>>[0], 'run'>
-) =>
-  Effect.gen(function* () {
-    let current = run;
-    for (const hook of yield* readHooks(graph)) {
-      const call = hook[key];
-      if (!call) continue;
-      current = yield* callHook(hook, current, Schema.UndefinedOr(Patch), call, [], { ...input, run: run.id }).pipe(
-        Effect.flatMap(patch => applyPatch(hook.plugin, current, patch)),
-        Effect.catch(e =>
-          Effect.as(Effect.logWarning(`${key} hook of plugin ${hook.plugin} for run ${run.id}`, e), current)
-        )
-      );
-    }
-    return current;
-  });
 
 type SessionFacts = Pick<Parameters<SessionHook>[0], 'labels' | 'events' | 'stop'>;
 

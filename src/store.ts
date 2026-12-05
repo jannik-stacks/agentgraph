@@ -87,6 +87,11 @@ export class Store extends Context.Service<
   }
 >()('agentgraph/Store') {}
 
+const traceListeners = new Map<string, () => Effect.Effect<void>>();
+
+export const listenTrace = (runDir: string, listener: () => Effect.Effect<void>) =>
+  void traceListeners.set(runDir, listener);
+
 export const readLockedRun = (id: string) =>
   Effect.gen(function* () {
     const store = yield* Store;
@@ -210,7 +215,11 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
         )
       )
     );
-  const trace = (id: string, ...lines: Trace[]) => appendJsonlRows(getRecordPath(dir, id, 'trace'), lines);
+  const trace = (id: string, ...lines: Trace[]) =>
+    Effect.andThen(
+      appendJsonlRows(getRecordPath(dir, id, 'trace'), lines),
+      Effect.suspend(() => traceListeners.get(join(dir, id))?.() ?? Effect.void)
+    );
 
   const isHash = (hash: string) => /^[0-9a-f]{64}$/.test(hash);
   const logFile = (hash: string) => join(dir, 'logs', `${hash}.gz`);

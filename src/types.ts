@@ -160,7 +160,6 @@ const RunFields = {
       harnesses: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     })
   ),
-  statusUnsynced: Flag,
   archived: OptionalText,
   pendingStarts: Schema.optionalKey(Strings),
 };

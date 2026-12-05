@@ -1,6 +1,6 @@
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Layer, Redacted, Stream } from 'effect';
@@ -48,7 +48,7 @@ import {
 } from './world.ts';
 
 import { small, issue, merging, waiting } from './tick-fixtures.ts';
-import { type Run, StoreError } from '../src/types.ts';
+import type { Run } from '../src/types.ts';
 const card = (project: string, name: string, trusted: boolean): Event =>
   makeTestEvent({
     issue: 7,
@@ -114,24 +114,16 @@ describe('syncIssue', () => {
         },
       },
     };
-    let failures = 1;
-    const flaky = Effect.map(Store, s => ({
-      ...s,
-      get: (id: string) =>
-        failures-- > 0 ? Effect.fail(new StoreError({ path: id, cause: new Error('busy') })) : s.get(id),
-    }));
-    await expect(run(syncIssue(hold, { issue: 7 }).pipe(Effect.provideServiceEffect(Store, flaky)))).rejects.toThrow(
-      'busy'
-    );
+    const refusing = join(where.tracker, 'needs-answer');
+    mkdirSync(refusing);
+    chmodSync(refusing, 0o555);
+    await run(syncIssue(hold, { issue: 7 }));
+    chmodSync(refusing, 0o755);
     expect(findStatus(where.tracker, 7)).toBe('');
     await syncWithStarts(where, run, hold, { issue: 7 });
     await syncWithStarts(where, run, hold, { issue: 7 });
     const [saved] = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
-    expect([saved!.status, saved!.statusUnsynced, findStatus(where.tracker, 7)]).toEqual([
-      'waiting',
-      undefined,
-      'needs-answer',
-    ]);
+    expect([saved!.status, findStatus(where.tracker, 7)]).toEqual(['waiting', 'needs-answer']);
   });
 
   it('puts the label on an issue a column started, and starts once', async () => {
@@ -674,7 +666,7 @@ describe('scanIssuesAndRunningRuns', () => {
       );
     const at = '2026-10-16T00:00:00.000Z';
     const parked = (issue: number, status: Run['status']): Run => {
-      const { statusUnsynced: _statusUnsynced, ...shown } = begin(small.workflows.issue!, {
+      const shown = begin(small.workflows.issue!, {
         id: `run-${issue}`,
         subject: makeIssueSubject(issue),
         started: at,
@@ -788,7 +780,7 @@ describe('scanIssuesAndRunningRuns', () => {
     );
     await takeStarts(where, services(where, []).run, small);
     const touched = await Effect.runPromise(scanIssuesAndRunningRuns(small).pipe(Effect.provide(layer)));
-    expect(touched.map(r => [readIssueNumber(r.subject), r.status, r.reason ?? r.waiting?.on]).toSorted()).toEqual([
+    expect(touched.map(r => [readIssueNumber(r.subject), r.status, r.waiting?.on ?? r.reason]).toSorted()).toEqual([
       [7, 'waiting', 'Which file?'],
       [8, 'waiting', 'engine'],
     ]);

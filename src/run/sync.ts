@@ -40,7 +40,8 @@ import {
   writeTakenEvents,
   findUnansweredCalls,
 } from './events.ts';
-import { writeMovedStatus, writeStatus, runEndChecks, writeOnce, useRunLink } from './settle.ts';
+import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
+import { callStatusHooks } from './live.ts';
 import { findResumedStart, formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
@@ -165,8 +166,7 @@ const readSync = (
       record: (run: Run, outcome: Outcome, next: Run) =>
         Effect.gen(function* () {
           yield* store.trace(run.id, makeOutcomeLine(run.step, outcome, next));
-          yield* store.put(next);
-          touched.push(next);
+          touched.push(yield* writeRun(graph, next));
         }),
     };
   });
@@ -294,14 +294,12 @@ const answerRuns = (s: SyncState) =>
           if (!settled) return;
           if ('failed' in settled && took.every(isCommentCall)) return;
           if ('failed' in settled) {
-            const parked = { ...settled.run, waiting: { on: 'engine' }, retried: true } as const;
-            return yield* store.put(
-              run.retried ? yield* writeStatus(w, parked, graph) : { ...settled.run, retried: true }
-            );
+            const parked = { ...settled.run, waiting: { on: 'engine' }, retried: true, reason: settled.failed } as const;
+            return yield* writeRun(graph, run.retried ? parked : { ...settled.run, retried: true });
           }
           const next = transition(w, settled.run, settled.outcome ?? outcome);
           const moved = yield* readContinuedRun({ ...next, ...(isRunDone(next) && { ended: last }) }, took.map(unmove));
-          yield* s.record(run, outcome, yield* writeMovedStatus(w, run, moved, graph));
+          yield* s.record(run, outcome, pickMovedRun(run, moved));
           if (!aside) yield* writeTakenEvents(run, took);
         })
       );
@@ -329,7 +327,7 @@ const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>
                 retried: true,
               };
           const next = transition(w, parent, outcome);
-          yield* record(parent, outcome, child ? next : yield* writeMovedStatus(w, parent, next, graph));
+          yield* record(parent, outcome, child ? next : pickMovedRun(parent, next));
         })
       );
   });
@@ -350,7 +348,7 @@ const startWorkflowRun = (s: SyncState, w: Workflow, issue: number, at: string, 
     const run = yield* startRun(begun, run =>
       Effect.andThen(
         writeReceivedEvents(run, [], run.started),
-        Effect.flatMap(writeStatus(w, run, graph), r => (m ? Effect.as(s.writeCallLine(r, m), r) : Effect.succeed(r)))
+        Effect.andThen(callStatusHooks(graph, run), m ? Effect.as(s.writeCallLine(run, m), run) : Effect.succeed(run))
       )
     );
     if (run) s.touched.push(run);
@@ -459,7 +457,7 @@ const catchUpWaitingRuns = (s: SyncState) =>
             )
           );
           const next = caught?.outcome && transition(w, caught.run, caught.outcome);
-          if (caught?.outcome && next) yield* s.record(caught.run, caught.outcome, yield* writeStatus(w, next, graph));
+          if (caught?.outcome && next) yield* s.record(caught.run, caught.outcome, next);
           else if (caught) yield* store.put(caught.run);
         })
       ).pipe(
@@ -481,7 +479,7 @@ const runEach = (
 
 const driveRunningRuns = (s: SyncState, listed: readonly Run[]) =>
   Effect.gen(function* () {
-    const { graph, issues, store } = s;
+    const { graph, issues } = s;
     const live = listed.filter(r => r.status === 'running' && graph.workflows[r.workflow]);
     const holds = new Map(
       yield* Effect.forEach(live, r => Effect.map(findHold(graph, r, issues), why => [r.id, why] as const))
@@ -496,28 +494,15 @@ const driveRunningRuns = (s: SyncState, listed: readonly Run[]) =>
             const { reason: _, ...rest } = r;
             const why = hold(r);
             const next = { ...rest, ...(why && { reason: why }) };
-            yield* store.put(next);
-            yield* writeStatus(graph.workflows[r.workflow]!, next, graph);
+            yield* writeRun(graph, next);
           })
         )
     );
     const running = live.filter(r => !hold(r)).toSorted((a, b) => a.started.localeCompare(b.started));
-    const driven = yield* runEach(s, running, r =>
+    return yield* runEach(s, running, r =>
       runSteps(graph.workflows[r.workflow]!, r, graph).pipe(Effect.catch(logged(r)))
     );
-    return { running, driven };
   });
-
-const writeUnsyncedStatus = ({ graph, touched }: SyncState, listed: readonly Run[], running: Run[]) =>
-  Effect.forEach(
-    listed.filter(
-      r => r.statusUnsynced && graph.workflows[r.workflow] && ![...touched, ...running].some(l => l.id === r.id)
-    ),
-    before =>
-      withLockedRun(before.id, r =>
-        r.statusUnsynced ? writeStatus(graph.workflows[r.workflow]!, r, graph) : Effect.void
-      )
-  );
 
 export const syncIssue = (
   graph: Graph,
@@ -531,8 +516,7 @@ export const syncIssue = (
     yield* followMovedBases(s);
     yield* catchUpWaitingRuns(s);
     const listed = (yield* s.store.list()).filter(s.mine);
-    const { running, driven } = yield* driveRunningRuns(s, listed);
-    yield* writeUnsyncedStatus(s, listed, running);
+    const driven = yield* driveRunningRuns(s, listed);
     const pending = [...listed.filter(r => !driven.some(d => d.id === r.id)), ...driven].filter(r => r.pendingChecks);
     const ended = yield* runEach(s, pending, r => runEndChecks(s.graph, r.id));
     const moved = [...s.touched.filter(r => !driven.some(d => d.id === r.id)), ...driven];

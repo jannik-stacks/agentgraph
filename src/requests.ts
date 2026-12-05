@@ -1,13 +1,11 @@
 import { Result, Schema, SchemaRepresentation, Struct } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
-import { Event, issueStatuses, PositiveInt, type Subject } from './event.ts';
+import { Event, PositiveInt, type Subject } from './event.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
 import { Checkout, CommandLimits, Flag, Positive, ResourceUsage, Run, SandboxError, StopReason } from './types.ts';
-
-export const Status = Schema.Literals(issueStatuses);
 
 const { TaggedError: makeErrorClass } = Schema;
 export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Schema.String, busy: Flag }) {
@@ -98,8 +96,22 @@ async function* mapItems(
   }
 }
 
+const Spend = Schema.Struct({ usd: Schema.Finite, input: Schema.Finite, output: Schema.Finite, unpriced: OptionalText });
+
+export const RunView = Run.mapFields(f => ({
+  ...Struct.omit(f, ['meta']),
+  instance: Schema.optionalKey(Schema.String),
+  branch: Schema.optionalKey(Schema.String),
+  steps: Schema.optionalKey(Schema.Array(Schema.String)),
+  spend: Schema.optionalKey(Spend),
+}));
+
 const StatusChanged = Rpc.make('status.changed', {
-  payload: { from: Schema.optionalKey(Status), to: Status },
+  payload: {
+    run: RunView,
+    from: Schema.optionalKey(Schema.Struct({ status: Run.fields.status, step: Schema.String })),
+  },
+  success: Schema.Union([Schema.Struct({ watch: Schema.optionalKey(Watch) }), Schema.Void]),
   error: Refused,
 });
 
@@ -123,7 +135,7 @@ const SessionChecked = Rpc.make('session.checked', {
   payload: {
     labels: Schema.optionalKey(Schema.Array(Schema.String)),
     events: Schema.optionalKey(Schema.Array(Event)),
-    spend: Schema.Struct({ usd: Schema.Finite, input: Schema.Finite, output: Schema.Finite, unpriced: OptionalText }),
+    spend: Spend,
     minutes: Schema.Finite,
     stop: Schema.optionalKey(Schema.Literal('timeout')),
   },
@@ -158,7 +170,6 @@ const InstancesChanged = Rpc.make('instances.changed', {
 });
 
 const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) };
-const SentRun = Run.mapFields(f => ({ ...Struct.omit(f, ['meta']), branch: Schema.optionalKey(Schema.String) }));
 const Why = { why: Schema.NonEmptyString };
 const Step = { step: Schema.optionalKey(Schema.NonEmptyString) };
 const SubjectNumber = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/));
@@ -173,7 +184,7 @@ const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, inp
       key: OptionalText,
       ...input,
     },
-    success: SentRun,
+    success: RunView,
     error: Refused,
   });
 
@@ -192,7 +203,7 @@ export const engine = {
       key: OptionalText,
       ...Step,
     },
-    success: SentRun,
+    success: RunView,
     error: Refused,
   }),
   tellRun: changeRun('run.tell', {
@@ -208,7 +219,7 @@ export const engine = {
   wakeRun: changeRun('run.wake', {}),
   archiveRun: changeRun('run.archive', {}),
   unarchiveRun: changeRun('run.unarchive', {}),
-  readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: SentRun }), error: Refused }),
+  readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: RunView }), error: Refused }),
   writeTrace: Rpc.make('trace.write', {
     payload: { ...RunId, data: JsonValue },
     success: Schema.Struct({ at: Schema.String }),
@@ -221,7 +232,7 @@ export const engine = {
       workflow: Schema.optionalKey(Schema.String),
       live: Schema.optionalKey(Schema.Boolean),
     },
-    success: Schema.Array(SentRun),
+    success: Schema.Array(RunView),
     error: Refused,
   }),
 };

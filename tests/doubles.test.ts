@@ -19,7 +19,8 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
-import { findSubjects, readSubject, writeSubject, runSubjectRequest, SetStatus } from '../src/subjects.ts';
+import { findSubjects, readSubject, writeSubject, runSubjectRequest } from '../src/subjects.ts';
+import { SetStatus } from '../src/plugins/status.ts';
 import { fixture, plant, seeded, readSubjectEvents } from './fixtures.ts';
 import { commit, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 

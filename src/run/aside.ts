@@ -118,7 +118,7 @@ const runAsideSession = (
     const back = proposals.find(p => p.kind === 'back');
     const landed = yield* Effect.gen(function* () {
       const issues = proposals.filter(p => p.kind === 'issue');
-      const filed = yield* createIssues(w, run, issues, true);
+      const filed = yield* createIssues(graph, w, run, issues, true);
       if (filed.some(a => !a.ok)) return filed;
       const answers = (p: AgentProposal) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
       const links = kinds.includes('comment')

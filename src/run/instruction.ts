@@ -10,7 +10,7 @@ import { archiveVerbs, isVerb, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeArchive } from './archive.ts';
-import { writeMovedStatus, writeStatus } from './settle.ts';
+import { pickMovedRun, writeRun } from './settle.ts';
 import {
   findResumedStart,
   restoreRuns,
@@ -40,10 +40,9 @@ const resumeRun = (graph: Graph, id: string) =>
     const workflow = graph.workflows[run.workflow];
     if (!workflow?.steps.some(s => s.name === run.step))
       return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
-    const next = yield* writeMovedStatus(workflow, run, transition(workflow, run, outcome), graph);
+    const next = pickMovedRun(run, transition(workflow, run, outcome));
     yield* store.trace(run.id, makeOutcomeLine(run.step, outcome, next));
-    yield* store.put(next);
-    return next;
+    return yield* writeRun(graph, next);
   }).pipe(Effect.scoped);
 
 const findPullOwner = (graph: Graph, issue: number) =>
@@ -96,7 +95,7 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     );
     yield* writeReceivedEvents(child, [], child.started);
     if (text) yield* queueVerbCall(child, { ...traced, at: child.started }, meta.meta);
-    return [yield* writeStatus(w!, child, graph)];
+    return [child];
   });
 
 const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>

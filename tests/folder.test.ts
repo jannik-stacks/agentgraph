@@ -399,14 +399,17 @@ describe('loadGraph', () => {
     ]);
   });
 
-  it('reads the trust list and status, unset by default', async () => {
+  it('reads the trust list, unset by default, and leaves status to the tracker plugin', async () => {
     const set = await Effect.runPromise(
-      readConfiguredGraph(graphDir({ 'settings.yaml': 'status: false\n' }), (await readInstanceEnv()).settings, {
+      readConfiguredGraph(graphDir({ 'settings.yaml': '{}' }), (await readInstanceEnv()).settings, {
         trust: ['ana', 'bob'],
       })
     );
-    expect(set.status).toBe(false);
     expect(set.trust).toEqual(['ana', 'bob']);
+    const moved = await Effect.runPromise(
+      Effect.flip(readConfiguredGraph(graphDir({ 'settings.yaml': 'status: false\n' }), (await readInstanceEnv()).settings))
+    );
+    expect(String(moved)).toContain('status: is unexpected, no listed plugin claims it');
     const unset = await Effect.runPromise(loadShippedGraph(graphDir({ 'settings.yaml': '{}' }), harnesses));
     expect(unset.trust).toBeUndefined();
   });

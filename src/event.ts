@@ -3,8 +3,6 @@ import { FieldProposal, OptionalText, Proposal } from './proposal.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
-export const issueStatuses = ['working', 'needs-review', 'needs-answer', 'done', 'stopped'] as const;
-export type IssueStatus = (typeof issueStatuses)[number];
 
 export const labelPrefix = 'agent:';
 
