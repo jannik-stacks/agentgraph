@@ -239,11 +239,12 @@ describe('triage', () => {
   });
 
   it('files a follow-up only under the "## Done when" heading triage-brief reads, CRLF or not', async () => {
-    const counts = await Promise.all(
-      ['Tidy it.\n\n### Done when\n\n- it is tidy', 'Tidy it.\r\n\r\n## Done when\r\n\r\n- it is tidy'].map(
-        countFiledIssues
-      )
-    );
+    const counts = [];
+    for (const body of [
+      'Tidy it.\n\n### Done when\n\n- it is tidy',
+      'Tidy it.\r\n\r\n## Done when\r\n\r\n- it is tidy',
+    ])
+      counts.push(await countFiledIssues(body));
     expect(counts).toEqual([1, 2]);
   });
 
@@ -299,13 +300,12 @@ describe('triage', () => {
       { kind: 'label', add: ['size/S', 'agent:usd-per-run:99'] },
       { kind: 'label', remove: ['agent:minutes:5'] },
     ];
-    const marked = await Promise.all(
-      proposals.map(p => {
-        const where = world();
-        where.label(1);
-        return run(where, Array(3).fill(turn(p)), syncIssue(graph));
-      })
-    );
+    const marked = [];
+    for (const p of proposals) {
+      const where = world();
+      where.label(1);
+      marked.push(await run(where, Array(3).fill(turn(p)), syncIssue(graph)));
+    }
     expect(marked.map(m => m.value[0]?.reason?.match(/only a human adds or removes [^\n.]*/)?.[0])).toEqual([
       'only a human adds or removes agent:usd-per-run:99',
       'only a human adds or removes agent:minutes:5',
