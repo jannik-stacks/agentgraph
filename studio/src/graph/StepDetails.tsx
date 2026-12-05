@@ -7,7 +7,7 @@ import { RunLine } from '../runs/rows.tsx';
 import { runAtom, getRunsAtom } from '../state.ts';
 import { makeRunLink } from '../runs/trace.ts';
 import { accent, cx, Field, Fields, Link, Live, Tooltip } from '../ui.tsx';
-import { checkModeTips, Section, Term, To } from './panel.tsx';
+import { CheckDescription, checkModeTips, Section, Term, To } from './panel.tsx';
 import type { Fixture, RunDrawnOnWorkflow } from './scenarios.ts';
 import { type CheckResult } from '../../../src/result.ts';
 import { type TimelineLine, type Trace } from '../../../src/types.ts';
@@ -55,7 +55,7 @@ const CheckItem = ({
   run,
 }: {
   name: string;
-  check: Fixture['checks'][string] | undefined;
+  check: Fixture['checks'][string];
   path: string;
   lines: TimelineLine[] | undefined;
   run: string | undefined;
@@ -63,24 +63,11 @@ const CheckItem = ({
   const [shown, setShown] = useState<'script' | 'judge' | 'findings'>();
   const result = lines && latest(name, lines);
   const source = run && lines && findCheckSource(name, lines);
-  const mode = check?.mode ?? 'block';
-  const kind =
-    check?.agent === undefined
-      ? {
-          label: 'script',
-          tip: check?.returns
-            ? 'A script; its last line is the result, which passes when it matches pass and the script exits 0.'
-            : 'A script; exit 0 passes, and the output is the feedback.',
-        }
-      : {
-          label: check.run ? 'script, judged by' : 'judged by',
-          tip: `${check.run ? `The script runs and its output goes to ${check.agent}` : `${check.agent} judges the diff`}, which records its result with the result tool; it passes when it matches pass.`,
-        };
   const resultText = result && `${result.pass ? '✓' : '✕'} ${formatCheckTime(result.ms)}`;
   const resultLook = cx('px-1 text-[11px] tabular-nums', result?.pass ? 'text-zinc-500' : accent.text);
   const toggles = [
-    ...(check?.run ? ['script' as const] : []),
-    ...(check?.agent ? ['judge' as const] : []),
+    ...(check.run ? ['script' as const] : []),
+    ...(check.agent ? ['judge' as const] : []),
     ...(result ? ['findings' as const] : []),
   ];
   return (
@@ -92,14 +79,8 @@ const CheckItem = ({
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <To path={`${path}/check:${name}`}>{name}</To>
           <span className="text-zinc-500">
-            <Term tip={kind.tip}>{kind.label}</Term>
-            {check?.agent && (
-              <>
-                {' '}
-                <To path={`${path}/check:${name}/agent:${check.agent}`}>{check.agent}</To>
-              </>
-            )}
-            , <Term tip={checkModeTips[mode]}>{mode}</Term>
+            <CheckDescription check={check} path={`${path}/check:${name}`} />,{' '}
+            <Term tip={checkModeTips[check.mode]}>{check.mode}</Term>
           </span>
           {lines && !result && <span className="text-zinc-400">not run yet</span>}
           <span className="ml-auto flex items-baseline gap-1">
@@ -132,12 +113,12 @@ const CheckItem = ({
             ))}
           </span>
         </div>
-        {shown === 'script' && check?.run && (
+        {shown === 'script' && check.run && (
           <div className="agi-in">
             <Code code={check.run} lang="sh" compact wrap lines={12} />
           </div>
         )}
-        {shown === 'judge' && check?.agent && (
+        {shown === 'judge' && check.agent && (
           <div className="agi-in space-y-2 border-l-2 border-zinc-200 pl-3 dark:border-zinc-800">
             <p className="font-mono text-zinc-500">checks/{name}.md</p>
             <p className="text-zinc-500">
@@ -256,7 +237,7 @@ export const StepDetails = ({
         <CheckItem
           key={name}
           name={name}
-          check={checks[name]}
+          check={checks[name]!}
           path={`${workflow.name}/${step.name}`}
           lines={lines?.filter(line => line.step === step.name)}
           run={run && !run.trace ? run.run.id : undefined}

@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { Icon } from '../icons.tsx';
 import { selectedStepAtom } from '../state.ts';
 import { cx, IconButton, Tooltip } from '../ui.tsx';
+import type { Check } from '../../../src/types.ts';
 
 export const Section = ({ title, tip, children }: { title: string; tip?: string; children: React.ReactNode }) => (
   <section className="space-y-1.5">
@@ -77,3 +78,25 @@ export const checkModeTips = {
   block: 'A failure fails the try, and the output goes back as feedback.',
   stop: 'A failure stops the run.',
 };
+
+export const CheckDescription = ({ check, path }: { check: Pick<Check, 'run' | 'agent' | 'returns'>; path: string }) =>
+  check.agent === undefined ? (
+    <Term
+      tip={
+        check.returns
+          ? 'A script; its last line is the result, which passes when it matches pass and the script exits 0.'
+          : 'A script; exit 0 passes, and the output is the feedback.'
+      }
+    >
+      script
+    </Term>
+  ) : (
+    <>
+      <Term
+        tip={`${check.run ? `The script runs and its output goes to ${check.agent}` : `${check.agent} judges the diff`}, which records its result with the result tool; it passes when it matches pass.`}
+      >
+        {check.run ? 'script, judged by' : 'judged by'}
+      </Term>{' '}
+      <To path={`${path}/agent:${check.agent}`}>{check.agent}</To>
+    </>
+  );
