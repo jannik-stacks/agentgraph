@@ -17,7 +17,7 @@ import { write, writePlugin, makeIssueSubject } from './kit.ts';
 import { readChecks, readTrace, world, driveStored } from './world.ts';
 import { runLaterChecks } from '../src/run/check.ts';
 import { readSubject } from '../src/subjects.ts';
-import { type SessionSpec } from '../src/schemas.ts';
+import { type SessionSpec, SessionStop } from '../src/schemas.ts';
 import type { Graph } from '../src/folder.ts';
 
 describe('custom tools in a run', () => {
@@ -299,7 +299,8 @@ export default definePlugin({
     tools = ['folder.openPr'],
     end = '  merge: { wait: human }\n',
     files: Record<string, string> = {},
-    hooked: (graph: Graph) => Graph = graph => graph
+    hooked: (graph: Graph) => Graph = graph => graph,
+    stopAt?: number
   ) => {
     const where = world();
     const dir = join(where.root, 'graph');
@@ -319,33 +320,36 @@ export default definePlugin({
     const workflow = graph.workflows.issue!;
     const listed: string[][] = [];
     const called: { check?: string; isError?: unknown }[] = [];
+    let sessions = 0;
     const session = Layer.succeed(Session, {
       open: spec =>
-        Stream.concat(
-          Stream.make(start(`${id}-session`)),
-          Stream.fromEffect(
-            Effect.promise(async () => {
-              writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
-              const client = new Client({ name: 'agentgraph-run-test', version: '1.0.0' });
-              try {
-                await client.connect(
-                  new StreamableHTTPClientTransport(new URL(spec.mcp!.url), {
-                    fetch: readLocalHttp,
-                    requestInit: { headers: { Authorization: `Bearer ${spec.mcp!.secret}` } },
-                  }) as Parameters<Client['connect']>[0]
-                );
-                listed.push((await client.listTools()).tools.map(tool => tool.name));
-                for (const call of calls)
-                  called.push({ ...(spec.check && { check: spec.check }), ...(await client.callTool(call)) });
-              } finally {
-                await client.close();
-              }
-              return spec.check
-                ? [result({ pass: true, why: 'fine' }), reply()]
-                : [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })];
-            })
-          ).pipe(Stream.flatMap(events => Stream.fromIterable(events)))
-        ),
+        ++sessions === stopAt
+          ? Stream.fail(new SessionStop({ reason: 'human' }))
+          : Stream.concat(
+              Stream.make(start(`${id}-session`)),
+              Stream.fromEffect(
+                Effect.promise(async () => {
+                  writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
+                  const client = new Client({ name: 'agentgraph-run-test', version: '1.0.0' });
+                  try {
+                    await client.connect(
+                      new StreamableHTTPClientTransport(new URL(spec.mcp!.url), {
+                        fetch: readLocalHttp,
+                        requestInit: { headers: { Authorization: `Bearer ${spec.mcp!.secret}` } },
+                      }) as Parameters<Client['connect']>[0]
+                    );
+                    listed.push((await client.listTools()).tools.map(tool => tool.name));
+                    for (const call of calls)
+                      called.push({ ...(spec.check && { check: spec.check }), ...(await client.callTool(call)) });
+                  } finally {
+                    await client.close();
+                  }
+                  return spec.check
+                    ? [result({ pass: true, why: 'fine' }), reply()]
+                    : [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })];
+                })
+              ).pipe(Stream.flatMap(events => Stream.fromIterable(events)))
+            ),
     });
     const layer = Layer.mergeAll(
       makeFolderLayer(where.tracker),
@@ -530,6 +534,25 @@ export default definePlugin({
     expect(done).toMatchObject({ step: 'build', status: 'waiting', attempt: expect.any(String) });
     expect(existsSync(frozen(done!.attempt!))).toBe(false);
     setRun({ status: 'stopped', ended: new Date().toISOString() });
+    expect(await later(['drafted'])).toMatchObject([{ check: 'drafted', pass: false, findings: stale }]);
+  });
+
+  it('gives no earlier snapshot to checks on an attempt that threw before returning', async () => {
+    const { done, later, frozen } = await runOpening(
+      'tool-thrown',
+      '  implement: { agent: implementor, checks: [strict, drafted] }',
+      [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }],
+      ['folder.comment'],
+      '',
+      {
+        'checks/strict.md': '---\nrun: exit 1\nmode: block\n---\n',
+        'checks/drafted.md': '---\nrun: grep -q Added "$AGENTGRAPH_DRAFTS"\nmode: block\n---\n',
+      },
+      undefined,
+      2
+    );
+    expect(done).toMatchObject({ status: 'stopped', attempt: expect.any(String) });
+    expect(existsSync(frozen(done!.attempt!))).toBe(false);
     expect(await later(['drafted'])).toMatchObject([{ check: 'drafted', pass: false, findings: stale }]);
   });
 
