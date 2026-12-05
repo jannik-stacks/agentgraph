@@ -218,9 +218,7 @@ const makeTool = <T extends Tool>(tool: T, open: Omit<Open, 'call'>) => ({
     const reason = await findRefusal(run, draft, opened);
     if (reason) throw new Refused({ reason });
     await changeStored(files.dir, run, stored => {
-      const kept = (stored.drafts ?? []).filter(
-        d => d.attempt === attempt && (tool !== 'openPr' || d.tool !== 'openPr')
-      );
+      const kept = (stored.drafts ?? []).filter(d => d.attempt !== attempt || tool !== 'openPr' || d.tool !== 'openPr');
       return { ...stored, drafts: [...kept, { ...draft, attempt }] };
     });
     return `The ${tool} lands when the ${run.step} step passes.`;

@@ -166,6 +166,16 @@ describe('required outcomes', () => {
     expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'issue', title: 'Follow up', body: '' }]);
   });
 
+  it('keeps the drafts of the next attempt when a late call of an earlier attempt lands', async () => {
+    const w = makeWorld();
+    const tried = (attempt: string) => run('implement', { attempt });
+    await writeOutcomes(tried('a2'), w.context);
+    await w.tools.issue.run({ title: 'Follow up', body: '' }, w.at(tried('a2')));
+    await w.tools.issue.run({ title: 'Late', body: '' }, w.at(tried('a1')));
+    await w.pass(tried('a2'), run('merge', { attempt: 'a2' }));
+    expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'issue', title: 'Follow up', body: '' }]);
+  });
+
   it('drops the drafts of an attempt that did not pass', async () => {
     const w = makeWorld();
     await writeOutcomes(run('implement'), w.context);
