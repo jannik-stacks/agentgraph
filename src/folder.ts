@@ -20,7 +20,8 @@ import {
   type Problem,
   type Workflow,
 } from './workflow.ts';
-import { Agent, Check, CommandSettings, Positive, type Run, Strings } from './types.ts';
+import { Agent, Check, CommandSettings, Positive, Strings } from './schemas.ts';
+import { type Run } from './types.ts';
 import { CommandLimits } from './exec.ts';
 import { archiveVerbs, isVerb } from './verbs.ts';
 import shippedClaims from './shipped.json' with { type: 'json' };

@@ -16,8 +16,8 @@ import { type Applied, findLabelRefusal, type Subject } from '../event.ts';
 import { readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
 import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
+import { type Check } from '../schemas.ts';
 import {
-  type Check,
   type CheckEntry,
   type CheckResult,
   type Checkout,

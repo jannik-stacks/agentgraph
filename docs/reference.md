@@ -64,7 +64,7 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 
 ## Agents
 
-An agent's body supplies its system prompt. Set `harness` and `model` to choose how it runs. A forced harness takes precedence. Otherwise an agent without a harness uses the first configured harness in provider order. `tools` defaults to an empty list; a plugin tool is named with its plugin, as in `github.openPr`. `returns` defaults to `[comment]`. Use `reads: traces` with a file-reading tool to inspect run history. [Harnesses](sandbox.md#harnesses) <!-- code: src/types.ts#Agent src/folder.ts#compile src/harnesses.ts#readHarnessFile -->
+An agent's body supplies its system prompt. Set `harness` and `model` to choose how it runs. A forced harness takes precedence. Otherwise an agent without a harness uses the first configured harness in provider order. `tools` defaults to an empty list; a plugin tool is named with its plugin, as in `github.openPr`. `returns` defaults to `[comment]`. Use `reads: traces` with a file-reading tool to inspect run history. [Harnesses](sandbox.md#harnesses) <!-- code: src/schemas.ts#Agent src/folder.ts#compile src/harnesses.ts#readHarnessFile -->
 
 ### Sessions
 
@@ -86,7 +86,7 @@ If a resume fails before the harness starts, the engine can retry once with the 
 | `reads` | Set to `traces` to read stored runs. |
 | `returns`, `pass` | Describe the result and its passing values. The default result requires `pass` and allows `why`. An `info` check omits the pass condition. |
 
-Both schema roots accept `type: object`, `properties` and `required`. Fields can use `type`, `enum`, `const` and `description`. Objects use `properties` and `required`, arrays use `items`, and numeric fields use `minimum` and `maximum`. A numeric display `unit` can be `usd`, `minutes`, `seconds`, `tokens` or `share`. <!-- code: src/types.ts#Check src/types.ts#ResultRoot src/result.ts#ResultType src/result.ts#findMismatch -->
+Both schema roots accept `type: object`, `properties` and `required`. Fields can use `type`, `enum`, `const` and `description`. Objects use `properties` and `required`, arrays use `items`, and numeric fields use `minimum` and `maximum`. A numeric display `unit` can be `usd`, `minutes`, `seconds`, `tokens` or `share`. <!-- code: src/schemas.ts#Check src/schemas.ts#ResultRoot src/result.ts#ResultType src/result.ts#findMismatch -->
 
 ## Skills
 

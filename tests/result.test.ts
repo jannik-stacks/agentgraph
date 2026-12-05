@@ -13,7 +13,8 @@ import {
   ResultType,
 } from '../src/result.ts';
 import { harnesses } from './fixtures.ts';
-import { Check, type SessionSpec } from '../src/types.ts';
+import { Check } from '../src/schemas.ts';
+import { type SessionSpec } from '../src/types.ts';
 
 const talk = (returns: ResultType, ...messages: (object | string)[]) =>
   spawnSync(process.execPath, makeResultServer(returns).args, {

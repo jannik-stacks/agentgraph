@@ -1,5 +1,6 @@
 import type { Doc, Step, Workflow } from '../../../src/workflow.ts';
-import { type Agent, type Check, type Outcome, type Run, type Trace } from '../../../src/types.ts';
+import { type Agent, type Check } from '../../../src/schemas.ts';
+import { type Outcome, type Run, type Trace } from '../../../src/types.ts';
 import type * as WorkflowModule from '../../../src/workflow.ts';
 import type { Trail } from '../../../src/actions.ts';
 
