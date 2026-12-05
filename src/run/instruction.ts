@@ -3,7 +3,7 @@ import { Effect, type Semaphore } from 'effect';
 import { findSubjects, readSubject, Subjects } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
-import { Store } from '../store.ts';
+import { readLockedRun, Store } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
 import { isVerb, verbTable } from '../verbs.ts';
@@ -104,11 +104,13 @@ const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
     if (run.status === 'waiting' && run.waiting && !human) return yield* refuse(`run ${run.id} takes no answer now`, true);
     if (!isRunDone(run)) return undefined;
     if (!isAnsweredBy(w, run, call)) return yield* refuse(`nothing can answer run ${run.id}`);
-    yield* queueVerbCall(run, { ...call, issue: call.issue ?? readIssueNumber(run.subject) }, meta);
-    const marked = { ...run, pendingComments: true as const };
+    const locked = yield* readLockedRun(run.id);
+    if (!locked) return yield* refuse(`run ${run.id} is busy`, true);
+    yield* queueVerbCall(locked, { ...call, issue: call.issue ?? readIssueNumber(run.subject) }, meta);
+    const marked = { ...locked, pendingComments: true as const };
     yield* store.put(marked);
     return [marked];
-  });
+  }).pipe(Effect.scoped);
 
 export const runInstruction = (
   graph: Graph,

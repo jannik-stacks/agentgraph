@@ -301,6 +301,20 @@ describe('syncIssue', () => {
     expect(refused).toMatchObject({ busy: true });
   });
 
+  it('refuses a comment as busy while another holder has the lock of the ended run', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const ended = Effect.flatMap(Store, s =>
+      Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, status: 'done', ended: '2026-10-16T00:00:03.000Z' }))
+    );
+    await run(Effect.andThen(waiting(where), ended));
+    const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
+    const locked = Effect.flatMap(Store, s => s.lock('run-7'));
+    const refused = await run(Effect.scoped(Effect.andThen(locked, Effect.flip(runInstruction(merging, said, undefined, true)))));
+    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect([refused, stored?.pendingComments]).toMatchObject([{ busy: true }, undefined]);
+  });
+
   it('runs a step fresh with its full prompt once its kept session fails to resume, and traces why', async () => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
