@@ -473,6 +473,65 @@ describe('engine commands', () => {
     expect(refused).toBe('cancel does not apply to run run-7 while it is waiting');
   });
 
+  it('archives an ended run once, refuses commands on it, unarchives it and starts on: archived workflows per archive', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const retro = { ...merging.workflows.issue, name: 'retro', on: { archived: {} } };
+    const graph = { ...merging, workflows: { ...merging.workflows, retro } };
+    await run(waiting(where));
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'a',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph,
+      tracker: 'folder',
+      drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
+    });
+    const call = callAs('keeper');
+    const reason = (e: { reason: string }) => e.reason;
+    const live = await call(engine.archiveRun, { id: 'run-7' }).catch(reason);
+    const end = (id: string) =>
+      run(
+        Effect.flatMap(Store, s => Effect.flatMap(s.get(id), r => s.put({ ...r!, status: 'done', ended: r!.started })))
+      );
+    await end('run-7');
+    const archived = await call(engine.archiveRun, { id: 'run-7' });
+    const again = await call(engine.archiveRun, { id: 'run-7' });
+    const retros = async () => (await call(engine.listRuns, { workflow: 'retro' })).map(r => r.subject.id);
+    const once = await retros();
+    const refused = await Promise.all([
+      call(engine.tellRun, { id: 'run-7', text: 'why?' }).catch(reason),
+      call(engine.restartRun, { id: 'run-7' }).catch(reason),
+    ]);
+    const unarchived = await call(engine.unarchiveRun, { id: 'run-7' });
+    const twice = await call(engine.unarchiveRun, { id: 'run-7' });
+    await end((await call(engine.listRuns, { workflow: 'retro' }))[0]!.id);
+    await call(engine.archiveRun, { id: 'run-7' });
+    const after = await retros();
+    await watching.stop();
+    expect([
+      live,
+      archived.archived,
+      again.archived,
+      once,
+      refused,
+      unarchived.archived,
+      twice.archived,
+      after,
+    ]).toEqual([
+      'run run-7 is waiting; only an ended run can be archived',
+      expect.any(String),
+      archived.archived,
+      ['7'],
+      ['run run-7 is archived', 'run run-7 is archived'],
+      undefined,
+      undefined,
+      ['7', '7'],
+    ]);
+  });
+
   it('refuses a start at a step the workflow does not have', async () => {
     const where = world();
     const { run } = services(where, []);

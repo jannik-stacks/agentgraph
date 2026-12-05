@@ -384,7 +384,9 @@ export const readPlugins = async (
   } & Partial<
     Record<(typeof hookKinds)[number], (input: unknown, context: HookContext<unknown, unknown>) => Promise<unknown>>
   >)[] = [];
-  const triggers: Record<string, Trigger & { plugin: string }> = {};
+  const triggers: Record<string, Trigger & { plugin: string }> = {
+    archived: { settingsSchema: Schema.NullOr(Schema.Struct({})), plugin: 'engine' },
+  };
   const claims: KeyClaim[] = [];
   const instancesChanged: Record<
     string,

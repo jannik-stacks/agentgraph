@@ -85,8 +85,9 @@ const makeGraphDir = async (files: Record<string, string>) => {
 };
 
 describe('plugin triggers', () => {
-  it('fails the graph load on an on key no listed plugin claims, naming a shipped plugin that does', async () => {
+  it('fails the graph load on an on key no listed plugin claims, naming a shipped plugin that does, but not on archived', async () => {
     const dir = await makeGraphDir({
+      'workflows/u.md': '---\non: archived\nsteps:\n  a: { run: make }\n---\n',
       'workflows/w.md': '---\non: { stars: {} }\nsteps:\n  a: { run: make }\n---\n',
       'workflows/v.md': '---\non: { approved: pass }\nsteps:\n  a: { run: make }\n---\n',
     });
@@ -117,7 +118,7 @@ describe('plugin triggers', () => {
   it('loads review keys with only the folder tracker listed, and refuses two different triggers on one key', async () => {
     const { triggers } = await readPlugins([folder(), makePlugin({ name: 'other', triggers: folder().triggers! })]);
     expect([Object.keys(triggers), triggers.merged?.plugin]).toEqual([
-      ['approved', 'changes_requested', 'merged', 'closed'],
+      ['archived', 'approved', 'changes_requested', 'merged', 'closed'],
       'folder',
     ]);
     const twin = makePlugin({ name: 'twin', triggers: { merged: { settingsSchema: Schema.Null } } });

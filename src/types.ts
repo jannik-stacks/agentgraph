@@ -161,6 +161,7 @@ const RunFields = {
     })
   ),
   statusUnsynced: Flag,
+  archived: OptionalText,
 };
 
 export const Run = Schema.Struct({ ...RunFields, subject: Subject });

@@ -97,6 +97,8 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     ...change(engine.restartRun, 'restart'),
     ...change(engine.resumeRun, 'resume'),
     ...change(engine.wakeRun, 'wake'),
+    ...change(engine.archiveRun, 'archive'),
+    ...change(engine.unarchiveRun, 'unarchive'),
     ...makeHandler(engine.readRun, async given => ({ run: (await findRun(given)).run })),
     ...makeHandler(engine.writeTrace, async ({ id, instance, data }, { caller }) => {
       if (Buffer.byteLength(JSON.stringify(data)) > 16_384)
