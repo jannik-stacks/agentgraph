@@ -86,15 +86,10 @@ export const getEventKey = (m: Event) =>
     ])
   );
 
-export const writeReceivedEvents = (
-  run: Pick<Run, 'id' | 'step'>,
-  events: readonly Event[],
-  since?: string,
-  trace?: readonly Trace[]
-) =>
+export const writeReceivedEvents = (run: Pick<Run, 'id' | 'step'>, events: readonly Event[], since?: string) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const lines = trace ?? (yield* Stream.runCollect(store.read(run.id)));
+    const lines = yield* Stream.runCollect(store.read(run.id));
     const known = new Set(lines.flatMap(t => ('event' in t ? [getEventKey(t.event)] : [])));
     const received = new Map(events.filter(m => m.source === undefined).map(m => [getEventKey(m), m]));
     const at = new Date().toISOString();
