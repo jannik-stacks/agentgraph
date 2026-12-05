@@ -1,5 +1,3 @@
-import { readSubjectEvents } from './fixtures.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
@@ -24,8 +22,9 @@ import {
   start,
   wrote,
   wrapRequest,
+  readSubjectEvents,
 } from './fixtures.ts';
-import { folder } from '../examples/plugins/trackers/folder.ts';
+import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { findStatus, git, issuePath, tmp, writePlugin, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { startTime } from './setup/global.ts';
 import {

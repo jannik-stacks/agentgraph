@@ -305,7 +305,9 @@ describe('syncIssue', () => {
       Effect.andThen(
         waiting(where),
         Effect.flatMap(Store, s =>
-          Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, step: 'implement', waiting: { on: 'run', id: 'child-7' } }))
+          Effect.flatMap(s.get('run-7'), r =>
+            s.put({ ...r!, step: 'implement', waiting: { on: 'run', id: 'child-7' } })
+          )
         )
       )
     );

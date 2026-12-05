@@ -9,7 +9,7 @@ import { runSteps } from '../src/run/steps.ts';
 import { queueVerbCall } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { begin } from '../src/workflow.ts';
-import { Subjects } from '../src/subjects.ts';
+import type { Subjects } from '../src/subjects.ts';
 import type { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';

@@ -1,4 +1,3 @@
-import { readSubjectEvents } from './fixtures.ts';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -21,7 +20,7 @@ import { begin } from '../src/workflow.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { findSubjects, readSubject, writeSubject, runSubjectRequest, SetStatus } from '../src/subjects.ts';
-import { fixture, plant, seeded } from './fixtures.ts';
+import { fixture, plant, seeded, readSubjectEvents } from './fixtures.ts';
 import { commit, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 
 const dirs: string[] = [];
