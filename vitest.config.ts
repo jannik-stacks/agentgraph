@@ -1,6 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { configDefaults, defineConfig } from 'vitest/config';
 
 for (const name of ['BASE', 'DIR', 'ISSUE', 'PROPOSALS', 'CONTEXT', 'REPLY', 'TRACES', 'RUN_TRACE', 'ITEM', 'FROM'])
@@ -140,7 +138,6 @@ export default defineConfig({
       AGENTGRAPH_MIN_FREE_GB: '0',
       AGENTGRAPH_AUTH: 'none',
       AGENTGRAPH_CONFIG: new URL('./examples/plugins/trackers/agentgraph.config.ts', import.meta.url).pathname,
-      AGENTGRAPH_DATA: join(tmpdir(), 'agentgraph-test-data'),
     },
     coverage: {
       provider: 'v8',
