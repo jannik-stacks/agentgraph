@@ -119,7 +119,7 @@ const setup = (sessions: number, holdSweep = false) => {
     const events = await Effect.runPromise(
       readSubjectEvents(cursor).pipe(Effect.provide(tracker(makeFolderLayer(where.tracker))))
     );
-    await Effect.runPromise(appendInboxEvents(where.data, events));
+    await Effect.runPromise(appendInboxEvents(where.data, events.map(({ call: _, ...m }) => m)));
     await takeStarts(where, services(where, []).run, graph);
     cursor = pickNewest(cursor, ...events.map(m => m.at)) ?? cursor;
     await Effect.runPromise(
@@ -260,14 +260,14 @@ describe('loop drives', () => {
             effect
           )
         );
-      loop.where.human('and hi', '2026-10-16T00:01:00.000Z');
+      loop.where.human('/agent', '2026-10-16T00:01:00.000Z');
       expect(await loop.poll()).toBe('2026-10-16T00:01:00.000Z');
       expect([loop.due(), ticks]).toEqual([[7], []]);
       const looked = loop.looked.length;
       await loop.poll();
       expect([loop.looked.length, loop.due(), ticks]).toEqual([looked, [7], []]);
       loop.ask('label');
-      say(loop.where, comment(9, 'morgan', true, 'go', '2026-10-16T00:02:00.000Z'));
+      say(loop.where, comment(9, 'morgan', true, '/agent', '2026-10-16T00:02:00.000Z'));
       const before = loop.cursors.length;
       await loop.poll();
       await vi.waitFor(() => expect(loop.opened).toHaveLength(1), { timeout: 20_000 });
