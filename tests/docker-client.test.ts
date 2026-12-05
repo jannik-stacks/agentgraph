@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { Cause, Effect, Exit, Layer, Logger, Redacted, type Scope, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -11,7 +12,7 @@ import {
   removeSharedMounts,
   createSharedMounts,
   readDependencySkeleton,
-  removeOrphanedVolumes,
+  removeOrphans,
   readCacheWriteCount,
 } from '../src/plugins/runners/env.ts';
 import {
@@ -149,7 +150,11 @@ describe('docker with a stand-in docker client', () => {
     )![1]!;
     const box = lines.find(line => line.includes(' --init '))!;
     const name = `${/--name (agentgraph-[a-f0-9]+)/.exec(box)![1]!}-tools`;
-    expect(networks).toContain(`network create --label com.docker.compose.project=agentgraph --internal ${name}`);
+    const owned = `--label agentgraph.layer=${startHeartbeat()}`;
+    expect(networks).toContain(
+      `network create --label com.docker.compose.project=agentgraph ${owned} --internal ${name}`
+    );
+    expect(lines.find(line => line.includes('--entrypoint socat'))).toContain(owned);
     expect(networks).toContain(`network connect --alias tools-run.internal ${name} ${relay}`);
     expect(box).toContain(`--network ${name} `);
     expect(box).not.toContain('HTTPS_PROXY');
@@ -1128,7 +1133,7 @@ describe('disk lifecycle', () => {
   });
 });
 
-describe('removeOrphanedVolumes', () => {
+describe('removeOrphans', () => {
   it('reports an error when docker does not answer in time', async () => {
     const bin = tmp('bin');
     writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexec sleep 5\n');
@@ -1137,8 +1142,28 @@ describe('removeOrphanedVolumes', () => {
     process.env.PATH = `${bin}${delimiter}${path}`;
     try {
       const started = Date.now();
-      await expect(removeOrphanedVolumes(200)).rejects.toThrow('docker volume');
+      await expect(removeOrphans(200)).rejects.toThrow('docker container');
       expect(Date.now() - started).toBeLessThan(3000);
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+
+  it('removes the tool relay and network a crashed run left behind', async () => {
+    const bin = tmp('bin');
+    const log = join(bin, 'log');
+    const dead = `0:gone:${hostname()}`;
+    writeFileSync(
+      join(bin, 'docker'),
+      `#!/bin/sh\necho "$@" >> ${log}\ncase "$1 $2" in\n  "container ls") echo "agentgraph-tools-a ${dead}";;\n  "network ls") echo "agentgraph-b-tools ${dead}";;\nesac\nexit 0\n`
+    );
+    chmodSync(join(bin, 'docker'), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}${delimiter}${path}`;
+    try {
+      await removeOrphans(5000);
+      expect(readFileSync(log, 'utf8')).toContain('rm -f agentgraph-tools-a');
+      expect(readFileSync(log, 'utf8')).toContain('network rm agentgraph-b-tools');
     } finally {
       process.env.PATH = path;
     }

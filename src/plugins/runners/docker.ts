@@ -24,7 +24,7 @@ import {
   readSecretValues,
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
-import { waitForLock } from '../../owner.ts';
+import { startHeartbeat, waitForLock } from '../../owner.ts';
 import { getCheckoutPaths, readWorktreeAdmin } from '../git.ts';
 import { sandboxPaths, Runner } from '../../sandbox.ts';
 import { engineRoot, isAgentBranch, makeHostEnv, readGit } from '../../git.ts';
@@ -479,9 +479,19 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
             });
             const relay = `agentgraph-tools-${randomBytes(6).toString('hex')}`;
             const alone = c.network === 'none' && `${name}-tools`;
+            const owned = `agentgraph.layer=${startHeartbeat()}`;
             if (alone)
               yield* Effect.acquireRelease(
-                docker(['network', 'create', '--label', 'com.docker.compose.project=agentgraph', '--internal', alone]),
+                docker([
+                  'network',
+                  'create',
+                  '--label',
+                  'com.docker.compose.project=agentgraph',
+                  '--label',
+                  owned,
+                  '--internal',
+                  alone,
+                ]),
                 () => docker(['network', 'rm', alone]).pipe(Effect.orElseSucceed(() => ''))
               );
             yield* Effect.acquireRelease(Effect.succeed(relay), name =>
@@ -493,6 +503,8 @@ export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
               '--rm',
               '--name',
               relay,
+              '--label',
+              owned,
               '--network',
               'agentgraph-egress',
               '--add-host',

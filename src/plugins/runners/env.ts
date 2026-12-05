@@ -664,23 +664,34 @@ export const removeSharedMounts = (sharedMounts: SharedMount[], timeout?: number
       )
     : Promise.resolve();
 
-const volumes = async (label: string, timeout?: number) =>
+const listOwned = async (kind: 'container' | 'network' | 'volume', timeout?: number) =>
   (
     await runDockerCli(
-      ['volume', 'ls', '--filter', `label=${label}`, '--format', `{{.Name}} {{.Label "${label}"}}`],
+      [
+        kind,
+        'ls',
+        ...(kind === 'container' ? ['-a'] : []),
+        '--filter',
+        'label=agentgraph.layer',
+        '--format',
+        `{{.Name${kind === 'container' ? 's' : ''}}} {{.Label "agentgraph.layer"}}`,
+      ],
       timeout
     )
   )
     .split('\n')
     .filter(Boolean)
-    .map(l => l.split(' ') as [string, string]);
-
-export const removeOrphanedVolumes = async (timeout = 600_000) => {
-  startHeartbeat();
-  const dead = (await volumes('agentgraph.layer', timeout))
+    .map(l => l.split(' ') as [string, string])
     .filter(([, owner]) => !isOwnerRunning(owner))
-    .map(([name]) => name)
-    .sort((a, b) => Number(b.endsWith('-o')) - Number(a.endsWith('-o')));
+    .map(([name]) => name);
+
+export const removeOrphans = async (timeout = 600_000) => {
+  startHeartbeat();
+  const relays = await listOwned('container', timeout);
+  if (relays.length) await runDockerCli(['rm', '-f', ...relays], timeout);
+  const networks = await listOwned('network', timeout);
+  if (networks.length) await runDockerCli(['network', 'rm', ...networks], timeout);
+  const dead = (await listOwned('volume', timeout)).sort((a, b) => Number(b.endsWith('-o')) - Number(a.endsWith('-o')));
   if (dead.length) await runDockerCli(['volume', 'rm', '-f', ...dead], timeout);
-  return dead.length;
+  return relays.length + networks.length + dead.length;
 };
