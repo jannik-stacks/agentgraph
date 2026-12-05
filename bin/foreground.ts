@@ -23,9 +23,9 @@ export const runServed = async (
     Object.entries(served.instancesChanged ?? {}).map(([plugin, tell]) => [
       plugin,
       async more => {
-        const told = (await tell(more)) as { due?: number } | undefined;
-        if (told?.due !== undefined) due = Math.min(due ?? Infinity, told.due);
-        return told;
+        const result = (await tell(more)) as { due?: number } | undefined;
+        if (result?.due !== undefined) due = Math.min(due ?? Infinity, result.due);
+        return result;
       },
     ])
   );
