@@ -14,7 +14,8 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { addTestHook, reply, start, loadShippedGraph } from './fixtures.ts';
 import { findIssueDir, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { write, writePlugin, makeIssueSubject } from './kit.ts';
-import { readTrace, world, driveStored } from './world.ts';
+import { readChecks, readTrace, world, driveStored } from './world.ts';
+import { runLaterChecks } from '../src/run/check.ts';
 import { readSubject } from '../src/subjects.ts';
 import { type SessionSpec } from '../src/schemas.ts';
 import type { Graph } from '../src/folder.ts';
@@ -294,7 +295,11 @@ export default definePlugin({
       await Effect.runPromise(runUnaskedStatusHooks(graph, [done!]).pipe(Effect.provide(layer)));
       return { opened: readOpened(), events: readEvents() };
     };
-    return { done, listed, opened, issue, asked, events, retry };
+    const later = async (names: string[]) => {
+      await Effect.runPromise(runLaterChecks(graph, id, names).pipe(Effect.provide(layer)));
+      return readChecks(where.data, id).flatMap(e => (e.later ? [{ check: e.check.check, pass: e.check.pass }] : []));
+    };
+    return { done, listed, opened, issue, asked, events, retry, later };
   };
 
   it('opens the pull request the agent asked for with folder_openPr once the step passes', async () => {
@@ -359,6 +364,22 @@ export default definePlugin({
     );
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(events).toContain('Added hello.');
+  });
+
+  it('keeps the drafts and proposals a step froze for checks run after the run ended', async () => {
+    const { done, later } = await runOpening(
+      'tool-later',
+      '  implement: { agent: implementor, checks: [drafted] }',
+      [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }],
+      ['folder.comment'],
+      '',
+      {
+        'checks/drafted.md':
+          '---\nrun: grep -q Added "$AGENTGRAPH_DRAFTS" && grep -q push "$AGENTGRAPH_PROPOSALS"\nmode: block\n---\n',
+      }
+    );
+    expect(done).toMatchObject({ status: 'done' });
+    expect(await later(['drafted'])).toEqual([{ check: 'drafted', pass: true }]);
   });
 
   it('lands the drafts of a step once when a status hook fails on that step and is asked again', async () => {

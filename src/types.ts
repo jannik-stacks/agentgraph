@@ -1,7 +1,7 @@
 import { Schema, Struct, type Types } from 'effect';
 import { Applied, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
 import { JsonValue, PluginMetadata, ownerPattern } from './meta.ts';
-import { OptionalText } from './proposal.ts';
+import { OptionalText, Proposal } from './proposal.ts';
 import {
   NonNegativeInt,
   Positive,
@@ -182,6 +182,13 @@ export const Trace = Schema.Union([
   }),
   Schema.Struct({ ...LineFields, applied: Applied }),
   Schema.Struct({ ...LineFields, plugin: Schema.NonEmptyString, data: JsonValue }),
+  Schema.Struct({
+    ...LineFields,
+    frozen: Schema.Struct({
+      proposals: Schema.Array(Proposal),
+      drafts: Schema.Array(Schema.Struct({ plugin: Schema.String, draft: Schema.Unknown })),
+    }),
+  }),
   Schema.Struct({
     ...LineFields,
     outcome: Outcome,

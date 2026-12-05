@@ -76,7 +76,7 @@ type AttemptOutput = Checkout & {
   subject?: Subject;
   context: string;
   reply: string;
-  proposals: Proposal[];
+  proposals: readonly Proposal[];
   drafts?: readonly unknown[];
   answers?: Run['answers'];
   moved?: { from: string; text: string };
@@ -393,7 +393,7 @@ const caught = <A, R>(e: Effect.Effect<A, SandboxError | SessionStop | TrackerEr
     err._tag === 'StoreError' ? Effect.fail(err) : Effect.succeed({ findings: formatFailure(err) })
   );
 
-const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
+const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string, lines: readonly Trace[]) =>
   Effect.gen(function* () {
     const sandbox = yield* Sandbox;
     const made = yield* sandbox.checkout(traces ? {} : { run: run.id }, graph);
@@ -407,6 +407,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
       context: formatParagraphs([run.title, run.body]),
       reply,
       proposals: [],
+      ...lines.flatMap(t => ('frozen' in t ? [t.frozen] : [])).at(-1),
       ...(run.answers && { answers: run.answers }),
     };
     yield* writeCheckFiles(left, true);
@@ -427,8 +428,8 @@ export const runChecksOnEndedRun = (
       lines.flatMap(t => ('sessionEvent' in t && t.sessionEvent.type === 'end' ? [t.sessionEvent.final] : [])).at(-1) ??
       '';
     const opened = {
-      traces: yield* Effect.cached(caught(reopen(graph, run, true, reply))),
-      files: yield* Effect.cached(caught(reopen(graph, run, false, reply))),
+      traces: yield* Effect.cached(caught(reopen(graph, run, true, reply, lines))),
+      files: yield* Effect.cached(caught(reopen(graph, run, false, reply, lines))),
     };
     const traced = lines.some(t => 'session' in t);
     const runEnded = (check: Graph['checks'][string] | undefined, name: string) =>

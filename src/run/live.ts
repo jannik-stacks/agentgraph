@@ -6,7 +6,7 @@ import { sent } from '../requests.ts';
 import { startTraceWatch, Store, type StoreError } from '../store.ts';
 import { Subjects } from '../subjects.ts';
 import { formatCause } from '../read.ts';
-import { type Run } from '../types.ts';
+import { type Run, type Trace } from '../types.ts';
 import { SessionStop } from '../schemas.ts';
 import { makeInfraError } from '../exec.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';
@@ -35,7 +35,7 @@ export const readRunView = (graph: Graph, run: Run) =>
 export const runDraftHooks = (graph: Graph, run: Run, passed?: true) =>
   Effect.gen(function* () {
     const input = { run: yield* readRunView(graph, run), ...(passed && { passed }) };
-    const frozen: { plugin: string; draft: unknown }[] = [];
+    const frozen: Extract<Trace, { frozen: unknown }>['frozen']['drafts'][number][] = [];
     for (const hook of yield* readHooks(graph)) {
       if (!hook.drafts) continue;
       const drafts = yield* runHook(

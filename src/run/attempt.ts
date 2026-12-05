@@ -545,6 +545,12 @@ export const runAttempt = (
       return { failure: makeInfraError(`the agent is blocked: ${blocked.runner}`), run: tried, tree };
     if ('outcome' in verdict) return done(verdict.outcome, tried);
     const { world, back, problems, answered } = verdict;
+    if (!answered)
+      yield* store.trace(run.id, {
+        at: new Date().toISOString(),
+        step: step.name,
+        frozen: { proposals: world, drafts },
+      });
     const checked = answered
       ? { outcome: { kind: 'pass' } as const }
       : yield* Effect.raceFirst(
