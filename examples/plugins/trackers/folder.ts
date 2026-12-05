@@ -136,6 +136,11 @@ const takeStarts = definePlugin({
           const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
           first = false;
           await takeStartEvents(starts, events, { dir, since });
+          for (const n of new Set(events.filter(m => m.trusted && !m.bot).map(m => m.issue)))
+            for (const r of await call(engine.listRuns, { instance: i.name, subject: String(n), live: true }))
+              await call(engine.wakeRun, { id: r.id, instance: i.name }).catch((e: unknown) => {
+                if (!(e instanceof Refused)) throw e;
+              });
         };
         const watch = (poke: () => void) => watchEdits(tracker.dir, poke);
         const from = async () =>
