@@ -505,9 +505,10 @@ describe('start with one issue', () => {
     });
     const parked = await main({ ...one, setup: await readTestSetup(env) }, doubles);
     expect(parked.map(r => [r.step, r.status, r.tries])).toEqual([['merge', 'waiting', 0]]);
-    expect(parked[0]!.meta).toEqual({
-      ...one.meta,
-      limits: { minutes: { value: 20 }, usdPerRun: { value: 2 } },
+    expect(parked[0]!.meta).toEqual(one.meta);
+    expect(JSON.parse(readFileSync(join(where.data, 'plugins', 'limits', `${parked[0]!.id}.json`), 'utf8'))).toEqual({
+      minutes: { value: 20 },
+      usdPerRun: { value: 2 },
     });
     const started = readRunLabels(where.data, parked[0]!.id);
     await Effect.runPromise(writeRunLabels(where.data, parked[0]!.id, { arm: null, note: 'flaky' }));
