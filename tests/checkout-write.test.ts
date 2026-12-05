@@ -4,11 +4,19 @@ import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { makeSubjectsLayer, WriteSubject, writeSubject } from '../src/subjects.ts';
+import {
+  makeSubjectsLayer,
+  runSubjectRequest,
+  SettleSubject,
+  TrackerError,
+  WriteSubject,
+  writeSubject,
+} from '../src/subjects.ts';
 import type { Checkout } from '../src/types.ts';
 import { tmp } from './kit.ts';
 
-type Write = NonNullable<Parameters<typeof makeSubjectHandlers>[0]['write']>;
+type Handlers = Parameters<typeof makeSubjectHandlers>[0];
+type Write = NonNullable<Handlers['write']>;
 
 const seen = tmp('checkout-seen');
 const makeWork = (dir = seen): Checkout => ({
@@ -19,8 +27,8 @@ const makeWork = (dir = seen): Checkout => ({
 });
 const proposal: Proposal = { kind: 'comment', body: 'hi' };
 
-const makeTracker = (write: Write) => {
-  const handles = makeSubjectHandlers({ write });
+const makeTracker = (write: Write, more: Handlers = {}) => {
+  const handles = makeSubjectHandlers({ write, ...more });
   const table = makeHandlers([{ name: 'memo', handles }]);
   const tracker = { plugin: 'memo' };
   return makeSubjectsLayer(
@@ -95,4 +103,103 @@ it('refuses a checkout in a write a plugin sends', async () => {
   await expect(host('hook', binding).call(WriteSubject, { proposal, checkout: makeWork() })).rejects.toThrow(
     'only the engine sends'
   );
+});
+
+const link = { run: 'run-7', step: 'fix' };
+const pushed = { branch: 'agentgraph/7', base: 'main', tree: 't1', ok: true };
+const settle = async (
+  writes: Proposal[],
+  more: Partial<Parameters<typeof runSubjectRequest<typeof SettleSubject>>[2]> = {},
+  findWrite?: Handlers['findWrite']
+) => {
+  const sent: { subject: string; operation: string; proposal: Proposal; mark: string | undefined }[] = [];
+  const layer = makeTracker(({ proposal, link }, host) => {
+    if ('body' in proposal && proposal.body === 'down') return Effect.fail(new TrackerError({ message: 'down' }));
+    sent.push({ subject: host.subject.id, operation: host.operation, proposal, mark: link?.operation });
+    return Effect.succeed({ proposal, ok: true });
+  }, findWrite && { findWrite });
+  const { applied, error } = await Effect.runPromise(
+    runSubjectRequest(SettleSubject, 7, {
+      writes: writes.map((proposal, i) => ({ proposal, operation: `op${i}` })),
+      link,
+      ...more,
+    }).pipe(Effect.provide(layer))
+  );
+  return { sent, applied, error };
+};
+
+it('places each reply where the run was woken and writes it under its own operation', async () => {
+  const { sent, applied } = await settle(
+    [
+      { kind: 'comment', body: 'Done.' },
+      { kind: 'comment', body: 'Fixed.', under: 'r2' },
+      { kind: 'label', add: ['x'] },
+    ],
+    {
+      replyTo: [
+        { issue: 8, under: 'r1' },
+        { issue: 8, under: 'r2' },
+      ],
+      to: 8,
+    }
+  );
+  expect(sent).toEqual([
+    { subject: '8', operation: 'op0', mark: 'op0', proposal: { kind: 'comment', body: 'Done.', under: 'r1' } },
+    { subject: '8', operation: 'op1', mark: 'op1', proposal: { kind: 'comment', body: 'Fixed.', under: 'r2' } },
+    { subject: '7', operation: 'op2', mark: 'op2', proposal: { kind: 'label', add: ['x'] } },
+  ]);
+  expect(applied.map(a => a.issue)).toEqual([8, 8, 7]);
+});
+
+it('answers each aside reply on the comment its key names', async () => {
+  const { sent } = await settle([{ kind: 'comment', body: 'Yes.', under: '8:e2' }], {
+    replyTo: [
+      { issue: 7, id: 'c1' },
+      { issue: 8, id: 'e2', under: 'r2' },
+    ],
+    aside: true,
+  });
+  expect(sent.map(s => [s.subject, s.proposal])).toEqual([['8', { kind: 'comment', body: 'Yes.', under: 'r2' }]]);
+});
+
+it('after a failed push writes only thread replies, each with a note, and refuses the rest', async () => {
+  const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
+  const pull: Proposal = { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 't', body: 'b' };
+  const { sent, applied } = await settle(
+    [{ kind: 'comment', body: 'Fixed.', under: 'r1' }, { kind: 'comment', body: 'Landed.' }, pull],
+    { pushed: { ...pushed, ok: false }, replyTo: [{ issue: 8, under: 'r1' }] }
+  );
+  expect(sent.map(s => s.proposal)).toEqual([{ kind: 'comment', body: `Fixed.\n\n${unpushed}`, under: 'r1' }]);
+  expect(applied.slice(1).map(a => [a.ok, a.reason])).toEqual([
+    [false, 'push failed; not applied'],
+    [false, 'push failed; not applied'],
+  ]);
+});
+
+it('opens a pull request only from the branch the engine pushed and checked', async () => {
+  const pull: Proposal = { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 't', body: 'b' };
+  const opened = async (more: Parameters<typeof settle>[1]) => (await settle([pull], more)).applied[0]!;
+  expect(await opened({ pushed })).toMatchObject({ ok: true });
+  expect(await opened({})).toMatchObject({ ok: false });
+  expect(await opened({ pushed: { ...pushed, branch: 'agentgraph/8' } })).toMatchObject({ ok: false });
+});
+
+it('returns the post an operation already landed instead of writing it again', async () => {
+  const proposal: Proposal = { kind: 'comment', body: 'Done.' };
+  const { sent, applied } = await settle([proposal], {}, (_, { operation }) =>
+    Effect.succeed(operation === 'op0' ? { proposal, ok: true, url: 'u1' } : undefined)
+  );
+  expect(sent).toEqual([]);
+  expect(applied).toEqual([{ proposal, ok: true, url: 'u1', issue: 7 }]);
+});
+
+it('hands back the writes that landed before one failed, with its error', async () => {
+  const { sent, applied, error } = await settle([
+    { kind: 'comment', body: 'Done.' },
+    { kind: 'comment', body: 'down' },
+    { kind: 'label', add: ['x'] },
+  ]);
+  expect(sent.map(s => s.proposal)).toEqual([{ kind: 'comment', body: 'Done.' }]);
+  expect(applied).toEqual([{ proposal: { kind: 'comment', body: 'Done.' }, ok: true, issue: 7 }]);
+  expect(error?.message).toBe('down');
 });

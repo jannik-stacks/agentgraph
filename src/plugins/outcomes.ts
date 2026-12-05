@@ -3,12 +3,14 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
 import type { RequestContext } from '../define.ts';
-import { type Applied, findBranchPull, findLabelRefusal, findMergeRefusal, pickCommentPlaces } from '../event.ts';
+import { type Applied, findBranchPull, findLabelRefusal, findMergeRefusal } from '../event.ts';
 import { isRecord } from '../meta.ts';
 import { CommentId, type Proposal } from '../proposal.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 import { engine, Refused, type RunView } from '../requests.ts';
+import type { PushReceipt } from '../types.ts';
 import { formatParagraphs } from '../workflow.ts';
+import { pickCommentPlaces } from './posts.ts';
 import { type Open, findTracker, runLocked, type StatusTracker, StatusSettings } from './status.ts';
 
 const Names = Schema.optionalKey(Schema.Array(Schema.String));
@@ -47,6 +49,7 @@ type Pending = { [T in Tool]: { tool: T; input?: Input<T> } }[Tool] & {
   attempt: string;
   issue: number;
   operation: string;
+  pushed?: typeof PushReceipt.Type;
 };
 type Frozen = { attempt: string; step: string; ensure?: Required; drafts: (Draft & { issue: number })[] };
 type Stored = { drafts?: (Draft & { attempt: string })[]; frozen?: Frozen; pending?: Pending[] };
@@ -89,6 +92,11 @@ const readPlace = (run: View) => {
   return { branch: run.branch, base };
 };
 
+const readPushed = (run: View, { pushed }: Pending) => {
+  if (!pushed?.branch) throw new Refused({ reason: `run ${run.id} has no checked push to open a pull request from` });
+  return { branch: pushed.branch, base: pushed.base };
+};
+
 const findPr = async (tracker: StatusTracker, branch: string, state: 'open' | 'closed' = 'open') =>
   findBranchPull(await Effect.runPromise(tracker.find({ state, branch })), branch);
 
@@ -111,10 +119,10 @@ const formatPullBody = (body: string, replaces?: number, stacksOn?: number) =>
     stacksOn && `Stacks on #${stacksOn}`,
   ]);
 
-const makePullRequest = async (run: View, draft: Input<'openPr'> | undefined, tracker: StatusTracker, c: Context) => {
-  const { branch, base } = readPlace(run);
+const makePullRequest = async (run: View, p: Pending & { tool: 'openPr' }, tracker: StatusTracker, c: Context) => {
+  const { branch, base } = readPushed(run, p);
   const n = run.subject.id;
-  const { title, body } = draft ?? { title: run.title ?? `#${n}`, body: `Closes #${n}` };
+  const { title, body } = p.input ?? { title: run.title ?? `#${n}`, body: `Closes #${n}` };
   const replaces = await findReplaced(run, tracker, c.call).catch(() => undefined);
   return {
     kind: 'pull_request',
@@ -127,8 +135,8 @@ const makePullRequest = async (run: View, draft: Input<'openPr'> | undefined, tr
 
 const makeProposal = async (run: View, p: Pending, tracker: StatusTracker, c: Context) => {
   if (p.tool !== 'openPr') return { kind: p.tool, ...p.input } as Proposal;
-  if (p.by === 'plugin' && (await findPr(tracker, readPlace(run).branch))) return undefined;
-  return makePullRequest(run, p.input, tracker, c);
+  if (p.by === 'plugin' && (await findPr(tracker, readPushed(run, p).branch))) return undefined;
+  return makePullRequest(run, p, tracker, c);
 };
 
 const writePending = async (run: View, p: Pending, tracker: StatusTracker, c: Context) => {
@@ -241,9 +249,14 @@ const placeDrafts = <D extends Pick<Pending, 'tool' | 'input'>>(run: View, draft
     drafts.map(d => ({ kind: d.tool, ...d.input }) as Proposal)
   ).map(([issue, { kind: _kind, ...input }], i) => ({ ...drafts[i]!, ...(drafts[i]!.input && { input }), issue }));
 
-const pickPending = (run: View, { attempt, step, ensure = [], drafts }: Frozen, log: Context['log']) => {
+const pickPending = (
+  run: View,
+  { attempt, step, ensure = [], drafts }: Frozen,
+  pushed: typeof PushReceipt.Type,
+  log: Context['log']
+) => {
   const make = (draft: Pick<Pending, 'tool' | 'input' | 'issue'>, by: Pending['by']) =>
-    ({ ...draft, by, step, attempt, operation: randomUUID() }) as Pending;
+    ({ ...draft, by, step, attempt, operation: randomUUID(), ...(draft.tool === 'openPr' && { pushed }) }) as Pending;
   const has = (tool: Tool) => drafts.some(d => d.tool === tool);
   const made: Pick<Pending, 'tool' | 'input'>[] = [];
   if (ensure.includes('openPr') && !has('openPr')) made.push({ tool: 'openPr' });
@@ -272,14 +285,14 @@ const trimPending = (pending: Pending[], newer: Pending) => pending.flatMap(o =>
 
 const addPending = (pending: Pending[], newer: Pending) => [...trimPending(pending, newer), newer];
 
-export const takeDrafts = async (run: View, c: Context, passed?: boolean) => {
+export const takeDrafts = async (run: View, c: Context, passed?: typeof PushReceipt.Type) => {
   const { attempt } = run;
   if (!attempt || !(await findTracker(run, c))) return [];
   const ensure = passed ? undefined : (await readTrackerKey(c.plugin, run, c.claim)).ensure;
   let taken: Draft[] = [];
   await changeStored(c.files.dir, run, ({ drafts = [], frozen, pending = [], ...stored }) => {
     if (passed && frozen?.attempt !== attempt) return undefined;
-    if (passed) return { ...stored, pending: pickPending(run, frozen!, c.log).reduce(addPending, pending) };
+    if (passed) return { ...stored, pending: pickPending(run, frozen!, passed, c.log).reduce(addPending, pending) };
     taken = drafts.flatMap(({ attempt: by, ...d }) => (by === attempt ? [d as Draft] : []));
     const placed = placeDrafts(run, taken);
     return { ...stored, pending, frozen: { attempt, step: run.step, ...(ensure && { ensure }), drafts: placed } };

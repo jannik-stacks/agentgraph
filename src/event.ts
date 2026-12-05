@@ -157,7 +157,7 @@ export const formatEventKey = (
 ) => `${issue}:${m.comment?.id || m.id}`;
 
 export const ReplyPlace = Schema.Struct({ issue: PositiveInt, id: OptionalText, under: OptionalText });
-type Replies = { readonly replyTo?: readonly (typeof ReplyPlace.Type)[] };
+export type Replies = { readonly replyTo?: readonly (typeof ReplyPlace.Type)[] };
 
 export const findAnswered = ({ replyTo = [] }: Replies, key?: string) =>
   replyTo.find(s => (key === undefined ? replyTo.length === 1 : formatEventKey(s.issue, s) === key));
@@ -165,32 +165,4 @@ export const findAnswered = ({ replyTo = [] }: Replies, key?: string) =>
 export const findAnsweredKey = (run: Replies, key?: string) => {
   const a = findAnswered(run, key);
   return a && formatEventKey(a.issue, a);
-};
-
-export const pickCommentPlaces = (
-  run: Replies & { readonly subject: Subject },
-  proposals: readonly Proposal[],
-  to?: number,
-  aside?: boolean
-) => {
-  const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
-  const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));
-  const n = readIssueNumber(run.subject);
-  const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? n }];
-  const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
-  return proposals.map((p): [number, Proposal, string | undefined] => {
-    if (p.kind !== 'comment') return [n, p, undefined];
-    const answered = aside ? findAnswered(run, p.under) : undefined;
-    if (answered) {
-      const { under: _under, ...reply } = p;
-      return [
-        answered.issue,
-        answered.under === undefined ? reply : { ...reply, under: answered.under },
-        formatEventKey(answered.issue, answered),
-      ];
-    }
-    return p.under !== undefined
-      ? [run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p, undefined]
-      : [place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }, undefined];
-  });
 };

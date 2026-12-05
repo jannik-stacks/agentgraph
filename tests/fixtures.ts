@@ -1,13 +1,14 @@
-import type { Event, EventCall, Subject, VerbCall } from '../src/event.ts';
+import type { Applied, Event, EventCall, Subject, VerbCall } from '../src/event.ts';
+import { whyUnsettled } from '../src/plugins/subjects.ts';
 import { limits } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';
-import { Subjects, type TrackerError } from '../src/subjects.ts';
+import { SettleSubject, Subjects, type TrackerError, WriteSubject } from '../src/subjects.ts';
 import { ReadEvents } from '../src/plugins/requests.ts';
 import type { Rpc } from 'effect/rpc';
 import type { PluginRequest } from '../src/requests.ts';
 import type { SessionEvent, Check } from '../src/schemas.ts';
-import { Effect, Layer } from 'effect';
+import { Effect, Exit, Layer } from 'effect';
 import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
@@ -356,12 +357,33 @@ export const wrapRequest =
       send: Effect.Effect<Rpc.Success<R>, TrackerError>
     ) => Effect.Effect<Rpc.Success<R>, TrackerError>
   ) =>
-  (s: Subjects['Service']): Subjects['Service'] => ({
-    ...s,
-    send: (sent, payload, subject, operation) =>
-      sent._tag === request._tag
-        ? (wrap(payload as never, subject, s.send(sent, payload, subject, operation) as never) as never)
-        : s.send(sent, payload, subject, operation),
-  });
+  (s: Subjects['Service']): Subjects['Service'] => {
+    const splitSettle = (settle: Rpc.Payload<typeof SettleSubject>, subject?: Subject, operation?: string) =>
+      Effect.gen(function* () {
+        const applied: Applied[] = [];
+        for (const one of settle.writes) {
+          const sent = s.send(SettleSubject, { ...settle, writes: [one] }, subject, operation);
+          const landed = Effect.flatMap(sent, r => (r.error ? Effect.fail(r.error) : Effect.succeed(r.applied[0]!)));
+          const write = { proposal: one.proposal, link: { ...settle.link, operation: one.operation } };
+          const exit = yield* Effect.exit(
+            whyUnsettled(one.proposal, settle.pushed)
+              ? landed
+              : (wrap(write as never, subject, landed as never) as Effect.Effect<Applied, TrackerError>)
+          );
+          if (Exit.isFailure(exit)) return { applied, error: yield* Effect.flip(exit) };
+          applied.push(exit.value);
+        }
+        return { applied };
+      });
+    return {
+      ...s,
+      send: (sent, payload, subject, operation) =>
+        sent._tag === request._tag
+          ? (wrap(payload as never, subject, s.send(sent, payload, subject, operation) as never) as never)
+          : request._tag === WriteSubject._tag && sent._tag === SettleSubject._tag
+            ? (splitSettle(payload as never, subject, operation) as never)
+            : s.send(sent, payload, subject, operation),
+    };
+  };
 
 export const readSubjectEvents = (cursor: string) => Effect.flatMap(Subjects, s => s.send(ReadEvents, { cursor }));

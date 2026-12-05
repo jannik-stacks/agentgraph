@@ -184,7 +184,7 @@ const writeRefusals = (s: SyncState, run: Run, comments: readonly Event[], why: 
         ...(under && { under }),
       } as const;
       const op = getReplyKey(run.id, formatEventKey(m.issue, m), 'refuse');
-      const posted = yield* writeOnce(run, m.issue, op, writeSubject(m.issue, reply), reply).pipe(
+      const posted = yield* writeOnce(run, m.issue, op, writeSubject(m.issue, reply)).pipe(
         useRunLink(run),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`refusal for run ${run.id}`, e), undefined))
       );

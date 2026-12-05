@@ -25,7 +25,7 @@ An agent's `returns` grants proposal kinds. It can also ask or use a configured 
 
 ## Proposal order
 
-The engine checks grants before it acts. A question skips checks and other writes. Otherwise checks run first. A blocking failure retries the step. A successful `back` returns without writes. The engine validates dispatch and tell targets, delivers tells, applies pushes before other tracker writes, files issues, then starts the child. It records successful writes so a retry can reuse them. A failed push can still deliver a thread reply that reports the failure. <!-- code: src/run/attempt.ts#pickTryOutcome src/run/attempt.ts#runAttempt src/run/settle.ts#writeOnce src/run/settle.ts#writeProposals -->
+The engine checks grants before it acts. A question skips checks and other writes. Otherwise checks run first. A blocking failure retries the step. A successful `back` returns without writes. The engine validates dispatch and tell targets, delivers tells, applies pushes, hands the other tracker writes with a push receipt to the tracker, files issues, then starts the child. The tracker decides where each comment lands. The engine records successful writes so a retry can reuse them. A failed push can still deliver a thread reply that reports the failure. <!-- code: src/run/attempt.ts#pickTryOutcome src/run/attempt.ts#runAttempt src/run/settle.ts#writeOnce src/run/settle.ts#writeProposals src/plugins/posts.ts#pickCommentPlaces -->
 
 ## Pushes
 

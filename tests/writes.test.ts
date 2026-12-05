@@ -13,7 +13,7 @@ test('a retry after a crash between the post and its receipt posts once', async 
   const run = fresh();
   const question = { kind: 'comment', body: 'Which greeting?' } as const;
   const key = getOperationKey(run, 7, question, 'question');
-  const ask = writeOnce(run, 7, key, writeSubject(7, question), question).pipe(useRunLink(run));
+  const ask = writeOnce(run, 7, key, writeSubject(7, question)).pipe(useRunLink(run));
   const store = fileStore(where.data);
   const crashing = Layer.effect(
     Store,

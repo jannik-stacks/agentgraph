@@ -1,4 +1,13 @@
-import { type Applied, labelPrefix, makeStudioRunUrl, type RunLink } from '../event.ts';
+import {
+  type Applied,
+  findAnswered,
+  labelPrefix,
+  makeStudioRunUrl,
+  readIssueNumber,
+  type Replies,
+  type RunLink,
+  type Subject,
+} from '../event.ts';
 import { type IssueStatus, issueStatuses } from './status.ts';
 import type { Proposal } from '../proposal.ts';
 
@@ -78,3 +87,27 @@ export const removeRunLink = (body: string) =>
     .replace(/<details><summary>(?:<a href="[^"]*">⁂<\/a>|⁂)<\/summary>\s*<\/details>/g, '')
     .replace(/\s*⁂\s*$/, '')
     .trimEnd();
+
+export const pickCommentPlaces = (
+  run: Replies & { readonly subject: Subject },
+  proposals: readonly Proposal[],
+  to?: number,
+  aside?: boolean
+) => {
+  const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
+  const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));
+  const n = readIssueNumber(run.subject);
+  const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? n }];
+  const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
+  return proposals.map((p): [number, Proposal] => {
+    if (p.kind !== 'comment') return [n, p];
+    const answered = aside ? findAnswered(run, p.under) : undefined;
+    if (answered) {
+      const { under: _under, ...reply } = p;
+      return [answered.issue, answered.under === undefined ? reply : { ...reply, under: answered.under }];
+    }
+    return p.under !== undefined
+      ? [run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p]
+      : [place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }];
+  });
+};

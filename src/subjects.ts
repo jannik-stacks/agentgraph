@@ -6,7 +6,7 @@ import { Flag } from './exec.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
 import { Proposal } from './proposal.ts';
 import type { PluginRequest } from './requests.ts';
-import { Checkout } from './types.ts';
+import { Checkout, Checkpoint, PushReceipt } from './types.ts';
 
 const { TaggedError: makeErrorClass } = Schema;
 export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError', {
@@ -69,6 +69,19 @@ export const WriteSubject = Rpc.make('subject.write', {
 export const FindWrite = Rpc.make('subject.findWrite', {
   payload: { proposal: Proposal },
   success: Schema.UndefinedOr(Applied),
+  error: TrackerError,
+});
+
+export const SettleSubject = Rpc.make('subject.settle', {
+  payload: {
+    writes: Schema.Array(Schema.Struct({ proposal: Proposal, operation: Schema.String })),
+    link: RunLink,
+    replyTo: Checkpoint.fields.replyTo,
+    to: Schema.optionalKey(PositiveInt),
+    aside: Flag,
+    pushed: Schema.optionalKey(PushReceipt),
+  },
+  success: Schema.Struct({ applied: Schema.Array(Applied), error: Schema.optionalKey(TrackerError) }),
   error: TrackerError,
 });
 

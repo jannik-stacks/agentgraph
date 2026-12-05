@@ -101,7 +101,7 @@ export const createIssues = (graph: Graph, w: Workflow, run: Run, children: Issu
             ?.number;
       if (same !== undefined) {
         const comment: Proposal = { kind: 'comment', body: [p.body, links].join('\n\n') };
-        applied.push(yield* writeOnce(run, same, key, writeSubject(same, comment), comment));
+        applied.push(yield* writeOnce(run, same, key, writeSubject(same, comment)));
         numbers.push(same);
         continue;
       }
@@ -111,7 +111,7 @@ export const createIssues = (graph: Graph, w: Workflow, run: Run, children: Issu
         body: formatParagraphs([p.body, links]),
         ...(isPart(p) ? { parent: n, labels: [`size/${p.size}`] } : { labels: [p.relation] }),
       };
-      const a = yield* writeOnce(run, n, key, writeSubject(n, filed), filed);
+      const a = yield* writeOnce(run, n, key, writeSubject(n, filed));
       applied.push(a);
       if (!a.ok) break;
       numbers.push(Number(a.id));
@@ -119,9 +119,7 @@ export const createIssues = (graph: Graph, w: Workflow, run: Run, children: Issu
     const parts = numbers.filter((_, i) => isPart(children[i]!));
     if (parts.length === 0) return applied;
     const summary: Proposal = { kind: 'comment', body: `Split into:\n\n${parts.map(n => `- [ ] #${n}`).join('\n')}` };
-    applied.push(
-      yield* writeOnce(run, n, getOperationKey(run, n, summary, 'file-summary'), writeSubject(n, summary), summary)
-    );
+    applied.push(yield* writeOnce(run, n, getOperationKey(run, n, summary, 'file-summary'), writeSubject(n, summary)));
     for (const [i, k] of numbers.entries()) {
       const p = children[i]!;
       if (!isPart(p) || p.size !== 'XL' || depth + 1 >= deepest) continue;

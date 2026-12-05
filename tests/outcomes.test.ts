@@ -33,6 +33,8 @@ const run = (step: string, more: object = {}) =>
     ...more,
   }) as unknown as View;
 
+const pushed = { branch: 'agentgraph/7', base: 'main', tree: 't1', ok: true };
+
 type Call = (request: { _tag: string }, payload: unknown) => Promise<unknown>;
 
 const placed = (step: string) => run(step, { branch: 'agentgraph/7', checkout: { base: 'main' } });
@@ -86,7 +88,7 @@ const makeWorld = (
     JSON.parse(readFileSync(join(files.dir, 'outcomes', instance, 'r1.json'), 'utf8'));
   const pass = async (from: View, to: View) => {
     await takeDrafts(from, context);
-    await takeDrafts(from, context, true);
+    await takeDrafts(from, context, pushed);
     await writeOutcomes(to, context);
   };
   return { written, traced, lines, tracker, call, files, context, tools, at, stored, pass };
@@ -129,7 +131,7 @@ describe('required outcomes', () => {
       { ...w.at(stacked('implement')), call: call as never }
     );
     await takeDrafts(stacked('implement'), context);
-    await takeDrafts(stacked('implement'), context, true);
+    await takeDrafts(stacked('implement'), context, pushed);
     await writeOutcomes(stacked('merge'), context);
     expect(w.written.map(x => x.proposal)).toEqual([
       {
@@ -250,6 +252,19 @@ describe('required outcomes', () => {
     expect(w.written.map(x => x.proposal.kind)).toEqual(['pull_request']);
   });
 
+  it('opens no pull request without a branch the engine pushed and checked', async () => {
+    const w = makeWorld({ current: () => placed('merge'), ensure: ['openPr'] });
+    const { branch: _branch, ...unpushed } = pushed;
+    await takeDrafts(placed('implement'), w.context);
+    await takeDrafts(placed('implement'), w.context, unpushed);
+    await writeOutcomes(placed('merge'), w.context);
+    expect(w.written).toEqual([]);
+    expect(w.stored().pending).toHaveLength(1);
+    expect(w.lines).toEqual([
+      'openPr for run r1: run r1 has no checked push to open a pull request from; tried again on the next poll',
+    ]);
+  });
+
   it('lets a newer label write replace an older pending one', async () => {
     let down = true;
     const w = makeWorld({ refuse: () => (down ? 'down' : undefined) });
@@ -318,7 +333,7 @@ describe('required outcomes', () => {
     await writeOutcomes(run('implement', { steps }), w.context);
     await w.tools.issue.run({ title: 'First', body: '' }, w.at(run('implement', { steps })));
     await takeDrafts(run('implement', { steps }), w.context);
-    await takeDrafts(run('implement', { steps }), w.context, true);
+    await takeDrafts(run('implement', { steps }), w.context, pushed);
     const next = run('review', { steps, attempt: 'a2' });
     await w.tools.issue.run({ title: 'Second', body: '' }, w.at(next));
     await takeDrafts(next, w.context);
@@ -348,7 +363,7 @@ describe('required outcomes', () => {
     await writeOutcomes(replying('implement'), w.context);
     await w.tools.comment.run({ body: 'Fixed.', under: 'c5' }, w.at(replying('implement')));
     await takeDrafts(replying('implement'), w.context);
-    await takeDrafts(run('implement'), w.context, true);
+    await takeDrafts(run('implement'), w.context, pushed);
     await writeOutcomes(run('merge'), w.context);
     expect(w.written.map(x => [x.issue, x.proposal])).toEqual([[8, { kind: 'comment', body: 'Fixed.', under: 'c5' }]]);
   });
@@ -358,7 +373,7 @@ describe('required outcomes', () => {
     await writeOutcomes(run('merge'), w.context);
     await w.tools.comment.run({ body: 'Merged.' }, w.at(run('merge')));
     await takeDrafts(run('merge'), w.context);
-    await takeDrafts(run('merge'), w.context, true);
+    await takeDrafts(run('merge'), w.context, pushed);
     await writePendingOutcomes('main', w.context);
     expect(w.written.map(x => x.proposal)).toEqual([{ kind: 'comment', body: 'Merged.' }]);
   });

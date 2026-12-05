@@ -134,7 +134,7 @@ const runAsideSession = (
         body: parts.flatMap(p => (p.id === id ? [p.body] : [])).join('\n\n'),
         ...(id !== undefined && { under: id }),
       }));
-      return [...filed, ...(yield* writeProposals(run, replies, pr?.number, undefined, true))];
+      return [...filed, ...(yield* writeProposals(run, replies, pr?.number))];
     }).pipe(useRunLink(run, r.id));
     yield* writeAppliedTrace(run.id, step.name, landed);
     const missed = landed.filter(a => !a.ok);

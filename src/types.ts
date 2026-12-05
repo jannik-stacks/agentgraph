@@ -42,6 +42,14 @@ export const Outcome = Schema.Union([
 ]);
 export type Outcome = typeof Outcome.Type;
 
+const RunCheckout = Schema.Struct({ branch: OptionalText, base: Schema.String });
+
+export const PushReceipt = RunCheckout.mapFields(f => ({
+  ...f,
+  tree: Schema.String,
+  ok: Schema.Boolean,
+}));
+
 export const Checkpoint = Schema.Struct({
   subject: Subject,
   id: Schema.String,
@@ -71,7 +79,7 @@ export const Checkpoint = Schema.Struct({
     Schema.Struct({ base: Schema.String, head: Schema.String, graph: Schema.String, retry: Flag })
   ),
   parent: OptionalText,
-  checkout: Schema.optionalKey(Schema.Struct({ branch: OptionalText, base: Schema.String })),
+  checkout: Schema.optionalKey(RunCheckout),
   startCommit: OptionalText,
   pendingChecks: Schema.optionalKey(Strings),
   pendingComments: Flag,

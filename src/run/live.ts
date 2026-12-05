@@ -6,7 +6,7 @@ import { sent } from '../requests.ts';
 import { startTraceWatch, Store, type StoreError } from '../store.ts';
 import { Subjects } from '../subjects.ts';
 import { formatCause } from '../read.ts';
-import { type Frozen, type Run } from '../types.ts';
+import { type Frozen, type PushReceipt, type Run } from '../types.ts';
 import { SessionStop } from '../schemas.ts';
 import { makeInfraError } from '../exec.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';
@@ -32,7 +32,7 @@ const failed = new Set<string>();
 export const readRunView = (graph: Graph, run: Run) =>
   Effect.flatMap(findRunInstance(graph, run.id), served => makeRunView(served, run));
 
-export const runDraftHooks = (graph: Graph, run: Run, passed?: true) =>
+export const runDraftHooks = (graph: Graph, run: Run, passed?: typeof PushReceipt.Type) =>
   Effect.gen(function* () {
     const input = { run: yield* readRunView(graph, run), ...(passed && { passed }) };
     const frozen: (typeof Frozen.Type)['drafts'][number][] = [];
