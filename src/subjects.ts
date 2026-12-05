@@ -74,7 +74,9 @@ export const FindWrite = Rpc.make('subject.findWrite', {
 
 export const SettleSubject = Rpc.make('subject.settle', {
   payload: {
-    writes: Schema.Array(Schema.Struct({ proposal: Proposal, operation: Schema.String })),
+    writes: Schema.Array(
+      Schema.Struct({ proposal: Proposal, operation: Schema.String, applied: Schema.optionalKey(Applied) })
+    ),
     link: RunLink,
     replyTo: Checkpoint.fields.replyTo,
     to: Schema.optionalKey(PositiveInt),
@@ -177,7 +179,7 @@ export const writeSubject = (issue: number, proposal: Proposal, work?: Checkout)
           delete work.published;
           Object.assign(work, checkout);
         }
-        return applied;
+        return work?.published && applied.ok ? { ...applied, id: work.published } : applied;
       }
     );
     return work ? Effect.uninterruptible(write) : write;

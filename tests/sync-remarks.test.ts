@@ -2,14 +2,14 @@ import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import { TrackerError, findSubjects, readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { TrackerError, findSubjects, readSubject, Subjects } from '../src/subjects.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { begin } from '../src/workflow.ts';
 import { Store } from '../src/store.ts';
 import { Session } from '../src/session.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { reply, start, wrote, wrapRequest } from './fixtures.ts';
+import { reply, start, wrote } from './fixtures.ts';
 import { appendIssueAt, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
   readPendingKeys as readPending,
@@ -23,6 +23,7 @@ import {
   pullRequest,
   syncWithStarts,
   driveStored,
+  failing,
 } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
@@ -92,14 +93,6 @@ const ended = async (...turns: Parameters<typeof services>[1]) => {
   await syncWithStarts(set.where, set.run, merging, { issue: 7, marked: true });
   return set;
 };
-const failing = <A, E, R>(effect: Effect.Effect<A, E, R>, fails: (p: Proposal) => boolean) =>
-  Effect.updateService(
-    effect,
-    Subjects,
-    wrapRequest(WriteSubject, (payload, _, send) =>
-      fails(payload.proposal) ? Effect.fail(new TrackerError({ message: 'down' })) : send
-    )
-  );
 const readPendingKeys = (where: ReturnType<typeof world>) => readPending(where.data, 'run-7');
 const readBodies = (where: ReturnType<typeof world>, n: number) =>
   readComments(where, n).map(m => m.comment!.body.split('\n\n⁂')[0]!);

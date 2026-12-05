@@ -79,8 +79,8 @@ const unpushed = 'The push with this reply failed, so its changes are not on the
 export const whyUnsettled = (p: Proposal, pushed?: typeof PushReceipt.Type) => {
   if (pushed?.ok === false)
     return p.kind === 'comment' && p.under !== undefined ? undefined : 'push failed; not applied';
-  if (p.kind === 'pull_request' && pushed?.branch !== p.branch)
-    return `no checked push of ${p.branch} to open a pull request from`;
+  if (p.kind === 'pull_request' && (!pushed?.published || pushed.branch !== p.branch))
+    return `no published push of ${p.branch} to open a pull request from`;
   return undefined;
 };
 
@@ -96,16 +96,23 @@ const settleWrites =
       );
       const applied: Applied[] = [];
       for (const [i, [issue, p]] of placed.entries()) {
+        const { operation, applied: landed } = writes[i]!;
+        if (landed) {
+          applied.push(landed);
+          continue;
+        }
         const reason = whyUnsettled(p, pushed);
         if (reason) {
           applied.push({ proposal: p, ok: false, reason, issue });
           continue;
         }
         const proposal = pushed?.ok === false && p.kind === 'comment' ? { ...p, body: `${p.body}\n\n${unpushed}` } : p;
-        const { operation } = writes[i]!;
         const subject = makeSubject(host.subject, issue);
-        const written = yield* Effect.result(
+        const written = yield* Effect.suspend(() =>
           write({ proposal, link: { ...link, operation } }, { ...host, subject, operation })
+        ).pipe(
+          Effect.catchDefect(e => Effect.fail(makeTrackerError(e))),
+          Effect.result
         );
         if (Result.isFailure(written)) return { applied, error: written.failure };
         const { checkout: _checkout, ...done } = written.success;
@@ -117,9 +124,11 @@ const settleWrites =
 const findWriteFirst =
   (write: WriteHandler, find: NonNullable<SubjectHandlers['findWrite']>) =>
   (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
-    Effect.flatMap(find({ proposal: payload.proposal }, host), found =>
-      found ? Effect.succeed(found) : write(payload, host)
-    );
+    payload.link?.operation
+      ? Effect.flatMap(find({ proposal: payload.proposal }, host), found =>
+          found ? Effect.succeed(found) : write(payload, host)
+        )
+      : write(payload, host);
 
 export const makeSubjectHandlers = (given: Omit<SubjectHandlers, 'settle'> & Handlers<typeof open, RequestHost>) => {
   const write = given.write && given.findWrite ? findWriteFirst(given.write, given.findWrite) : given.write;

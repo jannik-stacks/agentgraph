@@ -101,11 +101,15 @@ const writeApplied = (run: Run, issue: number, key: string, applied: Applied) =>
     );
   });
 
+export const readApplied = (run: Run) =>
+  Effect.flatMap(Store, store =>
+    Effect.map(Stream.runCollect(store.read(run.id)), lines => lines.flatMap(t => ('applied' in t ? [t.applied] : [])))
+  );
+
 export const findAppliedBefore = (run: Run, issue: number, key: string, proposal?: Proposal) =>
   Effect.gen(function* () {
-    const lines = yield* Stream.runCollect((yield* Store).read(run.id));
-    const traced = lines.findLast(t => 'applied' in t && t.applied.operation === key && t.applied.ok);
-    if (traced && 'applied' in traced) return traced.applied;
+    const traced = (yield* readApplied(run)).findLast(a => a.operation === key && a.ok);
+    if (traced) return traced;
     const posted = proposal && (yield* runSubjectRequest(FindWrite, issue, { proposal }, key));
     return posted && (yield* writeApplied(run, issue, key, posted));
   });
@@ -123,7 +127,13 @@ export const writeOnce = (
     return yield* writeApplied(run, issue, key, yield* marked);
   });
 
-export const makePushReceipt = (run: Run, tree: string, ok: boolean) => ({ ...run.checkout!, tree, ok });
+export const makePushReceipt = (run: Run, traced: Applied[], landed: Applied[]) => {
+  const published = traced.findLast(
+    a => (a.proposal.kind === 'push' || a.proposal.kind === 'rebase') && a.ok && a.id
+  )?.id;
+  const ok = !landed.some(a => a.proposal.kind === 'push' && !a.ok);
+  return { ...run.checkout!, ok, ...(published && { published }) };
+};
 
 export const writeProposals = (
   run: Run,
@@ -133,10 +143,11 @@ export const writeProposals = (
 ): Effect.Effect<Applied[], TrackerError | StoreError, Subjects | Store> =>
   Effect.gen(function* () {
     const n = readIssueNumber(run.subject);
+    const pushes = proposals.filter(p => p.kind === 'push');
     const pushed: Applied[] = [];
     let thrown: TrackerError | undefined;
-    for (const [i, p] of proposals.filter(p => p.kind === 'push').entries()) {
-      const key = getOperationKey(run, n, p, `push:${i}`, checkout?.tree);
+    for (const [i, p] of pushes.entries()) {
+      const key = getOperationKey(run, n, p, `land:${i}`, checkout?.tree);
       const write = Effect.catchTag(writeOnce(run, n, key, writeSubject(n, p, checkout?.work)), 'TrackerError', e => {
         thrown = e;
         return Effect.succeed<Applied>({ proposal: p, ok: false, reason: e.message });
@@ -145,28 +156,30 @@ export const writeProposals = (
         pushed.some(a => !a.ok) ? { proposal: p, ok: false, reason: 'push failed; not applied' } : yield* write
       );
     }
+    const traced = yield* readApplied(run);
     const writes = proposals
       .filter(p => p.kind !== 'push')
-      .map((proposal, i) => ({
-        proposal,
-        operation: checkout
-          ? getOperationKey(run, n, proposal, `land:${i}`)
-          : getReplyKey(run.id, findAnsweredKey(run, 'under' in proposal ? proposal.under : undefined)),
-      }));
-    const ok = pushed.every(a => a.ok);
-    const before = yield* Effect.forEach(writes, w => findAppliedBefore(run, n, w.operation));
-    const left = writes.filter((_, i) => !before[i]);
-    const settle = runSubjectRequest(SettleSubject, n, {
-      writes: left,
-      link: (yield* currentRunLinkRef) ?? { run: run.id, step: run.step },
-      ...(run.replyTo && { replyTo: run.replyTo }),
-      ...(to !== undefined && { to }),
-      ...(checkout ? { pushed: makePushReceipt(run, checkout.tree, ok) } : { aside: true }),
-    });
-    const { applied, error } = left.length > 0 ? yield* settle : { applied: [] };
-    const traced = yield* Effect.forEach(applied, (a, i) => writeApplied(run, a.issue ?? n, left[i]!.operation, a));
+      .map((proposal, i) => {
+        const operation = checkout
+          ? getOperationKey(run, n, proposal, `land:${pushes.length + i}`)
+          : getReplyKey(run.id, findAnsweredKey(run, 'under' in proposal ? proposal.under : undefined));
+        const applied = traced.findLast(a => a.operation === operation && a.ok);
+        return { proposal, operation, ...(applied && { applied }) };
+      });
+    const { applied, error } =
+      writes.length > 0
+        ? yield* runSubjectRequest(SettleSubject, n, {
+            writes,
+            link: (yield* currentRunLinkRef) ?? { run: run.id, step: run.step },
+            ...(run.replyTo && { replyTo: run.replyTo }),
+            ...(to !== undefined && { to }),
+            ...(checkout ? { pushed: makePushReceipt(run, traced, pushed) } : { aside: true }),
+          })
+        : { applied: [] };
+    const settled = yield* Effect.forEach(applied, (a, i) =>
+      writes[i]!.applied ? Effect.succeed(a) : writeApplied(run, a.issue ?? n, writes[i]!.operation, a)
+    );
     const failed = thrown ?? error;
     if (failed) return yield* failed;
-    let next = 0;
-    return [...pushed, ...before.map(a => a ?? traced[next++]!)];
+    return [...pushed, ...settled];
   }).pipe(useRunLink(run));

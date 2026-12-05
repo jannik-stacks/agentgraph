@@ -33,7 +33,7 @@ const run = (step: string, more: object = {}) =>
     ...more,
   }) as unknown as View;
 
-const pushed = { branch: 'agentgraph/7', base: 'main', tree: 't1', ok: true };
+const pushed = { branch: 'agentgraph/7', base: 'main', published: 'p1', ok: true };
 
 type Call = (request: { _tag: string }, payload: unknown) => Promise<unknown>;
 
@@ -252,16 +252,16 @@ describe('required outcomes', () => {
     expect(w.written.map(x => x.proposal.kind)).toEqual(['pull_request']);
   });
 
-  it('opens no pull request without a branch the engine pushed and checked', async () => {
+  it('opens no pull request without a head the engine published', async () => {
     const w = makeWorld({ current: () => placed('merge'), ensure: ['openPr'] });
-    const { branch: _branch, ...unpushed } = pushed;
+    const { published: _published, ...unpushed } = pushed;
     await takeDrafts(placed('implement'), w.context);
     await takeDrafts(placed('implement'), w.context, unpushed);
     await writeOutcomes(placed('merge'), w.context);
     expect(w.written).toEqual([]);
     expect(w.stored().pending).toHaveLength(1);
     expect(w.lines).toEqual([
-      'openPr for run r1: run r1 has no checked push to open a pull request from; tried again on the next poll',
+      'openPr for run r1: run r1 has no published push to open a pull request from; tried again on the next poll',
     ]);
   });
 

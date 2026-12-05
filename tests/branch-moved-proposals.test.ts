@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import { Deferred, Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Rpc } from 'effect/rpc';
-import { readSubject, findSubjects, Subjects, WriteSubject, TrackerError } from '../src/subjects.ts';
+import { readSubject, findSubjects, type WriteSubject, TrackerError } from '../src/subjects.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote, makeTell, wrapRequest } from './fixtures.ts';
+import { makeTestGraph, reply, start, wrote, makeTell } from './fixtures.ts';
 import { git, issuePath, makeIssueSubject } from './kit.ts';
 import {
   world,
@@ -50,19 +50,14 @@ describe('a run branch that moved', () => {
       },
     };
     let fail = true;
-    const failing = Layer.effect(
-      Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, _, send) => {
-          const p = payload.proposal;
-          if (p.kind === 'comment' && p.body === 'Second' && fail) {
-            fail = false;
-            return Effect.fail(new TrackerError({ message: 'connection failed' }));
-          }
-          return send;
-        })(s)
-      )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const failing = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) => {
+      const p = payload.proposal;
+      if (p.kind === 'comment' && p.body === 'Second' && fail) {
+        fail = false;
+        return Effect.fail(new TrackerError({ message: 'connection failed' }));
+      }
+      return send;
+    });
     const proposals: Proposal[] = [
       makeTell(8, 'Remember this'),
       push,
@@ -141,19 +136,14 @@ describe('a run branch that moved', () => {
   it('reuses a created child after a later child proposal fails', async () => {
     const where = world();
     let fail = true;
-    const failing = Layer.effect(
-      Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, _, send) => {
-          const p = payload.proposal;
-          if (p.kind === 'issue' && p.title === 'Second part' && fail) {
-            fail = false;
-            return Effect.fail(new TrackerError({ message: 'connection failed' }));
-          }
-          return send;
-        })(s)
-      )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const failing = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) => {
+      const p = payload.proposal;
+      if (p.kind === 'issue' && p.title === 'Second part' && fail) {
+        fail = false;
+        return Effect.fail(new TrackerError({ message: 'connection failed' }));
+      }
+      return send;
+    });
     const proposals = ['First part', 'Second part'].map(title => ({
       kind: 'issue',
       title,
@@ -382,16 +372,11 @@ describe('a run branch that moved', () => {
     const review = comment(8, 'morgan', true, '/agent question only what is sfw?', '2026-10-16T00:00:03.000Z');
     say(where, { ...review, comment: { ...review.comment!, id: 'r1', path: 'hello.txt', line: 1 } });
     const attempted: Proposal[] = [];
-    const failing = Layer.effect(
-      Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, _, send) => {
-          const p = payload.proposal;
-          attempted.push(p);
-          return p.kind === 'push' ? pushed(p, send) : send;
-        })(s)
-      )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const failing = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) => {
+      const p = payload.proposal;
+      attempted.push(p);
+      return p.kind === 'push' ? pushed(p, send) : send;
+    });
     const layer = Layer.mergeAll(failing, fileStore(where.data), hostSandbox(where.origin), replaySession(turns));
     const drive = (replyTo?: Run['replyTo']) =>
       Effect.runPromise(

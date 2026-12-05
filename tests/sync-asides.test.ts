@@ -11,8 +11,8 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { readSubject, Subjects, WriteSubject, TrackerError } from '../src/subjects.ts';
-import { reply, start, wrote, makeCliCall, makeTell, wrapRequest, readSubjectEvents } from './fixtures.ts';
+import { readSubject, TrackerError } from '../src/subjects.ts';
+import { reply, start, wrote, makeCliCall, makeTell, readSubjectEvents } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
@@ -92,16 +92,11 @@ describe('syncIssue', () => {
 
   it('applies the push, then retries and parks as an engine error when a reply fails on the tracker', async () => {
     const where = world();
-    const failing = Layer.effect(
-      Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, _, send) =>
-          payload.proposal.kind === 'comment' && payload.proposal.body === 'boom'
-            ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
-            : send
-        )(s)
-      )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const failing = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) =>
+      payload.proposal.kind === 'comment' && payload.proposal.body === 'boom'
+        ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
+        : send
+    );
     const flow = small.workflows.issue!;
     const specs: SessionSpec[] = [];
     const recording = Layer.effect(
@@ -442,16 +437,11 @@ describe('syncIssue', () => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
     const specs: unknown[] = [];
-    const failing = Layer.effect(
-      Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, _, send) =>
-          payload.proposal.kind === 'comment' && payload.proposal.body === 'boom'
-            ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
-            : send
-        )(s)
-      )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const failing = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) =>
+      payload.proposal.kind === 'comment' && payload.proposal.body === 'boom'
+        ? Effect.fail(new TrackerError({ status: 403, message: 'forbidden' }))
+        : send
+    );
     const recording = Layer.effect(
       Session,
       Effect.map(Session, s => ({ open: (spec: SessionSpec) => (specs.push(spec), s.open(spec)) }))

@@ -44,11 +44,7 @@ export type Outcome = typeof Outcome.Type;
 
 const RunCheckout = Schema.Struct({ branch: OptionalText, base: Schema.String });
 
-export const PushReceipt = RunCheckout.mapFields(f => ({
-  ...f,
-  tree: Schema.String,
-  ok: Schema.Boolean,
-}));
+export const PushReceipt = RunCheckout.mapFields(f => ({ ...f, published: OptionalText, ok: Schema.Boolean }));
 
 export const Checkpoint = Schema.Struct({
   subject: Subject,

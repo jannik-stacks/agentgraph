@@ -2,13 +2,13 @@ import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { readSubject, writeSubject } from '../src/subjects.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
+import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, driveStored, fresh, pullRequest } from './world.ts';
@@ -66,21 +66,13 @@ describe('a run branch that moved', () => {
   it('walks again from the branch tip when the tracker refuses a push as moved, whatever its reason says', async () => {
     const where = world();
     let refused = false;
-    const tracker = Layer.effect(
-      Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, _, send) =>
-          payload.proposal.kind === 'push' && !refused
-            ? Effect.sync(
-                () => (
-                  (refused = true),
-                  { proposal: payload.proposal, ok: false, moved: true as const, reason: 'gone' }
-                )
-              )
-            : send
-        )(s)
-      )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const tracker = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) =>
+      payload.proposal.kind === 'push' && !refused
+        ? Effect.sync(
+            () => ((refused = true), { proposal: payload.proposal, ok: false, moved: true as const, reason: 'gone' })
+          )
+        : send
+    );
     const layer = Layer.mergeAll(
       tracker,
       fileStore(where.data),

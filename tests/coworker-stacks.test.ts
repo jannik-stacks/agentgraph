@@ -3,14 +3,14 @@ import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import { readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { readSubject, type Subjects } from '../src/subjects.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, result, start, stop, wrote, wrapRequest } from './fixtures.ts';
+import { makeTestGraph, reply, result, start, stop, wrote } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, services, readTrace, bodies, driveStored, fresh } from './world.ts';
@@ -220,19 +220,14 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     let refused = true;
-    const tracker = Layer.effect(
-      Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, _, send) => {
-          const p = payload.proposal;
-          if (p.kind === 'rebase' && !p.head && refused) {
-            refused = false;
-            return Effect.succeed({ proposal: p, ok: false, reason: 'temporary ref refusal', moved: true as const });
-          }
-          return send;
-        })(s)
-      )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const tracker = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) => {
+      const p = payload.proposal;
+      if (p.kind === 'rebase' && !p.head && refused) {
+        refused = false;
+        return Effect.succeed({ proposal: p, ok: false, reason: 'temporary ref refusal', moved: true as const });
+      }
+      return send;
+    });
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
     const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
@@ -252,16 +247,11 @@ describe('stacks', () => {
   it('stops retrying a follow its tracker keeps refusing as moved until the tip changes', async () => {
     const where = world();
     const { move } = parent(where);
-    const tracker = Layer.effect(
-      Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, _, send) =>
-          payload.proposal.kind === 'rebase' && !payload.proposal.head
-            ? Effect.succeed({ proposal: payload.proposal, ok: false, reason: 'ref refusal', moved: true as const })
-            : send
-        )(s)
-      )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const tracker = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) =>
+      payload.proposal.kind === 'rebase' && !payload.proposal.head
+        ? Effect.succeed({ proposal: payload.proposal, ok: false, reason: 'ref refusal', moved: true as const })
+        : send
+    );
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
     const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
@@ -473,17 +463,12 @@ describe('stacks', () => {
     const where = world();
     const { head } = parent(where);
     let rejected = true;
-    const tracker = Layer.effect(
-      Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, _, send) => {
-          const p = payload.proposal;
-          if (p.kind !== 'pull_request' || rejected || p.base !== 'main') return send;
-          rejected = true;
-          return Effect.succeed({ proposal: p, ok: false, reason: 'HTTP 422' });
-        })(s)
-      )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const tracker = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) => {
+      const p = payload.proposal;
+      if (p.kind !== 'pull_request' || rejected || p.base !== 'main') return send;
+      rejected = true;
+      return Effect.succeed({ proposal: p, ok: false, reason: 'HTTP 422' });
+    });
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
     const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));

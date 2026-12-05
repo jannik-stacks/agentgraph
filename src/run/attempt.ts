@@ -62,6 +62,7 @@ import {
   writeOnce,
   writeProposals,
   makePushReceipt,
+  readApplied,
   useRunLink,
 } from './settle.ts';
 import { formatReason, type Checkout, type Outcome, type Run } from '../types.ts';
@@ -667,7 +668,7 @@ export const runAttempt = (
       yield* runDraftHooks(
         graph,
         { ...tried, reported: { ...tried.reported, ...reported } },
-        makePushReceipt(tried, tree, true)
+        makePushReceipt(tried, yield* readApplied(tried), landed)
       );
     return done(
       failed.length

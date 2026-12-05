@@ -1,8 +1,12 @@
 import { Effect, Layer } from 'effect';
 import { expect, test } from 'vitest';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
-import { readSubject, Subjects, writeSubject } from '../src/subjects.ts';
-import { getOperationKey, useRunLink, writeOnce, writeRun } from '../src/run/settle.ts';
+import type { Rpc } from 'effect/rpc';
+import type { Applied } from '../src/event.ts';
+import type { Proposal } from '../src/proposal.ts';
+import { readSubject, SettleSubject, Subjects, writeSubject } from '../src/subjects.ts';
+import { getOperationKey, useRunLink, writeOnce, writeProposals, writeRun } from '../src/run/settle.ts';
+import type { Checkout, Run } from '../src/types.ts';
 import { transition } from '../src/workflow.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { bodies, fresh, graph, w, world } from './world.ts';
@@ -58,4 +62,95 @@ test('a status goes to the tracker that holds the run subject, not the one selec
   ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
   await Effect.runPromise(writeRun(graph, fresh()).pipe(Effect.provide(Layer.merge(switched, fileStore(where.data)))));
   expect(findStatus(where.tracker, 7)).toBe('working');
+});
+
+const recordSettles = (published?: string) => {
+  const settles: Rpc.Payload<typeof SettleSubject>[] = [];
+  const send = (request: { _tag: string }, payload: never) => {
+    if (request._tag !== SettleSubject._tag) {
+      const { proposal } = payload as { proposal: Proposal };
+      return Effect.succeed({ proposal, ok: true, ...(published && { checkout: { published } }) });
+    }
+    const settle = payload as Rpc.Payload<typeof SettleSubject>;
+    settles.push(settle);
+    return Effect.succeed({
+      applied: settle.writes.map((w): Applied => w.applied ?? { proposal: w.proposal, ok: true }),
+    });
+  };
+  const layer = Layer.succeed(Subjects, {
+    tracker: { plugin: 'memo' },
+    handles: () => true,
+    send,
+    read: () => Effect.die('unused'),
+    find: () => Effect.die('unused'),
+    base: Effect.die('unused'),
+  } as never as Subjects['Service']);
+  return { settles, layer };
+};
+const branched = (): Run => ({ ...fresh(), checkout: { branch: 'agentgraph/7', base: 'main' } });
+const work = (): Checkout => ({ dir: '/w', base: 'b1', git: { GIT_DIR: '/w', GIT_WORK_TREE: '/w' }, input: '/in' });
+const push: Proposal = { kind: 'push', branch: 'agentgraph/7', message: 'fix' };
+const reply: Proposal = { kind: 'comment', body: 'Fixed.', under: 'r2' };
+const done: Proposal = { kind: 'comment', body: 'Done.' };
+const land = (run: Run, proposals: Proposal[], published?: string) => {
+  const where = world();
+  const { settles, layer } = recordSettles(published);
+  const ran = Effect.runPromise(
+    Effect.andThen(
+      Effect.flatMap(Store, s => s.put(run)),
+      writeProposals(run, proposals, 8, { work: work(), tree: 't1' })
+    ).pipe(Effect.provide(Layer.merge(layer, fileStore(where.data))))
+  );
+  return { settles, ran, where };
+};
+
+test('a retried batch sends every write for placement and marks the ones that landed', async () => {
+  const run = {
+    ...branched(),
+    replyTo: [
+      { issue: 8, under: 'r1' },
+      { issue: 8, under: 'r2' },
+    ],
+  };
+  const first = land(run, [reply]);
+  await first.ran;
+  const traced = getOperationKey(run, 7, reply, 'land:0');
+  const { settles, layer } = recordSettles();
+  await Effect.runPromise(
+    writeProposals(run, [reply, done], 8, { work: work(), tree: 't1' }).pipe(
+      Effect.provide(Layer.merge(layer, fileStore(first.where.data)))
+    )
+  );
+  expect(settles[0]!.writes.map(w => [w.proposal, w.operation, !!w.applied])).toEqual([
+    [reply, traced, true],
+    [done, getOperationKey(run, 7, done, 'land:1'), false],
+  ]);
+});
+
+test('a write keeps the operation it had when pushes came first in the batch', async () => {
+  const run = branched();
+  const { settles, ran } = land(run, [push, done], 'p1');
+  const applied = await ran;
+  expect(applied[0]).toMatchObject({ operation: getOperationKey(run, 7, push, 'land:0', 't1') });
+  expect(settles[0]!.writes[0]!.operation).toBe(getOperationKey(run, 7, done, 'land:1'));
+});
+
+test('the push receipt carries the head the push published, also when the push replays', async () => {
+  const run = branched();
+  const first = land(run, [push, done], 'p1');
+  await first.ran;
+  expect(first.settles[0]!.pushed).toEqual({ branch: 'agentgraph/7', base: 'main', published: 'p1', ok: true });
+  const { settles, layer } = recordSettles();
+  await Effect.runPromise(
+    writeProposals(run, [push, done], 8, { work: work(), tree: 't1' }).pipe(
+      Effect.provide(Layer.merge(layer, fileStore(first.where.data)))
+    )
+  );
+  expect(settles[0]!.pushed).toEqual({ branch: 'agentgraph/7', base: 'main', published: 'p1', ok: true });
+});
+
+test('a batch without a push publishes nothing to open a pull request from', async () => {
+  const { settles, ran } = land(branched(), [done]);
+  await ran;
+  expect(settles[0]!.pushed).toEqual({ branch: 'agentgraph/7', base: 'main', ok: true });
 });

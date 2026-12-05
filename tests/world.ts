@@ -14,8 +14,8 @@ import type { Graph } from '../src/folder.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, result, seeded, start, wrapRequest } from './fixtures.ts';
-import { findSubjects, Subjects, WriteSubject } from '../src/subjects.ts';
+import { makeTestGraph, result, seeded, start } from './fixtures.ts';
+import { findSubjects, type Subjects, TrackerError } from '../src/subjects.ts';
 import { removeIdleMirrorBranches } from '../src/plugins/git.ts';
 import type { removeIdleBranches } from '../src/plugins/git/requests.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
@@ -78,6 +78,14 @@ export const judged: SessionEvent[] = [
   result({ pass: true, why: 'no claims' }),
 ];
 
+let failWrite: ((p: Proposal) => boolean) | undefined;
+export const failing = <A, E, R>(effect: Effect.Effect<A, E, R>, fails: (p: Proposal) => boolean) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => void (failWrite = fails)),
+    () => effect,
+    () => Effect.sync(() => void (failWrite = undefined))
+  );
+
 export const services = (
   where: Pick<ReturnType<typeof world>, 'origin' | 'tracker' | 'data'>,
   turns: SessionEvent[][],
@@ -105,22 +113,15 @@ export const services = (
       };
     })
   ).pipe(Layer.provide(hostSandbox(where.origin, where.data)));
-  const named = Layer.effect(
-    Subjects,
-    Effect.map(Subjects, s =>
-      [
-        wrapRequest(WriteSubject, (payload, _, send) =>
-          Effect.andThen(
-            Effect.andThen(
-              Effect.yieldNow,
-              Effect.sync(() => marks.push([payload.proposal.kind, payload.link]))
-            ),
-            send
-          )
-        ),
-      ].reduce((service, wrap) => wrap(service), s)
+  const named = makeFolderLayer(where.tracker, as, undefined, (payload, _, send) =>
+    Effect.andThen(
+      Effect.andThen(
+        Effect.yieldNow,
+        Effect.sync(() => marks.push([payload.proposal.kind, payload.link]))
+      ),
+      failWrite?.(payload.proposal) ? Effect.fail(new TrackerError({ message: 'down' })) : send
     )
-  ).pipe(Layer.provide(makeFolderLayer(where.tracker, as)));
+  );
   const layer = Layer.mergeAll(named, fileStore(where.data), sandbox, recording);
   const started: Promise<unknown>[] = [];
   const ended = new AbortController();

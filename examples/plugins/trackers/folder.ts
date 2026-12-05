@@ -8,7 +8,7 @@ import type { Rpc } from 'effect/rpc';
 import { stringify } from 'yaml';
 import type { RequestHost } from '../../../src/define.ts';
 import { makeDispatch, makeHandlers } from '../../../src/dispatch.ts';
-import { type Applied, type Comment, Event, Issue, readIssueNumber } from '../../../src/event.ts';
+import { type Applied, type Comment, Event, Issue, readIssueNumber, type Subject } from '../../../src/event.ts';
 import { branchPrefix, hostGit, isAgentBranch, readGit } from '../../../src/git.ts';
 import git from '../../../src/plugins/git.ts';
 import * as push from '../../../src/plugins/git/push.ts';
@@ -810,7 +810,10 @@ const sendPack = async (dir: string, checkout: string, list: string) => {
   return join(packs, `pack-${id}.keep`);
 };
 
-export const folder = () => ({
+type Written = Effect.Effect<Rpc.Success<typeof WriteSubject>, TrackerError>;
+type WrapWrite = (payload: Rpc.Payload<typeof WriteSubject>, subject: Subject, send: Written) => Written;
+
+export const folder = (wrap: WrapWrite = (_, __, send) => send) => ({
   ...takeStarts,
   ...makePlugin({
     name: 'folder',
@@ -826,11 +829,15 @@ export const folder = () => ({
       base: (_, { tracker }) => makeFolder(tracker).base,
       readPull: ({ branch }, { tracker, subject }) => makeFolder(tracker).readPull(readIssueNumber(subject), branch),
       write: (payload, host) =>
-        Effect.tap(makeFolder(host.tracker).write(payload, host), a =>
-          Effect.promise(async () =>
-            a.ok && payload.link
-              ? removeReplaced(payload.proposal, { run: payload.link.run, issue: Number(host.subject.id) }, host)
-              : undefined
+        wrap(
+          payload,
+          host.subject,
+          Effect.tap(makeFolder(host.tracker).write(payload, host), a =>
+            Effect.promise(async () =>
+              a.ok && payload.link
+                ? removeReplaced(payload.proposal, { run: payload.link.run, issue: Number(host.subject.id) }, host)
+                : undefined
+            )
           )
         ),
       findWrite: (payload, host) => makeFolder(host.tracker).findWrite(payload, host),
@@ -856,8 +863,8 @@ export const folder = () => ({
 
 export default folder();
 
-export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[]) => {
-  const handles = folder().handles ?? {};
+export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[], wrap?: WrapWrite) => {
+  const handles = folder(wrap).handles ?? {};
   const table = makeHandlers([
     { name: 'folder', handles },
     { name: 'git', handles: git.handles ?? {} },

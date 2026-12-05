@@ -93,7 +93,8 @@ const readPlace = (run: View) => {
 };
 
 const readPushed = (run: View, { pushed }: Pending) => {
-  if (!pushed?.branch) throw new Refused({ reason: `run ${run.id} has no checked push to open a pull request from` });
+  if (!pushed?.branch || !pushed.published)
+    throw new Refused({ reason: `run ${run.id} has no published push to open a pull request from` });
   return { branch: pushed.branch, base: pushed.base };
 };
 

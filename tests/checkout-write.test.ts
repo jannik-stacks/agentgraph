@@ -106,7 +106,7 @@ it('refuses a checkout in a write a plugin sends', async () => {
 });
 
 const link = { run: 'run-7', step: 'fix' };
-const pushed = { branch: 'agentgraph/7', base: 'main', tree: 't1', ok: true };
+const pushed = { branch: 'agentgraph/7', base: 'main', published: 'p1', ok: true };
 const settle = async (
   writes: Proposal[],
   more: Partial<Parameters<typeof runSubjectRequest<typeof SettleSubject>>[2]> = {},
@@ -176,12 +176,13 @@ it('after a failed push writes only thread replies, each with a note, and refuse
   ]);
 });
 
-it('opens a pull request only from the branch the engine pushed and checked', async () => {
+it('opens a pull request only from a head the engine published on its branch', async () => {
   const pull: Proposal = { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 't', body: 'b' };
   const opened = async (more: Parameters<typeof settle>[1]) => (await settle([pull], more)).applied[0]!;
   expect(await opened({ pushed })).toMatchObject({ ok: true });
   expect(await opened({})).toMatchObject({ ok: false });
   expect(await opened({ pushed: { ...pushed, branch: 'agentgraph/8' } })).toMatchObject({ ok: false });
+  expect(await opened({ pushed: { branch: 'agentgraph/7', base: 'main', ok: true } })).toMatchObject({ ok: false });
 });
 
 it('returns the post an operation already landed instead of writing it again', async () => {
@@ -202,4 +203,79 @@ it('hands back the writes that landed before one failed, with its error', async 
   expect(sent.map(s => s.proposal)).toEqual([{ kind: 'comment', body: 'Done.' }]);
   expect(applied).toEqual([{ proposal: { kind: 'comment', body: 'Done.' }, ok: true, issue: 7 }]);
   expect(error?.message).toBe('down');
+});
+
+it('places a retried batch as the first try did and skips the writes that already landed', async () => {
+  const landed = { proposal: { kind: 'comment', body: 'Fixed.', under: 'r2' }, ok: true, issue: 8 } as const;
+  const layer = makeTracker(({ proposal }, host) => Effect.succeed({ proposal, ok: true, id: host.subject.id }));
+  const { applied } = await Effect.runPromise(
+    runSubjectRequest(SettleSubject, 7, {
+      writes: [
+        { proposal: landed.proposal, operation: 'op0', applied: landed },
+        { proposal: { kind: 'comment', body: 'Done.' }, operation: 'op1' },
+      ],
+      link,
+      replyTo: [
+        { issue: 8, under: 'r1' },
+        { issue: 8, under: 'r2' },
+      ],
+    }).pipe(Effect.provide(layer))
+  );
+  expect(applied).toEqual([
+    landed,
+    { proposal: { kind: 'comment', body: 'Done.', under: 'r1' }, ok: true, id: '8', issue: 8 },
+  ]);
+});
+
+it('hands back the writes that landed before a write threw', async () => {
+  const layer = makeTracker(({ proposal }) => {
+    if ('body' in proposal && proposal.body === 'throw') throw new Error('thrown');
+    return Effect.succeed({ proposal, ok: true });
+  });
+  const { applied, error } = await Effect.runPromise(
+    runSubjectRequest(SettleSubject, 7, {
+      writes: [
+        { proposal: { kind: 'comment', body: 'Done.' }, operation: 'op0' },
+        { proposal: { kind: 'comment', body: 'throw' }, operation: 'op1' },
+      ],
+      link,
+    }).pipe(Effect.provide(layer))
+  );
+  expect(applied).toEqual([{ proposal: { kind: 'comment', body: 'Done.' }, ok: true, issue: 7 }]);
+  expect(error?.message).toBe('thrown');
+});
+
+it('refuses a settle a plugin sends', async () => {
+  const table = makeHandlers([
+    { name: 'memo', handles: makeSubjectHandlers({ write: () => Effect.succeed({ proposal, ok: true }) }) },
+    { name: 'hook', handles: {} },
+  ]);
+  const host = makeDispatch(table, () => ({
+    settings: undefined,
+    env: {},
+    files: makePluginFiles('/unused', 'memo'),
+    log: () => {},
+    signal: new AbortController().signal,
+  }));
+  const binding = { caller: 'hook', subject: { plugin: 'memo', id: '7' }, operation: 'x' };
+  await expect(
+    host('hook', binding).call(SettleSubject, {
+      writes: [{ proposal, operation: 'forged' }],
+      link,
+      pushed: { ...pushed, ok: true },
+    })
+  ).rejects.toThrow('only the engine sends');
+});
+
+it('reconciles only writes that carry an operation marker', async () => {
+  const found: string[] = [];
+  const layer = makeTracker(({ proposal }) => Effect.succeed({ proposal, ok: true }), {
+    findWrite: (_, { operation }) => (found.push(operation), Effect.succeed(undefined)),
+  });
+  await Effect.runPromise(writeSubject(7, proposal).pipe(Effect.provide(layer)));
+  expect(found).toEqual([]);
+  await Effect.runPromise(
+    runSubjectRequest(SettleSubject, 7, { writes: [{ proposal, operation: 'op0' }], link }).pipe(Effect.provide(layer))
+  );
+  expect(found).toEqual(['op0']);
 });
