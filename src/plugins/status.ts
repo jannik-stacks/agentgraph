@@ -178,11 +178,12 @@ const lock = <A>(key: string, run: () => Promise<A>) => {
   return next;
 };
 
-const writeLabel = (dir: string, tracker: StatusTracker, n: number, wanted: RpcType.Payload<typeof SetStatus>) =>
+const writeLabel = (dir: string, tracker: StatusTracker, n: number, given?: RpcType.Payload<typeof SetStatus>) =>
   lock(dir, async () => {
     const labels = await readLabels(dir);
     const held = labels[n];
-    if (held?.shown === wanted.to && held.wanted.to === wanted.to) return;
+    const wanted = given ?? held?.wanted;
+    if (!wanted || (held?.shown === wanted.to && held.wanted.to === wanted.to)) return;
     const shown = await Effect.runPromise(
       tracker.setStatus(n, wanted).pipe(
         Effect.as(true),
@@ -195,7 +196,7 @@ const writeLabel = (dir: string, tracker: StatusTracker, n: number, wanted: RpcT
 
 export const writeWantedLabels = async (dir: string, tracker: StatusTracker) => {
   for (const [n, { shown, wanted }] of Object.entries(await readLabels(dir)))
-    if (shown !== wanted.to) await writeLabel(dir, tracker, Number(n), wanted);
+    if (shown !== wanted.to) await writeLabel(dir, tracker, Number(n));
 };
 
 type Open = {

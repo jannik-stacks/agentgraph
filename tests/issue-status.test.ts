@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { type StatusTracker, writeIssueStatus } from '../src/plugins/status.ts';
+import { type StatusTracker, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
 import { engine, type RunView } from '../src/requests.ts';
 import { TrackerError } from '../src/types.ts';
 import { makeIssueSubject, makeRun } from './kit.ts';
@@ -86,5 +86,32 @@ describe('writeIssueStatus', () => {
     release();
     await Promise.all([first, second]);
     expect(sent.filter(s => (s as unknown[])[0] === 'status').at(-1)).toEqual(['status', 'done']);
+  });
+
+  it('retries a failed label with the newest wanted status, not the one it read before a newer write', async () => {
+    const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
+    let entered = () => {};
+    const blocked = new Promise<void>(resolve => (entered = resolve));
+    let release = () => {};
+    const held = new Promise<void>(resolve => (release = resolve));
+    const shown: string[] = [];
+    const { write, dir, tracker } = fake(() => [waiting], {
+      setStatus: (_, { to }) =>
+        Effect.promise(async () => {
+          shown.push(to);
+          if (shown.length === 1) (entered(), await held);
+        }),
+    });
+    const labels = join(dir, 'app');
+    mkdirSync(labels);
+    writeFileSync(join(labels, 'labels.json'), JSON.stringify({ 7: { wanted: { to: 'working' } } }));
+    const hooked = write(waiting);
+    await blocked;
+    const polled = writeWantedLabels(labels, tracker);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    release();
+    await Promise.all([hooked, polled]);
+    const saved = JSON.parse(readFileSync(join(labels, 'labels.json'), 'utf8'));
+    expect([shown, saved[7]]).toEqual([['needs-answer'], { shown: 'needs-answer', wanted: { to: 'needs-answer' } }]);
   });
 });
