@@ -4,7 +4,9 @@ import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { Proposal } from '../src/proposal.ts';
+import type { Applied } from '../src/event.ts';
 import {
+  CreateSubjects,
   makeSubjectsLayer,
   runSubjectRequest,
   SettleSubject,
@@ -278,4 +280,116 @@ it('reconciles only writes that carry an operation marker', async () => {
     runSubjectRequest(SettleSubject, 7, { writes: [{ proposal, operation: 'op0' }], link }).pipe(Effect.provide(layer))
   );
   expect(found).toEqual(['op0']);
+});
+
+const open = (number: number, title: string, labels: string[] = [], body = '') => ({
+  number,
+  title,
+  body,
+  state: 'open' as const,
+  labels,
+  author: 'morgan',
+  url: '',
+});
+const part = (title: string, size: 'M' | 'XL', more: object = {}) => ({
+  kind: 'issue' as const,
+  relation: 'part' as const,
+  title,
+  body: `Change ${title}.\n\n## Done when\n\n- done`,
+  size,
+  ...more,
+});
+const file = async (
+  writes: Parameters<typeof runSubjectRequest<typeof CreateSubjects>>[2]['writes'],
+  traced: Applied[] = [],
+  listed = [open(7, 'Issue 7')]
+) => {
+  const sent: { subject: string; operation: string; proposal: Proposal }[] = [];
+  let next = 20;
+  const layer = makeTracker(
+    ({ proposal }, host) => {
+      sent.push({ subject: host.subject.id, operation: host.operation, proposal });
+      return Effect.succeed({ proposal, ok: true, id: String(proposal.kind === 'issue' ? next++ : 99) });
+    },
+    {
+      read: (_, { subject }) => Effect.succeed({ ...open(Number(subject.id), 'Issue'), events: [] }),
+      find: () => Effect.succeed(listed),
+    }
+  );
+  const result = await Effect.runPromise(
+    runSubjectRequest(CreateSubjects, 7, { writes, traced, link }).pipe(Effect.provide(layer))
+  );
+  return { sent, ...result };
+};
+
+it('files each part once, links it by position, posts the split under its own operation and names the XL parts', async () => {
+  const writes = [
+    { proposal: part('the parser', 'M'), operation: 'op0' },
+    { proposal: part('the docs', 'XL', { stacks_on: 1 }), operation: 'op1' },
+  ];
+  const first = await file(writes);
+  expect(first.sent.map(s => [s.subject, s.operation, s.proposal.kind])).toEqual([
+    ['7', 'op0', 'issue'],
+    ['7', 'op1', 'issue'],
+    ['7', expect.stringMatching(/^[0-9a-f]{64}$/), 'comment'],
+  ]);
+  expect(first.sent[1]!.proposal).toMatchObject({
+    parent: 7,
+    labels: ['size/XL'],
+    body: expect.stringMatching(/\n\nStacks on #20$/),
+  });
+  expect(first.sent[2]!.proposal).toMatchObject({ body: 'Split into:\n\n- [ ] #20\n- [ ] #21' });
+  expect(first.applied.map(a => [a.operation, a.issue, a.ok])).toEqual(first.sent.map(s => [s.operation, 7, true]));
+  expect(first.start).toEqual([21]);
+
+  const again = await file(writes, [...first.applied]);
+  expect(again.sent).toEqual([]);
+  expect(again.applied).toEqual(first.applied);
+});
+
+it('adds a follow-up to the open issue of its title and refuses the whole batch on one bad proposal', async () => {
+  const follow = { kind: 'issue' as const, relation: 'follow-up' as const, title: 'Tidy', body: '## Done when\nTidy' };
+  const listed = [open(7, 'Issue 7'), open(9, 'tidy', ['follow-up'], 'Old.\n\nFound while working on #7')];
+  const added = await file([{ proposal: follow, operation: 'op0' }], [], listed);
+  expect(added.sent).toEqual([
+    {
+      subject: '9',
+      operation: 'op0',
+      proposal: { kind: 'comment', body: '## Done when\nTidy\n\nFound while working on #7' },
+    },
+  ]);
+  expect(added.start).toEqual([]);
+
+  const refused = await file(
+    [
+      { proposal: part('fine', 'M'), operation: 'op0' },
+      { proposal: part('Issue 7', 'M'), operation: 'op1' },
+    ],
+    [],
+    listed
+  );
+  expect(refused.sent).toEqual([]);
+  expect(refused.applied.map(a => [a.ok, a.reason])).toEqual([[false, 'Issue 7: an open issue has this title']]);
+});
+
+it('refuses a filing a plugin sends', async () => {
+  const table = makeHandlers([
+    { name: 'memo', handles: makeSubjectHandlers({ write: () => Effect.succeed({ proposal, ok: true }) }) },
+    { name: 'hook', handles: {} },
+  ]);
+  const host = makeDispatch(table, () => ({
+    settings: undefined,
+    env: {},
+    files: makePluginFiles('/unused', 'memo'),
+    log: () => {},
+    signal: new AbortController().signal,
+  }));
+  const binding = { caller: 'hook', subject: { plugin: 'memo', id: '7' }, operation: 'x' };
+  await expect(
+    host('hook', binding).call(CreateSubjects, {
+      writes: [{ proposal: part('a', 'M'), operation: 'o' }],
+      traced: [],
+      link,
+    })
+  ).rejects.toThrow('only the engine sends');
 });

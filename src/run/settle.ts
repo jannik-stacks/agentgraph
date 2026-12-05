@@ -1,6 +1,5 @@
 import {
   currentRunLinkRef,
-  FindWrite,
   runSubjectRequest,
   SettleSubject,
   type Subjects,
@@ -92,7 +91,7 @@ export const getOperationKey = (run: Run, issue: number, proposal: Proposal, slo
     ])
   );
 
-const writeApplied = (run: Run, issue: number, key: string, applied: Applied) =>
+export const writeApplied = (run: Run, issue: number, key: string, applied: Applied) =>
   Effect.flatMap(Store, store => {
     const recorded = { ...applied, operation: key, issue };
     return Effect.as(
@@ -106,13 +105,8 @@ export const readApplied = (run: Run) =>
     Effect.map(Stream.runCollect(store.read(run.id)), lines => lines.flatMap(t => ('applied' in t ? [t.applied] : [])))
   );
 
-export const findAppliedBefore = (run: Run, issue: number, key: string, proposal?: Proposal) =>
-  Effect.gen(function* () {
-    const traced = (yield* readApplied(run)).findLast(a => a.operation === key && a.ok);
-    if (traced) return traced;
-    const posted = proposal && (yield* runSubjectRequest(FindWrite, issue, { proposal }, key));
-    return posted && (yield* writeApplied(run, issue, key, posted));
-  });
+export const findAppliedBefore = (run: Run, key: string) =>
+  Effect.map(readApplied(run), applied => applied.findLast(a => a.operation === key && a.ok));
 
 export const writeOnce = (
   run: Run,
@@ -121,7 +115,7 @@ export const writeOnce = (
   write: Effect.Effect<Applied, TrackerError | StoreError, Subjects | Store>
 ) =>
   Effect.gen(function* () {
-    const before = yield* findAppliedBefore(run, issue, key);
+    const before = yield* findAppliedBefore(run, key);
     if (before) return before;
     const marked = Effect.updateService(write, currentRunLinkRef, link => link && { ...link, operation: key });
     return yield* writeApplied(run, issue, key, yield* marked);

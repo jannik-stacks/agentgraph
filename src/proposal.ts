@@ -87,6 +87,24 @@ export const Proposal = Schema.Union([
 export type Proposal = typeof Proposal.Type;
 
 const { kind, title, body } = Filed.fields;
+const Part = Schema.Struct({
+  kind,
+  relation: Schema.Literal('part'),
+  title,
+  body,
+  size: Schema.Literals(['XS', 'S', 'M', 'L', 'XL']),
+  stacks_on: Schema.optionalKey(Schema.Int),
+  depends_on: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Int))),
+});
+const Found = Schema.Struct({
+  kind,
+  relation: Schema.Literals(['follow-up', 'graph']),
+  title,
+  body,
+  under: Schema.optionalKey(CommentId),
+});
+export const IssueProposal = Schema.Union([Part, Found]);
+export type IssueProposal = typeof IssueProposal.Type;
 
 export const AgentProposal = Schema.Union([
   Comment,
@@ -94,22 +112,8 @@ export const AgentProposal = Schema.Union([
   Push.mapFields(Struct.omit(['onto', 'merge'])),
   PullRequest,
   Merge,
-  Schema.Struct({
-    kind,
-    relation: Schema.Literal('part'),
-    title,
-    body,
-    size: Schema.Literals(['XS', 'S', 'M', 'L', 'XL']),
-    stacks_on: Schema.optionalKey(Schema.Int),
-    depends_on: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Int))),
-  }),
-  Schema.Struct({
-    kind,
-    relation: Schema.Literals(['follow-up', 'graph']),
-    title,
-    body,
-    under: Schema.optionalKey(CommentId),
-  }),
+  Part,
+  Found,
   Ask,
   Stuck,
   Back,

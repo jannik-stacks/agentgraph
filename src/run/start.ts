@@ -1,11 +1,18 @@
 import { Effect, Option, Schedule, Stream } from 'effect';
-import type { AgentProposal, Proposal } from '../proposal.ts';
-import { findSubjects, readSubject, Subjects, writeSubject, type TrackerError } from '../subjects.ts';
-import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
+import type { IssueProposal, Proposal } from '../proposal.ts';
+import {
+  currentRunLinkRef,
+  CreateSubjects,
+  findSubjects,
+  readSubject,
+  runSubjectRequest,
+  Subjects,
+} from '../subjects.ts';
+import { type Workflow, begin, isRunDone } from '../workflow.ts';
 import {
   type Applied,
   findAnsweredKey,
-  type Issue,
+  isAddable,
   type VerbCall,
   isRunOn,
   makeSubject,
@@ -16,7 +23,7 @@ import { startRun, Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
-import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './settle.ts';
+import { getOperationKey, readApplied, useRunLink, writeApplied } from './settle.ts';
 import { findRouter, isDeliveredTo } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
@@ -28,112 +35,37 @@ export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: st
   started: at,
 });
 
-export type IssueProposal = Extract<AgentProposal, { kind: 'issue' }>;
-
-export const isPart = (p: IssueProposal): p is Extract<IssueProposal, { relation: 'part' }> => p.relation === 'part';
-
-const deepest = 3;
-
-const findIssueDepth = (n: number, above = 0): Effect.Effect<number, TrackerError, Subjects> =>
-  readSubject(n).pipe(
-    Effect.flatMap(t =>
-      t.parent === undefined || above >= deepest ? Effect.succeed(above) : findIssueDepth(t.parent, above + 1)
-    )
-  );
-
-export const createIssues = (graph: Graph, w: Workflow, run: Run, children: IssueProposal[], aside?: boolean) =>
+export const createSubjects = (graph: Graph, w: Workflow, run: Run, proposals: IssueProposal[], aside?: boolean) =>
   Effect.gen(function* () {
-    if (children.length === 0) return [];
-    const { tracker } = yield* Subjects;
+    if (proposals.length === 0) return [];
     const n = readIssueNumber(run.subject);
-    const issue = yield* readSubject(n);
-    const depth = yield* findIssueDepth(n);
-    const listed = yield* findSubjects({ state: 'open' });
-    const open = new Set(listed.map(t => t.title.trim().toLowerCase()));
     const answers = (p: IssueProposal) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
-    const ahead = (p: IssueProposal, i: number) => children.slice(0, i).filter(o => answers(o) === answers(p)).length;
-    const keys = children.map((p, i) =>
-      aside
-        ? getSha(JSON.stringify([run.id, answers(p), 'issue', ahead(p, i)]))
-        : getOperationKey(run, n, p, `file:${i}`)
-    );
-    const cached = yield* Effect.forEach(children, (p, i) =>
-      findAppliedBefore(run, n, keys[i]!, isPart(p) ? { kind: 'issue', title: p.title, body: p.body } : undefined)
-    );
-    const refusal = (p: IssueProposal, i: number) => {
-      if (issue.withheld) return `#${n} is withheld text from an outsider`;
-      if (isPart(p) && open.has(p.title.trim().toLowerCase()) && !cached[i])
-        return `${p.title}: an open issue has this title`;
-      if (!/^## Done when[ \t]*\r?$/im.test(p.body))
-        return `${p.title}: say when it is done under a "## Done when" heading`;
-      if (!isPart(p)) return;
-      if (depth >= deepest) return `#${n} sits ${depth} issues deep; split it by hand`;
-      const named = [...(p.stacks_on === undefined ? [] : [p.stacks_on]), ...(p.depends_on ?? [])];
-      if (named.some(k => k < 1 || k > i))
-        return `${p.title}: stacks_on and depends_on name an earlier issue here by position`;
-      return undefined;
-    };
-    const refused = children.flatMap((p, i): Applied[] => {
-      const reason = refusal(p, i);
-      return reason === undefined ? [] : [{ proposal: p, ok: false, reason }];
+    const ahead = (p: IssueProposal, i: number) => proposals.slice(0, i).filter(o => answers(o) === answers(p)).length;
+    const writes = proposals.map((proposal, i) => ({
+      proposal,
+      operation: aside
+        ? getSha(JSON.stringify([run.id, answers(proposal), 'issue', ahead(proposal, i)]))
+        : getOperationKey(run, n, proposal, `file:${i}`),
+    }));
+    const traced = (yield* readApplied(run)).filter(a => a.ok && a.operation);
+    const { applied, start, error } = yield* runSubjectRequest(CreateSubjects, n, {
+      writes,
+      traced,
+      link: (yield* currentRunLinkRef) ?? { run: run.id, step: run.step },
     });
-    if (refused.length > 0) return refused;
-
-    const applied: Applied[] = [];
-    const numbers: number[] = [];
-    for (const [i, p] of children.entries()) {
-      const key = keys[i]!;
-      if (cached[i]) {
-        const a = cached[i]!;
-        applied.push(a);
-        numbers.push(a.proposal.kind === 'issue' ? Number(a.id) : a.issue!);
-        continue;
-      }
-      const links = isPart(p)
-        ? [
-            ...(p.stacks_on === undefined ? [] : [`Stacks on #${numbers[p.stacks_on - 1]}`]),
-            ...(p.depends_on ?? []).map(k => `Depends on #${numbers[k - 1]}`),
-          ].join('\n')
-        : `Found while working on #${n}`;
-      const same = isPart(p)
-        ? undefined
-        : listed.find(t => t.title.trim().toLowerCase() === p.title.trim().toLowerCase() && isAddable(t, p.relation, n))
-            ?.number;
-      if (same !== undefined) {
-        const comment: Proposal = { kind: 'comment', body: [p.body, links].join('\n\n') };
-        applied.push(yield* writeOnce(run, same, key, writeSubject(same, comment)));
-        numbers.push(same);
-        continue;
-      }
-      const filed: Proposal = {
-        kind: 'issue',
-        title: p.title,
-        body: formatParagraphs([p.body, links]),
-        ...(isPart(p) ? { parent: n, labels: [`size/${p.size}`] } : { labels: [p.relation] }),
-      };
-      const a = yield* writeOnce(run, n, key, writeSubject(n, filed));
-      applied.push(a);
-      if (!a.ok) break;
-      numbers.push(Number(a.id));
-    }
-    const parts = numbers.filter((_, i) => isPart(children[i]!));
-    if (parts.length === 0) return applied;
-    const summary: Proposal = { kind: 'comment', body: `Split into:\n\n${parts.map(n => `- [ ] #${n}`).join('\n')}` };
-    applied.push(yield* writeOnce(run, n, getOperationKey(run, n, summary, 'file-summary'), writeSubject(n, summary)));
-    for (const [i, k] of numbers.entries()) {
-      const p = children[i]!;
-      if (!isPart(p) || p.size !== 'XL' || depth + 1 >= deepest) continue;
+    const settled = yield* Effect.forEach(applied, a =>
+      !a.operation || traced.some(t => t.operation === a.operation)
+        ? Effect.succeed(a)
+        : writeApplied(run, a.issue ?? n, a.operation, a)
+    );
+    if (error) return yield* error;
+    const { tracker } = yield* Subjects;
+    for (const k of start)
       yield* startRun(begin(w, makeRunStart(w, makeSubject(tracker, k), new Date().toISOString())), r =>
         Effect.as(runStatusHooks(graph, r), r)
       );
-    }
-    return applied;
+    return settled;
   }).pipe(useRunLink(run));
-
-const isAddable = (t: Issue, relation: string, source: number) =>
-  !t.pull &&
-  t.labels.includes(relation) &&
-  (relation === 'graph' || t.body.trimEnd().endsWith(`Found while working on #${source}`));
 
 export const readFiledIssues = (source: number) =>
   Effect.map(findSubjects({ state: 'open' }), open => {

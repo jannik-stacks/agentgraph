@@ -43,7 +43,7 @@ import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Checkout, Checkpoint } from '../types.ts';
-import { TrackerError, type FindWrite, type SubjectFilter, type WriteSubject } from '../subjects.ts';
+import { TrackerError, type SubjectFilter, type WriteSubject } from '../subjects.ts';
 import {
   type SetHeader,
   type SetStatus,
@@ -62,6 +62,7 @@ import {
   writePendingOutcomes,
 } from './outcomes.ts';
 import {
+  type FindWrite,
   formatWithheldNote,
   isBotLogin,
   makeIssueFilter,

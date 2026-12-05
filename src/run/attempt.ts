@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Schema, Result, Effect } from 'effect';
-import { AgentProposal, type Proposal } from '../proposal.ts';
+import { AgentProposal, type IssueProposal, type Proposal } from '../proposal.ts';
 import { isRecord } from '../meta.ts';
 import {
   type IssueWithPull,
@@ -43,13 +43,11 @@ import { readTotal } from './totals.ts';
 import { runDraftHooks } from './live.ts';
 import { readEarlierBranch } from './pull/branch.ts';
 import {
-  isPart,
-  readFiledIssues,
   findUndispatchable,
   pickCallRun,
   queueVerbCall,
-  type IssueProposal,
-  createIssues,
+  createSubjects,
+  readFiledIssues,
   startProposedRun,
 } from './start.ts';
 import { type Services, makeAgentSessionSpec, runShell, runSession } from './execute.ts';
@@ -250,7 +248,7 @@ export const pickTryOutcome = (o: {
     !answered &&
     returns.includes('pull_request') &&
     o.needsPull &&
-    !proposals.some(p => p.kind === 'pull_request' || (p.kind === 'issue' && isPart(p)))
+    !proposals.some(p => p.kind === 'pull_request' || (p.kind === 'issue' && p.relation === 'part'))
   )
     problems.push('a pass needs a pull request or an ask');
   const idle = back || world.some(p => p.kind === 'issue') ? undefined : whyNoChange(returns, o.held);
@@ -596,7 +594,7 @@ export const runAttempt = (
       (p, i) =>
         Effect.gen(function* () {
           const key = getOperationKey(tried, p.issue, p, `tell:${i}`);
-          const prior = yield* findAppliedBefore(tried, p.issue, key);
+          const prior = yield* findAppliedBefore(tried, key);
           const stored = prior?.id ? yield* store.get(prior.id) : undefined;
           const at = new Date().toISOString();
           const { kind: _kind, ...called } = p;
@@ -636,7 +634,7 @@ export const runAttempt = (
           ...applied,
           ...children.map((proposal): Applied => ({ proposal, ok: false, reason: 'push failed; not applied' })),
         ];
-      return [...applied, ...(yield* createIssues(graph, w, tried, children))];
+      return [...applied, ...(yield* createSubjects(graph, w, tried, children))];
     }).pipe(
       useRunLink(tried, spoke),
       Effect.catchTag('TrackerError', failure => Effect.succeed({ failure }))

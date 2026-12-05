@@ -4,7 +4,7 @@ import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import { Flag } from './exec.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
-import { Proposal } from './proposal.ts';
+import { IssueProposal, Proposal } from './proposal.ts';
 import type { PluginRequest } from './requests.ts';
 import { Checkout, Checkpoint, PushReceipt } from './types.ts';
 
@@ -66,12 +66,6 @@ export const WriteSubject = Rpc.make('subject.write', {
   error: TrackerError,
 });
 
-export const FindWrite = Rpc.make('subject.findWrite', {
-  payload: { proposal: Proposal },
-  success: Schema.UndefinedOr(Applied),
-  error: TrackerError,
-});
-
 export const SettleSubject = Rpc.make('subject.settle', {
   payload: {
     writes: Schema.Array(
@@ -84,6 +78,20 @@ export const SettleSubject = Rpc.make('subject.settle', {
     pushed: Schema.optionalKey(PushReceipt),
   },
   success: Schema.Struct({ applied: Schema.Array(Applied), error: Schema.optionalKey(TrackerError) }),
+  error: TrackerError,
+});
+
+export const CreateSubjects = Rpc.make('subject.create', {
+  payload: {
+    writes: Schema.Array(Schema.Struct({ proposal: IssueProposal, operation: Schema.String })),
+    traced: Schema.Array(Applied),
+    link: RunLink,
+  },
+  success: Schema.Struct({
+    applied: Schema.Array(Applied),
+    start: Schema.Array(PositiveInt),
+    error: Schema.optionalKey(TrackerError),
+  }),
   error: TrackerError,
 });
 
