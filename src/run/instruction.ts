@@ -135,10 +135,9 @@ export const runInstruction = (
     }
     const supplied = yield* parseRunMeta(meta);
     if (!call.source.trusted) return yield* refuse(`${call.source.actor} may not ${call.verb}`);
-    if (call.verb === 'resume' && (call.issue === undefined || call.run !== undefined)) {
+    if (call.verb === 'resume' && call.issue === undefined && call.run === undefined) {
       const parked = (yield* Effect.flatMap(Store, s => s.list())).filter(r => verbTable.resume.apply(r));
-      const ids = call.run === undefined ? parked.map(r => r.id) : [call.run];
-      return yield* Effect.forEach(ids, id => resumeRun(graph, id));
+      return yield* Effect.forEach(parked, r => resumeRun(graph, r.id));
     }
     if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
     if (call.files) return yield* refuse(`${call.verb} takes no files`);

@@ -3,11 +3,12 @@ import { engine, type PluginRequest, Refused } from '../src/plugin.ts';
 import { comments, ReadComment } from '../examples/plugins/comments.ts';
 import { Effect } from 'effect';
 import { runInstruction } from '../src/run/instruction.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { small } from './tick-fixtures.ts';
-import { services, world } from './world.ts';
+import { readTrace, services, world } from './world.ts';
 import { callAs, makeIssueSubject } from './kit.ts';
 
 const started = (id: string, status: string, at: string, workflow = 'issue', branch?: string) => ({
@@ -276,36 +277,67 @@ describe('the comments example', () => {
 });
 
 describe('resumeRun', () => {
-  it('resumes a run parked by an engine error and refuses one that is not parked', async () => {
-    const where = world();
-    const { run } = services(where, []);
-    const parked = begin(small.workflows.issue!, {
-      id: 'run-7',
-      subject: makeIssueSubject(7),
-      started: '2026-10-16T00:00:01.000Z',
-    });
-    await run(
-      Effect.flatMap(Store, s => s.put({ ...parked, status: 'waiting', retried: true, waiting: { on: 'engine' } }))
+  const parkAt = (where: ReturnType<typeof world>, run: ReturnType<typeof services>['run']) =>
+    run(
+      Effect.flatMap(Store, s =>
+        s.put({
+          ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+          status: 'waiting',
+          retried: true,
+          waiting: { on: 'engine' },
+        })
+      )
     );
+  const serve = async (where: ReturnType<typeof world>, run: ReturnType<typeof services>['run'], graph = small) => {
     const watching = makeWatchHost();
     await watching.serve({
       name: 'a',
       repo: 'acme/app',
       every: 5,
       data: where.data,
-      graph: small,
+      graph,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(small, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
     });
-    const resumed = await callAs('comments')(engine.resumeRun, { id: 'run-7', reply: 7 });
+    return watching;
+  };
+
+  it('resumes a parked run once per key through the command queue, and refuses one that is not parked', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await parkAt(where, run);
+    const watching = await serve(where, run);
+    const resume = { id: 'run-7', reply: 7, actor: 'ann', key: '7:c1' };
+    await callAs('comments')(engine.resumeRun, resume);
+    await run(syncIssue(small, { issue: 7, marked: true, fork: () => Effect.void }));
+    const resumed = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    await parkAt(where, run);
+    await callAs('comments')(engine.resumeRun, resume);
+    await run(syncIssue(small, { issue: 7, marked: true, fork: () => Effect.void }));
+    const replayed = await run(Effect.flatMap(Store, s => s.get('run-7')));
+    await run(Effect.flatMap(Store, s => s.put({ ...replayed!, retried: undefined, waiting: undefined, status: 'running' })));
     const again = await callAs('comments')(engine.resumeRun, { id: 'run-7' }).catch((e: Refused) => e.reason);
     await watching.stop();
-    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect([resumed.status, stored?.waiting, stored?.retried, again]).toEqual([
+    const answers = readTrace(where.data, 'run-7').filter(t => 'outcome' in t && t.outcome.kind === 'answer');
+    expect([resumed?.status, resumed?.retried, answers.length, replayed?.retried, replayed?.waiting, again]).toEqual([
       'running',
       undefined,
-      undefined,
-      'run run-7 is not parked by an engine error',
+      1,
+      true,
+      { on: 'engine' },
+      'resume does not apply to run run-7 while it is running',
     ]);
+  });
+
+  it('checks the resume command setting against the person the plugin names', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await parkAt(where, run);
+    const watching = await serve(where, run, { ...small, commands: { resume: ['ann'] } });
+    const refused = await callAs('comments')(engine.resumeRun, { id: 'run-7', reply: 7, actor: 'bob' }).catch(
+      (e: Refused) => e.reason
+    );
+    await watching.stop();
+    expect(refused).toBe('Only ann may use resume.');
   });
 });
