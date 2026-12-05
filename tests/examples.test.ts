@@ -51,28 +51,28 @@ describe('merge grants check', () => {
   };
 
   it('passes agents that leave the merge to a human', () => {
-    expect(checkFiles({ 'agents/implementor.md': 'tools: [read]\nreturns: [push, pull_request, ask]' })).toEqual({
+    expect(checkFiles({ 'agents/implementor.md': 'tools: [read, push, openPr, mergeable.check]' })).toEqual({
       status: 0,
       stderr: '',
     });
   });
 
-  it('fails an agent that may return merge, naming its file and line', () => {
-    expect(checkFiles({ 'agents/merger.md': 'tools: [read]\nreturns:\n  - comment\n  - merge' })).toEqual({
+  it('fails an agent that may merge, short or qualified, naming its file and line', () => {
+    expect(checkFiles({ 'agents/merger.md': 'tools:\n  - read\n  - comment\n  - github.merge' })).toEqual({
       status: 1,
-      stderr: 'demo/agents/merger.md:5: an agent may return merge; only a human merges\n',
+      stderr: 'demo/agents/merger.md:5: an agent may merge; only a human merges\n',
     });
   });
 
   it('fails merge grants in files with CRLF line endings', () => {
     const files = {
-      'agents/merger.md': 'returns: [merge]',
+      'agents/merger.md': 'tools: [merge]',
       'workflows/issue.md': 'on: issues\nsteps:\n  gate: { run: node land.mjs, tools: [folder.merge] }',
     };
     expect(checkFiles(files, '\r\n')).toEqual({
       status: 1,
       stderr:
-        'demo/agents/merger.md:2: an agent may return merge; only a human merges\n' +
+        'demo/agents/merger.md:2: an agent may merge; only a human merges\n' +
         'demo/workflows/issue.md:4: step gate may merge; only a human merges\n',
     });
   });
