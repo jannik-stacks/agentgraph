@@ -171,7 +171,7 @@ const ServedInstances = Schema.Array(
 
 const InstancesChanged = Rpc.make('instances.changed', {
   payload: { instances: ServedInstances },
-  success: Schema.Union([Schema.Void, Schema.Struct({ due: Schema.optional(Schema.Finite) })]),
+  success: Schema.Union([Schema.Struct({ due: Schema.optional(Schema.Finite) }), Schema.Void]),
   error: Refused,
 });
 

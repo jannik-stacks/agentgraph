@@ -135,3 +135,11 @@ describe('calls across plugins', () => {
     );
   });
 });
+
+describe('instances.changed', () => {
+  it('hands back the due time a plugin returns', async () => {
+    const plugin = definePlugin({ name: 'timer', hooks: { 'instances.changed': async () => ({ due: 5 }) } });
+    const registry = await readPlugins([plugin]);
+    expect(await registry.instancesChanged.timer!({ data: tmp('due'), env: {}, instances: [] })).toEqual({ due: 5 });
+  });
+});
