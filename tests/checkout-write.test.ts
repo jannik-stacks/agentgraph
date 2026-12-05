@@ -1,4 +1,4 @@
-import { Effect, Fiber, Struct } from 'effect';
+import { Effect, Fiber } from 'effect';
 import { expect, it } from 'vitest';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
@@ -45,7 +45,7 @@ it('sends the checkout as data and applies the head and published a refused writ
     return Effect.succeed({ proposal, ok: false, reason: 'moved', checkout: { head: 'h2', published: 'p2' } });
   });
   const applied = await Effect.runPromise(writeSubject(7, proposal, work).pipe(Effect.provide(layer)));
-  expect(sent).toEqual(Struct.omit(makeWork(), ['input']));
+  expect(sent).toEqual(makeWork());
   expect(applied).toEqual({ proposal, ok: false, reason: 'moved' });
   expect([work.head, work.published]).toEqual(['h2', 'p2']);
 });
