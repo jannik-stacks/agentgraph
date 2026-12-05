@@ -3,13 +3,12 @@ import { context, formatEventLine, getEvents } from '../context.ts';
 import { type Workflow, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { Sandbox } from '../sandbox.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { type Event, findAnswered, findAnsweredKey, formatEventKey, type Issue } from '../event.ts';
+import { type Event, findAnswered, formatEventKey, type Issue } from '../event.ts';
 import { readSubject } from '../subjects.ts';
 import { findAnswerer, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
 import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
 import { writeAppliedTrace, writeProposals, useRunLink } from './settle.ts';
-import { createSubjects } from './start.ts';
-import { Drafted, type Proposal } from '../proposal.ts';
+import { Drafted } from '../proposal.ts';
 import { runDraftHooks } from './live.ts';
 import { SessionStop } from '../schemas.ts';
 import { type Run } from '../types.ts';
@@ -113,22 +112,11 @@ const runAsideSession = (
       return yield* new SessionStop({ reason: 'provider', detail: checked.problems.join('\n') });
     const { proposals } = checked;
     const back = proposals.find(p => p.kind === 'back');
-    const landed = yield* Effect.gen(function* () {
-      const issues = proposals.filter(p => 'relation' in p);
-      const filed = yield* createSubjects(graph, w, run, issues, true);
-      if (filed.some(a => !a.ok)) return filed;
-      const answers = (p: Drafted) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
-      const parts = [
-        ...proposals.flatMap(p => (p.kind === 'comment' ? [{ id: answers(p), body: p.body }] : [])),
-        ...filed.map((a, i) => ({ id: answers(issues[i]!), body: `#${a.proposal.kind === 'issue' ? a.id : a.issue}` })),
-      ];
-      const replies: Proposal[] = [...new Set(parts.map(p => p.id))].map(id => ({
-        kind: 'comment',
-        body: parts.flatMap(p => (p.id === id ? [p.body] : [])).join('\n\n'),
-        ...(id !== undefined && { under: id }),
-      }));
-      return [...filed, ...(yield* writeProposals(run, replies, pr?.number))];
-    }).pipe(useRunLink(run, r.id));
+    const { applied: landed } = yield* writeProposals(
+      run,
+      proposals.filter(p => p.kind !== 'back'),
+      pr?.number
+    ).pipe(useRunLink(run, r.id));
     yield* writeAppliedTrace(run.id, step.name, landed);
     const missed = landed.filter(a => !a.ok);
     if (missed.length > 0)

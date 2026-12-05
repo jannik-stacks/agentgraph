@@ -6,18 +6,18 @@ A session proposes by calling tools. Each call drafts a proposal under the curre
 
 The kinds a step may write follow from its tools. See `ProposalKind` in src/proposal.ts.
 
-| `kind` | Tool | Fields | Effect |
-| --- | --- | --- | --- |
-| `comment` | `comment` | `body`, optional `under` | Reply where a person addressed the run, else on its open pull request or issue. Use the first review comment's ID for a thread reply. |
-| `label` | `label` | Optional lists `add`, `remove` | Change issue labels. Only a person can change a workflow trigger label or an `agent:` label through a work run. |
-| `push` | `git.push` | `message` | Commit and push regular files to the run branch. |
-| `pull_request` | `openPr` | `title`, `body` | Open or update the pull request from the run branch into its base. |
-| `merge` | `merge` | `number`, `head` | Merge the run's pull request at this head commit. |
-| `issue` | `issue` | `relation`, `title`, `body`, optional `milestone` and part fields below | File an issue. |
-| `ask` | `workflow.ask` | `question` or `runner` | Ask a person and wait. `runner` names what in the sandbox or tools blocks the agent. A conflict workflow, which stops at a question, parks a `runner` ask as an engine problem that a person can resume. |
-| `back` | `workflow.back` | `why` | Return to the configured step with feedback. |
-| `run` | `workflow.start` | `workflow`, `issue`, optional `step` | Start a child and wait. [Dispatch](workflows.md#dispatch) |
-| `tell` | `workflow.tell` | `issue`, `verb`, `input`, optional `workflow` | Send a verb call to a live run. |
+| `kind`         | Tool             | Fields                                                                  | Effect                                                                                                                                                                                                   |
+| -------------- | ---------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comment`      | `comment`        | `body`, optional `under`                                                | Reply where a person addressed the run, else on its open pull request or issue. Use the first review comment's ID for a thread reply.                                                                    |
+| `label`        | `label`          | Optional lists `add`, `remove`                                          | Change issue labels. Only a person can change a workflow trigger label or an `agent:` label through a work run.                                                                                          |
+| `push`         | `git.push`       | `message`                                                               | Commit and push regular files to the run branch.                                                                                                                                                         |
+| `pull_request` | `openPr`         | `title`, `body`                                                         | Open or update the pull request from the run branch into its base.                                                                                                                                       |
+| `merge`        | `merge`          | `number`, `head`                                                        | Merge the run's pull request at this head commit.                                                                                                                                                        |
+| `issue`        | `issue`          | `relation`, `title`, `body`, optional `milestone` and part fields below | File an issue.                                                                                                                                                                                           |
+| `ask`          | `workflow.ask`   | `question` or `runner`                                                  | Ask a person and wait. `runner` names what in the sandbox or tools blocks the agent. A conflict workflow, which stops at a question, parks a `runner` ask as an engine problem that a person can resume. |
+| `back`         | `workflow.back`  | `why`                                                                   | Return to the configured step with feedback.                                                                                                                                                             |
+| `run`          | `workflow.start` | `workflow`, `issue`, optional `step`                                    | Start a child and wait. [Dispatch](workflows.md#dispatch)                                                                                                                                                |
+| `tell`         | `workflow.tell`  | `issue`, `verb`, `input`, optional `workflow`                           | Send a verb call to a live run.                                                                                                                                                                          |
 
 An agent's `tools` grant proposal kinds, and so do a script step's `tools`. Every session can call `workflow.ask`, and a step with a return target can call `workflow.back`. The host can also write `react`, `field` and `rebase` proposals. <!-- code: src/proposal.ts#Drafted src/proposal.ts#Proposal src/workflow.ts#getStepKinds src/run/check.ts#runStepChecks src/run/settle.ts#writeProposals -->
 
@@ -33,15 +33,15 @@ The tracker holds changes under `.github/` or `.git/`, and changes that need non
 
 ## Issue filing
 
-| `relation` | Result |
-| --- | --- |
-| `part` | Sub-issue with a required `size` of `XS`, `S`, `M`, `L` or `XL` and a matching `size/<size>` label. |
+| `relation`           | Result                                                                                                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `part`               | Sub-issue with a required `size` of `XS`, `S`, `M`, `L` or `XL` and a matching `size/<size>` label.                                                                                                                     |
 | `follow-up`, `graph` | Separate issue with the relation as its label and a link to the source issue. An open issue with the same title and label gets a comment instead; a follow-up also needs the same source issue. Pull requests never do. |
 
-Each body must contain a `## Done when` heading. The engine hands the batch to the tracker with one operation key per issue, and the tracker checks it before filing. It refuses withheld source text, a part with an existing open title, a split three levels deep or an invalid reference to an earlier issue. It posts a task list of parts to the parent and names the eligible `XL` parts, on which the engine starts the workflow. <!-- code: src/run/start.ts#createSubjects src/plugins/subjects.ts#createIssues src/plugins/subjects.ts#deepest -->
+Each body must contain a `## Done when` heading. The engine hands the batch to the tracker with one operation key per issue, and the tracker checks it before filing. It refuses withheld source text, a part with an existing open title, a split three levels deep or an invalid reference to an earlier issue. It posts a task list of parts to the parent and names the eligible `XL` parts, on which the engine starts the workflow. <!-- code: src/run/start.ts#startParts src/plugins/subjects.ts#fileIssues src/plugins/subjects.ts#deepest -->
 
 ### Stacks on and depends on
 
-A part can use `stacks_on` for one earlier issue and `depends_on` for a list, by position in the filing batch starting at 1. Issue bodies can also contain `Stacks on #n` and `Depends on #n`. For workflows with a branch, an open dependency holds the run. With `stacks: true`, a child waits for the parent's pull request and builds on its branch. A parent closed without a merge holds the child. <!-- code: src/plugins/subjects.ts#parseIssueLinks src/plugins/subjects.ts#createIssues src/run/pull/branch.ts#findHold -->
+A part can use `stacks_on` for one earlier issue and `depends_on` for a list, by position in the filing batch starting at 1. Issue bodies can also contain `Stacks on #n` and `Depends on #n`. For workflows with a branch, an open dependency holds the run. With `stacks: true`, a child waits for the parent's pull request and builds on its branch. A parent closed without a merge holds the child. <!-- code: src/plugins/subjects.ts#parseIssueLinks src/plugins/subjects.ts#fileIssues src/run/pull/branch.ts#findHold -->
 
 When the parent's head changes, the engine rebases the child from its fork point. After the parent merges, the child follows the parent's base and the engine updates its pull request target. A conflict can require a manual update. [Base and graph changes](workflows.md#base-and-graph-changes) <!-- code: src/run/pull/follow.ts#runFollow -->

@@ -4,8 +4,8 @@ import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Rpc } from 'effect/rpc';
 import type { Applied } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
-import { readSubject, SettleSubject, Subjects, writeSubject } from '../src/subjects.ts';
-import { getOperationKey, useRunLink, writeOnce, writeProposals, writeRun } from '../src/run/settle.ts';
+import { readSubject, SettleSubject, Subjects, TrackerError, writeSubject } from '../src/subjects.ts';
+import { getOperationKey, readApplied, useRunLink, writeOnce, writeProposals, writeRun } from '../src/run/settle.ts';
 import type { Checkout, Run } from '../src/types.ts';
 import { transition } from '../src/workflow.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -82,6 +82,7 @@ const recordSettles = (published?: string) => {
             operation: w.operation,
           }
       ),
+      start: [],
     });
   };
   const layer = Layer.succeed(Subjects, {
@@ -106,7 +107,10 @@ const land = (run: Run, proposals: Proposal[], published?: string) => {
     Effect.andThen(
       Effect.flatMap(Store, s => s.put(run)),
       writeProposals(run, proposals, 8, { work: work(), tree: 't1' })
-    ).pipe(Effect.provide(Layer.merge(layer, fileStore(where.data))))
+    ).pipe(
+      Effect.map(r => r.applied),
+      Effect.provide(Layer.merge(layer, fileStore(where.data)))
+    )
   );
   return { settles, ran, where };
 };
@@ -175,4 +179,30 @@ test('a batch carries only the recorded outcomes of its own operations', async (
     )
   );
   expect(settles[0]!.traced).toEqual([]);
+});
+
+test('a settle that fails after a write landed traces that write before the error surfaces', async () => {
+  const where = world();
+  const run = branched();
+  const send = (request: { _tag: string }, payload: never) => {
+    const { writes } = payload as Rpc.Payload<typeof SettleSubject>;
+    if (request._tag !== SettleSubject._tag) return Effect.die('unused');
+    const { proposal, operation } = writes[0]!;
+    return Effect.succeed({
+      applied: [{ proposal, ok: true, issue: 7, operation }],
+      start: [],
+      error: new TrackerError({ message: 'tracker down' }),
+    });
+  };
+  const layer = Layer.succeed(Subjects, { tracker: { plugin: 'memo' }, handles: () => true, send } as never);
+  const issue = { kind: 'issue', relation: 'follow-up', title: 'Tidy', body: '## Done when\nTidy' } as const;
+  const failed = await Effect.runPromise(
+    Effect.andThen(
+      Effect.flatMap(Store, s => s.put(run)),
+      Effect.flip(writeProposals(run, [done, issue], 8, { work: work(), tree: 't1' }))
+    ).pipe(Effect.provide(Layer.merge(layer, fileStore(where.data))))
+  );
+  const traced = await Effect.runPromise(readApplied(run).pipe(Effect.provide(fileStore(where.data))));
+  expect(failed.message).toBe('tracker down');
+  expect(traced).toEqual([{ proposal: done, ok: true, issue: 7, operation: getOperationKey(run, 7, done, 'land:0') }]);
 });

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Schema, Effect } from 'effect';
-import { Drafted, type IssueProposal, type Proposal } from '../proposal.ts';
+import { Drafted, type Proposal } from '../proposal.ts';
 import {
   type IssueWithPull,
   formatEventLine,
@@ -46,8 +46,8 @@ import {
   findUndispatchable,
   pickCallRun,
   queueVerbCall,
-  createSubjects,
   readFiledIssues,
+  startParts,
   startProposedRun,
 } from './start.ts';
 import { type Services, makeAgentSessionSpec, findReplay, startRunTools, runShell, runSession } from './execute.ts';
@@ -255,16 +255,11 @@ export const runAttempt = (
             Effect.as(queueVerbCall(target, call), { proposal: p, ok: true, id: target.id })
           );
         });
-        const children = world.filter((p): p is IssueProposal => 'relation' in p);
-        const rest = world.filter(p => !('relation' in p) && p.kind !== 'run' && p.kind !== 'tell');
+        const rest = world.filter(p => p.kind !== 'run' && p.kind !== 'tell');
         const landed = yield* Effect.gen(function* () {
-          const applied = yield* writeProposals(tried, rest, to, { work, tree });
-          if (applied.some(a => !a.ok && a.proposal.kind === 'push'))
-            return [
-              ...applied,
-              ...children.map((proposal): Applied => ({ proposal, ok: false, reason: 'push failed; not applied' })),
-            ];
-          return [...applied, ...(yield* createSubjects(graph, w, tried, children))];
+          const { applied, start } = yield* writeProposals(tried, rest, to, { work, tree });
+          yield* startParts(graph, w, start);
+          return applied;
         }).pipe(
           useRunLink(tried, spoke),
           Effect.catchTag('TrackerError', failure => Effect.succeed({ failure }))

@@ -6,7 +6,6 @@ import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { Proposal } from '../src/proposal.ts';
 import type { Applied } from '../src/event.ts';
 import {
-  CreateSubjects,
   makeSubjectsLayer,
   runSubjectRequest,
   SettleSubject,
@@ -165,12 +164,16 @@ it('places each reply where the run was woken and writes it under its own operat
 });
 
 it('answers each aside reply on the comment its key names', async () => {
-  const { sent } = await settle([{ kind: 'comment', body: 'Yes.', under: '8:e2' }], {
-    replyTo: [
-      { issue: 7, id: 'c1' },
-      { issue: 8, id: 'e2', under: 'r2' },
-    ],
-    aside: true,
+  const yes = { kind: 'comment', body: 'Yes.', under: '8:e2' } as const;
+  const { sent } = await file([{ proposal: yes, operation: 'op0', answers: '8:e2' }], [], undefined, {
+    more: {
+      replyTo: [
+        { issue: 7, id: 'c1' },
+        { issue: 8, id: 'e2', under: 'r2' },
+      ],
+      aside: true,
+      replies: [{ answers: '8:e2', operation: 'op0' }],
+    },
   });
   expect(sent.map(s => [s.subject, s.proposal])).toEqual([['8', { kind: 'comment', body: 'Yes.', under: 'r2' }]]);
 });
@@ -321,10 +324,18 @@ const part = (title: string, size: 'M' | 'XL', more: object = {}) => ({
   ...more,
 });
 const file = async (
-  writes: Parameters<typeof runSubjectRequest<typeof CreateSubjects>>[2]['writes'],
+  writes: Parameters<typeof runSubjectRequest<typeof SettleSubject>>[2]['writes'],
   traced: Applied[] = [],
   listed = [open(7, 'Issue 7')],
-  { posted = {}, refuse }: { posted?: Record<string, Applied>; refuse?: string } = {}
+  {
+    posted = {},
+    refuse,
+    more = {},
+  }: {
+    posted?: Record<string, Applied>;
+    refuse?: string;
+    more?: Partial<Parameters<typeof runSubjectRequest<typeof SettleSubject>>[2]>;
+  } = {}
 ) => {
   const sent: { subject: string; operation: string; proposal: Proposal }[] = [];
   let next = 20 + traced.filter(a => a.proposal.kind === 'issue').length;
@@ -343,7 +354,7 @@ const file = async (
     }
   );
   const result = await Effect.runPromise(
-    runSubjectRequest(CreateSubjects, 7, { writes, traced, link }).pipe(Effect.provide(layer))
+    runSubjectRequest(SettleSubject, 7, { writes, traced, link, ...more }).pipe(Effect.provide(layer))
   );
   return { sent, ...result };
 };
@@ -366,7 +377,7 @@ it('files each part once, links it by position, posts the split under its own op
   });
   expect(first.sent[2]!.proposal).toMatchObject({ body: 'Split into:\n\n- [ ] #20\n- [ ] #21' });
   expect(first.applied.map(a => [a.operation, a.issue, a.ok])).toEqual(first.sent.map(s => [s.operation, 7, true]));
-  expect(first.start).toEqual([21]);
+  expect(first.start).toEqual([{ issue: 21, operation: 'op1' }]);
 
   const again = await file(writes, [...first.applied]);
   expect(again.sent).toEqual([]);
@@ -398,26 +409,69 @@ it('adds a follow-up to the open issue of its title and refuses the whole batch 
   expect(refused.applied.map(a => [a.ok, a.reason])).toEqual([[false, 'Issue 7: an open issue has this title']]);
 });
 
-it('refuses a filing a plugin sends', async () => {
-  const table = makeHandlers([
-    { name: 'memo', handles: makeSubjectHandlers({ write: () => Effect.succeed({ proposal, ok: true }) }) },
-    { name: 'hook', handles: {} },
-  ]);
-  const host = makeDispatch(table, () => ({
-    settings: undefined,
-    env: {},
-    files: makePluginFiles('/unused', 'memo'),
-    log: () => {},
-    signal: new AbortController().signal,
-  }));
-  const binding = { caller: 'hook', subject: { plugin: 'memo', id: '7' }, operation: 'x' };
-  await expect(
-    host('hook', binding).call(CreateSubjects, {
-      writes: [{ proposal: part('a', 'M'), operation: 'o' }],
+it('hands back the comment that landed when filing fails after it', async () => {
+  const layer = makeTracker(({ proposal }) => Effect.succeed({ proposal, ok: true }), {
+    read: () => Effect.fail(new TrackerError({ message: 'tracker down' })),
+    find: () => Effect.succeed([]),
+  });
+  const { applied, error } = await Effect.runPromise(
+    runSubjectRequest(SettleSubject, 7, {
+      writes: [
+        { proposal: { kind: 'comment', body: 'Done.' }, operation: 'op0' },
+        { proposal: part('A', 'M'), operation: 'op1' },
+      ],
       traced: [],
       link,
-    })
-  ).rejects.toThrow('only the engine sends');
+    }).pipe(Effect.provide(layer))
+  );
+  expect(applied).toEqual([{ proposal: { kind: 'comment', body: 'Done.' }, ok: true, issue: 7, operation: 'op0' }]);
+  expect(error?.message).toBe('tracker down');
+});
+
+it('folds the comments and filed issues of an aside into one reply per answered remark', async () => {
+  const follow = (title: string, under: string) => ({
+    kind: 'issue' as const,
+    relation: 'follow-up' as const,
+    title,
+    body: `## Done when\n${title}`,
+    under,
+  });
+  const { sent, applied } = await file(
+    [
+      { proposal: { kind: 'comment', body: 'Yes.', under: '7:c1' }, operation: 'r1', answers: '7:c1' },
+      { proposal: follow('Tidy', '7:c1'), operation: 'i0', answers: '7:c1' },
+      { proposal: follow('Docs', '7:c2'), operation: 'i1', answers: '7:c2' },
+    ],
+    [],
+    undefined,
+    {
+      more: {
+        aside: true,
+        replyTo: [
+          { issue: 7, id: 'c1' },
+          { issue: 7, id: 'c2', under: 'r9' },
+        ],
+        replies: [
+          { answers: '7:c1', operation: 'r1' },
+          { answers: '7:c2', operation: 'r2' },
+        ],
+      },
+    }
+  );
+  expect(sent.map(s => [s.operation, s.proposal.kind, 'body' in s.proposal && s.proposal.body])).toEqual([
+    ['i0', 'issue', expect.stringContaining('Tidy')],
+    ['i1', 'issue', expect.stringContaining('Docs')],
+    ['r1', 'comment', 'Yes.\n\n#20'],
+    ['r2', 'comment', '#21'],
+  ]);
+  expect(sent[3]!.proposal).toMatchObject({ under: 'r9' });
+  const again = await file(
+    [{ proposal: follow('Tidy', '7:c1'), operation: 'i0', answers: '7:c1' }],
+    [...applied],
+    undefined,
+    { more: { aside: true, replyTo: [{ issue: 7, id: 'c1' }], replies: [{ answers: '7:c1', operation: 'r1' }] } }
+  );
+  expect(again.sent).toEqual([]);
 });
 
 it('finds a follow-up a crashed filing already posted instead of commenting it on itself', async () => {

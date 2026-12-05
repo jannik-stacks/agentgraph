@@ -21,7 +21,9 @@ import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { type Run } from '../src/types.ts';
 import { type SessionEvent } from '../src/schemas.ts';
-import { graph as plain, makeTestEvent, services, takeStarts } from './world.ts';
+import { graph as plain, makeTestEvent, readTrace, services, takeStarts } from './world.ts';
+import { startParts } from '../src/run/start.ts';
+import { getSha } from '../src/hash.ts';
 
 const graph = await Effect.runPromise(
   loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)
@@ -217,6 +219,24 @@ describe('triage', () => {
       ['triage', 1, 'done'],
       ['triage', 4, 'running'],
     ]);
+  });
+
+  it('starts the XL child under an id its filing names, so a second start after a crash starts nothing', async () => {
+    const where = world();
+    where.label(1);
+    await run(where, [turn({ kind: 'label', add: ['size/XL'] }, part('the docs', 'XL'))], syncIssue(unbounded));
+    const [parent] = (await runs(where)).filter(r => readIssueNumber(r.subject) === 1);
+    const [operation] = readTrace(where.data, parent!.id).flatMap(t =>
+      'applied' in t && t.applied.proposal.kind === 'issue' ? [t.applied.operation!] : []
+    );
+    const children = async () => (await runs(where)).filter(r => readIssueNumber(r.subject) === 2).map(r => r.id);
+    expect(await children()).toEqual([`triage-2-${getSha(operation!, 12)}`]);
+    const again = Effect.provide(
+      startParts(unbounded, unbounded.workflows.triage!, [{ issue: 2, operation: operation! }]),
+      Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data))
+    );
+    expect(await Effect.runPromise(again)).toEqual([undefined]);
+    expect(await children()).toHaveLength(1);
   });
 
   it('files a follow-up as a plain issue, and starts no run on it or on the bot own label or comment', async () => {

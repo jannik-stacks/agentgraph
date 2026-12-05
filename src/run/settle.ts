@@ -7,13 +7,14 @@ import {
   type TrackerError,
 } from '../subjects.ts';
 import { Effect, Stream } from 'effect';
+import type { Rpc } from 'effect/rpc';
 import { isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
 import { Store, readLockedRun, type StoreError } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import type { Proposal } from '../proposal.ts';
+import type { Draft, Drafted } from '../proposal.ts';
 import { getSha } from '../hash.ts';
-import { type Applied, findAnsweredKey, readIssueNumber, type RunLink } from '../event.ts';
+import { type Applied, findAnsweredKey, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
 import { getReplyKey, findUnansweredCalls } from './events.ts';
@@ -77,7 +78,7 @@ export const writeAppliedTrace = (id: string, step: string, applied: Applied[]) 
     store.trace(id, ...applied.filter(a => !a.operation).map(a => ({ at: new Date().toISOString(), step, applied: a })))
   );
 
-export const getOperationKey = (run: Run, issue: number, proposal: Proposal, slot: string, tree?: string) =>
+export const getOperationKey = (run: Run, issue: number, proposal: typeof Draft.Type, slot: string, tree?: string) =>
   getSha(
     JSON.stringify([
       run.id,
@@ -121,25 +122,6 @@ export const writeOnce = (
     return yield* writeApplied(run, issue, key, yield* marked);
   });
 
-export const runBatch = <W extends { operation: string }, A extends { applied: readonly Applied[] }, E, R>(
-  run: Run,
-  writes: readonly W[],
-  send: (batch: { writes: readonly W[]; traced: Applied[]; link: RunLink }) => Effect.Effect<A, E, R>
-) =>
-  Effect.gen(function* () {
-    const traced = (yield* readApplied(run)).filter(
-      a => a.ok && writes.some(w => a.operation?.startsWith(w.operation))
-    );
-    const sent = yield* send({ writes, traced, link: (yield* currentRunLinkRef) ?? { run: run.id, step: run.step } });
-    const n = readIssueNumber(run.subject);
-    const applied = yield* Effect.forEach(sent.applied, a =>
-      !a.operation || traced.some(t => t.operation === a.operation)
-        ? Effect.succeed(a)
-        : writeApplied(run, a.issue ?? n, a.operation, a)
-    );
-    return { ...sent, applied };
-  });
-
 export const findPublished = (traced: Applied[]) =>
   traced.findLast(a => (a.proposal.kind === 'push' || a.proposal.kind === 'rebase') && a.ok && a.id)?.id;
 
@@ -151,10 +133,14 @@ const makePushReceipt = (run: Run, traced: Applied[], landed: Applied[]) => {
 
 export const writeProposals = (
   run: Run,
-  proposals: Proposal[],
+  proposals: readonly Drafted[],
   to?: number,
   checkout?: { work: Checkout; tree: string }
-): Effect.Effect<Applied[], TrackerError | StoreError, Subjects | Store> =>
+): Effect.Effect<
+  { applied: Applied[]; start: Rpc.Success<typeof SettleSubject>['start'] },
+  TrackerError | StoreError,
+  Subjects | Store
+> =>
   Effect.gen(function* () {
     const n = readIssueNumber(run.subject);
     const pushes = proposals.filter(p => p.kind === 'push');
@@ -170,27 +156,54 @@ export const writeProposals = (
         pushed.some(a => !a.ok) ? { proposal: p, ok: false, reason: 'push failed; not applied' } : yield* write
       );
     }
-    const writes = proposals
-      .filter(p => p.kind !== 'push')
-      .map((proposal, i) => ({
-        proposal,
-        operation: checkout
-          ? getOperationKey(run, n, proposal, `land:${pushes.length + i}`)
-          : getReplyKey(run.id, findAnsweredKey(run, 'under' in proposal ? proposal.under : undefined)),
-      }));
-    const receipt = checkout && makePushReceipt(run, yield* readApplied(run), pushed);
-    const { applied: settled, error } =
+    const answers = (p: Drafted) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
+    const rest = proposals.filter(p => p.kind !== 'push' && !('relation' in p));
+    const filings = proposals.filter(p => 'relation' in p);
+    const ahead = (p: Drafted, i: number) => filings.slice(0, i).filter(o => answers(o) === answers(p)).length;
+    const writes: Rpc.Payload<typeof SettleSubject>['writes'] = checkout
+      ? [
+          ...rest.map((proposal, i) => ({
+            proposal,
+            operation: getOperationKey(run, n, proposal, `land:${pushes.length + i}`),
+          })),
+          ...filings.map((proposal, i) => ({ proposal, operation: getOperationKey(run, n, proposal, `file:${i}`) })),
+        ]
+      : [...rest, ...filings].map((proposal, i) => ({
+          proposal,
+          ...(answers(proposal) && { answers: answers(proposal) }),
+          operation:
+            'relation' in proposal
+              ? getSha(JSON.stringify([run.id, answers(proposal), 'issue', ahead(proposal, i - rest.length)]))
+              : getReplyKey(run.id, answers(proposal)),
+        }));
+    const replies = checkout
+      ? []
+      : [...new Set(writes.map(w => w.answers))].map(a => ({
+          ...(a && { answers: a }),
+          operation: getReplyKey(run.id, a),
+        }));
+    const keys = [...writes, ...replies].map(w => w.operation);
+    const recorded = yield* readApplied(run);
+    const traced = recorded.filter(a => a.ok && keys.some(k => a.operation?.startsWith(k)));
+    const link = (yield* currentRunLinkRef) ?? { run: run.id, step: run.step };
+    const sent =
       writes.length > 0
-        ? yield* runBatch(run, writes, batch =>
-            runSubjectRequest(SettleSubject, n, {
-              ...batch,
-              ...(run.replyTo && { replyTo: run.replyTo }),
-              ...(to !== undefined && { to }),
-              ...(receipt ? { pushed: receipt } : { aside: true }),
-            })
-          )
-        : { applied: [] };
-    const failed = thrown ?? error;
+        ? yield* runSubjectRequest(SettleSubject, n, {
+            writes,
+            traced,
+            link,
+            ...(replies.length > 0 && { replies }),
+            ...(run.replyTo && { replyTo: run.replyTo }),
+            ...(to !== undefined && { to }),
+            ...(checkout ? { pushed: makePushReceipt(run, recorded, pushed) } : { aside: true }),
+          })
+        : { applied: [], start: [] };
+    const settled = yield* Effect.forEach(sent.applied, a =>
+      !a.operation || traced.some(t => t.operation === a.operation)
+        ? Effect.succeed(a)
+        : writeApplied(run, a.issue ?? n, a.operation, a)
+    );
+    const failed = thrown ?? sent.error;
     if (failed) return yield* failed;
-    return [...pushed, ...settled];
+    return { applied: [...pushed, ...settled], start: sent.start };
   }).pipe(useRunLink(run));

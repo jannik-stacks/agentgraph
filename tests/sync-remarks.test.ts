@@ -948,6 +948,25 @@ describe('a plain comment on the pull request of a run', () => {
     ]).run(syncIssue(merging, { issue: 7, marked: true }));
     expect(await readOutcome(run)).toMatchObject({ filed: [followUp.title], replies: ['#9'] });
   });
+
+  it('folds the answer and the follow-up link into one reply per remark and posts it once across a retry', async () => {
+    const one = '2026-10-16T00:05:00.000Z';
+    const two = '2026-10-16T00:05:01.000Z';
+    const said = [
+      { ...answer, under: `8:r-${one}` },
+      { ...followUp, under: `8:r-${one}` },
+      { kind: 'comment', body: 'Second answer.', under: `8:r-${two}` },
+    ];
+    const { where, run } = await ended([start('f'), reply(...said)]);
+    say(where, inline(asked, one));
+    say(where, inline('and this?', two));
+    await takeStarts(where, run, merging);
+    await run(failing(syncIssue(merging, { issue: 7, marked: true }), p => p.kind === 'comment'));
+    await takeStarts(where, run, merging);
+    await services(where, [[start('g'), reply(...said)]]).run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(await readOutcome(run)).toMatchObject({ filed: [followUp.title] });
+    expect(readBodies(where, 8)).toEqual([...filedReply(9), 'Second answer.']);
+  });
   it('refuses a comment that keeps failing and answers a newer comment without it', async () => {
     const { where, specs, run } = await ended(failed, failed, [start('h'), reply(answer)]);
     say(where, inline('first A', '2026-10-16T00:05:00.000Z'));

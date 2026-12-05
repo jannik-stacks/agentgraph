@@ -1,10 +1,9 @@
 import { Effect, Option, Schedule, Stream } from 'effect';
-import type { IssueProposal, Proposal } from '../proposal.ts';
-import { CreateSubjects, findSubjects, readSubject, runSubjectRequest, Subjects } from '../subjects.ts';
+import type { Proposal } from '../proposal.ts';
+import { findSubjects, readSubject, Subjects } from '../subjects.ts';
 import { type Workflow, begin, isRunDone } from '../workflow.ts';
 import {
   type Applied,
-  findAnsweredKey,
   isAddable,
   type VerbCall,
   isRunOn,
@@ -16,7 +15,6 @@ import { startRun, Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
-import { getOperationKey, runBatch, useRunLink } from './settle.ts';
 import { findRouter, isDeliveredTo } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
@@ -28,29 +26,15 @@ export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: st
   started: at,
 });
 
-export const createSubjects = (graph: Graph, w: Workflow, run: Run, proposals: IssueProposal[], aside?: boolean) =>
-  Effect.gen(function* () {
-    if (proposals.length === 0) return [];
-    const n = readIssueNumber(run.subject);
-    const answers = (p: IssueProposal) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
-    const ahead = (p: IssueProposal, i: number) => proposals.slice(0, i).filter(o => answers(o) === answers(p)).length;
-    const writes = proposals.map((proposal, i) => ({
-      proposal,
-      operation: aside
-        ? getSha(JSON.stringify([run.id, answers(proposal), 'issue', ahead(proposal, i)]))
-        : getOperationKey(run, n, proposal, `file:${i}`),
-    }));
-    const { applied, start, error } = yield* runBatch(run, writes, batch =>
-      runSubjectRequest(CreateSubjects, n, batch)
-    );
-    if (error) return yield* error;
-    const { tracker } = yield* Subjects;
-    for (const k of start)
-      yield* startRun(begin(w, makeRunStart(w, makeSubject(tracker, k), new Date().toISOString())), r =>
+export const startParts = (graph: Graph, w: Workflow, start: readonly { issue: number; operation: string }[]) =>
+  Effect.flatMap(Subjects, ({ tracker }) =>
+    Effect.forEach(start, ({ issue, operation }) => {
+      const begun = makeRunStart(w, makeSubject(tracker, issue), new Date().toISOString());
+      return startRun(begin(w, { ...begun, id: `${w.name}-${issue}-${getSha(operation, 12)}` }), r =>
         Effect.as(runStatusHooks(graph, r), r)
       );
-    return applied;
-  }).pipe(useRunLink(run));
+    })
+  );
 
 export const readFiledIssues = (source: number) =>
   Effect.map(findSubjects({ state: 'open' }), open => {

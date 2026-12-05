@@ -2,11 +2,10 @@ import { existsSync } from 'node:fs';
 import { Effect, Record, Result, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { makeHandler, type RequestHost } from '../define.ts';
-import { Applied, type Issue, isAddable, makeSubject, type Subject } from '../event.ts';
+import { Applied, type Issue, isAddable, makeSubject, type RunLink, type Subject } from '../event.ts';
 import { getSha } from '../hash.ts';
-import { type IssueProposal, Proposal } from '../proposal.ts';
+import { IssueProposal, Proposal } from '../proposal.ts';
 import {
-  CreateSubjects,
   FindSubjects,
   makeTrackerError,
   ReadBase,
@@ -45,7 +44,6 @@ const scoped = {
   read: ReadSubject,
   write: WriteSubject,
   settle: SettleSubject,
-  create: CreateSubjects,
   say: SaySubject,
   setStatus: SetStatus,
   setHeader: SetHeader,
@@ -88,12 +86,16 @@ type WriteHandler = (
   host: SubjectHost
 ) => Effect.Effect<Rpc.Success<typeof WriteSubject>, TrackerError>;
 
-const decodeProposal = (draft: Rpc.Payload<typeof WriteSubject>['proposal']) =>
-  Schema.decodeUnknownEffect(Proposal)(draft).pipe(
-    Effect.mapError(
-      e => new TrackerError({ message: `${draft.kind} is not a proposal this tracker writes: ${e.message}` })
-    )
-  );
+const decodeDraft =
+  <S extends Schema.Constraint>(schema: S) =>
+  (draft: Rpc.Payload<typeof WriteSubject>['proposal']) =>
+    Schema.decodeUnknownEffect(schema)(draft).pipe(
+      Effect.mapError(
+        e => new TrackerError({ message: `${draft.kind} is not a proposal this tracker writes: ${e.message}` })
+      )
+    );
+const decodeProposal = decodeDraft(Proposal);
+const decodeSettled = decodeDraft(Schema.Union([IssueProposal, Proposal]));
 
 const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
@@ -105,64 +107,26 @@ export const whyUnsettled = (p: Proposal, pushed?: typeof PushReceipt.Type) => {
   return undefined;
 };
 
-const settleWrites =
-  (write: WriteHandler) =>
-  ({ writes, traced, link, replyTo, to, aside, pushed }: Rpc.Payload<typeof SettleSubject>, host: SubjectHost) =>
-    Effect.gen(function* () {
-      const decoded = yield* Effect.result(Effect.forEach(writes, w => decodeProposal(w.proposal)));
-      if (Result.isFailure(decoded)) return { applied: [], error: decoded.failure };
-      const placed = pickCommentPlaces(
-        { subject: host.subject, ...(replyTo && { replyTo }) },
-        decoded.success,
-        to,
-        aside
-      );
-      const applied: Applied[] = [];
-      for (const [i, [issue, p]] of placed.entries()) {
-        const { operation } = writes[i]!;
-        const landed = traced.find(a => a.operation === operation);
-        if (landed) {
-          applied.push(landed);
-          continue;
-        }
-        const reason = whyUnsettled(p, pushed);
-        if (reason) {
-          applied.push({ proposal: p, ok: false, reason, issue, operation });
-          continue;
-        }
-        const proposal = pushed?.ok === false && p.kind === 'comment' ? { ...p, body: `${p.body}\n\n${unpushed}` } : p;
-        const subject = makeSubject(host.subject, issue);
-        const written = yield* Effect.result(
-          write({ proposal, link: { ...link, operation } }, { ...host, subject, operation })
-        );
-        if (Result.isFailure(written)) return { applied, error: written.failure };
-        const { checkout: _checkout, ...done } = written.success;
-        applied.push({ ...done, issue, operation });
-      }
-      return { applied };
-    });
-
-const findWriteFirst =
-  (write: WriteHandler, find: NonNullable<SubjectHandlers['findWrite']>) =>
-  (payload: ProposalWrite, host: SubjectHost) =>
-    payload.link?.operation
-      ? Effect.flatMap(find({ proposal: payload.proposal }, host), found =>
-          found ? Effect.succeed(found) : write(payload, host)
-        )
-      : write(payload, host);
-
 export const deepest = 3;
 
 const isPart = (p: IssueProposal): p is Extract<IssueProposal, { relation: 'part' }> => p.relation === 'part';
+const isFiling = (p: Proposal | IssueProposal): p is IssueProposal => 'relation' in p;
 
-const createIssues =
+type Settled = { applied: Applied[]; start: { issue: number; operation: string }[]; error?: TrackerError };
+
+const fileIssues =
   ({
     read,
     find,
     findWrite,
     write,
-  }: Required<Pick<TrackerHandlers, 'read' | 'find' | 'write'>> & Pick<TrackerHandlers, 'findWrite'>) =>
-  ({ writes, traced, link }: Rpc.Payload<typeof CreateSubjects>, host: SubjectHost) =>
+  }: Required<Pick<TrackerHandlers, 'read' | 'find'>> & Pick<TrackerHandlers, 'findWrite'> & { write: WriteHandler }) =>
+  (
+    writes: readonly { proposal: IssueProposal; operation: string }[],
+    traced: readonly Applied[],
+    link: RunLink,
+    host: SubjectHost
+  ): Effect.Effect<Settled, TrackerError> =>
     Effect.gen(function* () {
       const n = Number(host.subject.id);
       const on = (k: number, operation = host.operation) => ({
@@ -258,19 +222,116 @@ const createIssues =
           );
       if (Result.isFailure(summary)) return { applied, start: [], error: summary.failure };
       applied.push(summary.success);
-      const start = numbers.filter((_, i) => {
-        const p = writes[i]!.proposal;
-        return isPart(p) && p.size === 'XL' && depth + 1 < deepest;
+      const start = numbers.flatMap((issue, i) => {
+        const { proposal: p, operation } = writes[i]!;
+        return isPart(p) && p.size === 'XL' && depth + 1 < deepest ? [{ issue, operation }] : [];
       });
       return { applied, start };
     });
+
+const settleWrites =
+  (write: WriteHandler, file?: ReturnType<typeof fileIssues>) =>
+  (
+    { writes, replies = [], traced, link, replyTo, to, aside, pushed }: Rpc.Payload<typeof SettleSubject>,
+    host: SubjectHost
+  ) =>
+    Effect.gen(function* () {
+      const decoded = yield* Effect.result(Effect.forEach(writes, w => decodeSettled(w.proposal)));
+      if (Result.isFailure(decoded)) return { applied: [], start: [], error: decoded.failure };
+      const all = writes.map((w, i) => ({ ...w, proposal: decoded.success[i]! }));
+      const applied: Applied[] = [];
+      const post = (items: readonly { proposal: Proposal; operation: string }[]) =>
+        Effect.gen(function* () {
+          const placed = pickCommentPlaces(
+            { subject: host.subject, ...(replyTo && { replyTo }) },
+            items.map(w => w.proposal),
+            to,
+            aside
+          );
+          for (const [i, [issue, p]] of placed.entries()) {
+            const { operation } = items[i]!;
+            const landed = traced.find(a => a.operation === operation);
+            if (landed) {
+              applied.push(landed);
+              continue;
+            }
+            const reason = whyUnsettled(p, pushed);
+            if (reason) {
+              applied.push({ proposal: p, ok: false, reason, issue, operation });
+              continue;
+            }
+            const proposal =
+              pushed?.ok === false && p.kind === 'comment' ? { ...p, body: `${p.body}\n\n${unpushed}` } : p;
+            const subject = makeSubject(host.subject, issue);
+            const written = yield* Effect.result(
+              write({ proposal, link: { ...link, operation } }, { ...host, subject, operation })
+            );
+            if (Result.isFailure(written)) return written.failure;
+            const { checkout: _checkout, ...done } = written.success;
+            applied.push({ ...done, issue, operation });
+          }
+          return undefined;
+        });
+      const plain = all.flatMap(w =>
+        isFiling(w.proposal) || (aside && w.proposal.kind === 'comment') ? [] : [{ ...w, proposal: w.proposal }]
+      );
+      const failed = yield* post(plain);
+      if (failed) return { applied, start: [], error: failed };
+      const filings = all.flatMap(w => (isFiling(w.proposal) ? [{ ...w, proposal: w.proposal }] : []));
+      const n = Number(host.subject.id);
+      const filed: Settled =
+        filings.length === 0
+          ? { applied: [], start: [] }
+          : pushed?.ok === false
+            ? {
+                applied: filings.map(({ proposal, operation }) => ({
+                  proposal,
+                  ok: false,
+                  reason: 'push failed; not applied',
+                  issue: n,
+                  operation,
+                })),
+                start: [],
+              }
+            : file
+              ? yield* file(filings, traced, link, host).pipe(
+                  Effect.catchDefect(e => Effect.fail(makeTrackerError(e))),
+                  Effect.catch(error => Effect.succeed({ applied: [], start: [], error }))
+                )
+              : { applied: [], start: [], error: new TrackerError({ message: 'this tracker files no issues' }) };
+      applied.push(...filed.applied);
+      if (filed.error || !aside || filed.applied.some(a => !a.ok)) return { ...filed, applied };
+      const formatLink = (a: Applied) => `#${a.proposal.kind === 'issue' ? a.id : a.issue}`;
+      const folded = replies.map(({ answers, operation }) => ({
+        operation,
+        proposal: {
+          kind: 'comment' as const,
+          body: [
+            ...all.flatMap(w => (w.answers === answers && w.proposal.kind === 'comment' ? [w.proposal.body] : [])),
+            ...filed.applied.flatMap((a, i) => (filings[i]?.answers === answers ? [formatLink(a)] : [])),
+          ].join('\n\n'),
+          ...(answers && { under: answers }),
+        },
+      }));
+      const missed = yield* post(folded);
+      return { applied, start: filed.start, ...(missed && { error: missed }) };
+    });
+
+const findWriteFirst =
+  (write: WriteHandler, find: NonNullable<SubjectHandlers['findWrite']>) =>
+  (payload: ProposalWrite, host: SubjectHost) =>
+    payload.link?.operation
+      ? Effect.flatMap(find({ proposal: payload.proposal }, host), found =>
+          found ? Effect.succeed(found) : write(payload, host)
+        )
+      : write(payload, host);
 
 const catchWrite =
   (write: WriteHandler): WriteHandler =>
   (payload, host) =>
     Effect.suspend(() => write(payload, host)).pipe(Effect.catchDefect(e => Effect.fail(makeTrackerError(e))));
 
-type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'create' | 'say' | 'write'> & {
+type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write'> & {
   write?: WriteHandler;
 } & Handlers<typeof open, RequestHost>;
 
@@ -298,10 +359,9 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
     ...(caught && {
       write: (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
         Effect.flatMap(decodeProposal(payload.proposal), proposal => caught({ ...payload, proposal }, host)),
-      settle: settleWrites(caught),
+      settle: settleWrites(caught, read && find && fileIssues({ ...given, read, find, write: caught })),
     }),
     ...(caught && tracker && { say: sayLocally(caught, tracker) }),
-    ...(caught && read && find && { create: createIssues({ ...given, read, find, write: caught }) }),
   };
   return Object.assign(
     {},
