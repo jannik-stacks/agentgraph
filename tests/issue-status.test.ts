@@ -79,7 +79,11 @@ describe('writeIssueStatus', () => {
     const held = new Promise<void>(resolve => (release = resolve));
     let reads = 0;
     const { sent, write } = fake(() => runs, {
-      read: () => Effect.promise(async () => (reads++ === 0 && (await held), issue as never)),
+      read: () =>
+        Effect.promise(async () => {
+          if (reads++ === 0) await held;
+          return issue as never;
+        }),
     });
     const first = write(a);
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -102,7 +106,9 @@ describe('writeIssueStatus', () => {
       setStatus: (_, { to }) =>
         Effect.promise(async () => {
           shown.push(to);
-          if (shown.length === 1) (entered(), await held);
+          if (shown.length > 1) return;
+          entered();
+          await held;
         }),
     });
     const labels = join(dir, 'app');
