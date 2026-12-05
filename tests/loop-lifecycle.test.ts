@@ -118,7 +118,7 @@ it('serves the instances to an instances.changed hook in loop --once, then stops
     result.status,
     JSON.parse(readFileSync(join(dir, 'ticked'), 'utf8')).instances,
     readFileSync(join(dir, 'stopped'), 'utf8'),
-  ]).toEqual([0, [{ name: 'once', on: expect.any(Object) }], 'true']);
+  ]).toEqual([0, [expect.objectContaining({ name: 'once', data: w.instances[0]!.data, on: {} })], 'true']);
 });
 
 it('refuses a second loop on one checkout, from another instance or the same process', async () => {
