@@ -191,30 +191,33 @@ const takeStarts = definePlugin({
         const poll = async (since: string) => {
           await restore();
           await writeWantedLabels(dir, openStatus(i)!);
-          await writePendingOutcomes(i.name, { plugin: 'folder', call, files, log, open: openStatus });
-          const found = await Effect.runPromise(folder.events(since));
-          const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
-          first = false;
-          await takeStartEvents(starts, events, { dir, since });
-          const seen: { events: string[]; texts?: Record<string, string> } = JSON.parse(
-            (await readFileUnder(dir, 'woken.json')) ?? '{"events":[]}'
-          );
-          const woken = new Set(seen.events);
-          const fresh = events.filter(m => m.trusted && !m.bot && !woken.has(m.id));
-          const texts = Object.fromEntries(
-            (await Effect.runPromise(folder.find({}))).map(t => [
-              t.number,
-              JSON.stringify([t.title, t.body, t.dependsOn, t.stacksOn]),
-            ])
-          );
-          const edited = Object.keys(texts).filter(n => (seen.texts?.[n] ?? texts[n]) !== texts[n]);
-          for (const n of new Set([...fresh.map(m => m.issue), ...edited.map(Number)]))
-            for (const r of await call(engine.listRuns, { instance: i.name, subject: String(n), live: true }))
-              await call(engine.wakeRun, { id: r.id, instance: i.name }).catch((e: unknown) => {
-                if (!(e instanceof Refused)) throw e;
-              });
-          const kept = [...found.filter(m => woken.has(m.id)), ...fresh].map(m => m.id);
-          await writeFileUnder(dir, 'woken.json', JSON.stringify({ events: [...new Set(kept)], texts }));
+          try {
+            const found = await Effect.runPromise(folder.events(since));
+            const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
+            first = false;
+            await takeStartEvents(starts, events, { dir, since });
+            const seen: { events: string[]; texts?: Record<string, string> } = JSON.parse(
+              (await readFileUnder(dir, 'woken.json')) ?? '{"events":[]}'
+            );
+            const woken = new Set(seen.events);
+            const fresh = events.filter(m => m.trusted && !m.bot && !woken.has(m.id));
+            const texts = Object.fromEntries(
+              (await Effect.runPromise(folder.find({}))).map(t => [
+                t.number,
+                JSON.stringify([t.title, t.body, t.dependsOn, t.stacksOn]),
+              ])
+            );
+            const edited = Object.keys(texts).filter(n => (seen.texts?.[n] ?? texts[n]) !== texts[n]);
+            for (const n of new Set([...fresh.map(m => m.issue), ...edited.map(Number)]))
+              for (const r of await call(engine.listRuns, { instance: i.name, subject: String(n), live: true }))
+                await call(engine.wakeRun, { id: r.id, instance: i.name }).catch((e: unknown) => {
+                  if (!(e instanceof Refused)) throw e;
+                });
+            const kept = [...found.filter(m => woken.has(m.id)), ...fresh].map(m => m.id);
+            await writeFileUnder(dir, 'woken.json', JSON.stringify({ events: [...new Set(kept)], texts }));
+          } finally {
+            await writePendingOutcomes(i.name, { plugin: 'folder', call, files, log, open: openStatus });
+          }
         };
         const watch = (poke: () => void) => watchEdits(tracker.dir, poke);
         const from = async () =>
