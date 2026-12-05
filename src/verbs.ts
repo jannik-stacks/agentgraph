@@ -80,7 +80,12 @@ export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event =>
     at: call.at,
     ...(call.input.under && { under: call.input.under }),
   },
-  call: { verb: call.verb, ...(call.workflow && { workflow: call.workflow }), input: call.input },
+  call: {
+    verb: call.verb,
+    ...(call.workflow && { workflow: call.workflow }),
+    ...(call.run && { run: call.run }),
+    input: call.input,
+  },
 });
 
 export function pickVerbTarget(

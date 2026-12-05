@@ -54,6 +54,7 @@ export type Comment = Types.Mutable<typeof Comment.Type>;
 export const EventCall = Schema.Struct({
   verb: Schema.String,
   workflow: OptionalText,
+  run: OptionalText,
   input: Schema.Record(Schema.String, Schema.String),
 });
 export type EventCall = typeof EventCall.Type;
@@ -97,7 +98,6 @@ export const VerbCall = Schema.Struct({
   id: Schema.String,
   at: Schema.String,
   issue: Schema.optionalKey(PositiveInt),
-  run: OptionalText,
   source: Schema.Struct({ origin: Schema.String, actor: Schema.String, trusted: Schema.Boolean }),
   files: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });

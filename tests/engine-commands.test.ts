@@ -232,6 +232,24 @@ describe('engine commands', () => {
     expect([ended.status, ended.ended]).toEqual(['stopped', at]);
   });
 
+  it('stops the run a stop names even when the stop is dated at or before the run start', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const flow = merging.workflows.issue;
+    const at = '2026-10-16T00:00:01.000Z';
+    const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: at });
+    const source = { origin: 'comments', actor: 'morgan', trusted: true };
+    const stop = { id: 's', at, verb: 'stop', run: 'run-7', issue: 7, input: { why: 'not now' }, source };
+    await run(
+      Effect.andThen(
+        Effect.flatMap(Store, s => s.put(begun)),
+        queueVerbCall(begun, stop)
+      )
+    );
+    const ended = await run(runSteps(flow, begun, merging));
+    expect([ended.status, ended.reason]).toEqual(['stopped', 'not now']);
+  });
+
   it('refuses a change command whose time is not a real UTC time, and keeps every time to the millisecond', async () => {
     const where = world();
     const { run } = services(where, []);
