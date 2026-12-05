@@ -238,19 +238,18 @@ type SessionFacts = Pick<Parameters<SessionHook>[0], 'labels' | 'events' | 'stop
 export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
   Effect.gen(function* () {
     const { minutes: _minutes, costNote: _costNote, ...rest } = run;
-    const spend = yield* readRunSpend(run.id);
-    const hookInput = { ...input, spend, minutes: graph.limits.minutes, run };
+    const hookInput = { ...input, spend: yield* readRunSpend(run.id), minutes: graph.limits.minutes, run };
     const current: Run = rest;
     let call: (NonNullable<NonNullable<typeof SessionResult.Type>['call']> & { origin: string }) | undefined;
     const watches: Record<string, Watch> = {};
     for (const hook of yield* readHooks(graph)) {
       if (!hook.session) continue;
       const patch = yield* runHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(
-        Effect.catch(e => {
-          const why = `the ${hook.plugin} plugin failed: ${formatCause(e)}`;
-          const failed: typeof SessionResult.Type = { call: { verb: 'wait', input: { why } } };
-          return Effect.succeed(failed);
-        })
+        Effect.catch(e =>
+          Effect.succeed<typeof SessionResult.Type>({
+            call: { verb: 'wait', input: { why: `the ${hook.plugin} plugin failed: ${formatCause(e)}` } },
+          })
+        )
       );
       Object.assign(current, {
         ...(patch?.minutes !== undefined && { minutes: Math.min(patch.minutes, current.minutes ?? Infinity) }),
