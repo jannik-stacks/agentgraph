@@ -6,6 +6,7 @@ import { runAction } from '../state.ts';
 import { getMean } from '../../../src/stats.ts';
 import type { BenchRow } from '../../../bench/runs.ts';
 import {
+  cost,
   formatBenchLabelCommand,
   formatLabel,
   formatMinutes,
@@ -17,6 +18,12 @@ import {
 } from '../../../bench/score.ts';
 
 type Point = ReturnType<typeof summarise>[number];
+
+export const getCostSummary = (perCase: Point['perCase'], cacheOff: boolean) => {
+  const costs = perCase.map(s => cost(s.row, cacheOff));
+  const mean = getMean(costs)!;
+  return { mean, sd: Math.sqrt(getMean(costs.map(c => (c - mean) ** 2))!) };
+};
 
 export const BenchRunLink = ({
   row,
@@ -92,7 +99,7 @@ export const Forest = ({
   keys,
   weighting,
   tone,
-  rowCost,
+  cacheOff,
   picked,
   onPick,
 }: {
@@ -100,7 +107,7 @@ export const Forest = ({
   keys: string[];
   weighting: string;
   tone: (p: Point) => string;
-  rowCost: (row: Point['perCase'][number]['row']) => number;
+  cacheOff: boolean;
   picked: string | null;
   onPick: (key: string | null) => void;
 }) => {
@@ -155,10 +162,7 @@ export const Forest = ({
           {ps
             .toSorted((a, b) => b.y - a.y)
             .map(p => {
-              const tested = p.perCase.filter(s => s.row.hidden !== undefined);
-              const costs = p.perCase.map(s => rowCost(s.row));
-              const mean = getMean(costs)!;
-              const sd = Math.sqrt(getMean(costs.map(c => (c - mean) ** 2))!);
+              const { mean, sd } = getCostSummary(p.perCase, cacheOff);
               const open = p.key === picked;
               const { caseMeans, cases, runs } = spreads.get(p.key)!;
               return (
@@ -243,11 +247,7 @@ export const Forest = ({
                       </Tooltip>
                     </td>
                     <td className={cell}>{p.n}</td>
-                    <td className={cell}>
-                      {tested.length
-                        ? `${Math.round((100 * tested.filter(s => s.row.hidden).length) / tested.length)}%`
-                        : ''}
-                    </td>
+                    <td className={cell}>{p.hidden === undefined ? '' : `${Math.round(100 * p.hidden)}%`}</td>
                     <td className={cell}>
                       {formatUsd(mean)} ± {formatUsd(sd)}
                     </td>

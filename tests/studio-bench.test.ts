@@ -422,7 +422,7 @@ describe('bench spread', () => {
           keys: [],
           weighting: 'composite',
           tone: () => '',
-          rowCost: () => 0,
+          cacheOff: false,
           picked: p!.key,
           onPick: () => {},
         })
@@ -431,6 +431,28 @@ describe('bench spread', () => {
         'href="/runs/run-floor?data=%2Fb%2Fa%2Ffloor%2Fdata"',
         'href="/runs/run-v2?data=%2Fb%2Fa%2Fv2%2Fdata"',
       ]);
+      const mixed = summarise(
+        [
+          row({ hidden: 1, usd: 1, usdUncached: 2 }),
+          row({ repeat: 2, hidden: 0, usd: 3, usdUncached: 6 }),
+          row({ case: 'b', vsHuman: { opus: 1 }, usd: 2, usdUncached: 4 }),
+        ],
+        { ...lens, w: defaultBenchScoreWeights, by: [] }
+      )[0]!;
+      const cells = [
+        ...renderToStaticMarkup(
+          createElement(Forest, {
+            points: [mixed],
+            keys: [],
+            weighting: 'composite',
+            tone: () => '',
+            cacheOff: true,
+            picked: null,
+            onPick: () => {},
+          })
+        ).matchAll(/<td[^>]*>([^<]*)<\/td>/g),
+      ].map(m => m[1]);
+      expect(cells.slice(-4)).toEqual(['2', '50%', '$4.000 ± $1.633', '1.0 min']);
     } finally {
       vi.unstubAllGlobals();
       await server.close();

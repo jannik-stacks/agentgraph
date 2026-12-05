@@ -5,7 +5,6 @@ import { Button, cx, Disclosure, Live, MultiSelect, Muted, Select, Tooltip, useS
 import { makeQueryParamAtom } from '../state.ts';
 import { usePluginData } from '../plugins.ts';
 import { ResultTable } from '../results/ResultTable.tsx';
-import { getMean } from '../../../src/stats.ts';
 import type { BenchRow as Row } from '../../../bench/runs.ts';
 import { BenchData } from './data.ts';
 import {
@@ -26,7 +25,7 @@ import {
   isBenchMatch,
   readBenchRowResults,
 } from '../../../bench/score.ts';
-import { Forest, BenchRunLink, BenchExcludeButton } from './Forest.tsx';
+import { Forest, BenchRunLink, BenchExcludeButton, getCostSummary } from './Forest.tsx';
 import { Scatter } from './Scatter.tsx';
 
 const params = {
@@ -447,7 +446,7 @@ const Bench = ({ value }: { value: BenchData }) => {
                 tip: [
                   varying.map(k => `${k} ${formatLabel(p.labels[k])}`).join(', '),
                   `quality ${fmt(p.y)} ± ${fmt((p.yCi[1] - p.yCi[0]) / 2)}`,
-                  `${formatUsd(getMean(p.perCase.map(s => rowCost(s.row)))!)} and ${formatMinutes(p.minutes)} per run`,
+                  `${formatUsd(getCostSummary(p.perCase, cache === 'off').mean)} and ${formatMinutes(p.minutes)} per run`,
                   `${p.n} cases, ${p.repeats} runs`,
                   unpricedModels(p.perCase.map(s => s.row)),
                   p.judgeOnly ? 'judged only, so off the line' : '',
@@ -465,7 +464,7 @@ const Bench = ({ value }: { value: BenchData }) => {
             keys={varying.filter(k => k !== 'set')}
             weighting={weighting}
             tone={p => tone(p.labels[color])}
-            rowCost={rowCost}
+            cacheOff={cache === 'off'}
             picked={picked}
             onPick={setPicked}
           />
