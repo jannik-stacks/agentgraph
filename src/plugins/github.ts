@@ -52,15 +52,7 @@ import {
   writeWantedLabels,
   writeIssueStatus,
 } from './status.ts';
-import {
-  removeReplaced,
-  writeOutcomes,
-  takeDrafts,
-  makeOutcomeTools,
-  readTrackerKey,
-  TrackerKey,
-  writePendingOutcomes,
-} from './outcomes.ts';
+import { takeOutcomeDrafts, makeOutcomeTools, readTrackerKey, TrackerKey } from './outcomes.ts';
 import {
   type FindWrite,
   formatWithheldNote,
@@ -1584,12 +1576,11 @@ export const github = ({
     },
     tools: makeOutcomeTools({ plugin: 'github', open: openStatus }),
     hooks: {
-      'drafts.freeze': ({ run, passed }, { call, files, log, claim }) =>
-        takeDrafts(run, { plugin: 'github', call, files, log, claim, open: openStatus }, passed),
+      'drafts.freeze': ({ run }, { call, files, log, claim }) =>
+        takeOutcomeDrafts(run, { plugin: 'github', call, files, log, claim, open: openStatus }),
       'status.changed': async (change, { call, files, log, claim }) => {
         const key = await readTrackerKey('github', change.run, claim);
         const open = (i: Pick<RequestHost, 'repo' | 'tracker'>) => openStatus(i, files.dir);
-        await writeOutcomes(change.run, { plugin: 'github', call, files, log, open });
         return writeIssueStatus(change, { plugin: 'github', call, files, log, open, settings: key });
       },
       'instances.changed': async ({ instances }, { call, files, log }) => {
@@ -1620,13 +1611,6 @@ export const github = ({
               await takeStartEvents(starts, events, { dir, since });
             } finally {
               await writeWantedLabels(dir, openStatus(i));
-              await writePendingOutcomes(i.name, {
-                plugin: 'github',
-                call,
-                files,
-                log,
-                open: o => openStatus(o, files.dir),
-              });
             }
           };
           const from = async () =>
@@ -1680,14 +1664,7 @@ export const github = ({
           base: (_, host) => readGithub(host).reads.base,
           write: (payload, host) =>
             Effect.tap(readGithub(host).writes.write(payload, host), a =>
-              Effect.andThen(
-                writePullLink(host.files.dir, payload.proposal, a, host.subject.id),
-                Effect.promise(async () =>
-                  a.ok && payload.link
-                    ? removeReplaced(payload.proposal, { run: payload.link.run, issue: Number(host.subject.id) }, host)
-                    : undefined
-                )
-              )
+              writePullLink(host.files.dir, payload.proposal, a, host.subject.id)
             ),
           findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
           setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),

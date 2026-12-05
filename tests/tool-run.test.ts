@@ -101,9 +101,11 @@ export default definePlugin({
     );
     expect(done.status).toBe('done');
     expect(Object.keys(graph.registry.tools)).toEqual([
+      'git.push',
       ...['openPr', 'comment', 'label', 'react', 'field', 'issue', 'merge'].map(t => `folder.${t}`),
       'search.issues',
       'search.private',
+      ...['ask', 'back', 'start', 'tell'].map(t => `workflow.${t}`),
     ]);
     expect(listed).toEqual([['search_issues']]);
     expect(results).toEqual([
@@ -300,7 +302,8 @@ export default definePlugin({
     end = '  merge: { wait: human }\n',
     files: Record<string, string> = {},
     hooked: (graph: Graph) => Graph = graph => graph,
-    stopAt?: number
+    stopAt?: number,
+    ending = [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })]
   ) => {
     const where = world();
     const dir = join(where.root, 'graph');
@@ -344,9 +347,7 @@ export default definePlugin({
                   } finally {
                     await client.close();
                   }
-                  return spec.check
-                    ? [result({ pass: true, why: 'fine' }), reply()]
-                    : [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })];
+                  return spec.check ? [result({ pass: true, why: 'fine' }), reply()] : ending;
                 })
               ).pipe(Stream.flatMap(events => Stream.fromIterable(events)))
             ),
@@ -366,7 +367,9 @@ export default definePlugin({
     );
     const readOpened = () =>
       readTrace(where.data, id).flatMap(line =>
-        'plugin' in line && line.plugin === 'folder' ? [{ step: line.step, ...(line.data as object) }] : []
+        'applied' in line && line.applied.proposal.kind !== 'push'
+          ? [{ step: line.step, kind: line.applied.proposal.kind, ok: line.applied.ok }]
+          : []
       );
     const readEvents = () => readFileSync(join(findIssueDir(where.tracker, 7), 'events.jsonl'), 'utf8');
     const opened = readOpened();
@@ -405,7 +408,7 @@ export default definePlugin({
       { name: 'folder_openPr', arguments: { title: 'Add hello', body: 'Closes #7' } },
     ]);
     expect(listed).toEqual([['folder_openPr']]);
-    expect(opened).toEqual([{ step: 'implement', tool: 'openPr', by: 'agent', pr: 8 }]);
+    expect(opened).toEqual([{ step: 'implement', kind: 'pull_request', ok: true }]);
     expect(issue).toMatchObject({ title: 'Add hello', state: 'open', pull: { branch: 'agentgraph/7', base: 'main' } });
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
   });
@@ -415,7 +418,7 @@ export default definePlugin({
       'tool-ensure',
       '  implement: { agent: implementor, plugins: { folder: { ensure: [openPr] } } }'
     );
-    expect(opened).toEqual([{ step: 'implement', tool: 'openPr', by: 'plugin', pr: 8 }]);
+    expect(opened).toEqual([{ step: 'implement', kind: 'pull_request', ok: true }]);
     expect(issue).toMatchObject({ body: expect.stringContaining('Closes #7'), pull: { branch: 'agentgraph/7' } });
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
   });
@@ -431,8 +434,8 @@ export default definePlugin({
       ['folder.comment', 'folder.label']
     );
     expect(opened).toEqual([
-      { step: 'implement', tool: 'comment', by: 'agent' },
-      { step: 'implement', tool: 'label', by: 'agent' },
+      { step: 'implement', kind: 'comment', ok: true },
+      { step: 'implement', kind: 'label', ok: true },
     ]);
     expect(asked.labels).toContain('ready');
     expect(events).toContain('Added hello.');
@@ -447,7 +450,7 @@ export default definePlugin({
       ''
     );
     expect(done).toMatchObject({ step: 'implement', status: 'done' });
-    expect(opened).toEqual([{ step: 'implement', tool: 'comment', by: 'agent' }]);
+    expect(opened).toEqual([{ step: 'implement', kind: 'comment', ok: true }]);
     expect(events).toContain('Added hello.');
   });
 
@@ -597,7 +600,7 @@ export default definePlugin({
           },
         })
     );
-    expect(opened).toEqual([{ step: 'implement', tool: 'comment', by: 'agent' }]);
+    expect(opened).toEqual([{ step: 'implement', kind: 'comment', ok: true }]);
     const again = await retry();
     expect(asked).toEqual(['implement', 'merge', 'merge']);
     expect(again.opened).toEqual(opened);
@@ -605,12 +608,68 @@ export default definePlugin({
     expect(events.split('Added hello.').length - 1).toBe(1);
   });
 
+  const toolsOnly = [
+    { type: 'end' as const, final: 'Done.\n\n```agentgraph\n[]\n```', ended: 'stop' as const, exit: 0 },
+  ];
+
+  it('pushes the run branch with the git push tool', async () => {
+    const { done, called, trace } = await runOpening(
+      'tool-push',
+      '  implement: { agent: implementor }',
+      [{ name: 'git_push', arguments: { message: 'Add hello' } }],
+      ['git.push'],
+      undefined,
+      {},
+      undefined,
+      undefined,
+      toolsOnly
+    );
+    expect(called.map(c => c.isError)).toEqual([false]);
+    expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
+    expect(trace().flatMap(t => ('applied' in t ? [[t.applied.proposal, t.applied.ok]] : []))).toEqual([
+      [{ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' }, true],
+    ]);
+  });
+
+  it('asks a person with the workflow ask tool', async () => {
+    const { done } = await runOpening(
+      'tool-ask',
+      '  implement: { agent: implementor }',
+      [{ name: 'workflow_ask', arguments: { question: 'Ship it?' } }],
+      ['workflow.ask'],
+      undefined,
+      {},
+      undefined,
+      undefined,
+      toolsOnly
+    );
+    expect(done).toMatchObject({ step: 'implement', status: 'waiting', reason: 'Ship it?' });
+  });
+
+  it('refuses a back call on a step without back', async () => {
+    const { done } = await runOpening(
+      'tool-back',
+      '  implement: { agent: implementor }',
+      [{ name: 'workflow_back', arguments: { why: 'redo' } }],
+      ['workflow.back'],
+      undefined,
+      {},
+      undefined,
+      undefined,
+      toolsOnly
+    );
+    expect(done).toMatchObject({
+      status: 'waiting',
+      reason: expect.stringContaining('implement may not propose back'),
+    });
+  });
+
   it('posts the step report as the required comment when the agent makes no comment call', async () => {
     const { opened, events } = await runOpening(
       'tool-ensure-comment',
       '  implement: { agent: implementor, plugins: { folder: { ensure: [comment] } } }'
     );
-    expect(opened).toEqual([{ step: 'implement', tool: 'comment', by: 'plugin' }]);
+    expect(opened).toEqual([{ step: 'implement', kind: 'comment', ok: true }]);
     expect(events).toContain('Done.');
   });
 });

@@ -28,8 +28,12 @@ afterAll(() => {
 describe('a plugin listed in the process', () => {
   it('builds the registry from its definition', async () => {
     const registry = await readPlugins([peek]);
-    expect(registry.hooks.map(h => [h.plugin, typeof h.session])).toEqual([['peek', 'function']]);
-    expect(registry.env).toEqual({ peek: ['PEEK_KEY'], git: [] });
+    expect(registry.hooks.map(h => [h.plugin, typeof h.session])).toEqual([
+      ['peek', 'function'],
+      ['git', 'undefined'],
+      ['workflow', 'undefined'],
+    ]);
+    expect(registry.env).toEqual({ peek: ['PEEK_KEY'], git: [], workflow: [] });
     expect(Object.keys(registry.contexts.peek!(host).env)).toEqual(['PEEK_KEY']);
   });
 

@@ -5,7 +5,7 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { Checkout, Checkpoint, PushReceipt, Run } from './types.ts';
+import { Checkout, Checkpoint, Run } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
 import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
 
@@ -123,7 +123,7 @@ const StatusChanged = Rpc.make('status.changed', {
 });
 
 const FreezeDrafts = Rpc.make('drafts.freeze', {
-  payload: { run: RunView, passed: Schema.optionalKey(PushReceipt) },
+  payload: { run: RunView },
   success: Schema.Array(Schema.Unknown),
   error: Refused,
 });

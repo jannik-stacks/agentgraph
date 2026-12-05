@@ -140,7 +140,7 @@ export const runBatch = <W extends { operation: string }, A extends { applied: r
     return { ...sent, applied };
   });
 
-export const makePushReceipt = (run: Run, traced: Applied[], landed: Applied[]) => {
+const makePushReceipt = (run: Run, traced: Applied[], landed: Applied[]) => {
   const published = traced.findLast(
     a => (a.proposal.kind === 'push' || a.proposal.kind === 'rebase') && a.ok && a.id
   )?.id;

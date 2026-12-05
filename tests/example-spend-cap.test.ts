@@ -14,7 +14,10 @@ const check = async (spend: { usd: number; input: number; output: number }, key:
     ...registry.contexts[plugin]!({ data: tmp('spend-cap'), env: {} }),
     key,
   }))('spend-cap', binding) as never;
-  return registry.hooks[0]!.session!({ spend, minutes: 30, run: makeRun({ id: 'run-7' }) }, context);
+  return registry.hooks.find(h => h.plugin === 'spend-cap')!.session!(
+    { spend, minutes: 30, run: makeRun({ id: 'run-7' }) },
+    context
+  );
 };
 
 describe('the spend-cap example', () => {

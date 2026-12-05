@@ -15,7 +15,7 @@ import type { Graph } from '../folder.ts';
 import { Store, StoreError } from '../store.ts';
 import { transcript, formatSqueezed } from '../context.ts';
 import type { Proposal } from '../proposal.ts';
-import { type Step, type Workflow, getStepReturns, formatParagraphs } from '../workflow.ts';
+import { type Step, formatParagraphs } from '../workflow.ts';
 import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getSha } from '../hash.ts';
@@ -365,8 +365,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
 export const runStepChecks = (
   step: Step,
   left: AttemptOutput,
-  given: Graph,
-  w?: Pick<Workflow, 'steps'>
+  given: Graph
 ): Effect.Effect<
   { outcome: Outcome; judges?: NonNullable<Run['judges']> },
   SandboxError | SessionStop | StoreError,
@@ -397,12 +396,9 @@ export const runStepChecks = (
       };
     const error = settled.find(Result.isFailure);
     if (error) return yield* error.failure;
-    const returns = getStepReturns(step, graph.agents, w);
     const marks = Object.values(graph.workflows).flatMap(w => w.on.issues?.label ?? []);
-    const refusal = (p: Proposal) =>
-      returns.some(k => k === p.kind) ? findLabelRefusal(p, marks) : `${step.name} may not propose ${p.kind}`;
     const proposals: Applied[] = left.proposals.flatMap(p => {
-      const reason = refusal(p);
+      const reason = findLabelRefusal(p, marks);
       return reason === undefined ? [] : [{ proposal: p, ok: false, reason }];
     });
     const blocking = failed('block');

@@ -36,13 +36,10 @@ import {
 } from '../../../src/plugins/status.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
 import {
-  removeReplaced,
-  writeOutcomes,
-  takeDrafts,
+  takeOutcomeDrafts,
   makeOutcomeTools,
   readTrackerKey,
   TrackerKey,
-  writePendingOutcomes,
 } from '../../../src/plugins/outcomes.ts';
 import {
   getStatusHeader,
@@ -128,8 +125,8 @@ const takeStarts = definePlugin({
   },
   tools: makeOutcomeTools({ plugin: 'folder', open: openStatus }),
   hooks: {
-    'drafts.freeze': ({ run, passed }, { call, files, log, claim }) =>
-      takeDrafts(run, { plugin: 'folder', call, files, log, claim, open: openStatus }, passed),
+    'drafts.freeze': ({ run }, { call, files, log, claim }) =>
+      takeOutcomeDrafts(run, { plugin: 'folder', call, files, log, claim, open: openStatus }),
     'status.changed': async (change, { call, files, log, claim, tracker }) => {
       const key = await readTrackerKey('folder', change.run, claim);
       const open = (i: { tracker?: RequestHost['tracker'] }) =>
@@ -140,7 +137,6 @@ const takeStarts = definePlugin({
             ...(tracker?.studio && { studio: tracker.studio }),
           },
         });
-      await writeOutcomes(change.run, { plugin: 'folder', call, files, log, open });
       return writeIssueStatus(change, { plugin: 'folder', call, files, log, open, settings: key });
     },
     'instances.changed': async ({ instances }, { call, files, log }) => {
@@ -186,33 +182,29 @@ const takeStarts = definePlugin({
         const poll = async (since: string) => {
           await restore();
           await writeWantedLabels(dir, openStatus(i)!);
-          try {
-            const found = await Effect.runPromise(folder.events(since));
-            const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
-            first = false;
-            await takeStartEvents(starts, events, { dir, since });
-            const seen: { events: string[]; texts?: Record<string, string> } = JSON.parse(
-              (await readFileUnder(dir, 'woken.json')) ?? '{"events":[]}'
-            );
-            const woken = new Set(seen.events);
-            const fresh = events.filter(m => m.trusted && !m.bot && !woken.has(m.id));
-            const texts = Object.fromEntries(
-              (await Effect.runPromise(folder.find({}))).map(t => [
-                t.number,
-                JSON.stringify([t.title, t.body, t.dependsOn, t.stacksOn]),
-              ])
-            );
-            const edited = Object.keys(texts).filter(n => (seen.texts?.[n] ?? texts[n]) !== texts[n]);
-            for (const n of new Set([...fresh.map(m => m.issue), ...edited.map(Number)]))
-              for (const r of await call(engine.listRuns, { instance: i.name, subject: String(n), live: true }))
-                await call(engine.wakeRun, { id: r.id, instance: i.name }).catch((e: unknown) => {
-                  if (!(e instanceof Refused)) throw e;
-                });
-            const kept = [...found.filter(m => woken.has(m.id)), ...fresh].map(m => m.id);
-            await writeFileUnder(dir, 'woken.json', JSON.stringify({ events: [...new Set(kept)], texts }));
-          } finally {
-            await writePendingOutcomes(i.name, { plugin: 'folder', call, files, log, open: openStatus });
-          }
+          const found = await Effect.runPromise(folder.events(since));
+          const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
+          first = false;
+          await takeStartEvents(starts, events, { dir, since });
+          const seen: { events: string[]; texts?: Record<string, string> } = JSON.parse(
+            (await readFileUnder(dir, 'woken.json')) ?? '{"events":[]}'
+          );
+          const woken = new Set(seen.events);
+          const fresh = events.filter(m => m.trusted && !m.bot && !woken.has(m.id));
+          const texts = Object.fromEntries(
+            (await Effect.runPromise(folder.find({}))).map(t => [
+              t.number,
+              JSON.stringify([t.title, t.body, t.dependsOn, t.stacksOn]),
+            ])
+          );
+          const edited = Object.keys(texts).filter(n => (seen.texts?.[n] ?? texts[n]) !== texts[n]);
+          for (const n of new Set([...fresh.map(m => m.issue), ...edited.map(Number)]))
+            for (const r of await call(engine.listRuns, { instance: i.name, subject: String(n), live: true }))
+              await call(engine.wakeRun, { id: r.id, instance: i.name }).catch((e: unknown) => {
+                if (!(e instanceof Refused)) throw e;
+              });
+          const kept = [...found.filter(m => woken.has(m.id)), ...fresh].map(m => m.id);
+          await writeFileUnder(dir, 'woken.json', JSON.stringify({ events: [...new Set(kept)], texts }));
         };
         const watch = (poke: () => void) => watchEdits(tracker.dir, poke);
         const from = async () =>
@@ -829,18 +821,7 @@ export const folder = (wrap: WrapWrite = (_, __, send) => send) => ({
       events: ({ cursor }, { tracker }) => makeFolder(tracker).events(cursor),
       base: (_, { tracker }) => makeFolder(tracker).base,
       readPull: ({ branch }, { tracker, subject }) => makeFolder(tracker).readPull(readIssueNumber(subject), branch),
-      write: (payload, host) =>
-        wrap(
-          payload,
-          host.subject,
-          Effect.tap(makeFolder(host.tracker).write(payload, host), a =>
-            Effect.promise(async () =>
-              a.ok && payload.link
-                ? removeReplaced(payload.proposal, { run: payload.link.run, issue: Number(host.subject.id) }, host)
-                : undefined
-            )
-          )
-        ),
+      write: (payload, host) => wrap(payload, host.subject, makeFolder(host.tracker).write(payload, host)),
       findWrite: (payload, host) => makeFolder(host.tracker).findWrite(payload, host),
       setStatus: (payload, host) => makeFolder(host.tracker).setStatus(payload, host),
       setHeader: (payload, host) => makeFolder(host.tracker).setHeader(payload, host),
@@ -868,7 +849,7 @@ export const makeFolderLayer = (dir: string, as?: string, trust?: readonly strin
   const handles = folder(wrap).handles ?? {};
   const table = makeHandlers([
     { name: 'folder', handles },
-    { name: 'git', handles: git.handles ?? {} },
+    { name: 'git', handles: Struct.omit(git.handles ?? {}, ['tool.call']) },
   ]);
   const tracker = { plugin: 'folder', dir, ...(trust && { trust }), ...(as && { as }) };
   return makeSubjectsLayer(

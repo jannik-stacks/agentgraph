@@ -122,4 +122,7 @@ export const AgentProposal = Schema.Union([
 ]);
 export type AgentProposal = typeof AgentProposal.Type;
 
+export const Drafted = Schema.Union([AgentProposal, Proposal]);
+export type Drafted = typeof Drafted.Type;
+
 export const ProposalKind = Schema.Literals([...new Set(AgentProposal.members.map(m => m.fields.kind.literal))]);

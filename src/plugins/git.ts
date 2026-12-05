@@ -26,6 +26,7 @@ import { CloseWorkspace, engine, OpenWorkspace, Refused } from '../requests.ts';
 import { type Checkout, type Run } from '../types.ts';
 import { type SandboxError, makeInfraError } from '../exec.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
+import { takeRunDrafts, makeDraftTool } from './drafts.ts';
 import * as push from './git/push.ts';
 import * as requests from './git/requests.ts';
 
@@ -837,7 +838,19 @@ const openMirror = async (
 export default definePlugin({
   name: 'git',
   handles: [OpenWorkspace, CloseWorkspace, ...Object.values(requests), ...Object.values(push)],
+  tools: {
+    push: makeDraftTool(
+      'Commit the changes in the checkout with this message and push them to the run branch.',
+      Schema.Struct({ message: Schema.NonEmptyString }),
+      ({ message }, run) => {
+        if (!run.branch) throw new Refused({ reason: `run ${run.id} has no branch to push` });
+        return { kind: 'push' as const, branch: run.branch, message };
+      },
+      () => true
+    ),
+  },
   hooks: {
+    'drafts.freeze': takeRunDrafts,
     'instances.changed': async ({ instances }, { files }) => {
       for (const data of new Set([readDataDir(files), ...instances.map(i => i.data)]))
         if (!recovered.has(data) && !(await Effect.runPromise(removeDeadCheckouts(data)))) recovered.add(data);

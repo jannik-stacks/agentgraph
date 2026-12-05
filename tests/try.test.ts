@@ -24,7 +24,8 @@ const facts = {
   merges: {},
   diff: 'diff --git a/x b/x\n+++ b/x\n+x',
   untouched: false,
-  drafted: false,
+  drafted: [],
+  drafts: false,
   dirty: false,
 };
 
@@ -119,7 +120,7 @@ describe('pickTryOutcome', () => {
     ['does not answer when the files changed', { proposals: [comment], replying: true, untouched: false }, false],
     [
       'does not answer when the agent drafted a tool write',
-      { proposals: [], replying: true, untouched: true, drafted: true },
+      { proposals: [], replying: true, untouched: true, drafts: true },
       false,
     ],
   ])('%s', (_, given, answered) => {

@@ -13,6 +13,7 @@ import { formatSpend } from '../trace.ts';
 import { Checkpoint, formatReason } from '../types.ts';
 import { makeCallEvent } from '../verbs.ts';
 import { formatParagraphs, formatTemplate } from '../workflow.ts';
+import { runLocked } from './drafts.ts';
 
 export const issueStatuses = ['working', 'needs-review', 'needs-answer', 'done', 'stopped'] as const;
 export const Status = Schema.Literals(issueStatuses);
@@ -167,16 +168,6 @@ const Labels = Schema.Record(
 const labelsPath = 'labels.json';
 const readLabels = async (dir: string) =>
   Schema.decodeUnknownSync(Labels)(JSON.parse((await readFileUnder(dir, labelsPath).catch(() => undefined)) ?? '{}'));
-
-const locks = new Map<string, Promise<unknown>>();
-export const runLocked = <A>(key: string, run: () => Promise<A>) => {
-  const next = (locks.get(key) ?? Promise.resolve()).then(run, run);
-  locks.set(
-    key,
-    next.catch(() => {})
-  );
-  return next;
-};
 
 const writeLabel = (dir: string, tracker: StatusTracker, n: number, given?: RpcType.Payload<typeof SetStatus>) =>
   runLocked(dir, async () => {

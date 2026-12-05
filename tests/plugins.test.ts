@@ -52,7 +52,7 @@ const hook = (name: string, env?: string[]) =>
 
 it('orders hooks by the plugins list', async () => {
   const loaded = await readPlugins([hook('d'), hook('a'), hook('c'), hook('b')]);
-  expect(loaded.hooks.map(h => h.plugin)).toEqual(['d', 'a', 'c', 'b']);
+  expect(loaded.hooks.map(h => h.plugin)).toEqual(['d', 'a', 'c', 'b', 'git', 'workflow']);
 });
 
 const setField = Rpc.make('github.setField');
@@ -70,9 +70,11 @@ it('fails the load on a request with two handlers', async () => {
 
 it('offers the github tracker tools and the github key with ensure on steps', async () => {
   const loaded = await readPlugins([github()]);
-  expect(Object.keys(loaded.tools)).toEqual(
-    ['openPr', 'comment', 'label', 'react', 'field', 'issue', 'merge'].map(t => `github.${t}`)
-  );
+  expect(Object.keys(loaded.tools)).toEqual([
+    ...['openPr', 'comment', 'label', 'react', 'field', 'issue', 'merge'].map(t => `github.${t}`),
+    'git.push',
+    ...['ask', 'back', 'start', 'tell'].map(t => `workflow.${t}`),
+  ]);
   const ensure = ['openPr', 'comment', 'label'];
   expect(Schema.decodeUnknownSync(loaded.keys.step!.github!.schema)({ ensure })).toEqual({ ensure });
 });
@@ -80,7 +82,7 @@ it('offers the github tracker tools and the github key with ensure on steps', as
 it('loads settings under a hyphenated plugin name', async () => {
   const loaded = await readCheckedPlugins([search('pr-img')], { 'pr-img': { limit: 10 } });
   expect(loaded.contexts['pr-img']!({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
-  expect(Object.keys(loaded.tools)).toEqual(['pr-img.issues']);
+  expect(Object.keys(loaded.tools).filter(t => t.startsWith('pr-img.'))).toEqual(['pr-img.issues']);
 });
 
 const externalSource = `
@@ -294,7 +296,7 @@ exports.cjsScalar = require('effect/Schema').String;
   it('refuses a plugin name that is not lowercase, and the engine name', async () => {
     await expect(readPlugins([hook('Mine')])).rejects.toThrow();
     await expect(readPlugins([hook('engine')])).rejects.toThrow();
-    expect(Object.keys((await readPlugins([hook('my-plugin_2')])).env)).toEqual(['my-plugin_2', 'git']);
+    expect(Object.keys((await readPlugins([hook('my-plugin_2')])).env)).toEqual(['my-plugin_2', 'git', 'workflow']);
   });
 
   it('gives each plugin the env it declares, shared or not', async () => {
@@ -302,8 +304,8 @@ exports.cjsScalar = require('effect/Schema').String;
     const loaded = await readPlugins([hook('a', ['AGENTGRAPH_X']), hook('b', ['AGENTGRAPH_X']), hook('c')]);
     expect(
       loaded.hooks.map(h => Redacted.value(loaded.contexts[h.plugin]!(host).env.AGENTGRAPH_X ?? Redacted.make('')))
-    ).toEqual(['secret', 'secret', '']);
-    expect(loaded.env).toEqual({ a: ['AGENTGRAPH_X'], b: ['AGENTGRAPH_X'], c: [], git: [] });
+    ).toEqual(['secret', 'secret', '', '', '']);
+    expect(loaded.env).toEqual({ a: ['AGENTGRAPH_X'], b: ['AGENTGRAPH_X'], c: [], git: [], workflow: [] });
   });
 
   it('reads a declared env name from its _FILE form', async () => {
@@ -465,5 +467,8 @@ it('adds no git plugin when a listed plugin already opens workspaces', async () 
     },
   });
   const registry = await readPlugins([other]);
-  expect([registry.handlers.get(OpenWorkspace._tag)?.plugin, Object.keys(registry.env)]).toEqual(['other', ['other']]);
+  expect([registry.handlers.get(OpenWorkspace._tag)?.plugin, Object.keys(registry.env)]).toEqual([
+    'other',
+    ['other', 'workflow'],
+  ]);
 });
