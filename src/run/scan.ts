@@ -11,11 +11,8 @@ import type { Run, StoreError, TrackerError } from '../types.ts';
 
 import { syncIssue, type DriveFork } from './sync.ts';
 
-export const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) => {
-  const gate = gates.get(n) ?? Semaphore.makeUnsafe(1);
-  gates.set(n, gate);
-  return gate;
-};
+export const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) =>
+  gates.get(n) ?? gates.set(n, Semaphore.makeUnsafe(1)).get(n)!;
 
 const readIssueScan = (graph: Graph, fork?: DriveFork) =>
   Effect.gen(function* () {
@@ -26,7 +23,9 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
       Duration.infinity
     );
     const listed = yield* listing;
-    const readFresh = (n: number) => subjects.read(makeSubject(subjects.tracker, n));
+    const fetched = [...listed];
+    const readFresh = (n: number) =>
+      subjects.read(makeSubject(subjects.tracker, n)).pipe(Effect.tap(t => Effect.sync(() => fetched.push(t))));
     const closed = yield* Cache.make({ lookup: readFresh, capacity: Number.MAX_SAFE_INTEGER });
     const read = (n: number) => (listed.some(t => t.number === n) ? readFresh(n) : Cache.get(closed, n));
     const all = yield* Effect.flatMap(Store, s => s.list());
@@ -55,7 +54,7 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
       );
-    return { all, listed, look };
+    return { all, listed, fetched, look };
   });
 
 export const scanIssuesAndRunningRuns = (
@@ -65,7 +64,7 @@ export const scanIssuesAndRunningRuns = (
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const { all, listed, look } = yield* readIssueScan(graph, fork);
+    const { all, listed, fetched, look } = yield* readIssueScan(graph, fork);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks || r.pendingComments);
     const open = listed.filter(t => !t.pull);
     const held = runs.map(r => readIssueNumber(r.subject));
@@ -74,7 +73,7 @@ export const scanIssuesAndRunningRuns = (
       concurrency: graph.limits.parallel,
     })).flat();
     const branches = Object.entries(graph.workflows).flatMap(([name, w]) => (w.branch ? [[name, w.branch]] : []));
-    yield* Effect.flatMap(Sandbox, s => s.removeIdleBranches({ branches: Object.fromEntries(branches) })).pipe(
+    yield* Effect.flatMap(Sandbox, s => s.removeIdleBranches({ branches: Object.fromEntries(branches), fetched })).pipe(
       Effect.catch(e => Effect.logWarning('branch cleanup', e))
     );
     return changed;

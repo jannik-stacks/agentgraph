@@ -1,5 +1,6 @@
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
+import { Issue } from '../../event.ts';
 import { Checkout, SandboxError } from '../../types.ts';
 
 const Text = Schema.optional(Schema.String);
@@ -12,7 +13,7 @@ export const removeBranch = Rpc.make('git.removeBranch', {
   error,
 });
 export const removeIdleBranches = Rpc.make('git.removeIdleBranches', {
-  payload: { branches: Schema.Record(Schema.String, Schema.String) },
+  payload: { branches: Schema.Record(Schema.String, Schema.String), fetched: Schema.Array(Issue) },
   error,
 });
 export const writeGraph = Rpc.make('git.writeGraph', {

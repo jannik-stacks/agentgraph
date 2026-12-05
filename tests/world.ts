@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { ConfigProvider, Effect, Layer } from 'effect';
+import type { Rpc } from 'effect/rpc';
 import { onTestFinished } from 'vitest';
 import { comments } from '../examples/plugins/comments.ts';
 import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
@@ -16,7 +17,7 @@ import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, result, seeded, start, wrapRequest } from './fixtures.ts';
 import { findSubjects, SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
 import { removeIdleMirrorBranches } from '../src/plugins/git.ts';
-import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import type { removeIdleBranches } from '../src/plugins/git/requests.ts';
 import { makePluginFiles, readPlugins } from '../src/plugin.ts';
 import { findUnansweredCalls } from '../src/run/events.ts';
 import { runInstruction } from '../src/run/instruction.ts';
@@ -100,10 +101,14 @@ export const services = (
   ).pipe(Layer.provide(replaySession(turns)));
   const sandbox = Layer.effect(
     Sandbox,
-    Effect.map(Sandbox, s => ({
-      ...s,
-      exec: (c: SandboxCommand) => (commands.push(c), order.push(c), s.exec(c)),
-    }))
+    Effect.gen(function* () {
+      const s = yield* Sandbox;
+      return {
+        ...s,
+        exec: (c: SandboxCommand) => (commands.push(c), order.push(c), s.exec(c)),
+        removeIdleBranches: payload => Effect.orDie(removeIdleIn(s, where.origin, payload)) as Effect.Effect<void>,
+      };
+    })
   ).pipe(Layer.provide(hostSandbox(where.origin, where.data)));
   const named = Layer.effect(
     Subjects,
@@ -213,22 +218,28 @@ export const driveStored = (flow: typeof w, r: Run, h: Graph) =>
 export const settleLongAgo = (id: string) =>
   Effect.flatMap(Store, s => Effect.flatMap(s.get(id), r => s.put({ ...r!, ended: '2026-10-16T00:00:02.000Z' })));
 
-export const removeIdle = (graph: Graph, mirror = '') =>
-  Effect.gen(function* () {
-    const sandbox = yield* Sandbox;
-    const store = yield* Store;
-    const branches = Object.entries(graph.workflows).flatMap(([name, w]) => (w.branch ? [[name, w.branch]] : []));
-    yield* removeIdleMirrorBranches({
+const readTemplates = (graph: Graph) =>
+  Object.fromEntries(Object.entries(graph.workflows).flatMap(([name, w]) => (w.branch ? [[name, w.branch]] : [])));
+
+const removeIdleIn = (
+  sandbox: Sandbox['Service'],
+  mirror: string,
+  { branches, fetched }: Pick<Rpc.Payload<typeof removeIdleBranches>, 'branches' | 'fetched'>
+) =>
+  Effect.flatMap(Store, store =>
+    removeIdleMirrorBranches({
       mirror,
-      branches: Object.fromEntries(branches),
+      branches,
+      fetched,
       readBranches: sandbox.readBranches(),
       removeBranch: sandbox.removeBranch,
       listRuns: store.list(),
       findPulls: branch => findSubjects({ branch }),
-    });
-  });
+    })
+  );
 
-export const scanAndRemoveIdle = (graph: Graph) => Effect.andThen(scanIssuesAndRunningRuns(graph), removeIdle(graph));
+export const removeIdle = (graph: Graph, mirror: string) =>
+  Effect.flatMap(Sandbox, sandbox => removeIdleIn(sandbox, mirror, { branches: readTemplates(graph), fetched: [] }));
 
 export const fresh = (): Run =>
   begin(w, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });

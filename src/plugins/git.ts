@@ -516,14 +516,16 @@ export const getBranchLock = (mirror: string, branch: string) => {
 };
 
 type ListedRun = Omit<Run, 'meta'>;
+type Pulled = Pick<Issue, 'state' | 'pull'>;
 
 export const removeIdleMirrorBranches = <E, F, R>(o: {
   mirror: string;
   branches: Readonly<Record<string, string>>;
+  fetched: readonly Pulled[];
   readBranches: Effect.Effect<readonly string[], SandboxError>;
   removeBranch: (input: Rpc.Payload<typeof requests.removeBranch>) => Effect.Effect<void, SandboxError>;
   listRuns: Effect.Effect<readonly ListedRun[], E, R>;
-  findPulls: (branch: string) => Effect.Effect<readonly Pick<Issue, 'state' | 'pull'>[], F, R>;
+  findPulls: (branch: string) => Effect.Effect<readonly Pulled[], F, R>;
 }) =>
   Effect.gen(function* () {
     const kept = yield* o.listRuns;
@@ -536,10 +538,14 @@ export const removeIdleMirrorBranches = <E, F, R>(o: {
     const removeIdle = (branch: string, using: readonly ListedRun[]) =>
       Effect.gen(function* () {
         if ((yield* o.listRuns).filter(uses(branch)).some(r => !isRunDone(r) || r.pendingChecks)) return;
-        const pull = (yield* o
-          .findPulls(branch)
-          .pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped PR lookup ${branch}`, e), [])))).find(
-          t => t.state === 'merged' && t.pull?.branch === branch
+        const isLanded = (t: Pulled) => t.state === 'merged' && t.pull?.branch === branch;
+        const pull = (
+          o.fetched.find(isLanded) ??
+          (yield* o
+            .findPulls(branch)
+            .pipe(Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped PR lookup ${branch}`, e), [])))).find(
+            isLanded
+          )
         )?.pull;
         yield* o
           .removeBranch({
@@ -841,7 +847,7 @@ export default definePlugin({
     'git.readBranches': async (_, context) => runGit((await openMirror(context)).readBranches(), context),
     'git.readHead': async (input, context) => runGit((await openMirror(context)).readHead(input), context),
     'git.removeBranch': async (input, context) => runGit((await openMirror(context)).removeBranch(input), context),
-    'git.removeIdleBranches': async ({ branches }, context) => {
+    'git.removeIdleBranches': async ({ branches, fetched }, context) => {
       const data = readDataDir(context.files);
       const instance = (await context.call(engine.readInstances, undefined)).find(i => i.data === data)?.name;
       if (instance === undefined) return;
@@ -855,6 +861,7 @@ export default definePlugin({
         removeIdleMirrorBranches({
           ...calls,
           branches,
+          fetched,
           readBranches: calls.readBranches(),
           listRuns: ask(() => context.call(engine.listRuns, { instance })),
           findPulls: branch => ask(() => context.call(FindSubjects, { branch })),
