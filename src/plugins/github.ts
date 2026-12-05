@@ -1575,7 +1575,16 @@ export const github = ({
             await takeStartEvents(starts, events, { dir, since });
           };
           const from = async () =>
-            (await call(engine.listRuns, { instance: i.name, live: true })).map(r => r.started).toSorted()[0];
+            [
+              ...(await call(engine.listRuns, { instance: i.name, live: true })),
+              ...(await Effect.runPromise(readGithub(host).reads.restore).catch((e: Error) => {
+                log(`${i.name} restore: ${e.message}`);
+                return [];
+              })),
+            ]
+              .filter(r => r.status === 'running' || r.status === 'waiting')
+              .map(r => r.started)
+              .toSorted()[0];
           return [dir, () => ({ read, from, everyMs: i.every * 60_000 })] as const;
         });
         if (instances.length) await openWebhook(log);

@@ -191,6 +191,29 @@ describe('folder watch', () => {
     expect([quiet, woken]).toEqual([[], ['work']]);
   });
 
+  it('reads back to the oldest live run the folder keeps when the engine and the poll lost their data', async () => {
+    const dir = tmp('tracker-restore');
+    writeIssueAt(issuePath(dir, 7), '---\ntitle: Greet\nstate: open\nauthor: morgan\nlabels: []\n---\nHello\n');
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    const kept = makeRun({ id: 'kept', subject: makeIssueSubject(7), status: 'waiting', started: ago(3_600_000) });
+    writeFileSync(issuePath(dir, 7, 'runs.json'), JSON.stringify([kept]));
+    const label = makeTestEvent({ issue: 7, kind: 'label', label: 'go', actor: 'morgan', trusted: true, at: ago(1_800_000) });
+    appendIssueAt(issuePath(dir, 7, 'events.jsonl'), `${JSON.stringify(label)}\n`);
+    const started: string[] = [];
+    defineFakeEngine({
+      listRuns: () => [],
+      startRun: ({ workflow }: { workflow: string }) => (started.push(workflow), { ...kept, workflow }),
+    });
+    rmSync(join(Effect.runSync(readDataDir), 'plugins', 'folder'), { recursive: true, force: true });
+    const registry = await readPlugins([shipped]);
+    const host = { data: tmp('tracker-restore-data'), env: {} };
+    const on = { issue: { issues: { label: 'go' } } };
+    const instances = [{ name: 'a', repo: dir, every: 60, data: 'data', on, tracker: { plugin: 'folder', dir } }];
+    await registry.instancesChanged.folder!({ ...host, instances });
+    await registry.instancesChanged.folder!({ ...host, instances: [] });
+    expect(started).toEqual(['issue']);
+  });
+
   it('catches up after downtime from its own cursor and starts a missed label once', async () => {
     const dir = tmp('tracker-catch-up');
     writeIssueAt(issuePath(dir, 7), '---\ntitle: Greet\nstate: open\nauthor: morgan\nlabels: []\n---\nHello\n');

@@ -195,7 +195,13 @@ const takeStarts = definePlugin({
         };
         const watch = (poke: () => void) => watchEdits(tracker.dir, poke);
         const from = async () =>
-          (await call(engine.listRuns, { instance: i.name, live: true })).map(r => r.started).toSorted()[0];
+          [
+            ...(await call(engine.listRuns, { instance: i.name, live: true })),
+            ...(await Effect.runPromise(folder.restore).catch((e: Error) => (log(`${i.name} restore: ${e.message}`), []))),
+          ]
+            .filter(r => r.status === 'running' || r.status === 'waiting')
+            .map(r => r.started)
+            .toSorted()[0];
         return [[dir, () => ({ read: poll, from, everyMs: 60_000, watch })] as const];
       });
       return { due: (await pollEach(files.dir, new Map(open))).due };
