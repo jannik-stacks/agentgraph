@@ -1,5 +1,5 @@
 import { Schema, Struct, type Types } from 'effect';
-import { type AgentProposal, FieldProposal, OptionalText, Proposal } from './proposal.ts';
+import { type Drafted, FieldProposal, OptionalText, Proposal } from './proposal.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -16,11 +16,7 @@ export const findLabelRefusal = (
   return human.length > 0 ? `only a human adds or removes ${human.join(', ')}` : undefined;
 };
 
-export const findMergeRefusal = (
-  p: Proposal | AgentProposal,
-  own: string | undefined,
-  merges: Record<number, string | undefined>
-) =>
+export const findMergeRefusal = (p: Drafted, own: string | undefined, merges: Record<number, string | undefined>) =>
   p.kind === 'merge' && (!own || merges[p.number] !== own)
     ? `merge #${p.number} is not from this run's branch ${own ?? '(none)'}`
     : undefined;

@@ -25,7 +25,7 @@ export type Fixture = {
   runs: { label: string; trace: Trace[]; run: Run }[];
   agents?: Record<string, string>;
   skills?: Record<string, string>;
-  roles?: Record<string, Pick<Agent, 'returns' | 'reads' | 'model'>>;
+  roles?: Record<string, Pick<Agent, 'tools' | 'reads' | 'model'>>;
 };
 
 type Policy = (step: Step, run: Run, trail: Trail) => Outcome | undefined;

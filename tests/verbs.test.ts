@@ -134,7 +134,7 @@ describe('the stop paths', () => {
     const kit = {
       ...merging,
       workflows: { ...merging.workflows, router },
-      agents: { ...merging.agents, implementor: { ...merging.agents.implementor!, returns: ['tell' as const] } },
+      agents: { ...merging.agents, implementor: { ...merging.agents.implementor!, tools: ['workflow.tell'] } },
     };
     const where = world();
     const { run } = services(where, [[start('router'), reply(makeTell(7, ':stop not needed', ['issue', 'router']))]]);
@@ -157,7 +157,7 @@ describe('a tell queued twice', () => {
   const kit = {
     ...merging,
     workflows: { ...merging.workflows, router },
-    agents: { ...merging.agents, implementor: { ...merging.agents.implementor!, returns: ['tell' as const] } },
+    agents: { ...merging.agents, implementor: { ...merging.agents.implementor!, tools: ['workflow.tell'] } },
   };
   const tells = (data: string) => readTrace(data, 'run-7').filter(t => 'call' in t && t.call.source.origin === 'run');
   const answers = (data: string) =>

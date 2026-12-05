@@ -91,7 +91,6 @@ describe('loadGraph', () => {
     expect(graph.agents.implementor).toEqual({
       harness: 'opencode',
       tools: [],
-      returns: ['comment'],
       name: 'implementor',
       path: 'agents/implementor.md',
       body: 'You are implementor.',

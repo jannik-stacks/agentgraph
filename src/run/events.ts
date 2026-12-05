@@ -5,7 +5,7 @@ import { SessionResult } from '../requests.ts';
 import type { Proposal } from '../proposal.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
-import { type Workflow, isRunDone, getStepReturns, isHumanWaitStep } from '../workflow.ts';
+import { type Workflow, isRunDone, getStepKinds, isHumanWaitStep } from '../workflow.ts';
 import { getEventOutcome, isCommand, isParked, makeCallEvent, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
 import { findSubjects, readSubject, Subjects, writeSubject, type TrackerError } from '../subjects.ts';
@@ -105,7 +105,7 @@ export const pickNewest = (...times: (string | undefined)[]) => times.toSorted()
 
 export const findRouter = (graph: Pick<Graph, 'workflows' | 'agents'>) =>
   Object.values(graph.workflows).find(
-    w => w.on.issue_comment && w.steps.some(s => getStepReturns(s, graph.agents).includes('tell'))
+    w => w.on.issue_comment && w.steps.some(s => getStepKinds(s, graph.agents).includes('tell'))
   );
 
 export const isDeliveredTo = (graph: Graph, name: string, m: Pick<Event, 'kind'>) =>

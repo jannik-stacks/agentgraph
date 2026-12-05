@@ -310,7 +310,7 @@ describe('loop drives', () => {
     const routed = {
       ...loop.graph,
       workflows: { router, issue: flow },
-      agents: { ...loop.graph.agents, reviewer: { ...reviewer, returns: [...reviewer.returns, 'tell' as const] } },
+      agents: { ...loop.graph.agents, reviewer: { ...reviewer, tools: [...reviewer.tools, 'workflow.tell'] } },
     };
     try {
       const first = await loop.begin(7);

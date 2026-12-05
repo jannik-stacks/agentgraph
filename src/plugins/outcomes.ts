@@ -126,23 +126,23 @@ export const makeOutcomeTools = (open: Omit<Open, 'call'>) => ({
   merge: makeTool('merge', open),
 });
 
-export const takeOutcomeDrafts = async (run: View, c: Context, proposed?: readonly string[]) => {
+export const takeOutcomeDrafts = async (run: View, c: Context, ensure?: true) => {
   const opened = run.attempt ? await findTracker(run, c) : undefined;
   if (!opened) return [];
-  const { ensure = [] } = await readTrackerKey(c.plugin, run, c.claim);
   const drafts = await takeDrafts<Drafted>(c.files.dir, run);
-  if (!proposed) return drafts;
-  const has = (kind: Drafted['kind']) => proposed.includes(kind) || drafts.some(d => d.kind === kind);
+  if (!ensure) return drafts;
+  const required = (await readTrackerKey(c.plugin, run, c.claim)).ensure ?? [];
+  const has = (kind: Drafted['kind']) => drafts.some(d => d.kind === kind);
   const n = run.subject.id;
   const made: Drafted[] = [];
-  if (ensure.includes('openPr') && !has('pull_request') && !(await findPr(opened.tracker, readPlace(run).branch)))
+  if (required.includes('openPr') && !has('pull_request') && !(await findPr(opened.tracker, readPlace(run).branch)))
     made.push({ kind: 'pull_request', ...readPlace(run), title: run.title ?? `#${n}`, body: `Closes #${n}` });
   const reported = run.reported?.[run.step]?.trim();
-  if (ensure.includes('comment') && !has('comment')) {
+  if (required.includes('comment') && !has('comment')) {
     if (reported) made.push({ kind: 'comment', body: reported });
     else c.log(`run ${run.id} step ${run.step} needs a comment and reported nothing to post`);
   }
-  if (ensure.includes('label') && !has('label'))
+  if (required.includes('label') && !has('label'))
     c.log(`run ${run.id} step ${run.step} needs a label call and made none`);
   return [...drafts, ...made];
 };

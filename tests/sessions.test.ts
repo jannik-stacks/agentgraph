@@ -25,7 +25,8 @@ const findPeakSessions = async (sessions: number) => {
   git(work, 'init', '-q');
   git(work, 'commit', '-q', '--allow-empty', '-m', 'base');
   const graph = makeTestGraph('graph', { review: { agent: 'reviewer', each: 'seq 10' } });
-  const small = { ...graph, dir: root, limits: { ...graph.limits, sessions } };
+  const reviewer = { ...graph.agents.reviewer!, tools: [] };
+  const small = { ...graph, dir: root, agents: { ...graph.agents, reviewer }, limits: { ...graph.limits, sessions } };
   const step = small.workflows.issue!.steps.find(s => s.checks.includes('review'))!;
   let live = 0;
   let peak = 0;
@@ -88,7 +89,7 @@ describe('a judge in the same session', () => {
     git(work, 'init', '-q');
     git(work, 'commit', '-q', '--allow-empty', '-m', 'base');
     const graph = makeTestGraph('graph', { review: { agent: 'reviewer', each: 'seq 3' } });
-    const reviewer = { ...graph.agents.reviewer!, session: 'same' as const };
+    const reviewer = { ...graph.agents.reviewer!, tools: [], session: 'same' as const };
     const small = { ...graph, dir: root, agents: { ...graph.agents, reviewer } };
     const step = small.workflows.issue!.steps.find(s => s.checks.includes('review'))!;
     const specs: SessionSpec[] = [];

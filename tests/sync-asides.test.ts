@@ -35,7 +35,7 @@ import { small, merging, waiting } from './tick-fixtures.ts';
 
 const ask = (text: string, at: string) =>
   runInstruction(merging, makeCliCall('answer', { issue: 7, run: 'run-7', at, input: { text } }), undefined, true);
-import type { Agent, SessionEvent, SessionSpec } from '../src/schemas.ts';
+import type { SessionEvent, SessionSpec } from '../src/schemas.ts';
 import { SandboxError } from '../src/exec.ts';
 
 describe('syncIssue', () => {
@@ -412,25 +412,9 @@ describe('syncIssue', () => {
       await syncWithStarts(where, run, merging, { issue: 7 });
       expect(specs).toHaveLength(3);
       expect(specs[2]!.prompt).toContain('files changed but nothing was pushed');
-      expect(specs[2]!.prompt).toContain('{"kind":"push","branch"');
       expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
     }
   );
-
-  it('tells a try that changes files and sends a malformed push why it did not parse', async () => {
-    const where = world();
-    git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
-    say(where, comment(8, 'morgan', true, '/agent drop the example', '2026-10-16T00:00:05.000Z'));
-    const { specs, run } = services(where, [
-      [start('f'), reply({ kind: 'comment', body: 'Will drop it.' }, { kind: 'back', why: 'drop it' })],
-      [start('f'), wrote('hello.txt', 'hello\n'), reply({ kind: 'push', message: 'drop it' } as Proposal)],
-      [start('f'), reply(push)],
-    ]);
-    await run(waiting(where));
-    await syncWithStarts(where, run, merging, { issue: 7 });
-    expect(specs[2]!.prompt).toContain('proposal 1: write it as {"kind":"push","branch"');
-    expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
-  });
 
   it('stays at the wait when the reply of an aside cannot land, even when it proposes back', async () => {
     const where = world();
@@ -482,16 +466,14 @@ describe('syncIssue', () => {
     expect(stored).toMatchObject({ status: 'done' });
   });
 
-  it.each(['error', 'cap', 'missing', 'refused'])('does not consume an unanswered aside: %s', async kind => {
+  it.each(['error', 'cap', 'refused'])('does not consume an unanswered aside: %s', async kind => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
     const at = '2026-10-16T00:00:05.000Z';
     const failed: SessionEvent =
       kind === 'error' || kind === 'cap'
         ? { type: 'end', final: '', ended: kind, exit: 1 }
-        : kind === 'missing'
-          ? { type: 'end', final: 'No proposal.', ended: 'stop', exit: 0 }
-          : reply({ kind: 'comment', body: 'Answer.', under: 'missing-thread' });
+        : reply({ kind: 'comment', body: 'Answer.', under: 'missing-thread' });
     const { run } = services(where, [
       [start('f'), failed],
       [start('f'), failed],
@@ -558,24 +540,24 @@ describe('syncIssue', () => {
     expect((await stored()).reason).toBeUndefined();
   });
 
-  describe('an aside answered by an agent without the grant', () => {
+  describe('an aside answered by an agent without the tool', () => {
     const secret = 'checkout secret 42';
-    const granting = (returns: Agent['returns']) => ({
+    const granting = (tools: string[]) => ({
       ...merging,
-      agents: { ...merging.agents, implementor: { ...merging.agents.implementor!, returns } },
+      agents: { ...merging.agents, implementor: { ...merging.agents.implementor!, tools } },
     });
     const trackerText = (where: ReturnType<typeof world>) =>
       readdirSync(where.tracker, { recursive: true, withFileTypes: true })
         .filter(f => f.isFile() && !f.parentPath.includes('origin.git'))
         .map(f => readFileSync(join(f.parentPath, f.name), 'utf8'))
         .join('\n');
-    const answer = async (returns: Agent['returns'], said: Proposal) => {
+    const answer = async (tools: string[], said: Proposal) => {
       const where = world();
       git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
       say(where, comment(8, 'morgan', true, '/agent what changed?', '2026-10-16T00:00:05.000Z'));
       const { run } = services(where, [[start('f'), reply(said)], [reply(said)]]);
       await run(waiting(where));
-      await syncWithStarts(where, run, granting(returns), { issue: 7 });
+      await syncWithStarts(where, run, granting(tools), { issue: 7 });
       const stored = await run(Effect.flatMap(Store, st => st.get('run-7')));
       const asked = readTrace(where.data, 'run-7').flatMap(t =>
         'outcome' in t && t.outcome.kind === 'ask' && t.outcome.question.includes('may not propose')
@@ -593,18 +575,23 @@ describe('syncIssue', () => {
       { kind: 'merge', number: 8, head: secret },
       { kind: 'issue', relation: 'follow-up', title: secret, body: secret },
       makeTell(7, secret),
-    ] as Proposal[])('refuses its $kind and publishes none of it', async said => {
+    ] as Proposal[])('publishes none of its $kind', async said => {
       const { stored, asked, leaked } = await answer([], said);
+      expect([stored.step, stored.status, asked, leaked]).toEqual(['merge', 'waiting', [], false]);
+    });
+
+    it('still refuses its label even with the label tool and publishes none of it', async () => {
+      const { stored, asked, leaked } = await answer(['folder.label'], { kind: 'label', add: [secret] });
       expect([stored.step, stored.status, asked, leaked]).toEqual([
         'merge',
         'waiting',
-        [`SessionStop: implement may not propose ${said.kind} here`],
+        ['SessionStop: implement may not propose label here'],
         false,
       ]);
     });
 
-    it('posts its comment when its returns list comment', async () => {
-      const { stored, asked, leaked } = await answer(['comment'], { kind: 'comment', body: secret });
+    it('still posts its comment when it lists the comment tool', async () => {
+      const { stored, asked, leaked } = await answer(['folder.comment'], { kind: 'comment', body: secret });
       expect([stored.step, stored.status, asked, leaked]).toEqual(['merge', 'waiting', [], true]);
     });
   });

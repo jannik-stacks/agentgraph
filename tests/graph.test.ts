@@ -24,8 +24,8 @@ describe('makeWorkflowGraph', () => {
     const issue = workflows.issue!;
     expect(makeWorkflowGraph({ ...issue, on: { closed: {} } }, checks).trigger).toBe('an issue a run worked on closes');
     const agents = {
-      implementor: { returns: ['push' as const], reads: 'traces' as const },
-      reviewer: { returns: ['comment' as const], reads: 'traces' as const },
+      implementor: { tools: ['git.push'], reads: 'traces' as const },
+      reviewer: { tools: ['folder.comment'], reads: 'traces' as const },
     };
     const [triage, implement] = makeWorkflowGraph(issue, checks, undefined, agents).nodes;
     expect(triage!.agent).toBeUndefined();
@@ -60,17 +60,17 @@ describe('makeWorkflowGraph', () => {
     ]);
   });
 
-  it("lists what each agent step may write to GitHub from its agent's returns, and nothing on other steps", () => {
+  it("lists what each agent step may write to GitHub from its agent's tools, and nothing on other steps", () => {
     const { workflows, checks } = fixture('kit');
     const agents = {
-      triager: { returns: ['label' as const, 'back' as const, 'run' as const] },
-      implementor: { returns: ['comment' as const, 'push' as const, 'pull_request' as const, 'ask' as const] },
+      triager: { tools: ['folder.label', 'workflow.back', 'workflow.start'] },
+      implementor: { tools: ['folder.comment', 'git.push', 'folder.openPr', 'workflow.ask'] },
     };
     const g = makeWorkflowGraph(workflows.issue!, checks, undefined, agents);
     const by = Object.fromEntries(g.nodes.map(n => [n.step.name, n.agent && getTrackerWrites(n.agent)]));
     expect(by).toEqual({
       triage: ['label'],
-      implement: ['comment', 'push', 'pull_request', 'ask'],
+      implement: ['comment', 'push', 'pull_request'],
       review: undefined,
       merge: undefined,
     });
@@ -78,7 +78,7 @@ describe('makeWorkflowGraph', () => {
 
   it("names the model alias of each agent step's agent, and none where the agent sets none", () => {
     const { workflows, checks } = fixture('kit');
-    const agents = { triager: { returns: [], model: 'gemini' }, implementor: { returns: [] } };
+    const agents = { triager: { tools: [], model: 'gemini' }, implementor: { tools: [] } };
     const [triage, implement] = makeWorkflowGraph(workflows.issue!, checks, undefined, agents).nodes;
     expect(triage!.agent!.model).toBe('gemini');
     expect(implement!.agent!.model).toBeUndefined();

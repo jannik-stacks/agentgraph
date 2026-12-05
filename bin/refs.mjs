@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Proposal, AgentProposal } from '../src/proposal.ts';
+import { Proposal, Drafted } from '../src/proposal.ts';
 import { findCodeBlocks, findHeadings } from './markdown.ts';
 import { readUsage } from './usage.mjs';
 
@@ -164,8 +164,13 @@ const userFacing = () => {
     }
   }
   const literals = ast =>
-    ast._tag === 'Literal' ? [ast.literal] : ast._tag === 'Union' ? ast.types.flatMap(literals) : [];
-  for (const { propertySignatures } of AgentProposal.ast.types)
+    ast._tag === 'Literal'
+      ? [ast.literal].filter(l => typeof l === 'string')
+      : ast._tag === 'Union'
+        ? ast.types.flatMap(literals)
+        : [];
+  const members = ast => (ast._tag === 'Union' ? ast.types.flatMap(members) : [ast]);
+  for (const { propertySignatures } of members(Drafted.ast))
     for (const p of propertySignatures) {
       add('field', 'src/proposal.ts', [p.name]);
       add('value', 'src/proposal.ts', literals(p.type));

@@ -125,8 +125,8 @@ const takeStarts = definePlugin({
   },
   tools: makeOutcomeTools({ plugin: 'folder', open: openStatus }),
   hooks: {
-    'drafts.freeze': ({ run, proposed }, { call, files, log, claim }) =>
-      takeOutcomeDrafts(run, { plugin: 'folder', call, files, log, claim, open: openStatus }, proposed),
+    'drafts.freeze': ({ run, ensure }, { call, files, log, claim }) =>
+      takeOutcomeDrafts(run, { plugin: 'folder', call, files, log, claim, open: openStatus }, ensure),
     'status.changed': async (change, { call, files, log, claim, tracker }) => {
       const key = await readTrackerKey('folder', change.run, claim);
       const open = (i: { tracker?: RequestHost['tracker'] }) =>

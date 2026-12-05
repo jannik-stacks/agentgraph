@@ -65,7 +65,7 @@ The selected tracker handles `subject.read`. `command.run` handlers execute comm
 | Sync, trace      | A sync reads changes and drives runs. A trace records what happened in one run.                                                  |
 | Retro            | A workflow that looks back at earlier runs, for example on `closed` or `schedule`.                                               |
 
-<!-- code: src/folder.ts#Graph src/folder.ts#SkillFile src/workflow.ts#Step src/schemas.ts#Agent src/session.ts#Session src/proposal.ts#AgentProposal src/schemas.ts#Check src/types.ts#Run src/types.ts#Trace -->
+<!-- code: src/folder.ts#Graph src/folder.ts#SkillFile src/workflow.ts#Step src/schemas.ts#Agent src/session.ts#Session src/proposal.ts#Drafted src/schemas.ts#Check src/types.ts#Run src/types.ts#Trace -->
 
 ## Documentation
 

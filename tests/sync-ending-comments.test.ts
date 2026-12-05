@@ -20,7 +20,7 @@ const routed = {
   },
   agents: {
     ...merging.agents,
-    implementor: { ...merging.agents.implementor!, returns: [...merging.agents.implementor!.returns, 'tell' as const] },
+    implementor: { ...merging.agents.implementor!, tools: [...merging.agents.implementor!.tools, 'workflow.tell'] },
   },
 };
 const asked = 'the 0x prefixing has to be consistent across helpers';

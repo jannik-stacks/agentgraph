@@ -112,7 +112,12 @@ export const compileWorkflowText = (path: string, text: string, names: Parameter
   return { workflow: Object.values(compileWithTriggers([{ path, text }], problems, names))[0], problems };
 };
 
-const kinds = ['comment', 'label', 'push', 'pull_request', 'merge', 'issue', 'ask', 'back'] as const;
+const tools = [
+  ...['comment', 'label', 'openPr', 'merge', 'issue'].map(t => `folder.${t}`),
+  'git.push',
+  'workflow.ask',
+  'workflow.back',
+];
 const doc = <T>(name: string, fields: T) => ({ ...fields, name, path: `${name}.md`, body: `You are ${name}.` });
 
 export const claimKey = (plugin: string, schema: KeyClaim['schema']) =>
@@ -157,8 +162,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
         b,
         doc(b, {
           harness: 'opencode' as const,
-          tools: [],
-          returns: b === 'implementor' ? [...kinds] : kinds.filter(k => k !== 'push' && k !== 'pull_request'),
+          tools: b === 'implementor' ? [...tools] : tools.filter(t => t !== 'git.push' && t !== 'folder.openPr'),
         }),
       ])
     ),
@@ -172,7 +176,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     registry: {
       handlers: new Map(),
       contexts: shared.contexts,
-      tools: {},
+      tools: shared.tools,
       pages: {},
       verbs: {},
       hooks: shared.hooks,
@@ -181,9 +185,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       instancesChanged: {},
       runners: {},
       offered: {},
-      openRequests: () => {
-        throw new Error('no requests in fixtures');
-      },
+      openRequests: shared.openRequests,
       env: {},
     },
   };
@@ -275,9 +277,16 @@ export const result = (input: Result): SessionEvent => ({
 
 export const stop: Extract<SessionEvent, { type: 'end' }> = { type: 'end', final: '', ended: 'stop', exit: 0 };
 
-export const reply = (...proposals: unknown[]): SessionEvent => ({
+const named: Record<string, string> = { pull_request: 'openPr', run: 'start' };
+
+export const toToolCall = ({ kind, ...input }: { kind: string } & Record<string, unknown>) => {
+  const { branch: _branch, base: _base, ...rest } = input;
+  return { tool: named[kind] ?? kind, input: kind === 'push' || kind === 'pull_request' ? rest : input };
+};
+
+export const reply = (...proposals: ({ kind: string } & Record<string, unknown>)[]): SessionEvent => ({
   type: 'end',
-  final: `Done.\n\n\`\`\`agentgraph\n${proposals.map(p => JSON.stringify(p)).join('\n')}\n\`\`\``,
+  final: proposals.length ? `Done.\n\n\`\`\`tools\n${JSON.stringify(proposals.map(toToolCall))}\n\`\`\`` : 'Done.',
   ended: 'stop',
   exit: 0,
 });

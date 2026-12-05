@@ -16,6 +16,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
+import type { SessionSpec } from '../src/schemas.ts';
 import { readSubject } from '../src/subjects.ts';
 import {
   harnesses,
@@ -326,11 +327,11 @@ describe('syncIssue', () => {
     ]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('@morgan: /agent where is the PR?');
-    expect(specs[0]!.prompt).toContain('When it does not ask for work, answer it with comment proposals only');
+    expect(specs[0]!.prompt).toContain('When it does not ask for work, answer it with comments only');
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).toContain('No PR yet.');
   });
 
-  it('ends a run a comment started without writing when the agent proposes nothing', async () => {
+  it('ends a run a comment started without writing when the agent calls no tool', async () => {
     const where = world();
     const { specs, run } = services(where, [[start('a'), reply()]]);
     const done = {
@@ -345,7 +346,7 @@ describe('syncIssue', () => {
     const touched = await syncWithStarts(where, run, twice);
     expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261016000005000', 'done']]);
     expect(specs).toHaveLength(1);
-    expect(specs[0]!.prompt).toContain('When a later reply already settles it, propose nothing');
+    expect(specs[0]!.prompt).toContain('When a later reply already settles it, call no tool');
   });
 
   it('ignores mentions from untrusted people and its own comments, and stops when the issue is closed', async () => {
@@ -473,7 +474,10 @@ describe('start with one issue', () => {
       AGENTGRAPH_PROXY_KEYS: 'implementor=k1,reviewer=k2',
       AGENTGRAPH_DIR: sandbox,
     };
-    vi.stubEnv('AGENTGRAPH_CONFIG', join(import.meta.dirname, '..', 'agentgraph.config.ts'));
+    vi.stubEnv(
+      'AGENTGRAPH_CONFIG',
+      join(import.meta.dirname, '..', 'examples', 'plugins', 'trackers', 'agentgraph.config.ts')
+    );
     onTestFinished(() => void vi.unstubAllEnvs());
     const seen: Settings[] = [];
     const fix: Proposal = { ...push, message: 'feat: add hello' };
@@ -516,7 +520,7 @@ describe('start with one issue', () => {
     });
     const started = readRunLabels(where.data, parked[0]!.id);
     await Effect.runPromise(writeRunLabels(where.data, parked[0]!.id, { arm: null, note: 'flaky' }));
-    expect(seen[0]).toMatchObject({ repo: 'acme/sandbox', data: where.data, tracker: 'github' });
+    expect(seen[0]).toMatchObject({ repo: 'acme/sandbox', data: where.data, tracker: 'folder' });
     expect(Redacted.value(seen[0]!.proxy.keys)).toBe('implementor=k1,reviewer=k2');
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
 
@@ -771,12 +775,13 @@ describe('scanIssuesAndRunningRuns', () => {
       '---\ntitle: Issue 8\nstate: open\nauthor: morgan\nlabels: []\n---\n\nDies.\n'
     );
     say(where, comment(8, 'morgan', true, '/agent', '2026-10-16T00:00:00.000Z'));
-    const dying = Layer.succeed(Session, {
-      open: spec =>
-        spec.prompt.includes('Dies.')
-          ? Stream.die(new Error('spawn E2BIG'))
-          : Stream.make(start('s'), reply({ kind: 'ask', question: 'Which file?' })),
-    });
+    const dying = Layer.effect(
+      Session,
+      Effect.map(Session, s => ({
+        open: (spec: SessionSpec) =>
+          spec.prompt.includes('Dies.') ? Stream.die(new Error('spawn E2BIG')) : s.open(spec),
+      }))
+    ).pipe(Layer.provide(replaySession([[start('s'), reply({ kind: 'ask', question: 'Which file?' })]])));
     const layer = Layer.mergeAll(
       makeFolderLayer(where.tracker),
       fileStore(where.data),

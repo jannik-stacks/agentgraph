@@ -44,7 +44,6 @@ describe('the human verbs on a tracker folder', () => {
     const routed = await w.run([[start('o'), reply(makeTell(1, 'say hello world'))]]);
     expect(routed.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     const second = await w.run([
-      [start('a'), reply({ kind: 'comment', body: 'On it.' }, { kind: 'back', why: 'say hello world' })],
       [start('i'), wrote('hello.txt', 'hello world\n'), reply(push('fix: say hello world'))],
       [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
     ]);

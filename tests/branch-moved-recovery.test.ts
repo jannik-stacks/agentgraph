@@ -184,24 +184,27 @@ describe('a run branch that moved', () => {
     );
   });
 
-  it.each(['main', 'agentgraph/8'])('refuses proposals for another branch: %s', async branch => {
-    const where = world();
-    git(join(where.root, 'seed'), 'push', '-q', where.origin, `main:${branch}`);
-    const before = git(where.origin, 'rev-parse', branch);
-    const { run } = services(where, [
-      [start('a'), wrote('hello.txt', 'hello\n'), reply({ ...push, branch }, { ...pull, branch })],
-      [start('a'), reply({ kind: 'ask', question: 'Use my own branch?' })],
-    ]);
-    await run(
-      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
-    );
-    expect(git(where.origin, 'rev-parse', branch)).toBe(before);
-    expect(
-      readTrace(where.data, 'run-7').flatMap(t =>
-        'applied' in t && ['push', 'pull_request'].includes(t.applied.proposal.kind) && t.applied.ok ? [t.applied] : []
-      )
-    ).toEqual([]);
-  });
+  it.each(['main', 'agentgraph/8'])(
+    'pushes and opens from its own branch whatever branch it names: %s',
+    async branch => {
+      const where = world();
+      git(join(where.root, 'seed'), 'push', '-q', where.origin, `main:${branch}`);
+      const before = git(where.origin, 'rev-parse', branch);
+      const { run } = services(where, [
+        [start('a'), wrote('hello.txt', 'hello\n'), reply({ ...push, branch }, { ...pull, branch })],
+        [start('a'), reply({ kind: 'ask', question: 'Use my own branch?' })],
+      ]);
+      await run(
+        driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      );
+      expect(git(where.origin, 'rev-parse', branch)).toBe(before);
+      expect(
+        readTrace(where.data, 'run-7').flatMap(t =>
+          'applied' in t && t.applied.proposal.kind === 'push' ? [t.applied.proposal.branch] : []
+        )
+      ).toEqual(['agentgraph/7']);
+    }
+  );
 
   it('refuses a merge proposal for another run branch', async () => {
     const where = world();
@@ -234,7 +237,10 @@ describe('a run branch that moved', () => {
       driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect(asked).toMatchObject({ status: 'waiting', reason: 'Which pull request?' });
-    expect(specs[1]!.prompt).toContain("merge #99 is not from this run's branch agentgraph/7");
+    expect(specs).toHaveLength(2);
+    expect(JSON.stringify(readTrace(where.data, 'run-7'))).toContain(
+      "merge #99 is not from this run's branch agentgraph/7"
+    );
     expect(readTrace(where.data, 'run-7').some(t => 'applied' in t && t.applied.proposal.kind === 'merge')).toBe(false);
   });
 

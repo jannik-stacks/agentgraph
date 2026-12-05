@@ -1,7 +1,7 @@
 import { Data, Effect, Schema, Struct, type Types } from 'effect';
 import { CommandLimits, Flag, ResourceUsage } from './exec.ts';
 import { PositiveInt } from './event.ts';
-import { OptionalText, ProposalKind } from './proposal.ts';
+import { OptionalText } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
 
 export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -14,7 +14,6 @@ export const Agent = Schema.Struct({
   harness: Schema.String.pipe(Schema.withDecodingDefaultType(Effect.succeed(''))),
   model: Schema.optionalKey(Schema.String),
   tools: Strings.pipe(Schema.withDecodingDefaultType(Effect.succeed([]))),
-  returns: Schema.mutable(Schema.Array(ProposalKind)).pipe(Schema.withDecodingDefaultType(Effect.succeed(['comment']))),
   reads: Schema.optionalKey(Schema.Literal('traces')),
   session: Schema.optionalKey(Schema.Literals(['fresh', 'same'])),
 });

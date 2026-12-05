@@ -295,7 +295,7 @@ export const StepDetails = ({
               </Term>
             }
           >
-            {writes.length ? writes.join(', ') : 'none'}, set by <span className="font-mono">returns</span> in{' '}
+            {writes.length ? writes.join(', ') : 'none'}, set by <span className="font-mono">tools</span> in{' '}
             <span className="font-mono">agents/{does.agent}.md</span>
           </Field>
         )}

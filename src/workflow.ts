@@ -33,19 +33,19 @@ export const getStepsTogether = (steps: readonly Step[], name: string): Step[] =
   return steps.filter(s => s === step || step?.beside?.includes(s.name));
 };
 
-export const getStepReturns = (
+export const getStepKinds = (
   step: Step,
-  agents: Record<string, Pick<Agent, 'returns'>>,
+  agents: Record<string, Pick<Agent, 'tools'>>,
   w?: Pick<Workflow, 'steps'>
-): Agent['returns'] => [
+): ProposalKind[] => [
   ...new Set(
-    (w ? getStepsTogether(w.steps, step.name) : [step]).flatMap(({ does }) =>
-      'agent' in does ? (agents[does.agent]?.returns ?? []) : 'run' in does ? does.tools.flatMap(readToolKind) : []
-    )
+    (w ? getStepsTogether(w.steps, step.name) : [step])
+      .flatMap(({ does }) => ('agent' in does ? (agents[does.agent]?.tools ?? []) : 'run' in does ? does.tools : []))
+      .flatMap(readToolKind)
   ),
 ];
 
-const readToolKind = (tool: string) => {
+export const readToolKind = (tool: string) => {
   const name = tool.slice(tool.lastIndexOf('.') + 1);
   const kind = name === 'openPr' ? 'pull_request' : name === 'start' ? 'run' : name;
   return Schema.is(ProposalKind)(kind) ? [kind] : [];

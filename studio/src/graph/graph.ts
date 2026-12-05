@@ -1,12 +1,13 @@
-import { type Step, type Workflow, getStepReturns, getStepsTogether } from '../../../src/workflow.ts';
+import { type Step, type Workflow, getStepKinds, getStepsTogether, readToolKind } from '../../../src/workflow.ts';
 import type { Agent, Check } from '../../../src/schemas.ts';
 import type { Run } from '../../../src/types.ts';
 
 export type WorkflowGraph = ReturnType<typeof makeWorkflowGraph>;
 
-const writes = new Set<Agent['returns'][number]>(['comment', 'push', 'pull_request', 'label', 'issue', 'merge', 'ask']);
+const writes = new Set(['comment', 'push', 'pull_request', 'label', 'issue', 'merge']);
 
-export const getTrackerWrites = (agent: Pick<Agent, 'returns'>) => agent.returns.filter(k => writes.has(k));
+export const getTrackerWrites = (agent: Pick<Agent, 'tools'>) =>
+  agent.tools.flatMap(readToolKind).filter(k => writes.has(k));
 
 export const getStepKind = ({ does }: Step) => ('agent' in does ? 'agent' : 'run' in does ? 'script' : 'human');
 
@@ -32,7 +33,7 @@ export function makeWorkflowGraph(
   w: Workflow,
   checks: Record<string, Pick<Check, 'mode' | 'agent'>>,
   run?: Pick<Run, 'step' | 'status' | 'tries' | 'rounds'>,
-  agents: Record<string, Pick<Agent, 'returns' | 'reads' | 'model'>> = {}
+  agents: Record<string, Pick<Agent, 'tools' | 'reads' | 'model'>> = {}
 ) {
   const index = (name: string) => w.steps.findIndex(s => s.name === name);
   const loops = w.steps.flatMap((s, from) =>
@@ -64,7 +65,7 @@ export function makeWorkflowGraph(
     ...(getStepsTogether(w.steps, s.name).length > 1 && {
       beside: getStepsTogether(w.steps, s.name).flatMap(o => (o === s ? [] : [o.name])),
     }),
-    ...(getStepReturns(s, agents).includes('run') && { dispatches: true as const }),
+    ...(getStepKinds(s, agents).includes('run') && { dispatches: true as const }),
     ...(run && {
       run: { tries: running.includes(k) ? run.tries : 0, current: running.includes(k), visited: k <= reached },
     }),

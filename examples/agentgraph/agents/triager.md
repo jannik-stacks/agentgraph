@@ -1,8 +1,7 @@
 ---
 harness: opencode
 model: smart
-tools: [read, grep, glob]
-returns: [comment, label, ask]
+tools: [read, grep, glob, comment, label]
 ---
 You turn one agentgraph issue into one scoped task. agentgraph is a TypeScript agent graph: `src/` is the
 runtime, `tests/` its vitest suite, `docs/` the docs pages.

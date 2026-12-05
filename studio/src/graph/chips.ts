@@ -42,7 +42,7 @@ export const makeStepChips = (node: WorkflowGraph['nodes'][number], hidden: Read
       kind: 'writes',
       glyph: 'writes',
       label: written.map(k => (k === 'pull_request' ? 'pr' : k)).join(' '),
-      tip: `${name} can write to the tracker: ${written.join(', ')}. The engine refuses anything else. Set by returns in agents/${name}.md.`,
+      tip: `${name} can write to the tracker: ${written.join(', ')}. The engine refuses anything else. Set by tools in agents/${name}.md.`,
     });
   if (readers.length > 0)
     chips.push({

@@ -10,7 +10,7 @@ The names below were replaced; the new one is used in code, comments, docs and g
 - executor became harness: the program that runs an agent session (opencode, pi) is its harness,
   `harness:` in an agent file and `src/harnesses.ts` for the adapters
 - soul, persona and the bot file became agent: `agents/` holds them
-- `can:` became `returns:`
+- `can:` became `returns:`, and agent `returns:` became plugin tools in `tools:`
 - open-pr and merge-request became pull_request, in proposals and in prose
 - for-each and `over:` became `each:`
 - extra prompt became prompt
@@ -32,5 +32,5 @@ Good:
 
 ```yaml
 harness: opencode
-returns: [comment]
+tools: [comment]
 ```

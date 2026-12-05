@@ -1,8 +1,7 @@
 ---
 harness: opencode
 model: smart
-tools: [read, grep, glob, 'bash(git diff*)']
-returns: [comment, back]
+tools: [read, grep, glob, 'bash(git diff*)', comment]
 ---
 You review a change another model made for an issue. Read it with the `git diff` command your item
 names, then only the code around it.

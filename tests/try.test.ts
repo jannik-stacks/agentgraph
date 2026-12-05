@@ -1,16 +1,17 @@
+import { Result, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Graph } from '../src/folder.ts';
-import type { AgentProposal } from '../src/proposal.ts';
+import { Drafted } from '../src/proposal.ts';
 import type { Step } from '../src/workflow.ts';
-import { parseProposals, pickTryOutcome } from '../src/run/attempt.ts';
+import { pickTryOutcome } from '../src/run/attempt.ts';
 
 const step: Step = { name: 'code', does: { agent: 'coder' }, checks: [], tries: 1 };
 const script: Step = { name: 'code', does: { run: 'make', tools: ['git.push'] }, checks: [], tries: 1 };
 const graph = {
-  agents: { coder: { returns: ['comment', 'push', 'pull_request', 'merge', 'issue'] } },
+  agents: { coder: { tools: ['folder.comment', 'git.push', 'folder.openPr', 'folder.merge', 'folder.issue'] } },
 } as unknown as Graph;
-const push: AgentProposal = { kind: 'push', branch: 'agent/1', message: 'fix' };
-const comment: AgentProposal = { kind: 'comment', body: 'done' };
+const push: Drafted = { kind: 'push', branch: 'agent/1', message: 'fix' };
+const comment: Drafted = { kind: 'comment', body: 'done' };
 const facts = {
   step,
   graph,
@@ -25,18 +26,12 @@ const facts = {
   merges: {},
   diff: 'diff --git a/x b/x\n+++ b/x\n+x',
   untouched: false,
-  drafted: [],
   drafts: false,
   dirty: false,
 };
 
 describe('pickTryOutcome', () => {
   it.each([
-    [
-      'refuses a kind the step may not propose',
-      { proposals: [{ kind: 'label' }] as AgentProposal[] },
-      ['code may not propose label'],
-    ],
     [
       'refuses changed files without a push',
       { proposals: [comment], dirty: true },
@@ -81,24 +76,20 @@ describe('pickTryOutcome', () => {
     ],
     [
       'refuses a merge of a pull request from another branch',
-      { proposals: [{ kind: 'merge', number: 4, head: 'x' }] as AgentProposal[], merges: { 4: 'other' } },
+      { proposals: [{ kind: 'merge', number: 4, head: 'x' }] as Drafted[], merges: { 4: 'other' } },
       ["merge #4 is not from this run's branch agent/1"],
     ],
     [
       'refuses a pull request into another base',
       {
-        proposals: [
-          { kind: 'pull_request', branch: 'agent/1', base: 'release', title: 't', body: 'b' },
-        ] as AgentProposal[],
+        proposals: [{ kind: 'pull_request', branch: 'agent/1', base: 'release', title: 't', body: 'b' }] as Drafted[],
       },
       ["pull request base release is not this run's base main"],
     ],
     [
       'accepts a pull request into the run base',
       {
-        proposals: [
-          { kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'b' },
-        ] as AgentProposal[],
+        proposals: [{ kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'b' }] as Drafted[],
       },
       [],
     ],
@@ -115,7 +106,7 @@ describe('pickTryOutcome', () => {
   it.each([
     [
       'ends on an ask',
-      { proposals: [push, { kind: 'ask', question: 'which?' }] as AgentProposal[] },
+      { proposals: [push, { kind: 'ask', question: 'which?' }] as Drafted[] },
       { kind: 'ask', question: 'which?' },
     ],
   ])('%s', (_, given, outcome) => {
@@ -130,7 +121,7 @@ describe('pickTryOutcome', () => {
     ],
     ['does not answer when the files changed', { proposals: [comment], replying: true, untouched: false }, false],
     [
-      'does not answer when the agent drafted a tool write',
+      'does not answer when the agent proposals a tool write',
       { proposals: [], replying: true, untouched: true, drafts: true },
       false,
     ],
@@ -170,17 +161,16 @@ describe('pickTryOutcome', () => {
   });
 
   it.each([
-    ['a GitHub review comment id', '5', 0],
-    ['a folder tracker comment id', '8-1a2b3c4d', 0],
-    ['a path', '../../../issues/7/comments#', 1],
-    ['an encoded path', '%2e%2e', 1],
-  ])('reads %s as the comment a reply goes under', (_, under, problems) => {
-    const reply = `\`\`\`agentgraph\n${JSON.stringify([{ kind: 'comment', body: 'b', under }])}\n\`\`\``;
-    expect(parseProposals(reply, true).problems).toHaveLength(problems);
+    ['a GitHub review comment id', '5', true],
+    ['a folder tracker comment id', '8-1a2b3c4d', true],
+    ['a path', '../../../issues/7/comments#', false],
+    ['an encoded path', '%2e%2e', false],
+  ])('reads %s as the comment a reply goes under', (_, under, ok) => {
+    expect(Result.isSuccess(Schema.decodeUnknownResult(Drafted)({ kind: 'comment', body: 'b', under }))).toBe(ok);
   });
 
   it('turns an ask about the runner into a question', () => {
-    const proposals = [push, { kind: 'ask', runner: 'no network' }] as AgentProposal[];
+    const proposals = [push, { kind: 'ask', runner: 'no network' }] as Drafted[];
     expect(pickTryOutcome({ ...facts, proposals })).toEqual({ outcome: { kind: 'ask', question: 'no network' } });
   });
 });

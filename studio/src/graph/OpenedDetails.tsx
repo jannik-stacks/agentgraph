@@ -125,11 +125,9 @@ export const AgentDetails = ({
             {role.model ?? 'the default'}
           </Field>
           <Field
-            name={
-              <Term tip="What the agent may write to the tracker; the engine refuses any other kind.">returns</Term>
-            }
+            name={<Term tip="The tools the agent may call; the engine refuses any other tracker write.">tools</Term>}
           >
-            {role.returns.length ? role.returns.join(', ') : 'nothing'}
+            {role.tools.length ? role.tools.join(', ') : 'none'}
           </Field>
           {role.reads && (
             <Field name={<Term tip="What the agent may read besides the checkout.">reads</Term>}>{role.reads}</Field>

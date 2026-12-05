@@ -37,7 +37,7 @@ const routed = {
   },
   agents: {
     ...merging.agents,
-    implementor: { ...merging.agents.implementor!, returns: [...merging.agents.implementor!.returns, 'tell' as const] },
+    implementor: { ...merging.agents.implementor!, tools: [...merging.agents.implementor!.tools, 'workflow.tell'] },
   },
 };
 const asked = 'the 0x prefixing has to be consistent across helpers';
@@ -288,7 +288,7 @@ describe('a plain comment on the pull request of a run', () => {
     expect(specs).toHaveLength(0);
   });
 
-  it('refuses an ungranted kind back to the session and applies only what it may', async () => {
+  it('still applies only the calls its tools accept when one is refused', async () => {
     const { where, specs, run } = setup(
       [start('f'), reply({ kind: 'merge', number: 8, head: 'x' }, answer)],
       [reply(answer)]
@@ -298,9 +298,7 @@ describe('a plain comment on the pull request of a run', () => {
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
-    expect(specs).toHaveLength(2);
-    expect(specs[1]!.prompt).toContain('implement may not propose merge here');
-    expect(specs[1]).toMatchObject({ resume: { id: 'f' } });
+    expect(specs).toHaveLength(1);
     expect(await readOutcome(run)).toMatchObject({ replies: [answer.body], filed: [] });
   });
 
@@ -408,10 +406,10 @@ describe('a plain comment on the pull request of a run', () => {
     expect(() => readComments(where, 21)).toThrow();
   });
 
-  it('posts no link comment when the step may not comment', async () => {
+  it('still links a filed issue in a reply even when the agent has no comment tool', async () => {
     const quiet = {
       ...merging,
-      agents: { ...merging.agents, implementor: { ...merging.agents.implementor!, returns: ['issue' as const] } },
+      agents: { ...merging.agents, implementor: { ...merging.agents.implementor!, tools: ['folder.issue'] } },
     };
     const { where, run } = setup([start('f'), reply(followUp)]);
     await run(waiting(where));
@@ -419,7 +417,7 @@ describe('a plain comment on the pull request of a run', () => {
     await syncWithStarts(where, run, quiet, { issue: 7, marked: true });
     say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
     await syncWithStarts(where, run, quiet, { issue: 7, marked: true });
-    expect(await readOutcome(run)).toMatchObject({ replies: [], filed: [followUp.title] });
+    expect(await readOutcome(run)).toMatchObject({ replies: ['#9'], filed: [followUp.title] });
   });
 
   it('refuses a reply that names a comment the aside was not given', async () => {

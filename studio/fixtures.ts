@@ -184,7 +184,7 @@ export const makeStudioDevApiPlugin = (
             Object.entries(graph!.agents).map(([name, a]) => [
               name,
               {
-                returns: a.returns,
+                tools: a.tools,
                 ...(a.reads && { reads: a.reads }),
                 ...(a.model !== undefined && { model: a.model }),
               },

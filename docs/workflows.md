@@ -115,7 +115,7 @@ While a step works, it hears engine calls, not the tracker. `tellRun` on a worki
 
 A step lists earlier steps in `needs`. It is entered with one `## What the <step> step reported` section for each needed step that reported, in `needs` order. A step without `needs` follows the step before it and gets no report. A pass stores a step's reply only when some step needs it, and a restart at a step gives it the same sections. A step's `needs` must name earlier steps and must include the step before it, or equal that step's `needs`. <!-- code: src/workflow.ts#transition src/workflow.ts#begin -->
 
-Adjacent steps with the same `needs` run together. Their sessions start at once on the one shared checkout. Each writes its trace under its own step name, starts fresh and keeps no session. A pass moves to the step after them. Their proposals count as one reply, granted by the union of their agents' returns. A session error retries all of them, and a restart at any of them runs them all. These steps hold only `agent`, `skill` and `needs`. Each agent must be read-only and must not set `session: same`.
+Adjacent steps with the same `needs` run together. Their sessions start at once on the one shared checkout. Each writes its trace under its own step name, starts fresh and keeps no session. A pass moves to the step after them. Their proposals count as one reply, granted by the union of their agents' tools. A session error retries all of them, and a restart at any of them runs them all. These steps hold only `agent`, `skill` and `needs`. Each agent must be read-only and must not set `session: same`.
 
 ```yaml
 steps:
@@ -146,7 +146,7 @@ Run states are `running`, `waiting`, `done` and `stopped`. When a run starts or 
 
 ## Required outcomes
 
-A step can require what it must leave behind on the tracker. `ensure` under `plugins.github` or `plugins.folder` on the step, the workflow or in `settings.yaml` lists `openPr`, `comment` or `label`. When the step passes, `openPr` opens a pull request from the run branch if the agent did not call its `openPr` tool. `comment` posts the step's report as a comment on the issue if the agent did not call `comment`. `label` has no text to fall back on, so the plugin only logs a step that made no `label` call. The engine writes these with the step's other proposals, so a refused write fails the step. Give the step's agent `returns: [push]` so the step passes without a `pull_request` proposal. See [tools](plugins.md#tools). <!-- code: src/plugins/outcomes.ts#takeOutcomeDrafts -->
+A step can require what it must leave behind on the tracker. `ensure` under `plugins.github` or `plugins.folder` on the step, the workflow or in `settings.yaml` lists `openPr`, `comment` or `label`. When the step passes, `openPr` opens a pull request from the run branch if the agent did not call its `openPr` tool. `comment` posts the step's report as a comment on the issue if the agent did not call `comment`. `label` has no text to fall back on, so the plugin only logs a step that made no `label` call. The engine writes these with the step's other proposals, so a refused write fails the step. Give the step's agent `push` without `openPr` so the step passes without a `pull_request` proposal. See [tools](plugins.md#tools). <!-- code: src/plugins/outcomes.ts#takeOutcomeDrafts -->
 
 ## Order and limits
 

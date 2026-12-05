@@ -111,7 +111,7 @@ export default definePlugin({
       'search.private',
       ...['ask', 'back', 'start', 'tell'].map(t => `workflow.${t}`),
     ]);
-    expect(listed).toEqual([['search_issues']]);
+    expect(listed).toEqual([['search_issues', 'workflow_ask']]);
     expect(results).toEqual([
       expect.objectContaining({
         content: [{ type: 'text', text: JSON.stringify({ run: 'tool-run', issues: [7] }) }],
@@ -119,7 +119,7 @@ export default definePlugin({
       }),
     ]);
     expect(specs[0]!.tools).toEqual([]);
-    expect(specs[0]!.mcp!.tools).toEqual(['search_issues']);
+    expect(specs[0]!.mcp!.tools).toEqual(['search_issues', 'workflow_ask']);
     const trace = readTrace(where.data, 'tool-run');
     const calls = trace.flatMap(line => ('sessionEvent' in line && line.sessionEvent.type === 'tool' ? [line] : []));
     expect(calls).toEqual([
@@ -138,7 +138,7 @@ export default definePlugin({
       }),
     ]);
     const prompt = trace.find(line => 'prompt' in line);
-    expect(prompt).toMatchObject({ key: calls[0]!.key, prompt: { tools: ['search.issues'] } });
+    expect(prompt).toMatchObject({ key: calls[0]!.key, prompt: { tools: ['search.issues', 'workflow.ask'] } });
     expect(prompt).not.toHaveProperty('prompt.mcp');
     expect(JSON.stringify(trace)).not.toContain(specs[0]!.mcp!.secret);
     expect(JSON.stringify(trace)).not.toContain(specs[0]!.mcp!.url);
@@ -298,6 +298,8 @@ export default definePlugin({
     expect(JSON.stringify(readTrace(where.data, 'tool-probe'))).not.toContain(probeKey);
   });
 
+  const pushing = { name: 'git_push', arguments: { message: 'Add hello' } };
+
   const runOpening = async (
     id: string,
     steps: string,
@@ -307,7 +309,7 @@ export default definePlugin({
     files: Record<string, string> = {},
     hooked: (graph: Graph) => Graph = graph => graph,
     stopAt?: number,
-    ending = [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })],
+    ending = [reply()],
     asideCalls: typeof calls = [],
     replay?: Replay,
     wrapWrite?: Parameters<typeof makeFolderLayer>[3]
@@ -316,7 +318,7 @@ export default definePlugin({
     const dir = join(where.root, 'graph');
     write(dir, {
       'settings.yaml': '{}',
-      'agents/implementor.md': `---\nharness: test\ntools: [${tools.join(', ')}]\nreturns: [push]\n---\nAdd the file.\n`,
+      'agents/implementor.md': `---\nharness: test\ntools: [${[...tools, 'git.push'].join(', ')}]\n---\nAdd the file.\n`,
       'workflows/issue.md': `---\non: issues\nbranch: agentgraph/{issue}\nsteps:\n${steps}\n${end}---\nDo it.\n`,
       ...files,
     });
@@ -343,7 +345,7 @@ export default definePlugin({
                   writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
                   prompts.push(spec.prompt);
                   if (!spec.mcp) {
-                    const block = JSON.stringify(calls.map(c => ({ tool: c.name, input: c.arguments })));
+                    const block = JSON.stringify([pushing, ...calls].map(c => ({ tool: c.name, input: c.arguments })));
                     return ending.map(e =>
                       e.type === 'end' ? { ...e, final: `${e.final}\n\n\`\`\`tools\n${block}\n\`\`\`` } : e
                     );
@@ -358,7 +360,7 @@ export default definePlugin({
                       }) as Parameters<Client['connect']>[0]
                     );
                     listed.push((await client.listTools()).tools.map(tool => tool.name));
-                    for (const call of asking ? asideCalls : calls)
+                    for (const call of asking ? asideCalls : spec.check ? calls : [pushing, ...calls])
                       called.push({ ...(spec.check && { check: spec.check }), ...(await client.callTool(call)) });
                   } finally {
                     await client.close();
@@ -451,7 +453,7 @@ export default definePlugin({
     const { done, listed, opened, issue } = await runOpening('tool-open', '  implement: { agent: implementor }', [
       { name: 'folder_openPr', arguments: { title: 'Add hello', body: 'Closes #7' } },
     ]);
-    expect(listed).toEqual([['folder_openPr']]);
+    expect(listed).toEqual([['folder_openPr', 'git_push', 'workflow_ask']]);
     expect(opened).toEqual([{ step: 'implement', kind: 'pull_request', ok: true }]);
     expect(issue).toMatchObject({ title: 'Add hello', state: 'open', pull: { branch: 'agentgraph/7', base: 'main' } });
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
@@ -459,7 +461,6 @@ export default definePlugin({
 
   it('replays the tool calls a box session writes in its reply, with the tools listed in its prompt', async () => {
     const calls = [{ name: 'folder_openPr', arguments: { title: 'Add hello', body: 'Closes #7' } }];
-    const ending = [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })];
     const { done, prompts, opened, issue } = await runOpening(
       'tool-box',
       '  implement: { agent: implementor }',
@@ -469,7 +470,7 @@ export default definePlugin({
       undefined,
       undefined,
       undefined,
-      ending,
+      undefined,
       [],
       makeBlockReplay()
     );
@@ -508,20 +509,10 @@ export default definePlugin({
   });
 
   it('leaves a pull request the agent proposed itself to a step that requires one', async () => {
-    const proposed = { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 'Mine', body: 'By hand' };
     const { opened, issue } = await runOpening(
       'tool-explicit',
       '  implement: { agent: implementor, plugins: { folder: { ensure: [openPr] } } }',
-      [],
-      ['folder.openPr'],
-      undefined,
-      {
-        'agents/implementor.md':
-          '---\nharness: test\ntools: [folder.openPr]\nreturns: [push, pull_request]\n---\nAdd it.\n',
-      },
-      undefined,
-      undefined,
-      [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' }, proposed)]
+      [{ name: 'folder_openPr', arguments: { title: 'Mine', body: 'By hand' } }]
     );
     expect(opened).toEqual([{ step: 'implement', kind: 'pull_request', ok: true }]);
     expect(issue).toMatchObject({ title: 'Mine', body: expect.stringContaining('By hand') });
@@ -748,22 +739,8 @@ export default definePlugin({
     expect(events.split('Added hello.').length - 1).toBe(1);
   });
 
-  const toolsOnly = [
-    { type: 'end' as const, final: 'Done.\n\n```agentgraph\n[]\n```', ended: 'stop' as const, exit: 0 },
-  ];
-
   it('pushes the run branch with the git push tool', async () => {
-    const { done, called, trace } = await runOpening(
-      'tool-push',
-      '  implement: { agent: implementor }',
-      [{ name: 'git_push', arguments: { message: 'Add hello' } }],
-      ['git.push'],
-      undefined,
-      {},
-      undefined,
-      undefined,
-      toolsOnly
-    );
+    const { done, called, trace } = await runOpening('tool-push', '  implement: { agent: implementor }', [], []);
     expect(called.map(c => c.isError)).toEqual([false]);
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(trace().flatMap(t => ('applied' in t ? [[t.applied.proposal, t.applied.ok]] : []))).toEqual([
@@ -776,12 +753,7 @@ export default definePlugin({
       'tool-ask',
       '  implement: { agent: implementor }',
       [{ name: 'workflow_ask', arguments: { question: 'Ship it?' } }],
-      ['workflow.ask'],
-      undefined,
-      {},
-      undefined,
-      undefined,
-      toolsOnly
+      ['workflow.ask']
     );
     expect(done).toMatchObject({ step: 'implement', status: 'waiting', reason: 'Ship it?' });
   });
@@ -858,10 +830,7 @@ export default definePlugin({
       [{ name: 'workflow_back', arguments: { why: 'redo' } }],
       ['workflow.back'],
       undefined,
-      {},
-      undefined,
-      undefined,
-      toolsOnly
+      {}
     );
     expect(done).toMatchObject({
       status: 'waiting',
@@ -872,7 +841,9 @@ export default definePlugin({
   it('posts the step report as the required comment when the agent makes no comment call', async () => {
     const { opened, events } = await runOpening(
       'tool-ensure-comment',
-      '  implement: { agent: implementor, plugins: { folder: { ensure: [comment] } } }'
+      '  implement: { agent: implementor, plugins: { folder: { ensure: [comment] } } }',
+      [],
+      []
     );
     expect(opened).toEqual([{ step: 'implement', kind: 'comment', ok: true }]);
     expect(events).toContain('Done.');

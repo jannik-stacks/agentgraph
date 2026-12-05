@@ -101,13 +101,13 @@ describe('a script step', () => {
       .map(f => readFileSync(join(f.parentPath, f.name), 'utf8'))
       .join('\n');
 
-  it.each(kinds)('may not propose %s in a block', async kind => {
+  it.each(kinds)('ignores a %s it prints in an agentgraph block', async kind => {
     const where = world();
     const [run] = await ticks(where, [[implement]], printing(proposals[kind]));
     expect([run!.step, run!.status, run!.reason, trackerText(where).includes(secret)]).toEqual([
-      'gate',
+      'merge',
       'waiting',
-      expect.stringContaining(`gate may not propose ${kind}`),
+      undefined,
       false,
     ]);
   });

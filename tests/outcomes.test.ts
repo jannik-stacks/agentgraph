@@ -53,7 +53,7 @@ const makeWorld = (o: { find?: (f: SubjectFilter) => Issue[]; ensure?: string[] 
   const context = { plugin: 'folder', call: call as never, files, log, open: () => tracker, claim };
   const tools = makeOutcomeTools({ plugin: 'folder', open: () => tracker });
   const at = (r: View) => ({ run: r, files, call: call as never });
-  const take = (r: View) => takeOutcomeDrafts(r, context, []);
+  const take = (r: View) => takeOutcomeDrafts(r, context, true);
   const takeAside = (r: View) => takeOutcomeDrafts(r, context);
   const stored = (instance = 'main') =>
     JSON.parse(readFileSync(join(files.dir, 'drafts', instance, 'r1.json'), 'utf8'));

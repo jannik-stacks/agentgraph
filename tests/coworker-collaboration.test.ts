@@ -1,6 +1,6 @@
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -119,38 +119,44 @@ describe('coworker', () => {
     return serving(where, async call => {
       const seen: string[] = [];
       const opened: SessionSpec[] = [];
-      const session = Layer.succeed(Session, {
-        open: (spec: SessionSpec) =>
-          opened.push(spec) > 1
-            ? Stream.fromIterable([start('a'), reply(push, pull)])
-            : Stream.fromEffect(
-                Effect.gen(function* () {
-                  expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/input/news.md');
-                  expect(spec.read).toEqual(['/input', '/output']);
-                  const file = join(spec.input!, 'news.md');
-                  expect(file.startsWith(spec.dir)).toBe(false);
-                  mkdirSync(join(spec.dir, '.agentgraph'));
-                  symlinkSync(target, join(spec.dir, '.agentgraph', 'news.md'));
-                  symlinkSync(where.tracker, join(spec.dir, 'news'));
-                  seen.push(readFileSync(file, 'utf8'));
-                  yield* Effect.promise(() => call(engine.tellRun, { id: 'run-7', text: 'also say bye' }));
-                  yield* Effect.promise(() =>
-                    vi.waitFor(() => expect(readFileSync(file, 'utf8')).toContain('also say bye'))
-                  );
-                  seen.push(readFileSync(file, 'utf8'));
-                  writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
-                  rmSync(join(spec.dir, '.agentgraph'), { recursive: true });
-                  rmSync(join(spec.dir, 'news'));
-                })
-              ).pipe(Stream.flatMap(() => Stream.fromIterable([start('a'), reply(push, pull)]))),
-      });
+      const turn = [start('a'), reply(push, pull)];
+      const session = Layer.effect(
+        Session,
+        Effect.map(Session, s => ({
+          open: (spec: SessionSpec) =>
+            opened.push(spec) > 1
+              ? s.open(spec)
+              : Stream.fromEffect(
+                  Effect.gen(function* () {
+                    expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/input/news.md');
+                    expect(spec.read).toEqual(['/input', '/output']);
+                    const file = join(spec.input!, 'news.md');
+                    expect(file.startsWith(spec.dir)).toBe(false);
+                    mkdirSync(join(spec.dir, '.agentgraph'));
+                    symlinkSync(target, join(spec.dir, '.agentgraph', 'news.md'));
+                    symlinkSync(where.tracker, join(spec.dir, 'news'));
+                    seen.push(readFileSync(file, 'utf8'));
+                    yield* Effect.promise(() => call(engine.tellRun, { id: 'run-7', text: 'also say bye' }));
+                    yield* Effect.promise(() =>
+                      vi.waitFor(() => expect(readFileSync(file, 'utf8')).toContain('also say bye'))
+                    );
+                    seen.push(readFileSync(file, 'utf8'));
+                    writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
+                    rmSync(join(spec.dir, '.agentgraph'), { recursive: true });
+                    rmSync(join(spec.dir, 'news'));
+                  })
+                ).pipe(Stream.flatMap(() => s.open(spec))),
+        }))
+      ).pipe(Layer.provide(replaySession([turn, turn])));
       const layer = Layer.mergeAll(
         makeFolderLayer(where.tracker),
         fileStore(where.data),
         hostSandbox(where.origin),
         session
       );
-      const agents = Object.fromEntries(Object.entries(small.agents).map(([k, a]) => [k, { ...a, tools: ['read'] }]));
+      const agents = Object.fromEntries(
+        Object.entries(small.agents).map(([k, a]) => [k, { ...a, tools: [...a.tools, 'read'] }])
+      );
       const done = await Effect.runPromise(
         driveStored(flow, begun(), { ...small, agents }).pipe(Effect.provide(layer))
       );
@@ -194,7 +200,6 @@ describe('coworker', () => {
     return { specs, go };
   };
   const greet = [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)];
-
   it('queue: a comment made while the session works applies once the try ends, as an answer would', async () => {
     const where = world();
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
@@ -233,8 +238,9 @@ describe('coworker', () => {
     const { run } = services(where, []);
     const watching = makeWatchHost();
     await watching.serve({
-      name: 'news',
+      name: basename(dirname(where.data)),
       repo: 'acme/app',
+      dir: where.tracker,
       every: 5,
       data: where.data,
       graph,
@@ -254,7 +260,7 @@ describe('coworker', () => {
       expect(specs).toHaveLength(2);
       expect(specs[1]!.resume?.id).toBe('a');
       expect(specs[1]!.prompt).toBe(
-        '## New since you last looked\n\n@teller: say bye too\n\nTake this into account, then end your reply with the whole agentgraph block again.'
+        '## New since you last looked\n\n@teller: say bye too\n\nTake this into account before you finish.'
       );
     });
   });
@@ -264,9 +270,9 @@ describe('coworker', () => {
     return serving(where, async call => {
       const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
       const both = async () => {
+        await call(engine.tellRun, { id: 'run-7', text: 'wave as well' });
         say(where, comment(7, 'ana', true, '/agent say bye too', later(1)));
         await takeStarts(where, services(where, []).run, small);
-        await call(engine.tellRun, { id: 'run-7', text: 'wave as well' });
       };
       const { specs, go } = during(where, both, [asks, asks, greet]);
       const done = await go(flow);

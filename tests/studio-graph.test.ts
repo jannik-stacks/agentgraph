@@ -93,8 +93,8 @@ describe('studio graph', () => {
   it('shows one chip with the GitHub writes of an agent step, naming the agent file that sets them', () => {
     const { workflows, checks } = fixture('kit');
     const agents = {
-      triager: { returns: ['back' as const] },
-      implementor: { returns: ['comment' as const, 'push' as const, 'pull_request' as const] },
+      triager: { tools: ['workflow.back'] },
+      implementor: { tools: ['folder.comment', 'git.push', 'folder.openPr'] },
     };
     const nodes = makeWorkflowGraph(workflows.issue!, checks, undefined, agents).nodes;
     const writes = (step: string) =>
@@ -107,7 +107,7 @@ describe('studio graph', () => {
         kind: 'writes',
         glyph: 'writes',
         label: 'comment push pr',
-        tip: 'implementor can write to the tracker: comment, push, pull_request. The engine refuses anything else. Set by returns in agents/implementor.md.',
+        tip: 'implementor can write to the tracker: comment, push, pull_request. The engine refuses anything else. Set by tools in agents/implementor.md.',
       },
     ]);
     expect([...writes('triage'), ...writes('review'), ...writes('merge')]).toEqual([]);
@@ -116,9 +116,9 @@ describe('studio graph', () => {
   it('labels every step of an issue workflow with its chips and their tips', () => {
     const { workflows, checks } = fixture('kit');
     const agents = {
-      triager: { returns: ['label' as const], model: 'gemini' },
-      implementor: { returns: ['comment' as const, 'push' as const], reads: 'traces' as const },
-      reviewer: { returns: ['comment' as const], reads: 'traces' as const },
+      triager: { tools: ['folder.label'], model: 'gemini' },
+      implementor: { tools: ['folder.comment', 'git.push'], reads: 'traces' as const },
+      reviewer: { tools: ['folder.comment'], reads: 'traces' as const },
     };
     const chips = Object.fromEntries(
       makeWorkflowGraph(workflows.issue!, checks, undefined, agents).nodes.map(n => [
@@ -138,7 +138,7 @@ describe('studio graph', () => {
           'writes',
           'writes',
           'label',
-          'triager can write to the tracker: label. The engine refuses anything else. Set by returns in agents/triager.md.',
+          'triager can write to the tracker: label. The engine refuses anything else. Set by tools in agents/triager.md.',
         ],
       ],
       implement: [
@@ -153,7 +153,7 @@ describe('studio graph', () => {
           'writes',
           'writes',
           'comment push',
-          'implementor can write to the tracker: comment, push. The engine refuses anything else. Set by returns in agents/implementor.md.',
+          'implementor can write to the tracker: comment, push. The engine refuses anything else. Set by tools in agents/implementor.md.',
         ],
         [
           'how',
@@ -167,7 +167,7 @@ describe('studio graph', () => {
           'writes',
           'writes',
           'comment',
-          'reviewer can write to the tracker: comment. The engine refuses anything else. Set by returns in agents/reviewer.md.',
+          'reviewer can write to the tracker: comment. The engine refuses anything else. Set by tools in agents/reviewer.md.',
         ],
         [
           'how',

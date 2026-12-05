@@ -53,7 +53,7 @@ const world = (issues: [number, string, number?][] = [[1, 'morgan']]) => {
   return { origin: join(tracker, 'origin.git'), tracker, data, label };
 };
 
-const turn = (...proposals: unknown[]): SessionEvent[] => [start('s'), reply(...proposals)];
+const turn = (...proposals: Parameters<typeof reply>): SessionEvent[] => [start('s'), reply(...proposals)];
 
 const part = (title: string, size: string, more: object = {}) => ({
   kind: 'issue',
@@ -102,6 +102,15 @@ const issue = (where: ReturnType<typeof world>, n: number) =>
 const runs = (where: ReturnType<typeof world>) =>
   Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
 
+const readRefusals = async (where: ReturnType<typeof world>) => {
+  const [first] = await runs(where);
+  return readFileSync(join(where.data, first!.id, 'trace.jsonl'), 'utf8')
+    .split('\n')
+    .flatMap(line =>
+      line && JSON.parse(line).sessionEvent?.type === 'text' ? [JSON.parse(line).sessionEvent.text] : []
+    );
+};
+
 const countFiledIssues = async (body: string) => {
   const where = world();
   where.label(1);
@@ -125,7 +134,8 @@ describe('triage', () => {
     where.label(1);
     const { value } = await run(where, Array(3).fill(turn({ kind: 'comment', body: 'small' })), syncIssue(graph));
     expect(value[0]).toMatchObject({ subject: { id: '1' }, status: 'waiting' });
-    expect(value[0]!.reason).toContain('triage may not propose comment');
+    expect(value[0]!.reason).toContain('sized: No size label proposed');
+    expect((await issue(where, 1)).events.filter(m => m.comment?.body === 'small')).toEqual([]);
   });
 
   it('treats an actor outside the trust list as untrusted in the tracker folder', async () => {
@@ -285,7 +295,8 @@ describe('triage', () => {
       Array(3).fill(turn({ kind: 'label', add: ['size/S', 'triage'] })),
       syncIssue(graph)
     );
-    expect(marked.value[0]!.reason).toContain('label failed: only a human adds or removes triage');
+    expect(marked.value[0]).toMatchObject({ status: 'waiting' });
+    expect((await readRefusals(where)).join('\n')).toContain('only a human adds or removes triage');
     expect((await issues(where)).map(t => t.number)).toEqual([1]);
   });
 
@@ -298,9 +309,10 @@ describe('triage', () => {
     for (const p of proposals) {
       const where = world();
       where.label(1);
-      marked.push(await run(where, Array(3).fill(turn(p)), syncIssue(graph)));
+      await run(where, Array(3).fill(turn(p)), syncIssue(graph));
+      marked.push((await readRefusals(where)).join('\n'));
     }
-    expect(marked.map(m => m.value[0]?.reason?.match(/only a human adds or removes [^\n.]*/)?.[0])).toEqual([
+    expect(marked.map(m => m.match(/only a human adds or removes [^\n.]*/)?.[0])).toEqual([
       'only a human adds or removes agent:usd-per-run:99',
       'only a human adds or removes agent:minutes:5',
     ]);
@@ -684,7 +696,7 @@ describe('dispatch', () => {
     ]);
   });
 
-  it('refuses a run of a workflow without on: dispatch, and a run from an agent that does not return run', async () => {
+  it('refuses a run of a workflow without on: dispatch, and a run from an agent without the start tool', async () => {
     const where = world();
     mention(where, '/agent build this');
     const { value } = await run(where, [turn({ kind: 'run', workflow: 'issue', issue: 1 })], syncIssue(graph));
@@ -692,12 +704,8 @@ describe('dispatch', () => {
 
     const other = world();
     other.label(1);
-    const tried = await run(
-      other,
-      Array(3).fill(turn({ kind: 'run', workflow: 'triage', issue: 1 })),
-      syncIssue(unbounded)
-    );
-    expect(tried.value[0]!.reason).toContain('triage may not propose run');
+    await run(other, Array(3).fill(turn({ kind: 'run', workflow: 'triage', issue: 1 })), syncIssue(unbounded));
+    expect((await readRefusals(other)).join('\n')).toContain('start refused');
     expect((await runs(other)).map(r => r.workflow)).toEqual(['triage']);
   });
 });

@@ -1,4 +1,4 @@
-import { Schema, Struct } from 'effect';
+import { Schema } from 'effect';
 
 export const OptionalText = Schema.optionalKey(Schema.String);
 const Names = Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String)));
@@ -106,23 +106,8 @@ const Found = Schema.Struct({
 export const IssueProposal = Schema.Union([Part, Found]);
 export type IssueProposal = typeof IssueProposal.Type;
 
-export const AgentProposal = Schema.Union([
-  Comment,
-  Label,
-  Push.mapFields(Struct.omit(['onto', 'merge'])),
-  PullRequest,
-  Merge,
-  Part,
-  Found,
-  Ask,
-  Stuck,
-  Back,
-  Run,
-  Tell,
-]);
-export type AgentProposal = typeof AgentProposal.Type;
-
-export const Drafted = Schema.Union([AgentProposal, Proposal]);
+export const Drafted = Schema.Union([IssueProposal, Stuck, Proposal]);
 export type Drafted = typeof Drafted.Type;
 
-export const ProposalKind = Schema.Literals([...new Set(AgentProposal.members.map(m => m.fields.kind.literal))]);
+export const ProposalKind = Schema.Literals([...new Set(Proposal.members.map(m => m.fields.kind.literal))]);
+export type ProposalKind = typeof ProposalKind.Type;

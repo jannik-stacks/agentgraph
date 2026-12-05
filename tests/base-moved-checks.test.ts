@@ -32,6 +32,14 @@ const readJudgeSessions = (data: string) =>
       : []
   );
 
+const makeJudgeGraph: typeof makeTestGraph = (...args) => {
+  const graph = makeTestGraph(...args);
+  return {
+    ...graph,
+    agents: Object.fromEntries(Object.entries(graph.agents).map(([name, agent]) => [name, { ...agent, tools: [] }])),
+  };
+};
+
 describe('a base that moved', () => {
   const said = (where: ReturnType<typeof world>) =>
     findIssueNumbers(where.tracker)
@@ -486,7 +494,6 @@ describe('runStepChecks', () => {
       harness,
       model,
       tools: [],
-      returns: [],
     });
     const check = (name: string, judge: string) => ({
       name,
@@ -545,7 +552,7 @@ describe('runStepChecks', () => {
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
     const seen = join(where.root, 'seen.md');
-    const small = makeTestGraph('kit', {
+    const small = makeJudgeGraph('kit', {
       types: { run: `cp "$AGENTGRAPH_CONTEXT" ${seen}` },
       claims: { agent: 'claim-checker' },
     });
@@ -584,7 +591,7 @@ describe('runStepChecks', () => {
     mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
-    const kit = makeTestGraph('kit', {
+    const kit = makeJudgeGraph('kit', {
       types: { run: 'echo x.ts:1 error; exit 1' },
       claims: { agent: 'claim-checker' },
     });
@@ -622,7 +629,7 @@ describe('runStepChecks', () => {
     mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
-    const small = makeTestGraph('kit', { claims: { each: 'echo a; echo b', agent: 'claim-checker' } });
+    const small = makeJudgeGraph('kit', { claims: { each: 'echo a; echo b', agent: 'claim-checker' } });
     const step = { name: 'implement', does: { agent: 'claim-checker' }, checks: ['claims'], tries: 3 };
     const judgedItems: string[] = [];
     const judges = Layer.succeed(Session, {
@@ -673,7 +680,7 @@ describe('runStepChecks', () => {
     mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
-    const small = makeTestGraph('kit', { claims: { agent: 'claim-checker' } });
+    const small = makeJudgeGraph('kit', { claims: { agent: 'claim-checker' } });
     const step = { name: 'implement', does: { agent: 'claim-checker' }, checks: ['claims'], tries: 3 };
     const specs: SessionSpec[] = [];
     const judges = Layer.succeed(Session, {
@@ -730,7 +737,6 @@ describe('runStepChecks', () => {
         body: 'critic',
         harness: 'claude',
         tools: [],
-        returns: [],
       };
       const graph = {
         ...base,

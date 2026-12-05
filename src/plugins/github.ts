@@ -1576,8 +1576,8 @@ export const github = ({
     },
     tools: makeOutcomeTools({ plugin: 'github', open: openStatus }),
     hooks: {
-      'drafts.freeze': ({ run, proposed }, { call, files, log, claim }) =>
-        takeOutcomeDrafts(run, { plugin: 'github', call, files, log, claim, open: openStatus }, proposed),
+      'drafts.freeze': ({ run, ensure }, { call, files, log, claim }) =>
+        takeOutcomeDrafts(run, { plugin: 'github', call, files, log, claim, open: openStatus }, ensure),
       'status.changed': async (change, { call, files, log, claim }) => {
         const key = await readTrackerKey('github', change.run, claim);
         const open = (i: Pick<RequestHost, 'repo' | 'tracker'>) => openStatus(i, files.dir);

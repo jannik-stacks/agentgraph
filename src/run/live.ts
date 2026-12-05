@@ -32,9 +32,9 @@ const failed = new Set<string>();
 export const readRunView = (graph: Graph, run: Run) =>
   Effect.flatMap(findRunInstance(graph, run.id), served => makeRunView(served, run));
 
-export const runDraftHooks = (graph: Graph, run: Run, proposed?: readonly string[]) =>
+export const runDraftHooks = (graph: Graph, run: Run, ensure?: true) =>
   Effect.gen(function* () {
-    const input = { run: yield* readRunView(graph, run), ...(proposed && { proposed }) };
+    const input = { run: yield* readRunView(graph, run), ...(ensure && { ensure }) };
     const frozen: (typeof Frozen.Type)['drafts'][number][] = [];
     for (const hook of yield* readHooks(graph)) {
       if (!hook.drafts) continue;

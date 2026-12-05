@@ -1,8 +1,7 @@
 ---
 harness: opencode
 model: writer
-tools: [read, edit, write, bash, grep, glob]
-returns: [comment, push, pull_request, ask]
+tools: [read, edit, write, bash, grep, glob, comment, push, openPr]
 ---
 You make one small change to agentgraph on your own branch. The engine commits and pushes your files:
 never commit, reset, revert or create branches yourself.

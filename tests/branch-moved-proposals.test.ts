@@ -46,7 +46,7 @@ describe('a run branch that moved', () => {
       ...small,
       agents: {
         ...small.agents,
-        implementor: { ...small.agents.implementor!, returns: [...small.agents.implementor!.returns, 'tell' as const] },
+        implementor: { ...small.agents.implementor!, tools: [...small.agents.implementor!.tools, 'workflow.tell'] },
       },
     };
     let fail = true;
@@ -151,12 +151,7 @@ describe('a run branch that moved', () => {
       relation: 'part',
       size: 'S',
     }));
-    const end: SessionEvent = {
-      type: 'end',
-      ended: 'stop',
-      exit: 0,
-      final: '```agentgraph\n' + JSON.stringify(proposals) + '\n```',
-    };
+    const end = reply(...proposals);
     const layer = Layer.mergeAll(
       failing,
       fileStore(where.data),

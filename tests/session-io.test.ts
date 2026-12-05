@@ -59,53 +59,6 @@ describe('session input and output', () => {
     expect(readFileSync(join(seen[1]!.output, 'notes.txt'), 'utf8')).toBe('kept\n');
   });
 
-  it('takes the proposals in output/result.json over the reply block', async () => {
-    const where = world();
-    const { run } = services(
-      where,
-      [[start('t1'), reply(ask('From the reply?'))]],
-      plantOnce(output => writeFileSync(join(output, 'result.json'), JSON.stringify([ask('From the file?')])))
-    );
-    expect(await run(driveStored(w, fresh(), graph))).toMatchObject({ status: 'waiting', reason: 'From the file?' });
-  });
-
-  it.each([
-    [
-      'a symlink',
-      (output: string, outside: string) => symlinkSync(outside, join(output, 'result.json')),
-      /^result\.json: result\.json is a symlink$/,
-    ],
-    ['a directory', (output: string) => mkdirSync(join(output, 'result.json')), /not a regular file/],
-    [
-      'over the size cap',
-      (output: string) => writeFileSync(join(output, 'result.json'), `[${' '.repeat(1_048_577)}]`),
-      /over 1048576 bytes/,
-    ],
-    ['a fifo', (output: string) => execFileSync('mkfifo', [join(output, 'result.json')]), /not a regular file/],
-    [
-      'not JSON',
-      (output: string) => writeFileSync(join(output, 'result.json'), 'nope'),
-      /^result\.json: Unexpected token/,
-    ],
-  ])('fails the try, not the run, when result.json is %s', async (_name, plant, problem) => {
-    const where = world();
-    const outside = join(where.root, 'outside.json');
-    writeFileSync(outside, JSON.stringify([ask('Read through a link?')]));
-    const { run } = services(
-      where,
-      [[start('t1'), reply(ask('Ignored'))]],
-      plantOnce(output => plant(output, outside))
-    );
-    expect(await run(driveStored(w, fresh(), graph))).toMatchObject({
-      status: 'waiting',
-      reason: expect.stringMatching(problem),
-    });
-    const failed = readTrace(where.data, 'run-7').flatMap(t =>
-      'outcome' in t && t.outcome.kind === 'failed' ? t.outcome.problems : []
-    );
-    expect(failed).toEqual([expect.stringMatching(problem)]);
-  });
-
   it('keeps only regular files and directories of a session output', async () => {
     const where = world();
     const outputs: string[] = [];
@@ -130,10 +83,9 @@ describe('session input and output', () => {
     const outputs: string[] = [];
     const { run } = services(
       where,
-      [[start('t1'), reply(ask('Ignored'))]],
+      [[start('t1'), reply()]],
       plantOnce(output => {
         outputs.push(output);
-        writeFileSync(join(output, 'result.json'), JSON.stringify([ask('From the file?')]));
         writeFileSync(join(output, 'big'), '');
         truncateSync(join(output, 'big'), 64 * 1_048_576 + 1);
       })

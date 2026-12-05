@@ -485,7 +485,8 @@ describe('drive', () => {
 
     const trace = readTrace(where.data, 'run-7');
     const prompts = trace.flatMap(t => ('prompt' in t ? [t.prompt] : []));
-    expect(prompts).toEqual(specs.filter(s => !s.check));
+    const strip = ({ mcp: _mcp, tools: _tools, ...rest }: { mcp?: unknown; tools?: unknown }) => rest;
+    expect(prompts.map(strip)).toEqual(specs.filter(s => !s.check).map(strip));
     const first = trace.findIndex(t => 'prompt' in t && t.step === 'implement');
     expect(trace[first + 1]).toMatchObject({ step: 'implement', sessionEvent: { type: 'start', session: 'i1' } });
     const replayed: Partial<Run> = {};
@@ -671,22 +672,18 @@ describe('drive', () => {
       const table =
         '| Page / region | Theme / width | Before | After |\n| --- | --- | --- | --- |\n| Home | dark desktop | ![before](https://images.example/before.png) | ![after](https://images.example/after.png) |';
       const { specs, run } = services(where, [
-        [start('s1'), { type: 'end', final: table + '\n\n```agentgraph\n[]\n```', ended: 'stop', exit: 0 }],
+        [start('s1'), { type: 'end', final: table, ended: 'stop', exit: 0 }],
         [start('d1'), reply()],
       ]);
       const done = await run(driveStored(flow, begin(flow, fresh()), graph));
       expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
       expect(specs[1]!.prompt.includes(table)).toBe(reads !== undefined);
       expect(specs[1]!.prompt.includes(`## What the screenshots step reported\n\n${table}`)).toBe(reads !== undefined);
-      expect(specs[1]!.prompt).not.toContain('```agentgraph');
       expect(git(where.origin, 'ls-tree', '-r', 'refs/agentgraph/runs/run-7')).not.toContain('.screenshots');
     }
   );
 
-  const ended = (text: string) => [
-    start(text),
-    { type: 'end' as const, final: `${text}\n\n\`\`\`agentgraph\n[]\n\`\`\``, ended: 'stop' as const, exit: 0 },
-  ];
+  const ended = (text: string) => [start(text), { type: 'end' as const, final: text, ended: 'stop' as const, exit: 0 }];
 
   it('runs two reviews together, each in its own step, and hands both reports to the triage', async () => {
     const step = (name: string, more = {}) => ({ name, does: { agent: 'reviewer' }, checks: [], tries: 1, ...more });
@@ -745,21 +742,6 @@ describe('drive', () => {
     await run(writeSubject(7, { ...pull, title: 'feat: greet', body: 'Rewritten.' }));
     expect(readFileSync(issuePath(where.tracker, 8), 'utf8')).toMatch(
       /\n<!-- agentgraph status -->\n> ※ Waiting for review at merge, [^]*<!-- end agentgraph status -->\n\nRewritten\.\n$/
-    );
-  });
-
-  it('shows how to reply under a review comment', async () => {
-    const where = world();
-    const { specs, run } = services(where, [[start('r'), reply({ kind: 'comment', body: 'Looked.' })]]);
-    await run(
-      driveStored(
-        w,
-        begin(w, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
-        graph
-      )
-    );
-    expect(specs[0]!.prompt).toContain(
-      '"under":"<id of the review comment you answer; a reply to a review comment goes under it, a top-level comment that answers one links it>"'
     );
   });
 

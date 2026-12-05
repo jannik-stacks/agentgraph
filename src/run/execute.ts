@@ -384,7 +384,7 @@ const openSession = <A, R>(
       id: latest.id,
       home: latest.home ?? spec.dir,
       final,
-      refused,
+      refused: output && Result.isFailure(output) ? [...refused, output.failure] : refused,
       result: latest.result,
       ...(output && { output }),
       ...end,

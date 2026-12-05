@@ -41,7 +41,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('rename hello to greet');
     expect(specs[0]!.prompt).toContain('and keep the tests');
-    expect(specs[0]!.prompt).toContain('propose an empty list');
+    expect(specs[0]!.prompt).toContain('then call no tool');
     expect(specs[0]!.prompt).not.toContain('rewrite everything');
     expect(await syncWithStarts(where, run, all, { issue: 7 })).toEqual([]);
     expect(specs).toHaveLength(1);
@@ -159,7 +159,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     const kit = {
       ...merging,
       workflows: { issue: { ...issue, on: { issues: { label: 'ready' }, comment: 'answer' as const } }, router },
-      agents: { ...merging.agents, router: { ...merging.agents.implementor!, returns: ['tell' as const] } },
+      agents: { ...merging.agents, router: { ...merging.agents.implementor!, tools: ['workflow.tell'] } },
     };
     say(where, comment(8, 'morgan', true, 'thanks, looks good', at(5)));
     say(where, comment(9, 'morgan', true, 'unrelated note', at(5)));

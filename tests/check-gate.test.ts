@@ -23,6 +23,7 @@ const measureChecks = async (sessions: number, judged = false) => {
   const base = makeTestGraph('graph');
   const graph = {
     ...base,
+    agents: { ...base.agents, reviewer: { ...base.agents.reviewer!, tools: [] } },
     checks: Object.fromEntries(
       ['first', 'second', 'third', 'fourth', 'fifth'].map(name => [
         name,
@@ -174,7 +175,7 @@ it('caps checks across runs and repositories without changing results or deadloc
     limits: { ...base.limits, sessions: 1 },
     agents: {
       ...base.agents,
-      implementor: { ...base.agents.implementor!, returns: ['comment'] },
+      implementor: { ...base.agents.implementor!, tools: ['folder.comment'] },
     },
   };
   const { run, specs } = services(where, [

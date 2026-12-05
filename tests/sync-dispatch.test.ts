@@ -47,7 +47,7 @@ describe('syncIssue', () => {
         ...small.agents,
         implementor: {
           ...small.agents.implementor!,
-          returns: [...small.agents.implementor!.returns, 'tell' as const],
+          tools: [...small.agents.implementor!.tools, 'workflow.tell'],
         },
       },
     };
@@ -186,7 +186,7 @@ describe('syncIssue', () => {
       ]);
       const [asked] = await syncWithStarts(where, run, small);
       expect(asked).toMatchObject({ status: 'waiting', reason: 'Push it?' });
-      expect(specs[0]!.prompt).not.toContain('answer it with comment proposals only');
+      expect(specs[0]!.prompt).not.toContain('answer it with comments only');
       expect(specs[1]!.prompt).toContain(why);
     }
   );
@@ -210,7 +210,7 @@ describe('syncIssue', () => {
       ...small,
       agents: {
         ...small.agents,
-        triager: { ...small.agents.implementor!, name: 'triager', returns: ['comment' as const] },
+        triager: { ...small.agents.implementor!, name: 'triager', tools: ['folder.comment'] },
       },
       workflows: {
         issue: {
@@ -226,18 +226,6 @@ describe('syncIssue', () => {
     const [asked] = await syncWithStarts(where, run, triaged);
     expect(asked).toMatchObject({ step: 'implement', status: 'waiting', reason: 'Which parser?' });
     expect(specs[0]!.prompt).not.toContain('answer it with comment proposals only');
-  });
-
-  it('applies nothing from a reply with an invented reply kind and asks for every proposal again', async () => {
-    const where = world();
-    const { specs, run } = services(where, [
-      [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull, { kind: 'reply', body: 'Done.' } as never)],
-      [start('a'), reply({ kind: 'ask', question: 'Again?' })],
-    ]);
-    await syncWithStarts(where, run, small);
-    expect(specs[1]!.prompt).toContain('use comment, it is posted under the thread you are answering');
-    expect(specs[1]!.prompt).toContain('Nothing from this reply was applied');
-    expect(git(where.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
   });
 
   it('keeps the worktree files of a parked run and puts them back when it reenters', async () => {
@@ -439,7 +427,7 @@ describe('a tell to a run parked by an engine error', () => {
     },
     agents: {
       ...small.agents,
-      implementor: { ...small.agents.implementor!, returns: [...small.agents.implementor!.returns, 'tell' as const] },
+      implementor: { ...small.agents.implementor!, tools: [...small.agents.implementor!.tools, 'workflow.tell'] },
     },
   };
   const settle = async (lines: Trace[], said?: string) => {

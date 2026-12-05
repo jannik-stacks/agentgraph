@@ -1,6 +1,6 @@
 import { Effect, Schema } from 'effect';
 import { context, formatEventLine, getEvents } from '../context.ts';
-import { type Workflow, getStepReturns, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
+import { type Workflow, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { Sandbox } from '../sandbox.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { type Event, findAnswered, findAnsweredKey, formatEventKey, type Issue } from '../event.ts';
@@ -8,19 +8,12 @@ import { readSubject } from '../subjects.ts';
 import { findAnswerer, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
 import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
 import { writeAppliedTrace, writeProposals, useRunLink } from './settle.ts';
-import { parseProposals, proposalExamples } from './attempt.ts';
 import { createSubjects } from './start.ts';
-import { type AgentProposal, Drafted, type Proposal } from '../proposal.ts';
+import { Drafted, type Proposal } from '../proposal.ts';
 import { runDraftHooks } from './live.ts';
 import { SessionStop } from '../schemas.ts';
 import { type Run } from '../types.ts';
 import { type StoreError, Store } from '../store.ts';
-
-const shapes: Partial<Record<AgentProposal['kind'], string>> = {
-  comment: proposalExamples.comment.split('\n')[0]!.replace(/}$/, ',"under":"<id of the comment you answer>"}'),
-  issue: proposalExamples.issue.split('\n')[1]!.replace(/}$/, ',"under":"<id of the comment that asked for it>"}'),
-  back: proposalExamples.back,
-};
 
 type Answerer = NonNullable<ReturnType<typeof findAnswerer>>;
 
@@ -36,12 +29,7 @@ const runAsideSession = (
     const step = wait ?? to;
     const open = pr?.state === 'open' && !isRunDone(run);
     const ref = pr ? (pr.state === 'open' ? pr.pull.branch : pr.pull.base) : run.checkout?.base;
-    const kinds: AgentProposal['kind'][] = [
-      ...getStepReturns(to, graph.agents).filter(k => k === 'comment' || k === 'issue'),
-      ...(open ? (['back'] as const) : []),
-    ];
-    const tooled = graph.agents[agent]!.tools.some(name => Object.hasOwn(graph.registry.tools, name));
-    const drafting: AgentProposal['kind'][] = ['comment', 'issue', ...(open ? (['back'] as const) : [])];
+    const kinds = new Set<Drafted['kind']>(['comment', 'issue', ...(open ? (['back'] as const) : [])]);
     const kept = run.sessions[to.name];
     const work = yield* Effect.flatMap(Sandbox, s => s.checkout(ref ? { from: ref } : {}, graph));
     const t = yield* readIssueWithPull(w, run);
@@ -58,16 +46,14 @@ const runAsideSession = (
         whole && [w.body, context(t)].join('\n\n'),
         `A person said this on #${run.subject.id}${pr ? ` or its pull request #${pr.number}` : ''}${open ? ` while the run waits at ${step.name}` : ''}:\n\n${text}`,
         `This checkout is ${open ? 'the pull request head' : (ref ?? 'the base branch')}; anything you change here is thrown away.`,
-        `Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then ${tooled ? 'call no tool' : 'propose an empty list'}.`,
+        `Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.`,
         open
-          ? 'When it asks for a change to this code, or you find one is needed, propose back with why.'
+          ? 'When it asks for a change to this code, or you find one is needed, call back with why.'
           : pr
             ? `The run has ended and #${pr.number} is ${pr.state}, so code can no longer change there.`
             : 'The run has ended, so code can no longer change from here.',
-        (tooled || kinds.includes('issue')) && 'The engine adds a link to each issue you file to your reply.',
-        tooled
-          ? 'Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why.'
-          : `End your reply with a fenced agentgraph block holding a JSON array of proposals:\n${kinds.map(k => shapes[k]).join('\n')}`,
+        'The engine adds a link to each issue you file to your reply.',
+        'Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why.',
       ]);
     const harness = graph.agents[agent]!.harness;
     const first = remarks[0];
@@ -79,7 +65,7 @@ const runAsideSession = (
         }
       : {};
     const spec = makeAgentSessionSpec(graph, agent, { dir: work.dir });
-    const tools = open && tooled ? [...new Set([...spec.tools, 'workflow.back'])] : spec.tools;
+    const tools = open ? [...new Set([...spec.tools, 'workflow.back'])] : spec.tools;
     const talk = (prompt: string, fresh: string, resume?: (typeof run.sessions)[string], fork?: boolean) =>
       Effect.flatMap(
         runSession(
@@ -101,8 +87,8 @@ const runAsideSession = (
             ? Effect.succeed(r)
             : new SessionStop({ reason: 'provider', detail: `aside ended ${r.ended} (exit ${r.exit ?? 0})` })
       );
-    const refuse = (p: Drafted, allowed: readonly string[]) =>
-      !allowed.includes(p.kind)
+    const refuse = (p: Drafted) =>
+      !kinds.has(p.kind)
         ? [`${to.name} may not propose ${p.kind} here`]
         : p.kind === 'issue' && (!('relation' in p) || p.relation !== 'follow-up')
           ? [
@@ -113,18 +99,13 @@ const runAsideSession = (
             : [];
     const check = (r: Effect.Success<ReturnType<typeof talk>>) =>
       Effect.map(runDraftHooks(graph, { ...run, attempt: r.key }), drafts => {
-        const parsed = parseProposals(r.final, !tooled, r.output);
-        const drafted = drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : []));
-        const refused = [
-          ...parsed.proposals.flatMap(p => refuse(p, kinds)),
-          ...drafted.flatMap(p => refuse(p, drafting)),
-        ];
-        return { proposals: [...parsed.proposals, ...drafted], problems: [...parsed.problems, ...refused] };
+        const proposals = drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : []));
+        return { proposals, problems: proposals.flatMap(refuse) };
       });
     let r = yield* talk(ask(!kept), ask(true), kept, !!kept);
     let checked = yield* check(r);
     if (checked.problems.length > 0 && r.id !== undefined) {
-      const fix = `The engine refused your proposals and applied none of them:\n${checked.problems.map(p => `- ${p}`).join('\n')}\n\n${tooled ? 'Make all your tool calls again, corrected.' : 'Reply again with the whole corrected agentgraph block.'}`;
+      const fix = `The engine refused your proposals and applied none of them:\n${checked.problems.map(p => `- ${p}`).join('\n')}\n\nMake all your tool calls again, corrected.`;
       r = yield* talk(fix, `${ask(true)}\n\n${fix}`, { id: r.id, home: r.home, ...(harness && { harness }) });
       checked = yield* check(r);
     }
@@ -137,13 +118,9 @@ const runAsideSession = (
       const filed = yield* createSubjects(graph, w, run, issues, true);
       if (filed.some(a => !a.ok)) return filed;
       const answers = (p: Drafted) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
-      const links =
-        tooled || kinds.includes('comment')
-          ? filed.map((a, i) => ({ id: answers(issues[i]!), body: `#${a.proposal.kind === 'issue' ? a.id : a.issue}` }))
-          : [];
       const parts = [
         ...proposals.flatMap(p => (p.kind === 'comment' ? [{ id: answers(p), body: p.body }] : [])),
-        ...links,
+        ...filed.map((a, i) => ({ id: answers(issues[i]!), body: `#${a.proposal.kind === 'issue' ? a.id : a.issue}` })),
       ];
       const replies: Proposal[] = [...new Set(parts.map(p => p.id))].map(id => ({
         kind: 'comment',
