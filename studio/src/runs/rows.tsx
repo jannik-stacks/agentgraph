@@ -15,6 +15,7 @@ import {
   formatCheckValue,
   makeGraphLink,
   makeRunKey,
+  pickProposal,
   type TraceLineWithKey,
   type SessionTraceLines,
   splitTraceIntoVisitedSteps,
@@ -318,22 +319,25 @@ const lines: {
       </>
     ),
   }),
-  applied: ({ applied: { proposal: p, ok, url, reason } }, by) => ({
-    summary: (
-      <>
-        <Pill of="proposal" kind={kindName(p.kind)} /> {muted(by)} {short(gist(p), 120)}
-        {!ok && flag(` failed: ${short(reason ?? '', 120)}`)} {url && <Url url={url} />}
-      </>
-    ),
-    body: ('body' in p || 'question' in p) && (
-      <div className="space-y-1 py-0.5 pl-4">
-        {'title' in p && <p className="font-medium">{p.title}</p>}
-        {'body' in p && <Markdown text={p.body} className="agi-tight" />}
-        {'question' in p && <Markdown text={p.question} className="agi-tight" />}
-        {url && p.kind === 'pull_request' && <Url url={`${url}/files`} text="the diff" />}
-      </div>
-    ),
-  }),
+  applied: ({ applied: { proposal, ok, url, reason } }, by) => {
+    const p = pickProposal(proposal);
+    return {
+      summary: (
+        <>
+          <Pill of="proposal" kind={kindName(proposal.kind)} /> {muted(by)} {p && short(gist(p), 120)}
+          {!ok && flag(` failed: ${short(reason ?? '', 120)}`)} {url && <Url url={url} />}
+        </>
+      ),
+      body: p && ('body' in p || 'question' in p) && (
+        <div className="space-y-1 py-0.5 pl-4">
+          {'title' in p && <p className="font-medium">{p.title}</p>}
+          {'body' in p && <Markdown text={p.body} className="agi-tight" />}
+          {'question' in p && <Markdown text={p.question} className="agi-tight" />}
+          {url && p.kind === 'pull_request' && <Url url={`${url}/files`} text="the diff" />}
+        </div>
+      ),
+    };
+  },
   outcome: line => ({
     summary: (
       <>

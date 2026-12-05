@@ -13,7 +13,7 @@ import { type KeyClaim, type KeyLocation, keyLocations, makeKeyClaims, readPlugi
 import { isRecord, ownerPattern } from './meta.ts';
 import { type RequestHook, type RequestHost, makeHandler } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
-import type { Proposal } from './proposal.ts';
+import type { Draft } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
 import { ContainerSettings, makeDockerArgs, makeProcessArgs, startGroup } from './serve.ts';
 import type { Run } from './types.ts';
@@ -109,10 +109,7 @@ export type HookContext<S = undefined, K = undefined> = PluginContext<S> &
   Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'write' | 'key' | 'readFile'> & {
     readonly key: K | undefined;
     readonly repo: string;
-    readonly write: (
-      issue: number,
-      proposal: Extract<Proposal, { kind: 'comment' | 'label' | 'react' | 'field' }>
-    ) => Promise<Applied>;
+    readonly write: (issue: number, proposal: typeof Draft.Type) => Promise<Applied>;
   };
 
 export type SessionHook<S = undefined, K = undefined> = (

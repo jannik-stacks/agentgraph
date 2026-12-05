@@ -4,6 +4,7 @@ import type { Located } from './locate.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
 import { formatOutcomeDetail } from '../../../src/workflow.ts';
+import { type Draft, Proposal } from '../../../src/proposal.ts';
 import { type CheckResult } from '../../../src/result.ts';
 import { type Outcome, type RunRecord, type TimelineLine, type Trace, isOnSubject } from '../../../src/types.ts';
 
@@ -39,14 +40,19 @@ export const formatOutcome = (o: Outcome) =>
       ].join('; ')
     : formatOutcomeDetail(o);
 
+export const pickProposal = (draft: typeof Draft.Type): Proposal | undefined =>
+  Schema.is(Proposal)(draft) ? draft : undefined;
+
 export const findTraceLinks = (trace: Trace[]): { pull?: string; branch?: string } => {
   let pull: string | undefined;
   let branch: string | undefined;
   for (const line of trace) {
     if (!('applied' in line) || !line.applied.ok) continue;
-    const p = line.applied.proposal;
+    const { url } = line.applied;
+    const p = pickProposal(line.applied.proposal);
+    if (!p) continue;
     if ('branch' in p) branch = p.branch;
-    if (p.kind === 'pull_request') pull = line.applied.url ?? pull;
+    if (p.kind === 'pull_request') pull = url ?? pull;
     else if (p.kind === 'comment') pull = /^Pull request: (\S+)$/m.exec(p.body)?.[1] ?? pull;
   }
   return { ...(pull && { pull }), ...(branch && { branch }) };

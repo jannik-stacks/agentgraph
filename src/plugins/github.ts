@@ -43,7 +43,7 @@ import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Checkout, Checkpoint } from '../types.ts';
-import { TrackerError, type SubjectFilter, type WriteSubject } from '../subjects.ts';
+import { TrackerError, type SubjectFilter } from '../subjects.ts';
 import {
   type SetHeader,
   type SetStatus,
@@ -62,6 +62,7 @@ import {
   type SubjectBinding,
   parseIssueLinks,
   parseIssueSearch,
+  type ProposalWrite,
 } from './subjects.ts';
 import type { RequestHost } from '../define.ts';
 import { branchPrefix, isAgentBranch } from '../git.ts';
@@ -1274,7 +1275,7 @@ export const makeGithub = (
 
     const writes = {
       write: (
-        { proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>,
+        { proposal, link, checkout }: ProposalWrite,
         host: SubjectBinding & Partial<Pick<RequestHost, 'call'>>
       ) => {
         const refusal = refuseOnFork(proposal);

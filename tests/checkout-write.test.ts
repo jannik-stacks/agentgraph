@@ -70,6 +70,16 @@ it('names the volumes a tracker needs when it cannot see the checkout', async ()
   expect(failed.message).toContain('volumes');
 });
 
+it('refuses a draft that is not a proposal the tracker writes, before the tracker sees it', async () => {
+  const seenDrafts: unknown[] = [];
+  const layer = makeTracker(payload => (seenDrafts.push(payload), Effect.succeed({ proposal, ok: true })));
+  const failed = await Effect.runPromise(
+    Effect.flip(writeSubject(7, { kind: 'comment', text: 'hi' }).pipe(Effect.provide(layer)))
+  );
+  expect(failed.message).toContain('comment is not a proposal this tracker writes');
+  expect(seenDrafts).toEqual([]);
+});
+
 it('applies the returned checkout of a write that settles after an interrupt', async () => {
   const work = makeWork();
   const entered = Promise.withResolvers<void>();

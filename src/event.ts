@@ -1,5 +1,5 @@
 import { Schema, Struct, type Types } from 'effect';
-import { type Drafted, FieldProposal, OptionalText, Proposal } from './proposal.ts';
+import { Draft, type Drafted, FieldProposal, OptionalText } from './proposal.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -120,7 +120,7 @@ export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?:
 export const Applied = Schema.Struct({
   operation: OptionalText,
   issue: Schema.optionalKey(Schema.Number),
-  proposal: Proposal,
+  proposal: Draft,
   ok: Schema.Boolean,
   url: OptionalText,
   held: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),

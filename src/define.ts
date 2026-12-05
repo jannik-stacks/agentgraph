@@ -2,7 +2,7 @@ import { Predicate, type Redacted, Record, Result, Schema, SchemaRepresentation,
 import type { Rpc } from 'effect/rpc';
 import type { Applied } from './event.ts';
 import type { KeyLocation } from './keys.ts';
-import type { FieldProposal } from './proposal.ts';
+import type { Draft } from './proposal.ts';
 import {
   type Binding,
   CallTool,
@@ -70,7 +70,7 @@ export type RequestHost = Omit<RequestContext<unknown>, 'keys' | 'files'> & {
     send: (request: string, digest: string, input: unknown, signal?: AbortSignal) => Promise<unknown>;
     repo: string;
     key: unknown;
-    write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;
+    write: (issue: number, proposal: typeof Draft.Type) => Promise<typeof Applied.Type>;
     readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
   }>;
 export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;

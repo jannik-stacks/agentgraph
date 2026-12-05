@@ -4,7 +4,7 @@ import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import { Flag } from './exec.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
-import { IssueProposal, Proposal } from './proposal.ts';
+import { Draft, IssueProposal } from './proposal.ts';
 import type { PluginRequest } from './requests.ts';
 import { Checkout, Checkpoint, PushReceipt } from './types.ts';
 
@@ -58,7 +58,7 @@ export const ReadTracker = Rpc.make('tracker.read', {
 });
 
 export const WriteSubject = Rpc.make('subject.write', {
-  payload: { proposal: Proposal, link: Schema.optionalKey(RunLink), checkout: Schema.optionalKey(Checkout) },
+  payload: { proposal: Draft, link: Schema.optionalKey(RunLink), checkout: Schema.optionalKey(Checkout) },
   success: Schema.Struct({
     ...Applied.fields,
     checkout: Schema.optionalKey(Checkout.mapFields(Struct.pick(['head', 'published']))),
@@ -68,7 +68,7 @@ export const WriteSubject = Rpc.make('subject.write', {
 
 export const SettleSubject = Rpc.make('subject.settle', {
   payload: {
-    writes: Schema.Array(Schema.Struct({ proposal: Proposal, operation: Schema.String })),
+    writes: Schema.Array(Schema.Struct({ proposal: Draft, operation: Schema.String })),
     traced: Schema.Array(Applied),
     link: RunLink,
     replyTo: Checkpoint.fields.replyTo,
@@ -174,7 +174,7 @@ export const readSubject = (n: Subject | number) =>
 export const findSubjects = (filter: SubjectFilter = {}) => Effect.flatMap(Subjects, s => s.find(filter));
 export const readCheckoutBase = Effect.flatMap(Subjects, s => s.base);
 
-export const writeSubject = (issue: number, proposal: Proposal, work?: Checkout) =>
+export const writeSubject = (issue: number, proposal: typeof Draft.Type, work?: Checkout) =>
   Effect.flatMap(currentRunLinkRef, link => {
     const write = Effect.map(
       runSubjectRequest(WriteSubject, issue, {

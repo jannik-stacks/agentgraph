@@ -2,7 +2,7 @@ import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, formatEventKey, isSameSubject, readIssueNumber } from '../event.ts';
 import { type HookContext, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
-import type { Proposal } from '../proposal.ts';
+import type { Draft } from '../proposal.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import { type Workflow, isRunDone, getStepKinds, isHumanWaitStep } from '../workflow.ts';
@@ -177,7 +177,7 @@ export const readHooks = (graph: Graph) =>
     const subjects = yield* Subjects;
     const host = yield* Effect.orDie(readPluginHost(graph.registry.env));
     const runPromise = Effect.runPromiseWith(yield* Effect.context<Subjects | Store>());
-    const write = (run: Run, issue: number, proposal: Proposal) =>
+    const write = (run: Run, issue: number, proposal: typeof Draft.Type) =>
       Effect.gen(function* () {
         const applied = yield* writeSubject(issue, proposal);
         yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
@@ -193,7 +193,7 @@ export const readHooks = (graph: Graph) =>
       tracker: subjects.tracker,
       ...makeRunContext(graph, plugin),
       key: readKey(graph.keys, plugin, run),
-      write: async (issue: number, proposal: Proposal) =>
+      write: async (issue: number, proposal: typeof Draft.Type) =>
         [readIssueNumber(run.subject), ...bound].includes(issue)
           ? runPromise(write(run, issue, proposal))
           : { proposal, ok: false, reason: `issue ${issue} is outside this call` },

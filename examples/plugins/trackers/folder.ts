@@ -64,6 +64,7 @@ import {
   makeSubjectHandlers,
   parseIssueLinks,
   parseIssueSearch,
+  type ProposalWrite,
   type SubjectBinding,
 } from '../../../src/plugins/subjects.ts';
 import { verbs } from './folder-cli.ts';
@@ -635,7 +636,7 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
       Effect.mapError(e => new TrackerError({ message: e.detail }))
     ),
     write: (
-      { proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>,
+      { proposal, link, checkout }: ProposalWrite,
       host: SubjectBinding & Partial<Pick<RequestHost, 'call'>>
     ) =>
       Effect.map(
@@ -804,7 +805,7 @@ const sendPack = async (dir: string, checkout: string, list: string) => {
 };
 
 type Written = Effect.Effect<Rpc.Success<typeof WriteSubject>, TrackerError>;
-type WrapWrite = (payload: Rpc.Payload<typeof WriteSubject>, subject: Subject, send: Written) => Written;
+type WrapWrite = (payload: ProposalWrite, subject: Subject, send: Written) => Written;
 
 export const folder = (wrap: WrapWrite = (_, __, send) => send) => ({
   ...takeStarts,

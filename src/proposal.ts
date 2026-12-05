@@ -2,6 +2,9 @@ import { Schema } from 'effect';
 
 export const OptionalText = Schema.optionalKey(Schema.String);
 const Names = Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String)));
+export const Draft = Schema.StructWithRest(Schema.Struct({ kind: Schema.String }), [
+  Schema.Record(Schema.String, Schema.Unknown),
+]);
 
 export const CommentId = Schema.String.check(Schema.isPattern(/^[\w-]+([.:][\w-]+)*$/));
 

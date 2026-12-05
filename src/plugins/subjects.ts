@@ -82,7 +82,18 @@ const refuseHiddenCheckout = ({ checkout }: Rpc.Payload<typeof WriteSubject>) =>
 
 type SubjectHost = RequestHost & { subject: Subject };
 type SubjectHandlers = Handlers<typeof scoped & { findWrite: typeof FindWrite }, SubjectHost>;
-type WriteHandler = NonNullable<SubjectHandlers['write']>;
+export type ProposalWrite = Omit<Rpc.Payload<typeof WriteSubject>, 'proposal'> & { proposal: Proposal };
+type WriteHandler = (
+  payload: ProposalWrite,
+  host: SubjectHost
+) => Effect.Effect<Rpc.Success<typeof WriteSubject>, TrackerError>;
+
+const decodeProposal = (draft: Rpc.Payload<typeof WriteSubject>['proposal']) =>
+  Schema.decodeUnknownEffect(Proposal)(draft).pipe(
+    Effect.mapError(
+      e => new TrackerError({ message: `${draft.kind} is not a proposal this tracker writes: ${e.message}` })
+    )
+  );
 
 const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
@@ -98,9 +109,11 @@ const settleWrites =
   (write: WriteHandler) =>
   ({ writes, traced, link, replyTo, to, aside, pushed }: Rpc.Payload<typeof SettleSubject>, host: SubjectHost) =>
     Effect.gen(function* () {
+      const decoded = yield* Effect.result(Effect.forEach(writes, w => decodeProposal(w.proposal)));
+      if (Result.isFailure(decoded)) return { applied: [], error: decoded.failure };
       const placed = pickCommentPlaces(
         { subject: host.subject, ...(replyTo && { replyTo }) },
-        writes.map(w => w.proposal),
+        decoded.success,
         to,
         aside
       );
@@ -131,7 +144,7 @@ const settleWrites =
 
 const findWriteFirst =
   (write: WriteHandler, find: NonNullable<SubjectHandlers['findWrite']>) =>
-  (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
+  (payload: ProposalWrite, host: SubjectHost) =>
     payload.link?.operation
       ? Effect.flatMap(find({ proposal: payload.proposal }, host), found =>
           found ? Effect.succeed(found) : write(payload, host)
@@ -257,7 +270,9 @@ const catchWrite =
   (payload, host) =>
     Effect.suspend(() => write(payload, host)).pipe(Effect.catchDefect(e => Effect.fail(makeTrackerError(e))));
 
-type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'create' | 'say'> & Handlers<typeof open, RequestHost>;
+type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'create' | 'say' | 'write'> & {
+  write?: WriteHandler;
+} & Handlers<typeof open, RequestHost>;
 
 const sayLocally =
   (write: WriteHandler, tracker: NonNullable<TrackerHandlers['tracker']>) =>
@@ -280,7 +295,11 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
   const { read, find, tracker } = given;
   const handlers = {
     ...given,
-    ...(write && { write, settle: settleWrites(caught!) }),
+    ...(caught && {
+      write: (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
+        Effect.flatMap(decodeProposal(payload.proposal), proposal => caught({ ...payload, proposal }, host)),
+      settle: settleWrites(caught),
+    }),
     ...(caught && tracker && { say: sayLocally(caught, tracker) }),
     ...(caught && read && find && { create: createIssues({ ...given, read, find, write: caught }) }),
   };
