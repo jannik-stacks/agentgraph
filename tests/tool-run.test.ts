@@ -8,16 +8,17 @@ import { runSteps } from '../src/run/steps.ts';
 
 import { Session } from '../src/session.ts';
 import { fileStore, startRun } from '../src/store.ts';
-import { runStatusHooks } from '../src/run/live.ts';
+import { runStatusHooks, runUnaskedStatusHooks } from '../src/run/live.ts';
 import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
-import { reply, start, loadShippedGraph } from './fixtures.ts';
+import { addTestHook, reply, start, loadShippedGraph } from './fixtures.ts';
 import { findIssueDir, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { write, writePlugin, makeIssueSubject } from './kit.ts';
 import { readTrace, world } from './world.ts';
 import { readSubject } from '../src/subjects.ts';
 import { type SessionSpec } from '../src/types.ts';
+import type { Graph } from '../src/folder.ts';
 
 describe('custom tools in a run', () => {
   it('calls the selected host tool and traces it once without exposing its session secret', async () => {
@@ -217,7 +218,8 @@ export default makePlugin({
     calls: { name: string; arguments: Record<string, unknown> }[] = [],
     tools = ['folder.openPr'],
     end = '  merge: { wait: human }\n',
-    files: Record<string, string> = {}
+    files: Record<string, string> = {},
+    hooked: (graph: Graph) => Graph = graph => graph
   ) => {
     const where = world();
     const dir = join(where.root, 'graph');
@@ -227,9 +229,11 @@ export default makePlugin({
       'workflows/issue.md': `---\non: issues\nbranch: agentgraph/{issue}\nsteps:\n${steps}\n${end}---\nDo it.\n`,
       ...files,
     });
-    const graph = await Effect.runPromise(
-      loadShippedGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }]).pipe(
-        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
+    const graph = hooked(
+      await Effect.runPromise(
+        loadShippedGraph(dir, [{ name: 'test', package: 'test', classify: () => undefined }]).pipe(
+          Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
+        )
       )
     );
     const workflow = graph.workflows.issue!;
@@ -272,9 +276,12 @@ export default makePlugin({
         Effect.provide(layer)
       )
     );
-    const opened = readTrace(where.data, id).flatMap(line =>
-      'plugin' in line && line.plugin === 'folder' ? [{ step: line.step, ...(line.data as object) }] : []
-    );
+    const readOpened = () =>
+      readTrace(where.data, id).flatMap(line =>
+        'plugin' in line && line.plugin === 'folder' ? [{ step: line.step, ...(line.data as object) }] : []
+      );
+    const readEvents = () => readFileSync(join(findIssueDir(where.tracker, 7), 'events.jsonl'), 'utf8');
+    const opened = readOpened();
     const issue = await Effect.runPromise(
       readSubject(makeIssueSubject(8)).pipe(
         Effect.provide(layer),
@@ -282,8 +289,12 @@ export default makePlugin({
       )
     );
     const asked = await Effect.runPromise(readSubject(makeIssueSubject(7)).pipe(Effect.provide(layer)));
-    const events = readFileSync(join(findIssueDir(where.tracker, 7), 'events.jsonl'), 'utf8');
-    return { done, listed, opened, issue, asked, events };
+    const events = readEvents();
+    const retry = async () => {
+      await Effect.runPromise(runUnaskedStatusHooks(graph, [done!]).pipe(Effect.provide(layer)));
+      return { opened: readOpened(), events: readEvents() };
+    };
+    return { done, listed, opened, issue, asked, events, retry };
   };
 
   it('opens the pull request the agent asked for with folder_openPr once the step passes', async () => {
@@ -348,6 +359,37 @@ export default makePlugin({
     );
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(events).toContain('Added hello.');
+  });
+
+  it('lands the drafts of a step once when a status hook fails on that step and is asked again', async () => {
+    const asked: string[] = [];
+    let failing = true;
+    const { opened, events, retry } = await runOpening(
+      'tool-flaky',
+      '  implement: { agent: implementor }',
+      [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }],
+      ['folder.comment'],
+      undefined,
+      {},
+      graph =>
+        addTestHook(graph, {
+          name: 'flaky',
+          on: {
+            status: ({ run }: { run: { step: string } }) => {
+              asked.push(run.step);
+              if (!failing || run.step !== 'merge') return;
+              failing = false;
+              throw new Error('tracker down');
+            },
+          },
+        })
+    );
+    expect(opened).toEqual([{ step: 'implement', tool: 'comment', by: 'agent' }]);
+    const again = await retry();
+    expect(asked).toEqual(['implement', 'merge', 'merge']);
+    expect(again.opened).toEqual(opened);
+    expect(again.events.split('Added hello.').length - 1).toBe(1);
+    expect(events.split('Added hello.').length - 1).toBe(1);
   });
 
   it('posts the step report as the required comment when the agent makes no comment call', async () => {
