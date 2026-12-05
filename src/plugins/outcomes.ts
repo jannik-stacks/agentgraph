@@ -99,7 +99,7 @@ const describe: Record<Tool, string> = {
 };
 
 const makeTool = <T extends Tool>(tool: T, open: Omit<Open, 'call'>) => ({
-  description: `${describe[tool]} It lands when this step passes. A later openPr call replaces an earlier one.`,
+  description: `${describe[tool]} It lands when the engine accepts this session's work. A later openPr call replaces an earlier one.`,
   input: inputs[tool] as unknown as Schema.Codec<Input<T>, unknown>,
   run: async (
     input: Input<T>,
@@ -112,7 +112,7 @@ const makeTool = <T extends Tool>(tool: T, open: Omit<Open, 'call'>) => ({
     const reason = await findRefusal(run, draft, opened);
     if (reason) throw new Refused({ reason });
     await writeDraft(files.dir, run, draft, older => draft.kind === 'pull_request' && older.kind === 'pull_request');
-    return `The ${tool} lands when the ${run.step} step passes.`;
+    return `The ${tool} lands when the engine accepts this session's work.`;
   },
 });
 

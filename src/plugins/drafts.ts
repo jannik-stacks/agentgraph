@@ -50,12 +50,12 @@ export const makeDraftTool = <I, D extends { kind: string }>(
   make: (input: I, run: typeof RunView.Type) => D,
   replaces: (older: D) => boolean = () => false
 ) => ({
-  description: `${description} It takes effect when this attempt ends.`,
+  description: `${description} It takes effect when the engine accepts this session's work.`,
   input,
   run: async (given: I, { run, files }: { run: typeof RunView.Type; files: { dir: string } }) => {
     const draft = make(given, run);
     await writeDraft(files.dir, run, draft, older => older.kind === draft.kind && replaces(older));
-    return `The ${draft.kind} takes effect when the ${run.step} step ends.`;
+    return `The ${draft.kind} takes effect when the engine accepts this session's work.`;
   },
 });
 

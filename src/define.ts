@@ -202,7 +202,7 @@ export const definePlugin = <
             ...context,
             run: {
               ...Struct.omit(run, ['attempt']),
-              ...(attempt !== undefined && run.status === 'running' && run.attempt === attempt && { attempt }),
+              ...((attempt === session || (run.status === 'running' && run.attempt === attempt)) && { attempt }),
             },
             session,
             ...Struct.pick(host, ['env', 'files', 'repo', 'readFile']),

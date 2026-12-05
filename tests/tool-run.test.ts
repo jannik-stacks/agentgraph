@@ -14,7 +14,9 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { addTestHook, reply, result, start, loadShippedGraph } from './fixtures.ts';
 import { findIssueDir, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { write, writePlugin, makeIssueSubject } from './kit.ts';
-import { readChecks, readTrace, world, driveStored } from './world.ts';
+import { comment, readChecks, readTrace, say, takeStarts, world, driveStored } from './world.ts';
+import { syncIssue } from '../src/run/sync.ts';
+import type { Run } from '../src/types.ts';
 import { runLaterChecks } from '../src/run/check.ts';
 import { readSubject } from '../src/subjects.ts';
 import { type SessionSpec, SessionStop } from '../src/schemas.ts';
@@ -303,7 +305,8 @@ export default definePlugin({
     files: Record<string, string> = {},
     hooked: (graph: Graph) => Graph = graph => graph,
     stopAt?: number,
-    ending = [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })]
+    ending = [reply({ kind: 'push', branch: 'agentgraph/7', message: 'Add hello' })],
+    asideCalls: typeof calls = []
   ) => {
     const where = world();
     const dir = join(where.root, 'graph');
@@ -334,6 +337,7 @@ export default definePlugin({
                 Effect.promise(async () => {
                   writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
                   const client = new Client({ name: 'agentgraph-run-test', version: '1.0.0' });
+                  const asking = /A person said this|The engine refused your proposals/.test(spec.prompt);
                   try {
                     await client.connect(
                       new StreamableHTTPClientTransport(new URL(spec.mcp!.url), {
@@ -342,11 +346,12 @@ export default definePlugin({
                       }) as Parameters<Client['connect']>[0]
                     );
                     listed.push((await client.listTools()).tools.map(tool => tool.name));
-                    for (const call of calls)
+                    for (const call of asking ? asideCalls : calls)
                       called.push({ ...(spec.check && { check: spec.check }), ...(await client.callTool(call)) });
                   } finally {
                     await client.close();
                   }
+                  if (asking) return [{ type: 'end' as const, final: 'Noted.', ended: 'stop' as const, exit: 0 }];
                   return spec.check ? [result({ pass: true, why: 'fine' }), reply()] : ending;
                 })
               ).pipe(Stream.flatMap(events => Stream.fromIterable(events)))
@@ -381,6 +386,17 @@ export default definePlugin({
     );
     const asked = await Effect.runPromise(readSubject(makeIssueSubject(7)).pipe(Effect.provide(layer)));
     const events = readEvents();
+    const provided = <A, E>(e: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
+      Effect.runPromise(e.pipe(Effect.provide(layer)));
+    const answer = async (body: string) => {
+      say(where, comment(8, 'morgan', true, body, new Date().toISOString()));
+      await takeStarts(where, provided as never, graph);
+      await provided(syncIssue(graph, { issue: 7, marked: true }));
+      return {
+        events: readFileSync(join(findIssueDir(where.tracker, 8), 'events.jsonl'), 'utf8'),
+        run: JSON.parse(readFileSync(join(where.data, id, 'run.json'), 'utf8')) as Run,
+      };
+    };
     const retry = async () => {
       await Effect.runPromise(runUnaskedStatusHooks(graph, [done!]).pipe(Effect.provide(layer)));
       return { opened: readOpened(), events: readEvents() };
@@ -400,7 +416,7 @@ export default definePlugin({
       const path = join(where.data, id, 'run.json');
       writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), ...fields }));
     };
-    return { done, listed, called, opened, issue, asked, events, retry, later, trace, aside, frozen, setRun };
+    return { done, listed, called, opened, issue, asked, events, retry, later, trace, aside, frozen, setRun, answer };
   };
 
   it('opens the pull request the agent asked for with folder_openPr once the step passes', async () => {
@@ -644,6 +660,53 @@ export default definePlugin({
       toolsOnly
     );
     expect(done).toMatchObject({ step: 'implement', status: 'waiting', reason: 'Ship it?' });
+  });
+
+  it('answers a comment with a reply and a linked follow-up through tools in an aside', async () => {
+    const opened = await runOpening(
+      'tool-aside-reply',
+      '  implement: { agent: implementor }',
+      [{ name: 'folder_openPr', arguments: { title: 'Add hello', body: 'Closes #7' } }],
+      ['folder.comment', 'folder.issue', 'folder.openPr'],
+      '  merge: { wait: human, back: implement }\n',
+      {},
+      undefined,
+      undefined,
+      undefined,
+      [
+        { name: 'folder_comment', arguments: { body: 'Will do later.' } },
+        {
+          name: 'folder_issue',
+          arguments: {
+            title: 'Rename hello',
+            body: 'Rename it.\n\n## Done when\nIt is renamed.',
+            relation: 'follow-up',
+          },
+        },
+      ]
+    );
+    expect(opened.done).toMatchObject({ step: 'merge', status: 'waiting' });
+    const { events, run } = await opened.answer('please rename hello later');
+    expect(events).toMatch(/Will do later\.\\n\\n#\d+/);
+    expect(run).toMatchObject({ step: 'merge', status: 'waiting' });
+  });
+
+  it('refuses a part issue from an aside and files nothing', async () => {
+    const opened = await runOpening(
+      'tool-aside-part',
+      '  implement: { agent: implementor }',
+      [{ name: 'folder_openPr', arguments: { title: 'Add hello', body: 'Closes #7' } }],
+      ['folder.issue', 'folder.openPr'],
+      '  merge: { wait: human, back: implement }\n',
+      {},
+      undefined,
+      undefined,
+      undefined,
+      [{ name: 'folder_issue', arguments: { title: 'Part', body: 'x', relation: 'part', size: 'S' } }]
+    );
+    await opened.answer('split this up');
+    const tried = opened.trace().flatMap(t => ('tried' in t ? [t.tried.why] : []));
+    expect(tried).toEqual([expect.stringContaining('an aside files follow-up issues, not part issues')]);
   });
 
   it('refuses a back call on a step without back', async () => {

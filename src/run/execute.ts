@@ -250,7 +250,7 @@ const openSession = <A, R>(
                     run: {
                       id: bound.id,
                       instance: getRunInstance(run),
-                      ...(bound.attempt && { attempt: bound.attempt }),
+                      ...((aside ? key : bound.attempt) && { attempt: aside ? key : bound.attempt }),
                     },
                   }),
                   open: (plugin, operation, signal) => ({
@@ -334,6 +334,7 @@ const openSession = <A, R>(
     const output = yield* Effect.promise(() => readOutput(dirs.output));
     const unstarted = droppable && !started && !cut && end.ended !== 'stop' && end.ended !== 'login';
     return {
+      key,
       id: latest.id,
       home: latest.home ?? spec.dir,
       final,
