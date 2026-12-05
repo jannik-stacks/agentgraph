@@ -194,15 +194,25 @@ export const runGatedInstruction = (
         : given;
     const driven = runInstruction(graph, call, meta, queue);
     const runs = yield* issue === undefined || (queue && run) ? driven : getGate(gates, issue).withPermits(1)(driven);
-    const drive = (n: number) =>
+    const findParentIssues = (touched: readonly RunRecord[]) =>
+      Effect.gen(function* () {
+        const store = yield* Store;
+        const ended = touched.filter(r => isRunDone(r) && r.parent !== undefined);
+        const parents = yield* Effect.forEach(ended, r => store.get(r.parent!));
+        return parents.filter(p => p?.status === 'waiting' && isOnSubject(p)).map(p => readIssueNumber(p!.subject));
+      });
+    const tag = 'id' in call ? call.id : undefined;
+    const drive = (n: number): Effect.Effect<undefined, never, Services> =>
       syncIssue(graph, { issue: n, marked: true, fork }).pipe(
-        Effect.catch(e => Effect.logError(`drive #${n}`, e)),
         getGate(gates, n).withPermits(1),
+        Effect.flatMap(findParentIssues),
+        Effect.flatMap(parents => Effect.forEach(new Set(parents), p => fork!(`${tag}:${p}`, drive(p)))),
+        Effect.catch(e => Effect.logError(`drive #${n}`, e)),
         Effect.as(undefined)
       );
-    if (queue && fork && 'id' in call)
+    if (queue && fork && tag)
       yield* Effect.forEach(new Set(runs.filter(isOnSubject).map(r => readIssueNumber(r.subject))), n =>
-        fork(`${call.id}:${n}`, drive(n))
+        fork(`${tag}:${n}`, drive(n))
       );
     return runs;
   });

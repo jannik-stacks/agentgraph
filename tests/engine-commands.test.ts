@@ -16,7 +16,7 @@ import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import { readTrace, services, world } from './world.ts';
 import { reply, start } from './fixtures.ts';
-import { callAs, git, issuePath, makeIssueSubject } from './kit.ts';
+import { callAs, git, issuePath, makeIssueSubject, writeIssueAt } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
 const data = Effect.runSync(readDataDir);
@@ -353,6 +353,38 @@ describe('engine commands', () => {
     await Effect.runPromise(Semaphore.release(gate, 1));
     await started;
     expect([before.length, (await run(Effect.flatMap(Store, s => s.list()))).length]).toEqual([0, 1]);
+  });
+
+  it('drives a parent on another issue once a command ends the child it waits on', async () => {
+    const where = world();
+    writeIssueAt(
+      issuePath(where.tracker, 8),
+      '---\ntitle: Parent\nstate: open\nauthor: morgan\nlabels: []\n---\n\nP.\n'
+    );
+    const { run } = services(where, [[start('a'), reply()]]);
+    const at = '2026-10-16T00:00:00.000Z';
+    const parent = begin(small.workflows.issue!, { id: 'parent-8', subject: makeIssueSubject(8), started: at });
+    const child = begin(small.workflows.issue!, { id: 'child-7', subject: makeIssueSubject(7), started: at });
+    await run(
+      Effect.flatMap(Store, s =>
+        Effect.andThen(
+          s.put({ ...parent, status: 'waiting', waiting: { on: 'run', id: child.id } }),
+          s.put({ ...child, parent: parent.id, status: 'waiting', waiting: { on: 'engine' }, retried: true })
+        )
+      )
+    );
+    const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
+    const call = {
+      verb: 'stop',
+      run: child.id,
+      input: { why: 'enough' },
+      id: 's',
+      at: new Date().toISOString(),
+      source,
+    };
+    await run(runGatedInstruction(small, call, new Map(), undefined, true, (_, effect) => Effect.asVoid(effect)));
+    const woken = readTrace(where.data, parent.id).filter(t => 'outcome' in t && t.outcome.kind === 'answer');
+    expect([(await run(Effect.flatMap(Store, s => s.get(child.id))))?.status, woken.length]).toEqual(['stopped', 1]);
   });
 
   it('refuses a run id two instances share unless the call names the instance', async () => {
