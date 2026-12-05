@@ -113,11 +113,11 @@ export const readKey = (
   keys: GraphKeys,
   name: string,
   at: { workflow?: string | undefined; step?: string | undefined }
-) =>
-  [
+) => {
+  const blocks = [
     readClaim(keys, 'settings', '', name),
     readClaim(keys, 'workflow', at.workflow ?? '', name),
     at.step === undefined ? undefined : readClaim(keys, 'step', at.workflow ?? '', name, at.step),
-  ].reduce((wider, closer) =>
-    closer === undefined ? wider : isRecord(wider) && isRecord(closer) ? { ...wider, ...closer } : closer
-  );
+  ].filter(block => block !== undefined);
+  return blocks.length > 1 && blocks.every(isRecord) ? Object.assign({}, ...blocks) : blocks.at(-1);
+};

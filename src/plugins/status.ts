@@ -169,7 +169,7 @@ const readLabels = async (dir: string) =>
   Schema.decodeUnknownSync(Labels)(JSON.parse((await readFileUnder(dir, labelsPath).catch(() => undefined)) ?? '{}'));
 
 const locks = new Map<string, Promise<unknown>>();
-export const lock = <A>(key: string, run: () => Promise<A>) => {
+export const runLocked = <A>(key: string, run: () => Promise<A>) => {
   const next = (locks.get(key) ?? Promise.resolve()).then(run, run);
   locks.set(
     key,
@@ -179,7 +179,7 @@ export const lock = <A>(key: string, run: () => Promise<A>) => {
 };
 
 const writeLabel = (dir: string, tracker: StatusTracker, n: number, given?: RpcType.Payload<typeof SetStatus>) =>
-  lock(dir, async () => {
+  runLocked(dir, async () => {
     const labels = await readLabels(dir);
     const held = labels[n];
     const wanted = given ?? held?.wanted;
@@ -226,7 +226,7 @@ export const writeIssueStatus = async (
   context: Open & { files: { dir: string }; log: (line: string) => void; settings: typeof StatusSettings.Type }
 ) => {
   const n = Number(run.subject.id);
-  await lock(`${join(context.files.dir, run.instance ?? '')}#${n}`, async () => {
+  await runLocked(`${join(context.files.dir, run.instance ?? '')}#${n}`, async () => {
     const state = await readIssueState(run, context);
     if (!state) return;
     const { instance, tracker, runs, t, pulled, to } = state;

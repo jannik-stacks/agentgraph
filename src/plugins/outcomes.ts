@@ -8,7 +8,7 @@ import { readFileUnder, writeFileUnder } from '../read.ts';
 import { engine, Refused, type RunView } from '../requests.ts';
 import { FindSubjects, WriteSubject } from '../subjects.ts';
 import { formatParagraphs } from '../workflow.ts';
-import { lock } from './status.ts';
+import { runLocked } from './status.ts';
 
 const Names = Schema.optionalKey(Schema.Array(Schema.String));
 
@@ -38,8 +38,8 @@ export const Ensure = Schema.Struct({
 type View = typeof RunView.Type;
 type Required = NonNullable<typeof Ensure.Type.ensure>;
 type Draft = { tool: Tool; proposal: Proposal };
-type Owed = Draft & { by: 'agent' | 'plugin'; issue: number; instance?: string };
-type Stored = { step?: string; ensure?: Required; drafts?: Draft[]; owed?: Owed[] };
+type Pending = Draft & { by: 'agent' | 'plugin'; issue: number; instance?: string };
+type Stored = { step?: string; ensure?: Required; drafts?: Draft[]; pending?: Pending[] };
 type Context = Pick<RequestContext<unknown>, 'call' | 'files'> & { log: (line: string) => void };
 type Write = (issue: number, proposal: Proposal) => Promise<typeof Applied.Type>;
 
@@ -50,7 +50,7 @@ const readStored = async (dir: string, id: string): Promise<Stored> =>
   JSON.parse((await readFileUnder(dir, storedPath(id))) ?? '{}');
 
 const updateStored = (dir: string, id: string, change: (stored: Stored) => Stored) =>
-  lock(`${dir}#${id}`, async () =>
+  runLocked(`${dir}#${id}`, async () =>
     writeFileUnder(dir, storedPath(id), JSON.stringify(change(await readStored(dir, id))))
   );
 
@@ -97,17 +97,17 @@ const makePullRequest = async (run: View, draft: Input<'openPr'> | undefined, ca
   return pull;
 };
 
-const land = async (run: View, owed: Owed, write: Write, c: Context) => {
-  const applied = await write(owed.issue, owed.proposal).catch((e: unknown): typeof Applied.Type => ({
-    proposal: owed.proposal,
+const land = async (run: View, pending: Pending, write: Write, c: Context) => {
+  const applied = await write(pending.issue, pending.proposal).catch((e: unknown): typeof Applied.Type => ({
+    proposal: pending.proposal,
     ok: false,
     reason: String(e),
   }));
   if (!applied.ok) {
-    c.log(`${owed.tool} for run ${run.id}: ${applied.reason ?? 'refused'}; tried again on the next poll`);
+    c.log(`${pending.tool} for run ${run.id}: ${applied.reason ?? 'refused'}; tried again on the next poll`);
     return false;
   }
-  const { proposal } = owed;
+  const { proposal } = pending;
   const pr =
     proposal.kind === 'pull_request'
       ? (await findPr(c.call, proposal.branch).catch(() => undefined))?.number
@@ -115,7 +115,7 @@ const land = async (run: View, owed: Owed, write: Write, c: Context) => {
   await c.call(engine.writeTrace, {
     id: run.id,
     ...(run.instance !== undefined && { instance: run.instance }),
-    data: { tool: owed.tool, by: owed.by, ...(pr && { pr }) },
+    data: { tool: pending.tool, by: pending.by, ...(pr && { pr }) },
   });
   return true;
 };
@@ -158,11 +158,11 @@ export const outcomeTools = {
 const isPassed = ({ status, step, steps = [] }: View, from: string) =>
   status === 'done' || steps.indexOf(step) > steps.indexOf(from);
 
-const pickOwed = async (run: View, { drafts = [], ensure = [] }: Stored, c: Context) => {
+const pickPending = async (run: View, { drafts = [], ensure = [] }: Stored, c: Context) => {
   const at = { issue: Number(run.subject.id), ...(run.instance !== undefined && { instance: run.instance }) };
-  const owed: Owed[] = [];
+  const pending: Pending[] = [];
   for (const { tool, proposal } of drafts)
-    owed.push({
+    pending.push({
       ...at,
       tool,
       by: 'agent',
@@ -170,20 +170,20 @@ const pickOwed = async (run: View, { drafts = [], ensure = [] }: Stored, c: Cont
     });
   const has = (tool: Tool) => drafts.some(d => d.tool === tool);
   if (ensure.includes('openPr') && !has('openPr') && !(await findPr(c.call, readPlace(run).branch)))
-    owed.push({ ...at, tool: 'openPr', by: 'plugin', proposal: await makePullRequest(run, undefined, c.call) });
+    pending.push({ ...at, tool: 'openPr', by: 'plugin', proposal: await makePullRequest(run, undefined, c.call) });
   const reported = run.reported?.[run.step]?.trim();
   if (ensure.includes('comment') && !has('comment')) {
-    if (reported) owed.push({ ...at, tool: 'comment', by: 'plugin', proposal: { kind: 'comment', body: reported } });
+    if (reported) pending.push({ ...at, tool: 'comment', by: 'plugin', proposal: { kind: 'comment', body: reported } });
     else c.log(`run ${run.id} step ${run.step} needs a comment and reported nothing to post`);
   }
   if (ensure.includes('label') && !has('label'))
     c.log(`run ${run.id} step ${run.step} needs a label call and made none`);
-  return owed;
+  return pending;
 };
 
-const landAll = async (run: View, owed: readonly Owed[], write: Write, c: Context) => {
-  const left: Owed[] = [];
-  for (const o of owed) if (!(await land(run, o, write, c))) left.push(o);
+const landAll = async (run: View, pending: readonly Pending[], write: Write, c: Context) => {
+  const left: Pending[] = [];
+  for (const o of pending) if (!(await land(run, o, write, c))) left.push(o);
   return left;
 };
 
@@ -191,34 +191,35 @@ export const ensureOutcomes = async (run: View, context: Context & { ensure?: Re
   const dir = context.files.dir;
   const stored = await readStored(dir, run.id);
   const write: Write = (_, proposal) => context.call(WriteSubject, { proposal });
-  const owing = await landAll(run, stored.owed ?? [], write, context);
+  const owing = await landAll(run, stored.pending ?? [], write, context);
   if (stored.step === run.step) {
-    if (owing.length !== (stored.owed?.length ?? 0)) await updateStored(dir, run.id, s => ({ ...s, owed: owing }));
+    if (owing.length !== (stored.pending?.length ?? 0))
+      await updateStored(dir, run.id, s => ({ ...s, pending: owing }));
     return;
   }
   const ended = stored.step !== undefined && isPassed(run, stored.step) ? { ...run, step: stored.step } : undefined;
-  const owed = ended
-    ? await pickOwed(ended, stored, context).catch((e: unknown) => {
+  const pending = ended
+    ? await pickPending(ended, stored, context).catch((e: unknown) => {
         context.log(`outcomes of run ${run.id} step ${stored.step}: ${String(e)}`);
         return [];
       })
     : [];
-  const left = [...owing, ...(ended ? await landAll(ended, owed, write, context) : [])];
+  const left = [...owing, ...(ended ? await landAll(ended, pending, write, context) : [])];
   await updateStored(dir, run.id, () => ({
     step: run.step,
     ...(context.ensure && { ensure: context.ensure }),
-    ...(left.length > 0 && { owed: left }),
+    ...(left.length > 0 && { pending: left }),
   }));
 };
 
-export const writeOwedOutcomes = async (instance: string, write: Write, context: Context) => {
+export const writePendingOutcomes = async (instance: string, write: Write, context: Context) => {
   const dir = context.files.dir;
   for (const name of await readdir(join(dir, folder)).catch(() => [])) {
     const id = name.replace(/\.json$/, '');
-    const { owed = [] } = await readStored(dir, id);
-    if (!owed.some(o => o.instance === instance)) continue;
+    const { pending = [] } = await readStored(dir, id);
+    if (!pending.some(o => o.instance === instance)) continue;
     const { run } = await context.call(engine.readRun, { id, instance });
-    const left = await landAll(run, owed, write, context);
-    await updateStored(dir, id, s => ({ ...s, owed: left }));
+    const left = await landAll(run, pending, write, context);
+    await updateStored(dir, id, s => ({ ...s, pending: left }));
   }
 };

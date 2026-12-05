@@ -53,7 +53,7 @@ import {
   writeWantedLabels,
   writeIssueStatus,
 } from './status.ts';
-import { ensureOutcomes, Ensure, outcomeTools, writeOwedOutcomes } from './outcomes.ts';
+import { ensureOutcomes, Ensure, outcomeTools, writePendingOutcomes } from './outcomes.ts';
 import {
   formatWithheldNote,
   isBotLogin,
@@ -1597,7 +1597,7 @@ export const github = ({
               await takeStartEvents(starts, events, { dir, since });
             } finally {
               await writeWantedLabels(dir, openStatus(i));
-              await writeOwedOutcomes(i.name, starts.write, { call, files, log });
+              await writePendingOutcomes(i.name, starts.write, { call, files, log });
             }
           };
           const from = async () =>

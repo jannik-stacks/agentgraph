@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ensureOutcomes, outcomeTools, writeOwedOutcomes } from '../src/plugins/outcomes.ts';
+import { ensureOutcomes, outcomeTools, writePendingOutcomes } from '../src/plugins/outcomes.ts';
 import type { Proposal } from '../src/proposal.ts';
 import type { RunView } from '../src/requests.ts';
 
@@ -44,14 +44,14 @@ describe('required outcomes', () => {
     await ensureOutcomes(run('merge'), { call: makeCall(traced, () => true), files, log });
     expect(traced).toEqual([]);
     expect(lines).toEqual(['comment for run r1: down; tried again on the next poll']);
-    expect(JSON.parse(readFileSync(join(dir, 'outcomes', 'r1.json'), 'utf8')).owed).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(dir, 'outcomes', 'r1.json'), 'utf8')).pending).toHaveLength(1);
 
     const written: Proposal[] = [];
     const write = async (_: number, proposal: Proposal) => (written.push(proposal), { proposal, ok: true });
-    await writeOwedOutcomes('main', write, { call: makeCall(traced, () => false), files, log });
+    await writePendingOutcomes('main', write, { call: makeCall(traced, () => false), files, log });
     expect(written).toEqual([{ kind: 'comment', body: 'Added hello.' }]);
     expect(traced).toEqual([{ tool: 'comment', by: 'agent' }]);
-    expect(JSON.parse(readFileSync(join(dir, 'outcomes', 'r1.json'), 'utf8')).owed).toEqual([]);
+    expect(JSON.parse(readFileSync(join(dir, 'outcomes', 'r1.json'), 'utf8')).pending).toEqual([]);
   });
 
   it('adds Stacks on and Replaces to the pull request the agent asked for', async () => {
