@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 import { Effect } from 'effect';
-import { runActions } from '../../src/actions.ts';
-import { getRunLineCount, makeDataHref, mergeLines, type OpenedRun } from './runs/trace.ts';
+import { type OpenedRun, runActions } from '../../src/actions.ts';
+import { getRunLineCount, makeDataHref, mergeLines } from './runs/trace.ts';
 import { served } from 'virtual:served';
 
 export const instances = served.filter(one => one.name);

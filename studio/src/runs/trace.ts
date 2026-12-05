@@ -1,5 +1,5 @@
 import { Option, Schema, Struct } from 'effect';
-import { listedRunFields, type OpenedRun, type RunLineCount, type ServedRun } from '../../../src/actions.ts';
+import { listedRunFields, type RunLineCount, type ServedRun } from '../../../src/actions.ts';
 import type { Located } from './locate.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
@@ -90,8 +90,6 @@ export const pickListedRun = (run: RunRecord, body: boolean) =>
     run,
     listedRunFields.filter(k => body || k !== 'body')
   );
-
-export type { OpenedRun, ServedRun };
 
 export type TraceLineWithKey<K extends string> = Extract<TimelineLine, Record<K, unknown>>;
 

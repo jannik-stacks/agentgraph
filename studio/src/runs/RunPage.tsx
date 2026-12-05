@@ -5,7 +5,8 @@ import { dataParam, queryParam, runAtom } from '../state.ts';
 import { NotFound } from '../NotFound.tsx';
 import { Live } from '../ui.tsx';
 import { Rows, runRow } from './rows.tsx';
-import { type ServedRun, lineAt } from './trace.ts';
+import type { ServedRun } from '../../../src/actions.ts';
+import { lineAt } from './trace.ts';
 
 const atParam = queryParam('at');
 const expandAtom = atomWithStorage('agentgraph.expandSessions', true, undefined, { getOnInit: true });

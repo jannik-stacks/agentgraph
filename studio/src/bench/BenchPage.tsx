@@ -6,7 +6,8 @@ import { queryParam } from '../state.ts';
 import { usePluginData } from '../plugins.ts';
 import { ResultTable } from '../results/ResultTable.tsx';
 import { getMean } from '../../../src/stats.ts';
-import { BenchData, type BenchRow as Row } from './data.ts';
+import type { BenchRow as Row } from '../../../bench/runs.ts';
+import { BenchData } from './data.ts';
 import {
   cost,
   getBenchNumbers,

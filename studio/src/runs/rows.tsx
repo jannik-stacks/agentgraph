@@ -1,6 +1,7 @@
 import { Schema } from 'effect';
 import { useAtomValue } from 'jotai';
 import { createContext, memo, type ReactNode, useContext, useState } from 'react';
+import type { ServedRun } from '../../../src/actions.ts';
 import type { Proposal } from '../../../src/proposal.ts';
 import { Pulse } from '../icons.tsx';
 import { Code, Markdown } from '../Markdown.tsx';
@@ -10,7 +11,6 @@ import { accent, Badge, cx, Disclosure, Link, Live, Tooltip } from '../ui.tsx';
 import { Raw, ToolBody, toolName, toolSummary } from './tools.tsx';
 import {
   atLink,
-  type ServedRun,
   detail,
   formatCheckValue,
   graphLink,
